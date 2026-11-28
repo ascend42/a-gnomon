@@ -303,7 +303,7 @@ export const OFFER_ID = `offer:${ulid('offer constellation')}`;
 const OFFER_MUTED_ID = `offer:${ulid('offer neurons 1')}`;
 const OFFER_QUIET_ID = `offer:${ulid('offer neurons 2')}`;
 
-function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long' } = {}): Chain {
+function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
   const c = new Chain();
   // the previous boot: twelve past sessions
   c.add(T('08:00', '2026-10-06'), 'daemon.start', { version: '8.0.0', pid: 3110 });
@@ -425,8 +425,25 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extr
     }
     if (o.voice === 'armed') c.add(T('14:08:05'), 'voice.turn.user', { hsid: BILLING, partial: true, turnId: `vt:${ulid('voice turn')}`, text: 'and while you are in there check the', speakerId: `spk:${PREVIEW_NS}/matt` }, { session: BILLING, repo: 'billing', principal: `p:${PREVIEW_NS}/voice` });
   }
+  if (o.removed) {
+    // #gui-session-hide (8.2:session-hide): an orphan of the old kernel it could not stop (it may still be running), the
+    // failed ledgerette session (its card still in the stack) and a past session, all three removed from the sidebar
+    const s = { session: REMOVED_ORPHAN, repo: 'neurons' };
+    c.add(T('11:00', '2026-10-06'), 'session.open', { hsid: REMOVED_ORPHAN, backend: 'claude', model: 'claude', cwd: '/Users/matt/code/neurons' }, s);
+    c.add(T('13:00:02'), 'session.orphaned', { spawnId: `spawn:${ulid('removed orphan')}`, hsid: REMOVED_ORPHAN, pid: 4011, pgid: 4011, probe: 'stale-boot', action: 'none', fidelity: 'full' }, s);
+    for (const [hsid, repo, at] of REMOVED_HSIDS()) c.add(at, 'request.session.hide', { hsid, hidden: true }, { session: hsid, repo });
+    for (const [hsid, repo, at] of REMOVED_HSIDS()) c.add(at.replace(/\.000Z$/, '.200Z'), 'session.hidden', { hsid, hidden: true }, { session: hsid, repo });
+  }
   return c;
 }
+export const REMOVED_ORPHAN = hsidOf('removed orphan neurons');
+const REMOVED_HSIDS = (): Array<[string, string, string]> => [
+  [REMOVED_ORPHAN, 'neurons', T('14:10:01')],
+  [A('ledgerette').hsid, 'ledgerette', T('14:10:02')],
+  [hsidOf('past ledgerette import'), 'ledgerette', T('14:10:03')],
+];
+/** status.sessionsHidden of the removed fixtures (the kernel's authority) */
+export const REMOVED_LIST = (): string[] => REMOVED_HSIDS().map(([h]) => h);
 
 /* ── status (the kernel's `status` result, as the page reads it) ─── */
 
@@ -913,6 +930,8 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'host-slip-long': fixture('host-slip-long', 'The Desk: a host slip whose command is a long git remote (wraps), and an unknown /command after "type" (words only)', deskChain({ host: 'long' }), statusOf(VOICE_RUNNING), BILLING),
   'reply-show-only': talkFixture('reply-show-only', 'Table talk in Show only: the spoken part is shown, not played (voice input stays on)', 'spoken', 'show'),
   'reply-show-ladder': talkFixture('reply-show-ladder', 'The voice pill open in Show only: the replies row in the ladder', 'spoken', 'show', 'voice-ladder'),
+  // #gui-session-hide (8.2:session-hide): three sessions removed; "Show removed (3)" at the foot; ledgerette's card stays
+  'sessions-removed': fixture('sessions-removed', 'Sessions removed from the sidebar: "Show removed (3)" at the foot (an orphan that may still be running, a failed session whose card still waits, a past one); the stack is unchanged', deskChain({ removed: true }), { ...statusOf(VOICE_RUNNING), sessionsHidden: REMOVED_LIST() }, BILLING),
   'offer-slip': fixture('offer-slip', 'The Desk: a margin slip from mod:constellation under the billing reply', deskChain({ offer: 'slip' }), statusOf(VOICE_RUNNING), BILLING),
   'offer-armed': fixture('offer-armed', 'The slip armed by a first press: "takes: … · ↵ to open"', deskChain({ offer: 'slip' }), statusOf(VOICE_RUNNING), BILLING, false, { open: 'offer-armed' }),
   'offer-muted': fixture('offer-muted', '"not now" on mod:neurons: a trace, and its next offer stays quiet (L4)', deskChain({ offer: 'muted' }), statusOf(VOICE_RUNNING), BILLING),

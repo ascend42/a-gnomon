@@ -201,6 +201,7 @@
     "request.mode.set",
     "request.offer.decide",
     "request.offer.mute",
+    "request.session.hide",
     "request.session.model",
     "request.session.rename",
     "request.session.restart",
@@ -220,6 +221,7 @@
     "session.context.threshold",
     "session.drained",
     "session.exited",
+    "session.hidden",
     "session.idle",
     "session.inject",
     "session.layers.changed",
@@ -392,6 +394,7 @@
     "request.mode.set": "M1.1:P8-D86-D88",
     "request.offer.decide": "8.0:TD-2026-10-20-812",
     "request.offer.mute": "8.0:TD-2026-10-20-812",
+    "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
     "request.session.rename": "8.0:session-rename",
     "request.session.restart": "8.0:TD-2026-10-20-812",
@@ -402,6 +405,7 @@
     "session.context": "8.0:local-lane",
     "session.context.threshold": "8.0:TD-2026-10-20-812",
     "session.drained": "8.0:P8-D98",
+    "session.hidden": "8.2:session-hide",
     "session.mcp": "8.0:local-lane",
     "session.memory": "8.0:local-lane",
     "session.model": "8.0:model-switch",
@@ -933,6 +937,14 @@
     "session.renamed": [
       "hsid",
       "name"
+    ],
+    "request.session.hide": [
+      "hsid",
+      "hidden"
+    ],
+    "session.hidden": [
+      "hsid",
+      "hidden"
     ],
     "session.context.threshold": [
       "hsid",

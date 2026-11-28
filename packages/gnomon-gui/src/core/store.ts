@@ -29,7 +29,7 @@
 import { isLoopCardKind } from './loops.js';
 import { sentLabel } from './voice-presets.js';
 import { StepTracker, type StepNow, type TurnStep } from './turn-steps.js';
-import { projectHue, sha256Tagged, validateKindPayload } from '@a-company/gnomon-contracts';
+import { HSID_PATTERN, projectHue, sha256Tagged, validateKindPayload } from '@a-company/gnomon-contracts';
 import { MODE_ROW_KINDS } from './modes.js';
 import { rootRowsOf, rowsDigestCheck } from './render.js';
 import { idleNoteOf, speakerName, startRungName, VOICE_ACTIVITY_KINDS, VOICE_ROW_KINDS } from './voice.js';
@@ -93,6 +93,11 @@ export interface SessionRow {
   firstUser?: string | null;
   /** 8.0:session-rename: the name the human gave it (the kernel's last session.renamed); null = the derived title. */
   name?: string | null;
+  /** 8.2:session-hide (Aegis condition 6): its session.orphaned row says the kernel could not stop it (probe stale-boot or
+   * unattributable, action none), so it may still be running */
+  orphanMaybeRunning?: boolean;
+  /** 8.2:session-hide (Aegis N-4): the seq of its last session.open */
+  openSeq?: number;
   /** #gui-tool-tier (C4'b): who opened it (session.open{by}), whether it is a loop session, and its local endpoint */
   owner?: string | null;
   loop?: boolean;
@@ -119,6 +124,8 @@ export function isLiveState(state: string): boolean {
 }
 
 export const UNSCOPED = '(unscoped)';
+/** 8.2:session-hide: bound of the hidden rows the store keeps (the kernel's SESSION_NAMES_CAP) */
+export const HIDDEN_ROWS_MAX = 8192;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -195,6 +202,13 @@ export class GuiStore {
   /** Aegis C1e: root decisions logged with a rowsDigest that is not the shown rows' digest (newest 16), shown red */
   readonly rootMismatches: Array<{ cardId: string; decision: string; shown: string; logged: string | null }> = [];
   #cardSeq = 0;
+  /**
+   * 8.2:session-hide (Aegis condition 4): status.sessionsHidden is the AUTHORITY, as of the log seq the status was read
+   * at (status.log.seq); a session.hidden or session.open row NEWER than that is a live update over it. So an entry the
+   * kernel evicted with its owner never comes back from an old row in this tab's backlog.
+   */
+  #hiddenAuthority: { set: Set<string>; asOf: number } = { set: new Set(), asOf: -1 };
+  readonly #hiddenRows = new Map<string, { hidden: boolean; seq: number }>();
   head = 0;
   rowsSeen = 0;
   /** daemon.start rows read: each one is a new kernel boot. */
@@ -258,6 +272,8 @@ export class GuiStore {
     this.#transcripts.clear();
     this.kernelFeed.length = 0;
     this.cards.clear();
+    this.#hiddenRows.clear(); // #gui-session-hide: the next status read gives the authority again
+    this.#hiddenAuthority = { set: new Set(), asOf: -1 };
     this.#cardSeq = 0;
     this.head = 0;
     this.rowsSeen = 0;
@@ -313,11 +329,17 @@ export class GuiStore {
         if (!s.openedAt && typeof r.at === 'string') s.openedAt = r.at;
         // #gui-tool-tier: the opener (the kernel stamps the row; `by` names the principal who asked), loop or not
         s.owner = typeof p.by === 'string' ? p.by : null;
+        s.openSeq = r.seq; // #gui-session-hide (Aegis N-4): which open a "Stop and remove" belongs to
         s.loop = p.attended === false || p.origin === 'loop';
         s.endpoint = typeof p.endpoint === 'string' ? p.endpoint : null;
         delete s.tier;
+        delete s.orphanMaybeRunning;
+        this.#hiddenRow(hsid, false, r.seq); // Aegis condition 2: a (re)opened session is never hidden
       } else if (r.kind === 'session.refused') s.state = 'refused';
-      else if (r.kind === 'session.orphaned') s.state = 'orphaned'; // the new kernel's boot sweep (§2.4 rule 4)
+      else if (r.kind === 'session.orphaned') {
+        s.state = 'orphaned'; // the new kernel's boot sweep (§2.4 rule 4)
+        s.orphanMaybeRunning = r.view === 'full' && p.action === 'none' && (p.probe === 'stale-boot' || p.probe === 'unattributable' || p.probe === 'unsupported'); // Aegis N-1
+      }
       else if (r.kind === 'session.exited' && failedExit(p)) s.state = 'failed';
       else if (r.kind === 'session.exited' || r.kind === 'session.stop' || r.kind === 'session.exit' || r.kind === 'session.end') s.state = 'ended';
       else if (isLiveState(s.state) && r.kind === 'turn.partial') s.state = 'streaming';
@@ -329,6 +351,8 @@ export class GuiStore {
       }
       // 8.0:session-rename: the kernel's session.renamed (normalised display text; '' = back to the derived title)
       if (r.kind === 'session.renamed' && r.view === 'full' && validateKindPayload('session.renamed', p).length === 0 && p.hsid === hsid) s.name = (p.name as string) || null;
+      // 8.2:session-hide: the kernel's session.hidden (a live update over status.sessionsHidden)
+      if (r.kind === 'session.hidden' && r.view === 'full' && validateKindPayload('session.hidden', p).length === 0 && p.hsid === hsid) this.#hiddenRow(hsid, p.hidden === true, r.seq);
       if (!s.firstUser) {
         // S2 session names: the first thing the human said (claude's replay of it, or a sent voice turn)
         if (r.kind === 'turn.event' && r.view === 'full' && typeof p.line === 'string') s.firstUser = lineItems(p.line).find((it) => it.role === 'user' && it.text.trim())?.text ?? null;
@@ -431,14 +455,53 @@ export class GuiStore {
     return repo === undefined ? all : all.filter((c) => c.repo === repo);
   }
 
-  /** Sessions grouped by project, projects sorted, sessions newest first. */
-  groups(): Array<{ repo: string; sessions: Array<SessionRow & { pending: number }> }> {
-    const by = new Map<string, Array<SessionRow & { pending: number }>>();
+  #hiddenRow(hsid: string, hidden: boolean, seq: number): void {
+    this.#hiddenRows.delete(hsid);
+    this.#hiddenRows.set(hsid, { hidden, seq });
+    while (this.#hiddenRows.size > HIDDEN_ROWS_MAX) this.#hiddenRows.delete(this.#hiddenRows.keys().next().value!);
+  }
+
+  /** 8.2:session-hide: the page hands over status.sessionsHidden and status.log.seq after every status read. */
+  setHiddenStatus(list: unknown, asOf: unknown): void {
+    const set = new Set<string>();
+    if (Array.isArray(list)) for (const h of list.slice(0, HIDDEN_ROWS_MAX)) if (typeof h === 'string' && HSID_PATTERN.test(h)) set.add(h);
+    this.#hiddenAuthority = { set, asOf: typeof asOf === 'number' && Number.isFinite(asOf) ? asOf : this.head };
+  }
+
+  /** Is this session removed from the sidebar? Display only: cards and counts never read it. */
+  isHidden(hsid: string): boolean {
+    const r = this.#hiddenRows.get(hsid);
+    if (r && r.seq > this.#hiddenAuthority.asOf) return r.hidden;
+    return this.#hiddenAuthority.set.has(hsid);
+  }
+
+  /** The seq of the session.hidden row the hidden state comes from (the transcript's line that carries Restore), or null. */
+  hiddenRowSeq(hsid: string): number | null {
+    const r = this.#hiddenRows.get(hsid);
+    return r && r.hidden && this.isHidden(hsid) ? r.seq : null;
+  }
+
+  /** How many known sessions are removed from the sidebar ("Show removed (N)"). */
+  hiddenCount(): number {
+    let n = 0;
+    for (const h of this.sessions.keys()) if (this.isHidden(h)) n++;
+    return n;
+  }
+
+  /**
+   * Sessions grouped by project, projects sorted, sessions newest first. 8.2:session-hide: a removed session is left
+   * out unless `includeHidden`; every row says whether it is hidden. `pending` counts its cards whether or not it is
+   * hidden (a decision is never hidden, Aegis condition 3).
+   */
+  groups(o: { includeHidden?: boolean } = {}): Array<{ repo: string; sessions: Array<SessionRow & { pending: number; hidden: boolean }> }> {
+    const by = new Map<string, Array<SessionRow & { pending: number; hidden: boolean }>>();
     for (const s of this.sessions.values()) {
+      const hidden = this.isHidden(s.hsid);
+      if (hidden && !o.includeHidden) continue;
       const k = s.repo ?? UNSCOPED;
       const pending = this.visibleCards().filter((c) => c.hsid === s.hsid).length;
       if (!by.has(k)) by.set(k, []);
-      by.get(k)!.push({ ...s, pending });
+      by.get(k)!.push({ ...s, pending, hidden });
     }
     return [...by.entries()]
       .sort(([a], [b]) => (a === UNSCOPED ? 1 : b === UNSCOPED ? -1 : a.localeCompare(b)))
@@ -1176,6 +1239,8 @@ function kernelItem(r: Row): (Pick<ChatItem, 'role' | 'text'> & { cardId?: strin
       return { role: 'system', text: sessionModelLine(p) };
     case 'session.renamed': // #gui-session-rename: the kernel's record of a rename
       return { role: 'system', text: typeof p.name === 'string' && p.name ? `renamed · ${p.name}` : 'name cleared · the title is the first message again' };
+    case 'session.hidden': // #gui-session-hide: the kernel's record of a remove or restore
+      return { role: 'system', text: p.hidden === true ? 'removed from the sidebar' : 'back in the sidebar' };
     case 'session.exited':
       return { role: 'system', text: `session ended${typeof p.reason === 'string' ? ` · ${p.reason}` : ''}${typeof p.code === 'number' ? ` · exit ${p.code}` : ''}${typeof p.signal === 'string' ? ` · ${p.signal}` : ''}` };
     case 'session.orphaned':

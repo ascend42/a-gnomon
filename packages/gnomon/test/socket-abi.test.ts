@@ -811,8 +811,8 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename')) {
-          // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide')) {
+          // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
           // 8.0:loops (#loop-registry, #loop-runner): served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
@@ -917,6 +917,54 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
     // '' resets to the derived title, and that survives too
     expect(ok(await h2.conn.call('log.append', { kind: 'request.session.rename', payload: { hsid: mine, name: '   ' } }))).toEqual({ hsid: mine, name: null, changed: true });
     expect((ok(await h2.conn.call('status')) as { sessionNames?: unknown }).sessionNames).toEqual([]);
+  }, 60_000);
+
+  it('8.2:session-hide request.session.hide: the human device removes its own ended session (request row, then session.hidden), status.sessionsHidden shows only its own, a repeat writes nothing, the state survives a kernel restart, a later session.open clears it; another principal NOT_FOUND; agent, mod and voice FORBIDDEN{kernel-owned}; session and read token by the matrix', async () => {
+    const r = await rig();
+    const K = r.d.kernelPrincipal;
+    const human = r.creds.get('human')!.principalId;
+    const mine = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ1';
+    const theirs = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ2';
+    await r.d.log.append({ kind: 'session.open', principal: K, session: mine, payload: { hsid: mine, by: human, cwd: '/tmp/x', backend: 'claude-code' } });
+    await r.d.log.append({ kind: 'session.open', principal: K, session: theirs, payload: { hsid: theirs, by: 'p:zzzzzzzz/other', cwd: '/tmp/y', backend: 'claude-code' } });
+    const m = mintReadToken(r.home, r.root, { principalId: `p:${r.root.ns}/console`, ttlMs: 60_000 });
+    const before = r.d.log.head().seq;
+    const payload = { hsid: mine, hidden: true };
+    for (const cls of ['agent', 'mod', 'voice'] as const) {
+      const s = await asDevice(r, cls);
+      expect(errOf(await s.conn.call('log.append', { kind: 'request.session.hide', payload })), cls).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
+      await s.conn.close();
+    }
+    for (const s of [await asDevice(r, 'session'), await asToken(r, m.token)]) {
+      expect(errOf(await s.conn.call('log.append', { kind: 'request.session.hide', payload }))).toMatchObject({ c: 'FORBIDDEN', reason: 'matrix' });
+    }
+    const h = await asDevice(r, 'human');
+    expect(errOf(await h.conn.call('log.append', { kind: 'request.session.hide', payload: { hsid: theirs, hidden: true } }))).toMatchObject({ c: 'NOT_FOUND' });
+    expect(errOf(await h.conn.call('log.append', { kind: 'request.session.hide', payload: { hsid: mine, hidden: 'yes' } }))).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+    expect(errOf(await h.conn.call('log.append', { kind: 'request.session.hide', payload, extra: 1 }))).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+    await settle();
+    expect(rows(r.home).slice(before).every((x) => x.kind.startsWith('socket.'))).toBe(true);
+    expect(ok(await h.conn.call('log.append', { kind: 'request.session.hide', payload }))).toEqual({ hsid: mine, hidden: true, changed: true });
+    expect(ok(await h.conn.call('log.append', { kind: 'request.session.hide', payload }))).toEqual({ hsid: mine, hidden: true, changed: false });
+    await settle();
+    expect(rows(r.home).slice(before).filter((x) => !x.kind.startsWith('socket.')).map((x) => [x.kind, x.env.payload])).toEqual([
+      ['request.session.hide', { hsid: mine, hidden: true }],
+      ['session.hidden', { hsid: mine, hidden: true }],
+    ]);
+    expect((ok(await h.conn.call('status')) as { sessionsHidden?: unknown }).sessionsHidden).toEqual([mine]);
+    const a = await asDevice(r, 'agent');
+    expect(Object.hasOwn(ok(await a.conn.call('status')), 'sessionsHidden')).toBe(false); // the human class only
+    await h.conn.close();
+    await r.d.shutdown('signal');
+    const d2 = await startDaemon({ home: r.home, idleMs: 60_000, kernelSigner: r.kernel, rootAuthority: r.root, clock: () => r.now.t });
+    cleanups.push(() => d2.shutdown('signal'));
+    const h2 = await connectGnomon({ socketPath: d2.pidfile.socketPath, client: CLIENT, serverKey: r.pin, device: r.creds.get('human')! });
+    cleanups.push(() => h2.conn.close());
+    expect((ok(await h2.conn.call('status')) as { sessionsHidden?: unknown }).sessionsHidden).toEqual([mine]); // the boot replay
+    // a resume that reuses the hsid writes session.open again: hidden clears (Aegis condition 2)
+    await d2.log.append({ kind: 'session.open', principal: K, session: mine, payload: { hsid: mine, by: human, cwd: '/tmp/x', backend: 'claude-code' } });
+    await settle();
+    expect((ok(await h2.conn.call('status')) as { sessionsHidden?: unknown }).sessionsHidden).toEqual([]);
   }, 60_000);
 
   it('TD-2026-10-23-939 follow-up request.rules.revoke: the human (gui or device) revokes an always rule with no presence (kernel-signed approval.rule.revoked); agent, mod and voice never; an unknown rule is NOT_FOUND', async () => {

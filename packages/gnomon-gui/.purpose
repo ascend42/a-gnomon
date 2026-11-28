@@ -1217,6 +1217,44 @@ components:
       session.rename "Rename session" (not in BLOCK_SAFE_COMMANDS). Trusted
       gestures only. The title tooltip shows the full title and the hsid.
       Test: test/rename.test.ts.
+  gui-session-hide:
+    description: >-
+      8.2:session-hide (T-2026-11-28-002; TD-2026-11-28-518 one press,
+      TD-2026-11-28-897; Aegis item 2 conditions 3, 4, 6). core/hide.ts
+      (PURE): hideRequest (log.append request.session.hide{hsid, hidden}),
+      planRemove (ended/failed/orphaned hide at once, a live row is
+      stop-then-hide), RemovedLines (the in-place "Removed · Undo" line for
+      UNDO_MS = 8000 on an injected clock), StopThenHide (sessions stopped
+      from their key, handed back once not live), matchesSearch (hidden left
+      out unless Show removed), isRemoveKey (Delete/Backspace on a focused row
+      button only, no modifier, never a field), removedNote ("may still be
+      running" for an orphan with probe stale-boot/unattributable and action
+      none). core/store.ts: status.sessionsHidden is the authority as of
+      status.log.seq (setHiddenStatus); newer session.hidden / session.open
+      rows go over it (isHidden, hiddenCount); groups({includeHidden}) marks
+      rows hidden and leaves them out by default; cards, visibleCards and
+      pending counts never read hidden. ui/app.ts: railRowEl wraps each row
+      (.srow) with a quiet remove key beside the button on hover/focus, at most 46% of the row so it never covers its centre ("stop &
+      remove" on a live row, which sends session.stop then the hide),
+      the undo line kept in place (Active for a stopped row), "Show removed
+      (N)" at the foot with Restore, focus kept across repaints (Undo after a
+      keyboard remove), the header's #chead-removed "Removed from the
+      sidebar · Restore", palette session.remove "Remove from sidebar" (not
+      block-safe). Trusted gestures only; no confirm dialog. Preview fixture
+      sessions-removed; the fake kernel serves the hide and session.stop.
+      Rework (Aegis I-2 N-1 N-4 P-1, Mika B1-B8): "Remove" / "Stop and
+      remove" / "Stopping…" (title + " (Delete)"); Delete on a live row only
+      focuses its key (removeKeyPlan); "Stopped and removed · Show again";
+      RemovedLines pause/resume on hover or person-moved focus, expiry moves
+      focus to the next row and says it once in #toast-say; "▸ Removed" toggle
+      like Past; a note wraps to a second line; no strike-through; the head's
+      meta " · removed" (leftover room only, as "started") and the
+      transcript line's Restore replace the refused chead-removed group;
+      StopThenHide drops an hsid opened again; singlePress on remove, Undo,
+      Restore; a click with detail 2 renames (the list rename input no longer
+      passes spellcheck/autocomplete to h(), which threw).
+      Tests: test/session-hide.test.ts, test/session-hide-browser.test.ts
+      (real Chrome, shots with GNOMON_SHOTS_DIR).
   gui-model-picker:
     description: >-
       Founder ask 2026-10-20 ("is there no way to change the model of what

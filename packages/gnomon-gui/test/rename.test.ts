@@ -94,7 +94,8 @@ describe('page wiring (source read; no DOM in the repo)', () => {
   it('double-click / pencil in the header, double-click / F2 in the list, all trusted gestures; the rail holds still while renaming', () => {
     expect(app).toContain("$('transcript-title').addEventListener('dblclick', (e) => startRename(focused, 'head', e.isTrusted));");
     expect(app).toContain("$('rename-btn').addEventListener('click', (e) => startRename(focused, 'head', e.isTrusted));");
-    expect(app).toContain("$('session-list').addEventListener('dblclick'");
+    // Aegis P-1 (8.2): the list renames on the click with detail 2 (a dblclick never reached a repainted row)
+    expect(app).toContain("if (b && (e as MouseEvent).detail === 2 && !b.closest('.is-removed')) return startRename(b.dataset.hsid || null, 'list', e.isTrusted);");
     expect(app).toContain("=== 'F2'");
     expect(app).toContain("if (renaming?.where === 'list') return void (sessionsDirty = true);");
     expect(app).toContain('if (!trusted || !s || renaming) return;');
