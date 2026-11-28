@@ -13,6 +13,10 @@ deskModSuite({
   // registered by a-neurons src/mcp/server.ts
   serverTools: ['neuron_search', 'neuron_get', 'neuron_related', 'neuron_write', 'source_ingest', 'source_note', 'source_frames', 'source_get', 'inbox_list', 'recipe_run', 'artifact_write', 'vault_status'],
   env: ['NEURONS_VAULT'],
+  // T-2026-11-28-004: the vault is the server's write root (mod-mcp profile), and it pulls and pushes with the git sign-in
+  writeEnv: ['NEURONS_VAULT'],
+  credentials: ['git'],
+  version: '1.2.0',
   offerFixtures: ['search-the-brain', 'capture-a-learning', 'capture-a-decision'],
   negativeFixtures: ['undeclared-kind'],
   phases: ['diverge', 'synthesize', 'commit'],
