@@ -118,8 +118,8 @@ export function isRemoveKey(e: { key: string; metaKey?: boolean; ctrlKey?: boole
   if (e.key !== 'Delete' && e.key !== 'Backspace') return false;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return false;
   if (!target || target.isContentEditable) return false;
+  // a row button only: an input (the rename field, search), a textarea or anything else is never a row
   const tag = (target.tagName ?? '').toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false;
   return tag === 'BUTTON' && typeof target.dataset?.hsid === 'string' && target.dataset.hsid !== '';
 }
 

@@ -277,6 +277,10 @@ let showRemoved = false;
 const removedLines = new RemovedLines(() => Date.now());
 const stopThenHide = new StopThenHide();
 let removedTimer: ReturnType<typeof setTimeout> | null = null;
+/** a live row stopped by "Stop and remove" keeps its undo line in Active, where the person pressed (not in Past) */
+const undoInActive = new Set<string>();
+/** after a keyboard remove or restore, the key to focus once the rail is painted again (a kernel row repaints it) */
+let railFocus: string | null = null;
 const follow = new Follow(); // stickiness: core/follow.ts (unit-tested)
 /** founder report 2026-10-23: only the user's own scroll changes stickiness (core/follow.ts scrollEvent) */
 const intent = new ScrollIntent();
@@ -1091,13 +1095,16 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}` }, removedText !== undefined ? removedText : `${mic}${note.text}`),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : {}) }, removedText !== undefined ? removedText : `${mic}${note.text}`),
   ) as unknown as HTMLElement;
 }
 function paintSessions(): void {
   // #gui-session-rename: a list rename holds the rail still (a repaint would drop the input); it repaints on settle
   if (renaming?.where === 'list') return void (sessionsDirty = true);
   const list = $('session-list');
+  // #gui-session-hide: a repaint keeps keyboard focus on the same row or key (a kernel row repaints the rail)
+  const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
+  const keepFocus = had ? (['hsid', 'remove', 'unhide'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
   clear(list);
   const q = ($('session-search') as HTMLInputElement).value.trim().toLowerCase();
   // #gui-session-hide: a removed session leaves the lists (search included) unless it still shows its undo line in
@@ -1105,8 +1112,10 @@ function paintSessions(): void {
   const all = store.groups({ includeHidden: true }).map((g) => ({ ...g, hue: groupHue(g.repo, g.sessions.filter((s) => !s.hidden)) }));
   const inPlace = (s: RailRow): boolean => !s.hidden || removedLines.showing(s.hsid);
   const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
-  const active = groups.map((g) => ({ ...g, sessions: splitActivePast(g.sessions).active })).filter((g) => g.sessions.length);
-  const past = groups.flatMap((g) => splitActivePast(g.sessions).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  const held = (s: RailRow): boolean => s.hidden && undoInActive.has(s.hsid) && removedLines.showing(s.hsid);
+  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
+  const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  for (const h of [...undoInActive]) if (!stopThenHide.has(h) && !removedLines.showing(h)) undoInActive.delete(h);
   const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
   list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
   for (const g of active) for (const s of g.sessions) list.appendChild(railRowEl(s, g.hue));
@@ -1117,6 +1126,14 @@ function paintSessions(): void {
     list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle removed-toggle', type: 'button', 'data-removed-toggle': '1', 'aria-expanded': String(showRemoved) }, h(doc, 'span', null, showRemovedLabel(showRemoved, removed.length))) as unknown as Node);
     if (showRemoved) for (const { s, hue, repo } of removed) if (matchesSearch(s, repo, sessionTitle(s), q, true)) list.appendChild(railRowEl(s, hue));
   } else showRemoved = false;
+  if (!railFocus && keepFocus) list.querySelector<HTMLElement>(keepFocus)?.focus();
+  if (railFocus) {
+    const k = list.querySelector<HTMLElement>(railFocus);
+    if (k) {
+      k.focus();
+      railFocus = null;
+    }
+  }
   // one timer: the next undo line to go repaints the rail
   if (removedTimer) clearTimeout(removedTimer);
   removedTimer = null;
@@ -1153,11 +1170,13 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
   if (plan.kind === 'stop-then-hide') {
     if (!client) return notice('not connected: nothing was changed', 'fail', { source: 'hide' });
     stopThenHide.add(s.hsid);
+    undoInActive.add(s.hsid);
     paintSessions();
     try {
       await client.call('session.stop', { hsid: s.hsid });
     } catch (err) {
       stopThenHide.cancel(s.hsid);
+      undoInActive.delete(s.hsid);
       paintSessions();
       return notice(err instanceof RpcError ? refusalText(err.refusal) : 'the session was not stopped', 'fail', { source: 'hide' });
     }
@@ -1165,8 +1184,8 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
   }
   removedLines.mark(s.hsid);
   if (await sendHide(s.hsid, true, trusted)) {
+    if (refocus) railFocus = `[data-removed="${CSS.escape(s.hsid)}"] [data-unhide]`;
     paintSessions();
-    if (refocus) $('session-list').querySelector<HTMLElement>(`[data-removed="${CSS.escape(s.hsid)}"] [data-unhide]`)?.focus();
   } else {
     removedLines.clear(s.hsid);
     paintSessions();
@@ -1182,12 +1201,12 @@ function finishStopThenHide(): void {
     });
   }
 }
-async function restoreSession(hsid: string, trusted: boolean): Promise<void> {
+async function restoreSession(hsid: string, trusted: boolean, refocus = true): Promise<void> {
   if (await sendHide(hsid, false, trusted)) {
     removedLines.clear(hsid);
+    if (refocus) railFocus = `button[data-hsid="${CSS.escape(hsid)}"]`;
     paintSessions();
     paintChatHead();
-    $('session-list').querySelector<HTMLElement>(`button[data-hsid="${CSS.escape(hsid)}"]`)?.focus();
   }
 }
 
@@ -4565,7 +4584,7 @@ function wire(): void {
     }
   });
   $('chead-restore').addEventListener('click', (e) => {
-    if (focused) void restoreSession(focused, e.isTrusted);
+    if (focused) void restoreSession(focused, e.isTrusted, false);
   });
   $('transcript-title').addEventListener('dblclick', (e) => startRename(focused, 'head', e.isTrusted));
   $('rename-btn').addEventListener('click', (e) => startRename(focused, 'head', e.isTrusted));

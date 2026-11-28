@@ -270,6 +270,8 @@ export class GuiStore {
     this.#transcripts.clear();
     this.kernelFeed.length = 0;
     this.cards.clear();
+    this.#hiddenRows.clear(); // #gui-session-hide: the next status read gives the authority again
+    this.#hiddenAuthority = { set: new Set(), asOf: -1 };
     this.#cardSeq = 0;
     this.head = 0;
     this.rowsSeen = 0;
