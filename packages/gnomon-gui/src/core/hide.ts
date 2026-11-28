@@ -1,7 +1,7 @@
 /**
  * @symbol #gui-session-hide
  *
- * #gui-session-hide (8.2:session-hide, TD-2026-11-28-518 seamless and -897): the human removes a session from the
+ * #gui-session-hide (8.2:session-hide, TD-2026-11-28-518 and -897): the human removes a session from the
  * sidebar with ONE press and no confirm dialog. PURE: the request, the plan for a press, the in-place undo window, the
  * "Stop and remove" follow-through, the search filter and the key rule; ui/app.ts mounts them.
  *
