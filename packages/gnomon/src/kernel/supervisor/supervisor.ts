@@ -150,6 +150,7 @@ import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer } from './kernel-mcp.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
+import { relayStderrDir } from '../modhost/mcp-relay-stderr.js';
 import type { RelaySpec } from '../desk/mcp-passthrough.js';
 import { bridgeHeld, MOD_BRIDGE_ENTRY, MOD_BRIDGE_LIMITS, MOD_BRIDGE_SERVER, modBridgeAnswer, newBridgeRate, type BridgeRate, type BridgeSession, type ModBridge } from '../modhost/mcp-bridge.js';
 import { RowFold } from '../modhost/fold.js';
@@ -1335,6 +1336,8 @@ export class SessionSupervisor {
           notify: (server, message) => void this.#write(s, drv.mcpMessageLine!(`relay-${randomUUID()}`, server, message), { channel: 'mod-mcp-relay', server }).catch(() => undefined),
           roots: () => roots,
           event: (name, data) => port.event(name, { hsid, ...data }),
+          // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
+          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
           ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string) => port.reapprove!(spec, why) } : {}),
         });
         s.relay = { r: relay, dirs };

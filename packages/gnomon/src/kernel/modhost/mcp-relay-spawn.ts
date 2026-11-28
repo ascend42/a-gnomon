@@ -215,7 +215,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
   const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
   void attempt;
-  const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', () => resolve());
     child.once('error', (e) => reject(e));

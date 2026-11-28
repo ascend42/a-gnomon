@@ -32,6 +32,12 @@ components:
       rule for extended servers, the mod git snapshot (user.*, known_hosts,
       BatchMode) for credentials, then the mod-mcp profile. Never a stdio
       fallback. Events mcp.relay.{started,failed,refused} (names only).
+      Item 5 (mcp-relay-stderr.ts RelayStderr): the server's stderr is piped
+      and drained continuously, redacted (URL userinfo, launch-env values),
+      kept in a 50-line / 8 KiB ring whose 400-char tail rides on
+      mcp.relay.failed{stderr}, and written in full to
+      <home>/logs/mcp-relay/<hsid>/<server>.log (0600, 256 KiB cap per
+      server per session, newest 20 session dirs kept).
     path: src/kernel/modhost/mcp-relay.ts
     type: module
     tags: [gnomon, kernel, modhost, mcp, paradigm-8]
