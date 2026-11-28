@@ -107,7 +107,7 @@ describe('external drives (/Volumes; addendum (3))', () => {
     const stat = (p: string): { dev: number; ino: number } => ({ dev: p.startsWith('/Volumes') ? 1 : 1, ino: 1 });
     // the realpath step needs the path on disk: the seam check runs in verify for a pinned real; here the place check reports the missing drive
     expect(checkWriteRootPlace(fake, { ...t.place, stat }).ok).toBe(false);
-    expect((checkWriteRootPlace(fake, { ...t.place, stat }) as { why: string }).why).toMatch(/drive not connected/);
+    expect((checkWriteRootPlace(fake, { ...t.place, stat }) as { why: string }).why).toMatch(/^drive Ext isn't connected: connect it, and the next new session starts it/);
   });
   it('a network or read-only or unknown filesystem is refused (mount table seam)', () => {
     const d = drive();
@@ -132,9 +132,9 @@ describe('external drives (/Volumes; addendum (3))', () => {
     const r = pinWriteRoot('V', path.join(t.userHome, 'v'), t.place);
     if (!r.ok) throw new Error(r.why);
     const remounted = { ...r.pin, mount: '/Volumes/Ext', dev: r.pin.dev + 1 };
-    expect(verifyWriteRootPin(remounted, path.join(t.userHome, 'v'), t.place)).toMatch(/drive remounted: approve again/);
+    expect(verifyWriteRootPin(remounted, path.join(t.userHome, 'v'), t.place)).toBe('drive Ext was reconnected: allow its card in the stack to start it again');
     const gone = { ...r.pin, real: '/Volumes/NotMounted/vault', mount: '/Volumes/NotMounted' };
-    expect(verifyWriteRootPin(gone, '/Volumes/NotMounted/vault', t.place)).toBe('drive not connected');
+    expect(verifyWriteRootPin(gone, '/Volumes/NotMounted/vault', t.place)).toBe("drive NotMounted isn't connected: connect it, and the next new session starts it");
   });
 });
 
@@ -148,7 +148,7 @@ describe('the pin at spawn (Aegis condition 3)', () => {
     expect(verifyWriteRootPin(r.pin, v, t.place)).toBeNull();
     fs.renameSync(v, `${v}.real`);
     fs.symlinkSync(`${v}.real`, v);
-    expect(verifyWriteRootPin(r.pin, v, t.place)).toMatch(/approve again|link/);
+    expect(verifyWriteRootPin(r.pin, v, t.place)).toMatch(/now points somewhere else|replaced by a link/);
   });
   it('a write root replaced by a new directory (new inode) refuses', () => {
     const t = tmp();
@@ -159,14 +159,14 @@ describe('the pin at spawn (Aegis condition 3)', () => {
     fs.rmSync(v, { recursive: true });
     fs.mkdirSync(path.join(t.userHome, 'spacer'));
     fs.mkdirSync(v);
-    expect(verifyWriteRootPin(r.pin, v, t.place)).toMatch(/replaced|approve again/);
+    expect(verifyWriteRootPin(r.pin, v, t.place)).toMatch(/replaced/);
   });
   it('an env value that now points elsewhere refuses', () => {
     const t = tmp();
     for (const d of ['a', 'b']) fs.mkdirSync(path.join(t.userHome, d));
     const r = pinWriteRoot('V', path.join(t.userHome, 'a'), t.place);
     if (!r.ok) throw new Error(r.why);
-    expect(verifyWriteRootPin(r.pin, path.join(t.userHome, 'b'), t.place)).toMatch(/elsewhere/);
+    expect(verifyWriteRootPin(r.pin, path.join(t.userHome, 'b'), t.place)).toBe('its folder now points somewhere else: allow its card in the stack after checking it');
   });
 });
 
@@ -320,16 +320,17 @@ describe('the card lines of a grant (Aegis condition 7, addendum 11)', () => {
     fs.mkdirSync(path.join(v, '.obsidian'), { recursive: true });
     const g = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [], keychain: true });
     expect(g.lines).toEqual([
-      `writes ${v} (from NEURONS_VAULT)`,
-      `Obsidian runs plugins from ${path.join(v, '.obsidian', 'plugins')}; this server can write there (git pull)`,
-      'only this server can write it; agents reach it through its tools',
-      `uses your git sign-in (ssh agent, keychain) to pull and push ${v}; first-party mod: the code that runs is the launch shown above`,
+      `can change files in ${v} (the folder NEURONS_VAULT names)`,
+      `this server can change your Obsidian plugins (${path.join(v, '.obsidian', 'plugins')}), and Obsidian runs them as code; a git pull can update them`,
+      "your sessions can't write these folders directly; only this server can, through its tools",
+      `uses your git sign-in (ssh agent, keychain) to pull and push ${v}`,
+      'first-party mod: what runs is the command shown above',
     ]);
     expect(g.credentials).toEqual(['git']);
     expect(planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'local', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [] }).credentials).toEqual([]);
     const bad = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => ['origin'] });
     expect(bad.credentials).toEqual([]);
-    expect(bad.lines.at(-1)).toMatch(/not granted: remote origin/);
+    expect(bad.lines.at(-1)).toBe('git sign-in not given: remote origin has a password or token in its URL; remove it there to allow sign-in');
     expect(() => planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: [], tier: 'first-party', env: { NEURONS_VAULT: t.userHome }, place: t.place })).toThrow(/write root/);
   });
 });
@@ -368,7 +369,7 @@ describe('Aegis review fixes (I3, I4, I5, N4, N5, N6, N8)', () => {
     const v = path.join(t.userHome, 'vault');
     fs.mkdirSync(v);
     const g = planGrant({ writeEnv: ['V'], credentials: ['git'], tier: 'first-party', env: { V: v }, place: t.place, remotes: () => [], keychain: false });
-    expect(g.lines.at(-1)).toMatch(/^uses your git sign-in \(ssh agent\) to pull/);
+    expect(g.lines.at(-2)).toMatch(/^uses your git sign-in \(ssh agent\) to pull/);
   });
   it('N5: credentials never stand without a pinned write root', () => {
     const m = manifest({ command: true, env: ['NEURONS_VAULT'], writeEnv: ['NEURONS_VAULT'], credentials: ['git'] }).manifest;
@@ -390,7 +391,7 @@ describe('Aegis review fixes (I3, I4, I5, N4, N5, N6, N8)', () => {
     const spec = { mod: 'gnomon.x', server: 'gm_gnomon_x', launch: { command: '/bin/true', args: [], env: { V: vault } }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [pinned.pin], credentials: [] as Array<'git'> }, ungranted: [], extended: true };
     let spawned = false;
     const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: {}, projectDir: cwd, roots: [cwd], platform: 'darwin', index: 0, spawn: (() => { spawned = true; throw new Error('no'); }) as never };
-    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/the session can write .* so this server would not be the only writer/);
+    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/is one your sessions can also change .*: choose a folder outside your session folders in Mods/);
     expect(spawned).toBe(false);
   });
 });

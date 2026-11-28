@@ -200,13 +200,13 @@ describe('#mod-mcp-relay rules', () => {
   });
 
   it('a refused spawn answers with the readable reason and never falls back', async () => {
-    const r = rig({ refuse: new RelayRefused('write root NEURONS_VAULT: drive not connected', true) });
+    const r = rig({ refuse: new RelayRefused("drive Vault isn't connected: connect it, and the next new session starts it", true) });
     init(r);
     await waitFor(() => r.answers.length === 1);
-    expect((answerOf(r, 'c-init')?.error as { message: string }).message).toContain('drive not connected');
-    expect(r.events.find((e) => e.name === 'mcp.relay.refused')?.data.why).toContain('drive not connected');
+    expect((answerOf(r, 'c-init')?.error as { message: string }).message).toContain("drive Vault isn't connected");
+    expect(r.events.find((e) => e.name === 'mcp.relay.refused')?.data.why).toContain("drive Vault isn't connected");
     r.relay.onMessage(S, 'c-list', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    expect((answerOf(r, 'c-list')?.error as { message: string }).message).toContain('drive not connected');
+    expect((answerOf(r, 'c-list')?.error as { message: string }).message).toContain("drive Vault isn't connected");
     expect(r.spawns).toBe(1);
   });
 

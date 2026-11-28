@@ -97,7 +97,7 @@ describe('G-SBX-08 (text) the generated session profile', () => {
     expect(g.paths).toContain(path.join(w.cwd, '.git', 'config.worktree'));
     const re = g.filters.filter((f) => f.startsWith('(regex'));
     expect(re.some((f) => f.includes('/modules/.*/(hooks|info)'))).toBe(true);
-    expect(re.some((f) => f.includes('/modules/.*/config$'))).toBe(true);
+    expect(re.some((f) => f.includes('/modules/.*/(config|commondir)$'))).toBe(true);
   });
   it('a path SBPL cannot express refuses the whole profile (fail closed)', () => {
     w = sessionWorld();

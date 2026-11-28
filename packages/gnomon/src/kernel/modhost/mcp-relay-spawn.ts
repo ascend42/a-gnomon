@@ -134,7 +134,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   // 1. the pins
   for (const pin of spec.grant.writeRoots) {
     const why = verifyWriteRootPin(pin, spec.launch.env[pin.env], place);
-    if (why) throw new RelayRefused(`write root ${pin.env}: ${why}`, true);
+    if (why) throw new RelayRefused(why, true);
   }
   const notes: string[] = [];
   const dirs: string[] = [];
@@ -150,7 +150,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   // write it" would be false, and the agent could steer the server's git through the root's own .git/config
   for (const pin of spec.grant.writeRoots) {
     const hit = writable.find((w) => within(w, pin.real) || within(pin.real, w));
-    if (hit) throw new RelayRefused(`write root ${pin.env}: the session can write ${hit}, so this server would not be the only writer`);
+    if (hit) throw new RelayRefused(`its folder ${pin.real} is one your sessions can also change (${hit}): choose a folder outside your session folders in Mods`);
   }
   // 2. an extended server's code integrity
   if (spec.extended) {

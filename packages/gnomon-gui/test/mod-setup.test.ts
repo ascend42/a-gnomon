@@ -268,6 +268,9 @@ describe('#gui-mod-setup the relay\'s refusal (T-2026-11-28-004)', () => {
     const line = r.all().find((e) => e.tag === 'p' && e.text.startsWith('not started:'));
     expect(line?.text).toBe('not started: write root NEURONS_VAULT: drive remounted: approve again');
     expect(line?.attrs.get('role')).toBe('status');
+    // Mika (item-4): the MCP line above never says it is passed on while the kernel refuses it
+    expect(r.text).toContain('gm_gnomon_neurons · not passed to new sessions (see below)');
+    expect(r.text).not.toContain('gm_gnomon_neurons · passed to new sessions');
     const quiet = mod('gnomon.neurons', [], {});
     (quiet.mcp as Record<string, unknown>).launch = 'ok';
     expect(row(painted(statusOf(quiet)), 'gnomon.neurons').all().some((e) => e.tag === 'p' && e.text.startsWith('not started:'))).toBe(false);

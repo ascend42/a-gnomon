@@ -303,7 +303,34 @@ export const OFFER_ID = `offer:${ulid('offer constellation')}`;
 const OFFER_MUTED_ID = `offer:${ulid('offer neurons 1')}`;
 const OFFER_QUIET_ID = `offer:${ulid('offer neurons 2')}`;
 
-function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long' } = {}): Chain {
+// T-2026-11-28-004 (Mika item-4 review): the setup card of a mod server behind the relay, its lines from the kernel's
+// real setupCardLines output (test/mcp-setup.test.ts), paths swapped for preview ones on a drive
+const RELAY_DETAIL = { action: 'mod.mcp.setup', mods: [{ name: 'gnomon.neurons', server: 'gm_gnomon_neurons', from: 'user::neurons', source: 'user', envNames: ['NEURONS_VAULT'], edited: [], launchHash: 'hmac-sha256:9a1b2c3d' }], rootRows: [], rootDecisions: ['allow'] };
+const RELAY_CARD = cardOf({ name: 'mod setup relay', kind: 'grant', hsid: null, requestedBy: HUMAN_PRINCIPAL, lines: [
+  "Set up mod gnomon.neurons's MCP server from your Claude Code config",
+  "requested via: the Gnomon app, on your own connection",
+  "mod 1 of 1: gnomon.neurons:",
+  "  │ set how mod gnomon.neurons launches its MCP server gm_gnomon_neurons, from your neurons server",
+  "  │ from your ~/.claude.json (every project)",
+  "  │ runs /opt/homebrew/bin/node /Users/me/neurons/dist/cli/main.js mcp",
+  "  │ runs outside your sessions, in its own sandbox: the same folders and network a session can reach, but not a session's own files (and, once it can change a folder or use your git sign-in, not a session's temp folders or transcripts either); agents use it only through its tools",
+  "  │ env names NEURONS_VAULT (values not shown)",
+  "  │ env values stay in Gnomon's own store, which sessions cannot read; they never reach the session's mcp.json",
+  "  │ its other tools ask like any tool (cards and Always rules); Gnomon adds no allow rule, and its tool descriptions are the server's words, not Gnomon's",
+  "  │ launch hmac-sha256:9a1b2c3d",
+  "  │ command /opt/homebrew/bin/node",
+  "  │ can change files in /Volumes/Vault/neurons (the folder NEURONS_VAULT names)",
+  "  │ on drive Vault: if you eject and reconnect it, you'll be asked to allow this again",
+  "  │ this server can change your Obsidian plugins (/Volumes/Vault/neurons/.obsidian/plugins), and Obsidian runs them as code; a git pull can update them",
+  "  │ your sessions can't write these folders directly; only this server can, through its tools",
+  "  │ uses your git sign-in (ssh agent, keychain) to pull and push /Volumes/Vault/neurons",
+  "  │ first-party mod: what runs is the command shown above",
+  "  │ every new session in every repo starts this command as you, in its own sandbox outside the session",
+  "  └ end of mod 1 of 1: gnomon.neurons",
+  "Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; a server that changes before you allow is skipped and named; deny changes nothing"
+], extra: [{ type: 'root-rows', rootDecisions: ['allow'], detail: RELAY_DETAIL }], detail: RELAY_DETAIL, decisions: ['allow', 'deny'] }) as Record<string, unknown> & { cardId: string };
+
+function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long' } = {}): Chain {
   const c = new Chain();
   // the previous boot: twelve past sessions
   c.add(T('08:00', '2026-10-06'), 'daemon.start', { version: '8.0.0', pid: 3110 });
@@ -395,6 +422,7 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extr
   // #gui-mcp-servers: the root card Settings › MCP servers raised (⊙ gnomon family), waiting in the stack (Mika's shots)
   if (o.mcpCard) c.add(T('14:07:40'), 'approval.request', { card: MCP_CARD, flags: [] }, {});
   // #batch-card: one root card for four servers, its body scrolls inside the card (Mika's shots)
+  if (o.relayCard) c.add(T('14:09:10'), 'approval.request', { card: RELAY_CARD, flags: [] }, {});
   if (o.mcpBatch) c.add(T('14:08:10'), 'approval.request', { card: MCP_BATCH_CARD, flags: [] }, {});
   if (o.extraCards)
     EXTRA_CARDS.forEach((card, i) => {
@@ -824,7 +852,7 @@ const loopsFx = (name: string, title: string, kind: 'desk' | 'paused' | 'many' |
  * user-scope, one-press candidate. paradigm-context: a plugin matched by name only (review only). ledger: a local
  * candidate (review only, the scope line) and a repo .mcp.json server (a disabled row). workshop: configured.
  */
-function modSetupStatus(o: { pending?: boolean } = {}): Record<string, unknown> {
+function modSetupStatus(o: { pending?: boolean; refused?: string } = {}): Record<string, unknown> {
   const H = (c: string): string => `sha256:${c.repeat(64)}`;
   const cfg = (env: string[] = [], secret: string[] = []) => ({ command: true, args: true, env, secret });
   const offer = (o: Record<string, unknown>) => ({ plugin: null, match: 'name', realCommand: null, envNames: [], envDropped: [], envSecret: [], problem: null, scopeNote: null, oneTap: false, preselected: false, ...o });
@@ -842,7 +870,7 @@ function modSetupStatus(o: { pending?: boolean } = {}): Record<string, unknown> 
           offer({ declId: 'local:/Users/matt/code/billing:ledger', name: 'ledger', source: 'local', command: node, realCommand: real, args: ['/Users/matt/code/ledger/dist/mcp.js'], scopeNote: 'was for folder billing only (/Users/matt/code/billing); a mod launch applies to every repo' }),
           offer({ declId: 'project:/Users/matt/code/billing:ledger', name: 'ledger', source: 'project', command: node, args: ['./tools/ledger.js'], problem: "it comes from a repo's .mcp.json, written by the repo: a mod's launch applies to every repo, so it is never copied" }),
         ] }),
-        m('gnomon.neurons', 'gm_gnomon_neurons', { configurable: cfg(['NEURONS_VAULT', 'NEURONS_TOKEN'], ['NEURONS_TOKEN']), command: 'neurons', args: ['mcp'], launch: 'needs-config', ...(o.pending ? { setupPending: 'card:01PREVIEWSETUP0000000000000' } : {}), setup: [
+        m('gnomon.neurons', 'gm_gnomon_neurons', { configurable: cfg(['NEURONS_VAULT', 'NEURONS_TOKEN'], ['NEURONS_TOKEN']), command: 'neurons', args: ['mcp'], launch: o.refused ? 'ok' : 'needs-config', ...(o.refused ? { relayRefused: o.refused, overridden: true } : {}), ...(o.pending ? { setupPending: 'card:01PREVIEWSETUP0000000000000' } : {}), setup: [
           offer({ declId: 'user::neurons', name: 'neurons', source: 'user', command: node, realCommand: real, args: ['/Users/matt/code/a-neurons/dist/cli/main.js', 'mcp'], envNames: ['NEURONS_VAULT'], envDropped: ['NEURONS_DEBUG'], oneTap: true, preselected: true }),
         ] }),
         m('gnomon.paradigm-context', 'gm_gnomon_paradigm-context', { configurable: cfg(), command: 'paradigm-context', args: [], launch: 'needs-config', setup: [
@@ -864,6 +892,8 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'mods-setup-mcp': fixture('mods-setup-mcp', 'Settings › MCP servers: the mod servers that need setup point at Mods', deskChain(), { ...statusOf(VOICE_RUNNING), ...SETTINGS_STATUS, ...mcpStatus(), ...modSetupStatus() }, BILLING, false, { open: 'mcp' }),
   'mods-setup-pending': fixture('mods-setup-pending', "The session's line while neurons' setup card waits in the stack", deskChain({ modFail: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus({ pending: true }) }, BILLING),
   'mods-setup-session': fixture('mods-setup-session', "The session's line: two mod servers aren't set up, one failed to start", deskChain({ modFail: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
+  'mods-relay-refused': fixture('mods-relay-refused', "Mods: neurons' server was not started (its drive isn't connected)", deskChain(), { ...statusOf(VOICE_RUNNING), ...modSetupStatus({ refused: "drive Vault isn't connected: connect it, and the next new session starts it" }) }, BILLING, false, { open: 'mods' }),
+  'mods-relay-card': fixture('mods-relay-card', 'The setup card of a mod server behind the relay: its folder on a drive, the Obsidian line and the git sign-in', deskChain({ relayCard: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
   desk: fixture('desk', 'Desk: 5 active, 12 past, the billing chat, 4 cards', deskChain(), statusOf(VOICE_RUNNING), BILLING),
   // #gui-board (boards S1.0, DEV ONLY): the stock engine mounted over the transcript through the real lazy loader,
   // under the kernel's CSP (scripts/preview.mjs). No product code opens a board yet; the reskin is S1.1.

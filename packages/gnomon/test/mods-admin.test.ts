@@ -289,8 +289,8 @@ describe('#mcp-setup through #mods-admin (8.2 fixes item 1)', () => {
     expect(t.admin2.status().installed.find((x) => x.name === 'gnomon.neurons')!.mcp!.setupPending).toBe(res.cardId);
     // T-2026-11-28-004: a write root is shown in full on its own lines (Aegis condition 7); no other field carries it
     const vaultReal = fs.realpathSync.native(path.join(t.root, CANARY));
-    const json = JSON.stringify(card).split(`writes ${vaultReal} (from NEURONS_VAULT)`).join('').split(`pull and push ${vaultReal};`).join('');
-    expect(JSON.stringify(card)).toContain(`writes ${vaultReal} (from NEURONS_VAULT)`);
+    const json = JSON.stringify(card).split(`can change files in ${vaultReal} (the folder NEURONS_VAULT names)`).join('').split(`pull and push ${vaultReal}`).join('');
+    expect(JSON.stringify(card)).toContain(`can change files in ${vaultReal} (the folder NEURONS_VAULT names)`);
     expect(json).not.toContain(CANARY);
     await t.decide(res.cardId as string, 'allow');
     expect(readMcpOverrides(t.home)['gnomon.neurons']).toEqual({ command: t.node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: path.join(t.root, CANARY) } });

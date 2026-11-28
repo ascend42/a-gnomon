@@ -248,9 +248,9 @@ export const RUNS_IN_TEXT: Readonly<Record<McpRunsIn, { sandbox: string; values:
   },
   'mod-mcp': {
     // T-2026-11-28-004 (#mod-mcp-relay): the server runs outside the session under its own mod-mcp profile
-    sandbox: "outside the session, in its own mod-mcp sandbox: the session's repo folders and network, not the session's own files (with a write root or your git sign-in, not its temp folders or transcripts either); agents reach it only through its tools",
+    sandbox: "runs outside your sessions, in its own sandbox: the same folders and network a session can reach, but not a session's own files (and, once it can change a folder or use your git sign-in, not a session's temp folders or transcripts either); agents use it only through its tools",
     values: "env values stay in Gnomon's own store, which sessions cannot read; they never reach the session's mcp.json",
-    starts: 'every new session in every repo starts this command as you, outside the session, under its own mod-mcp sandbox',
+    starts: 'every new session in every repo starts this command as you, in its own sandbox outside the session',
   },
 });
 /** The env names a mod marks secret are never copied (one constant: the card and the GUI say the same). */

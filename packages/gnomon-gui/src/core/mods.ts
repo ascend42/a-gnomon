@@ -524,7 +524,8 @@ export function stateText(m: Pick<InstalledMod, 'state' | 'pausedWhy' | 'uninsta
 export function mcpText(m: Pick<InstalledMod, 'mcp' | 'state'>): string {
   if (!m.mcp) return 'no MCP server';
   if (m.mcp.launch === 'needs-config' && m.state !== 'paused') return `${m.mcp.server} · isn't set up, so sessions don't get it${m.mcp.setupPending ? ' · a setup card waits' : ''}`;
-  const on = m.state === 'paused' ? 'off while paused' : 'passed to new sessions';
+  // Mika (item-4): a server the kernel refused to start is not passed on; the line below the row says why
+  const on = m.state === 'paused' ? 'off while paused' : m.mcp.relayRefused ? 'not passed to new sessions (see below)' : 'passed to new sessions';
   return `${m.mcp.server} · ${on}${m.mcp.overridden ? ' · your launch override' : ''}${m.mcp.configRequested ? ' · a change waits on its card' : ''}`;
 }
 

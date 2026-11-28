@@ -18,7 +18,8 @@
  * pinWriteRoot records `{env, real, dev, ino, mount, fstype}` (override store v3, #mcp-passthrough); verifyWriteRootPin
  * at every spawn: lstat shows a real directory (no symlink), the env value's realpath, the pinned realpath, dev and ino
  * all equal, and for a drive the same mount and fstype. Any mismatch refuses the server with a readable reason (never a
- * fallback to the stdio path); an unmounted drive says "drive not connected", a remount "drive remounted: approve again".
+ * fallback to the stdio path); an unmounted drive says "drive <name> isn't connected: …", a remount "drive <name> was
+ * reconnected: allow its card in the stack …" (notConnected / reconnected).
  *
  * remoteUserinfo: a credential grant is refused when a remote URL of the write root carries a secret in its userinfo
  * (a password, or any userinfo on an http(s)/ftp URL), because git's error lines would print it into tool results.
@@ -37,6 +38,11 @@ export interface WriteRootPin {
   mount: string;
   fstype: string;
 }
+
+/** Mika (item-4 wording): each reason names the drive or folder and the next step; no "write root", no "resolves". */
+export const notConnected = (name: string): string => `drive ${name} isn't connected: connect it, and the next new session starts it`;
+export const reconnected = (name: string): string => `drive ${name} was reconnected: allow its card in the stack to start it again`;
+const driveOf = (p: string): string => p.split('/')[2] ?? 'drive';
 
 export const DRIVE_FSTYPES = Object.freeze(['apfs', 'hfs', 'exfat', 'msdos']);
 
@@ -85,7 +91,7 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
     real = fs.realpathSync.native(value);
     st = fs.lstatSync(real);
   } catch {
-    return { ok: false, why: value.startsWith('/Volumes/') ? 'drive not connected' : 'the write root does not exist' };
+    return { ok: false, why: value.startsWith('/Volumes/') ? notConnected(driveOf(value)) : `its folder ${value} can't be found` };
   }
   if (!st.isDirectory() || st.isSymbolicLink()) return { ok: false, why: 'the write root is not a directory' };
   const stat = i.stat ?? ((p: string) => fs.statSync(p));
@@ -133,7 +139,7 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
     mount = path.join('/Volumes', drive);
     try {
       const dv = stat(mount).dev;
-      if (dv === stat('/Volumes').dev) return { ok: false, why: `drive not connected (/Volumes/${drive} is a folder on the boot disk)` };
+      if (dv === stat('/Volumes').dev) return { ok: false, why: `${notConnected(drive)} (/Volumes/${drive} is only a folder on this Mac's disk)` };
       if (stat(real).dev !== dv) return { ok: false, why: 'the write root is not on the drive it names' };
       const others = ['/', '/System/Volumes/Data', home].map((p) => {
         try {
@@ -144,7 +150,7 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
       });
       if (others.includes(dv)) return { ok: false, why: 'the write root is on the boot disk, not a drive' };
     } catch {
-      return { ok: false, why: 'drive not connected' };
+      return { ok: false, why: notConnected(drive) };
     }
     let line: ReturnType<typeof mountLineOf>;
     try {
@@ -152,7 +158,7 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
     } catch {
       return { ok: false, why: 'the mount table could not be read' };
     }
-    if (!line) return { ok: false, why: 'drive not connected' };
+    if (!line) return { ok: false, why: notConnected(drive) };
     if (!DRIVE_FSTYPES.includes(line.fstype)) return { ok: false, why: `a ${line.fstype || 'unknown'} drive is refused (only local apfs, hfs, exfat or msdos)` };
     if (!line.opts.includes('local')) return { ok: false, why: 'a network drive is refused' };
     if (line.opts.includes('read-only') || line.opts.includes('rdonly')) return { ok: false, why: 'the drive is read-only' };
@@ -172,24 +178,24 @@ export function pinWriteRoot(env: string, value: string, i: PlaceInput): { ok: t
 
 /** The spawn-time check of one pin against the override's current value. null = it holds; otherwise the readable reason. */
 export function verifyWriteRootPin(pin: WriteRootPin, value: string | undefined, i: PlaceInput): string | null {
-  if (value === undefined) return 'the write root is no longer set: approve again';
+  if (value === undefined) return `its folder setting (${pin.env}) is gone: set it up again in Mods`;
   let st: fs.Stats;
   try {
     st = fs.lstatSync(pin.real);
   } catch {
-    return pin.mount !== '/' ? 'drive not connected' : 'the write root is gone: approve again';
+    return pin.mount !== '/' ? notConnected(path.basename(pin.mount)) : "its folder can't be found: allow its card in the stack once it's back";
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) return 'the write root was swapped for a link or a file: approve again';
+  if (st.isSymbolicLink() || !st.isDirectory()) return 'its folder was replaced by a link or a file: allow its card in the stack after checking it';
   let realNow: string;
   try {
     realNow = fs.realpathSync.native(value);
   } catch {
-    return 'the write root does not resolve: approve again';
+    return "its folder can't be found: allow its card in the stack once it's back";
   }
-  if (realNow !== pin.real || fs.realpathSync.native(pin.real) !== pin.real) return 'the write root now resolves elsewhere: approve again';
+  if (realNow !== pin.real || fs.realpathSync.native(pin.real) !== pin.real) return 'its folder now points somewhere else: allow its card in the stack after checking it';
   const place = checkWriteRootPlace(value, i);
   if (!place.ok) return place.why;
-  if (place.dev !== pin.dev || place.ino !== pin.ino || place.mount !== pin.mount || place.fstype !== pin.fstype) return pin.mount !== '/' ? 'drive remounted: approve again' : 'the write root was replaced: approve again';
+  if (place.dev !== pin.dev || place.ino !== pin.ino || place.mount !== pin.mount || place.fstype !== pin.fstype) return pin.mount !== '/' ? reconnected(path.basename(pin.mount)) : 'its folder was replaced: approve again';
   return null;
 }
 
@@ -230,11 +236,12 @@ export function remoteUserinfo(root: string, git: string, env: Readonly<Record<s
 
 /* ── the card (Aegis condition 7, addendum condition 11) ─────────────────── */
 
-export const WRITES_ONLY_LINE = 'only this server can write it; agents reach it through its tools';
-export const writesLine = (real: string, env: string): string => `writes ${real} (from ${env})`;
-export const credentialLine = (roots: readonly string[], keychain: boolean): string => `uses your git sign-in (ssh agent${keychain ? ', keychain' : ''}) to pull and push ${roots.join(', ')}; first-party mod: the code that runs is the launch shown above`;
-export const obsidianLine = (root: string): string => `Obsidian runs plugins from ${path.join(root, '.obsidian', 'plugins')}; this server can write there (git pull)`;
-export const driveLine = (name: string, fstype: string): string => `on drive ${name} (${fstype}); re-approve after a remount`;
+export const WRITES_ONLY_LINE = "your sessions can't write these folders directly; only this server can, through its tools";
+export const writesLine = (real: string, env: string): string => `can change files in ${real} (the folder ${env} names)`;
+/** two lines (Mika): what it uses, then what runs */
+export const credentialLines = (roots: readonly string[], keychain: boolean): string[] => [`uses your git sign-in (ssh agent${keychain ? ', keychain' : ''}) to pull and push ${roots.join(', ')}`, 'first-party mod: what runs is the command shown above'];
+export const obsidianLine = (root: string): string => `this server can change your Obsidian plugins (${path.join(root, '.obsidian', 'plugins')}), and Obsidian runs them as code; a git pull can update them`;
+export const driveLine = (name: string): string => `on drive ${name}: if you eject and reconnect it, you'll be asked to allow this again`;
 
 export interface GrantPlan {
   pins: WriteRootPin[];
@@ -286,7 +293,7 @@ export function planGrant(i: { writeEnv: readonly string[]; credentials: readonl
     lines.push(writesLine(r.pin.real, name));
     if (r.drive) {
       drives.push({ env: name, drive: r.drive, fstype: r.pin.fstype });
-      lines.push(driveLine(r.drive, r.pin.fstype));
+      lines.push(driveLine(r.drive));
     }
     if (fs.existsSync(path.join(r.pin.real, '.obsidian'))) lines.push(obsidianLine(r.pin.real));
   }
@@ -294,10 +301,10 @@ export function planGrant(i: { writeEnv: readonly string[]; credentials: readonl
   let credentials: Array<'git'> = [];
   if (i.tier === 'first-party' && i.credentials.includes('git') && pins.length) {
     const bad = pins.flatMap((p) => (i.remotes ?? ((root: string) => remoteUserinfo(root, i.git ?? '/usr/bin/git', { HOME: i.place.userHome })))(p.real));
-    if (bad.length) lines.push(`git sign-in not granted: remote ${bad.join(', ')} carries a sign-in in its URL`);
+    if (bad.length) lines.push(`git sign-in not given: remote ${bad.join(', ')} has a password or token in its URL; remove it there to allow sign-in`);
     else {
       credentials = ['git'];
-      lines.push(credentialLine(pins.map((p) => p.real), i.keychain ?? hasKeychainHelper(i.place.userHome, i.git)));
+      lines.push(...credentialLines(pins.map((p) => p.real), i.keychain ?? hasKeychainHelper(i.place.userHome, i.git)));
     }
   }
   return { pins, drives, credentials, lines };
