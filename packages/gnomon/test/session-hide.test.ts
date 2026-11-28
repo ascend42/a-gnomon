@@ -35,7 +35,8 @@ const hsidN = (n: number): string => {
 
 function rig(live: Set<string> = new Set()) {
   const written: Array<{ kind: string; payload: Record<string, unknown> }> = [];
-  const names = new SessionNames({ kernelPrincipal: KERNEL, append: async (kind, payload) => void written.push({ kind, payload }), isLive: (h) => live.has(h) });
+  // Aegis N-2: as in the daemon, the fold sees a committed row through onCommit only (here: the append itself)
+  const names: SessionNames = new SessionNames({ kernelPrincipal: KERNEL, append: async (kind, payload) => { written.push({ kind, payload }); names.observe({ kind, principal: KERNEL, payload }); }, isLive: (h) => live.has(h) });
   names.seed([open(HSID, HUMAN), open(HSID2, OTHER)]);
   return { names, written, live };
 }
@@ -109,11 +110,12 @@ describe('#session-names hide: the request', () => {
   it('Aegis 2: the race, a session that went live between the check and the append, is taken back and refused', async () => {
     const live = new Set<string>();
     const written: Array<{ kind: string; payload: Record<string, unknown> }> = [];
-    const names = new SessionNames({
+    const names: SessionNames = new SessionNames({
       kernelPrincipal: KERNEL,
       isLive: (h) => live.has(h),
       append: async (kind, payload) => {
         written.push({ kind, payload });
+        names.observe({ kind, principal: KERNEL, payload });
         if (kind === 'request.session.hide') live.add(HSID); // a resume lands while the hide is being written
       },
     });
@@ -122,7 +124,29 @@ describe('#session-names hide: the request', () => {
     expect(written.map((w) => [w.kind, w.payload.hidden])).toEqual([['request.session.hide', true], ['session.hidden', true], ['session.hidden', false]]);
     expect(names.isHidden(HSID)).toBe(false);
   });
-  it('sessionLive: running and stopping are live; exited, null (orphaned or unknown) are not', () => {
+  it('Aegis N-2: hide() folds nothing itself (onCommit is the only path); a failed take-back append is reported by name, never thrown past the refusal', async () => {
+    const quiet = new SessionNames({ kernelPrincipal: KERNEL, isLive: () => false, append: async () => undefined });
+    quiet.seed([open(HSID, HUMAN)]);
+    expect(await quiet.hide(GUI, { hsid: HSID, hidden: true })).toMatchObject({ changed: true });
+    expect(quiet.isHidden(HSID)).toBe(false); // no row committed, so nothing folded
+    const live = new Set<string>();
+    const errs: Array<[string, unknown]> = [];
+    const names = new SessionNames({
+      kernelPrincipal: KERNEL,
+      isLive: (h) => live.has(h),
+      onError: (e, d) => void errs.push([e, d]),
+      append: async (kind, payload) => {
+        if (kind === 'request.session.hide') live.add(HSID);
+        if (kind === 'session.hidden' && payload.hidden === false) throw new Error('disk full');
+      },
+    });
+    names.seed([open(HSID, HUMAN)]);
+    const e = await refusal(names.hide(GUI, { hsid: HSID, hidden: true }));
+    expect(e.refusal.data).toMatchObject({ why: 'live' });
+    expect(errs).toEqual([['hide.takeback-failed', { hsid: HSID }]]);
+  });
+  it('sessionLive: starting (Aegis I-1), running and stopping are live; exited, null (orphaned or unknown) are not', () => {
+    expect(sessionLive('starting')).toBe(true);
     expect(['running', 'stopping'].map(sessionLive)).toEqual([true, true]);
     expect(['exited', null, undefined, 'failed'].map(sessionLive)).toEqual([false, false, false, false]);
   });
@@ -184,6 +208,7 @@ describe('#session-names hide: the fold', () => {
       const signer = SoftwareEd25519Signer.generate();
       const log = KernelLog.open({ home, kernelPrincipal: KERNEL, signer });
       const names = new SessionNames({ kernelPrincipal: KERNEL, isLive: () => false, append: (kind, payload, ids) => log.append({ kind, principal: KERNEL, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined) });
+      log.onCommit((e) => names.observe(e)); // the daemon's only fold path (Aegis N-2)
       for (const h of [HSID, HSID2]) {
         const row = open(h, HUMAN);
         await log.append({ kind: row.kind, principal: KERNEL, session: h, payload: row.payload as Record<string, unknown> });

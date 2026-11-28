@@ -792,6 +792,8 @@ export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourc
 export class SessionSupervisor {
   readonly #o: SupervisorOptions;
   readonly #sessions = new Map<string, Session>();
+  /** 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal) */
+  readonly #starting = new Set<string>();
   readonly #history: Array<Record<string, unknown>> = [];
   readonly #usedTurnPermits = new Set<string>();
   /** P8-D94: raised, undecided repo-hook cards by repoKey|setHash|hookId (bounded: MAX_PENDING_HOOK_CARDS) */
@@ -1026,8 +1028,21 @@ export class SessionSupervisor {
     return this.#resumed.has(hsid);
   }
 
+  /**
+   * 8.2:session-hide (Aegis I-1): an hsid is `starting` from before its session.open is logged until it is registered
+   * (#sessions.set) or refused, so an open or a resume in preflight is never taken for an ended session.
+   */
   async #spawnClaude(req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     const hsid = r?.hsid ?? mintHsid();
+    this.#starting.add(hsid);
+    try {
+      return await this.#spawnClaudeAt(hsid, req, r);
+    } finally {
+      this.#starting.delete(hsid);
+    }
+  }
+
+  async #spawnClaudeAt(hsid: string, req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     // Aegis N5: a resumed hsid closed earlier in this process (drain → resume) gets its kernel verbs back
     if (r) this.#gitVerbs?.openSession(hsid);
     const principalId = this.#principalFor(hsid);
@@ -2542,6 +2557,11 @@ export class SessionSupervisor {
 
   /** One session's state (tests, status): running | stopping | exited | null. */
   stateOf(hsid: string): string | null {
-    return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid));
+    const s = this.#sessions.get(hsid);
+    // 8.2:session-hide (Aegis I-2): once the child process is gone the session is exited, even before #onExit runs
+    // (DaemonChildren commits session.exited off the same exit, ahead of the supervisor's queued exit path)
+    if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
+    if (this.#starting.has(hsid)) return 'starting'; // Aegis I-1
+    return this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid);
   }
 }

@@ -43,11 +43,12 @@ export const SESSION_NAMES_CAP = 8192;
 export const SESSION_NAME_SEED_KINDS: readonly string[] = Object.freeze(['session.open', 'session.renamed', 'session.hidden']);
 
 /**
- * 8.2:session-hide (Aegis condition 1): a session is live while the supervisor holds it running or stopping (Claude or
- * local lane, SessionSupervisor.stateOf); exited, failed, orphaned (a previous boot's) and unknown are not.
+ * 8.2:session-hide (Aegis condition 1): a session is live while the supervisor holds it starting (from before its
+ * session.open row to its registration, Aegis I-1), running or stopping (Claude or local lane, SessionSupervisor.stateOf);
+ * exited (its child gone, Aegis I-2), failed, orphaned (a previous boot's) and unknown are not.
  */
 export function sessionLive(state: string | null | undefined): boolean {
-  return state === 'running' || state === 'stopping';
+  return state === 'running' || state === 'stopping' || state === 'starting';
 }
 
 export interface NameRow {
@@ -73,6 +74,8 @@ export interface SessionNamesOptions {
    * Absent: every session counts as live, so nothing can be hidden (never trust an unknown).
    */
   isLive?: (hsid: string) => boolean;
+  /** 8.2:session-hide (Aegis N-2): a failed take-back append (the race), names only; the daemon emits it */
+  onError?: (event: 'hide.takeback-failed', data: { hsid: string }) => void;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -172,14 +175,16 @@ export class SessionNames {
       throw new RpcRefusal('UNSUPPORTED', 'live', 'the session is still running: stop it first (Stop and remove)', { why: 'live' });
     }
     const row = { hsid, hidden };
+    // Aegis N-2: the committed rows are folded by the log's onCommit only (the daemon wires observe there), never here
     await this.#o.append('request.session.hide', { ...row }, { session: hsid, connId: asker.connId });
     await this.#o.append('session.hidden', { ...row }, { session: hsid, connId: asker.connId });
-    this.observe({ kind: 'session.hidden', principal: this.#o.kernelPrincipal, payload: row });
     // the race (Aegis condition 2): a resume between the check and the append is live again; take the hide back
     if (hidden && live()) {
-      const back = { hsid, hidden: false };
-      await this.#o.append('session.hidden', { ...back }, { session: hsid, connId: asker.connId });
-      this.observe({ kind: 'session.hidden', principal: this.#o.kernelPrincipal, payload: back });
+      try {
+        await this.#o.append('session.hidden', { hsid, hidden: false }, { session: hsid, connId: asker.connId });
+      } catch {
+        this.#o.onError?.('hide.takeback-failed', { hsid }); // the session.open of the resume clears it in the fold anyway
+      }
       throw new RpcRefusal('UNSUPPORTED', 'live', 'the session started again: it stays in the sidebar', { why: 'live' });
     }
     return { hsid, hidden, changed: true };
