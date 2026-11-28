@@ -19,6 +19,10 @@
  * pinned from the home, never from the server) with `log.append{kind:'request.session.rename', payload:{hsid, name}}`.
  * An empty name ('') resets the session to its derived title. The kernel normalises the name (contracts
  * normalizeSessionName) and refuses a control character or a name over 80 characters; its refusals print as they come.
+ *
+ * `gnomon session hide|unhide <hsid> [--home <abs>] [--json]` (8.2:session-hide): the raw form of the GUI's "Remove from
+ * the sidebar" and Restore, the same connection with `log.append{kind:'request.session.hide', payload:{hsid, hidden}}`.
+ * A running session is refused (stop it first); display state only, so cards and the session itself are untouched.
  */
 import * as path from 'node:path';
 import * as readline from 'node:readline';
@@ -60,6 +64,11 @@ usage: gnomon session rename [--home <abs>] [--json] <hsid> [--] <name>
   Names a session you opened (the GUI shows it instead of the first message).
   At most ${SESSION_NAME_MAX} characters; "" resets it to the derived title. Needs the
   daemon running. A name is display text only: nothing routes by it.
+
+usage: gnomon session hide|unhide [--home <abs>] [--json] <hsid>
+  Removes a session you opened from the GUI sidebar (unhide brings it back).
+  A running session is refused: stop it first. Its cards still show. Needs the
+  daemon running. Display state only: nothing routes by it.
 `;
 
 function refused(err: Out, why: string, next: string): void {
@@ -85,6 +94,7 @@ function ask(io: SessionCliIo, prompt: string): Promise<string> {
 export async function runSessionCommand(argv: readonly string[], io: SessionCliIo, opts: { platform?: string; userHome?: string; verifier?: PlatformClaudeVerifier } = {}): Promise<number> {
   const [sub, ...rest] = argv;
   if (sub === 'rename') return runSessionRename(rest, io);
+  if (sub === 'hide' || sub === 'unhide') return runSessionHide(sub === 'hide', rest, io);
   if (sub !== 'repin-claude') {
     io.stdout.write(SESSION_USAGE);
     return sub === '--help' || sub === '-h' ? SESSION_EXIT_OK : SESSION_EXIT_USAGE;
@@ -219,6 +229,79 @@ export async function runSessionRename(argv: readonly string[], io: { stdout: Ou
       }
       heading(io.stdout, 'renamed', typeof res.name === 'string' ? `${hsid}: ${res.name}` : `${hsid}: back to the derived title`);
       readout(io.stdout, [['logged', 'request.session.rename, session.renamed (kernel-signed)'], ['changed', res.changed === true ? 'yes' : 'no (it already had that name)']]);
+      return SESSION_EXIT_OK;
+    } finally {
+      await s.conn.close();
+    }
+  } catch (err) {
+    if (err instanceof RefusedError || err instanceof ServerAuthError) {
+      refusedReadout(io.stderr, err instanceof RefusedError ? err.refusal.code : 'FORBIDDEN', err instanceof RefusedError ? String(err.refusal.data?.reason ?? 'refused') : 'server-auth', err.message, []);
+      return SESSION_EXIT_REFUSED;
+    }
+    refusedReadout(io.stderr, 'ENGINE', 'not-running', `no daemon answers on ${home}: ${(err as Error).message}`, ['gnomond --home <abs> (or gnomon up), then retry']);
+    return SESSION_EXIT_REFUSED;
+  }
+}
+
+/** `gnomon session hide|unhide <hsid> [--home <abs>] [--json]` (see the header). */
+export async function runSessionHide(hidden: boolean, argv: readonly string[], io: { stdout: Out; stderr: Out }): Promise<number> {
+  const verb = hidden ? 'hide' : 'unhide';
+  const pos: string[] = [];
+  let home: string | undefined;
+  let json = false;
+  const usage = (msg: string): number => {
+    refusedReadout(io.stderr, 'BAD_REQUEST', 'usage', msg, ['gnomon session --help']);
+    return SESSION_EXIT_USAGE;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === '--json') json = true;
+    else if (a === '--home') {
+      const h = argv[++i];
+      if (h === undefined || !path.isAbsolute(h)) return usage('--home takes an absolute path');
+      home = h;
+    } else if (a.startsWith('--')) return usage(`unknown argument ${a}`);
+    else pos.push(a);
+  }
+  if (pos.length !== 1) return usage(`give the session id (hsid) to ${verb}`);
+  const hsid = pos[0]!;
+  home = path.resolve(home ?? resolveGnomonHome());
+  const sock = selectSocketPath({ home });
+  if (!sock.ok) {
+    refusedReadout(io.stderr, 'ENGINE', 'no-endpoint', `no safe endpoint path for ${home}`, []);
+    return SESSION_EXIT_REFUSED;
+  }
+  const device = humanDeviceOf(home);
+  if (typeof device === 'string') {
+    refusedReadout(io.stderr, 'FORBIDDEN', 'no-human-device', device, ['gnomon setup']);
+    return SESSION_EXIT_REFUSED;
+  }
+  const client = { name: 'gnomon', version: GNOMON_VERSION, surface: 'cli' as const };
+  try {
+    const probe = await connectGnomon({ socketPath: sock.path, client });
+    await probe.conn.close();
+    const found = kernelPinOf(home, probe.hello.serverKeyId);
+    if (!found) {
+      refusedReadout(io.stderr, 'FORBIDDEN', 'unverified-server', 'the key this server names is not registered in the home: nothing was sent to it', ['gnomon daemon status']);
+      return SESSION_EXIT_REFUSED;
+    }
+    const s = await connectGnomon({ socketPath: sock.path, client, serverKey: found.pin, device });
+    try {
+      const r = await s.conn.call('log.append', { kind: 'request.session.hide', payload: { hsid, hidden } });
+      if ('error' in r) {
+        const data = refusalOf(r);
+        const reason = String(data?.data?.reason ?? 'refused');
+        const next = data?.code === 'NOT_FOUND' ? ['the hsid of a session you opened (the GUI: hover the session title)'] : reason === 'live' ? ['stop the session first (the GUI: Stop and remove)'] : [];
+        refusedReadout(io.stderr, data?.code ?? 'ENGINE', reason, r.error.message, next);
+        return SESSION_EXIT_REFUSED;
+      }
+      const res = (r.result ?? {}) as { hsid?: unknown; hidden?: unknown; changed?: unknown };
+      if (json) {
+        io.stdout.write(`${JSON.stringify(res)}\n`);
+        return SESSION_EXIT_OK;
+      }
+      heading(io.stdout, hidden ? 'removed' : 'restored', hidden ? `${hsid}: removed from the sidebar` : `${hsid}: back in the sidebar`);
+      readout(io.stdout, [['logged', res.changed === true ? 'request.session.hide, session.hidden (kernel-signed)' : 'nothing (no change)'], ['changed', res.changed === true ? 'yes' : hidden ? 'no (it was already removed)' : 'no (it was already in the sidebar)']]);
       return SESSION_EXIT_OK;
     } finally {
       await s.conn.close();

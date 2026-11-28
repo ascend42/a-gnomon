@@ -123,7 +123,7 @@ import { Scheduler } from '../scheduler/index.js';
 import { DaemonChildren, sweepOrphans } from './children.js';
 import { planResume, resumeAfterUpgrade, type ResumeReport, type ResumeRow } from '../supervisor/resume.js';
 import { processControlFor, processStartMs } from './process-control.js';
-import { SessionSupervisor, createSessionPort, lateVoicePort, SessionNames, SESSION_NAME_SEED_KINDS, type NameRow } from '../supervisor/index.js';
+import { SessionSupervisor, createSessionPort, lateVoicePort, SessionNames, SESSION_NAME_SEED_KINDS, sessionLive, type NameRow } from '../supervisor/index.js';
 import { ClaudeRepinCards, REPIN_POLL_MS } from '../runner/repin-card.js';
 import { resolveClaudeSource } from '../runner/preflight.js';
 import { osUserHome, sessionNodeDir, sessionPathFor } from '../runner/env.js';
@@ -1566,11 +1566,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     const rows = router.observe(e);
     for (const row of rows) setImmediate(() => void log.append({ kind: row.kind, principal: kernelPrincipal, payload: { ...row.payload }, session: row.session }).catch(() => undefined));
   });
-  // #session-names (8.0:session-rename): a fold over session.open{by} and session.renamed, seeded from the log so a
+  // #session-names (8.0:session-rename, 8.2:session-hide): a fold over session.open{by}, session.renamed and session.hidden, seeded from the log so a
   // name survives a restart; the human's request.session.rename writes the two kernel rows. Display text only.
   const sessionNames = new SessionNames({
     kernelPrincipal,
     append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+    // 8.2:session-hide (Aegis condition 1): liveness is the supervisor's own state (Claude and local lanes), never the GUI's
+    isLive: (hsid) => sessionLive(supervisor.liveStateOf(hsid)),
+    onError: (event, data) => emit({ kind: 'daemon.desk', event: `session.${event}`, hsid: data.hsid } as DaemonEvent),
   });
   try {
     const seed: NameRow[] = [];
@@ -1803,7 +1806,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           return rulesStatus(syncRuleBook(), { pendingCardId: rulesApply.pendingCardId(), repoName, skipped: rulesApply.lastSkipped(), paused: (r) => toolRulePaused(r, src) });
         },
       },
-      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal) },
+      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)

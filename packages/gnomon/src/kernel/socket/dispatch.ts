@@ -460,6 +460,9 @@ export interface HumanRequestPort {
   sessionNames?: {
     rename(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     namesFor(principal: string): Array<{ hsid: string; name: string }>;
+    /** 8.2:session-hide: request.session.hide{hsid, hidden} (gui/device human only); hiddenFor = status.sessionsHidden */
+    hide?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+    hiddenFor?(principal: string): string[];
   };
   /**
    * 8.0:loops (#loop-registry, kernel/loops/wire.ts): request.loop.trust|untrust|pause|resume|run|delete from the human
@@ -656,6 +659,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       ...(o.requests?.standing && cls === 'human' ? { standing: o.requests.standing.status() } : {}),
       // 8.0:session-rename: the names of THIS human's sessions (display text; the GUI folds session.renamed rows too)
       ...(o.requests?.sessionNames && cls === 'human' && s.principal ? { sessionNames: o.requests.sessionNames.namesFor(s.principal) } : {}),
+      // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction
+      ...(o.requests?.sessionNames?.hiddenFor && cls === 'human' && s.principal ? { sessionsHidden: o.requests.sessionNames.hiddenFor(s.principal) } : {}),
       ...(o.requests?.loops && cls === 'human' ? { loops: o.requests.loops.status() } : {}),
       // 8.0:rules-view: status.rules to the human class only (rule words and file paths are project detail)
       ...(o.requests?.rules?.status && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') ? { rules: o.requests.rules.status() } : {}), // Aegis L-3, like status.folders
@@ -1042,6 +1047,16 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.sessionNames.rename({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2:session-hide: the human removes a session from the sidebar (gui/device human connections only, stamped by connId)
+      if (pa?.kind === 'request.session.hide' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionNames?.hide) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.sessionNames.hide({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

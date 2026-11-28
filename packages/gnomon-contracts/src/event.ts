@@ -50,7 +50,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -89,6 +89,8 @@ const OFFER_SUPPRESS = '8.0:T-2026-10-21-006' as const;
 const REREVIEW = '8.0:T-2026-10-21-008' as const;
 /** The session rename (founder ask 2026-10-20: rename a session from the GUI or the CLI): one clientApiId move. */
 const SESSION_RENAME = '8.0:session-rename' as const;
+/** The session hide (8.2 fixes item 2, TD-2026-11-28-897: remove a session from the GUI sidebar): one clientApiId move. */
+const SESSION_HIDE = '8.2:session-hide' as const;
 /** Gnomon loops (docs/specs/gnomon-loops.md §3–§5; TD-2026-10-22-213/-129): every loop kind of steps 2–12, ONE clientApiId move. */
 const LOOPS = '8.0:loops' as const;
 /** Kernel-run git verbs (T-2026-10-23-002: git.init, git.push, repo.create outside the session sandbox): one clientApiId move. */
@@ -189,6 +191,11 @@ const TABLE: Row[] = [
   // never a capability: nothing routes, grants or permits by it.
   ['request', 'kernel', 'session.rename', SESSION_RENAME],
   ['session', 'kernel', 'renamed', SESSION_RENAME],
+  // the session hide (8.2:session-hide): request.session.hide{hsid, hidden} — the human's ask to remove a session from the
+  // sidebar (hidden:false brings it back), written by the kernel on a first-party human connection; session.hidden{hsid,
+  // hidden} — the kernel's record. DISPLAY STATE, never a capability: cards, counts and the session itself are untouched.
+  ['request', 'kernel', 'session.hide', SESSION_HIDE],
+  ['session', 'kernel', 'hidden', SESSION_HIDE],
   ['request', 'kernel', 'offer.decide offer.mute mod.install', DESK],
   // the context meter (TD-2026-10-20-812): session.context.threshold{hsid, usedTokens, windowTokens, ratio} — a Paradigm
   // session crossed the meter's threshold (Claude checkpoints, then the human is ASKED); request.session.restart{hsid,
@@ -566,6 +573,9 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // 8.0:session-rename: the name is normalised display text (isSessionName); '' resets to the derived title
   'request.session.rename': Object.freeze(['hsid', 'name']),
   'session.renamed': Object.freeze(['hsid', 'name']),
+  // 8.2:session-hide: closed, an hsid and a boolean (false brings the session back to the sidebar)
+  'request.session.hide': Object.freeze(['hsid', 'hidden']),
+  'session.hidden': Object.freeze(['hsid', 'hidden']),
   'session.context.threshold': Object.freeze(['hsid', 'usedTokens', 'windowTokens', 'ratio']),
   // 8.0:git-verbs: closed, ids and closed values only (host is a validated DNS name, never a URL)
   'git.verb': Object.freeze(['hsid', 'verb', 'phase', 'inputHash', 'why', 'cardId', 'host', 'exitCode']),
@@ -1309,6 +1319,11 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
     case 'session.renamed':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('name' in v && !isSessionName(v.name)) c.fail('name', `must be a normalised session name (≤ ${SESSION_NAME_MAX} code points, one line, no control or format character, trimmed; '' resets)`);
+      break;
+    case 'request.session.hide':
+    case 'session.hidden':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('hidden' in v) c.bool('hidden', v.hidden);
       break;
     case 'request.session.restart':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');

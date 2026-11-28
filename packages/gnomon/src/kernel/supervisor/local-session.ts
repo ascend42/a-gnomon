@@ -676,6 +676,8 @@ function loopReplyOf(line: string): string | null {
 export class LocalLane {
   readonly #o: LocalLaneOptions;
   readonly #sessions = new Map<string, LocalSession>();
+  /** 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal) */
+  readonly #starting = new Set<string>();
   /** slice C2': each MCP server's last tools/list per launch + repo (a hit spawns nothing until the first call) */
   readonly #mcpCache: McpListCache;
   readonly #history: Array<Record<string, unknown>> = [];
@@ -1294,7 +1296,18 @@ export class LocalLane {
     if (Date.parse(permit.expiresAt) <= Date.now()) throw refused('PERMIT_REQUIRED', 'the spawn permit expired', {});
   }
 
+  /** 8.2:session-hide (Aegis I-1): the hsid is `starting` until it is registered or refused (see stateOf) */
   async #spawn(req: LocalOpenRequest, declared: DeclaredModel, reason: string, tools: 'native' | 'text', ep: LocalLaneConfig['endpoints'][number], base: string, caps: LocalCapabilities, cfg: LocalLaneConfig, loop?: { info: Readonly<LoopRunRefInfo>; maxTokens: number; act?: { scratch: Readonly<Scratch>; tools: string[]; protect: string[]; maxSteps: number; endpointPort: number; named?: Record<string, string> } }): Promise<{ hsid: string; principalId: string; backend: 'local'; state: string; model: string }> {
+    const hsid = mintHsid();
+    this.#starting.add(hsid);
+    try {
+      return await this.#spawnAt(hsid, req, declared, reason, tools, ep, base, caps, cfg, loop);
+    } finally {
+      this.#starting.delete(hsid);
+    }
+  }
+
+  async #spawnAt(hsid: string, req: LocalOpenRequest, declared: DeclaredModel, reason: string, tools: 'native' | 'text', ep: LocalLaneConfig['endpoints'][number], base: string, caps: LocalCapabilities, cfg: LocalLaneConfig, loop?: { info: Readonly<LoopRunRefInfo>; maxTokens: number; act?: { scratch: Readonly<Scratch>; tools: string[]; protect: string[]; maxSteps: number; endpointPort: number; named?: Record<string, string> } }): Promise<{ hsid: string; principalId: string; backend: 'local'; state: string; model: string }> {
     const pin = cfg.runner!;
     // before any row: claude never runs under a local permit (source paths), then the MANDATORY pin (round 2, Aegis H1):
     // the tree is copied into <home>/runners/<treeSha256>/ and the COPY is hashed; node is verified; we exec the copy
@@ -1346,7 +1359,6 @@ export class LocalLane {
       throw refused('UNSUPPORTED', `the pinned runner could not be staged: ${(err as Error).message.slice(0, 200)}`, { session: 'spawn_failed' });
     }
     assertNotClaude({ command: runner.command, args: [runner.entry] });
-    const hsid = mintHsid();
     const principalId = `${this.#o.kernelPrincipal.replace(/\/kernel$/, '')}/s-${hsidShort(hsid)}`;
     const model = caps.model ?? ep.model;
     // an act step's permit names the human repo, never its scratch path
@@ -3181,6 +3193,14 @@ export class LocalLane {
 
   stateOf(hsid: string): string | null {
     return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : null);
+  }
+
+  /** 8.2:session-hide: the hide's live view (see SessionSupervisor.liveStateOf); stateOf is unchanged */
+  liveStateOf(hsid: string): string | null {
+    const s = this.#sessions.get(hsid);
+    if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state; // Aegis I-2
+    if (this.#starting.has(hsid)) return 'starting'; // Aegis I-1
+    return this.#history.some((h) => h.hsid === hsid) ? 'exited' : null;
   }
 }
 

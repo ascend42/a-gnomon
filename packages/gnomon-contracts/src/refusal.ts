@@ -295,6 +295,8 @@ export const MODEL_SWITCH_REFUSAL_REASONS = Object.freeze(Object.keys(MODEL_SWIT
 export const OTHER_REFUSAL_REASONS = ['presence'] as const;
 /** 8.0:rules-view (#rules-apply): why a Rules view save was refused (every one writes nothing, but `partial`). */
 export const RULES_VIEW_REFUSAL_REASONS = ['already-on', 'would-loosen', 'until-past', 'until-too-far', 'too-many', 'too-large', 'card-pending', 'partial'] as const;
+/** 8.2:session-hide: request.session.hide{hidden:true} on a live session (UNSUPPORTED; stop it first). */
+export const SESSION_HIDE_REFUSAL_REASONS = ['live'] as const;
 /** Additive: a client renders an unknown reason opaquely. */
 export const REFUSAL_REASONS = [
   ...VOICE_REFUSAL_REASONS,
@@ -308,6 +310,7 @@ export const REFUSAL_REASONS = [
   ...D98_REFUSAL_REASONS,
   ...MODEL_SWITCH_REFUSAL_REASONS,
   ...RULES_VIEW_REFUSAL_REASONS,
+  ...SESSION_HIDE_REFUSAL_REASONS,
 ] as readonly string[];
 
 /** Which gate (and code) each reserved P8-D86–D88 reason rides on (§4.11). */
