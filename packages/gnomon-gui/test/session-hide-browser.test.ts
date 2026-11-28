@@ -102,8 +102,9 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-hide 
     expect(a.clearOfCentre).toBe(true); // a press on the row's centre opens it, never stops it
     expect(a.after.lines.map((x: { hsid: string }) => x.hsid)).toEqual([ATELIER]);
     for (const theme of ['day', 'night'] as const) for (const width of [1280, 1024]) {
-      const b = await real('sessions-removed', [{ move: row(ATELIER) }, { wait: 100 }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left > r.left + r.width / 2; })()`, as: 'clear' }], { theme, width, shot: `live-hover-${theme}-${width}` });
-      expect(b.clear, `${theme} ${width}`).toBe(true);
+      const b = await real('sessions-removed', [{ move: row(ATELIER) }, { wait: 100 }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left >= r.left + r.width / 2; })()`, as: 'clear' }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}'); return k.scrollWidth > k.clientWidth; })()`, as: 'cut' }], { theme, width, shot: `live-hover-${theme}-${width}` });
+      expect(b.clear, `${theme} ${width}`).toBe(true); // never past the row's centre
+      expect(b.cut, `${theme} ${width}: "Stop and remove" whole (Mika F1)`).toBe(false);
     }
   }, 240_000);
 

@@ -2127,3 +2127,6 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 /* the remove key never reaches the row's centre: a press meant to open a session must never stop it (max 46% of the row, under its centre) */
 .srow > .srow-rm { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: var(--key-h); padding-top: 0; padding-bottom: 0; }
 .srow > .srow-rm { padding-left: 4px; padding-right: 4px; line-height: calc(var(--key-h) - 2px); height: var(--key-h); box-sizing: border-box; }
+/* Mika F1: a live row's "Stop and remove" may reach the row's centre but never pass it (the key sits 4px in from the
+   right, so calc(50% - 4px) ends exactly at the centre); its side padding is trimmed so the words fit whole */
+.srow > .srow-rm[data-live="1"] { max-width: calc(50% - 4px); padding-left: 2px; padding-right: 2px; }
