@@ -102,8 +102,7 @@ class RelayServer {
   pending = new Map<string, Pending>();
   /** claude's id key → the relay id it was sent as (duplicate check, cancel lookup) */
   byClient = new Map<string, string>();
-  /** relay ids whose late answer is dropped (cancelled, timed out) or is the relay's own (a replayed initialize) */
-  dropLate = new Set<string>();
+  /** relay ids of the relay's own requests (a replayed initialize): their answers are dropped */
   internal = new Set<string>();
   seq = 0;
   lastListChanged = 0;
@@ -225,17 +224,11 @@ export class ModMcpRelay {
     this.#port.answer(p.controlId, isObj(response) ? { ...response, id: p.id } : response);
   }
 
-  #dropLate(s: RelayServer, rid: string): void {
-    s.dropLate.add(rid);
-    if (s.dropLate.size > 4 * MOD_MCP_RELAY_LIMITS.outstanding) s.dropLate.delete(s.dropLate.values().next().value!);
-  }
-
   /** Settle claude's request `requestId` as cancelled; returns the relay id it was sent as (or null). */
   #cancel(s: RelayServer, requestId: unknown, why: string): string | null {
     const key = idKey(requestId);
     const rid = key === null ? undefined : s.byClient.get(key);
     if (!rid || !s.pending.has(rid)) return null;
-    this.#dropLate(s, rid);
     this.#settle(s, rid, rpcError(requestId, -32800, `request ${why}`));
     return rid;
   }
@@ -243,7 +236,6 @@ export class ModMcpRelay {
   #timeout(s: RelayServer, rid: string): void {
     const p = s.pending.get(rid);
     if (!p) return;
-    this.#dropLate(s, rid);
     this.#settle(s, rid, rpcError(p.id, -32001, `${s.spec.server}: no answer within ${MOD_MCP_RELAY_LIMITS.requestTimeoutMs / 1000} s (the Gnomon relay's limit)`));
     // the server is told, and keeps running (a timeout never kills it)
     this.#send(s, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid, reason: 'timed out at the Gnomon relay' } }));
@@ -332,8 +324,9 @@ export class ModMcpRelay {
     if (method === null) {
       if (typeof m.id !== 'string') return; // the relay only ever sends `g<n>` ids
       if (s.internal.delete(m.id)) return; // the replayed initialize's answer is the relay's own
-      if (s.dropLate.delete(m.id)) return; // cancelled or timed out: the late answer is dropped
-      this.#settle(s, m.id, m); // raw, claude's id mapped back
+      // raw, claude's id mapped back; a cancelled or timed-out request is no longer pending (relay ids are never
+      // reused), so its late answer settles nothing and is dropped
+      this.#settle(s, m.id, m);
       return;
     }
     if (hasId) {
@@ -372,7 +365,6 @@ export class ModMcpRelay {
     s.child = null;
     s.state = 'dead';
     for (const key of [...s.pending.keys()]) this.#settle(s, key, rpcError(s.pending.get(key)!.id, -32603, `${s.spec.server}: ${s.why || 'the server exited'}`));
-    s.dropLate.clear();
     s.internal.clear();
     s.why = s.why || 'the server exited';
   }
