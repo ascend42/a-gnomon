@@ -7,10 +7,10 @@
 // --clip captures only the leaf (#preview-board) instead of the window. test/board-leaf-golden.test.ts imports
 // shootLeaf() for the G-DDL-07 leaf goldens. No build on import.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromeLaunchDirs, stopChrome } from './chrome-temp.mjs';
 import { fixtureUrl, startPreview } from './preview.mjs';
 
 export const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -57,8 +57,11 @@ export const LAUNCH_ATTEMPTS = 3;
  * wait for the port (tests shorten it).
  */
 async function launch(chrome, width, height, portWaitMs) {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'gnomon-leaf-'));
-  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  // (its profile AND its temp folder are the launch's own, inside the run folder chrome-temp.mjs removes on exit:
+  // T-2026-11-27-007, the scoped_dir* folders a killed Chrome left in the system temp folder)
+  const dirs = chromeLaunchDirs('leaf-');
+  const profile = dirs.profile;
+  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env: dirs.env });
   proc.on('error', () => undefined); // a chrome that cannot be spawned shows as "did not open its DevTools port"
   const close = async (ws) => {
     try {
@@ -66,9 +69,12 @@ async function launch(chrome, width, height, portWaitMs) {
     } catch {
       /* already closed */
     }
-    proc.kill();
-    await sleep(200);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    await stopChrome(proc);
+    try {
+      dirs.dispose();
+    } catch {
+      /* a helper still writing: the run folder goes on exit */
+    }
   };
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');

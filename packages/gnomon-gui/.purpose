@@ -2245,6 +2245,30 @@ components:
     tests:
       - test/dictation.test.ts
       - test/dictation-caret.test.ts
+  gui-chrome-temp:
+    description: >-
+      #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -
+      scripts/chrome-temp.mjs gives every real Chrome the GUI harness starts
+      (scripts/board-leaf-shots.mjs shootLeaf, scripts/preview-shots.mjs) its
+      own profile AND its own temp folder (TMPDIR, TMP, TEMP and
+      MAC_CHROMIUM_TMPDIR, which a Mac Chrome reads instead of TMPDIR) inside
+      one run folder per process, $TMPDIR/gnomon-chrome-run-<pid>-<random>/,
+      marked with .gnomon-chrome-run {tool, root, pid}. A launch's folder is
+      removed after Chrome has exited (stopChrome: a bounded wait, then
+      SIGKILL); the run folder goes with its last launch and on exit. The
+      first launch of a process sweeps earlier runs' leftovers: ONLY folders
+      named with the prefix, real folders owned by this user, whose mark names
+      this tool and this very path, and whose pid no longer runs; never
+      scoped_dir*, com.google.Chrome.* or any other app's temp files. Before
+      it, each run left com.google.Chrome.* and scoped_dir* folders in the
+      system temp folder (about 2,300, 1.2 GB, one ENOSPC).
+      packages/gnomon/test/gui-browser-darwin.test.ts gives its Chrome the
+      same private temp folder.
+    path: scripts/chrome-temp.mjs
+    type: module
+    tags: [gnomon, gui, test-infra, disk]
+    tests:
+      - test/chrome-temp.test.ts
   gui-preview:
     description: >-
       #gui-preview (DEV ONLY; never in the kernel-served bundle) - the GUI

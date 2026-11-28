@@ -46,15 +46,24 @@ type Cdp = { send: (method: string, params?: Record<string, unknown>, sessionId?
 async function chrome(): Promise<Cdp> {
   // Chrome's helper processes (crashpad, GPU) can still write the profile after the browser exits:
   // retry the removal and never fail the test on it (CI 39275468949: ENOTEMPTY on macos-15)
-  const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(privateTmpRoot(), 'gch-')));
+  // (and everything else it writes goes there too: on a Mac Chrome puts its scoped_dir* folders in the folder
+  // MAC_CHROMIUM_TMPDIR names, else the system temp folder, where a killed Chrome leaves them: T-2026-11-27-007)
+  const own = fs.realpathSync.native(fs.mkdtempSync(path.join(privateTmpRoot(), 'gch-')));
+  const profile = path.join(own, 'profile');
+  const chromeTmp = path.join(own, 'tmp');
+  fs.mkdirSync(profile);
+  fs.mkdirSync(chromeTmp);
   cleanups.push(() => {
     try {
-      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      fs.rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch {
       /* a lingering Chrome helper: the OS tmp reaper takes it */
     }
   });
-  const p: ChildProcess = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const p: ChildProcess = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, TMPDIR: `${chromeTmp}/`, MAC_CHROMIUM_TMPDIR: chromeTmp },
+  });
   cleanups.push(() => new Promise<void>((r) => (p.exitCode !== null ? r() : (p.once('exit', () => r()), p.kill('SIGKILL')))));
   const wsUrl = await new Promise<string>((resolve, reject) => {
     let err = '';
