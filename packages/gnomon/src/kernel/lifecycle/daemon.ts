@@ -168,7 +168,7 @@ import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.j
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, readMcpGrants, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
 import { DeskTally } from '../desk/desk-stats.js';
@@ -1245,7 +1245,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       const mine = mcpServers.compose(ctx);
       // #mod-mcp-relay (TD-2026-11-28-361 call 1): on darwin every mod server goes through the SDK relay under its own
       // mod-mcp profile; win32 keeps the stdio path for plain servers and refuses extended ones (sandbox-unavailable)
-      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: process.platform === 'darwin' });
+      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: relayedOn(process.platform) });
       if (deskRelayed.size >= 512) deskRelayed.delete(deskRelayed.keys().next().value!);
       deskRelayed.set(ctx.hsid, r.relayed);
       for (const x of r.relayed) if (x.ungranted.length) emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: x.mod, server: x.server, what: 'writes', why: `approve again to grant writes (${x.ungranted.join(', ')})` } as DaemonEvent);
@@ -1592,7 +1592,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   log.onCommit((e) => folderPicker.observe(e));
   // #mcp-passthrough (Aegis D2): `gnomon mod config` requests reach the human only as a root-class card
   let mcpCardsTimer: NodeJS.Timeout | null = null;
-  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home) });
+  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home), userHome: mcpUserHome });
   // #mods-admin (the GUI Mods panel): the `gnomon mod` verbs as human requests + status.mods.installed/available,
   // with the Desk counts of `gnomon desk stats` kept live by #desk-stats' DeskTally
   const deskTally = new DeskTally({ log, kernelPrincipal });

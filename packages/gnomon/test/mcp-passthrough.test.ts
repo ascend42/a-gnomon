@@ -191,7 +191,8 @@ describe('#mcp-passthrough: the override store (kernel state, human card)', () =
     expect(text).toContain('env names NEURONS_TOKEN');
     expect(text).not.toContain('s3cret-value');
     expect(text).toContain(launchHashOf({ command: ABS, args: ['/src/mcp.js'], env: { NEURONS_TOKEN: 's3cret-value' } }, KEY));
-    expect(text).toContain("env values are written to this session's mcp.json and readable by the session");
+    // #mod-mcp-relay: on darwin the server runs behind the relay, so its env values never reach mcp.json
+    expect(text).toContain(process.platform === 'darwin' ? "env values are written to the mod server's own launch file, which the session cannot read" : "env values are written to this session's mcp.json and readable by the session");
     expect(text).toContain('requested by: a request file under the Gnomon home');
     expect(readMcpOverrides(home)).toEqual({});
     await raised[0]!.effect('allow');

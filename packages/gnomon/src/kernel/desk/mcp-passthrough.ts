@@ -43,7 +43,7 @@ import { checkAgainstGrants, effectiveInstall, grantsPath, pinDirKey, readGrants
 import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
 import { isUserPaused, modNames } from '../modhost/control.js';
-import type { WriteRootPin } from './mcp-write-roots.js';
+import { planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
 
 /** An installed, granted, unpaused mod as the Desk sees it (manifest read from its pinned snapshot). */
 export interface DeskMod {
@@ -440,27 +440,33 @@ function dropRequest(home: string, mod: string): void {
 }
 
 /** The card lines of an effective launch: command, args, env NAMES (never values), the launch hash. */
-export function launchCardLines(mod: string, server: string, launch: McpLaunch, key: Buffer): string[] {
+/** #mod-mcp-relay: where a mod server runs on this platform (darwin: the relay under mod-mcp; elsewhere the session). */
+export const relayedOn = (platform: string): boolean => platform === 'darwin';
+
+export function launchCardLines(mod: string, server: string, launch: McpLaunch, key: Buffer, grant?: GrantPlan, platform: string = process.platform): string[] {
   const args = launch.args.join(' '); // never truncated: checkMcpOverride refuses args over MCP_CARD_ARGS_MAX
+  const g = grant && (grant.pins.length || grant.credentials.length) ? { writeRoots: grant.pins, credentials: grant.credentials } : undefined;
   return [
     `Set how mod ${mod} launches its MCP server ${server}`,
     `command ${launch.command}`,
     `args ${args || '(none)'}`,
     `env names ${Object.keys(launch.env).sort().join(', ') || '(none)'} (values not shown)`,
-    ...(Object.keys(launch.env).length ? ["env values are written to this session's mcp.json and readable by the session"] : []),
-    `launch ${launchHashOf(launch, key)}`,
+    ...(Object.keys(launch.env).length ? [relayedOn(platform) ? "env values are written to the mod server's own launch file, which the session cannot read" : "env values are written to this session's mcp.json and readable by the session"] : []),
+    // #mod-mcp-relay (Aegis condition 7, addendum 11): every write root in full, the sign-in, Obsidian, the drive
+    ...(grant?.lines ?? []),
+    `launch ${launchHashOf(launch, key, g)}`,
     'requested by: a request file under the Gnomon home (unverified; a session sandbox cannot write there)',
-    'every new session in every repo starts this command as you, under the session sandbox',
+    relayedOn(platform) ? "every new session in every repo starts this command as you, under the mod server's own sandbox" : 'every new session in every repo starts this command as you, under the session sandbox',
   ];
 }
 
 /** The kernel half: raise a root-class card per pending request; `allow` writes the store. */
 export class McpConfigCards {
-  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string };
+  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; userHome?: string; remotes?: (root: string) => string[] };
   readonly #raised = new Map<string, string>();
   #seen = new Map<string, string>();
 
-  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string }) {
+  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; userHome?: string; remotes?: (root: string) => string[] }) {
     this.#o = o;
   }
 
@@ -480,10 +486,13 @@ export class McpConfigCards {
       const mod = mods.get(name);
       const entry = mod?.manifest.provides?.mcp?.[0];
       let launch: McpLaunch;
+      let grant: GrantPlan;
       try {
         if (!mod || !entry) throw new TypeError('not an installed server');
         checkMcpOverride(entry, req.config, this.#o.platform);
         launch = resolveMcpLaunch(entry, req.config);
+        // #mod-mcp-relay (Aegis condition 2/3): a write root is place-checked and pinned HERE; a refused one drops the request
+        grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: { userHome: this.#o.userHome ?? process.env.HOME ?? '/', gnomonHome: home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
       } catch {
         dropRequest(home, name); // refused: nothing the request says reaches a card
         continue;
@@ -497,12 +506,12 @@ export class McpConfigCards {
           cardId,
           requestedBy: this.#o.requestedBy,
           attended: true,
-          detail: { action: 'mod.mcp.config', name, server, launchHash: launchHashOf(launch, this.#o.launchKey), envNames: Object.keys(launch.env).sort(), requestedVia: 'request-file' },
-          lines: launchCardLines(name, server, launch, this.#o.launchKey),
+          detail: { action: 'mod.mcp.config', name, server, launchHash: launchHashOf(launch, this.#o.launchKey, { writeRoots: grant.pins, credentials: grant.credentials }), envNames: Object.keys(launch.env).sort(), requestedVia: 'request-file' },
+          lines: launchCardLines(name, server, launch, this.#o.launchKey, grant, this.#o.platform),
           decisions: ['allow', 'deny'],
           effect: async (decision) => {
             dropRequest(home, name);
-            if (decision === 'allow') writeMcpOverride(home, name, req.config);
+            if (decision === 'allow') writeMcpOverride(home, name, req.config, { writeRoots: grant.pins, credentials: grant.credentials });
           },
         })
         .catch(() => null);

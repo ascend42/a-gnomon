@@ -219,3 +219,54 @@ export function remoteUserinfo(root: string, git: string, env: Readonly<Record<s
   }
   return [...new Set(bad)];
 }
+
+/* ── the card (Aegis condition 7, addendum condition 11) ─────────────────── */
+
+export const WRITES_ONLY_LINE = 'only this server can write it; agents reach it through its tools';
+export const writesLine = (real: string, env: string): string => `writes ${real} (from ${env})`;
+export const credentialLine = (roots: readonly string[], keychain: boolean): string => `uses your git sign-in (ssh agent${keychain ? ', keychain' : ''}) to pull and push ${roots.join(', ')}; first-party mod: the code that runs is the launch shown above`;
+export const obsidianLine = (root: string): string => `Obsidian runs plugins from ${path.join(root, '.obsidian', 'plugins')}; this server can write there (git pull)`;
+export const driveLine = (name: string, fstype: string): string => `on drive ${name} (${fstype}); re-approve after a remount`;
+
+export interface GrantPlan {
+  pins: WriteRootPin[];
+  drives: Array<{ env: string; drive: string; fstype: string }>;
+  credentials: Array<'git'>;
+  /** card lines, in order; never names only: every path in full */
+  lines: string[];
+}
+
+/**
+ * What an allow would grant for a launch: a pin per declared writeEnv the launch sets (each place-checked: a refusal
+ * throws, so the card is never raised), and `git` credentials only for a first-party mod that declares them and whose
+ * write roots carry no secret in a remote URL. The lines are what the card shows.
+ */
+export function planGrant(i: { writeEnv: readonly string[]; credentials: readonly string[]; tier: string | undefined; env: Readonly<Record<string, string>>; place: PlaceInput; git?: string; remotes?: (root: string) => string[] }): GrantPlan {
+  const pins: WriteRootPin[] = [];
+  const drives: GrantPlan['drives'] = [];
+  const lines: string[] = [];
+  for (const name of i.writeEnv) {
+    const v = i.env[name];
+    if (v === undefined) continue;
+    const r = pinWriteRoot(name, v, i.place);
+    if (!r.ok) throw new TypeError(`mcp config: write root ${name}: ${r.why}`);
+    pins.push(r.pin);
+    lines.push(writesLine(r.pin.real, name));
+    if (r.drive) {
+      drives.push({ env: name, drive: r.drive, fstype: r.pin.fstype });
+      lines.push(driveLine(r.drive, r.pin.fstype));
+    }
+    if (fs.existsSync(path.join(r.pin.real, '.obsidian'))) lines.push(obsidianLine(r.pin.real));
+  }
+  if (pins.length) lines.push(WRITES_ONLY_LINE);
+  let credentials: Array<'git'> = [];
+  if (i.tier === 'first-party' && i.credentials.includes('git') && pins.length) {
+    const bad = pins.flatMap((p) => (i.remotes ?? ((root: string) => remoteUserinfo(root, i.git ?? '/usr/bin/git', { HOME: i.place.userHome })))(p.real));
+    if (bad.length) lines.push(`git sign-in not granted: remote ${bad.join(', ')} carries a sign-in in its URL`);
+    else {
+      credentials = ['git'];
+      lines.push(credentialLine(pins.map((p) => p.real), true));
+    }
+  }
+  return { pins, drives, credentials, lines };
+}

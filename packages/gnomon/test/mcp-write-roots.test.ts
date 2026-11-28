@@ -311,3 +311,25 @@ describe('spawn-time refusals (addendum 6)', () => {
     expect((e as RelayRefused).reapprove).toBe(true);
   });
 });
+
+describe('the card lines of a grant (Aegis condition 7, addendum 11)', () => {
+  it('shows every write root in full, the only-this-server line, Obsidian, and the sign-in for first-party', async () => {
+    const { planGrant } = await import('../src/kernel/desk/mcp-write-roots.js');
+    const t = tmp();
+    const v = path.join(t.userHome, 'vault');
+    fs.mkdirSync(path.join(v, '.obsidian'), { recursive: true });
+    const g = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [] });
+    expect(g.lines).toEqual([
+      `writes ${v} (from NEURONS_VAULT)`,
+      `Obsidian runs plugins from ${path.join(v, '.obsidian', 'plugins')}; this server can write there (git pull)`,
+      'only this server can write it; agents reach it through its tools',
+      `uses your git sign-in (ssh agent, keychain) to pull and push ${v}; first-party mod: the code that runs is the launch shown above`,
+    ]);
+    expect(g.credentials).toEqual(['git']);
+    expect(planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'local', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [] }).credentials).toEqual([]);
+    const bad = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => ['origin'] });
+    expect(bad.credentials).toEqual([]);
+    expect(bad.lines.at(-1)).toMatch(/not granted: remote origin/);
+    expect(() => planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: [], tier: 'first-party', env: { NEURONS_VAULT: t.userHome }, place: t.place })).toThrow(/write root/);
+  });
+});
