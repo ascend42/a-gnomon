@@ -1221,6 +1221,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
       event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...data } as DaemonEvent),
+      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press
+      reapprove: (spec, why) => void modSetup.reapprove(spec.mod, why).catch(() => null),
     },
     mcpDenyWrite: (ctx) => mcpServers.sessionDenies(ctx),
     // TD-2026-10-27-833 slice C2': local sessions reach the same servers (first-party Paradigm + the enabled ones)
@@ -1610,6 +1612,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     pathDirs: mcpPathDirs,
     liveRepos: () => supervisor.liveScopes().map((x) => x.cwd),
     launchKey: deskLaunchKey(home),
+    // #mod-mcp-relay (TD-2026-11-28-361): on darwin a mod server runs outside the session under mod-mcp
+    runsIn: relayedOn(process.platform) ? 'mod-mcp' : 'session',
+    kernelPrincipal,
     emit: (e) => emit({ kind: 'daemon.desk', ...e } as DaemonEvent),
   });
   const modsAdmin = new ModsAdmin({

@@ -258,3 +258,18 @@ describe('#gui-mod-setup the session line is grouped (Mika A1)', () => {
     expect(noticeLines(modServerNotices(v, [init]), v)[0]!.keys).toEqual([{ label: 'Open Mods', act: 'mods', mod: 'gnomon.ledger' }]);
   });
 });
+
+describe('#gui-mod-setup the relay\'s refusal (T-2026-11-28-004)', () => {
+  it('a server the kernel refused to start says the kernel\'s words on its row', () => {
+    const m = mod('gnomon.neurons', [], {});
+    (m.mcp as Record<string, unknown>).launch = 'ok';
+    (m.mcp as Record<string, unknown>).relayRefused = 'write root NEURONS_VAULT: drive remounted: approve again';
+    const r = row(painted(statusOf(m)), 'gnomon.neurons');
+    const line = r.all().find((e) => e.tag === 'p' && e.text.startsWith('not started:'));
+    expect(line?.text).toBe('not started: write root NEURONS_VAULT: drive remounted: approve again');
+    expect(line?.attrs.get('role')).toBe('status');
+    const quiet = mod('gnomon.neurons', [], {});
+    (quiet.mcp as Record<string, unknown>).launch = 'ok';
+    expect(row(painted(statusOf(quiet)), 'gnomon.neurons').all().some((e) => e.tag === 'p' && e.text.startsWith('not started:'))).toBe(false);
+  });
+});

@@ -52,6 +52,7 @@ import { RpcRefusal } from '../socket/rpc.js';
 import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
 import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
+import { planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { ENV_SECRET_LINE, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
 import type { DiscoverInput } from './mcp-servers.js';
 
@@ -265,6 +266,8 @@ export interface SetupItem {
   edits: Edits;
   /** the enabled user servers that run the same command and args */
   duplicates: string[];
+  /** #mod-mcp-relay: the write-root pins and sign-in this card grants (planGrant; its lines go on the card) */
+  grant: GrantPlan;
 }
 
 /** The row of the MERGED launch (Aegis condition 7: facts are recomputed on what will run, not on the source). */
@@ -288,6 +291,8 @@ export function setupItemLines(it: SetupItem, o: { userHome: string; runsIn?: Mc
     ...(it.cand.envDropped.length ? [`not copied (this mod does not take them): ${it.cand.envDropped.join(', ')}`] : []),
     ...(it.cand.envSecret.length ? [ENV_SECRET_LINE(it.cand.envSecret)] : []),
     ...it.duplicates.map((n) => `also on as your server ${n}; sessions get both`),
+    // #mod-mcp-relay (Aegis condition 7, addendum 11): every write root in full, only-this-server, sign-in, Obsidian, drive
+    ...it.grant.lines,
     RUNS_IN_TEXT[o.runsIn ?? 'session'].starts,
   ];
 }
@@ -324,8 +329,12 @@ export interface ModSetupOptions {
   platform?: string;
   emit?: (e: Record<string, unknown>) => void;
   maxCardChars?: number;
-  /** relay prep (TD-2026-11-28-361): how a mod server runs; 'session' until mod servers get their own sandbox */
+  /** TD-2026-11-28-361: how a mod server runs: 'mod-mcp' on darwin (the relay), 'session' where there is no relay */
   runsIn?: McpRunsIn;
+  /** #mod-mcp-relay: who raises a re-approve card (the kernel's own principal) */
+  kernelPrincipal?: string;
+  /** #mod-mcp-relay: test seam for the remote-URL check of a write root (default: git, unsandboxed) */
+  remotes?: (root: string) => string[];
   /** Aegis N7: the clock for the offers' discovery cache (tests inject it) and the discovery itself (a test seam) */
   now?: () => number;
   discover?: (i: DiscoverInput) => McpServerDecl[];
@@ -463,7 +472,7 @@ export class ModSetup {
       // the person's own edits override only their field (a value is never sent by the GUI unless typed)
       const edits = parseEdits(raw, at);
       if (cand.problem && !(cand.problem === 'secret-arg' && edits.args !== undefined)) throw bad(`${at}.from`, cand.problem === 'secret-arg' ? 'secret-arg' : cand.problem === 'not-permitted' ? 'not-permitted' : 'disqualified', at, { name });
-      const item = this.#merge(cand, entry, edits, at);
+      const item = this.#merge(cand, entry, edits, at, mod.tier);
       item.duplicates = onUser.filter((d) => d.resolved === item.launch.command && JSON.stringify(d.args) === JSON.stringify(item.launch.args)).map((d) => d.name);
       return item;
     });
@@ -481,7 +490,7 @@ export class ModSetup {
       const again = (this.#candidates([mod]).get(mod.name) ?? []).find((c) => c.decl.id === it.cand.decl.id);
       if (!again || (again.problem && !(again.problem === 'secret-arg' && it.edited.includes('args')))) return 'changed';
       try {
-        const re = this.#merge(again, entry, it.edits, '');
+        const re = this.#merge(again, entry, it.edits, '', mod.tier);
         return re.hash === it.hash ? null : 'changed';
       } catch {
         return 'changed';
@@ -515,7 +524,9 @@ export class ModSetup {
             }
             this.#skipped.delete(it.cand.mod);
             // exactly the config whose hash the card showed (Aegis Q6), never a fresh copy
-            writeMcpOverride(home, it.cand.mod, it.config);
+            // #mod-mcp-relay: the pins and sign-in the card showed (stillSame re-pinned them: a moved root is 'changed')
+            writeMcpOverride(home, it.cand.mod, it.config, { writeRoots: it.grant.pins, credentials: it.grant.credentials });
+            this.#relayRefused.delete(it.cand.mod);
             this.#o.emit?.({ event: 'mcp.setup.set', mod: it.cand.mod, cardId, launchHash: it.hash });
           }
         },
@@ -529,7 +540,7 @@ export class ModSetup {
   }
 
   /** The candidate's copy with the person's edits on top, checked (names items[i] and fields only). */
-  #merge(cand: SetupCandidate, entry: ManifestMcp, edits: Edits, at: string): SetupItem {
+  #merge(cand: SetupCandidate, entry: ManifestMcp, edits: Edits, at: string, tier?: string): SetupItem {
     const base: McpUserConfig = cand.config ? { ...cand.config } : { command: cand.decl.resolved!, ...(entry.config?.args ? { args: [...cand.decl.args] } : {}) };
     const merged: McpUserConfig = { ...base };
     const edited: SetupItem['edited'] = [];
@@ -554,7 +565,101 @@ export class ModSetup {
       throw bad(edited.length ? `${at}.${edited.join(',')}` : `${at}.from`, 'not-permitted', at);
     }
     const launch = resolveMcpLaunch(entry, config);
-    return { cand, entry, config, launch, hash: launchHashOf(launch, this.#o.launchKey), edited, edits, duplicates: [] };
+    const grant = this.#grant(entry, launch, tier, `${at}.env`, at);
+    return { cand, entry, config, launch, hash: launchHashOf(launch, this.#o.launchKey, { writeRoots: grant.pins, credentials: grant.credentials }), edited, edits, duplicates: [], grant };
+  }
+
+  /** #mod-mcp-relay: place-check and pin the write roots (a refused one refuses the item: not-permitted, with why). */
+  #grant(entry: ManifestMcp, launch: McpLaunch, tier: string | undefined, field: string, at: string): GrantPlan {
+    try {
+      return planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+    } catch (e) {
+      throw bad(field, 'not-permitted', at, { reason: String((e as Error).message ?? e).replace(/^mcp config: /, '').slice(0, 200) });
+    }
+  }
+
+  /* ── #mod-mcp-relay: a refused pin re-raises this card ─────────────────── */
+
+  /** mod → the relay's last readable refusal ("drive not connected", "drive remounted: approve again", …) */
+  readonly #relayRefused = new Map<string, string>();
+
+  /** The relay's last refusal of this mod's server (the Mods row says it), or null. */
+  relayRefusedOf(mod: string): string | null {
+    return this.#relayRefused.get(mod) ?? null;
+  }
+
+  /**
+   * A relayed server refused at spawn because a write-root pin no longer holds: the same `mod.mcp.setup` card,
+   * prefilled from the override in force, one press. When the root cannot be pinned now (the drive is not connected)
+   * no card is raised and the row says why; the next spawn tries again. Never a second card while one waits.
+   */
+  async reapprove(mod: string, why: string): Promise<string | null> {
+    this.#relayRefused.set(mod, why.slice(0, 200));
+    if (this.pendingOf(mod)) return null;
+    const m = this.#o.mods().find((x) => x.name === mod);
+    const entry = m?.manifest.provides?.mcp?.[0];
+    const config = readMcpOverrides(this.#o.home)[mod];
+    if (!m || !entry || config === undefined) return null;
+    let launch: McpLaunch;
+    let grant: GrantPlan;
+    try {
+      launch = resolveMcpLaunch(entry, checkMcpOverride(entry, config, this.#platform()));
+      grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+    } catch {
+      return null; // nothing to pin yet (e.g. drive not connected): the row carries `why`
+    }
+    const hash = launchHashOf(launch, this.#o.launchKey, { writeRoots: grant.pins, credentials: grant.credentials });
+    const server = serverNameOf(mod);
+    const runsIn = this.#o.runsIn ?? 'session';
+    const lines = [
+      `Approve mod ${mod}'s MCP server ${server} again: ${why}`,
+      `command ${launch.command}`,
+      `args ${shownArgs(launch.args).join(' ') || '(none)'}`,
+      `env names ${Object.keys(launch.env).sort().join(', ') || '(none)'} (values not shown)`,
+      ...grant.lines,
+      RUNS_IN_TEXT[runsIn].sandbox,
+      RUNS_IN_TEXT[runsIn].starts,
+      `launch ${hash}`,
+      'requested by: the kernel (a pinned write root no longer matched at spawn)',
+    ];
+    const cardId = mintId('card');
+    this.#pending.set(mod, cardId);
+    try {
+      const card = await this.#o.broker.raise({
+        kind: 'grant',
+        cardId,
+        requestedBy: this.#o.kernelPrincipal ?? 'kernel',
+        attended: true,
+        detail: { action: 'mod.mcp.setup', mods: [{ name: mod, server, from: 'override', source: 'override', envNames: Object.keys(launch.env).sort(), edited: [], launchHash: hash, reapprove: true }], rootRows: [] },
+        lines,
+        decisions: ['allow', 'deny'],
+        handOnly: true,
+        timeoutMs: MOD_SETUP_CARD_TTL_MS,
+        effect: async (decision) => {
+          if (this.#pending.get(mod) === cardId) this.#pending.delete(mod);
+          if (decision !== 'allow') return;
+          // re-pinned at allow: exactly what the card showed, or nothing (a root that moved again is 'changed')
+          let again: GrantPlan;
+          try {
+            again = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+          } catch {
+            again = { pins: [], drives: [], credentials: [], lines: [] };
+          }
+          if (launchHashOf(launch, this.#o.launchKey, { writeRoots: again.pins, credentials: again.credentials }) !== hash || JSON.stringify(readMcpOverrides(this.#o.home)[mod]) !== JSON.stringify(config)) {
+            this.#skipped.set(mod, { cardId, mod, why: 'changed' });
+            this.#o.emit?.({ event: 'mcp.setup.skipped', mod, cardId, why: 'changed' });
+            return;
+          }
+          writeMcpOverride(this.#o.home, mod, config, { writeRoots: again.pins, credentials: again.credentials });
+          this.#relayRefused.delete(mod);
+          this.#o.emit?.({ event: 'mcp.setup.set', mod, cardId, launchHash: hash, reapprove: true });
+        },
+      });
+      return card.cardId;
+    } catch {
+      if (this.#pending.get(mod) === cardId) this.#pending.delete(mod);
+      return null;
+    }
   }
 }
 

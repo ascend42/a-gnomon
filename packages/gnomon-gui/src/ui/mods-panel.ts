@@ -164,6 +164,8 @@ function installedEl(doc: MiniDoc, m: InstalledMod, ui: ModsUi): MiniEl {
   row.appendChild(h(doc, 'p', { class: 'meta mod-mcp' }, `MCP: ${mcpText(m)}`));
   // a repo's .mcp.json match is shown, disabled, with its reason (Aegis condition 3); never offered
   for (const o of (m.mcp?.launch === 'needs-config' ? m.mcp.setup : []).filter((x) => x.problem)) row.appendChild(h(doc, 'p', { class: 'meta mod-offer-off', 'aria-disabled': 'true' }, o.source === 'project' ? projectRowText(o.name) : `your ${o.name} server (${o.source}) can't be copied: ${o.problem}`));
+  // #mod-mcp-relay: the kernel's own words for a server it refused to start (the setup card is raised again when it can be)
+  if (m.mcp?.relayRefused) row.appendChild(h(doc, 'p', { class: 'meta mod-result fail', role: 'status' }, `not started: ${m.mcp.relayRefused}`));
   if (m.mcp?.setupSkipped) row.appendChild(h(doc, 'p', { class: 'meta mod-result fail', role: 'status' }, `the setup card skipped it: its server changed before you allowed it (card ${m.mcp.setupSkipped.cardId.slice(-6)})`));
   if (m.offers.length) row.appendChild(h(doc, 'p', { class: 'meta mod-offers' }, `offers: ${m.offers.map((o) => (o.title ? `${o.title} (${o.kind})` : o.kind)).join(' · ')}`));
   if (m.offers.length || m.desk.shown || m.desk.suppressed || m.desk.kept) row.appendChild(h(doc, 'p', { class: 'meta mod-desk', title: 'the Desk counts of gnomon desk stats' }, `Desk: ${deskText(m.desk)}`));

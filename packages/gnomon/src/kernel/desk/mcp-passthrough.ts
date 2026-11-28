@@ -44,6 +44,7 @@ import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, t
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
 import { isUserPaused, modNames } from '../modhost/control.js';
 import { planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
+import { RUNS_IN_TEXT } from './mcp-server-cards.js';
 import { shownArgs } from './mcp-servers.js';
 
 /** An installed, granted, unpaused mod as the Desk sees it (manifest read from its pinned snapshot). */
@@ -474,12 +475,12 @@ export function launchCardLines(mod: string, server: string, launch: McpLaunch, 
     `command ${launch.command}`,
     `args ${args || '(none)'}`,
     `env names ${Object.keys(launch.env).sort().join(', ') || '(none)'} (values not shown)`,
-    ...(Object.keys(launch.env).length ? [relayedOn(platform) ? "env values are written to the mod server's own launch file, which the session cannot read" : "env values are written to this session's mcp.json and readable by the session"] : []),
+    ...(Object.keys(launch.env).length ? [relayedOn(platform) ? RUNS_IN_TEXT['mod-mcp'].values : "env values are written to this session's mcp.json and readable by the session"] : []),
     // #mod-mcp-relay (Aegis condition 7, addendum 11): every write root in full, the sign-in, Obsidian, the drive
     ...(grant?.lines ?? []),
     `launch ${launchHashOf(launch, key, g)}`,
     'requested by: a request file under the Gnomon home (unverified; a session sandbox cannot write there)',
-    relayedOn(platform) ? "every new session in every repo starts this command as you, under the mod server's own sandbox" : 'every new session in every repo starts this command as you, under the session sandbox',
+    relayedOn(platform) ? RUNS_IN_TEXT['mod-mcp'].starts : 'every new session in every repo starts this command as you, under the session sandbox',
   ];
 }
 
