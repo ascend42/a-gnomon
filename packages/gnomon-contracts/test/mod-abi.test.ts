@@ -36,7 +36,7 @@ describe('mod-abi:v1 (§12.3)', () => {
     expect(MOD_ABI_ID).toBe(PINNED_MOD_ABI_ID);
     const ids = JSON.parse(readFileSync(fileURLToPath(new URL('../schemas/client-api.ids.json', import.meta.url)), 'utf8'));
     expect(CLIENT_API_ID).toBe(ids.clientApiId);
-    expect(CLIENT_API_ID).toBe('sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea');
+    expect(CLIENT_API_ID).toBe('sha256:81d57e42012926dfc692b30022247af22e08db192b7d45a646a9c95e2a736403');
   });
 
   it('A24-2: a mod-RPC change moves only modAbiId; a kit change moves both', () => {

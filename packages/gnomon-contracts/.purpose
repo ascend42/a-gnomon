@@ -87,6 +87,16 @@ components:
       folds whitespace; trims; refuses > SESSION_NAME_MAX = 80 code points
       and kept format characters); '' resets. Descriptor sessionRename.
       Test: test/session-name.test.ts.
+    session-hide-contract: >-
+      8.2:session-hide (TD-2026-11-28-897; one deliberate clientApiId move,
+      sha256:e21ffbb2...42ea ->
+      sha256:81d57e42012926dfc692b30022247af22e08db192b7d45a646a9c95e2a736403):
+      kernel-owned, private and normal request.session.hide{hsid, hidden}
+      and session.hidden{hsid, hidden}; closed payloads (hsid pattern,
+      hidden a boolean, both required) checked by validateKindPayload and at
+      append by #kernel-log. Display state, never a capability. Descriptor
+      sessionHide {request, row, keys, liveRefusal {UNSUPPORTED, live, live}}.
+      Test: test/session-hide.test.ts.
     git-verbs-contract: >-
       8.0:git-verbs (T-2026-10-23-002; one clientApiId move,
       sha256:aa537e4c...79d4 -> sha256:b2d55aec0da8abf5369e895f5b85ae4d825d797151a0b7e64dab545f98aa1aaf):
@@ -710,7 +720,12 @@ components:
 
   contract-client-api-id:
     description: >-
-      kitId and clientApiId (§12.3, §12.8). Dimensions S1.2 (ONE deliberate move)
+      kitId and clientApiId (§12.3, §12.8). 8.2:session-hide (ONE deliberate move,
+      TD-2026-11-28-897) moved clientApiId
+      sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea →
+      sha256:81d57e42012926dfc692b30022247af22e08db192b7d45a646a9c95e2a736403:
+      the descriptor key sessionHide and the kinds request.session.hide /
+      session.hidden (test/session-hide.test.ts). Before it, dimensions S1.2 (ONE deliberate move)
       moved clientApiId
       sha256:af070b92e89fe985cb43d7b6f5a720d1f43e7ee0f6aa08d0c87db3e713a4f060 →
       sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea:
