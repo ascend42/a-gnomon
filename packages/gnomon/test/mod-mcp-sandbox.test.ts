@@ -183,6 +183,13 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
   it('the server can neither rename nor remove the write root', () => {
     expect(under(server, `mv "${w.vault}" "${w.vault}2"`, serverEnv).status).not.toBe(0);
     expect(fs.existsSync(w.vault)).toBe(true);
+    // the literal re-deny on its own: an EMPTY write root cannot be removed (its subpath allow would let rmdir through)
+    const empty = path.join(w.userHome, 'empty-root');
+    fs.mkdirSync(empty, { recursive: true });
+    const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [empty], tmpDir: w.own, extended: true });
+    const prof = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, empty] }, command: '/bin/sh', args: [] }).args[1]!;
+    expect(under(prof, `rmdir "${empty}"`, serverEnv).status).not.toBe(0);
+    expect(fs.existsSync(empty)).toBe(true);
   });
   it('the server cannot read ~/.ssh', () => {
     const r = under(server, `cat "${w.userHome}/.ssh/id_ed25519"`, serverEnv);
@@ -215,6 +222,8 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
     for (const c of [path.join(planted, '.git', 'config'), path.join(bare, 'config')]) g('config', '--file', c, 'core.fsmonitor', `touch ${marker}`);
     under(server, `git -C "${planted}" status; git -C "${bare}" status; true`, serverEnv, w.cwd);
     expect(fs.existsSync(marker)).toBe(false);
+    // safe.bareRepository=explicit on its own: git refuses to use the implicit bare-layout repo at all
+    expect(under(server, `git -C "${bare}" rev-parse --git-dir`, serverEnv, w.cwd).out).toMatch(/cannot use bare repository/);
     // control: without the server's git env the bare-layout repo DOES run its fsmonitor (the test can see a run)
     spawnSync('/usr/bin/git', ['-C', bare, 'status'], { env: { PATH: '/usr/bin:/bin', HOME: w.userHome, GIT_CONFIG_NOSYSTEM: '1' } });
     expect(fs.existsSync(marker)).toBe(true);
