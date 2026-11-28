@@ -831,6 +831,11 @@ export class SessionSupervisor {
   #drain: Promise<DrainReport> | null = null;
   /** §2.4 rule 11 (B2): hsids this kernel resumed after an upgrade */
   readonly #resumed = new Set<string>();
+  /**
+   * T-2026-11-28-007: hsids claimed by a resume, from its already-resumed check until it settles. #starting and #resumed
+   * are set only later (spawn), so a second resume of the same hsid would pass the check and share #starting.
+   */
+  readonly #resuming = new Set<string>();
   /** Claude opens past the draining check and not yet settled: the drain waits for them before it collects sessions */
   #opening = 0;
   /** woken at every turn boundary (a result line), session exit and settled open */
@@ -1025,7 +1030,17 @@ export class SessionSupervisor {
    */
   async resume(r: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string }> {
     this.#refuseIfDraining('session.open');
-    if (this.#sessions.has(r.hsid) || this.#resumed.has(r.hsid)) throw refused('BAD_REQUEST', `session ${r.hsid} is already resumed`, { reason: 'bad-params' });
+    if (this.#sessions.has(r.hsid) || this.#resumed.has(r.hsid) || this.#resuming.has(r.hsid)) throw refused('BAD_REQUEST', `session ${r.hsid} is already resumed`, { reason: 'bad-params' });
+    // T-2026-11-28-007: claimed at the check, in the same tick, and held until this resume settles
+    this.#resuming.add(r.hsid);
+    try {
+      return await this.#resumeClaimed(r);
+    } finally {
+      this.#resuming.delete(r.hsid);
+    }
+  }
+
+  async #resumeClaimed(r: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string }> {
     if (typeof r.cwd !== 'string' || !path.isAbsolute(r.cwd) || !fs.existsSync(r.cwd) || !fs.statSync(r.cwd).isDirectory()) {
       return this.#refuse(r.hsid, 'spawn_failed', 'the drained session\'s cwd is gone', { resume: 'cwd-gone' });
     }

@@ -130,6 +130,80 @@ describe('DaemonChildren: never exit with a live child', () => {
   });
 });
 
+describe('T-2026-11-28-007: a leader that exits on its own has its group reaped before its exit row', () => {
+  const brief = (): ChildProcess => {
+    const c = spawn(process.execPath, ['-e', 'setTimeout(()=>{},50)'], { stdio: 'ignore' });
+    kids.push(c);
+    return c;
+  };
+  const exitedRow = (rows: Array<{ kind: string; payload: Record<string, unknown> }>, hsid: string) => rows.find((r) => r.kind === 'session.exited' && r.payload.hsid === hsid)?.payload;
+  const until = async (f: () => unknown, ms = 5_000): Promise<void> => {
+    const end = Date.now() + ms;
+    while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+  };
+
+  it('a member left in the group gets SIGTERM, then SIGKILL; the row says exited, group-reaped-after-exit; idle is held until then', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const members = new Map<number, { alive: boolean }>();
+    const control = childControl({ members, ignoreTerm: true });
+    let holds = 0;
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: BOOT, graceMs: 150, holdIdle: () => (holds++, () => void holds--) });
+    const c = brief();
+    control.register(c);
+    members.set(c.pid!, { alive: true }); // a forked tool child in the leader's group (ignores SIGTERM)
+    await children.track({ kind: 'session', child: c, hsid: 'h-nat-1' });
+    await until(() => !alive(c));
+    expect(holds).toBe(1); // still held while the group is reaped
+    await until(() => exitedRow(rows, 'h-nat-1'));
+    expect(members.get(c.pid!)!.alive).toBe(false);
+    expect(control.signals).toEqual([`${c.pid}:SIGTERM`, `${c.pid}:SIGKILL`]);
+    expect(exitedRow(rows, 'h-nat-1')).toMatchObject({ code: 0, tree: 'exited', treeDetail: 'group-reaped-after-exit' });
+    expect(exitedRow(rows, 'h-nat-1')).not.toHaveProperty('reason');
+    expect(holds).toBe(0);
+    expect(children.live()).toBe(0);
+  });
+
+  it('the local lane (local-runner) is reaped the same; a member that will not die is written alive, group-survived-exit', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const base = childControl();
+    let pid = 0;
+    const control: ProcessControl = { ...base, probeGroup: (g) => (g === pid ? 'alive' : 'gone') };
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: BOOT, graceMs: 80 });
+    const c = brief();
+    pid = c.pid!;
+    await children.track({ kind: 'local-runner', child: c, hsid: 'h-nat-2' });
+    await until(() => exitedRow(rows, 'h-nat-2'));
+    expect(base.signals).toEqual([`${pid}:SIGTERM`, `${pid}:SIGKILL`]);
+    expect(exitedRow(rows, 'h-nat-2')).toMatchObject({ tree: 'alive', treeDetail: 'group-survived-exit' });
+  });
+
+  it('nothing left in the group: no signal and no tree (the row as before); a mod is never probed', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const control = childControl();
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: BOOT, graceMs: 80 });
+    const c = brief();
+    control.register(c);
+    await children.track({ kind: 'session', child: c, hsid: 'h-nat-3' });
+    await until(() => exitedRow(rows, 'h-nat-3'));
+    expect(control.signals).toEqual([]);
+    expect(exitedRow(rows, 'h-nat-3')).not.toHaveProperty('tree');
+    expect(exitedRow(rows, 'h-nat-3')).not.toHaveProperty('treeDetail');
+  });
+
+  it('win32 (the parity phase): an unprobeable group is never signalled on a natural exit; the row has no tree', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const win = PROCESS_CONTROL.win32!;
+    let signalled = 0;
+    const control: ProcessControl = { ...win, signalGroup: () => (signalled++, false) };
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: BOOT, graceMs: 80 });
+    const c = brief();
+    await children.track({ kind: 'session', child: c, hsid: 'h-nat-4' });
+    await until(() => exitedRow(rows, 'h-nat-4'));
+    expect(signalled).toBe(0);
+    expect(exitedRow(rows, 'h-nat-4')).not.toHaveProperty('tree');
+  });
+});
+
 describe('G-DMN-04 orphan sweep (fake process control)', () => {
   function fakeControl(probes: Record<number, GroupProbe>, starts: Record<number, string> = {}): ProcessControl & { signals: string[] } {
     const signals: string[] = [];

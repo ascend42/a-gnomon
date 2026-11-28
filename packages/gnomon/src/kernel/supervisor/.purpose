@@ -68,7 +68,10 @@ components:
       isLive callback, sessionLive(supervisor.liveStateOf), a view
       kept apart from stateOf, whose 'exited' still means the exit path is
       done: starting
-      (Aegis I-1: from before session.open until registered or refused),
+      (Aegis I-1: from before session.open until registered or refused;
+      T-2026-11-28-007: a resume claims its hsid at the already-resumed
+      check and holds it until it settles, so a second resume of the same
+      hsid is refused and never shares #starting),
       running or stopping, Claude or local lane; a gone child reads exited
       before #onExit (Aegis I-2); absent callback = live) is refused
       UNSUPPORTED reason/why 'live' with no row (the closed refusal codes
