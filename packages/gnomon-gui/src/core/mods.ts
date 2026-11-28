@@ -322,9 +322,19 @@ export function bannerKey(oneTap: ReadonlyArray<{ name: string }>): string {
   return oneTap.length === 1 ? `Set up ${shortName(oneTap[0]!.name)}` : oneTap.length === 2 ? 'Set up both' : `Set up all ${oneTap.length}`;
 }
 
-/** Args as one field value that splitArgs turns back into the same list (Aegis N6). */
+/**
+ * Args as one field value that splitArgs turns back into the same list (Aegis N6). An arg holding both quote kinds
+ * (T-2026-11-28-006) is written as adjacent pieces, shell-style: each run without `"` double-quoted, each `"` as '"'.
+ */
 export function quoteArgs(args: readonly string[]): string {
-  return args.map((a) => (a === '' ? '""' : !/[\s"']/.test(a) ? a : !a.includes('"') ? `"${a}"` : `'${a}'`)).join(' ');
+  const one = (a: string): string => {
+    if (a === '') return '""';
+    if (!/[\s"']/.test(a)) return a;
+    if (!a.includes('"')) return `"${a}"`;
+    if (!a.includes("'")) return `'${a}'`;
+    return a.split('"').map((run) => (run ? `"${run}"` : '')).join(`'"'`);
+  };
+  return args.map(one).join(' ');
 }
 
 /** Mika A6: a repo .mcp.json candidate, never offered. */

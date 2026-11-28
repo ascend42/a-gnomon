@@ -2388,7 +2388,10 @@ components:
       (Set up <ready> + Review the rest in Mods, or Open Mods); open(mod)
       scrolls to and focuses the row; focus returns to Review first on Cancel;
       the review form leads with the scope note and groups source, command and
-      env; the setup key comes first and Configure steps aside. core/mods.ts (PURE):
+      env; the setup key comes first and Configure steps aside. T-2026-11-28-006:
+      quoteArgs and splitArgs are shell-style (adjacent quoted pieces join, an
+      unclosed quote is plain), so an arg holding both ' and " round-trips and
+      an untouched args field sends nothing. core/mods.ts (PURE):
       modsViewOf(status, stack cards) gives installed / available / pending;
       request builders for request.mod.install|link|pause|start|uninstall|
       config; folderPathError; configRequest (only manifest-declared fields,
