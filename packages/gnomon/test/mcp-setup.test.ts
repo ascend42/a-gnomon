@@ -543,7 +543,7 @@ describe('#mod-mcp-relay on the setup card (T-2026-11-28-004)', () => {
     fs.writeFileSync(path.join(t0.userHome, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: t0.node, args: [t0.script, 'mcp'], env: { NEURONS_VAULT: vault } } } }));
     const b = fakeBroker();
     const events: Array<Record<string, unknown>> = [];
-    const s = new ModSetup({ home: t0.home, broker: b.broker, mods: () => [modOf('gnomon.neurons', NEURONS_W)], userHome: t0.userHome, pathDirs: () => [t0.bin], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [] });
+    const s = new ModSetup({ home: t0.home, broker: b.broker, mods: () => [modOf('gnomon.neurons', NEURONS_W)], userHome: t0.userHome, pathDirs: () => [t0.bin], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true });
     return { ...t0, vault, b, s, events };
   }
   it('the card shows the grant and the mod-mcp lines; allow pins the write root and the sign-in', async () => {

@@ -146,6 +146,12 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   }
   const neutralReal = realpathLoose(neutral);
   const writable = sessionWritable(sessionPolicy);
+  // Aegis review I3: a write root the session can also write (either way round) is refused: "only this server can
+  // write it" would be false, and the agent could steer the server's git through the root's own .git/config
+  for (const pin of spec.grant.writeRoots) {
+    const hit = writable.find((w) => within(w, pin.real) || within(pin.real, w));
+    if (hit) throw new RelayRefused(`write root ${pin.env}: the session can write ${hit}, so this server would not be the only writer`);
+  }
   // 2. an extended server's code integrity
   if (spec.extended) {
     const exempt = new Set([...spec.grant.writeRoots.map((w) => w.env)]);
@@ -170,7 +176,8 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   let creds: ModMcpCredentialAllow | undefined;
   let git: { globalConfig: string; sshAuthSock?: string } | undefined;
   let snapshotDir: string | undefined;
-  if (spec.grant.credentials.includes('git')) {
+  // Aegis review N5: the sign-in needs at least one pinned (and just verified) write root
+  if (spec.grant.credentials.includes('git') && spec.grant.writeRoots.length > 0) {
     snapshotDir = path.join(ctx.home, 'sessions', `${ctx.hsidShort}-mg${ctx.index}`);
     fs.rmSync(snapshotDir, { recursive: true, force: true });
     freshDir(snapshotDir, 0o700);

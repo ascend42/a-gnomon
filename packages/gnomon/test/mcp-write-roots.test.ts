@@ -318,7 +318,7 @@ describe('the card lines of a grant (Aegis condition 7, addendum 11)', () => {
     const t = tmp();
     const v = path.join(t.userHome, 'vault');
     fs.mkdirSync(path.join(v, '.obsidian'), { recursive: true });
-    const g = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [] });
+    const g = planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: ['git'], tier: 'first-party', env: { NEURONS_VAULT: v }, place: t.place, remotes: () => [], keychain: true });
     expect(g.lines).toEqual([
       `writes ${v} (from NEURONS_VAULT)`,
       `Obsidian runs plugins from ${path.join(v, '.obsidian', 'plugins')}; this server can write there (git pull)`,
@@ -331,5 +331,66 @@ describe('the card lines of a grant (Aegis condition 7, addendum 11)', () => {
     expect(bad.credentials).toEqual([]);
     expect(bad.lines.at(-1)).toMatch(/not granted: remote origin/);
     expect(() => planGrant({ writeEnv: ['NEURONS_VAULT'], credentials: [], tier: 'first-party', env: { NEURONS_VAULT: t.userHome }, place: t.place })).toThrow(/write root/);
+  });
+});
+
+describe('Aegis review fixes (I3, I4, I5, N4, N5, N6, N8)', () => {
+  it('I4: under ~/Library only iCloud or CloudStorage content; Application Support is refused', () => {
+    const t = tmp();
+    for (const rel of ['Library/Application Support/Claude', 'Library/Preferences/x', 'Library/Mobile Documents', 'Library/Mobile Documents/iCloud~md~obsidian', 'Library/CloudStorage/Dropbox']) {
+      fs.mkdirSync(path.join(t.userHome, rel), { recursive: true });
+      expect([rel, checkWriteRootPlace(path.join(t.userHome, rel), t.place).ok]).toEqual([rel, false]);
+    }
+    for (const rel of ['Library/Mobile Documents/iCloud~md~obsidian/Documents', 'Library/CloudStorage/Dropbox/vault']) {
+      fs.mkdirSync(path.join(t.userHome, rel), { recursive: true });
+      expect([rel, checkWriteRootPlace(path.join(t.userHome, rel), t.place).ok]).toEqual([rel, true]);
+    }
+  });
+  it('N6: no dot folder below the home', () => {
+    const t = tmp();
+    for (const rel of ['.vscode', '.oh-my-zsh/custom', 'notes/.hidden']) {
+      fs.mkdirSync(path.join(t.userHome, rel), { recursive: true });
+      expect([rel, checkWriteRootPlace(path.join(t.userHome, rel), t.place).ok]).toEqual([rel, false]);
+    }
+  });
+  it('N8: the card refuses a root in the TMPDIR or under a session-wide deny', async () => {
+    const { cardPlace } = await import('../src/kernel/desk/mcp-write-roots.js');
+    const t = tmp();
+    const v = path.join(t.userHome, 'vault');
+    fs.mkdirSync(v);
+    expect(checkWriteRootPlace(v, cardPlace(t.userHome, t.gnomon)).ok).toBe(true);
+    expect(checkWriteRootPlace(v, cardPlace(t.userHome, t.gnomon, t.root)).ok).toBe(false); // the TMPDIR holds it
+    expect(cardPlace(t.userHome, t.gnomon).denyWrite!.some((d) => d.class === 'persistence')).toBe(true);
+  });
+  it('N4: the sign-in line says keychain only when osxkeychain is set', async () => {
+    const { planGrant } = await import('../src/kernel/desk/mcp-write-roots.js');
+    const t = tmp();
+    const v = path.join(t.userHome, 'vault');
+    fs.mkdirSync(v);
+    const g = planGrant({ writeEnv: ['V'], credentials: ['git'], tier: 'first-party', env: { V: v }, place: t.place, remotes: () => [], keychain: false });
+    expect(g.lines.at(-1)).toMatch(/^uses your git sign-in \(ssh agent\) to pull/);
+  });
+  it('N5: credentials never stand without a pinned write root', () => {
+    const m = manifest({ command: true, env: ['NEURONS_VAULT'], writeEnv: ['NEURONS_VAULT'], credentials: ['git'] }).manifest;
+    const e = m.provides!.mcp![0]!;
+    expect(effectiveGrant(e, { command: '/bin/n', args: [], env: {} }, 'first-party', { writeRoots: [], credentials: ['git'] }).grant.credentials).toEqual([]);
+  });
+  it('I5: a repo entry of type sdk is dropped whatever its key or name', () => {
+    const r = mergeDeskMcp({ evil: { type: 'sdk', name: 'gm_gnomon_neurons' }, alias: { type: 'sdk', name: 'gnomon-mods' }, ok: { type: 'stdio', command: '/bin/true' } }, [], { relay: true });
+    expect(r.dropped.sort()).toEqual(['alias', 'evil']);
+    expect(Object.keys(r.servers)).toEqual(['ok']);
+  });
+  it('I3: a write root inside the session cwd (or holding it) is refused at spawn, never spawned', async () => {
+    const t = tmp();
+    const cwd = path.join(t.userHome, 'Documents');
+    const vault = path.join(cwd, 'neurons');
+    fs.mkdirSync(vault, { recursive: true });
+    const pinned = pinWriteRoot('V', vault, t.place);
+    if (!pinned.ok) throw new Error(pinned.why);
+    const spec = { mod: 'gnomon.x', server: 'gm_gnomon_x', launch: { command: '/bin/true', args: [], env: { V: vault } }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [pinned.pin], credentials: [] as Array<'git'> }, ungranted: [], extended: true };
+    let spawned = false;
+    const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: {}, projectDir: cwd, roots: [cwd], platform: 'darwin', index: 0, spawn: (() => { spawned = true; throw new Error('no'); }) as never };
+    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/the session can write .* so this server would not be the only writer/);
+    expect(spawned).toBe(false);
   });
 });

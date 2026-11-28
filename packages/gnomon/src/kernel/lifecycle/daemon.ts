@@ -1597,7 +1597,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   log.onCommit((e) => folderPicker.observe(e));
   // #mcp-passthrough (Aegis D2): `gnomon mod config` requests reach the human only as a root-class card
   let mcpCardsTimer: NodeJS.Timeout | null = null;
-  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home), busy: (mod) => modSetup.pendingOf(mod) !== null, userHome: mcpUserHome });
+  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home), busy: (mod) => modSetup.pendingOf(mod) !== null, userHome: mcpUserHome, ...(process.env.TMPDIR ? { tmpdir: process.env.TMPDIR } : {}) });
   // #mods-admin (the GUI Mods panel): the `gnomon mod` verbs as human requests + status.mods.installed/available,
   // with the Desk counts of `gnomon desk stats` kept live by #desk-stats' DeskTally
   const deskTally = new DeskTally({ log, kernelPrincipal });
@@ -1615,6 +1615,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // #mod-mcp-relay (TD-2026-11-28-361): on darwin a mod server runs outside the session under mod-mcp
     runsIn: relayedOn(process.platform) ? 'mod-mcp' : 'session',
     kernelPrincipal,
+    ...(process.env.TMPDIR ? { tmpdir: process.env.TMPDIR } : {}),
     emit: (e) => emit({ kind: 'daemon.desk', ...e } as DaemonEvent),
   });
   const modsAdmin = new ModsAdmin({

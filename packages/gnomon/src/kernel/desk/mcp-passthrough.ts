@@ -43,7 +43,7 @@ import { checkAgainstGrants, effectiveInstall, grantsPath, pinDirKey, readGrants
 import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
 import { isUserPaused, modNames } from '../modhost/control.js';
-import { planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
+import { cardPlace, planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
 import { RUNS_IN_TEXT } from './mcp-server-cards.js';
 import { shownArgs } from './mcp-servers.js';
 
@@ -320,7 +320,8 @@ export function effectiveGrant(entry: ManifestMcp, launch: McpLaunch, tier: Trus
     if (pin) writeRoots.push(pin);
     else ungranted.push(name);
   }
-  const credentials = tier === 'first-party' && (entry.config?.credentials ?? []).includes('git') && grant?.credentials.includes('git') ? (['git'] as Array<'git'>) : [];
+  // Aegis review N5: the sign-in stands only with at least one pinned write root (it pulls and pushes that root)
+  const credentials = writeRoots.length > 0 && tier === 'first-party' && (entry.config?.credentials ?? []).includes('git') && grant?.credentials.includes('git') ? (['git'] as Array<'git'>) : [];
   return { grant: { writeRoots, credentials }, ungranted };
 }
 
@@ -390,7 +391,8 @@ export function repoServersOnly(repo: Record<string, unknown>, distro: Record<st
   const servers: Record<string, unknown> = {};
   const dropped: string[] = [];
   for (const [k, v] of Object.entries(repo)) {
-    if (isReservedDeskName(k)) dropped.push(k);
+    // Aegis review I5: a repo never owns an SDK server, whatever its key or name (only the kernel answers one)
+    if (isReservedDeskName(k) || (v !== null && typeof v === 'object' && (v as { type?: unknown }).type === 'sdk')) dropped.push(k);
     else if (!Object.prototype.hasOwnProperty.call(distro, k)) servers[k] = v;
   }
   for (const [k, v] of Object.entries(distro)) servers[k] = v;
@@ -486,11 +488,11 @@ export function launchCardLines(mod: string, server: string, launch: McpLaunch, 
 
 /** The kernel half: raise a root-class card per pending request; `allow` writes the store. */
 export class McpConfigCards {
-  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[] };
+  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[]; tmpdir?: string; keychain?: boolean };
   readonly #raised = new Map<string, string>();
   #seen = new Map<string, string>();
 
-  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[] }) {
+  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[]; tmpdir?: string; keychain?: boolean }) {
     this.#o = o;
   }
 
@@ -519,7 +521,7 @@ export class McpConfigCards {
         if (shownArgs(checked.args ?? []).some((a, i) => a !== checked.args![i])) throw new TypeError(MCP_SECRET_ARG_REFUSAL); // a hand-written request file too
         launch = resolveMcpLaunch(entry, req.config);
         // #mod-mcp-relay (Aegis condition 2/3): a write root is place-checked and pinned HERE; a refused one drops the request
-        grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: { userHome: this.#o.userHome ?? process.env.HOME ?? '/', gnomonHome: home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+        grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: cardPlace(this.#o.userHome ?? process.env.HOME ?? '/', home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
       } catch {
         dropRequest(home, name); // refused: nothing the request says reaches a card
         continue;

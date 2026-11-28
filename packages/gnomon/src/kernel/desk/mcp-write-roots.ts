@@ -26,7 +26,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { CREDENTIAL_READ_DENY, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
+import { buildSessionPolicy, CREDENTIAL_READ_DENY, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
 
 export interface WriteRootPin {
   env: string;
@@ -106,6 +106,14 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
   for (const p of protectedPaths) {
     if (real === p || within(p, real)) return { ok: false, why: `a write root is never ${p} or a folder that holds it` };
     if (within(real, p) && p !== path.join(home, 'Library')) return { ok: false, why: `a write root never lies inside ${p}` };
+  }
+  if (within(real, home) && real !== home) {
+    const rel = real.slice(home.length + 1).split(path.sep);
+    // Aegis review N6: no dot segment below the home (dot folders hold tools' config and code; a vault is never one)
+    if (rel.some((x) => x.startsWith('.'))) return { ok: false, why: 'a write root never lies in a dot folder of your home' };
+    // Aegis review I4: under ~/Library only a synced folder's content: Mobile Documents/<container>/<x>… (iCloud) or
+    // CloudStorage/<provider>/<x>…; everything else there (Application Support, Preferences, Keychains…) is refused
+    if (rel[0] === 'Library' && !((rel[1] === 'Mobile Documents' || rel[1] === 'CloudStorage') && rel.length >= 4)) return { ok: false, why: 'under ~/Library a write root is only a folder inside iCloud (Mobile Documents) or CloudStorage' };
   }
   for (const d of i.denyWrite ?? []) {
     if (d.match !== 'literal' && d.match !== 'subpath' && d.match !== 'prefix') continue;
@@ -241,7 +249,31 @@ export interface GrantPlan {
  * throws, so the card is never raised), and `git` credentials only for a first-party mod that declares them and whose
  * write roots carry no secret in a remote URL. The lines are what the card shows.
  */
-export function planGrant(i: { writeEnv: readonly string[]; credentials: readonly string[]; tier: string | undefined; env: Readonly<Record<string, string>>; place: PlaceInput; git?: string; remotes?: (root: string) => string[] }): GrantPlan {
+/**
+ * Aegis review N4: does the human's git config name the macOS keychain helper (the card says "keychain" only then)?
+ * Read unsandboxed by the kernel, global and system scopes, like the push snapshot.
+ */
+export function hasKeychainHelper(userHome: string, git = '/usr/bin/git'): boolean {
+  try {
+    const out = execFileSync(git, ['config', '--get-all', 'credential.helper'], { encoding: 'utf8', timeout: 5_000, cwd: userHome, env: { PATH: '/usr/bin:/bin', HOME: userHome, GIT_TERMINAL_PROMPT: '0' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\n').some((l) => /(^|[\s/])(git-credential-)?osxkeychain(\s|$)/.test(l.trim()));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Aegis review N8: the place input at the CARD: the write denies every session gets whatever its folder (the Gnomon
+ * home, ~/.claude, credentials, persistence; computed with a folder inside the read-denied Gnomon home, which adds
+ * none of its own) and the daemon's TMPDIR. A session's own roots are checked again at every spawn (I3).
+ */
+export function cardPlace(userHome: string, gnomonHome: string, tmpdir?: string): PlaceInput {
+  const p = buildSessionPolicy({ home: gnomonHome, cwd: path.join(gnomonHome, 'sessions', 'card-check'), userClaudeDir: path.join(userHome, '.claude'), userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null });
+  const denyWrite = p.denyWrite.filter((d) => !within(d.path, path.join(gnomonHome, 'sessions', 'card-check')) && d.path !== path.join(gnomonHome, 'sessions', 'card-check'));
+  return { userHome, gnomonHome, denyWrite, ...(tmpdir ? { tmpdir } : {}) };
+}
+
+export function planGrant(i: { writeEnv: readonly string[]; credentials: readonly string[]; tier: string | undefined; env: Readonly<Record<string, string>>; place: PlaceInput; git?: string; remotes?: (root: string) => string[]; keychain?: boolean }): GrantPlan {
   const pins: WriteRootPin[] = [];
   const drives: GrantPlan['drives'] = [];
   const lines: string[] = [];
@@ -265,7 +297,7 @@ export function planGrant(i: { writeEnv: readonly string[]; credentials: readonl
     if (bad.length) lines.push(`git sign-in not granted: remote ${bad.join(', ')} carries a sign-in in its URL`);
     else {
       credentials = ['git'];
-      lines.push(credentialLine(pins.map((p) => p.real), true));
+      lines.push(credentialLine(pins.map((p) => p.real), i.keychain ?? hasKeychainHelper(i.place.userHome, i.git)));
     }
   }
   return { pins, drives, credentials, lines };

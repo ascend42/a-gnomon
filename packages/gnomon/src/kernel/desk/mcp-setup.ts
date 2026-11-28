@@ -52,7 +52,7 @@ import { RpcRefusal } from '../socket/rpc.js';
 import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
 import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
-import { planGrant, type GrantPlan } from './mcp-write-roots.js';
+import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { ENV_SECRET_LINE, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
 import type { DiscoverInput } from './mcp-servers.js';
 
@@ -331,6 +331,9 @@ export interface ModSetupOptions {
   maxCardChars?: number;
   /** TD-2026-11-28-361: how a mod server runs: 'mod-mcp' on darwin (the relay), 'session' where there is no relay */
   runsIn?: McpRunsIn;
+  /** Aegis review N8: the daemon's TMPDIR (a write root is never in it); N4 test seam: whether osxkeychain is set */
+  tmpdir?: string;
+  keychain?: boolean;
   /** #mod-mcp-relay: who raises a re-approve card (the kernel's own principal) */
   kernelPrincipal?: string;
   /** #mod-mcp-relay: test seam for the remote-URL check of a write root (default: git, unsandboxed) */
@@ -572,7 +575,7 @@ export class ModSetup {
   /** #mod-mcp-relay: place-check and pin the write roots (a refused one refuses the item: not-permitted, with why). */
   #grant(entry: ManifestMcp, launch: McpLaunch, tier: string | undefined, field: string, at: string): GrantPlan {
     try {
-      return planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+      return planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
     } catch (e) {
       throw bad(field, 'not-permitted', at, { reason: String((e as Error).message ?? e).replace(/^mcp config: /, '').slice(0, 200) });
     }
@@ -604,7 +607,7 @@ export class ModSetup {
     let grant: GrantPlan;
     try {
       launch = resolveMcpLaunch(entry, checkMcpOverride(entry, config, this.#platform()));
-      grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+      grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
     } catch {
       return null; // nothing to pin yet (e.g. drive not connected): the row carries `why`
     }
@@ -641,7 +644,7 @@ export class ModSetup {
           // re-pinned at allow: exactly what the card showed, or nothing (a root that moved again is 'changed')
           let again: GrantPlan;
           try {
-            again = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: { userHome: this.#o.userHome, gnomonHome: this.#o.home }, ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+            again = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
           } catch {
             again = { pins: [], drives: [], credentials: [], lines: [] };
           }
