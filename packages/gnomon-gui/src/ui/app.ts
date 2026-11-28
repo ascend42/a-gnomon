@@ -654,7 +654,7 @@ function itemEl(it: FoldedItem): HTMLElement {
   const host = it.role === 'assistant' && !rawMode ? hostHintsFor(it.key, it.text) : [];
   // #gui-session-hide (Mika B2): the line that removed this session carries Restore while it is removed
   const restore = it.role === 'system' && focused && store.hiddenRowSeq(focused) === it.seq ? h(doc, 'button', { class: 'key quiet trow-key', type: 'button', 'data-unhide': focused, 'aria-label': 'Restore this session to the sidebar' }, 'Restore') : null;
-  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...(restore ? [' ', restore] : []), ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v))) as unknown as HTMLElement;
+  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v)), ...(restore ? [' ', restore] : [])) as unknown as HTMLElement;
 }
 
 /**
