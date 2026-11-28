@@ -8,7 +8,7 @@ const LOG = process.env.STUB_LOG;
 const log = (o) => { if (LOG) fs.appendFileSync(LOG, `${JSON.stringify(o)}\n`); };
 const send = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const TOOLS = [
-  { name: 'echo', description: 'echo', inputSchema: { type: 'object' } },
+  { name: 'echo', description: 'Echo the value v back', inputSchema: { type: 'object', properties: { v: { type: 'string' } }, required: ['v'] } },
   { name: 'slow', description: 'slow', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true, title: 'Slow' } },
   { name: 'hang', description: 'never answers', inputSchema: { type: 'object' } },
 ];
