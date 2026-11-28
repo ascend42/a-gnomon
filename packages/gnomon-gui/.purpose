@@ -2271,6 +2271,15 @@ components:
       - test/chrome-temp.test.ts
   gui-preview:
     description: >-
+      T-2026-11-28-009: shootLeaf's {again: true} presses once more exactly
+      where the last press was, with nothing read in between (a double press;
+      test/board-shots-again.test.ts). test/board-app.test.ts waits on signals,
+      not fixed times, where it flaked: the double press no longer re-resolves
+      a key the fold hid (its 0x0 rect sent the press to the page corner);
+      G-DDL-08 core waits until every mod.command is answered (kernel.__out)
+      and settles the selection with a real press, since a release's
+      dim.select is sent or dropped by a race with a frame; card presses wait
+      out app.ts RELAYOUT_GUARD_MS (300ms) from the stack's last re-lay.
       #gui-preview (DEV ONLY; never in the kernel-served bundle) - the GUI
       fixture preview for designers and agents. scripts/preview.mjs serves
       the REAL static/index.html, boot.js and styles.css on 127.0.0.1 only
