@@ -168,7 +168,7 @@ import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.j
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, readMcpGrants, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
 import { DeskTally } from '../desk/desk-stats.js';
@@ -1159,6 +1159,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const deskMods = new DeskMods(home, authority);
   let offerRouter: OfferRouter | null = null;
   const deskAdded = new Map<string, Set<string>>();
+  /** #mod-mcp-relay: the relayed mod servers fixed for each session (bounded like deskAdded) */
+  const deskRelayed = new Map<string, readonly RelaySpec[]>();
   // #git-verbs (T-2026-10-23-002): git init / push / repo create run by the kernel for a session, outside its sandbox,
   // behind ^git-init-gate / ^git-push-gate (run mode, the card, Always rules from the same RuleBook)
   const gitVerbs = new GitVerbs({
@@ -1212,6 +1214,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     ...(seams.modBridge?.foldWindowMs !== undefined ? { foldWindowMs: seams.modBridge.foldWindowMs } : {}),
   }, { ...(seams.modBridge?.allow ? { allow: seams.modBridge.allow } : {}), ...(seams.modBridge?.currentPin ? { currentPin: seams.modBridge.currentPin } : {}) });
   const supervisor: SessionSupervisor = new SessionSupervisor({
+    // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
+    modRelay: {
+      specs: (hsid) => deskRelayed.get(hsid) ?? [],
+      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...data } as DaemonEvent),
+    },
     mcpDenyWrite: (ctx) => mcpServers.sessionDenies(ctx),
     // TD-2026-10-27-833 slice C2': local sessions reach the same servers (first-party Paradigm + the enabled ones)
     localMcp: (ctx) => mcpServers.composeLocal(ctx),
@@ -1236,7 +1243,13 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }
       const repo = deskRepoScope(repoKeyOf([ctx.cwd, ...(ctx.worktree ? [ctx.worktree] : [])]));
       const mine = mcpServers.compose(ctx);
-      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home) });
+      // #mod-mcp-relay (TD-2026-11-28-361 call 1): on darwin every mod server goes through the SDK relay under its own
+      // mod-mcp profile; win32 keeps the stdio path for plain servers and refuses extended ones (sandbox-unavailable)
+      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: process.platform === 'darwin' });
+      if (deskRelayed.size >= 512) deskRelayed.delete(deskRelayed.keys().next().value!);
+      deskRelayed.set(ctx.hsid, r.relayed);
+      for (const x of r.relayed) if (x.ungranted.length) emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: x.mod, server: x.server, what: 'writes', why: `approve again to grant writes (${x.ungranted.join(', ')})` } as DaemonEvent);
+      for (const sk of r.skipped) if (sk.why === 'sandbox-unavailable') emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: sk.mod, server: sk.server ?? null, why: 'sandbox-unavailable' } as DaemonEvent);
       // H1b: the servers actually added to THIS session (offers and kept go only through them)
       if (deskAdded.size >= 512) deskAdded.delete(deskAdded.keys().next().value!);
       deskAdded.set(ctx.hsid, new Set(r.added.map((a) => a.server)));

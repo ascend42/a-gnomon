@@ -315,6 +315,11 @@ export function mcpResponseLine(requestId: string, mcpResponse: unknown): string
   return `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { mcp_response: mcpResponse } } })}\n`;
 }
 
+/** #mod-mcp-relay: a server-initiated MCP message for claude (a kernel control_request on the SDK channel). */
+export function mcpMessageLine(requestId: string, serverName: string, message: unknown): string {
+  return `${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'mcp_message', server_name: serverName, message } })}\n`;
+}
+
 export function controlErrorLine(requestId: string, error: string): string {
   return `${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error } })}\n`;
 }
@@ -679,5 +684,6 @@ export const claudeCodeAdapter: ClaudeCodeAdapter = Object.freeze({
   errorLine: (requestId: string, error: string): string => controlErrorLine(requestId, error),
   setModelLine: (requestId: string, model: string): string => controlSetModelLine(requestId, model),
   mcpResponseLine: (requestId: string, response: unknown): string => mcpResponseLine(requestId, response),
+  mcpMessageLine: (requestId: string, serverName: string, message: unknown): string => mcpMessageLine(requestId, serverName, message),
 });
 

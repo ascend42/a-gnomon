@@ -148,6 +148,9 @@ import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer } from './kernel-mcp.js';
+import { ModMcpRelay } from '../modhost/mcp-relay.js';
+import { prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
+import type { RelaySpec } from '../desk/mcp-passthrough.js';
 import { bridgeHeld, MOD_BRIDGE_ENTRY, MOD_BRIDGE_LIMITS, MOD_BRIDGE_SERVER, modBridgeAnswer, newBridgeRate, type BridgeRate, type BridgeSession, type ModBridge } from '../modhost/mcp-bridge.js';
 import { RowFold } from '../modhost/fold.js';
 import { childNodePath } from '../lifecycle/sea.js';
@@ -371,6 +374,18 @@ export interface SupervisorOptions {
    * so a real kernel writes no entry in this pass.
    */
   modBridge?: ModBridge;
+  /**
+   * #mod-mcp-relay (T-2026-11-28-004): the mod servers THIS session reaches through the SDK relay (deskMcp's
+   * mergeDeskMcp().relayed for its hsid, read right after deskMcp), their events, and the setup card a refused pin
+   * re-raises. Only names in that list are dispatched to the relay; any other SDK name keeps the control error.
+   */
+  modRelay?: {
+    specs(hsid: string): readonly RelaySpec[];
+    event(name: string, data: Record<string, unknown>): void;
+    reapprove?(spec: RelaySpec, why: string): void;
+    /** TEST RIG ONLY: the spawn seam (default prepareRelaySpawn's own node spawn) */
+    spawn?: Parameters<typeof prepareRelaySpawn>[1]['spawn'];
+  };
   /** TEST RIG ONLY: the clock of the bridge detector's suspect fold (default performance.now) */
   bridgeNow?: () => number;
   /** TEST RIG ONLY: the session scratch base (default the identity's DARWIN_USER_TEMP_DIR) */
@@ -465,6 +480,8 @@ interface Session {
   skillTainted?: boolean;
   /** slice C6'a2-2: the private claude copy this session execs and its sha256 hex (the slash probe's cache key) */
   binary?: { exec: string; sha256: string };
+  /** #mod-mcp-relay: this session's relayed mod servers and the per-session dirs their spawns made */
+  relay?: { r: ModMcpRelay; dirs: string[] };
   policy: SessionPolicy;
   /** §2.4 rule 11: set when the drain wrote this session's session.drained row */
   drained?: DrainOutcome;
@@ -1080,7 +1097,7 @@ export class SessionSupervisor {
       // a link there is the policy's fail-closed case, not ours to repair.
       ensureTranscriptDir(userClaudeDir);
       const sessionEnvPrep = ensureSessionEnvDir(userClaudeDir, uuid);
-      const policy: SessionPolicy = buildSessionPolicy({
+      const policyInput: Parameters<typeof buildSessionPolicy>[0] = {
         home: this.#o.home,
         cwd: req.cwd,
         ...(req.worktree ? { worktree: req.worktree } : {}),
@@ -1113,7 +1130,8 @@ export class SessionSupervisor {
         })(),
         // TEST RIG ONLY (allowScripts; the daemon never sets it): the fake claude writes its trace one level above its bin dir
         ...(this.#o.allowScripts && this.#o.claudePath ? { testWriteAllow: [path.dirname(path.dirname(this.#o.claudePath))] } : {}),
-      });
+      };
+      const policy: SessionPolicy = buildSessionPolicy(policyInput);
       // fail closed, reported: no transcript carve-back means this session cannot be resumed
       if (policy.allowWriteRefused) await this.#o.log('session.sandbox', { hsid, phase: 'transcripts-withheld', reason: policy.allowWriteRefused }, { session: hsid });
       // fail closed, reported: no session-env carve-back means Claude Code's command hooks cannot run in this session
@@ -1255,6 +1273,42 @@ export class SessionSupervisor {
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
       };
+      // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
+      // message under its own mod-mcp profile (derived from THIS session's policy input), outside claude's process tree
+      const relaySpecs = ((): readonly RelaySpec[] => {
+        try {
+          return this.#o.modRelay?.specs(hsid) ?? [];
+        } catch {
+          return [];
+        }
+      })();
+      if (relaySpecs.length && this.#o.modRelay) {
+        const port = this.#o.modRelay;
+        const dirs: string[] = [];
+        const roots = [req.cwd, ...(req.worktree ? [req.worktree] : [])];
+        const sshAuthSock = this.#o.env?.().SSH_AUTH_SOCK ?? process.env.SSH_AUTH_SOCK;
+        const relay = new ModMcpRelay(relaySpecs, {
+          spawn: async (spec, attempt) => {
+            const r = await prepareRelaySpawn(spec, {
+              home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
+              platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#sessionSip ? { sip: this.#sessionSip } : {}),
+              kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
+            }, attempt);
+            dirs.push(...r.dirs);
+            void this.#o.children.track({ kind: 'mcp-server', child: r.child, hsid, name: `mcp:${spec.server}` }).catch(() => undefined);
+            // Aegis condition 8: names only, never env values
+            await this.#o.log('session.sandbox', { hsid, phase: 'mod-mcp-profile', server: spec.server, profile: 'mod-mcp', profileHash: r.profileHash, policyHash: policyHash(r.policy), extended: spec.extended, writeRoots: spec.grant.writeRoots.map((w) => w.env), credentials: [...spec.grant.credentials], ...(r.notes.length ? { notes: r.notes } : {}) }, { session: hsid }).catch(() => undefined);
+            for (const n of r.notes) port.event('mcp.relay.refused', { hsid, server: spec.server, name: spec.mod, what: 'credentials', why: n });
+            return { child: r.child, profileHash: r.profileHash };
+          },
+          answer: (controlId, response) => void this.#write(s, drv.mcpResponseLine(controlId, response), { answer: 'mcp', requestId: controlId, channel: 'mod-mcp-relay' }).catch(() => undefined),
+          notify: (server, message) => void this.#write(s, drv.mcpMessageLine!(`relay-${randomUUID()}`, server, message), { channel: 'mod-mcp-relay', server }).catch(() => undefined),
+          roots: () => roots,
+          event: (name, data) => port.event(name, { hsid, ...data }),
+          ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string) => port.reapprove!(spec, why) } : {}),
+        });
+        s.relay = { r: relay, dirs };
+      }
       const seamLoop = this.#o.loopOriginFor?.({ cwd: req.cwd });
       if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };
       this.#sessions.set(hsid, s);
@@ -1413,6 +1467,11 @@ export class SessionSupervisor {
     // #mod-tool-bridge: the session's folded rows are written now; its rate state dies with it
     await this.#closeBridgeSuspect(s);
     await this.#o.modBridge?.closeSession(s.hsid).catch(() => undefined);
+    // #mod-mcp-relay: every relayed server's process group is killed with the session, and its dirs go
+    if (s.relay) {
+      await s.relay.r.close().catch(() => undefined);
+      removeRelayDirs(this.#o.home, hsidShort(s.hsid), s.relay.dirs);
+    }
     await this.#dropUncertain(s, 'session-exited'); // Aegis M1: a timed-out switch's held permit ends with the session
     if (s.stderrBytes > STDERR_CAP) await this.#o.log('turn.event', { hsid: s.hsid, type: 'stderr.capped', bytes: s.stderrBytes, seq: ++s.seq }, { session: s.hsid }).catch(() => undefined);
     this.#sessions.delete(s.hsid);
@@ -1606,6 +1665,11 @@ export class SessionSupervisor {
         line = drv.errorLine(ev.requestId, 'the mod tool bridge could not answer'); // still exactly one answer
       }
       await this.#write(s, line, { answer: 'mcp', requestId: ev.requestId, channel: 'mods-mcp' });
+      return;
+    }
+    // #mod-mcp-relay: only THIS session's relayed names (mergeDeskMcp().added ∩ relayed); exactly one answer each
+    if (s.relay?.r.has(ev.serverName)) {
+      s.relay.r.onMessage(ev.serverName, ev.requestId, ev.message);
       return;
     }
     const verbs = this.#gitVerbs;

@@ -1,0 +1,221 @@
+/**
+ * @symbol #mcp-write-roots
+ *
+ * Where a mod MCP server's write root may be, and its pin (T-2026-11-28-004; Aegis condition 2 and 3, addendum (3)
+ * and conditions 7 and 8; founder call TD-2026-11-28-361: write roots may be on external drives).
+ *
+ * checkWriteRootPlace (at the card AND at every spawn and respawn): the realpath must be
+ *   - strictly below the user home (depth ≥ 1), and none of: the home, `~/Library`, `~/.claude`, `~/.claude.json`, the
+ *     Gnomon home, a CREDENTIAL_READ_DENY or PERSISTENCE_PATHS entry or an ANCESTOR of one; or
+ *   - on an external drive, `/Volumes/<name>/<x>[/…]` (never the volume root): `dev(/Volumes/<name>) ≠ dev(/Volumes)`
+ *     (a real mount, not a stale folder on the boot disk), `dev(path) = dev(/Volumes/<name>)`, and dev(path) differs from
+ *     dev(/), dev(/System/Volumes/Data) and dev(<home>); the `/sbin/mount` line (run unsandboxed) says `local`, not
+ *     `read-only`, with fstype apfs, hfs, exfat or msdos; no `Backups.backupdb` or `.timemachine` segment;
+ * and in every case: never under /System/Volumes (a firmlinked spelling of a home path), never /private/tmp,
+ * /private/var/tmp or TMPDIR, never inside a `.git` entry, never covered by any of the session's write denies (the way
+ * policy.ts carve() refuses) and never an ancestor of one.
+ *
+ * pinWriteRoot records `{env, real, dev, ino, mount, fstype}` (override store v3, #mcp-passthrough); verifyWriteRootPin
+ * at every spawn: lstat shows a real directory (no symlink), the env value's realpath, the pinned realpath, dev and ino
+ * all equal, and for a drive the same mount and fstype. Any mismatch refuses the server with a readable reason (never a
+ * fallback to the stdio path); an unmounted drive says "drive not connected", a remount "drive remounted: approve again".
+ *
+ * remoteUserinfo: a credential grant is refused when a remote URL of the write root carries a secret in its userinfo
+ * (a password, or any userinfo on an http(s)/ftp URL), because git's error lines would print it into tool results.
+ */
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { CREDENTIAL_READ_DENY, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
+
+export interface WriteRootPin {
+  env: string;
+  real: string;
+  dev: number;
+  ino: number;
+  /** the mount point (`/` for a home path, `/Volumes/<name>` for a drive) */
+  mount: string;
+  fstype: string;
+}
+
+export const DRIVE_FSTYPES = Object.freeze(['apfs', 'hfs', 'exfat', 'msdos']);
+
+export interface PlaceInput {
+  userHome: string;
+  gnomonHome: string;
+  /** the session/daemon TMPDIR */
+  tmpdir?: string;
+  /** the write denies a session gets (buildSessionPolicy().denyWrite + denyWriteAlways): a covered root is refused */
+  denyWrite?: readonly PolicyPath[];
+  /** test seam: the `/sbin/mount` output */
+  mountTable?: () => string;
+  /** test seam: stat (dev numbers) */
+  stat?: (p: string) => { dev: number; ino: number };
+}
+
+export type PlaceResult = { ok: true; real: string; dev: number; ino: number; mount: string; fstype: string; drive: string | null } | { ok: false; why: string };
+
+const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+
+function covers(d: PolicyPath, p: string): boolean {
+  if (d.match === 'literal') return d.path === p;
+  if (d.match === 'prefix') return p.startsWith(d.path);
+  if (d.match === 'subpath') return within(p, d.path);
+  return false;
+}
+
+/** The mount line for `mountPoint` in `/sbin/mount` output: `<dev> on <mp> (<fstype>, opt, …)`. */
+export function mountLineOf(table: string, mountPoint: string): { fstype: string; opts: string[] } | null {
+  for (const line of table.split('\n')) {
+    const m = / on (.+) \(([^()]*)\)\s*$/.exec(line);
+    if (!m || m[1] !== mountPoint) continue;
+    const parts = m[2]!.split(',').map((x) => x.trim());
+    return { fstype: parts[0] ?? '', opts: parts.slice(1) };
+  }
+  return null;
+}
+
+const defaultMountTable = (): string => execFileSync('/sbin/mount', [], { encoding: 'utf8', timeout: 5_000 });
+
+export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
+  if (typeof value !== 'string' || !path.isAbsolute(value) || value.includes('${') || /["\\\n\r]/.test(value)) return { ok: false, why: 'a write root must be an absolute path without ${, quotes or backslashes' };
+  let real: string;
+  let st: fs.Stats;
+  try {
+    real = fs.realpathSync.native(value);
+    st = fs.lstatSync(real);
+  } catch {
+    return { ok: false, why: value.startsWith('/Volumes/') ? 'drive not connected' : 'the write root does not exist' };
+  }
+  if (!st.isDirectory() || st.isSymbolicLink()) return { ok: false, why: 'the write root is not a directory' };
+  const stat = i.stat ?? ((p: string) => fs.statSync(p));
+  if (real.startsWith('/System/Volumes/') || real === '/System/Volumes') return { ok: false, why: 'a /System/Volumes spelling is refused (it would get around the home rules)' };
+  if (real.split(path.sep).some((x) => x.toLowerCase() === '.git')) return { ok: false, why: 'a write root never lies inside a .git entry' };
+  const temps = [...WRITE_TEMP_PATHS.map(realpathLoose), ...(i.tmpdir ? [userTempRoot(i.tmpdir)] : [])];
+  if (temps.some((t) => within(real, t) || within(t, real))) return { ok: false, why: 'a write root is never a temp dir' };
+  const home = realpathLoose(i.userHome);
+  const gnomon = realpathLoose(i.gnomonHome);
+  const protectedPaths = [
+    gnomon,
+    path.join(home, 'Library'),
+    path.join(home, '.claude'),
+    path.join(home, '.claude.json'),
+    ...CREDENTIAL_READ_DENY.map((c) => realpathLoose(path.join(home, ...c.rel.split('/')))),
+    ...PERSISTENCE_PATHS.map((c) => realpathLoose(path.join(home, ...c.rel.split('/')))),
+  ];
+  for (const p of protectedPaths) {
+    if (real === p || within(p, real)) return { ok: false, why: `a write root is never ${p} or a folder that holds it` };
+    if (within(real, p) && p !== path.join(home, 'Library')) return { ok: false, why: `a write root never lies inside ${p}` };
+  }
+  for (const d of i.denyWrite ?? []) {
+    if (d.match !== 'literal' && d.match !== 'subpath' && d.match !== 'prefix') continue;
+    if (covers(d, real)) return { ok: false, why: `a write root is covered by a session write deny (${d.class})` };
+    if (d.match !== 'prefix' && within(d.path, real) && d.path !== real) return { ok: false, why: `a write root holds a session write deny (${d.class}: ${d.path})` };
+  }
+  let mount = '/';
+  let fstype = 'apfs';
+  let drive: string | null = null;
+  if (within(real, home) && real !== home) {
+    // under the home: the mount is the home's own volume (no mount check: the rules above are the whole rule)
+  } else if (real.startsWith('/Volumes/')) {
+    const parts = real.slice('/Volumes/'.length).split(path.sep);
+    if (parts.length < 2 || parts.some((x) => x === '')) return { ok: false, why: 'a drive write root is a folder on the drive, never the drive itself' };
+    if (parts.some((x) => x === 'Backups.backupdb' || x === '.timemachine')) return { ok: false, why: 'a Time Machine folder is never a write root' };
+    drive = parts[0]!;
+    mount = path.join('/Volumes', drive);
+    try {
+      const dv = stat(mount).dev;
+      if (dv === stat('/Volumes').dev) return { ok: false, why: `drive not connected (/Volumes/${drive} is a folder on the boot disk)` };
+      if (stat(real).dev !== dv) return { ok: false, why: 'the write root is not on the drive it names' };
+      const others = ['/', '/System/Volumes/Data', home].map((p) => {
+        try {
+          return stat(p).dev;
+        } catch {
+          return -1;
+        }
+      });
+      if (others.includes(dv)) return { ok: false, why: 'the write root is on the boot disk, not a drive' };
+    } catch {
+      return { ok: false, why: 'drive not connected' };
+    }
+    let line: ReturnType<typeof mountLineOf>;
+    try {
+      line = mountLineOf((i.mountTable ?? defaultMountTable)(), mount);
+    } catch {
+      return { ok: false, why: 'the mount table could not be read' };
+    }
+    if (!line) return { ok: false, why: 'drive not connected' };
+    if (!DRIVE_FSTYPES.includes(line.fstype)) return { ok: false, why: `a ${line.fstype || 'unknown'} drive is refused (only local apfs, hfs, exfat or msdos)` };
+    if (!line.opts.includes('local')) return { ok: false, why: 'a network drive is refused' };
+    if (line.opts.includes('read-only') || line.opts.includes('rdonly')) return { ok: false, why: 'the drive is read-only' };
+    fstype = line.fstype;
+  } else {
+    return { ok: false, why: 'a write root lies strictly inside your home folder or on a drive under /Volumes' };
+  }
+  const s = stat(real);
+  return { ok: true, real, dev: s.dev, ino: s.ino, mount, fstype, drive };
+}
+
+export function pinWriteRoot(env: string, value: string, i: PlaceInput): { ok: true; pin: WriteRootPin; drive: string | null } | { ok: false; why: string } {
+  const r = checkWriteRootPlace(value, i);
+  if (!r.ok) return r;
+  return { ok: true, pin: { env, real: r.real, dev: r.dev, ino: r.ino, mount: r.mount, fstype: r.fstype }, drive: r.drive };
+}
+
+/** The spawn-time check of one pin against the override's current value. null = it holds; otherwise the readable reason. */
+export function verifyWriteRootPin(pin: WriteRootPin, value: string | undefined, i: PlaceInput): string | null {
+  if (value === undefined) return 'the write root is no longer set: approve again';
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(pin.real);
+  } catch {
+    return pin.mount !== '/' ? 'drive not connected' : 'the write root is gone: approve again';
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) return 'the write root was swapped for a link or a file: approve again';
+  let realNow: string;
+  try {
+    realNow = fs.realpathSync.native(value);
+  } catch {
+    return 'the write root does not resolve: approve again';
+  }
+  if (realNow !== pin.real || fs.realpathSync.native(pin.real) !== pin.real) return 'the write root now resolves elsewhere: approve again';
+  const place = checkWriteRootPlace(value, i);
+  if (!place.ok) return place.why;
+  if (place.dev !== pin.dev || place.ino !== pin.ino || place.mount !== pin.mount || place.fstype !== pin.fstype) return pin.mount !== '/' ? 'drive remounted: approve again' : 'the write root was replaced: approve again';
+  return null;
+}
+
+/** A remote URL whose userinfo would print a secret (a password, or any userinfo on an http(s)/ftp URL). */
+export function urlCarriesSecret(url: string): boolean {
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)@/i.exec(url.trim());
+  if (!m) return false;
+  const scheme = m[1]!.toLowerCase();
+  if (m[2]!.includes(':')) return true;
+  return scheme === 'http' || scheme === 'https' || scheme === 'ftp' || scheme === 'ftps';
+}
+
+/**
+ * The remote URLs (and insteadOf rewrites) of a write root, read UNSANDBOXED by the kernel with git's hooks and
+ * fsmonitor off. Returns the offending remote names (empty = none carries a secret).
+ */
+export function remoteUserinfo(root: string, git: string, env: Readonly<Record<string, string>> = {}): string[] {
+  let out = '';
+  try {
+    out = execFileSync(git, ['-C', root, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', 'config', '--includes', '--get-regexp', '^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadof|pushinsteadof))$'], { encoding: 'utf8', timeout: 10_000, env: { PATH: '/usr/bin:/bin', HOME: env.HOME ?? '/nonexistent', GIT_TERMINAL_PROMPT: '0', ...env }, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (e) {
+    // exit 1 = no such key (no remote): nothing to refuse
+    if ((e as { status?: number }).status === 1) return [];
+    return ['(the remotes could not be read)'];
+  }
+  const bad: string[] = [];
+  for (const line of out.split('\n')) {
+    const sp = line.indexOf(' ');
+    if (sp < 0) continue;
+    const key = line.slice(0, sp);
+    const value = line.slice(sp + 1);
+    // url.<base>.insteadOf: the BASE (in the key) is what git uses
+    const url = /^url\./i.test(key) ? key.replace(/^url\./i, '').replace(/\.(push)?insteadof$/i, '') : value;
+    if (urlCarriesSecret(url)) bad.push(key.replace(/\.(url|pushurl)$/i, '').replace(/^remote\./i, ''));
+  }
+  return [...new Set(bad)];
+}
