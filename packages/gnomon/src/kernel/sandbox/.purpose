@@ -49,8 +49,12 @@ components:
       modMcpEnv is an allowlist (claude's messaging token and SSH_AUTH_SOCK
       never pass), CLAUDE_PROJECT_DIR = the worktree else the cwd, git hooks
       /fsmonitor off, safe.bareRepository=explicit, protocol.ext.allow=never.
-      Non-darwin refuses sandbox-unavailable. The session profile stays v9:
-      golden byte test (test/mod-mcp-sandbox.test.ts).
+      Non-darwin refuses sandbox-unavailable. Aegis review I1: an extended
+      server read+write-denies every non-root session-writable path
+      (extendedDenies, derived from the session policy). The session profile
+      is v10 (Aegis review I2): nested repos' git control files below every
+      root are write-denied in the darwin generator; golden byte test
+      (test/mod-mcp-sandbox.test.ts).
     path: src/kernel/sandbox/mod-mcp.ts
     type: module
     tags: [gnomon, kernel, sandbox, mcp, paradigm-8]

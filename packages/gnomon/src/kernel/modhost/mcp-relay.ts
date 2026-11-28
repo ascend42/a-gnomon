@@ -82,11 +82,14 @@ const idKey = (id: unknown): string | null => (typeof id === 'string' ? `s:${id}
 const rpcError = (id: unknown, code: number, message: string): Json => ({ jsonrpc: '2.0', id, error: { code, message } });
 /** what #kernel-mcp answers a notification with */
 const NOTIFY_ACK = Object.freeze({ jsonrpc: '2.0', id: 0, result: {} });
-const INTERNAL_INIT = 'gnomon-relay-init';
+/** Aegis review N3: at most one tools/list_changed to claude per server per window (a later one is coalesced) */
+export const LIST_CHANGED_WINDOW_MS = 1_000;
 
 interface Pending {
   controlId: string;
+  /** claude's own id (the answer carries it back) and its key */
   id: unknown;
+  key: string;
   timer: unknown;
 }
 
@@ -95,8 +98,16 @@ class RelayServer {
   why = '';
   child: ChildProcess | null = null;
   buf = '';
+  /** Aegis review N1: keyed by the relay's OWN id on the server leg (`g<n>`), never by claude's */
   pending = new Map<string, Pending>();
+  /** claude's id key → the relay id it was sent as (duplicate check, cancel lookup) */
+  byClient = new Map<string, string>();
+  /** relay ids whose late answer is dropped (cancelled, timed out) or is the relay's own (a replayed initialize) */
   dropLate = new Set<string>();
+  internal = new Set<string>();
+  seq = 0;
+  lastListChanged = 0;
+  listChangedTimer: unknown = null;
   queue: string[] = [];
   init: Json | null = null;
   initialized = false;
@@ -139,7 +150,13 @@ export class ModMcpRelay {
     if (method === null) return this.#port.answer(controlId, NOTIFY_ACK); // a response from claude: the relay never forwards a server request
     if (!hasId) {
       // a notification: acknowledged now, forwarded (cancelled first settles its request)
-      if (method === 'notifications/cancelled') this.#cancel(s, isObj(message.params) ? message.params.requestId : undefined, 'cancelled by the client');
+      if (method === 'notifications/cancelled') {
+        // the server only ever saw the relay's id: the cancel is forwarded under it, or not at all
+        const rid = this.#cancel(s, isObj(message.params) ? message.params.requestId : undefined, 'cancelled by the client');
+        this.#port.answer(controlId, NOTIFY_ACK);
+        if (rid && (s.state === 'up' || s.state === 'starting')) this.#send(s, JSON.stringify({ ...message, params: { ...(message.params as Json), requestId: rid } }));
+        return;
+      }
       if (method === 'notifications/initialized') s.initialized = true;
       this.#port.answer(controlId, NOTIFY_ACK);
       if (s.state === 'up' || s.state === 'starting') this.#send(s, line);
@@ -148,22 +165,27 @@ export class ModMcpRelay {
     const key = idKey(message.id);
     if (key === null) return this.#port.answer(controlId, rpcError(message.id, -32600, 'the request id must be a string or a number'));
     if (s.state === 'refused') return this.#port.answer(controlId, rpcError(message.id, -32603, `${s.spec.server}: ${s.why}`));
-    if (s.pending.has(key)) return this.#port.answer(controlId, rpcError(message.id, -32600, 'a request with this id is already outstanding'));
+    if (s.byClient.has(key)) return this.#port.answer(controlId, rpcError(message.id, -32600, 'a request with this id is already outstanding'));
     if (s.pending.size >= MOD_MCP_RELAY_LIMITS.outstanding) return this.#port.answer(controlId, rpcError(message.id, -32603, `${s.spec.server}: too many requests outstanding`));
+    // Aegis review N2: a request that cannot be queued is answered now, never at its timeout
+    if (s.state !== 'up' && s.queue.length >= MOD_MCP_RELAY_LIMITS.queued) return this.#port.answer(controlId, rpcError(message.id, -32603, `${s.spec.server}: the server is starting and its queue is full`));
     if (method === 'initialize') s.init = message;
-    s.dropLate.delete(key);
-    const timer = this.#setTimer(() => this.#timeout(s, key), MOD_MCP_RELAY_LIMITS.requestTimeoutMs);
-    s.pending.set(key, { controlId, id: message.id, timer });
+    const rid = `g${++s.seq}`;
+    const timer = this.#setTimer(() => this.#timeout(s, rid), MOD_MCP_RELAY_LIMITS.requestTimeoutMs);
+    s.pending.set(rid, { controlId, id: message.id, timer, key });
+    s.byClient.set(key, rid);
     if (s.state === 'dead') {
-      if (s.attempts > MOD_MCP_RELAY_LIMITS.respawns) return this.#settle(s, key, rpcError(message.id, -32603, `${s.spec.server}: ${s.why}`));
+      if (s.attempts > MOD_MCP_RELAY_LIMITS.respawns) return this.#settle(s, rid, rpcError(message.id, -32603, `${s.spec.server}: ${s.why}`));
       s.state = 'idle';
       // a respawn replays the cached initialize (its answer is the relay's own) unless this IS the initialize
       if (s.init && method !== 'initialize') {
-        this.#send(s, JSON.stringify({ ...s.init, id: INTERNAL_INIT }));
+        const iid = `g${++s.seq}`;
+        s.internal.add(iid);
+        this.#send(s, JSON.stringify({ ...s.init, id: iid }));
         if (s.initialized) this.#send(s, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
       }
     }
-    this.#send(s, line);
+    this.#send(s, JSON.stringify({ ...message, id: rid }));
   }
 
   /** Session end: every server's group is killed; nothing outstanding is left unanswered. */
@@ -193,28 +215,38 @@ export class ModMcpRelay {
     else clearTimeout(t as NodeJS.Timeout);
   }
 
-  #settle(s: RelayServer, key: string, response: unknown): void {
-    const p = s.pending.get(key);
+  /** The ONE answer for relay id `rid`, carrying claude's own id (a server answer is passed raw, its id mapped back). */
+  #settle(s: RelayServer, rid: string, response: unknown): void {
+    const p = s.pending.get(rid);
     if (!p) return;
-    s.pending.delete(key);
+    s.pending.delete(rid);
+    s.byClient.delete(p.key);
     this.#clearTimer(p.timer);
-    this.#port.answer(p.controlId, response);
+    this.#port.answer(p.controlId, isObj(response) ? { ...response, id: p.id } : response);
   }
 
-  #cancel(s: RelayServer, requestId: unknown, why: string): void {
+  #dropLate(s: RelayServer, rid: string): void {
+    s.dropLate.add(rid);
+    if (s.dropLate.size > 4 * MOD_MCP_RELAY_LIMITS.outstanding) s.dropLate.delete(s.dropLate.values().next().value!);
+  }
+
+  /** Settle claude's request `requestId` as cancelled; returns the relay id it was sent as (or null). */
+  #cancel(s: RelayServer, requestId: unknown, why: string): string | null {
     const key = idKey(requestId);
-    if (key === null || !s.pending.has(key)) return;
-    s.dropLate.add(key);
-    this.#settle(s, key, rpcError(requestId, -32800, `request ${why}`));
+    const rid = key === null ? undefined : s.byClient.get(key);
+    if (!rid || !s.pending.has(rid)) return null;
+    this.#dropLate(s, rid);
+    this.#settle(s, rid, rpcError(requestId, -32800, `request ${why}`));
+    return rid;
   }
 
-  #timeout(s: RelayServer, key: string): void {
-    const p = s.pending.get(key);
+  #timeout(s: RelayServer, rid: string): void {
+    const p = s.pending.get(rid);
     if (!p) return;
-    s.dropLate.add(key);
-    this.#settle(s, key, rpcError(p.id, -32001, `${s.spec.server}: no answer within ${MOD_MCP_RELAY_LIMITS.requestTimeoutMs / 1000} s (the Gnomon relay's limit)`));
+    this.#dropLate(s, rid);
+    this.#settle(s, rid, rpcError(p.id, -32001, `${s.spec.server}: no answer within ${MOD_MCP_RELAY_LIMITS.requestTimeoutMs / 1000} s (the Gnomon relay's limit)`));
     // the server is told, and keeps running (a timeout never kills it)
-    this.#send(s, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: p.id, reason: 'timed out at the Gnomon relay' } }));
+    this.#send(s, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid, reason: 'timed out at the Gnomon relay' } }));
   }
 
   #send(s: RelayServer, line: string): void {
@@ -298,11 +330,10 @@ export class ModMcpRelay {
     const method = typeof m.method === 'string' ? m.method : null;
     const hasId = m.id !== undefined && m.id !== null;
     if (method === null) {
-      if (m.id === INTERNAL_INIT) return; // the replayed initialize's answer is the relay's own
-      const key = idKey(m.id);
-      if (key === null) return;
-      if (s.dropLate.delete(key)) return; // cancelled or timed out: the late answer is dropped
-      this.#settle(s, key, m); // raw, id preserved
+      if (typeof m.id !== 'string') return; // the relay only ever sends `g<n>` ids
+      if (s.internal.delete(m.id)) return; // the replayed initialize's answer is the relay's own
+      if (s.dropLate.delete(m.id)) return; // cancelled or timed out: the late answer is dropped
+      this.#settle(s, m.id, m); // raw, claude's id mapped back
       return;
     }
     if (hasId) {
@@ -311,8 +342,20 @@ export class ModMcpRelay {
       if (s.state === 'up' && s.child?.stdin?.writable) s.child.stdin.write(`${JSON.stringify(reply)}\n`);
       return;
     }
-    if (method === 'notifications/tools/list_changed') this.#port.notify(s.spec.server, { jsonrpc: '2.0', method });
+    if (method === 'notifications/tools/list_changed') this.#listChanged(s);
     // progress, logging and every other notification: dropped
+  }
+
+  /** Aegis review N3: one list_changed per window; a burst becomes one trailing notification */
+  #listChanged(s: RelayServer): void {
+    const now = Date.now();
+    const fire = (): void => {
+      s.listChangedTimer = null;
+      s.lastListChanged = Date.now();
+      if (!this.#closed) this.#port.notify(s.spec.server, { jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+    };
+    if (now - s.lastListChanged >= LIST_CHANGED_WINDOW_MS && s.listChangedTimer === null) return fire();
+    if (s.listChangedTimer === null) s.listChangedTimer = this.#setTimer(fire, Math.max(0, LIST_CHANGED_WINDOW_MS - (now - s.lastListChanged)));
   }
 
   #onExit(s: RelayServer, child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
@@ -330,6 +373,7 @@ export class ModMcpRelay {
     s.state = 'dead';
     for (const key of [...s.pending.keys()]) this.#settle(s, key, rpcError(s.pending.get(key)!.id, -32603, `${s.spec.server}: ${s.why || 'the server exited'}`));
     s.dropLate.clear();
+    s.internal.clear();
     s.why = s.why || 'the server exited';
   }
 

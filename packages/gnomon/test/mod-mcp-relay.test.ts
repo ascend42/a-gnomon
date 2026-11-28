@@ -85,7 +85,7 @@ describe('#mod-mcp-relay rules', () => {
     expect((answerOf(r, 'c-init')?.result as { serverInfo?: { name?: string } }).serverInfo?.name).toBe('stub');
   });
 
-  it('passes ids through raw and routes concurrent answers by id, never in order', async () => {
+  it('routes concurrent answers by id, never in order; the server leg uses the relay\'s own ids, mapped back (N1)', async () => {
     const r = rig();
     init(r);
     r.relay.onMessage(S, 'c-a', call(2, 'slow', { v: 'a', ms: 400 }));
@@ -93,9 +93,10 @@ describe('#mod-mcp-relay rules', () => {
     await waitFor(() => r.answers.length === 3, 5_000);
     expect(r.answers.map((a) => a.controlId)).toEqual(['c-init', 'c-b', 'c-a']); // b answered first
     expect(answerOf(r, 'c-a')?.id).toBe(2);
-    expect(textOf(answerOf(r, 'c-a'))).toBe('slow:a:id=2');
+    expect(textOf(answerOf(r, 'c-a'))).toMatch(/^slow:a:id=g\d+$/);
     expect(answerOf(r, 'c-b')?.id).toBe('three');
-    expect(textOf(answerOf(r, 'c-b'))).toBe('slow:b:id=three');
+    expect(textOf(answerOf(r, 'c-b'))).toMatch(/^slow:b:id=g\d+$/);
+    expect(r.received().filter((m) => m.method === 'tools/call').map((m) => m.id)).not.toContain(2);
   });
 
   it('passes tool annotations through unchanged (readOnlyHint decides concurrency in claude)', async () => {
@@ -112,7 +113,8 @@ describe('#mod-mcp-relay rules', () => {
     init(r);
     await waitFor(() => r.answers.length === 1);
     r.relay.onMessage(S, 'c-hang', call(7, 'hang'));
-    await waitFor(() => r.received().some((m) => m.id === 7));
+    await waitFor(() => r.received().some((m) => (m.params as { name?: string } | undefined)?.name === 'hang'));
+    const sentAs = r.received().find((m) => (m.params as { name?: string } | undefined)?.name === 'hang')!.id;
     const t = r.timers.find((x) => !x.cleared && x.ms === MOD_MCP_RELAY_LIMITS.requestTimeoutMs)!;
     expect(t.ms).toBe(5 * 60_000);
     t.fn();
@@ -120,10 +122,10 @@ describe('#mod-mcp-relay rules', () => {
     expect((a?.error as { code: number }).code).toBe(-32001);
     expect(r.answers.filter((x) => x.controlId === 'c-hang')).toHaveLength(1);
     await waitFor(() => r.received().some((m) => m.method === 'notifications/cancelled'));
-    expect(r.received().find((m) => m.method === 'notifications/cancelled')?.params).toMatchObject({ requestId: 7 });
+    expect(r.received().find((m) => m.method === 'notifications/cancelled')?.params).toMatchObject({ requestId: sentAs });
     r.relay.onMessage(S, 'c-after', call(8, 'echo', { v: 'alive' }));
     await waitFor(() => !!answerOf(r, 'c-after'));
-    expect(textOf(answerOf(r, 'c-after'))).toBe('echo:alive:id=8');
+    expect(textOf(answerOf(r, 'c-after'))).toMatch(/^echo:alive:id=g\d+$/);
     expect(r.spawns).toBe(1);
   });
 
@@ -171,7 +173,7 @@ describe('#mod-mcp-relay rules', () => {
     expect(r.events.some((e) => e.name === 'mcp.relay.failed')).toBe(true);
     r.relay.onMessage(S, 'c-again', call(13, 'echo', { v: 'back' }));
     await waitFor(() => !!answerOf(r, 'c-again'));
-    expect(textOf(answerOf(r, 'c-again'))).toBe('echo:back:id=13');
+    expect(textOf(answerOf(r, 'c-again'))).toMatch(/^echo:back:id=g\d+$/);
     expect(r.spawns).toBe(2);
     expect(r.received().filter((m) => m.method === 'initialize')).toHaveLength(2); // replayed for the new process
     expect(r.answers.filter((a) => a.controlId === 'c-init')).toHaveLength(1); // the replay's answer is the relay's own
@@ -194,7 +196,7 @@ describe('#mod-mcp-relay rules', () => {
     r.relay.onMessage(S, 'c-huge', call(15, 'echo', { v: 'y'.repeat(MOD_MCP_RELAY_LIMITS.messageBytes) }));
     expect((answerOf(r, 'c-huge')?.error as { code: number }).code).toBe(-32600);
     await new Promise((res) => setTimeout(res, 200));
-    expect(r.received().some((m) => m.id === 15)).toBe(false);
+    expect(r.received().some((m) => (m.params as { arguments?: { v?: string } } | undefined)?.arguments?.v?.startsWith('yyy'))).toBe(false);
   });
 
   it('a refused spawn answers with the readable reason and never falls back', async () => {
@@ -220,6 +222,39 @@ describe('#mod-mcp-relay rules', () => {
     expect(answerOf(r, 'c-hang')?.error).toBeTruthy();
     await waitFor(() => spawnSync('/bin/kill', ['-0', String(gc)]).status !== 0, 4_000);
     expect(spawnSync('/bin/kill', ['-0', String(gc)]).status).not.toBe(0);
+  });
+
+  it('N1: a reused id after a cancel never receives the old request\'s late answer; an id "gnomon-relay-init" is plain', async () => {
+    const r = rig();
+    init(r);
+    r.relay.onMessage(S, 'c-old', call(30, 'slow', { v: 'old', ms: 300 }));
+    r.relay.onMessage(S, 'c-cx', { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 30 } });
+    r.relay.onMessage(S, 'c-new', call(30, 'slow', { v: 'new', ms: 600 }));
+    await waitFor(() => !!answerOf(r, 'c-new'), 5_000);
+    expect(textOf(answerOf(r, 'c-new'))).toMatch(/^slow:new:/);
+    r.relay.onMessage(S, 'c-odd', call('gnomon-relay-init', 'echo', { v: 'odd' }));
+    await waitFor(() => !!answerOf(r, 'c-odd'));
+    expect(answerOf(r, 'c-odd')?.id).toBe('gnomon-relay-init');
+  });
+
+  it('N2: a request that cannot be queued while the server starts is answered at once', async () => {
+    const r = rig();
+    // requests alone stop at the outstanding cap (32 < 64); notifications held while it starts fill the rest
+    init(r);
+    for (let i = 1; i < MOD_MCP_RELAY_LIMITS.queued; i++) r.relay.onMessage(S, `n${i}`, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    r.relay.onMessage(S, 'q-full', call(100, 'echo', { v: 'x' }));
+    expect((answerOf(r, 'q-full')?.error as { message: string }).message).toMatch(/queue is full/);
+  });
+
+  it('N3: a burst of tools/list_changed reaches claude as one now and one trailing', async () => {
+    const r = rig();
+    init(r);
+    for (let i = 0; i < 5; i++) r.relay.onMessage(S, `ch${i}`, call(200 + i, 'changed'));
+    await waitFor(() => r.answers.length === 6);
+    expect(r.notes).toHaveLength(1);
+    await waitFor(() => r.notes.length === 2, 3_000);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.notes).toHaveLength(2);
   });
 
   it('a name outside this session\'s relayed list is not the relay\'s', () => {
