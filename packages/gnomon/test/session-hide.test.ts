@@ -287,3 +287,24 @@ describe('gnomon session hide|unhide (the raw form)', () => {
     }
   }, 60_000);
 });
+
+describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
+  it('removing exactly the item-2 delta from the descriptor gives back the released clientApiId; modAbiId and abiId did not move', async () => {
+    const c = await import('@a-company/gnomon-contracts');
+    const { ABI_ID } = await import('../src/kernel/socket/dispatch.js');
+    const d = JSON.parse(JSON.stringify(c.CLIENT_API_DESCRIPTOR));
+    // the delta: the descriptor key, the two kinds (list, reservation, closed payload), and the reason 'live'
+    delete d.sessionHide;
+    const ev = d.schemas['event.v1.schema.json'];
+    ev['x-gnomon-kinds'] = ev['x-gnomon-kinds'].filter((k: string) => k !== 'request.session.hide' && k !== 'session.hidden');
+    for (const m of ['x-gnomon-reserved-kinds', 'x-gnomon-kind-payloads']) for (const k of ['request.session.hide', 'session.hidden']) delete ev[m][k];
+    const drop = (a: string[]): string[] => a.filter((r) => r !== 'live');
+    d.additiveEnums['refusal.reason'] = drop(d.additiveEnums['refusal.reason']);
+    const en = d.schemas['refusal.v1.schema.json'].properties.data.properties.reason;
+    en.enum = drop(en.enum);
+    expect(c.computeClientApiId(d)).toBe('sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea');
+    expect(c.CLIENT_API_ID).toBe('sha256:4fe6765bdaae3fbdbc983175d02fc25b0eb2c195f0819e05fa58fc9f5dc916da');
+    expect(c.MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
+    expect(ABI_ID).toBe('sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35');
+  });
+});
