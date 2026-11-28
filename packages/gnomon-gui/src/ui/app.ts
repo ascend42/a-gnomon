@@ -38,7 +38,7 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
-import { hideRequest, isRemoveKey, matchesSearch, planRemove, RemovedLines, removedNote, removeLabel, showRemovedLabel, StopThenHide } from '../core/hide.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, removeLabel, singlePress, STOPPING_WORD, StopThenHide } from '../core/hide.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workParts } from '../core/live-turn.js';
@@ -281,6 +281,8 @@ let removedTimer: ReturnType<typeof setTimeout> | null = null;
 const undoInActive = new Set<string>();
 /** after a keyboard remove or restore, the key to focus once the rail is painted again (a kernel row repaints it) */
 let railFocus: string | null = null;
+let railPainting = false;
+let placingFocus = false;
 const follow = new Follow(); // stickiness: core/follow.ts (unit-tested)
 /** founder report 2026-10-23: only the user's own scroll changes stickiness (core/follow.ts scrollEvent) */
 const intent = new ScrollIntent();
@@ -402,10 +404,10 @@ function paintChatHead(): void {
     const off = s.backend === 'local' ? serversOffText(serversOffOf(store.transcript(s.hsid), s.hsid)) : '';
     if (off) meta.appendChild(h(doc, 'span', { class: 'chead-off' }, off) as unknown as Node);
     // Mika (2026-10-23): "started · 9m" is the one part that ellipsizes, so the model key is never the one clipped
+    // #gui-session-hide (Mika B2): a removed session says so in the meta; it gives way like "started", never the title
+    if (store.isHidden(s.hsid)) meta.appendChild(h(doc, 'span', { class: 'chead-removed' }, ' · removed') as unknown as Node);
     meta.appendChild(h(doc, 'span', { class: 'chead-when' }, `${started ? ` · started ${started}` : ''}${mins !== null && Number.isFinite(mins) ? ` · ${mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`}` : ''}`) as unknown as Node);
   }
-  // #gui-session-hide: a removed session opened from a ref, a card or a link says so, with Restore
-  $('chead-removed').hidden = !(s && store.isHidden(s.hsid));
   const t = s ? sessionTitle(s) : '';
   $<HTMLTextAreaElement>('composer-text').placeholder = s ? `Reply to ${t}${t.endsWith('…') ? '' : '…'}` : 'Open a session to write to it';
   const empty = $('empty');
@@ -650,7 +652,9 @@ function itemEl(it: FoldedItem): HTMLElement {
   const slips = slipsAt.get(it.key) ?? [];
   // #gui-host-hints: the reply text above is shown verbatim; a host slip under it says the Gnomon way
   const host = it.role === 'assistant' && !rawMode ? hostHintsFor(it.key, it.text) : [];
-  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v))) as unknown as HTMLElement;
+  // #gui-session-hide (Mika B2): the line that removed this session carries Restore while it is removed
+  const restore = it.role === 'system' && focused && store.hiddenRowSeq(focused) === it.seq ? h(doc, 'button', { class: 'key quiet trow-key', type: 'button', 'data-unhide': focused, 'aria-label': 'Restore this session to the sidebar' }, 'Restore') : null;
+  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...(restore ? [' ', restore] : []), ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v))) as unknown as HTMLElement;
 }
 
 /**
@@ -1059,16 +1063,19 @@ type RailRow = ReturnType<GuiStore['groups']>[number]['sessions'][number];
  */
 function railRowEl(s: RailRow, hue: number): HTMLElement {
   const title = sessionTitle(s);
-  if (s.hidden && removedLines.showing(s.hsid)) {
-    return h(doc, 'div', { class: 'srow removed-line', 'data-removed': s.hsid, role: 'status' },
+  const kind = s.hidden ? removedLines.kindOf(s.hsid) : null;
+  if (kind) {
+    // Mika B3/B4: the line in place; no live region of its own (the one announcement goes through #toast-say)
+    const w = removedLineWords(kind);
+    return h(doc, 'div', { class: `srow removed-line${kind === 'stopped' ? ' stopped' : ''}`, 'data-removed': s.hsid, 'data-title': title },
       h(doc, 'span', { class: `swatch h${hue}` }),
-      h(doc, 'span', { class: 'sname' }, h(doc, 'span', { class: 'rm-word' }, 'Removed'), h(doc, 'span', { class: 'rm-title' }, ` · ${title}`)),
-      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Undo · put ${title} back in the sidebar` }, 'Undo'),
+      h(doc, 'span', { class: 'sname' }, h(doc, 'span', { class: 'rm-word' }, w.lead), h(doc, 'span', { class: 'rm-title' }, ` · ${title}`)),
+      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `${w.key} · put ${title} back in the sidebar` }, w.key),
     ) as unknown as HTMLElement;
   }
   if (s.hidden) {
     const note = removedNote(s);
-    return h(doc, 'div', { class: 'srow is-removed', 'data-removed': s.hsid },
+    return h(doc, 'div', { class: `srow is-removed${note ? ' has-note' : ''}`, 'data-removed': s.hsid },
       sessionRowEl(s, hue, note),
       h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Restore ${title} to the sidebar` }, 'Restore'),
     ) as unknown as HTMLElement;
@@ -1078,7 +1085,7 @@ function railRowEl(s: RailRow, hue: number): HTMLElement {
   const waiting = stopThenHide.has(s.hsid);
   return h(doc, 'div', { class: `srow${waiting ? ' stopping-remove' : ''}` },
     sessionRowEl(s, hue),
-    h(doc, 'button', { class: 'key quiet srow-key srow-rm', type: 'button', 'data-remove': s.hsid, 'aria-label': lab.aria(title), title: lab.aria(title), ...(waiting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, waiting ? 'stopping…' : lab.text),
+    h(doc, 'button', { class: 'key quiet srow-key srow-rm', type: 'button', 'data-remove': s.hsid, 'data-live': live ? '1' : '0', 'aria-label': lab.aria(title), title: lab.title(title), ...(waiting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, waiting ? STOPPING_WORD : lab.text),
   ) as unknown as HTMLElement;
 }
 function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
@@ -1105,6 +1112,12 @@ function paintSessions(): void {
   // #gui-session-hide: a repaint keeps keyboard focus on the same row or key (a kernel row repaints the rail)
   const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
   const keepFocus = had ? (['hsid', 'remove', 'unhide'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
+  // Mika B4: if the focused key's line goes, focus moves to the row after it (else the one before)
+  const wrap = had?.closest('.srow');
+  const nextRow = (wrap?.nextElementSibling?.querySelector('button[data-hsid]') ?? wrap?.previousElementSibling?.querySelector('button[data-hsid]')) as HTMLElement | null | undefined;
+  const nextSel = nextRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nextRow.dataset.hsid)}"]` : null;
+  railPainting = true; // clearing drops the focused key: its focusout must not repaint inside this paint
+  const linesBefore = new Map([...list.querySelectorAll<HTMLElement>('.removed-line')].map((x) => [x.dataset.removed!, { title: x.dataset.title ?? '', kind: x.classList.contains('stopped') ? ('stopped' as const) : ('removed' as const) }]));
   clear(list);
   const q = ($('session-search') as HTMLInputElement).value.trim().toLowerCase();
   // #gui-session-hide: a removed session leaves the lists (search included) unless it still shows its undo line in
@@ -1123,14 +1136,27 @@ function paintSessions(): void {
   if (pastOpen) for (const { s, hue } of past) list.appendChild(railRowEl(s, hue));
   const removed = all.flatMap((g) => g.sessions.filter((s) => s.hidden && !removedLines.showing(s.hsid)).map((s) => ({ s, hue: g.hue, repo: g.repo }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
   if (removed.length) {
-    list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle removed-toggle', type: 'button', 'data-removed-toggle': '1', 'aria-expanded': String(showRemoved) }, h(doc, 'span', null, showRemovedLabel(showRemoved, removed.length))) as unknown as Node);
+    const tw = removedToggleWords(showRemoved, removed.length);
+    list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle removed-toggle', type: 'button', 'data-removed-toggle': '1', 'aria-expanded': String(showRemoved) }, h(doc, 'span', null, tw.label), h(doc, 'span', null, tw.count)) as unknown as Node);
     if (showRemoved) for (const { s, hue, repo } of removed) if (matchesSearch(s, repo, sessionTitle(s), q, true)) list.appendChild(railRowEl(s, hue));
   } else showRemoved = false;
-  if (!railFocus && keepFocus) list.querySelector<HTMLElement>(keepFocus)?.focus();
+  if (!railFocus && keepFocus) {
+    const k = list.querySelector<HTMLElement>(keepFocus);
+    placingFocus = true;
+    if (k) k.focus();
+    else if (nextSel) list.querySelector<HTMLElement>(nextSel)?.focus();
+    placingFocus = false;
+  }
+  railPainting = false;
+  // Mika B4: a line that ran out (not undone: the session is still removed) is said once, politely
+  for (const [hsid, w] of linesBefore) if (!removedLines.showing(hsid) && store.isHidden(hsid)) put($('toast-say'), removedSay(w.title, w.kind));
   if (railFocus) {
     const k = list.querySelector<HTMLElement>(railFocus);
     if (k) {
+      // Mika B4: focus the page places after a keyboard remove is not a hold (focus the person moves there is)
+      placingFocus = true;
       k.focus();
+      placingFocus = false;
       railFocus = null;
     }
   }
@@ -1169,7 +1195,7 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
   if (plan.kind === 'none') return;
   if (plan.kind === 'stop-then-hide') {
     if (!client) return notice('not connected: nothing was changed', 'fail', { source: 'hide' });
-    stopThenHide.add(s.hsid);
+    stopThenHide.add(s.hsid, s.openSeq ?? null);
     undoInActive.add(s.hsid);
     paintSessions();
     try {
@@ -1186,6 +1212,7 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
   if (await sendHide(s.hsid, true, trusted)) {
     if (refocus) railFocus = `[data-removed="${CSS.escape(s.hsid)}"] [data-unhide]`;
     paintSessions();
+    if (s.hsid === focused) paintTranscript(true);
   } else {
     removedLines.clear(s.hsid);
     paintSessions();
@@ -1193,8 +1220,8 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
 }
 /** A session stopped by "Stop and remove" ended: hide it now (the kernel checks again that it is not live). */
 function finishStopThenHide(): void {
-  for (const hsid of stopThenHide.ended((x) => store.sessions.get(x)?.state, isLiveState)) {
-    removedLines.mark(hsid);
+  for (const hsid of stopThenHide.ended((x) => store.sessions.get(x)?.state, isLiveState, (x) => store.sessions.get(x)?.openSeq ?? null)) {
+    removedLines.mark(hsid, 'stopped'); // Mika B3: "Stopped and removed · <title> [Show again]"
     void sendHide(hsid, true, true).then((ok) => {
       if (!ok) removedLines.clear(hsid);
       paintSessions();
@@ -1207,6 +1234,7 @@ async function restoreSession(hsid: string, trusted: boolean, refocus = true): P
     if (refocus) railFocus = `button[data-hsid="${CSS.escape(hsid)}"]`;
     paintSessions();
     paintChatHead();
+    if (hsid === focused) paintTranscript(true); // the transcript's Restore key goes with the state
   }
 }
 
@@ -1226,7 +1254,11 @@ function startRename(hsid: string | null, where: 'head' | 'list', trusted: boole
   } else {
     const row = $('session-list').querySelector(`[data-hsid="${CSS.escape(s.hsid)}"]`);
     if (!row) return;
-    input = h(doc, 'input', { class: 'field rename-input', type: 'text', 'aria-label': `Rename session ${sessionTitle(s)}`, maxlength: '160', spellcheck: 'false', autocomplete: 'off' }) as unknown as HTMLInputElement;
+    // (Aegis P-1) the render allowlist refuses `spellcheck` and `autocomplete`, which threw here so the list rename never
+    // opened: they are set as properties after
+    input = h(doc, 'input', { class: 'field rename-input', type: 'text', 'aria-label': `Rename session ${sessionTitle(s)}`, maxlength: '160' }) as unknown as HTMLInputElement;
+    input.spellcheck = false;
+    input.autocomplete = 'off';
     const swatch = row.querySelector('.swatch')?.cloneNode(true) ?? null;
     row.replaceWith(h(doc, 'div', { class: `${row.className} renaming`, 'data-renaming': s.hsid }, swatch as never, input as never) as unknown as Node);
   }
@@ -4557,19 +4589,41 @@ function wire(): void {
       showRemoved = !showRemoved;
       return paintSessions();
     }
+    // Aegis P-1: one press only on these keys, so a double click never removes and then undoes
     const rm = (e.target as HTMLElement).closest('[data-remove]') as HTMLElement | null;
-    if (rm) return void removeSession(rm.dataset.remove || null, e.isTrusted, (e as MouseEvent).detail === 0);
+    if (rm) return void (singlePress((e as MouseEvent).detail) && removeSession(rm.dataset.remove || null, e.isTrusted, (e as MouseEvent).detail === 0));
     const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
-    if (un) return void restoreSession(un.dataset.unhide || '', e.isTrusted);
+    if (un) return void (singlePress((e as MouseEvent).detail) && restoreSession(un.dataset.unhide || '', e.isTrusted));
     const b = (e.target as HTMLElement).closest('[data-hsid]') as HTMLElement | null;
+    // Aegis P-1: the second click of a double click renames in place (the first one's repaint swallows dblclick)
+    if (b && (e as MouseEvent).detail === 2 && !b.closest('.is-removed')) return startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     if (b) focus(b.dataset.hsid || null);
   });
+  // Mika B4: an undo line holds still while it is pointed at or focused (resumes when both have left it)
+  const lineHeld = new Map<string, { hover: boolean; focus: boolean }>();
+  const holdLine = (e: Event, what: 'hover' | 'focus', on: boolean): void => {
+    if (railPainting || (what === 'focus' && on && placingFocus)) return;
+    const l = (e.target as HTMLElement).closest('.removed-line') as HTMLElement | null;
+    const hsid = l?.dataset.removed;
+    if (!l || !hsid) return;
+    const rel = (e as FocusEvent | PointerEvent).relatedTarget as Node | null;
+    if (!on && rel && l.contains(rel)) return; // moving inside the line
+    const st = lineHeld.get(hsid) ?? { hover: false, focus: false };
+    st[what] = on;
+    lineHeld.set(hsid, st);
+    if (st.hover || st.focus) removedLines.pause(hsid);
+    else {
+      lineHeld.delete(hsid);
+      removedLines.resume(hsid);
+      setTimeout(paintSessions, 0); // the repaint timer starts again from what was left (never inside a paint)
+    }
+  };
+  $('session-list').addEventListener('pointerover', (e) => holdLine(e, 'hover', true));
+  $('session-list').addEventListener('pointerout', (e) => holdLine(e, 'hover', false));
+  $('session-list').addEventListener('focusin', (e) => holdLine(e, 'focus', true));
+  $('session-list').addEventListener('focusout', (e) => holdLine(e, 'focus', false));
   $('session-search').addEventListener('input', paintSessions);
-  // #gui-session-rename: double-click a row (or F2 on it) renames it in place; double-click or ✎ in the header
-  $('session-list').addEventListener('dblclick', (e) => {
-    const b = (e.target as HTMLElement).closest('button[data-hsid]') as HTMLElement | null;
-    if (b) startRename(b.dataset.hsid || null, 'list', e.isTrusted);
-  });
+  // #gui-session-rename: double-click a row (the click handler above, detail 2) or F2 on it renames it in place
   $('session-list').addEventListener('keydown', (e) => {
     const b = (e.target as HTMLElement).closest('button[data-hsid]') as HTMLElement | null;
     if (b && (e as KeyboardEvent).key === 'F2') {
@@ -4579,12 +4633,19 @@ function wire(): void {
     // #gui-session-hide: Delete or Backspace on the focused row (never while the rename input or a field has focus)
     if (!renaming && isRemoveKey(e as KeyboardEvent, e.target as HTMLElement)) {
       e.preventDefault();
-      const row = e.target as HTMLElement;
-      if (!row.closest('.is-removed')) void removeSession(row.dataset.hsid || null, e.isTrusted, true);
+      const t = e.target as HTMLElement;
+      if (t.closest('.is-removed')) return;
+      const hsid = t.dataset.remove ?? t.dataset.hsid ?? null;
+      const st = hsid ? store.sessions.get(hsid)?.state : undefined;
+      // Mika B1 (Aegis N-3): on a LIVE row the key only moves focus to its "Stop and remove" key, which says its name
+      if (removeKeyPlan(t.dataset.remove ? 'key' : 'row', st !== undefined && isLiveState(st)) === 'focus-key') return void t.closest('.srow')?.querySelector<HTMLElement>('[data-remove]')?.focus();
+      void removeSession(hsid, e.isTrusted, true);
     }
   });
-  $('chead-restore').addEventListener('click', (e) => {
-    if (focused) void restoreSession(focused, e.isTrusted, false);
+  // #gui-session-hide (Mika B2): the transcript's "removed from the sidebar" line carries Restore
+  $('viewport').addEventListener('click', (e) => {
+    const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
+    if (un && singlePress((e as MouseEvent).detail)) void restoreSession(un.dataset.unhide || '', e.isTrusted, false);
   });
   $('transcript-title').addEventListener('dblclick', (e) => startRename(focused, 'head', e.isTrusted));
   $('rename-btn').addEventListener('click', (e) => startRename(focused, 'head', e.isTrusted));

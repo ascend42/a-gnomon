@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BLOCK_SAFE_COMMANDS, BLOCK_UNSAFE_COMMANDS, GUI_COMMANDS } from '../src/core/commands.js';
-import { hideRequest, isRemoveKey, matchesSearch, planRemove, RemovedLines, removedNote, removeLabel, showRemovedLabel, StopThenHide, UNDO_MS } from '../src/core/hide.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, removeLabel, singlePress, STOPPING_WORD, StopThenHide, UNDO_MS } from '../src/core/hide.js';
 import { GuiStore, isLiveState, type Row } from '../src/core/store.js';
 
 const H1 = 'hsid:v1:01J00000000000000000000001';
@@ -36,8 +36,15 @@ describe('core/hide.ts', () => {
     for (const st of ['ended', 'failed', 'orphaned', 'refused']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'hide' });
     for (const st of ['open', 'idle', 'streaming']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'stop-then-hide' });
     expect(planRemove({ state: 'ended', hidden: true }, isLiveState)).toEqual({ kind: 'none' });
-    expect(removeLabel(true).text).toBe('stop & remove');
+    // the founder's words, sentence case; Mika B8: the title names the key
+    expect(removeLabel(true).text).toBe('Stop and remove');
+    expect(removeLabel(false).text).toBe('Remove');
+    expect(STOPPING_WORD).toBe('Stopping…');
     expect(removeLabel(false).aria('Fix it')).toBe('Remove Fix it from the sidebar');
+    expect(removeLabel(false).title('Fix it')).toBe('Remove Fix it from the sidebar (Delete)');
+    expect(removeLabel(true).title('Fix it')).toBe('Stop Fix it and remove it from the sidebar (Delete)');
+    expect(removedLineWords('removed')).toEqual({ lead: 'Removed', key: 'Undo' });
+    expect(removedLineWords('stopped')).toEqual({ lead: 'Stopped and removed', key: 'Show again' }); // Mika B3
   });
   it(`the undo line stands ${UNDO_MS} ms from the press (injected clock), then goes; due() names the next repaint`, () => {
     let now = 1_000;
@@ -57,6 +64,22 @@ describe('core/hide.ts', () => {
     expect(l.showing(H2)).toBe(false);
     expect(l.due()).toBeNull();
   });
+  it('Mika B4: a hovered or focused line holds still (its time left kept) and runs again from there', () => {
+    let now = 0;
+    const l = new RemovedLines(() => now);
+    l.mark(H1, 'stopped');
+    now = 5_000;
+    l.pause(H1);
+    now = 60_000;
+    expect(l.showing(H1)).toBe(true);
+    expect(l.kindOf(H1)).toBe('stopped');
+    expect(l.due()).toBeNull(); // nothing to repaint while held
+    l.resume(H1);
+    expect(l.due()).toBe(UNDO_MS - 5_000);
+    now += UNDO_MS - 5_000;
+    expect(l.showing(H1)).toBe(false);
+    expect(removedSay('Fix it', 'removed')).toBe('Removed Fix it from the sidebar · it is under Removed');
+  });
   it('Stop and remove: a waiting session is handed back once it is no longer live, once; an unknown one is forgotten', () => {
     const w = new StopThenHide();
     const st = new Map<string, string>([[H1, 'idle'], [H2, 'streaming']]);
@@ -71,6 +94,27 @@ describe('core/hide.ts', () => {
     w.cancel(H2);
     st.set(H2, 'ended');
     expect(w.ended((h) => st.get(h), isLiveState)).toEqual([]);
+  });
+  it('Aegis N-4: a stopped session opened again (a new session.open) is dropped, never hidden', () => {
+    const w = new StopThenHide();
+    const open = new Map<string, number>([[H1, 10]]);
+    w.add(H1, 10);
+    open.set(H1, 42); // a resume reused the hsid
+    expect(w.ended(() => 'ended', isLiveState, (h) => open.get(h) ?? null)).toEqual([]);
+    expect(w.has(H1)).toBe(false);
+    w.add(H2, 7);
+    expect(w.ended(() => 'ended', isLiveState, () => 7)).toEqual([H2]);
+  });
+  it('Mika B1 (Aegis N-3): Delete on a LIVE row only moves focus to its key; on the key, or on an ended row, it removes', () => {
+    expect(removeKeyPlan('row', true)).toBe('focus-key');
+    expect(removeKeyPlan('key', true)).toBe('remove');
+    expect(removeKeyPlan('row', false)).toBe('remove');
+    expect(isRemoveKey({ key: 'Delete' }, { tagName: 'BUTTON', dataset: { remove: H1 } })).toBe(true);
+  });
+  it('Aegis P-1: only a single press acts on remove, Undo and Restore', () => {
+    expect(singlePress(1)).toBe(true);
+    expect(singlePress(0)).toBe(true); // Enter or Space
+    expect(singlePress(2)).toBe(false);
   });
   it('search leaves a hidden session out unless "Show removed" is on', () => {
     expect(matchesSearch({ hsid: H1, hidden: true }, 'billing', 'Totals', '', false)).toBe(false);
@@ -91,8 +135,8 @@ describe('core/hide.ts', () => {
     expect(removedNote({ state: 'orphaned', orphanMaybeRunning: true })).toBe('may still be running');
     expect(removedNote({ state: 'orphaned', orphanMaybeRunning: false })).toBe('');
     expect(removedNote({ state: 'ended' })).toBe('');
-    expect(showRemovedLabel(false, 3)).toBe('Show removed (3)');
-    expect(showRemovedLabel(true, 3)).toBe('Hide removed (3)');
+    expect(removedToggleWords(false, 3)).toEqual({ label: '▸ Removed', count: '3' }); // Mika B7, like Past
+    expect(removedToggleWords(true, 3)).toEqual({ label: '▾ Removed', count: '3' });
   });
 });
 
@@ -143,6 +187,7 @@ describe('the store fold', () => {
     expect(store([opened(H1), o('unattributable', 'none')]).sessions.get(H1)!.orphanMaybeRunning).toBe(true);
     expect(store([opened(H1), o('alive', 'stop')]).sessions.get(H1)!.orphanMaybeRunning).toBe(false);
     expect(store([opened(H1), o('gone', 'none')]).sessions.get(H1)!.orphanMaybeRunning).toBe(false);
+    expect(store([opened(H1), o('unsupported', 'none')]).sessions.get(H1)!.orphanMaybeRunning).toBe(true); // Aegis N-1
   });
   it('a malformed session.hidden row is ignored', () => {
     const s = store([opened(H1), exited(H1), row('session.hidden', H1, { hidden: 'yes' })]);
@@ -165,10 +210,14 @@ describe('page wiring (source read)', () => {
     expect(app.match(/hiddenFromStatus\(status\);/g)?.length).toBe(2);
     expect(app).toContain("store.setHiddenStatus(st?.sessionsHidden, lg?.seq);");
   });
-  it('the header line and its Restore key exist; no confirm dialog is used', () => {
-    expect(html).toContain('id="chead-removed"');
-    expect(html).toContain('>Removed from the sidebar<');
-    expect(html).toContain('id="chead-restore"');
+  it('Mika B2: no header Restore group; the meta says " · removed" and the transcript line carries Restore; no confirm dialog', () => {
+    expect(html).not.toContain('chead-restore');
+    expect(app).toContain("meta.appendChild(h(doc, 'span', { class: 'chead-removed' }, ' · removed')");
+    expect(app).toContain("store.hiddenRowSeq(focused) === it.seq");
+    // the tail parts take only the room left over, so " · removed" can never narrow the title or the model key
+    const css = readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.chead-meta > \.chead-removed \{ flex: \d+ 1 0px; max-width: max-content;/);
+    expect(css).toMatch(/\.chead-meta > \.chead-when \{ flex: 1 1 0px; max-width: max-content; \}/);
     const hide = app.slice(app.indexOf('/* ── #gui-session-hide: remove a session'), app.indexOf('/* ── #gui-session-rename'));
     expect(hide).not.toMatch(/confirm\(|showModal|alertdialog/);
   });

@@ -96,6 +96,8 @@ export interface SessionRow {
   /** 8.2:session-hide (Aegis condition 6): its session.orphaned row says the kernel could not stop it (probe stale-boot or
    * unattributable, action none), so it may still be running */
   orphanMaybeRunning?: boolean;
+  /** 8.2:session-hide (Aegis N-4): the seq of its last session.open */
+  openSeq?: number;
   /** #gui-tool-tier (C4'b): who opened it (session.open{by}), whether it is a loop session, and its local endpoint */
   owner?: string | null;
   loop?: boolean;
@@ -327,6 +329,7 @@ export class GuiStore {
         if (!s.openedAt && typeof r.at === 'string') s.openedAt = r.at;
         // #gui-tool-tier: the opener (the kernel stamps the row; `by` names the principal who asked), loop or not
         s.owner = typeof p.by === 'string' ? p.by : null;
+        s.openSeq = r.seq; // #gui-session-hide (Aegis N-4): which open a "Stop and remove" belongs to
         s.loop = p.attended === false || p.origin === 'loop';
         s.endpoint = typeof p.endpoint === 'string' ? p.endpoint : null;
         delete s.tier;
@@ -335,7 +338,7 @@ export class GuiStore {
       } else if (r.kind === 'session.refused') s.state = 'refused';
       else if (r.kind === 'session.orphaned') {
         s.state = 'orphaned'; // the new kernel's boot sweep (§2.4 rule 4)
-        s.orphanMaybeRunning = r.view === 'full' && p.action === 'none' && (p.probe === 'stale-boot' || p.probe === 'unattributable');
+        s.orphanMaybeRunning = r.view === 'full' && p.action === 'none' && (p.probe === 'stale-boot' || p.probe === 'unattributable' || p.probe === 'unsupported'); // Aegis N-1
       }
       else if (r.kind === 'session.exited' && failedExit(p)) s.state = 'failed';
       else if (r.kind === 'session.exited' || r.kind === 'session.stop' || r.kind === 'session.exit' || r.kind === 'session.end') s.state = 'ended';
@@ -470,6 +473,12 @@ export class GuiStore {
     const r = this.#hiddenRows.get(hsid);
     if (r && r.seq > this.#hiddenAuthority.asOf) return r.hidden;
     return this.#hiddenAuthority.set.has(hsid);
+  }
+
+  /** The seq of the session.hidden row the hidden state comes from (the transcript's line that carries Restore), or null. */
+  hiddenRowSeq(hsid: string): number | null {
+    const r = this.#hiddenRows.get(hsid);
+    return r && r.hidden && this.isHidden(hsid) ? r.seq : null;
   }
 
   /** How many known sessions are removed from the sidebar ("Show removed (N)"). */

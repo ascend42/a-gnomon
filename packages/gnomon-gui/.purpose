@@ -1242,6 +1242,17 @@ components:
       sidebar · Restore", palette session.remove "Remove from sidebar" (not
       block-safe). Trusted gestures only; no confirm dialog. Preview fixture
       sessions-removed; the fake kernel serves the hide and session.stop.
+      Rework (Aegis I-2 N-1 N-4 P-1, Mika B1-B8): "Remove" / "Stop and
+      remove" / "Stopping…" (title + " (Delete)"); Delete on a live row only
+      focuses its key (removeKeyPlan); "Stopped and removed · Show again";
+      RemovedLines pause/resume on hover or person-moved focus, expiry moves
+      focus to the next row and says it once in #toast-say; "▸ Removed" toggle
+      like Past; a note wraps to a second line; no strike-through; the head's
+      meta " · removed" (leftover room only, as "started") and the
+      transcript line's Restore replace the refused chead-removed group;
+      StopThenHide drops an hsid opened again; singlePress on remove, Undo,
+      Restore; a click with detail 2 renames (the list rename input no longer
+      passes spellcheck/autocomplete to h(), which threw).
       Tests: test/session-hide.test.ts, test/session-hide-browser.test.ts
       (real Chrome, shots with GNOMON_SHOTS_DIR).
   gui-model-picker:

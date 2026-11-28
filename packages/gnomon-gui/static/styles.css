@@ -2115,12 +2115,15 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .srow.removed-line .rm-title { color: var(--sec); }
 .srow.is-removed > .session-row { color: var(--sec); }
 .srow.is-removed > .session-row .swatch { opacity: .45; }
-.srow.is-removed > .session-row .sname { text-decoration: line-through; text-decoration-color: var(--rule); }
 .removed-toggle { margin-top: 12px; }
-.chead-removed { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-right: 4px; white-space: nowrap; }
-.chead-removed[hidden] { display: none; }
-.srow.is-removed > .session-row .sname { min-width: 4ch; }
-.srow.is-removed > .session-row .snote { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; color: var(--warn-ink); }
+/* Mika B2: " · removed" in the meta gives way like "started"; the title never pays for it */
+.chead-meta > .chead-removed { flex: 2 1 0px; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* only the room left over: never the title's or the model key's */
+/* 8.2:session-hide (Mika B2): "started" takes only the room left over too, so neither tail part ever narrows the title */
+.chead-meta > .chead-when { flex: 1 1 0px; max-width: max-content; }
+.trow .trow-key { margin-left: 6px; }
+/* Mika B5: a removed row with a note takes two lines, the name then the note in --warn-ink; never clipped */
+.srow.is-removed.has-note > .session-row { grid-template-columns: 12px minmax(0, 1fr); row-gap: 2px; }
+.srow.is-removed.has-note > .session-row .snote { grid-column: 2; white-space: normal; color: var(--warn-ink); }
 /* the remove key never reaches the row's centre: a press meant to open a session must never stop it (max 46% of the row, under its centre) */
 .srow > .srow-rm { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: var(--key-h); padding-top: 0; padding-bottom: 0; }
 .srow > .srow-rm { padding-left: 4px; padding-right: 4px; line-height: calc(var(--key-h) - 2px); height: var(--key-h); box-sizing: border-box; }

@@ -31,11 +31,18 @@ export function planRemove(row: { state: string; hidden?: boolean }, isLive: (st
   return isLive(row.state) ? { kind: 'stop-then-hide' } : { kind: 'hide' };
 }
 
-/** The words of the remove control on a row (a live session says what the press does first). */
-export function removeLabel(live: boolean): { text: string; aria: (title: string) => string } {
+/** The words of the remove control on a row (a live session says what the press does first). Sentence case. */
+export function removeLabel(live: boolean): { text: string; aria: (title: string) => string; title: (title: string) => string } {
   return live
-    ? { text: 'stop & remove', aria: (t) => `Stop ${t} and remove it from the sidebar` }
-    : { text: 'remove', aria: (t) => `Remove ${t} from the sidebar` };
+    ? { text: 'Stop and remove', aria: (t) => `Stop ${t} and remove it from the sidebar`, title: (t) => `Stop ${t} and remove it from the sidebar (Delete)` }
+    : { text: 'Remove', aria: (t) => `Remove ${t} from the sidebar`, title: (t) => `Remove ${t} from the sidebar (Delete)` };
+}
+/** The key's words while "Stop and remove" waits for the session to end. */
+export const STOPPING_WORD = 'Stopping…';
+
+/** The in-place line's words: a plain remove, or one that stopped the session first (Mika B3). */
+export function removedLineWords(kind: 'removed' | 'stopped'): { lead: string; key: string } {
+  return kind === 'stopped' ? { lead: 'Stopped and removed', key: 'Show again' } : { lead: 'Removed', key: 'Undo' };
 }
 
 /**
@@ -44,32 +51,49 @@ export function removeLabel(live: boolean): { text: string; aria: (title: string
  */
 export class RemovedLines {
   readonly #now: () => number;
-  readonly #at = new Map<string, number>();
+  /** hsid → its end time (running) or its time left (paused, Mika B4: while the pointer or focus is on the line) */
+  readonly #at = new Map<string, { kind: 'removed' | 'stopped'; end: number; left: number | null }>();
   constructor(now: () => number) {
     this.#now = now;
   }
-  mark(hsid: string): void {
+  mark(hsid: string, kind: 'removed' | 'stopped' = 'removed'): void {
     this.#at.delete(hsid);
-    this.#at.set(hsid, this.#now());
+    this.#at.set(hsid, { kind, end: this.#now() + UNDO_MS, left: null });
   }
   clear(hsid: string): void {
     this.#at.delete(hsid);
   }
-  /** true while the row shows "Removed · Undo" */
+  kindOf(hsid: string): 'removed' | 'stopped' | null {
+    return this.showing(hsid) ? this.#at.get(hsid)!.kind : null;
+  }
+  /** hold the line while it is hovered or focused; resume() starts its time again from what was left */
+  pause(hsid: string): void {
+    const e = this.#at.get(hsid);
+    if (e && e.left === null && this.showing(hsid)) e.left = e.end - this.#now();
+  }
+  resume(hsid: string): void {
+    const e = this.#at.get(hsid);
+    if (e && e.left !== null) {
+      e.end = this.#now() + e.left;
+      e.left = null;
+    }
+  }
+  /** true while the row shows its undo line */
   showing(hsid: string): boolean {
-    const t = this.#at.get(hsid);
-    if (t === undefined) return false;
-    if (this.#now() - t >= UNDO_MS) {
+    const e = this.#at.get(hsid);
+    if (!e) return false;
+    if (e.left === null && this.#now() >= e.end) {
       this.#at.delete(hsid);
       return false;
     }
     return true;
   }
-  /** ms until the next line goes, or null when none stands */
+  /** ms until the next running line goes, or null when none runs */
   due(): number | null {
     let next: number | null = null;
-    for (const [h, t] of [...this.#at]) {
-      const left = t + UNDO_MS - this.#now();
+    for (const [h, e] of [...this.#at]) {
+      if (e.left !== null) continue;
+      const left = e.end - this.#now();
       if (left <= 0) this.#at.delete(h);
       else next = next === null ? left : Math.min(next, left);
     }
@@ -82,9 +106,10 @@ export class RemovedLines {
  * whose state is now gone (to hide) and forgets them; a session the store no longer knows is forgotten too.
  */
 export class StopThenHide {
-  readonly #waiting = new Set<string>();
-  add(hsid: string): void {
-    this.#waiting.add(hsid);
+  /** hsid → the seq of the session.open it was stopped in (Aegis N-4: a NEW open drops the entry) */
+  readonly #waiting = new Map<string, number | null>();
+  add(hsid: string, openSeq: number | null = null): void {
+    this.#waiting.set(hsid, openSeq);
   }
   cancel(hsid: string): void {
     this.#waiting.delete(hsid);
@@ -92,11 +117,11 @@ export class StopThenHide {
   has(hsid: string): boolean {
     return this.#waiting.has(hsid);
   }
-  ended(stateOf: (hsid: string) => string | undefined, isLive: (state: string) => boolean): string[] {
+  ended(stateOf: (hsid: string) => string | undefined, isLive: (state: string) => boolean, openSeqOf: (hsid: string) => number | null = () => null): string[] {
     const out: string[] = [];
-    for (const h of [...this.#waiting]) {
+    for (const [h, seq] of [...this.#waiting]) {
       const st = stateOf(h);
-      if (st === undefined) this.#waiting.delete(h);
+      if (st === undefined || openSeqOf(h) !== seq) this.#waiting.delete(h); // gone, or opened again (a resume): never hide it
       else if (!isLive(st)) {
         this.#waiting.delete(h);
         out.push(h);
@@ -113,23 +138,45 @@ export function matchesSearch(s: { hsid: string; hidden?: boolean }, repo: strin
   return s.hsid.toLowerCase().includes(q) || repo.toLowerCase().includes(q) || title.toLowerCase().includes(q);
 }
 
-/** Delete or Backspace on a focused row removes it; never with a modifier, a held key, or while typing in a field. */
+/**
+ * Delete or Backspace on a focused row (or on its remove key); never with a modifier, a held key, or while typing in a
+ * field. What it does is removeKeyPlan's.
+ */
 export function isRemoveKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; repeat?: boolean; isComposing?: boolean }, target: { tagName?: string; isContentEditable?: boolean; dataset?: Record<string, string | undefined> } | null): boolean {
   if (e.key !== 'Delete' && e.key !== 'Backspace') return false;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.isComposing) return false;
   if (!target || target.isContentEditable) return false;
   // a row button only: an input (the rename field, search), a textarea or anything else is never a row
   const tag = (target.tagName ?? '').toUpperCase();
-  return tag === 'BUTTON' && typeof target.dataset?.hsid === 'string' && target.dataset.hsid !== '';
+  return tag === 'BUTTON' && ((typeof target.dataset?.hsid === 'string' && target.dataset.hsid !== '') || (typeof target.dataset?.remove === 'string' && target.dataset.remove !== ''));
+}
+
+/**
+ * Mika B1 (Aegis N-3): the key on a LIVE row never stops it from the row: it moves focus to the row's "Stop and remove"
+ * key, which says its name; a second Delete (or Enter) there stops it. An ended row is removed at once.
+ */
+export function removeKeyPlan(on: 'row' | 'key', live: boolean): 'remove' | 'focus-key' {
+  return on === 'row' && live ? 'focus-key' : 'remove';
+}
+
+/** Aegis P-1 / U1: only a single press acts on a remove, Undo or Restore key (a double click never removes then undoes). */
+export function singlePress(detail: number): boolean {
+  return detail <= 1;
 }
 
 /** The removed row's note: a hidden orphan the kernel could not stop may still be running (Aegis condition 6). */
 export function removedNote(s: { state: string; orphanMaybeRunning?: boolean }): string {
+  // (the store sets orphanMaybeRunning for probe stale-boot, unattributable or unsupported with action none: Aegis N-1)
   if (s.state === 'orphaned' && s.orphanMaybeRunning) return 'may still be running';
   return '';
 }
 
-/** "Show removed (N)" / "Hide removed (N)". */
-export function showRemovedLabel(open: boolean, n: number): string {
-  return `${open ? 'Hide' : 'Show'} removed (${n})`;
+/** Mika B7: the toggle reads like Past: "▸ Removed" / "▾ Removed", the count on the right. */
+export function removedToggleWords(open: boolean, n: number): { label: string; count: string } {
+  return { label: `${open ? '▾' : '▸'} Removed`, count: String(n) };
+}
+
+/** The one polite announcement when an undo line goes (Mika B4), through the page's existing #toast-say. */
+export function removedSay(title: string, kind: 'removed' | 'stopped'): string {
+  return `${kind === 'stopped' ? 'Stopped and removed' : 'Removed'} ${title} from the sidebar · it is under Removed`;
 }
