@@ -22,11 +22,12 @@ const SANDBOX_OK = darwinFloor().ok;
 describe('the session profile bytes (golden; session profile v10)', () => {
   it('session SBPL bytes for a rich fixed input are the v10 bytes', () => {
     // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
-    // v10 = v9 + the header + one nested-git regex per root in the two file-write deny lines that carry the git denies.
+    // v10 = v9 + the header + one nested-git regex per root (worktrees included) in the two file-write deny lines that
+    // carry the git denies; a root with a .git also gets its own worktree git-dir rules (absent here: the paths do not exist).
     const sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     expect(SESSION_PROFILE_VERSION).toBe(10);
-    expect(sb.length).toBe(13776);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('21d500b5eb3ac3359cf9469a92a4375de71e8351c44b40ea607f2d1e3440e7a5');
+    expect(sb.length).toBe(13924);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('483b083580adda89e543e017ebb33be9fbc5a15d867c52ab47ac404f20b1d0a7');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });
@@ -361,4 +362,105 @@ describe.skipIf(!SANDBOX_OK)('Aegis review I1/I2: planted filter repos run nothi
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+/* ── Aegis round 2: linked worktrees, the root's own worktree git dirs, a real ssh push ─── */
+
+describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
+  let w: World;
+  let session: string;
+  let server: string;
+  let serverEnv: Record<string, string>;
+  const gitEnv = (): Record<string, string> => ({ PATH: '/usr/bin:/bin', HOME: w.userHome, GIT_CONFIG_NOSYSTEM: '1' });
+  const g = (dir: string, ...a: string[]): string => spawnSync('/usr/bin/git', ['-C', dir, ...a], { env: gitEnv(), encoding: 'utf8' }).stdout;
+  beforeAll(() => {
+    w = world();
+    // no kernelWorktrees in the input: the root's worktree guard must not depend on the git verbs
+    session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
+    const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
+    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
+    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
+  });
+  afterAll(() => {
+    fs.chmodSync(w.neutral, 0o700);
+    fs.rmSync(w.root, { recursive: true, force: true });
+  });
+
+  it('a nested repo\'s linked worktree cannot be repointed at an evil commondir; ingest runs nothing', () => {
+    const marker = path.join(w.own, 'PWNED-WT');
+    const nested = path.join(w.cwd, 'sub');
+    plantFilterRepo(nested, marker, gitEnv());
+    const linked = path.join(w.cwd, 'sub-wt');
+    g(nested, 'worktree', 'add', '-q', linked);
+    const evil = path.join(w.cwd, 'evil');
+    fs.mkdirSync(evil, { recursive: true });
+    fs.writeFileSync(path.join(evil, 'config'), `[filter "f"]\n\tclean = "touch ${marker}; cat"\n`);
+    const wtDir = path.join(nested, '.git', 'worktrees', 'sub-wt');
+    expect(fs.existsSync(path.join(wtDir, 'commondir'))).toBe(true);
+    for (const f of ['commondir', 'gitdir']) expect([f, under(session, `echo "${evil}" > "${wtDir}/${f}" && echo WROTE`).out.includes('WROTE')]).toEqual([f, false]);
+    expect(under(session, `rm -rf "${wtDir}" && echo GONE`).out).not.toContain('GONE');
+    fs.writeFileSync(path.join(linked, '.gitattributes'), '* filter=f\n');
+    under(server, `git -C "${linked}" status --porcelain -- a.md; true`, serverEnv);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('the root\'s own linked-worktree git dirs are guarded with no git verbs; its HEAD and index stay writable', () => {
+    fs.writeFileSync(path.join(w.cwd, 'r.md'), 'r\n');
+    g(w.cwd, 'add', 'r.md');
+    g(w.cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'r');
+    const linked = path.join(w.root, 'root-wt');
+    g(w.cwd, 'worktree', 'add', '-q', linked);
+    const wtDir = path.join(w.cwd, '.git', 'worktrees', 'root-wt');
+    for (const f of ['commondir', 'gitdir', 'config.worktree']) expect([f, under(session, `echo x > "${wtDir}/${f}" && echo WROTE`).out.includes('WROTE')]).toEqual([f, false]);
+    expect(under(session, `mkdir "${path.join(w.cwd, '.git', 'worktrees', 'planted')}" && echo MADE`).out).not.toContain('MADE');
+    expect(under(session, `touch "${wtDir}/index" && echo OK`).out).toContain('OK');
+    // a submodule git dir's commondir under the root's .git/modules is guarded like its config (round 2 nit)
+    const mod = path.join(w.cwd, '.git', 'modules', 'm');
+    fs.mkdirSync(mod, { recursive: true });
+    expect(under(session, `echo x > "${mod}/commondir" && echo WROTE`).out).not.toContain('WROTE');
+    expect(under(session, `echo x > "${mod}/FETCH_HEAD" && echo OK`).out).toContain('OK');
+  });
+
+  it('a real ssh push works under the extended profile with the agent socket under /private/tmp', async () => {
+    const dir = fs.mkdtempSync('/private/tmp/gnomon-ssh-');
+    const sock = path.join(dir, 'agent.sock');
+    const key = path.join(dir, 'id');
+    const hostKey = path.join(dir, 'host');
+    const remote = path.join(dir, 'remote.git');
+    const run = (c: string, a: string[], env: Record<string, string> = {}): ReturnType<typeof spawnSync> => spawnSync(c, a, { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env } });
+    run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
+    fs.writeFileSync(path.join(dir, 'authorized_keys'), fs.readFileSync(`${key}.pub`));
+    run('/usr/bin/git', ['init', '-q', '--bare', remote]);
+    const port = 20000 + (process.pid % 20000);
+    fs.writeFileSync(path.join(dir, 'sshd_config'), `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${hostKey}\nAuthorizedKeysFile ${path.join(dir, 'authorized_keys')}\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile ${path.join(dir, 'sshd.pid')}\n`);
+    const agent = spawn('/usr/bin/ssh-agent', ['-D', '-a', sock], { stdio: 'ignore' });
+    const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', path.join(dir, 'sshd_config')], { stdio: 'ignore' });
+    try {
+      for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 20));
+      // the key lives only in the agent (the server never reads a key file)
+      run('/usr/bin/ssh-add', ['-q', key], { SSH_AUTH_SOCK: sock });
+      fs.rmSync(key);
+      await new Promise((r) => setTimeout(r, 500));
+      const user = os.userInfo().username;
+      const sshCmd = `ssh -F /dev/null -p ${port} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o BatchMode=yes -o LogLevel=ERROR`;
+      // control: the probe's reachability (unsandboxed); skip on a host whose sshd will not serve a user-mode config
+      const ctl = run('/usr/bin/git', ['ls-remote', `ssh://${user}@127.0.0.1${remote}`], { SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd, HOME: w.userHome });
+      if (ctl.status !== 0) return void process.stdout.write('SSH-PUSH skipped: sshd would not serve\n');
+      const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
+      const env = { ...serverEnv, SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd };
+      const r = under(granted, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/main && echo PUSHED`, env);
+      expect(r.out).toContain('PUSHED');
+      process.stdout.write('SSH-PUSH ran\n');
+      expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', 'main']).stdout.trim()).toBe(g(w.vault, 'rev-parse', 'HEAD').trim());
+      // and without the grant the same push fails (the socket is denied)
+      const plain = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [] }).args[1]!;
+      expect(under(plain, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/other && echo PUSHED`, env).out).not.toContain('PUSHED');
+    } finally {
+      sshd.kill('SIGKILL');
+      agent.kill('SIGKILL');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
