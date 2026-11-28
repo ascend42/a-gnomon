@@ -117,6 +117,7 @@ import { DestructiveRuleBudget, kernelSdkTarget, LocalToolBroker, offeredKernelT
 import { droppedLabel, dropTool, fitQueue, frameResult, noteReserve, resultCap, sendTokens, stillSendable, type ResultPolicyPort, type SendItem } from '../local/result-policy.js';
 import { cleanServerText, fullOfferable, fullParameters, LOCAL_RESERVED_TOOL_NAMES, parametersIn, type CapabilityEntry, type ServerTrust } from '../local/capability-index.js';
 import { candidatesOf, FIND_TOOL_NAME, FIND_TOOL_NEED_MAX, FIND_TOOL_PER_TURN, FIND_TOOL_SPEC, findToolAnswer, QUERY_PART_MAX, RESELECT_EVERY_STEPS, selectTools, STICKY_STEPS } from '../local/tool-selector.js';
+import { modMcpPolicyInput } from '../sandbox/mod-mcp.js';
 import { launchCheck, serverLabel, LocalMcpPool, McpError, McpListCache, serverEnv, type LaunchCheckInput, type LocalMcpServer, type ServerFit } from '../local/mcp-client.js';
 import type { PoolTrust } from '../local/trust-book.js';
 import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
@@ -1459,7 +1460,8 @@ export class LocalLane {
           neutralMade = neutralCwd;
         }
         if (this.#platform !== 'win32' && !fs.lstatSync(neutralCwd).isSymbolicLink()) fs.chmodSync(neutralCwd, 0o500);
-        mcpPolicy = buildSessionPolicy({ ...policyInput, homeReadable: [{ path: realRoot(neutralCwd) ?? neutralCwd, match: 'subpath' }], extraDenyWrite: [...(policyInput.extraDenyWrite ?? []), { path: realRoot(neutralCwd) ?? neutralCwd, match: 'subpath', class: 'binary' }] });
+        // T-2026-11-28-004: the ONE mod-mcp builder (#mod-mcp-sandbox), plain form: the neutral cwd only, write-denied
+        mcpPolicy = buildSessionPolicy(modMcpPolicyInput(policyInput, { neutralCwd: realRoot(neutralCwd) ?? neutralCwd }));
         // TD-2026-10-27-833: the staged Paradigm server's OWN profile — third-party servers keep the neutral cwd only;
         // this one also reads its staged dir and reads/writes its per-session global dir, and never the user's
         // ~/.paradigm or ~/.conductor

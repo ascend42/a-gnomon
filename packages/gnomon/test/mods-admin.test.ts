@@ -19,7 +19,7 @@ import { foldDeskStats as cliFold } from '../src/cli/desk-cli.js';
 import { readStaged, stageInstall } from '../src/kernel/manifest/install.js';
 import { mintTestPresence, withPinTablesForTest } from '../src/kernel/testing.js';
 import { privateTmpRoot } from './daemon-helpers.js';
-import { readDeskMods, readMcpConfigRequest, readMcpOverrides, writeMcpOverride } from '../src/kernel/desk/mcp-passthrough.js';
+import { relayedOn, readDeskMods, readMcpConfigRequest, readMcpOverrides, writeMcpOverride } from '../src/kernel/desk/mcp-passthrough.js';
 import { ModSetup } from '../src/kernel/desk/mcp-setup.js';
 import { runModConfig } from '../src/cli/desk-cli.js';
 import { createKernelDispatcher } from '../src/kernel/socket/index.js';
@@ -251,7 +251,10 @@ describe('#mcp-setup through #mods-admin (8.2 fixes item 1)', () => {
     fs.mkdirSync(bin);
     const node = path.join(bin, `node${EXE}`);
     fs.writeFileSync(node, '', { mode: 0o755 });
-    fs.writeFileSync(path.join(t.root, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: CANARY } } } }));
+    // T-2026-11-28-004: NEURONS_VAULT is neurons 1.2.0's write root, so it is a real folder strictly inside the home
+    const vault = path.join(t.root, CANARY);
+    fs.mkdirSync(vault, { recursive: true });
+    fs.writeFileSync(path.join(t.root, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: vault } } } }));
     const res = await t.admin.request(GUI, 'request.mod.install', { source: 'folder', path: path.join(MODS, 'neurons') });
     await t.decide(res.cardId as string, 'install');
     const events: Array<Record<string, unknown>> = [];
@@ -284,9 +287,15 @@ describe('#mcp-setup through #mods-admin (8.2 fixes item 1)', () => {
     const card = t.broker.card(res.cardId as string)!;
     expect(card).toMatchObject({ kind: 'grant', state: 'pending' });
     expect(t.admin2.status().installed.find((x) => x.name === 'gnomon.neurons')!.mcp!.setupPending).toBe(res.cardId);
-    expect(JSON.stringify(card)).not.toContain(CANARY);
+    // T-2026-11-28-004: a write root is shown in full on its own lines (Aegis condition 7); no other field carries it
+    const vaultReal = fs.realpathSync.native(path.join(t.root, CANARY));
+    const json = JSON.stringify(card).split(`can change files in ${vaultReal} (the folder NEURONS_VAULT names)`).join('').split(`pull and push ${vaultReal}`).join('');
+    // pinned (and shown) only where the relay exists; elsewhere the server stays plain and the card carries no path
+    if (relayedOn(process.platform)) expect(JSON.stringify(card)).toContain(`can change files in ${vaultReal} (the folder NEURONS_VAULT names)`);
+    else expect(JSON.stringify(card)).not.toContain('can change files in');
+    expect(json).not.toContain(CANARY);
     await t.decide(res.cardId as string, 'allow');
-    expect(readMcpOverrides(t.home)['gnomon.neurons']).toEqual({ command: t.node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: CANARY } });
+    expect(readMcpOverrides(t.home)['gnomon.neurons']).toEqual({ command: t.node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: path.join(t.root, CANARY) } });
     expect(t.admin2.status().installed.find((x) => x.name === 'gnomon.neurons')!.mcp).toMatchObject({ launch: 'ok', setup: [] });
     expect(JSON.stringify(t.events)).not.toContain(CANARY);
   });
@@ -350,7 +359,7 @@ describe('#mcp-setup through #mods-admin (8.2 fixes item 1)', () => {
     const code = runModConfig(['gnomon.neurons', '--from-claude'], io, { home: t.home, trust: t.auth, env: {}, userHome: t.root, pathDirs: [t.bin] });
     expect(err.join('')).toBe('');
     expect(code).toBe(0);
-    expect(readMcpConfigRequest(t.home, 'gnomon.neurons')!.config).toEqual({ command: t.node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: CANARY } });
+    expect(readMcpConfigRequest(t.home, 'gnomon.neurons')!.config).toEqual({ command: t.node, args: ['/x/main.js', 'mcp'], env: { NEURONS_VAULT: path.join(t.root, CANARY) } });
     expect(out.join('')).toContain('FROM       your neurons server (user)');
     expect(out.join('')).not.toContain(CANARY);
     // the request-file card (unverified source) never claims the Claude Code config

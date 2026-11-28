@@ -133,7 +133,7 @@ export interface InstalledModView {
    * 9). launch: needs-config when that command is not absolute (never launched). setup: the Claude Code servers it
    * can be set up from (needs-config mods only; names only). setupPending: the waiting setup card.
    */
-  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null } | null;
+  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null; relayRefused?: string | null } | null;
   offers: Array<{ kind: string; title: string }>;
   desk: DeskTallyView;
   /** the shipped first-party tree differs from the pin: installing it raises a re-pin (Update) card */
@@ -325,6 +325,8 @@ export class ModsAdmin {
               setup: offers.get(name) ?? [],
               setupPending: this.#o.setup?.pendingOf(name) ?? null,
               setupSkipped: this.#o.setup?.skippedOf(name) ?? null,
+              // #mod-mcp-relay: the relay's last readable refusal ("drive not connected", "drive remounted: approve again")
+              relayRefused: this.#o.setup?.relayRefusedOf(name) ?? null,
             }
           : null,
         offers: (manifest?.provides?.offers ?? []).map((o) => ({ kind: String((o as { kind?: unknown }).kind ?? ''), title: String((o as { title?: unknown }).title ?? '') })),

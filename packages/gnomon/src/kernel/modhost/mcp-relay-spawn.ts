@@ -1,0 +1,239 @@
+/**
+ * @symbol #mod-mcp-relay
+ *
+ * One relayed mod server's spawn (T-2026-11-28-004): everything checked right before `spawn`, in this order, each
+ * refusal readable and NEVER a fallback to the stdio path:
+ *   1. every write-root pin holds (verifyWriteRootPin against the session's own write denies; a mismatch re-raises
+ *      the mod's setup card: RelayRefused reapprove);
+ *   2. an EXTENDED server (write roots or credentials) passes launchCheck (its CLAUDE_PROJECT_DIR and writeEnv values
+ *      exempt), and the package root of its command and entry overlaps no session-writable path in either direction;
+ *   3. credentials (first-party, declared, granted): the kernel's mod snapshot (capturePushConfig mod) is captured into a
+ *      per-server read-only dir; refused (the server runs WITHOUT them, reported) when a snapshot program or origin is
+ *      session-writable or a write root's remote URL carries a secret; the agent sockets are the daemon's SSH_AUTH_SOCK
+ *      and the copied ssh config's IdentityAgent entries of a known agent form; the keychain helper is the snapshot's
+ *      git-credential-osxkeychain;
+ *   4. the neutral cwd `<home>/sessions/<hsid>-mcp` (empty, kernel-made, 0500; shared by the session's servers), an
+ *      extended server's own TMPDIR `<hsid>-mt<n>`;
+ *   5. the `mod-mcp` policy and SBPL (#mod-mcp-sandbox), the allowlisted env, its own process group.
+ */
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { RelaySpec } from '../desk/mcp-passthrough.js';
+import { remoteUserinfo, verifyWriteRootPin, type PlaceInput } from '../desk/mcp-write-roots.js';
+import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot } from '../git/verb-exec.js';
+import { launchCheck } from '../local/mcp-client.js';
+import { buildSessionPolicy, realpathLoose, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
+import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan } from '../sandbox/mod-mcp.js';
+import { allowedAgentSocket, type ModMcpCredentialAllow } from '../../platform/darwin/mod-mcp-sbpl.js';
+import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
+import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
+import { RelayRefused } from './mcp-relay.js';
+
+export interface RelaySpawnContext {
+  /** the Gnomon home */
+  home: string;
+  hsid: string;
+  /** the short form used in `<home>/sessions/<x>-mcp` */
+  hsidShort: string;
+  userHome: string;
+  /** the session's OWN policy input and extras (the server's profile is derived from them) */
+  policyInput: SessionPolicyInput;
+  extras: DarwinSessionExtras;
+  /** the env the kernel built for claude (allowlisted again here) */
+  sessionEnv: Readonly<Record<string, string | undefined>>;
+  /** claude's launch cwd: the worktree if there is one, else the session cwd */
+  projectDir: string;
+  roots: readonly string[];
+  platform?: string;
+  macosMajor?: MacosProbe;
+  sip?: SipProbe;
+  /** the kernel socket: denied to the server (agentSockets) */
+  kernelSock?: string;
+  /** the daemon's SSH_AUTH_SOCK */
+  sshAuthSock?: string;
+  git?: string;
+  /** the index of this server in the session (its temp dir name) */
+  index: number;
+  /** test seams */
+  place?: Partial<PlaceInput>;
+  capture?: (dir: string) => Promise<PushConfigSnapshot>;
+  spawn?: typeof nodeSpawn;
+  remotes?: (root: string) => string[];
+}
+
+export interface RelaySpawned {
+  child: ChildProcess;
+  profileHash: string;
+  policy: SessionPolicy;
+  /** what the spawn dropped and why (credentials refused), names only */
+  notes: string[];
+  /** dirs to remove at session end */
+  dirs: string[];
+}
+
+const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+
+/** The nearest dir holding a package.json at or above `p` (its realpath), or null. */
+export function packageRootOf(p: string): string | null {
+  let cur: string;
+  try {
+    cur = fs.realpathSync.native(p);
+  } catch {
+    return null;
+  }
+  try {
+    if (!fs.statSync(cur).isDirectory()) cur = path.dirname(cur);
+  } catch {
+    return null;
+  }
+  for (;;) {
+    if (fs.existsSync(path.join(cur, 'package.json'))) return cur;
+    const up = path.dirname(cur);
+    if (up === cur) return null;
+    cur = up;
+  }
+}
+
+/** The paths a session may write (its policy's write allows), realpath'd. */
+export function sessionWritable(p: SessionPolicy): string[] {
+  return [...(p.writeAllow ?? []), ...(p.allowWrite ?? [])].map((x) => x.path);
+}
+
+/** Make `<dir>` fresh (non-recursive mkdir; an existing entry that is not an empty owned real dir refuses). */
+function freshDir(dir: string, mode: number): void {
+  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== process.getuid?.() || fs.readdirSync(dir).length) throw new RelayRefused(`${path.basename(dir)} exists and is not an empty directory of the kernel user`);
+  }
+  if (mode !== 0o700) fs.chmodSync(dir, mode);
+}
+
+/** The IdentityAgent values of an ssh config copy (`~` expanded; quoted values unquoted). */
+export function identityAgentsOf(sshConfig: string, userHome: string): string[] {
+  const out: string[] = [];
+  for (const raw of sshConfig.split('\n')) {
+    const m = /^\s*IdentityAgent\s*=?\s*("?)([^"]+)\1\s*$/i.exec(raw);
+    if (!m) continue;
+    const v = m[2]!.trim();
+    if (v === 'none' || v === 'SSH_AUTH_SOCK') continue;
+    out.push(v.startsWith('~/') ? path.join(userHome, v.slice(2)) : v);
+  }
+  return out;
+}
+
+export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext, attempt: number): Promise<RelaySpawned> {
+  const platform = ctx.platform ?? process.platform;
+  if (platform !== 'darwin') throw new RelayRefused('sandbox-unavailable: no mod-mcp sandbox on this platform');
+  const sessionPolicy = buildSessionPolicy(ctx.policyInput);
+  const place: PlaceInput = { userHome: ctx.userHome, gnomonHome: ctx.home, ...(ctx.policyInput.tmpdir ? { tmpdir: ctx.policyInput.tmpdir } : {}), denyWrite: [...sessionPolicy.denyWrite, ...(sessionPolicy.denyWriteAlways ?? [])], ...ctx.place };
+  // 1. the pins
+  for (const pin of spec.grant.writeRoots) {
+    const why = verifyWriteRootPin(pin, spec.launch.env[pin.env], place);
+    if (why) throw new RelayRefused(why, true);
+  }
+  const notes: string[] = [];
+  const dirs: string[] = [];
+  const neutral = path.join(ctx.home, 'sessions', `${ctx.hsidShort}-mcp`);
+  if (!fs.existsSync(neutral)) freshDir(neutral, 0o500);
+  else {
+    const st = fs.lstatSync(neutral);
+    if (st.isSymbolicLink() || !st.isDirectory() || fs.readdirSync(neutral).length) throw new RelayRefused('the neutral MCP directory is not an empty directory');
+  }
+  const neutralReal = realpathLoose(neutral);
+  const writable = sessionWritable(sessionPolicy);
+  // Aegis review I3: a write root the session can also write (either way round) is refused: "only this server can
+  // write it" would be false, and the agent could steer the server's git through the root's own .git/config
+  for (const pin of spec.grant.writeRoots) {
+    const hit = writable.find((w) => within(w, pin.real) || within(pin.real, w));
+    if (hit) throw new RelayRefused(`its folder ${pin.real} is one your sessions can also change (${hit}): choose a folder outside your session folders in Mods`);
+  }
+  // 2. an extended server's code integrity
+  if (spec.extended) {
+    const exempt = new Set([...spec.grant.writeRoots.map((w) => w.env)]);
+    const env = Object.fromEntries(Object.entries(spec.launch.env).filter(([k]) => !exempt.has(k)));
+    const r = launchCheck([{ id: `mod:${spec.mod}`, name: spec.server, transport: 'stdio', command: spec.launch.command, args: spec.launch.args, env, trust: 'enabled' }], { roots: ctx.roots, cwd: neutralReal, sessionPath: ctx.sessionEnv.PATH, home: ctx.userHome, platform });
+    if (r.refused.length) throw new RelayRefused(`launch check: ${r.refused[0]!.why}`);
+    const entry = spec.launch.args.find((a) => path.isAbsolute(a) && fs.existsSync(a));
+    for (const p of [spec.launch.command, ...(entry ? [entry] : [])]) {
+      const root = packageRootOf(p) ?? (() => {
+        try {
+          return path.dirname(fs.realpathSync.native(p));
+        } catch {
+          return null;
+        }
+      })();
+      if (!root) continue;
+      const hit = writable.find((w) => within(w, root) || within(root, w));
+      if (hit) throw new RelayRefused(`the server's package (${root}) overlaps a path the session can write (${hit})`);
+    }
+  }
+  // 3. credentials
+  let creds: ModMcpCredentialAllow | undefined;
+  let git: { globalConfig: string; sshAuthSock?: string } | undefined;
+  let snapshotDir: string | undefined;
+  // Aegis review N5: the sign-in needs at least one pinned (and just verified) write root
+  if (spec.grant.credentials.includes('git') && spec.grant.writeRoots.length > 0) {
+    snapshotDir = path.join(ctx.home, 'sessions', `${ctx.hsidShort}-mg${ctx.index}`);
+    fs.rmSync(snapshotDir, { recursive: true, force: true });
+    freshDir(snapshotDir, 0o700);
+    dirs.push(snapshotDir);
+    const snap = await (ctx.capture ?? ((dir: string) => capturePushConfig({ dir, git: ctx.git ?? '/usr/bin/git', userHome: ctx.userHome, mod: true, from: ctx.sessionEnv })))(snapshotDir);
+    const writableBy = snapshotWritableBy(snap, writable);
+    const remotes = spec.grant.writeRoots.flatMap((w) => (ctx.remotes ?? ((root: string) => remoteUserinfo(root, ctx.git ?? '/usr/bin/git', { HOME: ctx.userHome, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: snap.path })))(w.real));
+    if (writableBy) notes.push(`credentials refused: the git snapshot runs or reads ${writableBy}, which the session can write`);
+    else if (remotes.length) notes.push(`credentials refused: remote ${remotes.join(', ')} carries a sign-in in its URL, which git would print into tool results`);
+    else {
+      let sshConfig = '';
+      try {
+        sshConfig = fs.readFileSync(path.join(snapshotDir, 'ssh_config'), 'utf8');
+      } catch {
+        sshConfig = '';
+      }
+      const sockets = [...(ctx.sshAuthSock ? [ctx.sshAuthSock] : []), ...identityAgentsOf(sshConfig, ctx.userHome)].filter((s) => allowedAgentSocket(s, ctx.userHome, ctx.sshAuthSock));
+      const helper = snap.programs.find((p) => p.program && path.basename(p.program) === 'git-credential-osxkeychain')?.program ?? null;
+      creds = { agentSockets: sockets.map(realpathLoose), keychainHelper: helper };
+      git = { globalConfig: snap.path, ...(ctx.sshAuthSock ? { sshAuthSock: ctx.sshAuthSock } : {}) };
+    }
+  }
+  // 4. the server's own TMPDIR
+  let tmpDir: string | undefined;
+  if (spec.extended) {
+    tmpDir = path.join(ctx.home, 'sessions', `${ctx.hsidShort}-mt${ctx.index}`);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    freshDir(tmpDir, 0o700);
+    dirs.push(tmpDir);
+  }
+  // 5. the profile, the env, the spawn
+  const writeRoots = spec.grant.writeRoots.map((w) => w.real);
+  const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathLoose(snapshotDir) } : {}), extended: spec.extended });
+  const extras: DarwinSessionExtras = { ...ctx.extras, roots: [...ctx.extras.roots, ...writeRoots], agentSockets: [...new Set([...(ctx.extras.agentSockets ?? []), ...(ctx.kernelSock && path.isAbsolute(ctx.kernelSock) ? [ctx.kernelSock] : [])])] };
+  const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
+  const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
+  void attempt;
+  const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', () => resolve());
+    child.once('error', (e) => reject(e));
+  });
+  return { child, profileHash: plan.profileHash, policy, notes, dirs };
+}
+
+/** Session end: the per-session dirs (the neutral cwd made writable again first). */
+export function removeRelayDirs(home: string, hsidShort: string, dirs: readonly string[]): void {
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  const neutral = path.join(home, 'sessions', `${hsidShort}-mcp`);
+  try {
+    const st = fs.lstatSync(neutral);
+    if (!st.isSymbolicLink() && st.isDirectory()) {
+      fs.chmodSync(neutral, 0o700);
+      fs.rmdirSync(neutral);
+    }
+  } catch {
+    /* gone */
+  }
+}

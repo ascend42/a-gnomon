@@ -17,6 +17,25 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  supervisor-mod-relay:
+    description: >-
+      T-2026-11-28-004 (#mod-mcp-relay in #supervisor): a Claude session's
+      relayed mod servers (options.modRelay.specs(hsid), fixed by deskMcp's
+      mergeDeskMcp().relayed) get one ModMcpRelay per session; #onMcp
+      dispatches their names after the gnomon-mods check, every other SDK name
+      keeps the control error. Each spawn derives the mod-mcp profile from the
+      session's own policyInput, is tracked as kind mcp-server, and logs
+      session.sandbox{phase:'mod-mcp-profile', server, profileHash,
+      policyHash, extended, writeRoots (env names), credentials}. At session
+      exit the relay closes (process groups killed) and its dirs go.
+      MCP_TOOL_TIMEOUT is not set (process-wide; kernel verbs wait on cards
+      inside a tools/call). local-session's mcpPolicy uses the one mod-mcp
+      builder (#mod-mcp-sandbox).
+    path: src/kernel/supervisor/supervisor.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, mcp, paradigm-8]
+    tests:
+      - test/mod-mcp-relay-neurons.e2e.test.ts
   session-names:
     description: >-
       #session-names (8.0:session-rename, spec §3.3 "Session names").

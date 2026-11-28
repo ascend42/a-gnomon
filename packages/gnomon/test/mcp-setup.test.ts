@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ManifestMcp, ManifestV2 } from '../src/kernel/manifest/manifest.js';
 import { removeTree } from '../src/kernel/manifest/index.js';
-import { McpConfigCards, MCP_SECRET_ARG_REFUSAL, overrideLaunches, readMcpConfigRequest, readMcpOverrides, requestMcpConfig, UNCONFIGURED_HINT, writeMcpOverride, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
+import { McpConfigCards, MCP_SECRET_ARG_REFUSAL, overrideLaunches, readMcpConfigRequest, readMcpGrants, readMcpOverrides, requestMcpConfig, UNCONFIGURED_HINT, writeMcpOverride, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
 import { discoverMcpServers } from '../src/kernel/desk/mcp-servers.js';
 import { McpServers, writeMcpServersStore } from '../src/kernel/desk/mcp-server-cards.js';
 import { candidateOf, matchOf, MOD_SETUP_MAX, ModSetup, preselectedOf, setupCandidates, setupRow, SETUP_PROBLEM_TEXT, type SetupCandidate } from '../src/kernel/desk/mcp-setup.js';
@@ -531,5 +531,75 @@ describe('Aegis follow-ups (8.2 mod-setup review)', () => {
     }
     expect(RUNS_IN_TEXT['mod-mcp'].sandbox).not.toBe(RUNS_IN_TEXT.session.sandbox);
     expect(MOD_SETUP_REQUEST).toBe('request.mod.setup');
+  });
+});
+
+// the relay's setup card is darwin's (write roots pinned behind the relay; POSIX paths); win32 pins nothing: mod-mcp-relay-win32.test.ts
+describe.skipIf(process.platform === 'win32')('#mod-mcp-relay on the setup card (T-2026-11-28-004)', () => {
+  const NEURONS_W: ManifestMcp = { command: 'neurons', args: ['mcp'], config: { command: true, args: true, env: ['NEURONS_VAULT'], writeEnv: ['NEURONS_VAULT'], credentials: ['git'] } } as ManifestMcp;
+  function relayRig() {
+    const t0 = rig({});
+    const vault = path.join(t0.userHome, 'vault');
+    fs.mkdirSync(path.join(vault, '.obsidian'), { recursive: true });
+    fs.writeFileSync(path.join(t0.userHome, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: t0.node, args: [t0.script, 'mcp'], env: { NEURONS_VAULT: vault } } } }));
+    const b = fakeBroker();
+    const events: Array<Record<string, unknown>> = [];
+    const s = new ModSetup({ home: t0.home, broker: b.broker, mods: () => [modOf('gnomon.neurons', NEURONS_W)], userHome: t0.userHome, pathDirs: () => [t0.bin], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true, platform: 'darwin' });
+    return { ...t0, vault, b, s, events };
+  }
+  it('the card shows the grant and the mod-mcp lines; allow pins the write root and the sign-in', async () => {
+    const t = relayRig();
+    await t.s.request(HUMAN, { items: [{ name: 'gnomon.neurons', from: 'user::neurons' }] });
+    const lines = (t.b.raised[0]!.lines as string[]).join('\n');
+    expect(lines).toContain(`can change files in ${t.vault} (the folder NEURONS_VAULT names)`);
+    expect(lines).toContain("your sessions can't write these folders directly; only this server can, through its tools");
+    expect(lines).toContain(`this server can change your Obsidian plugins (${path.join(t.vault, '.obsidian', 'plugins')}), and Obsidian runs them as code; a git pull can update them`);
+    expect(lines).toContain(`uses your git sign-in (ssh agent, keychain) to pull and push ${t.vault}`);
+    expect(lines).toContain(RUNS_IN_TEXT['mod-mcp'].starts);
+    expect(lines).toContain(RUNS_IN_TEXT['mod-mcp'].sandbox);
+    await t.b.decide(0, 'allow');
+    const g = readMcpGrants(t.home)['gnomon.neurons']!;
+    expect(g.credentials).toEqual(['git']);
+    expect(g.writeRoots.map((w) => [w.env, w.real])).toEqual([['NEURONS_VAULT', t.vault]]);
+  });
+  it('a write root outside the home refuses the item (not-permitted, with the reason)', async () => {
+    const t = relayRig();
+    fs.writeFileSync(path.join(t.userHome, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: t.node, args: [t.script, 'mcp'], env: { NEURONS_VAULT: t.userHome } } } }));
+    const r = await refusalOf(t.s.request(HUMAN, { items: [{ name: 'gnomon.neurons', from: 'user::neurons' }] }));
+    expect(r.data.why).toBe('not-permitted');
+    expect(t.b.raised).toHaveLength(0);
+  });
+  it('a refused pin re-raises the same mod.mcp.setup card, prefilled, one press; allow re-pins', async () => {
+    const t = relayRig();
+    await t.s.request(HUMAN, { items: [{ name: 'gnomon.neurons', from: 'user::neurons' }] });
+    await t.b.decide(0, 'allow');
+    const first = readMcpGrants(t.home)['gnomon.neurons']!.writeRoots[0]!;
+    // the root is replaced (a new inode: what a remount looks like to the pin)
+    fs.rmSync(t.vault, { recursive: true });
+    fs.mkdirSync(path.join(t.userHome, 'spacer'));
+    fs.mkdirSync(t.vault);
+    const why = 'drive Vault was reconnected: allow its card in the stack to start it again';
+    const id = await t.s.reapprove('gnomon.neurons', why);
+    expect(id).toBeTruthy();
+    expect(t.s.relayRefusedOf('gnomon.neurons')).toBe(why);
+    const c = t.b.raised[1]!;
+    expect(c.detail.action).toBe('mod.mcp.setup');
+    expect(c.decisions).toEqual(['allow', 'deny']);
+    expect((c.lines as string[])[0]).toBe(`Approve mod gnomon.neurons's MCP server gm_gnomon_neurons again: ${why}`);
+    expect(c.lines as string[]).toContain(`can change files in ${t.vault} (the folder NEURONS_VAULT names)`);
+    expect(await t.s.reapprove('gnomon.neurons', why)).toBeNull(); // never a second card while one waits
+    await t.b.decide(1, 'allow');
+    const again = readMcpGrants(t.home)['gnomon.neurons']!.writeRoots[0]!;
+    expect(again.ino).not.toBe(first.ino);
+    expect(t.s.relayRefusedOf('gnomon.neurons')).toBeNull();
+  });
+  it('drive not connected: no card (nothing to pin), the row keeps the words', async () => {
+    const t = relayRig();
+    await t.s.request(HUMAN, { items: [{ name: 'gnomon.neurons', from: 'user::neurons' }] });
+    await t.b.decide(0, 'allow');
+    fs.rmSync(t.vault, { recursive: true });
+    expect(await t.s.reapprove('gnomon.neurons', "drive Vault isn't connected: connect it, and the next new session starts it")).toBeNull();
+    expect(t.b.raised).toHaveLength(1);
+    expect(t.s.relayRefusedOf('gnomon.neurons')).toBe("drive Vault isn't connected: connect it, and the next new session starts it");
   });
 });

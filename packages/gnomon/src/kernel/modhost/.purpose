@@ -11,6 +11,35 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  mod-mcp-relay:
+    description: >-
+      #mod-mcp-relay (T-2026-11-28-004; founder call TD-2026-11-28-361: every
+      mod server on the relay): the SDK relay between a Claude session and its
+      mods' MCP servers (modhost/mcp-relay.ts, mcp-relay-spawn.ts). mcp.json
+      names each mod server {type:'sdk', name}; the supervisor hands this
+      session's relayed names to ModMcpRelay. Raw JSON-RPC, ids preserved,
+      many outstanding per server, routed by id; annotations unchanged;
+      exactly one answer per control request; a 5 min per-request timeout
+      (answers an error, cancels at the server, never kills it);
+      notifications/cancelled forwarded and the late answer dropped;
+      tools/list_changed forwarded, progress and logging dropped; roots/list
+      answered with the session roots, other server requests refused; line
+      cap 1 MiB kills the server, a claude message over 256 KiB is refused;
+      lazy spawn (initialize arrives at session start), own process group,
+      killed at session end, a crash respawns up to 3 times with initialize
+      replayed. prepareRelaySpawn: pins re-checked (a mismatch refuses and
+      may re-raise the setup card), launchCheck and the package-root overlap
+      rule for extended servers, the mod git snapshot (user.*, known_hosts,
+      BatchMode) for credentials, then the mod-mcp profile. Never a stdio
+      fallback. Events mcp.relay.{started,failed,refused} (names only).
+    path: src/kernel/modhost/mcp-relay.ts
+    type: module
+    tags: [gnomon, kernel, modhost, mcp, paradigm-8]
+    signals: ["!mcp.relay.started", "!mcp.relay.failed", "!mcp.relay.refused"]
+    tests:
+      - test/mod-mcp-relay.test.ts
+      - test/mod-mcp-relay-neurons.e2e.test.ts
+      - test/mod-mcp-relay-claude.probe.test.ts
   mods-admin:
     description: >-
       #mods-admin (the GUI Mods panel's kernel half; founder dogfood

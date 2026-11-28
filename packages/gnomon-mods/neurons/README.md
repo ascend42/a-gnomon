@@ -12,13 +12,22 @@ Each offer's restraint text says when not to offer it. `skills/neurons-desk/SKIL
 
 It requires no capability and lists no egress. The MCP server reads and writes the vault on the user's own machine.
 
+## Where the server runs (1.2.0)
+
+Gnomon starts the Neurons server itself, outside the session, under its own `mod-mcp` sandbox. The session reaches it only through its tools. The manifest declares two things that sandbox grants once you approve them:
+
+- `writeEnv: [NEURONS_VAULT]`: the vault folder is the server's write root. Only this server can write it. Agents in a session cannot, and they change notes only through the Neurons tools, whose commits say what changed. The vault's `.git/hooks`, `.git/config` and the other git control files stay write-denied even for the server. The folder must be strictly inside your home folder, or on a local drive under `/Volumes` (apfs, hfs, exfat or msdos, not read-only, not the drive itself). It is pinned when you approve it: if it is moved, swapped for a link, or the drive is remounted, the server does not start until you approve it again.
+- `credentials: [git]`: the server may use your git sign-in (your ssh agent, and the macOS keychain helper for https) to pull and push the vault. It never reads `~/.ssh`; keys kept only on disk with no agent do not work from here, and pushes then wait for your own `neurons sync`. The grant is refused if the vault's remote URL carries a password or token.
+
+Obsidian runs plugins from `<vault>/.obsidian/plugins`, and this server can write there (a `git pull` applies synced settings). Gnomon adds no deny inside `.obsidian`.
+
 ## Install
 
 ```
 gnomon mod install packages/gnomon-mods/neurons
 ```
 
-Approve the card in the GUI. The manifest's default launch, `neurons mcp`, is generic and is not an absolute path, so the server fails closed (it is never launched) until you set a per-user override. The manifest declares `config: {command, args, env: [NEURONS_VAULT]}`. Set the override with `gnomon mod config` (slice S1):
+Approve the card in the GUI. The manifest's default launch, `neurons mcp`, is generic and is not an absolute path, so the server fails closed (it is never launched) until you set a per-user override. The manifest declares `config: {command, args, env: [NEURONS_VAULT], writeEnv: [NEURONS_VAULT], credentials: [git]}`. Set the override with `gnomon mod config` (slice S1):
 
 - the command: the absolute path of your node (`which node`)
 - the args: `<your a-neurons checkout>/dist/cli/main.js mcp`

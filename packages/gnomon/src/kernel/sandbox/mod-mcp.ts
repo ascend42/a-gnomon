@@ -1,0 +1,181 @@
+/**
+ * @symbol #mod-mcp-sandbox
+ *
+ * The `mod-mcp` sandbox profile (T-2026-11-28-004; Aegis option (b) condition 4, addendum conditions 4, 5 and 14):
+ * ONE builder for the profile a kernel-spawned MCP server runs under, for Claude sessions (a mod's server behind the
+ * SDK relay, #mod-mcp-relay) and local sessions (#local-session's mcpPolicy).
+ *
+ * modMcpPolicyInput derives the server's SessionPolicyInput from the session's OWN input, so the session roots stay
+ * readable and writable exactly as they are today:
+ *   - homeReadable: the neutral cwd only (never the session dir), plus an extended server's own TMPDIR and its git
+ *     snapshot dir;
+ *   - the neutral cwd write-denied; the server's own launch paths stay write-denied (the session's extraDenyWrite);
+ *   - Claude Code's own carve-backs (transcripts, session-env, its /private/tmp subtree, the test rig) are dropped:
+ *     they are claude's, not the server's;
+ *   - write roots (modWriteRoots) appended to writeAllow, each re-denied as a literal and given the full git deny set
+ *     (policy.ts);
+ *   - an EXTENDED server (write roots or credentials) gets its own TMPDIR (modTmpDir) and read + write denies on
+ *     /private/tmp, /private/var/tmp, the session TMPDIR and the session cache (no repo the agent can shape there).
+ * The kernel socket is denied through the extras' agentSockets, credential use through the session generator; the
+ * git allowances of a credential grant are the darwin generator's (platform/darwin/mod-mcp-sbpl.ts).
+ *
+ * modMcpLaunchPlan: darwin = `sandbox-exec -p <mod-mcp SBPL> <command> <args…>`, under the same floor as the session
+ * profile. Every other platform refuses `sandbox-unavailable` (Aegis condition 9 / addendum 14: never a fallback to the
+ * stdio path for a server with write roots or credentials; a plain server on win32 keeps today's path, which is the
+ * passthrough's decision, not this module's).
+ *
+ * modMcpEnv: the server env from an ALLOWLIST, never claude's env (probe item 5: claude passes its messaging token and
+ * SSH_AUTH_SOCK down to stdio servers).
+ */
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { LifecycleRefusal } from '../lifecycle/refusal.js';
+import { buildSessionPolicy, realpathLoose, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
+import { darwinFloor } from './session.js';
+import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
+import { SbplError, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
+import { modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION, type ModMcpCredentialAllow } from '../../platform/darwin/mod-mcp-sbpl.js';
+
+export { MOD_MCP_PROFILE_VERSION };
+
+export interface ModMcpPolicyOptions {
+  /** the realpath of the per-session neutral cwd `<home>/sessions/<hsid>-mcp` (empty, kernel-made, 0500) */
+  neutralCwd: string;
+  /** pinned write-root realpaths (re-checked by the caller right before this) */
+  writeRoots?: readonly string[];
+  /** an extended server's own TMPDIR `<home>/sessions/<hsid>-mt<n>` */
+  tmpDir?: string;
+  /** an extended server's git snapshot dir `<home>/sessions/<hsid>-mg<n>` (read only) */
+  snapshotDir?: string;
+  /** extended (write roots or credentials): the shared temp dirs, the session TMPDIR and the session cache are denied */
+  extended?: boolean;
+}
+
+/**
+ * Aegis review I1: what an extended server can neither read nor write: EVERY path the session may write that is not a
+ * session root, derived from the session's own policy (writeAllow + the allowWrite carve-backs: the shared temp dirs,
+ * the session TMPDIR and cache, ~/.claude/projects, session-env/<uuid>, claude's /private/tmp subtree, and any
+ * carve-back added later), so no repo the agent can shape outside the roots is visible to the server. The roots stay
+ * readable (ingest reads them); their nested git internals are write-denied to the session (policy.ts nested-git).
+ */
+export function extendedDenies(base: SessionPolicyInput): PolicyPath[] {
+  const sp = buildSessionPolicy(base);
+  const seen = new Map<string, PolicyPath>();
+  const add = (p: PolicyPath): void => void seen.set(`${p.match}\u0000${p.path}`, { path: p.path, match: p.match, class: p.class });
+  for (const t of WRITE_TEMP_PATHS) add({ path: realpathLoose(t), match: 'subpath', class: 'temp' });
+  for (const p of [...(sp.writeAllow ?? []), ...(sp.allowWrite ?? [])]) if (p.class !== 'root') add(p);
+  return [...seen.values()];
+}
+
+export function modMcpPolicyInput(base: SessionPolicyInput, o: ModMcpPolicyOptions): SessionPolicyInput {
+  // claude's own carve-backs are never the server's
+  const { claudeTranscripts: _t, claudeSessionEnv: _e, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
+  const temp = o.extended ? extendedDenies(base) : [];
+  return {
+    ...rest,
+    homeReadable: [{ path: o.neutralCwd, match: 'subpath' }, ...(o.extended && o.tmpDir ? [{ path: o.tmpDir, match: 'subpath' as const }] : []), ...(o.extended && o.snapshotDir ? [{ path: o.snapshotDir, match: 'subpath' as const }] : [])],
+    extraDenyWrite: [...(base.extraDenyWrite ?? []), { path: o.neutralCwd, match: 'subpath', class: 'binary' }, ...temp],
+    ...(temp.length ? { extraDenyRead: [...(base.extraDenyRead ?? []), ...temp] } : {}),
+    ...(o.writeRoots?.length ? { modWriteRoots: [...o.writeRoots] } : {}),
+    ...(o.extended && o.tmpDir ? { modTmpDir: o.tmpDir } : {}),
+  };
+}
+
+/** The server's own policy (throws when its TMPDIR carve-back is withheld: an extended server never runs without it). */
+export function buildModMcpPolicy(base: SessionPolicyInput, o: ModMcpPolicyOptions): SessionPolicy {
+  const p = buildSessionPolicy(modMcpPolicyInput(base, o));
+  if (p.modTmpRefused) throw new LifecycleRefusal('sandbox-unavailable', `the mod-mcp temp dir was withheld: ${p.modTmpRefused}`, { profile: 'mod-mcp' });
+  return p;
+}
+
+export interface ModMcpLaunchInput {
+  policy: SessionPolicy;
+  extras: DarwinSessionExtras;
+  command: string;
+  args: readonly string[];
+  credentials?: ModMcpCredentialAllow;
+}
+
+export interface ModMcpLaunchPlan {
+  command: string;
+  args: string[];
+  profile: string;
+  profileHash: string;
+}
+
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+
+function darwinModMcp(i: ModMcpLaunchInput, probe?: MacosProbe, sip?: SipProbe): ModMcpLaunchPlan {
+  const floor = darwinFloor(probe, sip);
+  if (!floor.ok) throw new LifecycleRefusal('sandbox-unavailable', `the mod-mcp profile needs the session profile's floor (${floor.floor}: have ${String(floor.have)}, need ${String(floor.need)})`, { profile: 'mod-mcp', floor: floor.floor });
+  if (!existsSync(SANDBOX_EXEC)) throw new LifecycleRefusal('sandbox-unavailable', `${SANDBOX_EXEC} is missing`, { profile: 'mod-mcp' });
+  let profile: string;
+  try {
+    profile = modMcpProfileSbpl(i.policy, i.extras, i.credentials);
+  } catch (err) {
+    if (err instanceof SbplError) throw new LifecycleRefusal('sandbox-unavailable', err.message, { profile: 'mod-mcp' });
+    throw err;
+  }
+  return { command: SANDBOX_EXEC, args: ['-p', profile, i.command, ...i.args], profile, profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}` };
+}
+
+/** Platform registry (G-WIN-05): darwin only; win32 refuses until a win32 mod-mcp backend exists (Aegis condition 9). */
+export const MOD_MCP_SANDBOX_BACKENDS: Readonly<Partial<Record<string, (i: ModMcpLaunchInput, probe?: MacosProbe, sip?: SipProbe) => ModMcpLaunchPlan>>> = Object.freeze({ darwin: darwinModMcp });
+
+export function modMcpLaunchPlan(i: ModMcpLaunchInput, platform: string = process.platform, probe?: MacosProbe, sip?: SipProbe): ModMcpLaunchPlan {
+  const backend = MOD_MCP_SANDBOX_BACKENDS[platform];
+  if (!backend) throw new LifecycleRefusal('sandbox-unavailable', `no mod-mcp sandbox profile on ${platform}`, { platform, profile: 'mod-mcp' });
+  return backend(i, probe, sip);
+}
+
+/** Session env names a mod server may inherit (an ALLOWLIST; everything else, claude's handles included, is dropped). */
+export const MOD_MCP_ENV_ALLOW = Object.freeze(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'USER', 'LOGNAME', 'SHELL', 'TERM']);
+
+/** The git config every extended server runs with (GIT_CONFIG_COUNT pairs win over the repo's config). */
+export const MOD_MCP_GIT_CONFIG: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ['core.hooksPath', '/dev/null'],
+  ['core.fsmonitor', 'false'],
+  ['safe.bareRepository', 'explicit'],
+  ['protocol.ext.allow', 'never'],
+] as const);
+
+export interface ModMcpEnvInput {
+  /** the session env the kernel built for claude (never claude's own, which adds its handles) */
+  sessionEnv: Readonly<Record<string, string | undefined>>;
+  userHome: string;
+  /** the override's env values (validated; write-root values included) */
+  launchEnv: Readonly<Record<string, string>>;
+  /** claude's launch cwd: the worktree if there is one, else the session cwd */
+  projectDir: string;
+  extended: boolean;
+  tmpDir?: string;
+  /** a credential grant: the snapshot gitconfig and the agent socket the server may use */
+  git?: { globalConfig: string; sshAuthSock?: string };
+}
+
+export function modMcpEnv(i: ModMcpEnvInput): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of MOD_MCP_ENV_ALLOW) {
+    const v = i.sessionEnv[k];
+    if (typeof v === 'string') out[k] = v;
+  }
+  out.HOME = i.userHome;
+  if (i.extended && i.tmpDir) out.TMPDIR = i.tmpDir;
+  else if (typeof i.sessionEnv.TMPDIR === 'string') out.TMPDIR = i.sessionEnv.TMPDIR;
+  for (const [k, v] of Object.entries(i.launchEnv)) if (!/^GNOMON_/i.test(k)) out[k] = v;
+  out.CLAUDE_PROJECT_DIR = i.projectDir;
+  if (i.extended) {
+    out.GIT_TERMINAL_PROMPT = '0';
+    out.GIT_CONFIG_COUNT = String(MOD_MCP_GIT_CONFIG.length);
+    MOD_MCP_GIT_CONFIG.forEach(([k, v], n) => {
+      out[`GIT_CONFIG_KEY_${n}`] = k;
+      out[`GIT_CONFIG_VALUE_${n}`] = v;
+    });
+  }
+  if (i.git) {
+    out.GIT_CONFIG_NOSYSTEM = '1';
+    out.GIT_CONFIG_GLOBAL = i.git.globalConfig;
+    if (i.git.sshAuthSock) out.SSH_AUTH_SOCK = i.git.sshAuthSock;
+  }
+  return out;
+}

@@ -43,6 +43,8 @@ import { checkAgainstGrants, effectiveInstall, grantsPath, pinDirKey, readGrants
 import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
 import { isUserPaused, modNames } from '../modhost/control.js';
+import { cardPlace, planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
+import { RUNS_IN_TEXT } from './mcp-server-cards.js';
 import { shownArgs } from './mcp-servers.js';
 
 /** An installed, granted, unpaused mod as the Desk sees it (manifest read from its pinned snapshot). */
@@ -118,40 +120,86 @@ export class DeskMods {
 
 /* ── the per-user override store (kernel state only) ─────────────────────── */
 
-/** S0b: keyed by mod id (one server per mod); a v1 store (keyed by bare name and server entry) reads as empty. */
-export const MCP_OVERRIDES_SCHEMA = 'gnomon-mcp-overrides:v2' as const;
+/**
+ * S0b: keyed by mod id (one server per mod); a v1 store (keyed by bare name and server entry) reads as empty.
+ * T-2026-11-28-004 (#mod-mcp-relay, Aegis condition 3): v3. Each entry may also carry the grant recorded at allow:
+ * `writeRoots: [{env, real, dev, ino, mount, fstype}]` and `credentials: [] | ['git']`. A v2 store reads as configs with
+ * no grant (it still relays). An older kernel that meets v3 drops the overrides (fails closed).
+ */
+export const MCP_OVERRIDES_SCHEMA = 'gnomon-mcp-overrides:v3' as const;
+export const MCP_OVERRIDES_SCHEMA_V2 = 'gnomon-mcp-overrides:v2' as const;
 export const MCP_CONFIG_REQUEST = 'mcp-config.request.json';
 const STORE_MAX_BYTES = 256 * 1024;
 
 export type McpOverrides = Record<string, McpUserConfig>;
+/** What the human granted at allow beyond the launch (v3): pinned write roots and credential use. */
+export interface McpGrant {
+  writeRoots: WriteRootPin[];
+  credentials: Array<'git'>;
+}
+export type McpGrants = Record<string, McpGrant>;
 
 export function mcpOverridesPath(home: string): string {
   return path.join(home, 'desk', 'mcp-overrides.json');
 }
 
-/** The store, or {} when absent or unreadable (fail closed: no override). Each entry is re-validated at use. */
-export function readMcpOverrides(home: string): McpOverrides {
+function readStore(home: string): { overrides: McpOverrides; grants: McpGrants } {
   try {
     const p = mcpOverridesPath(home);
     const st = fs.lstatSync(p);
-    if (!st.isFile() || st.size > STORE_MAX_BYTES) return {};
+    if (!st.isFile() || st.size > STORE_MAX_BYTES) return { overrides: {}, grants: {} };
     const v = JSON.parse(fs.readFileSync(p, 'utf8')) as { schema?: unknown; mods?: unknown };
-    if (v.schema !== MCP_OVERRIDES_SCHEMA || v.mods === null || typeof v.mods !== 'object' || Array.isArray(v.mods)) return {};
-    return v.mods as McpOverrides;
+    if ((v.schema !== MCP_OVERRIDES_SCHEMA && v.schema !== MCP_OVERRIDES_SCHEMA_V2) || v.mods === null || typeof v.mods !== 'object' || Array.isArray(v.mods)) return { overrides: {}, grants: {} };
+    const overrides: McpOverrides = {};
+    const grants: McpGrants = {};
+    for (const [mod, e] of Object.entries(v.mods as Record<string, unknown>)) {
+      if (e === null || typeof e !== 'object' || Array.isArray(e)) continue;
+      const { writeRoots, credentials, ...config } = e as Record<string, unknown>;
+      overrides[mod] = config as McpUserConfig;
+      if (v.schema !== MCP_OVERRIDES_SCHEMA) continue; // v2: no grant
+      const g: McpGrant = { writeRoots: [], credentials: [] };
+      if (Array.isArray(writeRoots)) for (const w of writeRoots) if (isPin(w)) g.writeRoots.push(w);
+      if (Array.isArray(credentials) && credentials.every((c) => c === 'git') && credentials.length <= 1) g.credentials = credentials as Array<'git'>;
+      if (g.writeRoots.length || g.credentials.length) grants[mod] = g;
+    }
+    return { overrides, grants };
   } catch {
-    return {};
+    return { overrides: {}, grants: {} };
   }
 }
 
+const isPin = (w: unknown): w is WriteRootPin => {
+  const o = w as Record<string, unknown> | null;
+  return o !== null && typeof o === 'object' && typeof o.env === 'string' && typeof o.real === 'string' && path.isAbsolute(o.real) && Number.isInteger(o.dev) && Number.isInteger(o.ino) && typeof o.mount === 'string' && typeof o.fstype === 'string';
+};
+
+/** The store's launch configs, or {} when absent or unreadable (fail closed: no override). Each entry is re-validated at use. */
+export function readMcpOverrides(home: string): McpOverrides {
+  return readStore(home).overrides;
+}
+
+/** v3: the grants recorded at allow (a v2 store, or an entry without one: none). */
+export function readMcpGrants(home: string): McpGrants {
+  return readStore(home).grants;
+}
+
 /** Write one mod's override (the card's `allow` effect; never called from a request path). null removes it. */
-export function writeMcpOverride(home: string, mod: string, config: McpUserConfig | null): void {
-  const all = readMcpOverrides(home);
-  if (config === null) delete all[mod];
-  else all[mod] = config;
+export function writeMcpOverride(home: string, mod: string, config: McpUserConfig | null, grant?: McpGrant): void {
+  const { overrides, grants } = readStore(home);
+  if (config === null) {
+    delete overrides[mod];
+    delete grants[mod];
+  } else {
+    overrides[mod] = config;
+    if (grant && (grant.writeRoots.length || grant.credentials.length)) grants[mod] = grant;
+    else delete grants[mod];
+  }
+  const mods: Record<string, unknown> = {};
+  for (const [k, c] of Object.entries(overrides)) mods[k] = grants[k] ? { ...c, writeRoots: grants[k]!.writeRoots, credentials: grants[k]!.credentials } : c;
   const p = mcpOverridesPath(home);
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ schema: MCP_OVERRIDES_SCHEMA, mods: all }, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(tmp, `${JSON.stringify({ schema: MCP_OVERRIDES_SCHEMA, mods }, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, p);
 }
 
@@ -191,9 +239,11 @@ export function effectiveLaunch(entry: ManifestMcp, override: unknown, platform:
  * The launch hash (Aegis S1 M2): an HMAC under a kernel-held key, so a logged hash never lets anyone confirm a guessed
  * env value. Logged on the config card and per added server at spawn; values are never shown.
  */
-export function launchHashOf(l: McpLaunch, key: Buffer): string {
+export function launchHashOf(l: McpLaunch, key: Buffer, grant?: McpGrant): string {
   const env = Object.keys(l.env).sort().map((k) => [k, l.env[k]]);
-  return `hmac-sha256:${createHmac('sha256', key).update(JSON.stringify([l.command, l.args, env]), 'utf8').digest('hex')}`;
+  // #mod-mcp-relay (Aegis condition 3): a v3 grant (write-root pins, credentials) feeds the hash; none ⇒ the v2 hash
+  const g = grant && (grant.writeRoots.length || grant.credentials.length) ? [[...grant.writeRoots].sort((a, b) => (a.env < b.env ? -1 : 1)).map((w) => [w.env, w.real, w.dev, w.ino, w.mount, w.fstype]), [...grant.credentials].sort()] : null;
+  return `hmac-sha256:${createHmac('sha256', key).update(JSON.stringify(g ? [l.command, l.args, env, g] : [l.command, l.args, env]), 'utf8').digest('hex')}`;
 }
 
 /** The kernel-held launch-hash key (<home>/desk/launch-hash.key, 32 random bytes, 0600; created on first use). */
@@ -236,19 +286,56 @@ export interface PassthroughResult {
   /** verified distro server names displaced by an installed mod deriving the same name (the mod wins; H1) */
   shadowed: string[];
   added: Array<{ mod: string; server: string; launchHash: string; overridden: boolean }>;
-  skipped: Array<{ mod: string; server?: string; why: 'repo-muted' | 'name-taken' | 'needs-config' }>;
+  skipped: Array<{ mod: string; server?: string; why: 'repo-muted' | 'name-taken' | 'needs-config' | 'sandbox-unavailable' }>;
+  /** #mod-mcp-relay: the servers this session reaches through the SDK relay (each also in `added`) */
+  relayed: RelaySpec[];
+}
+
+/**
+ * T-2026-11-28-004 (#mod-mcp-relay): one mod server the kernel spawns under its own `mod-mcp` profile. Its mcp.json
+ * entry is `{type:'sdk', name}` only; the launch (env values included) stays in the kernel.
+ */
+export interface RelaySpec {
+  mod: string;
+  server: string;
+  launch: McpLaunch;
+  launchHash: string;
+  tier: TrustTier;
+  /** the grant in force: pins only for declared writeEnv names the launch sets; credentials only first-party + declared */
+  grant: McpGrant;
+  /** declared writeEnv names the launch sets but no pin covers: the row says "approve again to grant writes" */
+  ungranted: string[];
+  /** write roots or credentials: launchCheck, the temp denies, its own TMPDIR, never a stdio fallback */
+  extended: boolean;
+}
+
+/** The grant a relayed server runs with (never more than the manifest declares and the human pinned). */
+export function effectiveGrant(entry: ManifestMcp, launch: McpLaunch, tier: TrustTier | undefined, grant: McpGrant | undefined): { grant: McpGrant; ungranted: string[] } {
+  const declared = entry.config?.writeEnv ?? [];
+  const writeRoots: WriteRootPin[] = [];
+  const ungranted: string[] = [];
+  for (const name of declared) {
+    if (launch.env[name] === undefined) continue;
+    const pin = grant?.writeRoots.find((w) => w.env === name);
+    if (pin) writeRoots.push(pin);
+    else ungranted.push(name);
+  }
+  // Aegis review N5: the sign-in stands only with at least one pinned write root (it pulls and pushes that root)
+  const credentials = writeRoots.length > 0 && tier === 'first-party' && (entry.config?.credentials ?? []).includes('git') && grant?.credentials.includes('git') ? (['git'] as Array<'git'>) : [];
+  return { grant: { writeRoots, credentials }, ungranted };
 }
 
 /**
  * Merge mods' provides.mcp into the repo's mcp servers. Pure (overrides passed in). The repo's entries come first and
  * are never replaced.
  */
-export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskMod[], opts: { distro?: Record<string, unknown>; overrides?: McpOverrides; repoMuted?: (mod: string) => boolean; launchKey?: Buffer; platform?: string } = {}): PassthroughResult {
+export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskMod[], opts: { distro?: Record<string, unknown>; overrides?: McpOverrides; grants?: McpGrants; repoMuted?: (mod: string) => boolean; launchKey?: Buffer; platform?: string; relay?: boolean } = {}): PassthroughResult {
   const { servers, dropped } = repoServersOnly(repo, opts.distro);
   const distroNames = new Set(Object.keys(opts.distro ?? {}).filter((k) => servers[k] === opts.distro?.[k]));
   const shadowed: string[] = [];
   const added: PassthroughResult['added'] = [];
   const skipped: PassthroughResult['skipped'] = [];
+  const relayed: RelaySpec[] = [];
   for (const m of [...mods].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     const entries = m.manifest.provides?.mcp ?? [];
     if (!entries.length) continue;
@@ -274,11 +361,25 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
         skipped.push({ mod: m.name, server, why: 'needs-config' });
         continue;
       }
-      servers[server] = { type: 'stdio', command: launch.command, args: launch.args, ...(Object.keys(launch.env).length ? { env: launch.env } : {}) };
-      added.push({ mod: m.name, server, launchHash: launchHashOf(launch, opts.launchKey ?? PROCESS_KEY), overridden });
+      const { grant, ungranted } = effectiveGrant(e, launch, m.tier, overridden ? opts.grants?.[m.name] : undefined);
+      const extended = grant.writeRoots.length > 0 || grant.credentials.length > 0;
+      const launchHash = launchHashOf(launch, opts.launchKey ?? PROCESS_KEY, grant);
+      if (opts.relay) {
+        // TD-2026-11-28-361 (founder call 1): every mod server goes through the SDK relay; env values never reach mcp.json
+        servers[server] = { type: 'sdk', name: server };
+        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended });
+      } else if (extended) {
+        // Aegis condition 9 / addendum 14: no relay on this platform ⇒ a server with write roots or credentials is refused
+        // (never the stdio path: inside the session sandbox it would either fail or need the session to hold its grant)
+        skipped.push({ mod: m.name, server, why: 'sandbox-unavailable' });
+        continue;
+      } else {
+        servers[server] = { type: 'stdio', command: launch.command, args: launch.args, ...(Object.keys(launch.env).length ? { env: launch.env } : {}) };
+      }
+      added.push({ mod: m.name, server, launchHash, overridden });
     }
   }
-  return { servers, dropped, shadowed, added, skipped };
+  return { servers, dropped, shadowed, added, skipped, relayed };
 }
 
 /**
@@ -290,7 +391,8 @@ export function repoServersOnly(repo: Record<string, unknown>, distro: Record<st
   const servers: Record<string, unknown> = {};
   const dropped: string[] = [];
   for (const [k, v] of Object.entries(repo)) {
-    if (isReservedDeskName(k)) dropped.push(k);
+    // Aegis review I5: a repo never owns an SDK server, whatever its key or name (only the kernel answers one)
+    if (isReservedDeskName(k) || (v !== null && typeof v === 'object' && (v as { type?: unknown }).type === 'sdk')) dropped.push(k);
     else if (!Object.prototype.hasOwnProperty.call(distro, k)) servers[k] = v;
   }
   for (const [k, v] of Object.entries(distro)) servers[k] = v;
@@ -364,27 +466,33 @@ function dropRequest(home: string, mod: string): void {
 }
 
 /** The card lines of an effective launch: command, args, env NAMES (never values), the launch hash. */
-export function launchCardLines(mod: string, server: string, launch: McpLaunch, key: Buffer): string[] {
+/** #mod-mcp-relay: where a mod server runs on this platform (darwin: the relay under mod-mcp; elsewhere the session). */
+export const relayedOn = (platform: string): boolean => platform === 'darwin';
+
+export function launchCardLines(mod: string, server: string, launch: McpLaunch, key: Buffer, grant?: GrantPlan, platform: string = process.platform): string[] {
   const args = launch.args.join(' '); // never truncated: checkMcpOverride refuses args over MCP_CARD_ARGS_MAX
+  const g = grant && (grant.pins.length || grant.credentials.length) ? { writeRoots: grant.pins, credentials: grant.credentials } : undefined;
   return [
     `Set how mod ${mod} launches its MCP server ${server}`,
     `command ${launch.command}`,
     `args ${args || '(none)'}`,
     `env names ${Object.keys(launch.env).sort().join(', ') || '(none)'} (values not shown)`,
-    ...(Object.keys(launch.env).length ? ["env values are written to this session's mcp.json and readable by the session"] : []),
-    `launch ${launchHashOf(launch, key)}`,
+    ...(Object.keys(launch.env).length ? [relayedOn(platform) ? RUNS_IN_TEXT['mod-mcp'].values : "env values are written to this session's mcp.json and readable by the session"] : []),
+    // #mod-mcp-relay (Aegis condition 7, addendum 11): every write root in full, the sign-in, Obsidian, the drive
+    ...(grant?.lines ?? []),
+    `launch ${launchHashOf(launch, key, g)}`,
     'requested by: a request file under the Gnomon home (unverified; a session sandbox cannot write there)',
-    'every new session in every repo starts this command as you, under the session sandbox',
+    relayedOn(platform) ? RUNS_IN_TEXT['mod-mcp'].starts : 'every new session in every repo starts this command as you, under the session sandbox',
   ];
 }
 
 /** The kernel half: raise a root-class card per pending request; `allow` writes the store. */
 export class McpConfigCards {
-  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean };
+  readonly #o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[]; tmpdir?: string; keychain?: boolean };
   readonly #raised = new Map<string, string>();
   #seen = new Map<string, string>();
 
-  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean }) {
+  constructor(o: { home: string; broker: Pick<ApprovalBroker, 'raise' | 'card'>; mods: () => readonly DeskMod[]; requestedBy: string; launchKey: Buffer; platform?: string; busy?: (mod: string) => boolean; userHome?: string; remotes?: (root: string) => string[]; tmpdir?: string; keychain?: boolean }) {
     this.#o = o;
   }
 
@@ -406,11 +514,14 @@ export class McpConfigCards {
       const mod = mods.get(name);
       const entry = mod?.manifest.provides?.mcp?.[0];
       let launch: McpLaunch;
+      let grant: GrantPlan;
       try {
         if (!mod || !entry) throw new TypeError('not an installed server');
         const checked = checkMcpOverride(entry, req.config, this.#o.platform);
         if (shownArgs(checked.args ?? []).some((a, i) => a !== checked.args![i])) throw new TypeError(MCP_SECRET_ARG_REFUSAL); // a hand-written request file too
         launch = resolveMcpLaunch(entry, req.config);
+        // #mod-mcp-relay (Aegis condition 2/3): a write root is place-checked and pinned HERE; a refused one drops the request
+        grant = !relayedOn(this.#o.platform ?? process.platform) ? { pins: [], drives: [], credentials: [], lines: [] } : planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: cardPlace(this.#o.userHome ?? process.env.HOME ?? '/', home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
       } catch {
         dropRequest(home, name); // refused: nothing the request says reaches a card
         continue;
@@ -424,12 +535,12 @@ export class McpConfigCards {
           cardId,
           requestedBy: this.#o.requestedBy,
           attended: true,
-          detail: { action: 'mod.mcp.config', name, server, launchHash: launchHashOf(launch, this.#o.launchKey), envNames: Object.keys(launch.env).sort(), requestedVia: 'request-file' },
-          lines: launchCardLines(name, server, launch, this.#o.launchKey),
+          detail: { action: 'mod.mcp.config', name, server, launchHash: launchHashOf(launch, this.#o.launchKey, { writeRoots: grant.pins, credentials: grant.credentials }), envNames: Object.keys(launch.env).sort(), requestedVia: 'request-file' },
+          lines: launchCardLines(name, server, launch, this.#o.launchKey, grant, this.#o.platform),
           decisions: ['allow', 'deny'],
           effect: async (decision) => {
             dropRequest(home, name);
-            if (decision === 'allow') writeMcpOverride(home, name, req.config);
+            if (decision === 'allow') writeMcpOverride(home, name, req.config, { writeRoots: grant.pins, credentials: grant.credentials });
           },
         })
         .catch(() => null);
