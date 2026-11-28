@@ -88,13 +88,18 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-hide 
     const a = await real('sessions-removed', [
       { move: row(ATELIER) }, { wait: 100 },
       { read: `document.querySelector('${rm(ATELIER)}').textContent`, as: 'word' },
+      { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left > r.left + r.width / 2; })()`, as: 'clearOfCentre' },
       { press: rm(ATELIER) },
       { until: `!!document.querySelector('#session-list [data-removed="${ATELIER}"].removed-line')`, as: 'the undo line' },
       { read: rail, as: 'after' },
     ], { shot: 'stop-and-remove-day-1280' });
-    expect(a.word).toBe('stop and remove');
+    expect(a.word).toBe('stop & remove');
+    expect(a.clearOfCentre).toBe(true); // a press on the row's centre opens it, never stops it
     expect(a.after.lines.map((x: { hsid: string }) => x.hsid)).toEqual([ATELIER]);
-    for (const theme of ['day', 'night'] as const) for (const width of [1280, 1024]) await real('sessions-removed', [{ move: row(ATELIER) }, { wait: 100 }], { theme, width, shot: `live-hover-${theme}-${width}` });
+    for (const theme of ['day', 'night'] as const) for (const width of [1280, 1024]) {
+      const b = await real('sessions-removed', [{ move: row(ATELIER) }, { wait: 100 }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left > r.left + r.width / 2; })()`, as: 'clear' }], { theme, width, shot: `live-hover-${theme}-${width}` });
+      expect(b.clear, `${theme} ${width}`).toBe(true);
+    }
   }, 240_000);
 
   it('Delete on a focused row removes it and focuses Undo (Enter undoes)', async () => {

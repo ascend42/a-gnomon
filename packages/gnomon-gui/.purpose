@@ -1234,8 +1234,8 @@ components:
       rows go over it (isHidden, hiddenCount); groups({includeHidden}) marks
       rows hidden and leaves them out by default; cards, visibleCards and
       pending counts never read hidden. ui/app.ts: railRowEl wraps each row
-      (.srow) with a quiet remove key beside the button on hover/focus ("stop
-      and remove" on a live row, which sends session.stop then the hide),
+      (.srow) with a quiet remove key beside the button on hover/focus, at most 46% of the row so it never covers its centre ("stop &
+      remove" on a live row, which sends session.stop then the hide),
       the undo line kept in place (Active for a stopped row), "Show removed
       (N)" at the foot with Restore, focus kept across repaints (Undo after a
       keyboard remove), the header's #chead-removed "Removed from the

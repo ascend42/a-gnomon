@@ -2121,3 +2121,6 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .chead-removed[hidden] { display: none; }
 .srow.is-removed > .session-row .sname { min-width: 4ch; }
 .srow.is-removed > .session-row .snote { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; color: var(--warn-ink); }
+/* the remove key never reaches the row's centre: a press meant to open a session must never stop it (max 46% of the row, under its centre) */
+.srow > .srow-rm { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: var(--key-h); padding-top: 0; padding-bottom: 0; }
+.srow > .srow-rm { padding-left: 5px; padding-right: 5px; line-height: calc(var(--key-h) - 2px); height: var(--key-h); box-sizing: border-box; }

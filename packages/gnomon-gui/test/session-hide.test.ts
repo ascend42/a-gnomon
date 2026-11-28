@@ -36,7 +36,7 @@ describe('core/hide.ts', () => {
     for (const st of ['ended', 'failed', 'orphaned', 'refused']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'hide' });
     for (const st of ['open', 'idle', 'streaming']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'stop-then-hide' });
     expect(planRemove({ state: 'ended', hidden: true }, isLiveState)).toEqual({ kind: 'none' });
-    expect(removeLabel(true).text).toBe('stop and remove');
+    expect(removeLabel(true).text).toBe('stop & remove');
     expect(removeLabel(false).aria('Fix it')).toBe('Remove Fix it from the sidebar');
   });
   it(`the undo line stands ${UNDO_MS} ms from the press (injected clock), then goes; due() names the next repaint`, () => {

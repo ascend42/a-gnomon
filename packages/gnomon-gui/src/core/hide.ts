@@ -34,7 +34,7 @@ export function planRemove(row: { state: string; hidden?: boolean }, isLive: (st
 /** The words of the remove control on a row (a live session says what the press does first). */
 export function removeLabel(live: boolean): { text: string; aria: (title: string) => string } {
   return live
-    ? { text: 'stop and remove', aria: (t) => `Stop ${t} and remove it from the sidebar` }
+    ? { text: 'stop & remove', aria: (t) => `Stop ${t} and remove it from the sidebar` }
     : { text: 'remove', aria: (t) => `Remove ${t} from the sidebar` };
 }
 
