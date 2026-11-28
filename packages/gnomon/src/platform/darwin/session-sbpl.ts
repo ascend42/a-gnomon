@@ -69,7 +69,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { realpathLoose, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 
-export const SESSION_PROFILE_VERSION = 9; // 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
+export const SESSION_PROFILE_VERSION = 10; // 10: T-2026-11-28-004 (Aegis review I2) nested repos' git control files below every root write-denied; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
 
 /** macOS major from which a relocated Apple platform binary is SIGKILLed (launch constraints; observed 15 yes, 14 no). */
 export const COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS = 15;
@@ -197,6 +197,13 @@ export function extraGitDenies(roots: readonly string[]): { filters: string[]; p
   const filters: string[] = [];
   const paths: string[] = [];
   for (const r of roots) {
+    // v10 (T-2026-11-28-004, Aegis review I2 / P1): a NESTED repo's control files below a root, any depth, any case:
+    // its config, config.worktree, commondir, hooks, info, remotes, branches and modules. A nested repo's working files,
+    // index, objects and refs stay writable; the root's own git dir keeps the rules above and below (its objects and
+    // modules/<x>/objects stay writable, so the session's own commits and submodule fetches work)
+    q(r);
+    const names = [ci('config'), `${ci('config')}\\.${ci('worktree')}`, ci('commondir'), ci('hooks'), ci('info'), ci('remotes'), ci('branches'), ci('modules')];
+    filters.push(`(regex #"^${reEscape(realpathLoose(r))}/.+/\\.${ci('git')}/(${names.join('|')})(/.*)?$")`);
     const dotgit = path.join(r, '.git');
     let st: fs.Stats | null = null;
     try {

@@ -30,7 +30,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
-import { buildSessionPolicy, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
+import { buildSessionPolicy, realpathLoose, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
 import { darwinFloor } from './session.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { SbplError, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
@@ -51,19 +51,26 @@ export interface ModMcpPolicyOptions {
   extended?: boolean;
 }
 
-/** The temp paths an extended server can neither read nor write (Aegis addendum (2) condition 2). */
-export function extendedTempDenies(base: Pick<SessionPolicyInput, 'tmpdir' | 'sessionCache'>): PolicyPath[] {
-  return [
-    ...WRITE_TEMP_PATHS.map((t): PolicyPath => ({ path: realpathLoose(t), match: 'subpath', class: 'temp' })),
-    ...(base.tmpdir ? [{ path: userTempRoot(base.tmpdir), match: 'subpath' as const, class: 'temp' as const }] : []),
-    ...(base.sessionCache ? [{ path: realpathLoose(base.sessionCache), match: 'subpath' as const, class: 'cache' as const }] : []),
-  ];
+/**
+ * Aegis review I1: what an extended server can neither read nor write: EVERY path the session may write that is not a
+ * session root, derived from the session's own policy (writeAllow + the allowWrite carve-backs: the shared temp dirs,
+ * the session TMPDIR and cache, ~/.claude/projects, session-env/<uuid>, claude's /private/tmp subtree, and any
+ * carve-back added later), so no repo the agent can shape outside the roots is visible to the server. The roots stay
+ * readable (ingest reads them); their nested git internals are write-denied to the session (policy.ts nested-git).
+ */
+export function extendedDenies(base: SessionPolicyInput): PolicyPath[] {
+  const sp = buildSessionPolicy(base);
+  const seen = new Map<string, PolicyPath>();
+  const add = (p: PolicyPath): void => void seen.set(`${p.match}\u0000${p.path}`, { path: p.path, match: p.match, class: p.class });
+  for (const t of WRITE_TEMP_PATHS) add({ path: realpathLoose(t), match: 'subpath', class: 'temp' });
+  for (const p of [...(sp.writeAllow ?? []), ...(sp.allowWrite ?? [])]) if (p.class !== 'root') add(p);
+  return [...seen.values()];
 }
 
 export function modMcpPolicyInput(base: SessionPolicyInput, o: ModMcpPolicyOptions): SessionPolicyInput {
   // claude's own carve-backs are never the server's
   const { claudeTranscripts: _t, claudeSessionEnv: _e, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
-  const temp = o.extended ? extendedTempDenies(base) : [];
+  const temp = o.extended ? extendedDenies(base) : [];
   return {
     ...rest,
     homeReadable: [{ path: o.neutralCwd, match: 'subpath' }, ...(o.extended && o.tmpDir ? [{ path: o.tmpDir, match: 'subpath' as const }] : []), ...(o.extended && o.snapshotDir ? [{ path: o.snapshotDir, match: 'subpath' as const }] : [])],

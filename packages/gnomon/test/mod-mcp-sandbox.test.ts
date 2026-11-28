@@ -19,13 +19,16 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile is unchanged by the mod-mcp work (golden; session profile v9)', () => {
-  it('session SBPL bytes for a rich fixed input equal the pre-relay bytes', () => {
-    // measured on 9a668cb7 (before T-2026-11-28-004) and on this branch: the same 12433 bytes
+describe('the session profile bytes (golden; session profile v10)', () => {
+  it('session SBPL bytes for a rich fixed input are the v10 bytes', () => {
+    // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
+    // v10 = v9 + the header + one nested-git regex per root in the two file-write deny lines that carry the git denies.
     const sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
-    expect(SESSION_PROFILE_VERSION).toBe(9);
-    expect(sb.length).toBe(12433);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('fe8f9fe5e2cb72b10d3408e126eb336cf016dad059b6a87f8b57fbe5efd07d99');
+    expect(SESSION_PROFILE_VERSION).toBe(10);
+    expect(sb.length).toBe(13776);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('21d500b5eb3ac3359cf9469a92a4375de71e8351c44b40ea607f2d1e3440e7a5');
+    const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
+    expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });
 });
 
@@ -258,6 +261,104 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
       expect(under(session, `/bin/ps -p ${c.pid} -o command= 2>/dev/null | grep -c sleep`).out.trim()).not.toBe('1');
     } finally {
       c.kill('SIGKILL');
+    }
+  });
+});
+
+/* ── Aegis review I1 / I2: a filter.clean planted where the agent can write ─── */
+
+function plantFilterRepo(dir: string, marker: string, env: Record<string, string>): void {
+  const g = (...a: string[]): void => void spawnSync('/usr/bin/git', ['-C', dir, ...a], { env });
+  fs.mkdirSync(dir, { recursive: true });
+  g('init', '-q');
+  fs.writeFileSync(path.join(dir, 'a.md'), 'a\n');
+  g('add', 'a.md');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a');
+}
+function armFilter(dir: string, marker: string): void {
+  // what the agent writes: a clean filter, an attribute that applies it, and a stale index entry (a.md touched)
+  // quoted: an unquoted `;` starts a comment in git config
+  fs.appendFileSync(path.join(dir, '.git', 'config'), `[filter "f"]\n\tclean = "touch ${marker}; cat"\n`);
+  fs.writeFileSync(path.join(dir, '.gitattributes'), '* filter=f\n');
+  const later = new Date(Date.now() + 5_000);
+  fs.utimesSync(path.join(dir, 'a.md'), later, later);
+}
+
+describe.skipIf(!SANDBOX_OK)('Aegis review I1/I2: planted filter repos run nothing in the server (darwin)', () => {
+  let w: World;
+  let server: string;
+  let serverEnv: Record<string, string>;
+  let session: string;
+  const gitEnv = (): Record<string, string> => ({ PATH: '/usr/bin:/bin', HOME: w.userHome, GIT_CONFIG_NOSYSTEM: '1' });
+  beforeAll(() => {
+    w = world();
+    fs.mkdirSync(path.join(w.userHome, '.claude', 'projects'), { recursive: true });
+    w.input = { ...w.input, claudeTranscripts: true };
+    session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
+    const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
+    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
+    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
+  });
+  afterAll(() => {
+    fs.chmodSync(w.neutral, 0o700);
+    fs.rmSync(w.root, { recursive: true, force: true });
+  });
+
+  it('I1: a repo in ~/.claude/projects (session-writable, not a root) is unreadable to the server; the filter never runs', () => {
+    const marker = path.join(w.own, 'PWNED-I1');
+    const repo = path.join(w.userHome, '.claude', 'projects', 'x');
+    plantFilterRepo(repo, marker, gitEnv());
+    // the agent CAN arm it (the session writes transcripts)
+    expect(under(session, `printf '[filter "f"]\\n\\tclean = cat\\n' >> "${repo}/.git/config" && echo OK`).out).toContain('OK');
+    armFilter(repo, marker);
+    // what neurons runs for source_ingest (a-neurons src/core/ingest/local.ts:155)
+    under(server, `git -C "${repo}" status --porcelain -- a.md; cat "${repo}/a.md"; true`, serverEnv);
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(under(server, `cat "${repo}/a.md"`, serverEnv).status).not.toBe(0);
+    // control: the same status unsandboxed runs the filter (the attack is real)
+    spawnSync('/usr/bin/git', ['-C', repo, 'status', '--porcelain', '--', 'a.md'], { env: gitEnv() });
+    expect(fs.existsSync(marker)).toBe(true);
+    fs.rmSync(marker, { force: true });
+  });
+
+  it('I2: the session cannot arm a NESTED repo under a root, so the server\'s ingest of it runs nothing', () => {
+    const marker = path.join(w.own, 'PWNED-I2');
+    const nested = path.join(w.cwd, 'vendor', 'lib');
+    plantFilterRepo(nested, marker, gitEnv());
+    for (const f of ['.git/config', '.git/hooks/pre-commit', '.git/info/attributes', '.git/config.worktree', '.git/modules/x/config', '.git/remotes/o', '.GIT/CONFIG']) {
+      expect([f, under(session, `mkdir -p "$(dirname "${nested}/${f}")" 2>/dev/null; echo x >> "${nested}/${f}" && echo WROTE`).out.includes('WROTE')]).toEqual([f, false]);
+    }
+    // the agent tries anyway: config is refused, so only the attributes land
+    under(session, `printf '[filter "f"]\\n\\tclean = \\"touch ${marker}; cat\\"\\n' >> "${nested}/.git/config"; echo '* filter=f' > "${nested}/.gitattributes"; touch "${nested}/a.md"`);
+    under(server, `git -C "${nested}" status --porcelain -- a.md; true`, serverEnv);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('I2 keeps normal work: a nested repo\'s files, add and commit; the session\'s own root repo commits', () => {
+    const nested = path.join(w.cwd, 'pkg');
+    plantFilterRepo(nested, '', gitEnv());
+    const env = { HOME: w.userHome, GIT_CONFIG_NOSYSTEM: '1' };
+    const work = (dir: string): string => under(session, `cd "${dir}" && echo more >> a.md && git add a.md && git -c user.name=s -c user.email=s@s commit -qm work && git log -1 --format=%s`, env).out;
+    expect(work(nested)).toContain('work');
+    fs.writeFileSync(path.join(w.cwd, 'a.md'), 'root\n');
+    expect(under(session, `cd "${w.cwd}" && git add a.md && git -c user.name=s -c user.email=s@s commit -qm rootwork && git log -1 --format=%s`, env).out).toContain('rootwork');
+    // what legitimately breaks: anything that writes a nested repo's config (git config, branch --set-upstream, remote add)
+    expect(under(session, `cd "${nested}" && git config user.name x && echo SET`, env).out).not.toContain('SET');
+  });
+
+  it('extended server: an agent socket under /private/tmp is still reachable with a credential grant', async () => {
+    const dir = fs.mkdtempSync('/private/tmp/gnomon-agent-');
+    const sock = path.join(dir, 'agent.sock');
+    const srv = spawn(process.execPath, ['-e', `require('net').createServer((c) => c.end('hi')).listen(${JSON.stringify(sock)})`], { stdio: 'ignore' });
+    for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 20));
+    try {
+      const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
+      expect(under(granted, `/usr/bin/nc -w 2 -U "${sock}" </dev/null | grep -q hi && echo CONNECTED`, serverEnv).out).toContain('CONNECTED');
+      expect(under(granted, `ls "${dir}"`, serverEnv).status).not.toBe(0); // nothing else under /private/tmp
+    } finally {
+      srv.kill('SIGKILL');
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
