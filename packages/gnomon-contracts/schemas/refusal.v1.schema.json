@@ -336,7 +336,8 @@
             "too-many",
             "too-large",
             "card-pending",
-            "partial"
+            "partial",
+            "live"
           ],
           "x-gnomon-additive": true
         },

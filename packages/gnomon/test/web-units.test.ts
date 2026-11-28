@@ -240,7 +240,7 @@ describe('G-WEB-08 bundle pin', () => {
     for (const v of placeholderFiles().values()) expect(v.toString()).not.toMatch(/\beval\(|data:|new Function/);
   });
   it('M1.10: the #gui pin literal equals the tree hash of the embedded GUI bytes; any byte change moves it', () => {
-    expect(GUI_BUNDLE_HASH).toBe('sha256:56eb93ef37ecf5ea1ea74dc93e06a51a15f339e99f25a1faa0ef432af27655e2');
+    expect(GUI_BUNDLE_HASH).toBe('sha256:98091401a6fe15a4318b4677ee66e9136178f0ce90b3b39dca9743c7e84ff3fd');
     expect(treeHashOf(guiBundleFiles())).toBe(GUI_BUNDLE_HASH);
     const f = guiBundleFiles();
     f.set('app.js', Buffer.concat([f.get('app.js')!, Buffer.from(' ')]));
