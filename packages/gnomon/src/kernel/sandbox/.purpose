@@ -25,6 +25,37 @@ context:
     that the sandbox enforces, and the merge gate stays the recorded local
     run on a SIP-on Mac.
 components:
+  mod-mcp-sandbox:
+    description: >-
+      #mod-mcp-sandbox (T-2026-11-28-004, Aegis option (b) condition 4,
+      addendum 4/5/14): the `mod-mcp` profile, v1, its own header line
+      `;; gnomon mod-mcp profile v1`. ONE builder (sandbox/mod-mcp.ts
+      modMcpPolicyInput) for a kernel-spawned MCP server in Claude sessions
+      (a mod server behind #mod-mcp-relay) and local sessions (#local-session
+      mcpPolicy): derived from the session's OWN policy input, so roots stay
+      as they are; the neutral cwd is the only readable home path; claude's
+      carve-backs (transcripts, session-env, its /private/tmp subtree) are
+      dropped. Write roots (modWriteRoots) go in writeAllow (class mod-state)
+      with a literal re-deny and the full git deny set. An EXTENDED server
+      (write roots or credentials) gets its own TMPDIR (modTmpDir,
+      `<home>/sessions/<x>-mt<n>`) and read+write denies on /private/tmp,
+      /private/var/tmp, the session TMPDIR and cache. The darwin generator
+      (platform/darwin/mod-mcp-sbpl.ts) is the SESSION generator over that
+      policy (never mod-sbpl.ts: keychain needs the mach lookups the session
+      profile does not deny), plus, for a first-party `credentials: ['git']`
+      grant, exactly: unix-socket path-literal allows for the daemon's
+      SSH_AUTH_SOCK and known-form IdentityAgent sockets, and exec+read of the
+      snapshot's git-credential-osxkeychain, after the credential denies.
+      modMcpEnv is an allowlist (claude's messaging token and SSH_AUTH_SOCK
+      never pass), CLAUDE_PROJECT_DIR = the worktree else the cwd, git hooks
+      /fsmonitor off, safe.bareRepository=explicit, protocol.ext.allow=never.
+      Non-darwin refuses sandbox-unavailable. The session profile stays v9:
+      golden byte test (test/mod-mcp-sandbox.test.ts).
+    path: src/kernel/sandbox/mod-mcp.ts
+    type: module
+    tags: [gnomon, kernel, sandbox, mcp, paradigm-8]
+    tests:
+      - test/mod-mcp-sandbox.test.ts
   oracle-sandbox:
     description: >-
       #oracle-sandbox (spec §15.5) — the kernel's sandbox profiles. M1.4

@@ -16,6 +16,24 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  mcp-write-roots:
+    description: >-
+      #mcp-write-roots (T-2026-11-28-004, Aegis condition 2/3, addendum 3/7/8;
+      TD-2026-11-28-361): where a mod server's write root may be (strictly
+      inside the home, never the home, ~/Library, ~/.claude, the Gnomon home, a
+      credential or persistence path or an ancestor of one; or a local
+      apfs/hfs/exfat/msdos read-write drive under /Volumes/<name>/<x>, with the
+      dev checks; never /System/Volumes, temp, a .git entry, or covered by or
+      holding a session write deny). Pins {env, real, dev, ino, mount, fstype}
+      at allow (planGrant, which also writes the card lines: writes <real>
+      (from ENV), only-this-server, the git sign-in line, the Obsidian line,
+      the drive line) and verifies them at every spawn. remoteUserinfo refuses
+      the git sign-in when a remote URL carries a secret.
+    path: src/kernel/desk/mcp-write-roots.ts
+    type: module
+    tags: [gnomon, kernel, desk, mcp, sandbox, paradigm-8]
+    tests:
+      - test/mcp-write-roots.test.ts
   desk-guidance:
     description: >-
       #desk-guidance (TD-2026-10-20-812 A1, slice S1; spec §12.9).
