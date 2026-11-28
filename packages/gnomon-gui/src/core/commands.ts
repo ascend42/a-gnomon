@@ -34,6 +34,8 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   { id: 'palette.open', title: 'Command palette', keys: '⌘K / Ctrl+K' },
   { id: 'session.new', title: 'New session', keys: '⌘N / Ctrl+N' },
   { id: 'session.rename', title: 'Rename session', keys: 'double-click the title / F2 in the list' },
+  // #gui-session-hide (8.2:session-hide): one press, no confirm; a live session is stopped first
+  { id: 'session.remove', title: 'Remove from sidebar', keys: 'Delete in the list' },
   { id: 'composer.focus', title: 'Focus the composer', keys: '/' },
   // #gui-settings: the sheet that gathers every setting (also in the Gnomon menu)
   { id: 'settings.open', title: 'Settings…', keys: '⌘, / Ctrl+,' },
@@ -121,7 +123,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
   // block-safe until someone remembered to exclude it, and `board.open` shipped that way (a mod- or agent-rendered
   // button could open a board over the chat on the person's click). A new command is NOT block-safe until it is
   // written here, and test/gui.test.ts fails until every GUI_COMMANDS id has an explicit decision.
-  // Never here: diag.send, gui.reconnect, session.rename, mode.*, voice.*, pane.*, workshop.*, settings.*, mods.*,
+  // Never here: diag.send, gui.reconnect, session.rename, session.remove, mode.*, voice.*, pane.*, workshop.*, settings.*, mods.*,
   // menu.*, loops.*, local.*, tools.* (each for the reason recorded at its command), and board.* / dimensions.*
   // (a block must not open a board or the Dimensions list: opening sends a stamped dim.open and covers the chat).
   'palette.open',
@@ -145,7 +147,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
  * The explicit decision for every command a block may NOT name. With BLOCK_SAFE_COMMANDS it must cover every
  * GUI_COMMANDS id (a prefix ending in `.` covers a family): a command with no decision fails the test.
  */
-export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.']);
+export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.']);
 
 export type Pane = 'sessions' | 'transcript' | 'stack' | 'workshop';
 export const PANES: readonly Pane[] = Object.freeze(['sessions', 'transcript', 'stack', 'workshop'] as const);

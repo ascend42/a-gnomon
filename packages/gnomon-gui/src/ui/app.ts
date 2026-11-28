@@ -38,6 +38,7 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, RemovedLines, removedNote, removeLabel, showRemovedLabel, StopThenHide } from '../core/hide.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workParts } from '../core/live-turn.js';
@@ -270,6 +271,12 @@ let feedView = false; // S2.3: the kernel feed is a palette view (view.kernel-fe
 const expandedActs = new Set<string>(); // S2.5: activity lines the human expanded (keys are stable per transcript)
 const PAST_KEY = 'gnomon.gui.pastOpen';
 let pastOpen = localStorage.getItem(PAST_KEY) === '1'; // S2.2: Past is collapsed by default; the toggle persists per browser
+/* #gui-session-hide (8.2:session-hide): "Show removed (N)" is off by default (per tab); the in-place undo lines and
+   the sessions stopped from "Stop and remove", waiting to end (core/hide.ts) */
+let showRemoved = false;
+const removedLines = new RemovedLines(() => Date.now());
+const stopThenHide = new StopThenHide();
+let removedTimer: ReturnType<typeof setTimeout> | null = null;
 const follow = new Follow(); // stickiness: core/follow.ts (unit-tested)
 /** founder report 2026-10-23: only the user's own scroll changes stickiness (core/follow.ts scrollEvent) */
 const intent = new ScrollIntent();
@@ -393,6 +400,8 @@ function paintChatHead(): void {
     // Mika (2026-10-23): "started · 9m" is the one part that ellipsizes, so the model key is never the one clipped
     meta.appendChild(h(doc, 'span', { class: 'chead-when' }, `${started ? ` · started ${started}` : ''}${mins !== null && Number.isFinite(mins) ? ` · ${mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`}` : ''}`) as unknown as Node);
   }
+  // #gui-session-hide: a removed session opened from a ref, a card or a link says so, with Restore
+  $('chead-removed').hidden = !(s && store.isHidden(s.hsid));
   const t = s ? sessionTitle(s) : '';
   $<HTMLTextAreaElement>('composer-text').placeholder = s ? `Reply to ${t}${t.endsWith('…') ? '' : '…'}` : 'Open a session to write to it';
   const empty = $('empty');
@@ -1038,7 +1047,37 @@ function closeDrawers(): void {
 /** S2.2 / fidelity 2: the rail as the comp: ACTIVE n, then ONE line per session (12px swatch in the project hue · name
  * (sessionTitle) · right-aligned state note), grouped by project order but with no heading rows; then ▸ PAST n
  * (collapsed by default). Voice attaches from the header pill's menu (never a rail row). The kernel feed is a palette view. */
-function sessionRowEl(s: ReturnType<GuiStore['groups']>[number]['sessions'][number], hue: number): HTMLElement {
+type RailRow = ReturnType<GuiStore['groups']>[number]['sessions'][number];
+/**
+ * #gui-session-hide: a rail row in its wrap. The remove control is a quiet key BESIDE the row button (a key never sits
+ * inside a button), shown on the wrap's hover or focus. A row removed in this tab collapses in place to
+ * "Removed · Undo" while its undo window stands; under "Show removed" a removed row is dimmed with Restore.
+ */
+function railRowEl(s: RailRow, hue: number): HTMLElement {
+  const title = sessionTitle(s);
+  if (s.hidden && removedLines.showing(s.hsid)) {
+    return h(doc, 'div', { class: 'srow removed-line', 'data-removed': s.hsid, role: 'status' },
+      h(doc, 'span', { class: `swatch h${hue}` }),
+      h(doc, 'span', { class: 'sname' }, h(doc, 'span', { class: 'rm-word' }, 'Removed'), h(doc, 'span', { class: 'rm-title' }, ` · ${title}`)),
+      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Undo · put ${title} back in the sidebar` }, 'Undo'),
+    ) as unknown as HTMLElement;
+  }
+  if (s.hidden) {
+    const note = removedNote(s);
+    return h(doc, 'div', { class: 'srow is-removed', 'data-removed': s.hsid },
+      sessionRowEl(s, hue, note),
+      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Restore ${title} to the sidebar` }, 'Restore'),
+    ) as unknown as HTMLElement;
+  }
+  const live = isLiveState(s.state);
+  const lab = removeLabel(live);
+  const waiting = stopThenHide.has(s.hsid);
+  return h(doc, 'div', { class: `srow${waiting ? ' stopping-remove' : ''}` },
+    sessionRowEl(s, hue),
+    h(doc, 'button', { class: 'key quiet srow-key srow-rm', type: 'button', 'data-remove': s.hsid, 'aria-label': lab.aria(title), title: lab.aria(title), ...(waiting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, waiting ? 'stopping…' : lab.text),
+  ) as unknown as HTMLElement;
+}
+function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
   const was = lastState.get(s.hsid);
   lastState.set(s.hsid, s.state);
   if (s.state === 'failed' && was !== undefined && was !== 'failed') drooped.add(s.hsid);
@@ -1052,7 +1091,7 @@ function sessionRowEl(s: ReturnType<GuiStore['groups']>[number]['sessions'][numb
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${note.tone}` }, `${mic}${note.text}`),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}` }, removedText !== undefined ? removedText : `${mic}${note.text}`),
   ) as unknown as HTMLElement;
 }
 function paintSessions(): void {
@@ -1061,14 +1100,95 @@ function paintSessions(): void {
   const list = $('session-list');
   clear(list);
   const q = ($('session-search') as HTMLInputElement).value.trim().toLowerCase();
-  const groups = store.groups().map((g) => ({ ...g, hue: groupHue(g.repo, g.sessions), sessions: g.sessions.filter((s) => !q || s.hsid.toLowerCase().includes(q) || g.repo.toLowerCase().includes(q) || sessionTitle(s).toLowerCase().includes(q)) }));
+  // #gui-session-hide: a removed session leaves the lists (search included) unless it still shows its undo line in
+  // place; with "Show removed" on, removed rows list dimmed at the foot, each with Restore
+  const all = store.groups({ includeHidden: true }).map((g) => ({ ...g, hue: groupHue(g.repo, g.sessions.filter((s) => !s.hidden)) }));
+  const inPlace = (s: RailRow): boolean => !s.hidden || removedLines.showing(s.hsid);
+  const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
   const active = groups.map((g) => ({ ...g, sessions: splitActivePast(g.sessions).active })).filter((g) => g.sessions.length);
   const past = groups.flatMap((g) => splitActivePast(g.sessions).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
-  const nActive = active.reduce((n, g) => n + g.sessions.length, 0);
+  const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
   list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
-  for (const g of active) for (const s of g.sessions) list.appendChild(sessionRowEl(s, g.hue));
-  list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.length))) as unknown as Node);
-  if (pastOpen) for (const { s, hue } of past) list.appendChild(sessionRowEl(s, hue));
+  for (const g of active) for (const s of g.sessions) list.appendChild(railRowEl(s, g.hue));
+  list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.filter((x) => !x.s.hidden).length))) as unknown as Node);
+  if (pastOpen) for (const { s, hue } of past) list.appendChild(railRowEl(s, hue));
+  const removed = all.flatMap((g) => g.sessions.filter((s) => s.hidden && !removedLines.showing(s.hsid)).map((s) => ({ s, hue: g.hue, repo: g.repo }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  if (removed.length) {
+    list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle removed-toggle', type: 'button', 'data-removed-toggle': '1', 'aria-expanded': String(showRemoved) }, h(doc, 'span', null, showRemovedLabel(showRemoved, removed.length))) as unknown as Node);
+    if (showRemoved) for (const { s, hue, repo } of removed) if (matchesSearch(s, repo, sessionTitle(s), q, true)) list.appendChild(railRowEl(s, hue));
+  } else showRemoved = false;
+  // one timer: the next undo line to go repaints the rail
+  if (removedTimer) clearTimeout(removedTimer);
+  removedTimer = null;
+  const due = removedLines.due();
+  if (due !== null) removedTimer = setTimeout(() => {
+    removedTimer = null;
+    paintSessions();
+  }, due + 20);
+}
+
+/* ── #gui-session-hide: remove a session from the sidebar (one press, no confirm; core/hide.ts) ── */
+/** Send request.session.hide (a trusted gesture only); the row's line changes once the kernel answers. */
+async function sendHide(hsid: string, hidden: boolean, trusted: boolean): Promise<boolean> {
+  if (!trusted) return false;
+  if (!client) {
+    notice('not connected: nothing was changed', 'fail', { source: 'hide' });
+    return false;
+  }
+  try {
+    await client.call('log.append', hideRequest(hsid, hidden));
+    notice(null, 'info', { source: 'hide' });
+    return true;
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the sidebar was not changed', 'fail', { source: 'hide' });
+    return false;
+  }
+}
+/** One press: an ended row hides at once (then "Removed · Undo"); a live row is "Stop and remove". */
+async function removeSession(hsid: string | null, trusted: boolean, refocus: boolean): Promise<void> {
+  const s = hsid ? store.sessions.get(hsid) : undefined;
+  if (!trusted || !s || stopThenHide.has(s.hsid)) return;
+  const plan = planRemove({ state: s.state, hidden: store.isHidden(s.hsid) }, isLiveState);
+  if (plan.kind === 'none') return;
+  if (plan.kind === 'stop-then-hide') {
+    if (!client) return notice('not connected: nothing was changed', 'fail', { source: 'hide' });
+    stopThenHide.add(s.hsid);
+    paintSessions();
+    try {
+      await client.call('session.stop', { hsid: s.hsid });
+    } catch (err) {
+      stopThenHide.cancel(s.hsid);
+      paintSessions();
+      return notice(err instanceof RpcError ? refusalText(err.refusal) : 'the session was not stopped', 'fail', { source: 'hide' });
+    }
+    return finishStopThenHide();
+  }
+  removedLines.mark(s.hsid);
+  if (await sendHide(s.hsid, true, trusted)) {
+    paintSessions();
+    if (refocus) $('session-list').querySelector<HTMLElement>(`[data-removed="${CSS.escape(s.hsid)}"] [data-unhide]`)?.focus();
+  } else {
+    removedLines.clear(s.hsid);
+    paintSessions();
+  }
+}
+/** A session stopped by "Stop and remove" ended: hide it now (the kernel checks again that it is not live). */
+function finishStopThenHide(): void {
+  for (const hsid of stopThenHide.ended((x) => store.sessions.get(x)?.state, isLiveState)) {
+    removedLines.mark(hsid);
+    void sendHide(hsid, true, true).then((ok) => {
+      if (!ok) removedLines.clear(hsid);
+      paintSessions();
+    });
+  }
+}
+async function restoreSession(hsid: string, trusted: boolean): Promise<void> {
+  if (await sendHide(hsid, false, trusted)) {
+    removedLines.clear(hsid);
+    paintSessions();
+    paintChatHead();
+    $('session-list').querySelector<HTMLElement>(`button[data-hsid="${CSS.escape(hsid)}"]`)?.focus();
+  }
 }
 
 /* ── #gui-session-rename: inline rename (header, session list, palette) ── */
@@ -1718,6 +1838,7 @@ function schedule(what: Set<string>): void {
     pending = new Set();
     if ([...w].some((x) => x === 'feed' || x.startsWith('transcript:'))) paintTranscript();
     if (w.has('sessions') || w.has('cards')) {
+      if (w.has('sessions')) finishStopThenHide(); // #gui-session-hide: "Stop and remove" follows the session's end
       paintSessions();
       paintChatHead(); // S2: the session's name (its first message) and the empty centre's counts follow the log
     }
@@ -2206,6 +2327,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   try {
     status = await c.call<Record<string, unknown>>('status');
     statusAt = Date.now();
+    hiddenFromStatus(status);
   } catch {
     status = null;
   }
@@ -3184,6 +3306,12 @@ function trustDropRow(r: { kind: string; payload?: unknown; principal?: string }
   });
 }
 
+/** #gui-session-hide (Aegis condition 4): status.sessionsHidden is the authority as of status.log.seq */
+function hiddenFromStatus(st: Record<string, unknown> | null): void {
+  const lg = st?.log && typeof st.log === 'object' ? (st.log as Record<string, unknown>) : null;
+  store.setHiddenStatus(st?.sessionsHidden, lg?.seq);
+}
+
 /* ── run mode (§11.4 control, §11.5 ⇧Tab; P8-D86/D87) ─────────────── */
 /** The control's state is the kernel's status.runModes only (never a guess): re-read on a mode row (store 'modes'). */
 async function refreshStatus(): Promise<void> {
@@ -3192,6 +3320,7 @@ async function refreshStatus(): Promise<void> {
   try {
     status = await client.call<Record<string, unknown>>('status');
     statusAt = Date.now(); // Aegis L2: the capture overlay ages from here (a failed read keeps the old status)
+    hiddenFromStatus(status);
   } catch {
     /* keep the last status; the control shows what it last knew */
   }
@@ -4110,6 +4239,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
     openNewSessionSheet();
   }
   else if (id === 'session.rename') startRename(focused, 'head', trusted);
+  else if (id === 'session.remove') void removeSession(focused, trusted, false);
   else if (id === 'composer.focus') $('composer-text').focus();
   else if (id === 'view.kernel-feed') {
     // S2.3: the raw kernel feed, on demand only (it is never the default centre)
@@ -4403,6 +4533,15 @@ function wire(): void {
       localStorage.setItem(PAST_KEY, pastOpen ? '1' : '0');
       return paintSessions();
     }
+    // #gui-session-hide: the row's remove control, Undo and Restore, and the "Show removed (N)" toggle
+    if ((e.target as HTMLElement).closest('[data-removed-toggle]')) {
+      showRemoved = !showRemoved;
+      return paintSessions();
+    }
+    const rm = (e.target as HTMLElement).closest('[data-remove]') as HTMLElement | null;
+    if (rm) return void removeSession(rm.dataset.remove || null, e.isTrusted, (e as MouseEvent).detail === 0);
+    const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
+    if (un) return void restoreSession(un.dataset.unhide || '', e.isTrusted);
     const b = (e.target as HTMLElement).closest('[data-hsid]') as HTMLElement | null;
     if (b) focus(b.dataset.hsid || null);
   });
@@ -4418,6 +4557,15 @@ function wire(): void {
       e.preventDefault();
       startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     }
+    // #gui-session-hide: Delete or Backspace on the focused row (never while the rename input or a field has focus)
+    if (!renaming && isRemoveKey(e as KeyboardEvent, e.target as HTMLElement)) {
+      e.preventDefault();
+      const row = e.target as HTMLElement;
+      if (!row.closest('.is-removed')) void removeSession(row.dataset.hsid || null, e.isTrusted, true);
+    }
+  });
+  $('chead-restore').addEventListener('click', (e) => {
+    if (focused) void restoreSession(focused, e.isTrusted);
   });
   $('transcript-title').addEventListener('dblclick', (e) => startRename(focused, 'head', e.isTrusted));
   $('rename-btn').addEventListener('click', (e) => startRename(focused, 'head', e.isTrusted));
