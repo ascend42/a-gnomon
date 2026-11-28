@@ -209,7 +209,12 @@ components:
       GNOMON_EGRESS_PROXY only; tracked by DaemonChildren kind mod IN MEMORY
       (no mod.spawned/mod.exited kind: adding one moves clientApiId);
       init must echo mod-abi:v1 and MOD_ABI_ID. channel.ts - JSON-RPC 2.0
-      NDJSON over stdio (1 MiB frames, stderr tail). Calls serialized per mod
+      NDJSON over stdio (1 MiB frames, stderr tail). A host frame that does
+      not encode (over MAX_FRAME_BYTES 4 MiB, or not JSON) is never dropped
+      (T-2026-11-26-003): a reply is answered with a small error reply,
+      modCode FRAME (BAD_REQUEST, why too-large | not-json, maxBytes), so the
+      mod's call fails at once instead of at its timeout; a host->mod request
+      is rejected FRAME locally. Calls serialized per mod
       so mod->host requests are attributed exactly; effects.ts enforces
       state.get=read, state.set=write, kernel.call by verb (approve never,
       log.append only own declared modns, session.send only inside a tool

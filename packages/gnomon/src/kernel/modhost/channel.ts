@@ -15,7 +15,7 @@
  */
 import type { ChildProcess } from 'node:child_process';
 import { jsonRpcCodeFor, RefusedError, type Refusal } from '@a-company/gnomon-contracts';
-import { encodeFrame, NdjsonDecoder } from '../socket/framing.js';
+import { encodeFrame, MAX_FRAME_BYTES, NdjsonDecoder } from '../socket/framing.js';
 import { ModRefusal } from './refusal.js';
 
 export const MOD_FRAME_MAX_BYTES = 1024 * 1024;
@@ -71,11 +71,34 @@ export class ModChannel {
     return this.#stderr;
   }
 
-  #write(msg: Record<string, unknown>): void {
+  /** `fallback`: this is the FRAME error reply standing in for a reply that did not encode (never replaced again). */
+  #write(msg: Record<string, unknown>, fallback = false): void {
     if (this.#closed) return;
+    let frame: Buffer;
+    try {
+      frame = encodeFrame({ jsonrpc: '2.0', ...msg });
+    } catch (err) {
+      // T-2026-11-26-003: a frame that cannot be encoded (over MAX_FRAME_BYTES, or not JSON) is never a silent drop:
+      // a reply becomes a small error reply (the mod's call fails at once, not at its timeout); a host → mod request
+      // is rejected here; a notification is counted. The error reply itself is a few hundred bytes, so it always encodes.
+      this.protocolErrors++;
+      const why = err instanceof RangeError ? 'too-large' : 'not-json';
+      const refusal = new ModRefusal('FRAME', why === 'too-large' ? `the message is over the ${MAX_FRAME_BYTES}-byte mod frame: ask for less` : 'the message is not JSON-serialisable', { why, maxBytes: MAX_FRAME_BYTES });
+      const id = msg.id;
+      if (typeof msg.method === 'string') {
+        if (typeof id === 'number') {
+          const w = this.#pending.get(id);
+          this.#pending.delete(id);
+          w?.rej(refusal);
+        }
+        return;
+      }
+      if (!fallback && (typeof id === 'number' || typeof id === 'string')) this.#write({ id, error: errorObject(refusal) }, true);
+      return;
+    }
     try {
       // backpressure: while the mod is not draining its stdin, stop reading its stdout (it cannot flood the host's memory)
-      if (!this.#child.stdin!.write(encodeFrame({ jsonrpc: '2.0', ...msg })) && !this.#paused) {
+      if (!this.#child.stdin!.write(frame) && !this.#paused) {
         this.#paused = true; // one 'drain' listener at a time
         this.#child.stdout!.pause();
         this.#child.stdin!.once('drain', () => {
