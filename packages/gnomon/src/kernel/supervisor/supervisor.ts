@@ -1291,7 +1291,7 @@ export class SessionSupervisor {
           spawn: async (spec, attempt) => {
             const r = await prepareRelaySpawn(spec, {
               home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
-              platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#sessionSip ? { sip: this.#sessionSip } : {}),
+              platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#o.sipEnabled ? { sip: this.#o.sipEnabled } : {}), // never the SIP stub (Aegis 1(b)): mod-mcp is not the session floor
               kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
             }, attempt);
             dirs.push(...r.dirs);
