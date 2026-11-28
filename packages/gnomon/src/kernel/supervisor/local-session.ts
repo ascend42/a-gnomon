@@ -3190,9 +3190,13 @@ export class LocalLane {
   }
 
   stateOf(hsid: string): string | null {
+    return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : null);
+  }
+
+  /** 8.2:session-hide: the hide's live view (see SessionSupervisor.liveStateOf); stateOf is unchanged */
+  liveStateOf(hsid: string): string | null {
     const s = this.#sessions.get(hsid);
-    // 8.2:session-hide (Aegis I-2): a child that is gone is exited, before the exit path runs
-    if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
+    if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state; // Aegis I-2
     if (this.#starting.has(hsid)) return 'starting'; // Aegis I-1
     return this.#history.some((h) => h.hsid === hsid) ? 'exited' : null;
   }

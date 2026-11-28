@@ -2557,11 +2557,20 @@ export class SessionSupervisor {
 
   /** One session's state (tests, status): running | stopping | exited | null. */
   stateOf(hsid: string): string | null {
+    return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid));
+  }
+
+  /**
+   * 8.2:session-hide: whether a process may run for this hsid, for the hide's live check only. stateOf is unchanged
+   * ('exited' there means the exit path is DONE: permits released, verbs closed; callers wait on it). Here:
+   *   - Aegis I-1: 'starting' from before an open's or a resume's session.open row until it is registered or refused;
+   *   - Aegis I-2: 'exited' once the child process is gone, even before the queued exit path ran (DaemonChildren commits
+   *     session.exited off that same exit).
+   */
+  liveStateOf(hsid: string): string | null {
     const s = this.#sessions.get(hsid);
-    // 8.2:session-hide (Aegis I-2): once the child process is gone the session is exited, even before #onExit runs
-    // (DaemonChildren commits session.exited off the same exit, ahead of the supervisor's queued exit path)
     if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
-    if (this.#starting.has(hsid)) return 'starting'; // Aegis I-1
-    return this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid);
+    if (this.#starting.has(hsid)) return 'starting';
+    return this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.liveStateOf(hsid);
   }
 }

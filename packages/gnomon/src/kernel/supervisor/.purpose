@@ -46,7 +46,9 @@ components:
       serves log.append{kind:'request.session.hide', payload:{hsid, hidden}}
       from a gui or device human connection only; closed payload; owner
       only (NOT_FOUND otherwise); hidden:true on a LIVE session (the
-      isLive callback, sessionLive(supervisor.stateOf): starting
+      isLive callback, sessionLive(supervisor.liveStateOf), a view
+      kept apart from stateOf, whose 'exited' still means the exit path is
+      done: starting
       (Aegis I-1: from before session.open until registered or refused),
       running or stopping, Claude or local lane; a gone child reads exited
       before #onExit (Aegis I-2); absent callback = live) is refused

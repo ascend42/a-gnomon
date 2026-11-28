@@ -41,7 +41,7 @@ function rig(hook: Hook = () => undefined) {
   const children = new DaemonChildren({ append: log, control: processControlFor('darwin'), boot: 'boot-test', graceMs: 500 });
   const sup = new SessionSupervisor({ log, children, fuse, home: w.home, userHome: w.userHome, kernelPrincipal: KERNEL, sock: path.join(w.home, 'gnomon.sock'), claudePath: w.claude, env: () => ({ PATH: '/usr/bin:/bin' }), platform: 'darwin', watchMs: 200, allowScripts: true });
   live.push(() => children.stopAll('test-end'));
-  names = new SessionNames({ kernelPrincipal: KERNEL, append: async () => undefined, isLive: (h) => sessionLive(sup.stateOf(h)) });
+  names = new SessionNames({ kernelPrincipal: KERNEL, append: async () => undefined, isLive: (h) => sessionLive(sup.liveStateOf(h)) });
   return { sup, rows, names: () => names! };
 }
 const ASKER = { connId: 'conn:01J00000000000000000000000', principal: HUMAN, principalClass: 'human', credential: 'gui' };
@@ -63,7 +63,7 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     let state: string | null = null;
     const r = rig(async (kind, p) => {
       if (kind === 'session.open') {
-        state = r.sup.stateOf(p.hsid as string);
+        state = r.sup.liveStateOf(p.hsid as string);
         atOpen = await tryHide(r.names(), p.hsid as string);
       }
     });
@@ -84,13 +84,14 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     expect(r.rows.some((x) => x.kind === 'session.open' && x.payload.hsid === hsid)).toBe(true);
     expect(atOpen).toEqual({ refused: expect.objectContaining({ why: 'live' }) });
     expect(out).toBe('refused');
-    expect(r.sup.stateOf(hsid)).not.toBe('starting');
+    expect(r.sup.liveStateOf(hsid)).not.toBe('starting');
     expect(await r.names().hide(ASKER, { hsid, hidden: true })).toMatchObject({ changed: true });
   }, 60_000);
 
   it('Aegis I-2: a hide arriving at the session.exited commit, while the supervisor\'s exit path is still queued, is accepted', async () => {
     let atExit: unknown = null;
     let stateAtExit: string | null = null;
+    let stateOfAtExit: string | null = null;
     let opened = '';
     let release: () => void = () => undefined;
     const held = new Promise<void>((res) => (release = res));
@@ -102,7 +103,8 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
         await Promise.race([held, new Promise((res) => setTimeout(res, 8_000))]);
       }
       if (kind === 'session.exited' && p.hsid === opened) {
-        stateAtExit = r.sup.stateOf(opened);
+        stateAtExit = r.sup.liveStateOf(opened);
+        stateOfAtExit = r.sup.stateOf(opened);
         atExit = await tryHide(r.names(), opened);
         release();
       }
@@ -112,6 +114,7 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     await r.sup.stop(HUMAN, { hsid: opened });
     expect(await waitFor(() => atExit !== null, 10_000)).toBe(true);
     expect(stateAtExit).toBe('exited');
+    expect(stateOfAtExit).not.toBe('exited'); // stateOf keeps its meaning: exited = the exit path is done
     expect(atExit).toEqual({ hsid: opened, hidden: true, changed: true });
   }, 60_000);
 });

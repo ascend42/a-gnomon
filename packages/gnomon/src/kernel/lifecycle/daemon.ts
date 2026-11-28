@@ -1557,7 +1557,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     kernelPrincipal,
     append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
     // 8.2:session-hide (Aegis condition 1): liveness is the supervisor's own state (Claude and local lanes), never the GUI's
-    isLive: (hsid) => sessionLive(supervisor.stateOf(hsid)),
+    isLive: (hsid) => sessionLive(supervisor.liveStateOf(hsid)),
     onError: (event, data) => emit({ kind: 'daemon.desk', event: `session.${event}`, hsid: data.hsid } as DaemonEvent),
   });
   try {

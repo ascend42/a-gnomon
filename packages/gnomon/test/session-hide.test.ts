@@ -308,3 +308,10 @@ describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
     expect(ABI_ID).toBe('sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35');
   });
 });
+
+describe('8.2:session-hide: the daemon wires the hide to the live view, never to stateOf', () => {
+  it('isLive is sessionLive(supervisor.liveStateOf(hsid)): stateOf says exited only once the exit path is done, which a hide must not wait for (Aegis I-2) and which never says starting (Aegis I-1)', () => {
+    const src = fs.readFileSync(new URL('../src/kernel/lifecycle/daemon.ts', import.meta.url), 'utf8');
+    expect(src).toContain('isLive: (hsid) => sessionLive(supervisor.liveStateOf(hsid)),');
+  });
+});
