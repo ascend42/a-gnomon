@@ -521,7 +521,7 @@ export class McpConfigCards {
         if (shownArgs(checked.args ?? []).some((a, i) => a !== checked.args![i])) throw new TypeError(MCP_SECRET_ARG_REFUSAL); // a hand-written request file too
         launch = resolveMcpLaunch(entry, req.config);
         // #mod-mcp-relay (Aegis condition 2/3): a write root is place-checked and pinned HERE; a refused one drops the request
-        grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: cardPlace(this.#o.userHome ?? process.env.HOME ?? '/', home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+        grant = !relayedOn(this.#o.platform ?? process.platform) ? { pins: [], drives: [], credentials: [], lines: [] } : planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: mod.tier, env: launch.env, place: cardPlace(this.#o.userHome ?? process.env.HOME ?? '/', home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
       } catch {
         dropRequest(home, name); // refused: nothing the request says reaches a card
         continue;

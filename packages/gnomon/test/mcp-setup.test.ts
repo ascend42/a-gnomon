@@ -534,7 +534,8 @@ describe('Aegis follow-ups (8.2 mod-setup review)', () => {
   });
 });
 
-describe('#mod-mcp-relay on the setup card (T-2026-11-28-004)', () => {
+// the relay's setup card is darwin's (write roots pinned behind the relay; POSIX paths); win32 pins nothing: mod-mcp-relay-win32.test.ts
+describe.skipIf(process.platform === 'win32')('#mod-mcp-relay on the setup card (T-2026-11-28-004)', () => {
   const NEURONS_W: ManifestMcp = { command: 'neurons', args: ['mcp'], config: { command: true, args: true, env: ['NEURONS_VAULT'], writeEnv: ['NEURONS_VAULT'], credentials: ['git'] } } as ManifestMcp;
   function relayRig() {
     const t0 = rig({});
@@ -543,7 +544,7 @@ describe('#mod-mcp-relay on the setup card (T-2026-11-28-004)', () => {
     fs.writeFileSync(path.join(t0.userHome, '.claude.json'), JSON.stringify({ mcpServers: { neurons: { command: t0.node, args: [t0.script, 'mcp'], env: { NEURONS_VAULT: vault } } } }));
     const b = fakeBroker();
     const events: Array<Record<string, unknown>> = [];
-    const s = new ModSetup({ home: t0.home, broker: b.broker, mods: () => [modOf('gnomon.neurons', NEURONS_W)], userHome: t0.userHome, pathDirs: () => [t0.bin], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true });
+    const s = new ModSetup({ home: t0.home, broker: b.broker, mods: () => [modOf('gnomon.neurons', NEURONS_W)], userHome: t0.userHome, pathDirs: () => [t0.bin], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true, platform: 'darwin' });
     return { ...t0, vault, b, s, events };
   }
   it('the card shows the grant and the mod-mcp lines; allow pins the write root and the sign-in', async () => {

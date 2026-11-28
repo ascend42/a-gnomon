@@ -2,6 +2,7 @@
  * T-2026-11-28-004 (#mcp-write-roots, #mcp-passthrough): where a write root may be, its pin, the override store v3, the
  * relayed mcp.json entries, the manifest fields and the spawn-time refusals. Throwaway dirs only.
  */
+// @gnomon-platform: darwin, linux
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -261,14 +262,6 @@ describe('mergeDeskMcp with the relay (founder call 1)', () => {
     expect(r.servers).toEqual({});
     expect(r.relayed).toEqual([]);
   });
-  it('without the relay (win32) a plain server keeps stdio and an extended one is refused sandbox-unavailable', () => {
-    const pin = { env: 'NEURONS_VAULT', real: '/Users/x/neurons', dev: 1, ino: 2, mount: '/', fstype: 'apfs' };
-    const plain = mergeDeskMcp({}, [mod()], { overrides, relay: false });
-    expect((plain.servers.gm_gnomon_neurons as { type: string }).type).toBe('stdio');
-    const ext = mergeDeskMcp({}, [mod()], { overrides, grants: { 'gnomon.neurons': { writeRoots: [pin], credentials: [] } }, relay: false });
-    expect(ext.servers).toEqual({});
-    expect(ext.skipped).toEqual([{ mod: 'gnomon.neurons', server: 'gm_gnomon_neurons', why: 'sandbox-unavailable' }]);
-  });
 });
 
 describe('spawn-time refusals (addendum 6)', () => {
@@ -288,13 +281,6 @@ describe('spawn-time refusals (addendum 6)', () => {
     const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd: path.join(pkg, 'repo'), userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [path.join(pkg, 'repo')] }, sessionEnv: { PATH: '/usr/bin:/bin' }, projectDir: path.join(pkg, 'repo'), roots: [path.join(pkg, 'repo')], platform: 'darwin', index: 0, spawn: (() => { spawned = true; throw new Error('no'); }) as never };
     await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/overlaps a path the session can write/);
     expect(spawned).toBe(false);
-  });
-  it('an extended server refuses sandbox-unavailable off darwin', async () => {
-    const t = tmp();
-    const spec = { mod: 'gnomon.x', server: 'gm_gnomon_x', launch: { command: '/bin/true', args: [], env: {} }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [], credentials: ['git'] as Array<'git'> }, ungranted: [], extended: true };
-    const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd: t.root, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [t.root] }, sessionEnv: {}, projectDir: t.root, roots: [t.root], platform: 'win32', index: 0 };
-    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toBeInstanceOf(RelayRefused);
-    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/sandbox-unavailable/);
   });
   it('a swapped write root refuses with reapprove (re-raises the setup card)', async () => {
     const t = tmp();

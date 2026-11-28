@@ -53,6 +53,7 @@ import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
 import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
 import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
+import { relayedOn } from './mcp-passthrough.js';
 import { ENV_SECRET_LINE, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
 import type { DiscoverInput } from './mcp-servers.js';
 
@@ -574,6 +575,8 @@ export class ModSetup {
 
   /** #mod-mcp-relay: place-check and pin the write roots (a refused one refuses the item: not-permitted, with why). */
   #grant(entry: ManifestMcp, launch: McpLaunch, tier: string | undefined, field: string, at: string): GrantPlan {
+    // no relay on this platform (win32): nothing is pinned, the server stays a plain one (Aegis addendum 14)
+    if (!relayedOn(this.#platform())) return { pins: [], drives: [], credentials: [], lines: [] };
     try {
       return planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
     } catch (e) {

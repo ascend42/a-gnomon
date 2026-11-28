@@ -2,7 +2,11 @@
  * T-2026-11-28-004 (#mod-mcp-sandbox): the `mod-mcp` profile. A golden test that the SESSION profile's bytes are
  * unchanged (session profile v9), the profile's derivation, and the attack tests of Aegis conditions 10 and addendum
  * 13 under the real `sandbox-exec` (darwin, macOS 15+, SIP enabled): a throwaway world, never the real home or vault.
+ *
+ * Platforms: SBPL paths are POSIX (the generator refuses a drive path), so the text tests run on darwin and linux
+ * (the enforcement tests skip below the darwin floor); win32 runs the relay's win32 path in mod-mcp-relay-win32.test.ts.
  */
+// @gnomon-platform: darwin, linux
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -10,7 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
-import { sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
+import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW } from '../src/kernel/sandbox/mod-mcp.js';
 import { darwinFloor, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
@@ -24,10 +28,13 @@ describe('the session profile bytes (golden; session profile v10)', () => {
     // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
     // v10 = v9 + the header + one nested-git regex per root (worktrees included) in the two file-write deny lines that
     // carry the git denies; a root with a .git also gets its own worktree git-dir rules (absent here: the paths do not exist).
-    const sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
+    // the generator realpaths its own launcher constants on the host (so SBPL matches what runs: on macOS lsregister
+    // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
+    let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
+    for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
     expect(SESSION_PROFILE_VERSION).toBe(10);
-    expect(sb.length).toBe(13924);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('483b083580adda89e543e017ebb33be9fbc5a15d867c52ab47ac404f20b1d0a7');
+    expect(sb.length).toBe(13902);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('9f18d4ec9f76e968b07dd30f9b16438a868fb849665df1bc85f4c1d3d5ce1089');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });

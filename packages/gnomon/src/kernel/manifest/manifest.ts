@@ -841,7 +841,9 @@ export function validateMcpUserConfig(entry: ManifestMcp, value: unknown): McpUs
       if (typeof v !== 'string' || v.length > MCP_CONFIG_LIMITS.value || COMMAND_UNSAFE.test(v)) fail('SCHEMA', `${w}.env.${k} must be a string without line separator, format or control characters`, { field: `env.${k}` });
       // #mod-mcp-relay (Aegis condition 1): a write root is an absolute path, no `${`, expressible in SBPL (no quote,
       // backslash or newline); where it may be is mcp-write-roots' rule (at the card and at every spawn)
-      if (allow.writeEnv?.includes(k) && typeof v === 'string' && (!path.posix.isAbsolute(v) || v.includes('${') || /["\\\n\r]/.test(v) || v.startsWith('//'))) {
+      // a Windows drive path is absolute too (win32 has no relay: there the value is a plain env value, never pinned)
+      const winAbs = typeof v === 'string' && /^[A-Za-z]:\\[^\\]/.test(v) && !v.includes('/');
+      if (allow.writeEnv?.includes(k) && typeof v === 'string' && (!(path.posix.isAbsolute(v) || winAbs) || v.includes('${') || /["\n\r]/.test(v) || (!winAbs && v.includes('\\')) || v.startsWith('//'))) {
         fail('SCHEMA', `${w}.env.${k} is a write root: it must be an absolute path without \${, quotes or backslashes`, { field: `env.${k}` });
       }
       env[k] = v as string;

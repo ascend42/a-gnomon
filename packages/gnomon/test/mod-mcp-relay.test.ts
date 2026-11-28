@@ -3,6 +3,7 @@
  * (test/fixtures/relay-stub-server.mjs). The spawn seam runs the stub unsandboxed (the profile has its own tests,
  * mod-mcp-sandbox.test.ts); what is under test here is the relay's JSON-RPC handling.
  */
+// @gnomon-platform: darwin, linux
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
