@@ -11,7 +11,7 @@ context:
     shell-readonly.ts decide tool calls; kernel-mcp.ts is the MCP server
     sessions talk to.
   - >-
-    session-names.ts folds session.open / session.renamed rows; host-guidance.ts
+    session-names.ts folds session.open / session.renamed / session.hidden rows; host-guidance.ts
     and voice-origin.ts shape what a turn carries.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
@@ -39,6 +39,28 @@ components:
       never reaches a path. The raw CLI form is `gnomon session rename`
       (src/cli/session-cli.ts runSessionRename, the gnomon mode device
       connection). Tests: test/session-names.test.ts, socket-abi.test.ts.
+      8.2:session-hide (TD-2026-11-28-897, Aegis item 2 conditions 1-6): the
+      same fold folds session.hidden{hsid, hidden} (kernel rows only, last
+      row wins, only for an owned hsid) and a later kernel session.open on
+      the hsid clears it (a resume or respawn is never hidden). hide()
+      serves log.append{kind:'request.session.hide', payload:{hsid, hidden}}
+      from a gui or device human connection only; closed payload; owner
+      only (NOT_FOUND otherwise); hidden:true on a LIVE session (the
+      isLive callback, sessionLive(supervisor.stateOf): running or
+      stopping, Claude or local lane; absent callback = live) is refused
+      UNSUPPORTED reason/why 'live' with no row (the closed refusal codes
+      have no CONFLICT), and the kernel never stops it; a live session
+      found after the append is taken back (session.hidden false) and
+      refused. A repeat writes nothing (changed:false). Writes
+      request.session.hide then session.hidden (checked at append). The
+      hidden entry is evicted with its owner at SESSION_NAMES_CAP.
+      status.sessionsHidden (hiddenFor) is the asker's own hidden hsids,
+      human class only, the GUI's authority; session.hidden is not in the
+      mod feed. Display state, never a capability: cards, counts and the
+      session are untouched. CLI `gnomon session hide|unhide <hsid>`
+      (runSessionHide). Tests: test/session-hide.test.ts,
+      test/session-hide-live.test.ts (a real supervisor and the fake
+      claude), socket-abi.test.ts.
   kernel-mcp:
     description: >-
       #kernel-mcp (T-2026-10-23-002; spec §6.6): the kernel's own MCP server
