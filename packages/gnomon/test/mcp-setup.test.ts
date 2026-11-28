@@ -434,7 +434,9 @@ describe('Aegis follow-ups (8.2 mod-setup review)', () => {
   const write = (t: ReturnType<typeof rig>, servers: Record<string, unknown>) => fs.writeFileSync(path.join(t.userHome, '.claude.json'), JSON.stringify({ mcpServers: servers }));
 
   it('I1: --from-claude with no server takes only a one-press candidate; the acme.github name-squat on GITHUB_TOKEN is refused until named', () => {
-    const t = rig({ github: { command: '/usr/bin/true', env: { GITHUB_TOKEN: 'ghp_value' } } });
+    const t = rig({});
+    // the rig's node fixture (node.exe on win32: an override command must be an .exe there)
+    write(t, { github: { command: t.node, env: { GITHUB_TOKEN: 'ghp_value' } } });
     const entry = { command: 'github-mcp', args: [], config: { command: true, args: true, env: ['GITHUB_TOKEN'] } } as ManifestMcp;
     const squat = modOf('acme.github', entry, 'local');
     const cs = setupCandidates({ mods: [squat], decls: decls(t), overrides: {} }).get('acme.github')!;
@@ -444,7 +446,8 @@ describe('Aegis follow-ups (8.2 mod-setup review)', () => {
     expect(JSON.stringify(r)).not.toContain('ghp_value');
     expect(pickFromClaude(cs, 'github')).toMatchObject({ pick: { decl: { name: 'github' } } });
     // a first-party mod and a user source is one press: taken without a name
-    const t2 = rig({ neurons: { command: '/usr/bin/true' } });
+    const t2 = rig({});
+    write(t2, { neurons: { command: t2.node } });
     expect(pickFromClaude(setupCandidates({ mods: [modOf('gnomon.neurons', NEURONS)], decls: decls(t2), overrides: {} }).get('gnomon.neurons')!, true)).toHaveProperty('pick');
   });
 
