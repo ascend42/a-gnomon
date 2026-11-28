@@ -46,12 +46,16 @@ components:
       serves log.append{kind:'request.session.hide', payload:{hsid, hidden}}
       from a gui or device human connection only; closed payload; owner
       only (NOT_FOUND otherwise); hidden:true on a LIVE session (the
-      isLive callback, sessionLive(supervisor.stateOf): running or
-      stopping, Claude or local lane; absent callback = live) is refused
+      isLive callback, sessionLive(supervisor.stateOf): starting
+      (Aegis I-1: from before session.open until registered or refused),
+      running or stopping, Claude or local lane; a gone child reads exited
+      before #onExit (Aegis I-2); absent callback = live) is refused
       UNSUPPORTED reason/why 'live' with no row (the closed refusal codes
       have no CONFLICT), and the kernel never stops it; a live session
       found after the append is taken back (session.hidden false) and
-      refused. A repeat writes nothing (changed:false). Writes
+      refused; a failed take-back is reported (onError, daemon.desk
+      session.hide.takeback-failed). Only onCommit folds (Aegis N-2). A repeat
+      writes nothing (changed:false). Writes
       request.session.hide then session.hidden (checked at append). The
       hidden entry is evicted with its owner at SESSION_NAMES_CAP.
       status.sessionsHidden (hiddenFor) is the asker's own hidden hsids,
