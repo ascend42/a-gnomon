@@ -112,7 +112,7 @@ export interface PolicyPath {
   path: string;
   match: PathMatch;
   /** why the deny exists (the §15.5 class) */
-  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'worktrees' | 'root' | 'temp' | 'cache';
+  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'worktrees' | 'root' | 'temp' | 'cache' | 'mod-state';
 }
 
 export interface SessionPolicy {
@@ -160,6 +160,8 @@ export interface SessionPolicy {
   sessionEnvRefused?: string;
   /** TD-2026-10-27-833: why the mcpStateDir carve-back was withheld */
   mcpStateRefused?: string;
+  /** T-2026-11-28-004 (#mod-mcp-relay): why the modTmpDir carve-back was withheld (absent from every session policy) */
+  modTmpRefused?: string;
   /** outbound loopback connects refused to these ports (the web endpoint) */
   denyLoopbackPorts: number[];
   /** process-info on every process but self (process-info*, sysctl process lists, the sysmond lookup on macOS) */
@@ -265,6 +267,15 @@ export interface SessionPolicyInput {
   mcpStateDir?: string;
   /** TD-2026-10-27-833: extra READ denies (the staged Paradigm's profile: the user's real ~/.paradigm, ~/.conductor) */
   extraDenyRead?: readonly PolicyPath[];
+  /**
+   * T-2026-11-28-004 (#mod-mcp-relay, Aegis condition 4): a `mod-mcp` server's write roots (realpaths the kernel pinned
+   * and re-checked at spawn). Each is appended to writeAllow (class mod-state), so every deny still wins; each is
+   * re-denied as a literal (never removed, renamed or swapped) and gets the session roots' full git deny set. Never set
+   * for a session's own policy, so session policyHash values do not change.
+   */
+  modWriteRoots?: readonly string[];
+  /** #mod-mcp-relay (Aegis addendum 5): an extended server's own TMPDIR `<home>/sessions/<x>-mt<n>` (write carve-back) */
+  modTmpDir?: string;
   /** Aegis round 2 H: the session's Gnomon-made tool cache dir (SESSION_CACHE_ENV); writable */
   sessionCache?: string;
   /**
@@ -338,6 +349,8 @@ function within(p: string, root: string): boolean {
 export const HOME_READABLE_ROOTS = Object.freeze(['sessions', 'bin', 'runners', 'mcp']);
 /** TD-2026-10-27-833: the name of a session's first-party MCP state dir (`<home>/sessions/<name>`). */
 export const MCP_STATE_DIR_RE = /^[A-Za-z0-9]{1,64}-pg$/;
+/** T-2026-11-28-004 (#mod-mcp-relay): the name of an extended mod server's own TMPDIR (`<home>/sessions/<name>`). */
+export const MOD_TMP_DIR_RE = /^[A-Za-z0-9]{1,64}-mt[0-9]{1,3}$/;
 /** #paradigm-stage stagedDirName: `<safe version>-<treeSha256[:12]>`. */
 export const STAGED_PARADIGM_DIR_RE = /^[A-Za-z0-9._-]{1,64}-[0-9a-f]{12}$/;
 
@@ -531,7 +544,18 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   // Aegis H1/M3 (T-2026-10-23-002): also each git dir's commondir (where its config lives), remotes/ and branches/ (legacy
   // remote definitions git reads beside the config), and every root's own `.git` entry as a literal, existing or not
   // (never renamed, replaced or created by the session: `mv .git .git2`, a planted gitfile)
+  // #mod-mcp-relay: each write root gets exactly the session roots' git deny set, plus its own literal
+  const modRoots = (inp.modWriteRoots ?? []).map((r) => realpathLoose(r));
+  const modGitDirs = modRoots.flatMap((r) => {
+    const d = resolveGitDirs(r);
+    return [...new Set([path.join(r, '.git'), ...(d ? [d.gitDir, d.commonDir] : [])])];
+  });
+  const modGit: PolicyPath[] = [
+    ...modGitDirs.flatMap((g) => [P(path.join(g, 'hooks'), 'subpath', 'git'), P(path.join(g, 'config'), 'literal', 'git'), P(path.join(g, 'info'), 'subpath', 'git'), P(path.join(g, 'commondir'), 'literal', 'git'), P(path.join(g, 'remotes'), 'subpath', 'git'), P(path.join(g, 'branches'), 'subpath', 'git')]),
+    ...modRoots.flatMap((r) => [P(path.join(r, '.git'), 'literal', 'git'), P(r, 'dotgit-any', 'git'), { path: r, match: 'literal' as const, class: 'mod-state' as const }]),
+  ];
   const git = [
+    ...modGit,
     ...gitDirs.flatMap((g) => [P(path.join(g, 'hooks'), 'subpath', 'git'), P(path.join(g, 'config'), 'literal', 'git'), P(path.join(g, 'info'), 'subpath', 'git'), P(path.join(g, 'commondir'), 'literal', 'git'), P(path.join(g, 'remotes'), 'subpath', 'git'), P(path.join(g, 'branches'), 'subpath', 'git')]),
     ...roots.map((r) => P(path.join(r, '.git'), 'literal', 'git')),
     // Aegis round 2 M5: no `.git` entry may be created, replaced or renamed anywhere below a root
@@ -558,6 +582,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     ...(inp.userHome ? WRITE_CACHE_PATHS.map((c) => P(path.join(inp.userHome!, ...c.split('/')), 'subpath', 'cache')) : []),
     ...(inp.sessionCache ? [P(inp.sessionCache, 'subpath', 'cache')] : []),
     ...(inp.testWriteAllow ?? []).map((t) => P(t, 'subpath', 'temp')),
+    ...modRoots.map((r): PolicyPath => ({ path: r, match: 'subpath', class: 'mod-state' })),
   ]);
   // TD-2026-10-19-814 item 1: the transcript carve-back. Fail closed (no allow) when ~/.claude/projects is a link
   // elsewhere, or any write deny other than the user Claude dir's own subpath (and the steering regexes, which match
@@ -583,6 +608,15 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     if (!MCP_STATE_DIR_RE.test(path.basename(inp.mcpStateDir))) mcpStateRefused = 'the MCP state dir name is not <x>-pg';
     else if (real !== want) mcpStateRefused = `the MCP state dir resolves outside <home>/sessions (${real})`;
     else allowWrite.push({ path: real, match: 'subpath', class: 'cache' });
+  }
+  // #mod-mcp-relay (Aegis addendum 5): an extended server's own TMPDIR (strict shape; realpath must be exactly it)
+  let modTmpRefused: string | undefined;
+  if (inp.modTmpDir !== undefined) {
+    const want = path.join(homeReal, 'sessions', path.basename(inp.modTmpDir));
+    const real = realpathLoose(inp.modTmpDir);
+    if (!MOD_TMP_DIR_RE.test(path.basename(inp.modTmpDir))) modTmpRefused = 'the mod-mcp temp dir name is not <x>-mt<n>';
+    else if (real !== want) modTmpRefused = `the mod-mcp temp dir resolves outside <home>/sessions (${real})`;
+    else allowWrite.push({ path: real, match: 'subpath', class: 'temp' });
   }
   // Aegis round 3 M: this session's own Claude Code temp subtree (a strict uuid; each cwd as Claude Code encodes it)
   if (claudeTmpRoot && SESSION_UUID_RE.test(inp.claudeTmp!.uuid)) {
@@ -628,6 +662,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     ...(allowWriteRefused ? { allowWriteRefused } : {}),
     ...(sessionEnvRefused ? { sessionEnvRefused } : {}),
     ...(mcpStateRefused ? { mcpStateRefused } : {}),
+    ...(modTmpRefused ? { modTmpRefused } : {}),
     denyLoopbackPorts: inp.endpointPort === null ? [] : [inp.endpointPort],
     processInfo: 'deny-others',
     launchers: 'deny',
