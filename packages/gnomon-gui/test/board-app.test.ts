@@ -41,6 +41,8 @@ const FACTS = `(() => { try {
     active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName + '.' + document.activeElement.className) : null, card: !!(document.activeElement && document.activeElement.closest('.card')), errs: (globalThis.__errs || []).length};
 } catch (e) { return { threw: String(e && e.stack).slice(0, 500) }; } })()`;
 const facts = (as: string) => ({ read: FACTS, as });
+/** what a press and the focus did, in order, with page times (named in a failure) */
+const TRACE = { read: `(globalThis.__trace = [], ['mousedown', 'mouseup', 'click', 'focusin', 'focusout'].forEach((k) => document.addEventListener(k, (e) => { const t = e.target; globalThis.__trace.push([k, Math.round(performance.now()), Math.round(e.timeStamp), t && (t.id || (t.className && String(t.className).slice(0, 30)) || t.tagName), e.defaultPrevented, document.getElementById('board-turn').hidden]); }, true)), 1)`, as: 'trace-on' };
 /** when the stack or the pinned zone was last re-laid out (app.ts clears and refills them), and the wait until a card key takes a press again */
 const stackWatch = { read: `(globalThis.__stackAt = performance.now(), (() => { const o = new MutationObserver(() => (globalThis.__stackAt = performance.now())); for (const id of ['stack', 'pinned']) { const e = document.getElementById(id); if (e) o.observe(e, { childList: true }); } })(), 1)`, as: 'stackWatch' };
 const stackQuiet = { until: `performance.now() - globalThis.__stackAt >= 320`, as: 'the card keys past the re-layout guard (300ms)' };
@@ -770,10 +772,24 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
       // (the second press lands where the first did, at once: T-2026-11-28-009. Re-resolving the key cost a page
       // evaluate between the presses, and once the fold had hidden the strip the key's rect was 0×0, so the press
       // went to the page's top-left corner, well after the hold)
-      ...typeBoard, { press: '#board-turn .bd-turn-key', settle: 0 }, { again: true }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 15_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'),
+      ...typeBoard, TRACE, { press: '#board-turn .bd-turn-key', settle: 0 }, { again: true }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 15_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'), { read: 'globalThis.__trace', as: 'trace' },
     ]);
     expect(a.errors).toEqual([]);
-    expect(fa(a, 'shown')).toMatchObject({ open: false, active: 'viewport' });
+    expect(fa(a, 'shown'), JSON.stringify(a.trace)).toMatchObject({ open: false, active: 'viewport' });
+  }, 120_000);
+
+  it('T-2026-11-28-009: the second press of a double press lands on the strip still drawn after the fold, and focus stays in the chat', async () => {
+    // (traced under load: show chat had folded and focused the chat, the strip was still drawn until the next paint, the
+    // second press took the focus onto its key, and the strip's going dropped it to BODY. Here the strip's hiding is
+    // held until after the second press, so that frame is always there)
+    const holdStrip = { read: `(() => { const el = document.getElementById('board-turn'); const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden'); globalThis.__keep = true; Object.defineProperty(el, 'hidden', { configurable: true, get() { return d.get.call(this); }, set(v) { if (v && globalThis.__keep) { globalThis.__wanted = true; return; } d.set.call(this, v); } }); return 1; })()`, as: 'hold' };
+    const letGo = { read: `(globalThis.__keep = false, globalThis.__wanted && (document.getElementById('board-turn').hidden = true), 1)`, as: 'letGo' };
+    const a = await real([
+      ...typeBoard, TRACE, holdStrip, { press: '#board-turn .bd-turn-key', settle: 0 }, { until: `!${CUR} && document.activeElement === document.getElementById('viewport') && globalThis.__wanted === true`, as: 'folded, the chat focused, the strip still drawn', timeoutMs: 15_000 },
+      { again: true, settle: 0 }, letGo, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'), { read: 'globalThis.__trace', as: 'trace' },
+    ]);
+    expect(a.errors).toEqual([]);
+    expect(fa(a, 'shown'), JSON.stringify(a.trace)).toMatchObject({ open: false, active: 'viewport' });
   }, 120_000);
 
   it('T-2026-11-26-001 (under CPU throttling, as on CI): the second press of a fast double press on show chat lands where the strip was, after the fold, and focus stays in the chat', async () => {
