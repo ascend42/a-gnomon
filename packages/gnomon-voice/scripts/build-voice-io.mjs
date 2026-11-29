@@ -20,9 +20,9 @@
 //   5. checksums.json: sha256 of the executable (advisory; a release kernel pins the sha256 from packages/gnomon's
 //      release manifest, write-release-manifest.mjs, T-2026-10-21-028)
 // Notarization is NOT run here; the founder runs notarytool (README).
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { makeTempDir, removeTempDir } from '../../gnomon/scripts/temp-dirs.mjs';
 import { fileURLToPath } from 'node:url';
 import { VOICE_IO_IDENTIFIER, VOICE_IO_REQUIREMENT, VOICE_IO_TEAM } from '@a-company/gnomon-contracts';
 import { TEAM, findIdentity, run, sha256File } from '../../gnomon-helper/scripts/signing.mjs';
@@ -65,7 +65,7 @@ const version = /gnomon-voice-io (\S+)/.exec(run(built, ['--version']).stdout)?.
 if (!version) fail('the built binary does not answer --version');
 
 // 2. bundle (staged in a temp dir, moved into place last: a failed sign never leaves a half-signed app)
-const stage = mkdtempSync(path.join(os.tmpdir(), 'gnomon-voice-io-build-'));
+const stage = makeTempDir('gnomon-voice-io-build-');
 const app = path.join(stage, APP_NAME);
 mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
 const exe = path.join(app, 'Contents', 'MacOS', EXE_NAME);
@@ -143,7 +143,7 @@ const dest = path.join(outDir, APP_NAME);
 rmSync(dest, { recursive: true, force: true });
 const mv = run('/bin/mv', [app, dest]);
 if (mv.status !== 0) fail(`could not move the bundle into ${outDir}: ${mv.stderr}`);
-rmSync(stage, { recursive: true, force: true });
+removeTempDir(stage);
 
 // 5. checksums
 const destExe = path.join(dest, 'Contents', 'MacOS', EXE_NAME);

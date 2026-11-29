@@ -60,20 +60,26 @@
  *      --strict --deep and the wrapper requirement; optionally notarize + staple;
  *   9. `ditto -c -k --keepParent` → Gnomon-<version>-darwin-<arch>.zip and a .sha256 beside it;
  *  10. copy both into the platform package (--package-dir; see above), only after the ZIP's kernel package.json and
- *      dist/build-id.json are checked to be this version (8.2.1: 8.2.0 shipped a stale 8.0.0 app; app-version.mjs).
- * Output: one JSON summary on stdout (paths, pins, signed, notarized, zip, sha256).
+ *      dist/build-id.json are checked to be this version (8.2.1: 8.2.0 shipped a stale 8.0.0 app; app-version.mjs);
+ *  11. prune --out (T-2026-11-29-004), only once every step above succeeded: for this arch keep this version's zip and
+ *      the exact previous version's (by semver), each with its .sha256, and delete every older
+ *      Gnomon-<ver>-darwin-<arch>.zip(.sha256) (releaseZipsToPrune). Other arches and other files are left alone.
+ * Every $TMPDIR dir the run and its helpers create is made with temp-dirs.mjs and removed when the run exits, on
+ * success and on failure.
+ * Output: one JSON summary on stdout (paths, pins, signed, notarized, zip, sha256, pruned).
  * Any failure (a notarize or staple step included) exits 1 with a RELEASE FAILED banner on stderr that says what the
  * platform package's Gnomon.app.zip still holds and not to seal or publish (8.2.1: a failed notarize went unnoticed).
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appVersionProblems, appZipVersionProblems } from './app-version.mjs';
 import { checkReleaseDist } from './prepack.mjs';
+import { makeTempDir, removeTempDir } from './temp-dirs.mjs';
 
 export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PACKAGES = path.resolve(PKG, '..');
@@ -462,6 +468,64 @@ export function copyIntoPlatformPackage(zip, zipSha, packageDir, arch, version) 
   return { zip: dstZip, sha256: `${dstZip}.sha256` };
 }
 
+/** A release zip or its checksum in the release folder: Gnomon-<semver>-darwin-<arch>.zip(.sha256). */
+export const RELEASE_ZIP_RE = /^Gnomon-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-darwin-([A-Za-z0-9_]+)\.zip(?:\.sha256)?$/;
+
+/** Semver order (major.minor.patch numerically, a prerelease below its release, identifiers per semver §11). */
+export function compareSemver(a, b) {
+  const split = (v) => {
+    const [core, ...pre] = v.split('-');
+    return { core: core.split('.').map(Number), pre: pre.length ? pre.join('-').split('.') : [] };
+  };
+  const x = split(a);
+  const y = split(b);
+  for (let i = 0; i < 3; i++) if (x.core[i] !== y.core[i]) return x.core[i] < y.core[i] ? -1 : 1;
+  if (!x.pre.length || !y.pre.length) return x.pre.length === y.pre.length ? 0 : x.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) return Number(p) < Number(q) ? -1 : 1;
+    if (pn !== qn) return pn ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * T-2026-11-29-004 (founder rule: keep only the exact previous build): of `names` (a release folder's entries), the
+ * ones to delete after `version` for `arch` was released. Kept: `version` and the highest version below it, each with
+ * its .sha256; versions newer than `version` (an older version being rebuilt); other arches (their own run prunes
+ * them); every name that is not a Gnomon-<semver>-darwin-<arch>.zip(.sha256). Ordered by semver, never by mtime.
+ */
+export function releaseZipsToPrune(names, { version, arch }) {
+  const ours = [];
+  for (const name of names) {
+    const m = RELEASE_ZIP_RE.exec(name);
+    if (m && m[2] === arch) ours.push({ name, v: m[1] });
+  }
+  const older = [...new Set(ours.map((e) => e.v))].filter((v) => compareSemver(v, version) < 0).sort(compareSemver);
+  const previous = older.at(-1);
+  return ours.filter((e) => compareSemver(e.v, version) < 0 && e.v !== previous).map((e) => e.name).sort();
+}
+
+/** Delete what releaseZipsToPrune names in `dir` (regular files only), logging each; returns the deleted paths. */
+export function pruneOldReleases(dir, { version, arch, log = say }) {
+  const deleted = [];
+  for (const name of releaseZipsToPrune(readdirSync(dir), { version, arch })) {
+    const p = path.join(dir, name);
+    if (!lstatSync(p).isFile()) continue;
+    rmSync(p, { force: true });
+    log(`removed old build ${p}`);
+    deleted.push(p);
+  }
+  return deleted;
+}
+
 /** Codesign one path (identity sha1, or '-' for ad-hoc). */
 function sign(target, identity, { entitlements, runtime = true, identifier } = {}) {
   const args = ['--force', ...(runtime ? ['--options', 'runtime'] : []), ...(identity === '-' ? [] : ['--timestamp']), ...(identifier ? ['--identifier', identifier] : []), ...(entitlements ? ['--entitlements', entitlements] : []), '--sign', identity, target];
@@ -489,7 +553,7 @@ export async function release(argv) {
     return await fn();
   };
   mkdirSync(o.out, { recursive: true });
-  const work = mkdtempSync(path.join(os.tmpdir(), 'gnomon-release-darwin-'));
+  const work = makeTempDir('gnomon-release-darwin-');
   try {
     const signFlag = o.unsigned ? ['--unsigned'] : [];
     let identity = '-';
@@ -655,9 +719,16 @@ export async function release(argv) {
       plan.push(`copy ${zipName} (+ .sha256) → ${packageDir}/Gnomon.app.zip`);
       if (zipped) packaged = copyIntoPlatformPackage(zip, zipSha, packageDir, o.arch, version);
     }
-    return { app: outApp, arch: o.arch, version, node: { version: lock.version, tarballSha256: lock.sha256 }, pins, signed, notarized, stapled, zip: zipped ? zip : null, zipSha256: zipSha, packaged, dryRun: o.dryRun, plan };
+    // 11. T-2026-11-29-004: only after everything above succeeded, keep this version's and the exact previous
+    //     version's zips for this arch in --out; every older Gnomon-<ver>-darwin-<arch>.zip(.sha256) is removed
+    let pruned = [];
+    if (zipped) {
+      plan.push(`prune ${o.out}: keep Gnomon-${version} and the previous version for darwin-${o.arch}`);
+      pruned = pruneOldReleases(o.out, { version, arch: o.arch });
+    }
+    return { app: outApp, arch: o.arch, version, node: { version: lock.version, tarballSha256: lock.sha256 }, pins, signed, notarized, stapled, zip: zipped ? zip : null, zipSha256: zipSha, packaged, pruned, dryRun: o.dryRun, plan };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    removeTempDir(work);
   }
 }
 

@@ -6,9 +6,8 @@
 //
 // Uses the notarytool keychain profile `gnomon-notary` (validated by probe
 // P00); no credential is read, passed or printed by this script.
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { makeTempDir, removeTempDir } from '../../gnomon/scripts/temp-dirs.mjs';
 import { NOTARY_PROFILE, run } from '../../gnomon-helper/scripts/signing.mjs';
 import { APP_PATH, WRAPPER_REQUIREMENT } from './build-darwin.mjs';
 
@@ -24,7 +23,7 @@ const app = path.resolve(i >= 0 ? process.argv[i + 1] : APP_PATH);
 const req = run('/usr/bin/codesign', ['--verify', '--strict', `-R=${WRAPPER_REQUIREMENT}`, app]);
 if (req.status !== 0) fail(`${app} is not the Developer-ID-signed wrapper (run scripts/build-darwin.mjs without --unsigned first): ${req.stderr.slice(0, 300)}`);
 
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'gnomon-wrapper-notary-')); // per-user $TMPDIR on macOS
+const tmp = makeTempDir('gnomon-wrapper-notary-'); // per-user $TMPDIR on macOS
 const zip = path.join(tmp, 'Gnomon.zip');
 try {
   const z = run('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, zip]);
@@ -43,5 +42,5 @@ try {
   const sp = run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '-vv', app]);
   process.stdout.write(`${JSON.stringify({ app, notarization: res.status, id: res.id, spctl: sp.status === 0 ? 'accepted' : sp.stderr.slice(0, 200) }, null, 2)}\n`);
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  removeTempDir(tmp);
 }

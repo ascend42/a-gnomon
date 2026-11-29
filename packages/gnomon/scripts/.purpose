@@ -59,11 +59,40 @@ components:
       Any failure exits 1 with failureBanner's RELEASE FAILED banner, naming
       what the platform package's Gnomon.app.zip still holds and saying not
       to seal or publish (8.2.0's notarize stopped before stapling unnoticed).
+      T-2026-11-29-004 (founder rule: keep only the exact previous build):
+      step 11, after every other step succeeded, prunes --out (default
+      packages/gnomon/release/) per arch. releaseZipsToPrune(names, {version,
+      arch}) is the pure decision: keep `version` and the highest version
+      below it (compareSemver, never mtime; 8.10.0 > 8.9.0), each with its
+      .sha256; delete every older Gnomon-<ver>-darwin-<arch>.zip(.sha256);
+      leave versions newer than `version`, other arches and unrelated files.
+      pruneOldReleases deletes regular files only and logs each; the JSON
+      summary lists them as `pruned`. A failed run prunes nothing. Its $TMPDIR
+      work dir comes from #release-temp-dirs.
     path: scripts/release-darwin.mjs
     type: script
     tags: [release, distribution, signing]
     related: ["#app-bundle", "#release-pins", "#gnomon-wrapper", "#gnomon-helper", "#gnomon-voice"]
     tests:
+      - test/release-darwin.test.ts
+      - test/release-prune.test.ts
+  release-temp-dirs:
+    description: >-
+      #release-temp-dirs (T-2026-11-29-004) — scripts/temp-dirs.mjs: every
+      $TMPDIR scratch dir of a release run (release-darwin.mjs, app-version.mjs,
+      build-sea.mjs, gnomon-helper build-darwin.mjs and notarize-darwin.mjs,
+      gnomon-voice build-voice-io.mjs, gnomon-wrapper notarize-darwin.mjs) is
+      made by makeTempDir(prefix), which registers the exact path and removes
+      it at process exit (the 'exit' handler covers a throw and a fail() that
+      calls process.exit, which skips a finally; SIGINT/SIGTERM/SIGHUP remove
+      them and re-raise). removeTempDir and withTempDir clean up early in a
+      try/finally. Never removes by glob.
+    path: scripts/temp-dirs.mjs
+    type: script
+    tags: [release, cleanup]
+    related: ["#release-darwin", "#app-version", "#kernel-sea"]
+    tests:
+      - test/release-prune.test.ts
       - test/release-darwin.test.ts
   gnomon-npm-packaging:
     description: >-
@@ -158,7 +187,8 @@ components:
       want) reads an unpacked Gnomon.app's Contents/Resources/kernel/package.json
       (the shim's LAYOUT.kernelPackage) and kernel/dist/build-id.json and
       returns a problem unless both say `want`; appZipVersionProblems(zip, want)
-      unpacks a Gnomon.app.zip with ditto into a fresh temp dir first (macOS).
+      unpacks a Gnomon.app.zip with ditto into a fresh temp dir first (macOS;
+      a #release-temp-dirs dir, removed even if the run exits mid-check).
       Used by scripts/gate-gnomon-publish.mjs, seal-npm-release.mjs and
       release-darwin.mjs, so a stale app (8.2.0 shipped 8.0.0's) is refused at
       every step.
