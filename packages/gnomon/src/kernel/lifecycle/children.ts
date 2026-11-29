@@ -152,10 +152,12 @@ function within(p: Promise<void>, ms: number): Promise<boolean> {
   });
 }
 
-async function groupGone(control: ProcessControl, pgid: number, ms: number, pollMs = 25): Promise<boolean> {
+/** `again`: signalled at every poll the group is still alive (a member forked after the first SIGKILL dies too). */
+async function groupGone(control: ProcessControl, pgid: number, ms: number, pollMs = 25, again?: 'SIGKILL'): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (control.probeGroup(pgid) !== 'alive') return true;
+    if (again) control.signalGroup(pgid, again);
     await new Promise((r) => setTimeout(r, pollMs));
   }
   return control.probeGroup(pgid) !== 'alive';
@@ -339,7 +341,8 @@ export class DaemonChildren {
     control.signalGroup(pgid, 'SIGTERM');
     if (!(await groupGone(control, pgid, this.#graceMs))) {
       control.signalGroup(pgid, 'SIGKILL');
-      if (!(await groupGone(control, pgid, this.#graceMs))) return { tree: 'alive', treeDetail: 'group-survived-exit' };
+      // Aegis nit: SIGKILL again at each poll, so a member forked in a race with the first kill dies too
+      if (!(await groupGone(control, pgid, this.#graceMs, 25, 'SIGKILL'))) return { tree: 'alive', treeDetail: 'group-survived-exit' };
     }
     return { tree: 'exited', treeDetail: 'group-reaped-after-exit' };
   }

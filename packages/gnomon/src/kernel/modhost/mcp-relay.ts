@@ -117,7 +117,8 @@ class RelayServer {
   /** item 5: the server's redacted stderr, across its respawns in this session */
   readonly stderr: RelayStderr;
   constructor(readonly spec: RelaySpec, file: string | null) {
-    this.stderr = new RelayStderr({ file, secrets: Object.values(spec.launch.env ?? {}) });
+    // Aegis nit: an arg value may be a secret too (a token passed on the command line)
+    this.stderr = new RelayStderr({ file, secrets: [...Object.values(spec.launch.env ?? {}), ...(spec.launch.args ?? [])] });
   }
 }
 

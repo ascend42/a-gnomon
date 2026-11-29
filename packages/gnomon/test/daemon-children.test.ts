@@ -173,8 +173,25 @@ describe('T-2026-11-28-007: a leader that exits on its own has its group reaped 
     pid = c.pid!;
     await children.track({ kind: 'local-runner', child: c, hsid: 'h-nat-2' });
     await until(() => exitedRow(rows, 'h-nat-2'));
-    expect(base.signals).toEqual([`${pid}:SIGTERM`, `${pid}:SIGKILL`]);
+    expect(base.signals.slice(0, 2)).toEqual([`${pid}:SIGTERM`, `${pid}:SIGKILL`]);
+    expect(base.signals.slice(2).every((x) => x === `${pid}:SIGKILL`)).toBe(true);
     expect(exitedRow(rows, 'h-nat-2')).toMatchObject({ tree: 'alive', treeDetail: 'group-survived-exit' });
+  });
+
+  it('Aegis nit: a member forked in a race with the first SIGKILL is killed by the next one in the poll; the row says exited', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    let pid = 0;
+    let kills = 0;
+    const signals: string[] = [];
+    // the group survives SIGTERM and the FIRST SIGKILL (a fork raced it); the second SIGKILL empties it
+    const control: ProcessControl = { fidelity: 'full', probeGroup: (g) => (g === pid && kills < 2 ? 'alive' : 'gone'), signalGroup: (g, sig) => (signals.push(sig), sig === 'SIGKILL' && kills++, true), startTime: () => null };
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: BOOT, graceMs: 200 });
+    const c = brief();
+    pid = c.pid!;
+    await children.track({ kind: 'session', child: c, hsid: 'h-nat-5' });
+    await until(() => exitedRow(rows, 'h-nat-5'));
+    expect(signals).toEqual(['SIGTERM', 'SIGKILL', 'SIGKILL']);
+    expect(exitedRow(rows, 'h-nat-5')).toMatchObject({ tree: 'exited', treeDetail: 'group-reaped-after-exit' });
   });
 
   it('nothing left in the group: no signal and no tree (the row as before); a mod is never probed', async () => {

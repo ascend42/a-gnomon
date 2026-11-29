@@ -32,6 +32,8 @@ export const RELAY_STDERR_LIMITS = Object.freeze({
 });
 
 const SECRET_MIN = 6;
+/** at least this much is carried across a forced cut (a URL's userinfo is matched whole) */
+const CARRY_MIN = 512;
 const USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
 
 /** A line as it may be kept: URL userinfo and every known secret value replaced. */
@@ -41,14 +43,20 @@ export function redactStderr(line: string, secrets: readonly string[]): string {
   return out;
 }
 
-/** The per-session dir of the relay logs; the oldest beyond keptSessions are removed. */
-export function relayStderrDir(home: string, hsidShort: string): string {
+const dirName = (hsidShort: string): string => hsidShort.replace(/[^A-Za-z0-9_.-]/g, '_');
+
+/**
+ * The per-session dir of the relay logs; the oldest beyond keptSessions are removed, but never the dir of a session
+ * still live (`live`: their short hsids; Aegis nit), so a long session's log is never deleted under it.
+ */
+export function relayStderrDir(home: string, hsidShort: string, live: readonly string[] = []): string {
   const root = path.join(home, 'logs', 'mcp-relay');
-  const dir = path.join(root, hsidShort.replace(/[^A-Za-z0-9_.-]/g, '_'));
+  const dir = path.join(root, dirName(hsidShort));
+  const keep = new Set([dirName(hsidShort), ...live.map(dirName)]);
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const all = fs.readdirSync(root).map((n) => ({ n, t: fs.statSync(path.join(root, n)).mtimeMs })).sort((a, b) => b.t - a.t);
-    for (const old of all.slice(RELAY_STDERR_LIMITS.keptSessions)) if (path.join(root, old.n) !== dir) fs.rmSync(path.join(root, old.n), { recursive: true, force: true });
+    for (const old of all.slice(RELAY_STDERR_LIMITS.keptSessions)) if (!keep.has(old.n)) fs.rmSync(path.join(root, old.n), { recursive: true, force: true });
   } catch {
     /* best effort: the ring still works without the file */
   }
@@ -59,6 +67,8 @@ const cut = (s: string, bytes: number): string => (Buffer.byteLength(s, 'utf8') 
 
 export class RelayStderr {
   readonly #secrets: readonly string[];
+  /** Aegis nit: carried across a forced cut, so a secret or a URL's userinfo is never split in two unredacted */
+  readonly #carry: number;
   readonly #file: string | null;
   #fd: number | null = null;
   #written = 0;
@@ -72,6 +82,7 @@ export class RelayStderr {
   constructor(o: { file: string | null; secrets: readonly string[] }) {
     this.#file = o.file;
     this.#secrets = [...new Set(o.secrets.filter((v) => typeof v === 'string' && v.length >= SECRET_MIN))].sort((a, b) => b.length - a.length);
+    this.#carry = Math.max(CARRY_MIN, (this.#secrets[0]?.length ?? 0) - 1);
   }
 
   /** Drain this child's stderr from now on (never paused). */
@@ -91,10 +102,13 @@ export class RelayStderr {
       this.#line(this.#partial.slice(0, nl));
       this.#partial = this.#partial.slice(nl + 1);
     }
-    // a run with no newline never grows without bound: it is kept as a cut line
+    // a run with no newline never grows without bound: it is kept as a cut line. Redacted BEFORE the cut, and the
+    // last #carry characters go forward, so a secret straddling the cut is still whole when it is matched (Aegis nit)
     if (this.#partial.length > RELAY_STDERR_LIMITS.lineBytes * 4) {
-      this.#line(this.#partial);
-      this.#partial = '';
+      const red = redactStderr(this.#partial, this.#secrets);
+      const at = Math.max(0, red.length - this.#carry);
+      this.#line(red.slice(0, at));
+      this.#partial = red.slice(at);
     }
   }
 
@@ -151,4 +165,39 @@ export class RelayStderr {
     }
     this.#fd = null;
   }
+}
+
+/** The private events file of the relay (its rows WITH their stderr tails), and its cap before one rotation. */
+export const RELAY_EVENTS_FILE = 'relay-events.jsonl';
+export const RELAY_EVENTS_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Aegis follow-up (where daemon stderr goes): the daemon's events go to its stderr, which the app appends to
+ * ~/Library/Logs/Gnomon/kernel.log (0600, but outside the Gnomon home, so not read-denied to a session). So an event's
+ * stderr tail never goes there: the whole row is appended to `<home>/logs/mcp-relay/relay-events.jsonl` (0600 in 0700,
+ * read-denied to every session with the rest of the home; one rotation to `.1` past RELAY_EVENTS_MAX_BYTES), and the
+ * event sent on is the same row with `stderr` replaced by `stderrKept: true`. Never throws.
+ */
+export function keepRelayEvent(home: string, row: Record<string, unknown>): Record<string, unknown> {
+  if (typeof row.stderr !== 'string') return row;
+  try {
+    const dir = path.join(home, 'logs', 'mcp-relay');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const f = path.join(dir, RELAY_EVENTS_FILE);
+    try {
+      if (fs.statSync(f).size > RELAY_EVENTS_MAX_BYTES) fs.renameSync(f, `${f}.1`);
+    } catch {
+      /* absent */
+    }
+    const fd = fs.openSync(f, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      fs.writeSync(fd, `${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* best effort: the event still goes on, without its text */
+  }
+  const { stderr: _kept, ...rest } = row;
+  return { ...rest, stderrKept: true };
 }

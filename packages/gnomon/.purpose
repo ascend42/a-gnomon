@@ -433,7 +433,7 @@ flows:
       unverifiable + treeDetail 'leader-gone-before-stop', never exited.
       T-2026-11-28-007: a leader that exits on its own (no stop) has its
       group probed before its exit row; members left in it are reaped
-      (SIGTERM, grace, SIGKILL, polled) and the row says tree exited +
+      (SIGTERM, grace, SIGKILL re-sent at each poll) and the row says tree exited +
       treeDetail 'group-reaped-after-exit' (or alive + 'group-survived-exit');
       both lanes (session, local-runner); win32 (unprobeable) unchanged.
       stopAll takes ONE snapshot for all its children (T-2026-10-19-011),

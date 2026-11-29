@@ -141,6 +141,7 @@ import { linkedFolders } from '../manifest/install.js';
 import { sweepStaging } from '../manifest/snapshot.js';
 import { ModHost, type KernelCallRequest } from '../modhost/host.js';
 import { StagedCardPickup } from '../modhost/control.js';
+import { keepRelayEvent } from '../modhost/mcp-relay-stderr.js';
 import { FeedBacklog, FEED_BACKLOG_KINDS, type FeedSourceRow } from '../modhost/feed.js';
 import { createModKernelCall, createModRelayPort } from '../modhost/bridge.js';
 import { createModBridge, type ModBridgeOptions, type ModBridgeSeams } from '../modhost/mcp-bridge.js';
@@ -1220,7 +1221,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
-      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...data } as DaemonEvent),
+      // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
+      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent),
       // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press
       reapprove: (spec, why) => void modSetup.reapprove(spec.mod, why).catch(() => null),
     },

@@ -12,7 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ModMcpRelay, type RelayPort } from '../src/kernel/modhost/mcp-relay.js';
-import { RELAY_STDERR_LIMITS, RelayStderr, redactStderr, relayStderrDir } from '../src/kernel/modhost/mcp-relay-stderr.js';
+import { keepRelayEvent, RELAY_EVENTS_FILE, RELAY_EVENTS_MAX_BYTES, RELAY_STDERR_LIMITS, RelayStderr, redactStderr, relayStderrDir } from '../src/kernel/modhost/mcp-relay-stderr.js';
 import type { RelaySpec } from '../src/kernel/desk/mcp-passthrough.js';
 import { waitFor } from './session-helpers.js';
 
@@ -27,10 +27,10 @@ afterEach(async () => {
   for (const d of roots.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function rig(script: string) {
+function rig(script: string, args: string[] = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-relay-err-'));
   roots.push(dir);
-  const spec: RelaySpec = { mod: 'acme.noisy', server: S, launch: { command: process.execPath, args: ['-e', script], env: { NOISY_TOKEN: SECRET } }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false };
+  const spec: RelaySpec = { mod: 'acme.noisy', server: S, launch: { command: process.execPath, args: ['-e', script, ...args], env: { NOISY_TOKEN: SECRET } }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false };
   const events: Array<{ name: string; data: Record<string, unknown> }> = [];
   const answers: Array<Record<string, unknown>> = [];
   const file = path.join(relayStderrDir(dir, 'h0001'), `${S}.log`);
@@ -89,6 +89,12 @@ describe('#mod-mcp-relay item 5: the kernel spawn pipes stderr (source fence)', 
     expect(line).toContain("stdio: ['pipe', 'pipe', 'pipe']");
     expect(line).not.toContain("'ignore'");
   });
+
+  it('the daemon sends every relay event through keepRelayEvent (no stderr text reaches the daemon stderr)', () => {
+    const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'kernel', 'lifecycle', 'daemon.ts'), 'utf8');
+    const line = src.split('\n').find((l) => /^\s+event: \(name, data\) => emit\(\{ kind: 'daemon\.desk'/.test(l))!;
+    expect(line).toContain('...keepRelayEvent(home, data)');
+  });
 });
 
 describe('#mod-mcp-relay item 5: redaction and bounds (no process)', () => {
@@ -112,6 +118,58 @@ describe('#mod-mcp-relay item 5: redaction and bounds (no process)', () => {
     expect(e.tail().length).toBeLessThanOrEqual(RELAY_STDERR_LIMITS.tailChars);
     e.close();
     expect(fs.statSync(file).size).toBeLessThanOrEqual(RELAY_STDERR_LIMITS.fileBytes + 200);
+  });
+
+  it('Aegis nit: a secret straddling a forced cut (a run with no newline) is still redacted, both halves', () => {
+    const e = new RelayStderr({ file: null, secrets: [SECRET] });
+    const before = 'q'.repeat(RELAY_STDERR_LIMITS.lineBytes * 4 - 5);
+    e.take(before + SECRET.slice(0, 10)); // the cut falls inside the secret
+    e.take(`${SECRET.slice(10)} tail\n`);
+    const all = e.lines().join('\n');
+    expect(all).not.toContain(SECRET.slice(0, 10));
+    expect(all).not.toContain(SECRET.slice(10));
+    expect(e.lines().at(-1)).toContain('*** tail');
+  });
+
+  it('Aegis nit: a launch arg value (6+ characters) is a secret too; a short one is not', async () => {
+    const r = rig(`process.stderr.write('auth with ' + process.argv[1] + ' flag ' + process.argv[2] + '\\n');setTimeout(()=>process.exit(1),20)`, ['tok_arg_secret_99', '-v']);
+    r.relay.onMessage(S, 'c1', init);
+    expect(await waitFor(() => r.events.some((e) => e.name === 'mcp.relay.failed'), 10_000)).toBe(true);
+    expect(r.events.find((e) => e.name === 'mcp.relay.failed')!.data.stderr).toBe('auth with *** flag -v');
+    expect(fs.readFileSync(r.file, 'utf8')).not.toContain('tok_arg_secret_99');
+  }, 20_000);
+
+  it('Aegis nit: retention never removes a live session\'s dir, however old', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-relay-err-'));
+    roots.push(home);
+    const live = relayStderrDir(home, 'hlive');
+    const old = new Date(Date.now() - 10_000_000);
+    fs.utimesSync(live, old, old);
+    for (let i = 0; i < RELAY_STDERR_LIMITS.keptSessions + 5; i++) relayStderrDir(home, `h${String(i).padStart(4, '0')}`, ['hlive']);
+    expect(fs.existsSync(live)).toBe(true);
+    relayStderrDir(home, 'hnext'); // no longer named live: the oldest goes
+    expect(fs.existsSync(live)).toBe(false);
+  });
+
+  it('Aegis follow-up: a failed row\'s stderr tail goes to the home\'s private relay file (0600), never on the daemon stderr (kernel.log)', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-relay-err-'));
+    roots.push(home);
+    const out = keepRelayEvent(home, { hsid: 'h1', server: S, why: 'exited', stderr: 'push failed: https://***@github.com/x' });
+    expect(out).toEqual({ hsid: 'h1', server: S, why: 'exited', stderrKept: true });
+    const f = path.join(home, 'logs', 'mcp-relay', RELAY_EVENTS_FILE);
+    expect(JSON.parse(fs.readFileSync(f, 'utf8').trim())).toMatchObject({ server: S, stderr: 'push failed: https://***@github.com/x' });
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(path.dirname(f)).mode & 0o777).toBe(0o700);
+    }
+    // a row with no tail passes unchanged and writes nothing more
+    expect(keepRelayEvent(home, { server: S, why: 'line-cap' })).toEqual({ server: S, why: 'line-cap' });
+    expect(fs.readFileSync(f, 'utf8').trim().split('\n')).toHaveLength(1);
+    // bounded: past the cap the file rotates once
+    fs.writeFileSync(f, 'x'.repeat(RELAY_EVENTS_MAX_BYTES + 1));
+    keepRelayEvent(home, { server: S, stderr: 'again' });
+    expect(fs.statSync(f).size).toBeLessThan(1024);
+    expect(fs.existsSync(`${f}.1`)).toBe(true);
   });
 
   it('only the newest session dirs are kept', () => {

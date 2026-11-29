@@ -409,8 +409,9 @@ export class ModSetup {
   skippedOf(mod: string): SetupSkipped | null {
     const s = this.#skipped.get(mod);
     if (!s) return null;
-    // T-2026-11-28-006: a skip lives only until the mod's override is written again, by any path (this card, the
+    // T-2026-11-28-006: a skip lives only until the mod's override or grant CHANGES, by any path (this card, the
     // Configure card, `gnomon mod config`'s card, a re-approve, a hand edit): the store is the one truth, so it is compared
+    // by content (a write of the same config changes nothing, and keeps the skip)
     if (this.#overrideOf(mod) !== s.stood) {
       this.#skipped.delete(mod);
       return null;

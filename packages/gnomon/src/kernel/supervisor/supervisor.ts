@@ -1337,7 +1337,7 @@ export class SessionSupervisor {
           roots: () => roots,
           event: (name, data) => port.event(name, { hsid, ...data }),
           // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
-          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
+          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
           ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string) => port.reapprove!(spec, why) } : {}),
         });
         s.relay = { r: relay, dirs };
