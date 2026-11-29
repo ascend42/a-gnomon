@@ -2258,6 +2258,26 @@ components:
     tags: [gnomon, gui, night-theme, stack]
     tests:
       - test/pile-night.test.ts
+  gui-up-menu:
+    description: >-
+      #gui-up-menu (T-2026-11-27-004) - src/ui/up-menu.ts: the board leaf's
+      ONE upward menu (design components.menu.upward). upMenu(key, menu,
+      room) puts the menu right after its key, upward, its right edge on the
+      key while its rows fit left of it (else out to the room's right edge),
+      its height capped to the room; upMenuKey(e, ...) keys it: down from the
+      key to the first row's first key, up/down between rows, up from the
+      first row back to the key (or closing when the menu covers the key),
+      Esc closes back to the key; Tab is native through every row key. Used
+      by the E3 notices' +k (ui/board-turn.ts, which gains up/down between
+      rows) and the hands foot's +k (ui/board-leaf.ts). Closing on focus
+      leaving the strip or foot stays with each caller. Open (Luna, out of
+      scope): should a keyed hand go behind +k before it loses all its words.
+    path: src/ui/up-menu.ts
+    type: module
+    tags: [gnomon, gui, gui-board, design-system]
+    tests:
+      - test/board-e3-review.test.ts
+      - test/board-grant-key.test.ts
   gui-chrome-temp:
     description: >-
       #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -

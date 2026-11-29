@@ -133,6 +133,26 @@ describe.skipIf(!!process.env.CI || !chrome)('S1.4 E3 review fixes in the real a
     expect((a.pressed as { menu: boolean }).menu).toBe(false);
   }, 120_000);
 
+  it('T-2026-11-27-004 (design components.menu.upward.keyboard): ↓ from +k into the rows, ↑ ↓ between the rows\' first keys, ↑ from the first row back to +k, Tab through each row\'s keys, Esc back on +k', async () => {
+    const AT = (as: string) => ({ read: `(() => { const e = document.activeElement; const m = document.querySelector('#board-turn .bd-undo-menu'); const rows = m ? [...m.querySelectorAll('.bd-menu-row')] : []; return { menu: !!m, row: rows.findIndex((r) => r.contains(e)), words: !!(e && e.classList.contains('bd-menu-words')), key: e && e.dataset ? (e.dataset.undoKey || '').split('|')[0] : null, rows: rows.length }; })()`, as });
+    const a = await real([...openBoard, ...rectAt(30, 120), ...rectAt(110, 120), ...rectAt(190, 120), turn(1, recolour(0)), turn(2, recolour(1)), turn(3, recolour(2)), ARM,
+      { press: KEY('more') }, AT('open'), { key: 'ArrowDown' }, AT('down1'), { key: 'ArrowDown' }, AT('down2'), { key: 'ArrowDown' }, AT('down3'),
+      { key: 'ArrowUp' }, AT('up1'), { key: 'ArrowUp' }, AT('up2'), { key: 'Tab' }, AT('tab1'), { key: 'Tab' }, AT('tab2'), { key: 'Tab' }, AT('tab3'), { key: 'Escape' }, AT('esc')]);
+    expect(a.errors).toEqual([]);
+    expect(a.open).toMatchObject({ menu: true, key: 'more', rows: 2 });
+    expect(a.down1).toMatchObject({ row: 0, words: true });
+    expect(a.down2).toMatchObject({ row: 1, words: true });
+    // (↓ on the last row stays there)
+    expect(a.down3).toMatchObject({ row: 1, words: true });
+    expect(a.up1).toMatchObject({ row: 0, words: true });
+    expect(a.up2).toMatchObject({ menu: true, row: -1, key: 'more' });
+    // Tab: the key, then each row's words and its own undo key, in order
+    expect(a.tab1).toMatchObject({ row: 0, words: true });
+    expect(a.tab2).toMatchObject({ row: 0, words: false, key: 'undo' });
+    expect(a.tab3).toMatchObject({ row: 1, words: true });
+    expect(a.esc).toMatchObject({ menu: false, key: 'more' });
+  }, 120_000);
+
   it('C2: a notice brought from the menu takes the slot and focus goes to the slot\'s undo key', async () => {
     const a = await real([...openBoard, ...rectAt(30, 120), ...rectAt(110, 120), turn(1, recolour(0)), turn(2, recolour(1)), ARM, { press: KEY('more') }, ARM, { press: '#board-turn .bd-undo-menu .bd-menu-words' }, { wait: 600 }, ACTIVE('after'), strip('s')]);
     expect(a.errors).toEqual([]);
