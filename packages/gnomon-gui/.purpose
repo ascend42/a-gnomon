@@ -2492,7 +2492,23 @@ components:
       env; the setup key comes first and Configure steps aside. T-2026-11-28-006:
       quoteArgs and splitArgs are shell-style (adjacent quoted pieces join, an
       unclosed quote is plain), so an arg holding both ' and " round-trips and
-      an untouched args field sends nothing. core/mods.ts (PURE):
+      an untouched args field sends nothing. T-2026-11-29-008: a row whose
+      server NEEDS APPROVAL (status mcp.needsApproval{folders, signIn}) reads
+      "needs your approval: its vault folder and git sign-in" with Approve…
+      (request.mod.setup{approve}; none while its card waits), and a row
+      shows "last start: <cause>" from mcp.relayFailed. The session line now
+      carries the KERNEL's reason per failed server: needs your approval for
+      its vault folder · Approve in Mods / waits on its approval card / can't
+      write its vault folder / exited (code N); see Mods / wasn't started: the
+      kernel refused it; "Gnomon can't see why" only with no reason.
+      Review: busy keys never double the "…"; "an approval card waits";
+      "stopped as it started (exit code N)" / row "stopped (exit code N)";
+      "wasn't started; see Mods for why"; blocked (no Approve…, "isn't a
+      folder Gnomon can grant") and declined ("approval declined" + Approve…).
+      T-2026-11-29-006: a failure from an init older than mcp.approvedAt (and
+      no newer reason) reads "approved: starts in new sessions". Kernel words
+      are re-checked (folder words lower-case only; a malformed cause is
+      dropped). core/mods.ts (PURE):
       modsViewOf(status, stack cards) gives installed / available / pending;
       request builders for request.mod.install|link|pause|start|uninstall|
       config; folderPathError; configRequest (only manifest-declared fields,

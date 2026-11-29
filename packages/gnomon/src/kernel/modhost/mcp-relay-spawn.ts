@@ -3,6 +3,8 @@
  *
  * One relayed mod server's spawn (T-2026-11-28-004): everything checked right before `spawn`, in this order, each
  * refusal readable and NEVER a fallback to the stdio path:
+ *   0. a server that NEEDS APPROVAL (a declared writeEnv its launch sets, no pin: `spec.ungranted`) is refused
+ *      (RelayRefused cause 'needs-approval', reapprove: the one-press approval card; T-2026-11-29-008);
  *   1. every write-root pin holds (verifyWriteRootPin against the session's own write denies; a mismatch re-raises
  *      the mod's setup card: RelayRefused reapprove);
  *   2. an EXTENDED server (write roots or credentials) passes launchCheck (its CLAUDE_PROJECT_DIR and writeEnv values
@@ -19,7 +21,7 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { RelaySpec } from '../desk/mcp-passthrough.js';
+import { folderWordOf, needsApprovalWhy, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { remoteUserinfo, verifyWriteRootPin, type PlaceInput } from '../desk/mcp-write-roots.js';
 import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot } from '../git/verb-exec.js';
 import { launchCheck } from '../local/mcp-client.js';
@@ -141,6 +143,9 @@ export function identityAgentsOf(sshConfig: string, userHome: string): string[] 
 export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext, attempt: number): Promise<RelaySpawned> {
   const platform = ctx.platform ?? process.platform;
   if (platform !== 'darwin') throw new RelayRefused('sandbox-unavailable: no mod-mcp sandbox on this platform');
+  // 0. T-2026-11-29-008: a declared write root the launch sets with no pin (a v2 entry, or v3 without that pin) NEEDS
+  // APPROVAL. Never spawned plain (it would fail on its first write); the one-press approval card is raised instead.
+  if (spec.ungranted.length) throw new RelayRefused(needsApprovalWhy(spec.approval ?? { folders: spec.ungranted.map((n) => folderWordOf(spec.mod, n)), signIn: false }), true, 'needs-approval');
   const sessionPolicy = buildSessionPolicy(ctx.policyInput);
   const place: PlaceInput = { userHome: ctx.userHome, gnomonHome: ctx.home, ...(ctx.policyInput.tmpdir ? { tmpdir: ctx.policyInput.tmpdir } : {}), denyWrite: [...sessionPolicy.denyWrite, ...(sessionPolicy.denyWriteAlways ?? [])], ...ctx.place };
   // 1. the pins

@@ -46,7 +46,7 @@ import { userMcpServerNames } from '../manifest/user-mcp.js';
 import { appBundleOf } from '../lifecycle/app-bundle.js';
 import { effectiveLaunch, isAbsoluteCommand, readDeskMods, readMcpConfigRequest, readMcpOverrides, requestMcpConfig, serverNameOf } from '../desk/mcp-passthrough.js';
 import { shownArgs } from '../desk/mcp-servers.js';
-import { MOD_SETUP_REQUEST, type ModSetup, type SetupRow, type SetupSkipped } from '../desk/mcp-setup.js';
+import { MOD_SETUP_REQUEST, type ModSetup, type RelayFailure, type SetupRow, type SetupSkipped } from '../desk/mcp-setup.js';
 import type { DeskTallyView } from '../desk/desk-stats.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { isUserPaused, requestStart, requestUninstall, uninstallRequested, writePause } from './control.js';
@@ -133,7 +133,7 @@ export interface InstalledModView {
    * 9). launch: needs-config when that command is not absolute (never launched). setup: the Claude Code servers it
    * can be set up from (needs-config mods only; names only). setupPending: the waiting setup card.
    */
-  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null; relayRefused?: string | null } | null;
+  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null; relayRefused?: string | null; needsApproval?: { folders: string[]; signIn: boolean; blocked: { env: string; folder: string } | null; declined: boolean } | null; relayFailed?: RelayFailure | null; approvedAt?: string | null } | null;
   offers: Array<{ kind: string; title: string }>;
   desk: DeskTallyView;
   /** the shipped first-party tree differs from the pin: installing it raises a re-pin (Update) card */
@@ -327,6 +327,14 @@ export class ModsAdmin {
               setupSkipped: this.#o.setup?.skippedOf(name) ?? null,
               // #mod-mcp-relay: the relay's last readable refusal ("drive not connected", "drive remounted: approve again")
               relayRefused: this.#o.setup?.relayRefusedOf(name) ?? null,
+              // T-2026-11-29-008: NEEDS APPROVAL (a declared write root with no pin: the relay refuses it; Approve… raises
+              // the card), the cause of the last failed start, and when a card last approved this launch
+              needsApproval: (() => {
+                const a = state !== 'paused' ? (this.#o.setup?.needsApprovalOf(name) ?? null) : null;
+                return a ? { folders: a.folders, signIn: a.signIn, blocked: a.blocked, declined: a.declined } : null;
+              })(),
+              relayFailed: this.#o.setup?.relayFailedOf(name) ?? null,
+              approvedAt: this.#o.setup?.approvedAtOf(name) ?? null,
             }
           : null,
         offers: (manifest?.provides?.offers ?? []).map((o) => ({ kind: String((o as { kind?: unknown }).kind ?? ''), title: String((o as { title?: unknown }).title ?? '') })),

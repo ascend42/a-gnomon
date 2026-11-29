@@ -56,7 +56,8 @@ export const MOD_MCP_RELAY_LIMITS = Object.freeze({
 
 /** A spawn the kernel refuses (readable `why`); never a fallback. */
 export class RelayRefused extends Error {
-  constructor(readonly why: string, readonly reapprove = false) {
+  /** T-2026-11-29-008: 'needs-approval' (a server with a declared write root and no pin): the row and bar say so */
+  constructor(readonly why: string, readonly reapprove = false, readonly cause?: 'needs-approval') {
     super(why);
   }
 }
@@ -71,8 +72,8 @@ export interface RelayPort {
   /** the session roots, for roots/list */
   roots(): readonly string[];
   event(name: 'mcp.relay.started' | 'mcp.relay.failed' | 'mcp.relay.refused', data: Record<string, unknown>): void;
-  /** a refused pin re-raises the mod's setup card (request.mod.setup, prefilled; one press) */
-  reapprove?(spec: RelaySpec, why: string): void;
+  /** a refused pin, or a server that needs approval, raises the mod's setup card (request.mod.setup, prefilled; one press) */
+  reapprove?(spec: RelaySpec, why: string, cause?: 'needs-approval'): void;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(t: unknown): void;
   /** item 5: where this server's redacted stderr is kept for the session (null: the ring only) */
@@ -94,6 +95,15 @@ interface Pending {
   id: unknown;
   key: string;
   timer: unknown;
+}
+
+/** T-2026-11-29-008: the server's write roots (pinned or not yet), by env name, for the write-denied cause. */
+function writeRootsOf(spec: RelaySpec): Array<{ env: string; path: string }> {
+  const env = spec.launch.env ?? {};
+  const out: Array<{ env: string; path: string }> = [];
+  for (const w of spec.grant?.writeRoots ?? []) for (const p of [w.real, env[w.env]]) if (p) out.push({ env: w.env, path: p });
+  for (const n of spec.ungranted ?? []) if (env[n]) out.push({ env: n, path: env[n]! });
+  return out;
 }
 
 class RelayServer {
@@ -118,7 +128,7 @@ class RelayServer {
   readonly stderr: RelayStderr;
   constructor(readonly spec: RelaySpec, file: string | null) {
     // Aegis nit: an arg value may be a secret too (a token passed on the command line)
-    this.stderr = new RelayStderr({ file, secrets: [...Object.values(spec.launch.env ?? {}), ...(spec.launch.args ?? [])] });
+    this.stderr = new RelayStderr({ file, secrets: [...Object.values(spec.launch.env ?? {}), ...(spec.launch.args ?? [])], writeRoots: writeRootsOf(spec) });
   }
 }
 
@@ -291,8 +301,8 @@ export class ModMcpRelay {
       s.state = 'refused';
       s.why = refused ? e.why : `the server could not start: ${(e as Error).message ?? String(e)}`.slice(0, 300);
       s.queue = [];
-      this.#port.event(refused ? 'mcp.relay.refused' : 'mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: s.why, ...this.#tailOf(s) });
-      if (refused && e.reapprove) this.#port.reapprove?.(s.spec, e.why);
+      this.#port.event(refused ? 'mcp.relay.refused' : 'mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: s.why, ...(refused && e.cause ? { cause: e.cause } : {}), ...this.#tailOf(s) });
+      if (refused && e.reapprove) this.#port.reapprove?.(s.spec, e.why, e.cause);
       for (const key of [...s.pending.keys()]) this.#settle(s, key, rpcError(s.pending.get(key)!.id, -32603, `${s.spec.server}: ${s.why}`));
       return;
     }
@@ -385,7 +395,11 @@ export class ModMcpRelay {
     if (!this.#closed) {
       if (!s.why) s.why = `the server exited (${signal ?? `code ${code ?? '?'}`})`;
       // item 5: the event waits briefly for the last stderr bytes (a child's exit can come before its pipe's end)
-      const ev = (): void => this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'exited', ...(code !== null ? { code } : {}), ...(signal ? { signal } : {}), ...this.#tailOf(s) });
+      // T-2026-11-29-008: the cause in plain words for the row and the bar (a denied write under a write root, by env name)
+      const ev = (): void => {
+        const denied = s.stderr.writeDenied();
+        this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'exited', ...(code !== null ? { code } : {}), ...(signal ? { signal } : {}), cause: denied ? 'write-denied' : 'exited', ...(denied ? { env: denied } : {}), ...this.#tailOf(s) });
+      };
       const err = child.stderr;
       if (err && !err.readableEnded && !err.destroyed) {
         let done = false;
