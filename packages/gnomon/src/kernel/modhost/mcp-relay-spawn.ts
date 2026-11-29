@@ -53,6 +53,8 @@ export interface RelaySpawnContext {
   /** the daemon's SSH_AUTH_SOCK */
   sshAuthSock?: string;
   git?: string;
+  /** every LIVE session's roots (this one's included): the server's PATH drops entries inside any of them */
+  liveRoots?: readonly string[];
   /** the index of this server in the session (its temp dir name) */
   index: number;
   /** test seams */
@@ -98,6 +100,16 @@ export function packageRootOf(p: string): string | null {
 /** The paths a session may write (its policy's write allows), realpath'd. */
 export function sessionWritable(p: SessionPolicy): string[] {
   return [...(p.writeAllow ?? []), ...(p.allowWrite ?? [])].map((x) => x.path);
+}
+
+/** Every live session's roots (its cwd and worktree), deduped: a relayed server's PATH drops entries inside any of them. */
+export function liveSessionRoots(sessions: Iterable<{ cwd: string; worktree?: string }>, own: readonly string[] = []): string[] {
+  const out = new Set<string>(own);
+  for (const s of sessions) {
+    out.add(s.cwd);
+    if (s.worktree) out.add(s.worktree);
+  }
+  return [...out];
 }
 
 /** Make `<dir>` fresh (non-recursive mkdir; an existing entry that is not an empty owned real dir refuses). */
@@ -158,6 +170,10 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
     const env = Object.fromEntries(Object.entries(spec.launch.env).filter(([k]) => !exempt.has(k)));
     const r = launchCheck([{ id: `mod:${spec.mod}`, name: spec.server, transport: 'stdio', command: spec.launch.command, args: spec.launch.args, env, trust: 'enabled' }], { roots: ctx.roots, cwd: neutralReal, sessionPath: ctx.sessionEnv.PATH, home: ctx.userHome, platform });
     if (r.refused.length) throw new RelayRefused(`launch check: ${r.refused[0]!.why}`);
+  }
+  // 2b. EVERY server (plain too): its code may not lie in, or hold, a path the session can write; else the session could
+  // rewrite the code the server runs with its own grants (the founder's repo-checkout case: the row says what to do)
+  {
     const entry = spec.launch.args.find((a) => path.isAbsolute(a) && fs.existsSync(a));
     for (const p of [spec.launch.command, ...(entry ? [entry] : [])]) {
       const root = packageRootOf(p) ?? (() => {
@@ -169,7 +185,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
       })();
       if (!root) continue;
       const hit = writable.find((w) => within(w, root) || within(root, w));
-      if (hit) throw new RelayRefused(`the server's package (${root}) overlaps a path the session can write (${hit})`);
+      if (hit) throw new RelayRefused(`this server's code (${root}) ${within(root, hit) ? 'is inside' : 'holds'} a folder this session can change (${hit}): open the session elsewhere, or install the server outside it`);
     }
   }
   // 3. credentials
@@ -213,7 +229,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathLoose(snapshotDir) } : {}), extended: spec.extended });
   const extras: DarwinSessionExtras = { ...ctx.extras, roots: [...ctx.extras.roots, ...writeRoots], agentSockets: [...new Set([...(ctx.extras.agentSockets ?? []), ...(ctx.kernelSock && path.isAbsolute(ctx.kernelSock) ? [ctx.kernelSock] : [])])] };
   const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
-  const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
+  const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
   void attempt;
   const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
   await new Promise<void>((resolve, reject) => {

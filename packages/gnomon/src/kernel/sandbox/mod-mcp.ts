@@ -25,9 +25,16 @@
  * passthrough's decision, not this module's).
  *
  * modMcpEnv: the server env from an ALLOWLIST, never claude's env (probe item 5: claude passes its messaging token and
- * SSH_AUTH_SOCK down to stdio servers).
+ * SSH_AUTH_SOCK down to stdio servers). The kernel itself sets GNOMON_MOD_NAME=<mod id>, the marker host.ts gives a
+ * regular mod, so a relayed server can tell it is sandboxed (Constellation's sandboxedBy() then never spawns an opener
+ * with a sign-in token in its argv). The manifest's launch env can never set or override a GNOMON_* name. GNOMON_HSID
+ * is NOT passed: it is a session identifier, regular mods do not get it either, and a server needs only the marker.
+ * PATH is FILTERED (serverPath, Aegis): an entry that is empty, relative, or whose realpath overlaps a session-writable
+ * path either way round is dropped, and the realpath'd command's dir goes first; a session can then never plant an
+ * `open` (or any name the server runs) earlier on the server's PATH. A filter, not a pin: /opt/homebrew/bin etc. stay.
  */
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { buildSessionPolicy, realpathLoose, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
@@ -143,6 +150,12 @@ export interface ModMcpEnvInput {
   /** the session env the kernel built for claude (never claude's own, which adds its handles) */
   sessionEnv: Readonly<Record<string, string | undefined>>;
   userHome: string;
+  /** the mod id: the kernel sets GNOMON_MOD_NAME to it (never the manifest, never the person) */
+  modName: string;
+  /** the server's command (its realpath'd dir leads PATH) */
+  command: string;
+  /** the paths the session may write (sessionWritable(sessionPolicy)); PATH entries overlapping one are dropped */
+  sessionWritable: readonly string[];
   /** the override's env values (validated; write-root values included) */
   launchEnv: Readonly<Record<string, string>>;
   /** claude's launch cwd: the worktree if there is one, else the session cwd */
@@ -151,6 +164,26 @@ export interface ModMcpEnvInput {
   tmpDir?: string;
   /** a credential grant: the snapshot gitconfig and the agent socket the server may use */
   git?: { globalConfig: string; sshAuthSock?: string };
+}
+
+const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b.endsWith('/') ? b : `${b}/`) || b.startsWith(a.endsWith('/') ? a : `${a}/`);
+
+/** The server's PATH: the session PATH less empty, relative and session-writable entries (realpath'd), command dir first. */
+export function serverPath(sessionPath: string | undefined, command: string, sessionWritable: readonly string[]): string {
+  // the shared temp dirs by their host names too (/tmp, /var/tmp: /private/… on darwin, themselves on Linux)
+  const writable = [...sessionWritable, ...WRITE_TEMP_PATHS, '/tmp', '/var/tmp'].map((w) => realpathLoose(w));
+  const keep = (dir: string): string | null => {
+    if (!dir || !path.isAbsolute(dir)) return null;
+    const real = realpathLoose(dir);
+    return writable.some((w) => overlaps(real, w)) ? null : real;
+  };
+  const out: string[] = [];
+  const add = (d: string | null): void => {
+    if (d && !out.includes(d)) out.push(d);
+  };
+  if (path.isAbsolute(command)) add(keep(path.dirname(realpathLoose(command))));
+  for (const d of (sessionPath ?? '').split(':')) add(keep(d));
+  return out.join(':');
 }
 
 export function modMcpEnv(i: ModMcpEnvInput): Record<string, string> {
@@ -163,6 +196,8 @@ export function modMcpEnv(i: ModMcpEnvInput): Record<string, string> {
   if (i.extended && i.tmpDir) out.TMPDIR = i.tmpDir;
   else if (typeof i.sessionEnv.TMPDIR === 'string') out.TMPDIR = i.sessionEnv.TMPDIR;
   for (const [k, v] of Object.entries(i.launchEnv)) if (!/^GNOMON_/i.test(k)) out[k] = v;
+  out.GNOMON_MOD_NAME = i.modName; // after the launch env, so nothing from the manifest can stand in its place
+  out.PATH = serverPath(i.sessionEnv.PATH, i.command, i.sessionWritable); // after the launch env too: always the filtered form
   out.CLAUDE_PROJECT_DIR = i.projectDir;
   if (i.extended) {
     out.GIT_TERMINAL_PROMPT = '0';

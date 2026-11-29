@@ -47,7 +47,15 @@ components:
       SSH_AUTH_SOCK and known-form IdentityAgent sockets, and exec+read of the
       snapshot's git-credential-osxkeychain, after the credential denies.
       modMcpEnv is an allowlist (claude's messaging token and SSH_AUTH_SOCK
-      never pass), CLAUDE_PROJECT_DIR = the worktree else the cwd, git hooks
+      never pass), the kernel sets GNOMON_MOD_NAME=<mod id> (the regular-mod
+      marker, so a relayed server knows it is sandboxed; no launch-env
+      GNOMON_* name is ever kept, and GNOMON_HSID is never passed), PATH =
+      serverPath(): the session PATH less empty, relative and realpath'd
+      entries overlapping a session-writable path either way round (the
+      shared temp dirs by their host names too: /tmp, /var/tmp), the
+      realpath'd command dir first (a filter, not a pin; attack-tested with
+      planted `open`s under sandbox-exec),
+      CLAUDE_PROJECT_DIR = the worktree else the cwd, git hooks
       /fsmonitor off, safe.bareRepository=explicit, protocol.ext.allow=never.
       Non-darwin refuses sandbox-unavailable. Aegis review I1: an extended
       server read+write-denies every non-root session-writable path

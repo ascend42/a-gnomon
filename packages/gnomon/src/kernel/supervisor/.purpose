@@ -26,7 +26,10 @@ components:
       keeps the control error. Each spawn derives the mod-mcp profile from the
       session's own policyInput, is tracked as kind mcp-server, and logs
       session.sandbox{phase:'mod-mcp-profile', server, profileHash,
-      policyHash, extended, writeRoots (env names), credentials}. At session
+      policyHash, extended, writeRoots (env names), credentials}. Each spawn
+      passes liveRoots = liveSessionRoots(#sessions, this session's roots),
+      read at spawn, so the server's PATH drops every live session's roots.
+      At session
       exit the relay closes (process groups killed) and its dirs go.
       MCP_TOOL_TIMEOUT is not set (process-wide; kernel verbs wait on cards
       inside a tools/call). local-session's mcpPolicy uses the one mod-mcp

@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mergeDeskMcp, readMcpGrants, readMcpOverrides, relayedOn, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
+import { launchHashOf, mergeDeskMcp, readMcpGrants, readMcpOverrides, relayedOn, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
 import { ModSetup } from '../src/kernel/desk/mcp-setup.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { readManifest, validateMcpUserConfig, type ManifestMcp } from '../src/kernel/manifest/manifest.js';
@@ -47,7 +47,7 @@ describe('#mod-mcp-relay on win32: no relay, plain stays stdio, extended is refu
     const mod: DeskMod = { name: 'gnomon.neurons', manifest: manifest().manifest, tier: 'first-party' };
     const overrides = { 'gnomon.neurons': { command: NODE, args: ['C:\\n\\main.js', 'mcp'], env: { NEURONS_VAULT: VAULT } } };
     const plain = mergeDeskMcp({}, [mod], { overrides, relay: relayedOn('win32'), platform: 'win32' });
-    expect(plain.servers.gm_gnomon_neurons).toEqual({ type: 'stdio', command: NODE, args: ['C:\\n\\main.js', 'mcp'], env: { NEURONS_VAULT: VAULT } });
+    expect(plain.servers.gm_gnomon_neurons).toEqual({ type: 'stdio', command: NODE, args: ['C:\\n\\main.js', 'mcp'], env: { NEURONS_VAULT: VAULT, GNOMON_MOD_NAME: 'gnomon.neurons' } });
     expect(plain.relayed).toEqual([]);
     const pin = { env: 'NEURONS_VAULT', real: VAULT, dev: 1, ino: 2, mount: '/', fstype: 'ntfs' };
     const ext = mergeDeskMcp({}, [mod], { overrides, grants: { 'gnomon.neurons': { writeRoots: [pin], credentials: ['git'] } }, relay: relayedOn('win32'), platform: 'win32' });
@@ -56,6 +56,19 @@ describe('#mod-mcp-relay on win32: no relay, plain stays stdio, extended is refu
     expect(ext.skipped).toEqual([{ mod: 'gnomon.neurons', server: 'gm_gnomon_neurons', why: 'sandbox-unavailable' }]);
   });
 
+  it('the win32 stdio entry carries the kernel-set GNOMON_MOD_NAME; a launch GNOMON_* name never stands; the marker feeds no launch hash', () => {
+    const mod: DeskMod = { name: 'gnomon.neurons', manifest: manifest().manifest, tier: 'first-party' };
+    const key = Buffer.alloc(32, 7);
+    const launch = { command: NODE, args: ['C:\\n\\main.js', 'mcp'], env: { NEURONS_VAULT: VAULT } };
+    const r = mergeDeskMcp({}, [mod], { overrides: { 'gnomon.neurons': launch }, relay: relayedOn('win32'), platform: 'win32', launchKey: key });
+    expect((r.servers.gm_gnomon_neurons as { env: Record<string, string> }).env).toEqual({ NEURONS_VAULT: VAULT, GNOMON_MOD_NAME: 'gnomon.neurons' });
+    // the hash is the launch's own, as before the marker: an existing approval still matches, no card is re-raised
+    expect(r.added[0]!.launchHash).toBe(launchHashOf(launch, key, { writeRoots: [], credentials: [] }));
+    // an override naming GNOMON_* is not honoured at all (the env denylist): the spoofed value never reaches mcp.json
+    const spoof = mergeDeskMcp({}, [mod], { overrides: { 'gnomon.neurons': { ...launch, env: { NEURONS_VAULT: VAULT, GNOMON_MOD_NAME: 'spoofed', gnomon_hsid: 'x' } } }, relay: false, platform: 'win32', launchKey: key });
+    expect(JSON.stringify(spoof.servers)).not.toContain('spoofed');
+    expect(spoof.skipped).toEqual([{ mod: 'gnomon.neurons', server: 'gm_gnomon_neurons', why: 'needs-config' }]);
+  });
   it('an extended spawn and the mod-mcp launch plan both refuse sandbox-unavailable on win32', async () => {
     const root = tmp();
     const home = path.join(root, 'gnomon');
