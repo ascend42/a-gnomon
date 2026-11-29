@@ -81,7 +81,17 @@ export const CARD_DECISIONS = [
 ] as const;
 export type CardDecision = (typeof CARD_DECISIONS)[number];
 
-export const PRESENCE_VALUES = ['fresh', 'cached', 'cli', 'voice-armed'] as const;
+/**
+ * 8.2:click (TD-2026-11-29-496 (3), the one batched clientApiId move): `click` = a macOS click-key decision while Touch
+ * ID is off (approval.decide{presence:'click', clickKeyId}); no presence was proved for that card, the click key signed it.
+ */
+export const PRESENCE_VALUES = ['fresh', 'cached', 'cli', 'voice-armed', 'click'] as const;
+/** 8.2:click: request.presence.mode{op}: off raises the ONE root card, on narrows (no presence), arm takes one password per launch. */
+export const PRESENCE_MODE_OPS = ['off', 'on', 'arm'] as const;
+/** 8.2:click: approval.presence.mode{cause}: what set the mode (human, a missing or mismatched row at kernel start, a quarantine). */
+export const PRESENCE_MODE_CAUSES = ['human', 'row-missing', 'helper-unreadable'] as const;
+/** 8.2:click: approval.click.revoked{cause}: why the kernel dropped a click key. */
+export const CLICK_REVOKE_CAUSES = ['closed', 'mode-on', 'screen-lock', 'display-sleep', 'system-sleep', 'user-switch', 'helper-exit', 'sign-failed'] as const;
 export const VIA_VALUES = ['gui', 'wrapper', 'cli', 'client', 'voice', 'link'] as const;
 export const VOICE_ELIGIBILITY = ['none', 'reversible', 'gate', 'judgment'] as const;
 export const VOICE_INELIGIBLE_REASONS = ['hand-only', 'class', 'flagged', 'voice-phrase', 'policy'] as const;

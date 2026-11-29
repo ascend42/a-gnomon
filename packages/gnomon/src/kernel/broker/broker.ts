@@ -84,9 +84,10 @@ import { consumeBoundPresence, PresenceToken, presenceBindingDigest, requestPres
 import type { RootAuthority } from '../identity/root-authority.js';
 import { RootUnavailableError } from '../identity/root-authority.js';
 import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, type DecisionBatchResult, type DecisionSignRequest, type DecisionSignResult } from '../identity/hardware.js';
-import { clickKindOf, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
+import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
+import type { ClickMode } from './click-mode.js';
 import { versionAtLeast } from '../identity/helper.js';
-import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, validDecisions, type DecisionClass } from './classes.js';
+import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
 import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from './unlock.js';
 import { SESSION_DISARM_REASON } from './arm-custody.js';
@@ -336,6 +337,12 @@ export interface DecideContext {
   deviceId?: string;
   /** Is the connection still open? Checked before an unlock opens and before approval.decide (default: live). */
   isLive?: () => boolean;
+  /**
+   * S4 B1 (TD-2026-11-29-496 (1)): the connection's launch token was minted on the wrapper channel and loaded by the
+   * wrapper (web/endpoint.ts). Kernel-set from the token binding, never a client value; only such a connection may arm
+   * click mode or hold a click key.
+   */
+  appBound?: boolean;
 }
 
 interface CardRecord {
@@ -442,6 +449,8 @@ export interface BrokerOptions {
   provenanceOf?: (connId: string) => CliProvenance | null;
   /** live session pgids (#supervisor, M1.7): a CLI decision from inside a session's job is suspect */
   liveSessionPgids?: () => ReadonlySet<number>;
+  /** S4 (#click-approvals, macOS): Touch ID off. Absent = no click path (Windows keeps its clickClass key). */
+  click?: ClickMode;
 }
 
 const APPROVE_KEYS = ['cardId', 'decision', 'note', 'decisionSig', 'via', 'voice', 'scope'] as const;
@@ -613,7 +622,7 @@ export class ApprovalBroker {
     // 8.0:local-lane C5'a2: a brokered card the kernel offered the tool scope on carries its bindHash on the request row
     // too (the row holds no detail), so #always-rules forms a tool rule only for the binding this card showed
     const bindHash = Array.isArray(input.detail.toolScopes) && (input.detail.toolScopes as unknown[]).includes('tool') ? brokeredBindHashOf(input.detail) : null;
-    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}) }, input.hsid ? { session: input.hsid } : {});
+    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}), ...(input.kind === 'strictness' && typeof input.detail.op === 'string' ? { op: input.detail.op } : {}) }, input.hsid ? { session: input.hsid } : {});
     if (input.standingGrant && input.kind !== 'grant') throw fail('BAD_REQUEST', 'bad-params', 'standingGrant is a grant card');
     this.#cards.set(cardId, { card, detail: input.detail, ...(input.standingGrant ? { standingGrant: true } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(input.presence ? { presence: input.presence } : {}), ...(input.effect ? { effect: input.effect } : {}), ...(input.prepare ? { prepare: input.prepare } : {}), ...(input.rootDecisions ? { rootDecisions: [...input.rootDecisions] } : {}), ...(input.decisions ? { decisions: [...input.decisions] } : {}), ...(input.checkNote ? { checkNote: input.checkNote } : {}), ...(input.privateNote ? { privateNote: true } : {}), ...(typeof input.maxNoteChars === 'number' && input.maxNoteChars > NOTE_MAX_CHARS ? { maxNoteChars: Math.min(input.maxNoteChars, NOTE_ABS_MAX_CHARS) } : {}), ...(input.ruleScope ? { ruleScope: { repoKey: input.ruleScope.repoKey } } : {}), ...(input.alwaysFresh === true ? { alwaysFresh: true } : {}), ...((): { bashArgv?: string[] } => { const a = input.ruleScope ? bashArgvOf(input.kind, input.tool, input.toolInput) : null; return a ? { bashArgv: a } : {}; })(), ...(input.handOnly || (input.kind === 'gate-class' && input.detail?.target === 'claude-binary') ? { handOnly: true } : {}), waiters: [] });
     return card;
@@ -708,7 +717,7 @@ export class ApprovalBroker {
    * one session. Tightening is written with presence `none`; a loosening only from its strictness card's effect,
    * after fresh presence. Must reject if the row was not written (the caller changes nothing then).
    */
-  async modeSet(p: { scope: { repo: string; hsid: string | null }; from: string; to: string; by: Record<string, unknown>; presence: 'none' | 'fresh' | `standing:${string}` }, ids: { connId?: string; session?: string } = {}): Promise<void> {
+  async modeSet(p: { scope: { repo: string; hsid: string | null }; from: string; to: string; by: Record<string, unknown>; presence: 'none' | 'fresh' | 'click' | `standing:${string}` }, ids: { connId?: string; session?: string } = {}): Promise<void> {
     await this.#o.log('approval.mode.set', { scope: { repo: p.scope.repo, ...(p.scope.hsid ? { hsid: p.scope.hsid } : {}) }, from: p.from, to: p.to, by: p.by, presence: p.presence }, ids);
   }
 
@@ -764,6 +773,7 @@ export class ApprovalBroker {
    */
   async connectionClosed(connId: string): Promise<void> {
     this.#cooldownFrom.delete(connId); // L2 state is per connection; a connId is never reused
+    await this.#o.click?.closed(connId, 'closed'); // S4: the helper's conn.close (below) drops the click key too
     const had = this.unlocks.drop(connId);
     if (this.#approvals.connectionClosed) await this.#approvals.connectionClosed(connId).catch(() => undefined);
     else await this.#dropHelperUnlock(connId);
@@ -777,6 +787,7 @@ export class ApprovalBroker {
 
   /** The helper exited: every unlock it held is gone (§3.1 failure modes); the next decision on each connection prompts again. */
   async helperExited(): Promise<void> {
+    await this.#o.click?.revokeAll('helper-exit');
     for (const connId of this.unlocks.connIds()) {
       if (this.unlocks.drop(connId)) await this.#droppedRow(connId, 'helper-exit').catch(() => undefined);
     }
@@ -789,6 +800,7 @@ export class ApprovalBroker {
    * logs approval.unlock.dropped{reason: 'screen-lock'} (every session cause, as for the disarm rows).
    */
   async helperSessionEnded(cause: HelperSessionCause): Promise<void> {
+    await this.#o.click?.revokeAll(SESSION_DISARM_REASON[cause] as 'screen-lock');
     for (const connId of this.unlocks.connIds()) {
       if (this.unlocks.drop(connId)) await this.#droppedRow(connId, SESSION_DISARM_REASON[cause], { cause }).catch(() => undefined);
     }
@@ -973,7 +985,26 @@ export class ApprovalBroker {
     // Never for root class, a hand-only card or withdraw; the decisionSig is still the approvals key's (the helper
     // signs under the device's cached unlock, which the grant's touch kept; no unlock ⇒ the normal prompt below).
     let standing: StandingMatch | null = null;
-    if (this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly) {
+    // S4 (#click-approvals, TD-2026-11-29-496): Touch ID off, an armed app-bound connection, a decision in the macOS
+    // click table: the helper's click key signs the approve:v2 preimage with no presence. Any refusal or failure falls
+    // through to the normal presence path below, never a silent approval.
+    let click: { keyId: string; cardKind: string; cardClass: string } | null = null;
+    if (helperSigns && !isCli && this.#clickRefusal(ctx, r, decision, cls, scope) === null) {
+      const keyId = await this.#o.click!.keyFor({ connId: ctx.connId, principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}), ...(ctx.appBound ? { appBound: true } : {}) });
+      if (keyId) {
+        const cardKind = clickKindOf({ kind: String(card.kind), detail: r.detail });
+        const cardClass = clickClassOf(card);
+        const field7 = usesDecisionV2(decision) ? answerDigest(String(p.note)) : decision === 'always' ? clickScopeDigest(scope) : undefined;
+        const preimage = clickApproveMessage({ cardId, cardKind, cardClass, decision, contentHash: card.contentHash, approver: ctx.principal, ...(field7 ? { answerDigest: field7 } : {}) });
+        try {
+          decisionSig = await this.#o.click!.sign({ connId: ctx.connId, principalClass: ctx.principalClass, credential: ctx.credential }, keyId, preimage);
+          click = { keyId, cardKind, cardClass };
+        } catch {
+          click = null; // the key was revoked (approval.click.revoked{cause:'sign-failed'}); presence decides
+        }
+      }
+    }
+    if (!click && this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly) {
       const m = this.#standing.match(ctx, card, decision, r.detail, r.ruleScope?.repoKey ?? null);
       if (m && !helperSigns) standing = m; // a client-supplied decisionSig was verified above
       else if (m && (await this.#useUnlock(uk, ctx.connId)) === 'ok') {
@@ -990,7 +1021,7 @@ export class ApprovalBroker {
     }
     // F6: the grant card's own touch keeps the device's unlock, so the standing uses it mints can be signed
     const keepForGrant = r.standingGrant === true;
-    if (!standing && helperSigns && cls === 'cached' && !isCli && (await this.#useUnlock(uk, ctx.connId)) === 'ok') {
+    if (!click && !standing && helperSigns && cls === 'cached' && !isCli && (await this.#useUnlock(uk, ctx.connId)) === 'ok') {
       try {
         decisionSig = (await this.#approvals.signDecision!({ connId: ctx.connId, unlockKey: uk, approver: ctx.principal, message, mode: 'cached' })).decisionSig;
         helperCached = true;
@@ -1008,7 +1039,9 @@ export class ApprovalBroker {
     }
     let rootSig: { signer: string; sig: string } | null = null;
     let rowSigs: Array<{ signer: string; sig: string }> | undefined;
-    if (batch) {
+    if (click) {
+      presence = 'click';
+    } else if (batch) {
       // TD-2026-10-20-514: ONE fresh prompt: decisionSig + presence + the decision row + every prepared row
       const hadUnlock = this.unlocks.has(uk);
       const prompt = this.#promptOf(r, decision, ctx, cls, scope);
@@ -1128,7 +1161,7 @@ export class ApprovalBroker {
     // Aegis A3: claimed SYNCHRONOUSLY after the re-check — no expire() can interleave from here to the settle
     r.claim = decision;
     try {
-      await this.#decideAndApply(r, ctx, p, { scope, cardId, decision, decisionSig, presence, via, cli, prov, cls, isCli, token, rootSig, card, standing, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}), ...(decisionRow ? { decisionRow } : {}) });
+      await this.#decideAndApply(r, ctx, p, { scope, cardId, decision, decisionSig, presence, via, cli, prov, cls, isCli, token, rootSig, card, standing, click, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}), ...(decisionRow ? { decisionRow } : {}) });
     } catch (err) {
       delete r.claim; // the row or the effect failed: the card stays pending (approval.decide is a record, never authority)
       throw err;
@@ -1147,12 +1180,13 @@ export class ApprovalBroker {
     r: CardRecord,
     ctx: DecideContext,
     p: Record<string, unknown>,
-    d: { scope: ShownScope | null; cardId: string; decision: string; decisionSig: string; presence: string; via: string; cli: unknown; prov: CliProvenance | null; cls: DecisionClass; isCli: boolean; token: PresenceToken | null; rootSig: { signer: string; sig: string } | null; card: CardV1; standing: StandingMatch | null; rowSigs?: Array<{ signer: string; sig: string }>; prepared?: PreparedRows; decisionRow?: DecisionRowV2 },
+    d: { scope: ShownScope | null; cardId: string; decision: string; decisionSig: string; presence: string; via: string; cli: unknown; prov: CliProvenance | null; cls: DecisionClass; isCli: boolean; token: PresenceToken | null; rootSig: { signer: string; sig: string } | null; card: CardV1; standing: StandingMatch | null; click?: { keyId: string; cardKind: string; cardClass: string } | null; rowSigs?: Array<{ signer: string; sig: string }>; prepared?: PreparedRows; decisionRow?: DecisionRowV2 },
   ): Promise<void> {
     const { scope, cardId, decision, decisionSig, presence, via, cli, prov, cls, isCli, token, rootSig, card, standing, rowSigs, prepared, decisionRow } = d;
+    const click = d.click ?? null;
     await this.#o.log(
       'approval.decide',
-      { cardId, decision, by: ctx.principal, decisionSig, presence, via, connId: ctx.connId, cli, contentHash: card.contentHash, ...(scope ? { scope: scope.kind === 'prefix' ? { kind: 'prefix', prefix: scope.prefix } : { kind: scope.kind } } : {}), ...(standing ? { device: unlockKeyOf(ctx) } : {}), ...(rootSig ? { rootSig } : {}), ...(decisionRow ? { rowsDigest: decisionRow.rowsDigest, rootKind: decisionRow.cardKind } : {}), ...(p.note ? (r.privateNote ? { noteHash: `sha256:${createHash('sha256').update(String(p.note), 'utf8').digest('hex')}`, noteBytes: Buffer.byteLength(String(p.note), 'utf8') } : { note: p.note }) : {}) },
+      { cardId, decision, by: ctx.principal, decisionSig, presence, via, connId: ctx.connId, cli, contentHash: card.contentHash, ...(scope ? { scope: scope.kind === 'prefix' ? { kind: 'prefix', prefix: scope.prefix } : { kind: scope.kind } } : {}), ...(standing ? { device: unlockKeyOf(ctx) } : {}), ...(click ? { clickKeyId: click.keyId, cardKind: click.cardKind, cardClass: click.cardClass } : {}), ...(rootSig ? { rootSig } : {}), ...(decisionRow ? { rowsDigest: decisionRow.rowsDigest, rootKind: decisionRow.cardKind } : {}), ...(p.note ? (r.privateNote ? { noteHash: `sha256:${createHash('sha256').update(String(p.note), 'utf8').digest('hex')}`, noteBytes: Buffer.byteLength(String(p.note), 'utf8') } : { note: p.note }) : {}) },
       { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) },
     );
     // F6: the notify row of a standing use, right after the record it notifies about (the GUI's feed + Revoke)
@@ -1162,9 +1196,9 @@ export class ApprovalBroker {
       // TD-2026-11-29-483: a Claude Code MCP tool rule has no bindHash (the rule folds its op from the request row)
       const bh = brokeredBindHashOf(r.detail);
       const match = scope?.kind === 'prefix' ? { match: 'prefix', prefix: scope.prefix } : scope?.kind === 'file' ? { match: 'file', path: scope.path } : scope?.kind === 'repo-edits' ? { match: 'repo-edits' } : scope?.kind === 'tool' ? { match: 'tool', ...(bh ? { bindHash: bh } : {}) } : { matchExact: true };
-      await this.#o.log('approval.rule.learned', { cardId, tool: r.tool ?? null, ...match, presence, repoKey: r.ruleScope?.repoKey ?? null }, { connId: ctx.connId });
+      await this.#o.log('approval.rule.learned', { cardId, tool: r.tool ?? null, ...match, presence, ...(click ? { clickKeyId: click.keyId } : {}), repoKey: r.ruleScope?.repoKey ?? null }, { connId: ctx.connId });
     }
-    for (const why of this.#suspicions(ctx, isCli, prov, presence, cls)) {
+    for (const why of this.#suspicions(ctx, isCli, prov, presence, cls, r, decision, scope)) {
       await this.#o.log('approval.suspect', { cardId, connId: ctx.connId, why, provenance: cli }, { connId: ctx.connId });
     }
     if (r.effect) {
@@ -1312,14 +1346,45 @@ export class ApprovalBroker {
     return fail('FORBIDDEN', 'presence', `presence was not proved for ${card.cardId} (${why})`, { cardId: card.cardId });
   }
 
+  /**
+   * S4: why this decision is NOT a click now (null = it is). The kernel picks the path, never the GUI. Never: no click
+   * mode, Windows (its own clickClass path), the CLI, a connection that is not app-bound and armed, a root-class or
+   * withdraw decision, a hand-only card, a decision outside MAC_CLICK_DECISIONS (inside the helper allowlist), or an
+   * always alwaysClassOf keeps fresh (repo-edits, a tainted, peer or loop session).
+   */
+  #clickRefusal(ctx: DecideContext, r: CardRecord, decision: string, cls: DecisionClass, scope: ShownScope | null): string | null {
+    const cm = this.#o.click;
+    if (!cm || this.#approvals.clickClass === true) return 'no click mode';
+    if (ctx.credential !== 'gui') return 'a CLI decision is never a click';
+    if (!cm.ready({ connId: ctx.connId, principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}), ...(ctx.appBound ? { appBound: true } : {}) })) return 'not an armed app-bound connection with Touch ID off';
+    if (cls === 'root' || cls === 'none') return 'a root-class decision is never a click';
+    if (r.handOnly) return 'a hand-only card is never a click';
+    if (r.standingGrant) return 'a standing grant is never a click';
+    const kind = clickKindOf({ kind: String(r.card.kind), detail: r.detail });
+    const why = macClickRefusal({ kind, decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+    if (why) return why;
+    // TD-2026-11-29-483's gate, shared: an always stays a click only where its class stays cached
+    if (decision === 'always') {
+      const base = baseClass(String(r.card.kind), decision, (r.card.flags ?? []) as string[]);
+      if (base !== 'cached' || alwaysClassOf(base, decision, { scopeKind: scope?.kind ?? null, alwaysFresh: r.alwaysFresh === true }) !== 'cached') return 'this always takes fresh presence';
+    }
+    return null;
+  }
+
   /** approval.suspect `why` values (the spec names these in prose only; not added to the registered reason enum, see report). */
-  #suspicions(_ctx: DecideContext, isCli: boolean, prov: CliProvenance | null, presence: string, cls: DecisionClass): string[] {
+  #suspicions(_ctx: DecideContext, isCli: boolean, prov: CliProvenance | null, presence: string, cls: DecisionClass, r: CardRecord, decision: string, scope: ShownScope | null): string[] {
     const out: string[] = [];
     if (isCli && !prov) out.push('cli-provenance-unknown');
     if (prov && prov.tty === null) out.push('no-tty');
     if (prov && this.#o.liveSessionPgids?.().has(prov.pgid)) out.push('cli-ancestry-session');
     if (presence === 'cached' && cls !== 'cached') out.push('unlock-beyond-class');
-    if (presence === 'click' && cls !== 'cached') out.push('click-beyond-class'); // Aegis W4-A L2
+    // Aegis W4-A L2, renamed by the S4 ruling §5: a click outside its table (Windows: CLICK_KINDS on the cached class;
+    // macOS: MAC_CLICK_DECISIONS), never the class alone (a fresh-class decision is a legitimate macOS click)
+    if (presence === 'click') {
+      const winOk = cls === 'cached' && CLICK_KINDS.includes(String(r.card.kind));
+      const macOk = macClickRefusal({ kind: clickKindOf({ kind: String(r.card.kind), detail: r.detail }), decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS }) === null;
+      if (this.#approvals.clickClass === true ? !winOk : !macOk) out.push('click-beyond-table');
+    }
     return out;
   }
 

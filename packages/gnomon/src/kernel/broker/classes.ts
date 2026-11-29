@@ -75,6 +75,63 @@ export const M16_RAISABLE_KINDS: readonly CardKind[] = Object.freeze(['permissio
 export const CLICK_KINDS: readonly string[] = Object.freeze(['permission', 'ask-user', 'plan']);
 
 /**
+ * S4 (TD-2026-11-29-496 (2), Aegis click ruling §1): the macOS CLICK table, keyed by (kind, decision). While Touch ID is
+ * off, a decision listed here is a click (the helper's click key, no presence) on an app-bound connection; every other
+ * decision keeps its presence path. The helper's own allowlist (decision-batch.ts CLICK_APPROVABLE_KINDS, mirror of
+ * ClickKey.swift clickApprovableKinds) is the OUTER bound: every kind here is in it (tested). The founder kept
+ * TD-2026-10-29-894's wider list on top of Aegis's table: run-mode loosening (strictness allow, op mode.loosen only),
+ * cloud fallback, peer shares (voice-share allow, handoff accept) and declassify accept. Never here: a root kind,
+ * voice-arm, gate-class allow, daemon-stop accept, strictness allow for any op but mode.loosen (voice.widen, voice.enrol).
+ * Windows keeps CLICK_KINDS (above), untouched.
+ */
+export const MAC_CLICK_DECISIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  permission: Object.freeze(['allow', 'deny', 'always']),
+  'ask-user': Object.freeze(['answer']),
+  plan: Object.freeze(['approve-plan', 'reject']),
+  incident: Object.freeze(['accept', 'reject']),
+  reconsider: Object.freeze(['extend', 'restart', 'reject']),
+  budget: Object.freeze(['resume', 'deny']),
+  knot: Object.freeze(['resolve', 'deny']),
+  tend: Object.freeze(['accept', 'reject']),
+  verdict: Object.freeze(['accept', 'reject']),
+  'merge-conflict': Object.freeze(['resolve', 'deny']),
+  'loop-choice': Object.freeze(['continue', 'stop']),
+  'gate-class': Object.freeze(['deny']),
+  'daemon-stop': Object.freeze(['reject']),
+  // TD-2026-11-29-496 (2): the wider list kept from TD-2026-10-29-894
+  strictness: Object.freeze(['allow', 'deny']),
+  fallback: Object.freeze(['fallback-cloud', 'deny']),
+  'voice-share': Object.freeze(['allow', 'deny']),
+  handoff: Object.freeze(['accept', 'reject']),
+  declassify: Object.freeze(['accept', 'reject']),
+});
+/** The deny-direction decisions: a click even on a card flagged irreversible or peer (Aegis §1). */
+export const CLICK_DENY_DECISIONS: readonly string[] = Object.freeze(['deny', 'reject', 'stop']);
+/** TD-2026-11-29-496 (2): the peer shares the founder kept as clicks, the only non-deny clicks on a peer-flagged card. */
+const PEER_SHARE_CLICKS: Readonly<Record<string, string>> = Object.freeze({ handoff: 'accept', 'voice-share': 'allow', declassify: 'accept' });
+/** The one strictness op whose allow is a click (run-mode loosening); voice.widen and voice.enrol keep presence. */
+export const CLICK_STRICTNESS_OP = 'mode.loosen';
+
+/**
+ * The (kind, decision) rule of the macOS click table, shared by the broker (decide) and replay (Aegis §5): null = the
+ * table allows a click. `kind` is the click kind (decision-batch.ts clickKindOf, so a voice enrolment on a strictness
+ * card is `voice.enrol` and never in the table). `outer` is the helper allowlist. The broker adds what replay cannot
+ * see: the connection (app-bound, never the CLI), the class (never root) and alwaysClassOf (repo-edits, tainted, loop).
+ */
+export function macClickRefusal(o: { kind: string; decision: string; flags?: readonly string[]; op?: string | null; scopeKind?: string | null; outer: readonly string[] }): string | null {
+  if (!o.outer.includes(o.kind)) return 'outside the helper click allowlist';
+  const allowed = MAC_CLICK_DECISIONS[o.kind];
+  if (!allowed || !allowed.includes(o.decision)) return 'click-beyond-table';
+  if (o.kind === 'strictness' && o.decision === 'allow' && o.op !== CLICK_STRICTNESS_OP) return 'a strictness allow is a click only for run-mode loosening';
+  const flags = o.flags ?? [];
+  const deny = CLICK_DENY_DECISIONS.includes(o.decision);
+  if (!deny && flags.includes('irreversible')) return 'a non-deny decision on an irreversible card is never a click';
+  if (!deny && flags.includes('peer') && PEER_SHARE_CLICKS[o.kind] !== o.decision) return 'a non-deny decision on a peer card is never a click (peer shares aside)';
+  if (o.decision === 'always' && o.scopeKind === 'repo-edits') return 'a repo-edits always is never a click';
+  return null;
+}
+
+/**
  * Decisions that create a standing rule (B8 as amended by TD-2026-11-29-483: never under a voice arm; `install` never
  * under a cached unlock; a permission `always` on an exact, prefix, file or non-destructive tool scope may ride the
  * device's cached unlock, every other `always` takes fresh presence or the root key).

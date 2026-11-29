@@ -73,7 +73,10 @@
 import { canonicalJson, EVENT_KINDS, isPlainObject, parseApproveScope, scopeDigest, sha256Tagged } from '@a-company/gnomon-contracts';
 import { verifyLog, type VerifiedRow, type VerifyLogOptions, type VerifyReport } from './kernel-log.js';
 import { contentHashOf } from '../broker/card.js';
-import { clickApproveMessage, clickCardRefusal, clickClassOf, clickKindOf, decisionRowV2, rowsDigestOf, type ClickCardRecord } from '../identity/decision-batch.js';
+import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickCardRefusal, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, rowsDigestOf, type ClickCardRecord } from '../identity/decision-batch.js';
+import { macClickRefusal } from '../broker/classes.js';
+import { PresenceModeFold } from '../broker/click-mode.js';
+import { clickKeyId } from './signer.js';
 import { LOOP_REPLAY_KINDS, replayLoopRuns, type LoopReplayRun } from '../loops/ledger.js';
 import { answerDigest, approveMessage, decisionMessage, usesDecisionV2, type KeyRing } from './signer.js';
 
@@ -183,7 +186,13 @@ export function foldReplay(rows: Iterable<Row>): { projection: ReplayProjection;
 }
 
 /** Divergences of the decisionSig check (P8-D98). */
-export type DecisionSigDivergence = 'decision-sig-bad' | 'decision-sig-v1-after-cutover' | 'decision-sig-unverifiable' | 'decision-sig-click-refused' | 'card-duplicate';
+export type DecisionSigDivergence = 'decision-sig-bad' | 'decision-sig-v1-after-cutover' | 'decision-sig-unverifiable' | 'decision-sig-click-refused' | 'card-duplicate' | ClickDivergence;
+/**
+ * S4 (Aegis click ruling §5, B3): a click key is registered ONLY from an approval.click.opened row that cites the live
+ * root-signed mode-off row (PresenceModeFold). A click decision before its key's opened row, after its revoked row,
+ * after a mode-on row, or outside the macOS click table (incl. a non-deny on a peer card) is a divergence.
+ */
+export type ClickDivergence = 'click-opened-unbacked' | 'click-key-unopened' | 'click-key-revoked' | 'click-after-mode-on' | 'click-beyond-table';
 
 /** The P8-D98 reservation tag: a kind carrying it is written only by a P8-D98 kernel (a cutover marker). */
 const D98_TAG = '8.0:P8-D98';
@@ -202,9 +211,38 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
   const divergences: ReplayDivergence[] = [];
   let cutoverSeq: number | undefined;
   /** Aegis S2 M-1: the logged card records, so a click decision is checked against the card it names */
-  const cards = new Map<string, ClickCardRecord>();
+  const cards = new Map<string, ClickCardRecord & { op?: string }>();
+  const modes = new PresenceModeFold();
+  /** click keyId → its state in the log (S4 B3) */
+  const clickKeys = new Map<string, 'live' | 'revoked' | 'mode-on'>();
   for (const r of rows) {
     if (cutoverSeq === undefined && isD98Kind(r.kind)) cutoverSeq = r.seq;
+    if (r.kind === 'approval.request' || r.kind === 'approval.decide' || r.kind === 'approval.presence.mode' || r.kind === 'approval.click.opened' || r.kind === 'approval.click.revoked') {
+      let cp: Record<string, unknown> = {};
+      try {
+        const e = JSON.parse(r.envelope) as Record<string, unknown>;
+        cp = isPlainObject(e.payload) ? (e.payload as Record<string, unknown>) : {};
+      } catch {
+        // foldReplay reports a malformed envelope
+      }
+      modes.fold(r.kind, cp, r.seq);
+      if (r.kind === 'approval.presence.mode' && cp.mode === 'on') {
+        for (const [k, st] of clickKeys) if (st === 'live') clickKeys.set(k, 'mode-on');
+      } else if (r.kind === 'approval.click.opened') {
+        const live = modes.live();
+        const pub = typeof cp.publicKey === 'string' ? Buffer.from(cp.publicKey, 'base64') : Buffer.alloc(0);
+        if (!live || cp.modeRowHash !== live.rowHash || typeof cp.keyId !== 'string' || pub.length !== 65 || clickKeyId(pub) !== cp.keyId) {
+          divergences.push({ seq: r.seq, reason: 'click-opened-unbacked', detail: 'a click key opened with no live root-signed mode-off row (or its id is not its key)' });
+        } else {
+          keyRing.addClick(pub);
+          clickKeys.set(cp.keyId, 'live');
+        }
+        continue;
+      } else if (r.kind === 'approval.click.revoked') {
+        if (typeof cp.keyId === 'string' && clickKeys.get(cp.keyId) === 'live') clickKeys.set(cp.keyId, 'revoked');
+        continue;
+      } else if (r.kind === 'approval.presence.mode') continue;
+    }
     if (r.kind === 'approval.request') {
       try {
         const e = JSON.parse(r.envelope) as Record<string, unknown>;
@@ -215,7 +253,8 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
             divergences.push({ seq: r.seq, reason: 'card-duplicate', detail: `a second approval.request for ${c.cardId.slice(0, 40)}` });
             continue;
           }
-          cards.set(c.cardId, { cardId: c.cardId, kind: c.kind, ...(typeof c.contentHash === 'string' ? { contentHash: c.contentHash } : {}), ...(Array.isArray(c.flags) ? { flags: c.flags.filter((x): x is string => typeof x === 'string') } : {}), ...(isPlainObject(c.detail) ? { detail: c.detail as Record<string, unknown> } : {}) });
+          const op = (e.payload as Record<string, unknown>).op;
+          cards.set(c.cardId, { cardId: c.cardId, kind: c.kind, ...(typeof c.contentHash === 'string' ? { contentHash: c.contentHash } : {}), ...(Array.isArray(c.flags) ? { flags: c.flags.filter((x): x is string => typeof x === 'string') } : {}), ...(isPlainObject(c.detail) ? { detail: c.detail as Record<string, unknown> } : {}), ...(typeof op === 'string' ? { op } : {}) });
         }
       } catch {
         // foldReplay reports a malformed envelope
@@ -253,7 +292,31 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
         div('decision-sig-click-refused', "the click decision's card kind or class is not the logged card's");
         continue;
       }
-      const digest = str(pl.noteHash) ?? (typeof pl.note === 'string' ? answerDigest(pl.note) : undefined);
+      const keyState = clickKeys.get(pl.clickKeyId);
+      if (keyState === undefined) {
+        div('click-key-unopened', `a click decision under ${pl.clickKeyId.slice(0, 40)} before (or with no) approval.click.opened`);
+        continue;
+      }
+      if (keyState === 'revoked') {
+        div('click-key-revoked', `a click decision under ${pl.clickKeyId.slice(0, 40)} after its approval.click.revoked`);
+        continue;
+      }
+      if (keyState === 'mode-on') {
+        div('click-after-mode-on', `a click decision under ${pl.clickKeyId.slice(0, 40)} after Touch ID went back on`);
+        continue;
+      }
+      const sc = decision === 'always' && pl.scope !== undefined ? parseApproveScope(pl.scope) : null;
+      if (decision === 'always' && pl.scope !== undefined && !sc) {
+        div('decision-sig-click-refused', 'a click always with a malformed scope');
+        continue;
+      }
+      const table = macClickRefusal({ kind: clickKindOf(card), decision, flags: card.flags ?? [], op: typeof card.detail?.op === 'string' ? card.detail.op : (card.op ?? null), scopeKind: sc?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+      if (table !== null) {
+        div('click-beyond-table', table);
+        continue;
+      }
+      // B2: an always binds its scope in field 7 (exact = {kind:'exact'}); an answer binds its text digest there
+      const digest = decision === 'always' ? clickScopeDigest(sc) : (str(pl.noteHash) ?? (typeof pl.note === 'string' ? answerDigest(pl.note) : undefined));
       const m = clickApproveMessage({ cardId, cardKind: clickKindOf(card), cardClass: clickClassOf(card), decision, contentHash, approver: by, ...(digest !== undefined ? { answerDigest: digest } : {}) });
       const why = clickCardRefusal(m, card);
       if (why) {

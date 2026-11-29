@@ -16,6 +16,7 @@ import { Checker, ISO_DATE_TIME, SHA256_TAGGED, type ValidateOptions } from './i
 import { ID_PATTERNS, HSID_PATTERN, KEY_ID_PATTERN, REPO_SCOPE_PATTERN, CONTRACT_ID_PATTERN, TURN_ID_PATTERN } from './ids.js';
 import { ANY_PRINCIPAL_PATTERN, DEVICE_ID_PATTERN } from './principal.js';
 import { validateRefV1 } from './ref.js';
+import { CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS } from './card.js';
 import { isClaudeModel } from './claude-model.js';
 import { GIT_COMMIT_PATTERN, isModId } from './mod-id.js';
 import { OFFER_DECISIONS, OFFER_MOD_PATTERN, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_TOKEN_PATTERN, OFFER_TOOL_PATTERN, OFFER_LIMITS, contextInProblems, isOfferQuestion, isOfferTitle } from './offer.js';
@@ -50,7 +51,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -91,6 +92,11 @@ const REREVIEW = '8.0:T-2026-10-21-008' as const;
 const SESSION_RENAME = '8.0:session-rename' as const;
 /** The session hide (8.2 fixes item 2, TD-2026-11-28-897: remove a session from the GUI sidebar): one clientApiId move. */
 const SESSION_HIDE = '8.2:session-hide' as const;
+/** macOS click approvals (TD-2026-11-29-496 (3)): presence 'click', request.presence.mode and the click-key rows, ONE clientApiId move. */
+const CLICK = '8.2:click' as const;
+/** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
+const CLICK_KEY_ID = /^click:[0-9a-f]{32}$/;
+const X963_B64 = /^B[A-Za-z0-9+/]{86}=$/;
 /** Gnomon loops (docs/specs/gnomon-loops.md §3–§5; TD-2026-10-22-213/-129): every loop kind of steps 2–12, ONE clientApiId move. */
 const LOOPS = '8.0:loops' as const;
 /** Kernel-run git verbs (T-2026-10-23-002: git.init, git.push, repo.create outside the session sandbox): one clientApiId move. */
@@ -196,6 +202,13 @@ const TABLE: Row[] = [
   // hidden} — the kernel's record. DISPLAY STATE, never a capability: cards, counts and the session itself are untouched.
   ['request', 'kernel', 'session.hide', SESSION_HIDE],
   ['session', 'kernel', 'hidden', SESSION_HIDE],
+  // 8.2:click (TD-2026-11-29-496): request.presence.mode{op} — the human's ask (off: the ONE root card; on: a narrowing;
+  // arm: one password per kernel start on the app-bound wrapper connection). approval.presence.mode{mode, cause, cardId?,
+  // rowHash?} — the kernel's record of the switch (off cites the root-decided card and the helper's row hash; on is a
+  // narrowing). approval.click.opened{connId, deviceId, keyId, publicKey, modeRowHash, bounds} — the helper opened a
+  // click key for ONE app-bound connection; approval.click.revoked{keyId, cause} — the kernel dropped it.
+  ['request', 'kernel', 'presence.mode', CLICK],
+  ['approval', 'kernel', 'presence.mode click.opened click.revoked', CLICK],
   ['request', 'kernel', 'offer.decide offer.mute mod.install', DESK],
   // the context meter (TD-2026-10-20-812): session.context.threshold{hsid, usedTokens, windowTokens, ratio} — a Paradigm
   // session crossed the meter's threshold (Claude checkpoints, then the human is ASKED); request.session.restart{hsid,
@@ -430,9 +443,13 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // TD-2026-10-23-939 follow-up: a file rule carries the kernel-resolved path of the card's edit (sensitive: project detail)
   // 8.0:local-lane (slice C5', ^local-tool-grant): a `tool` rule carries the card's bindHash (the entry, its full schema,
   // its class and the server's trust binding); a different bindHash at call time leaves the rule dormant
-  'approval.rule.learned': Object.freeze({ match: D98, prefix: PREFIX_RULES, path: EDIT_RULES, bindHash: LOCAL_LANE }),
+  'approval.rule.learned': Object.freeze({ match: D98, prefix: PREFIX_RULES, path: EDIT_RULES, bindHash: LOCAL_LANE, clickKeyId: CLICK }),
   // TD-2026-10-23-815 (Aegis L2): a standing-covered decision names the device (unlock key) the grant matched on
-  'approval.decide': Object.freeze({ scope: PREFIX_RULES, device: EDIT_RULES }),
+  // 8.2:click: a strictness card's request row names its detail.op (mode.loosen is the one strictness allow that may be a
+  // click), so replay checks the click table without the card's detail
+  'approval.request': Object.freeze({ op: CLICK }),
+  // 8.2:click: a click decision names its click key and the card kind and class its approve:v2 preimage carries
+  'approval.decide': Object.freeze({ scope: PREFIX_RULES, device: EDIT_RULES, clickKeyId: CLICK, cardKind: CLICK, cardClass: CLICK }),
   // T-2026-10-20-007: the digest of the ANCHORED command the kernel actually ran (the rewritten updatedInput)
   'approval.auto': Object.freeze({ anchoredInputHash: STANDING }),
   // P8-D98 (TD-2026-10-19-528 F4, §2.4 rule 11): approval.expire{why:'session-drained'} (CARD_EXPIRY_WHYS).
@@ -576,6 +593,11 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // 8.2:session-hide: closed, an hsid and a boolean (false brings the session back to the sidebar)
   'request.session.hide': Object.freeze(['hsid', 'hidden']),
   'session.hidden': Object.freeze(['hsid', 'hidden']),
+  // 8.2:click: closed; publicKey is the X9.63 P-256 key (b64), keyId click:<32 hex> of it
+  'request.presence.mode': Object.freeze(['op']),
+  'approval.presence.mode': Object.freeze(['mode', 'cause', 'cardId', 'rowHash', 'connId']),
+  'approval.click.opened': Object.freeze(['connId', 'deviceId', 'keyId', 'publicKey', 'modeRowHash', 'bounds']),
+  'approval.click.revoked': Object.freeze(['keyId', 'cause']),
   'session.context.threshold': Object.freeze(['hsid', 'usedTokens', 'windowTokens', 'ratio']),
   // 8.0:git-verbs: closed, ids and closed values only (host is a validated DNS name, never a URL)
   'git.verb': Object.freeze(['hsid', 'verb', 'phase', 'inputHash', 'why', 'cardId', 'host', 'exitCode']),
@@ -601,6 +623,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
 /** Keys of a KIND_PAYLOADS entry that may be absent (every other key is required). */
 export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'request.mod.install': Object.freeze(['url', 'path', 'commit']),
+  'approval.presence.mode': Object.freeze(['cardId', 'rowHash', 'connId']),
   'request.session.restart': Object.freeze(['checkpointRef']),
   'offer.suppressed': Object.freeze(['name', 'offerKind']),
   'git.verb': Object.freeze(['why', 'cardId', 'host', 'exitCode']),
@@ -1319,6 +1342,29 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
     case 'session.renamed':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('name' in v && !isSessionName(v.name)) c.fail('name', `must be a normalised session name (≤ ${SESSION_NAME_MAX} code points, one line, no control or format character, trimmed; '' resets)`);
+      break;
+    case 'request.presence.mode':
+      if ('op' in v) c.closedEnum('op', v.op, PRESENCE_MODE_OPS);
+      break;
+    case 'approval.presence.mode':
+      if ('mode' in v) c.closedEnum('mode', v.mode, ['on', 'off']);
+      if ('cause' in v) c.closedEnum('cause', v.cause, PRESENCE_MODE_CAUSES);
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID>');
+      if ('rowHash' in v) c.str('rowHash', v.rowHash, SHA256_TAGGED, 'sha256:<hex> (the signed presence.mode row)');
+      if ('connId' in v) c.str('connId', v.connId, ID_PATTERNS.conn, 'conn:<ULID>');
+      if (v.mode === 'off' && (!('cardId' in v) || !('rowHash' in v))) c.fail('mode', 'an off row cites its root-decided card and the signed row hash');
+      break;
+    case 'approval.click.opened':
+      if ('connId' in v) c.str('connId', v.connId, ID_PATTERNS.conn, 'conn:<ULID>');
+      if ('deviceId' in v) c.str('deviceId', v.deviceId, DEVICE_ID_PATTERN, 'a device id');
+      if ('keyId' in v) c.str('keyId', v.keyId, CLICK_KEY_ID, 'click:<32 hex>');
+      if ('publicKey' in v) c.str('publicKey', v.publicKey, X963_B64, 'an X9.63 P-256 public key (base64, 88 chars)');
+      if ('modeRowHash' in v) c.str('modeRowHash', v.modeRowHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('bounds' in v && (v.bounds === null || typeof v.bounds !== 'object' || Array.isArray(v.bounds))) c.fail('bounds', 'the helper bounds object');
+      break;
+    case 'approval.click.revoked':
+      if ('keyId' in v) c.str('keyId', v.keyId, CLICK_KEY_ID, 'click:<32 hex>');
+      if ('cause' in v) c.closedEnum('cause', v.cause, CLICK_REVOKE_CAUSES);
       break;
     case 'request.session.hide':
     case 'session.hidden':

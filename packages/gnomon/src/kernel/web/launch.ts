@@ -47,6 +47,11 @@ export interface LaunchBinding {
   principal: string;
   /** The unix-socket connection that asked (`gnomon open`). */
   askedBy: string;
+  /**
+   * S4 B1 (TD-2026-11-29-496 (1)): minted on the wrapper channel (cli/launch-tty.ts serveWrapperChannel) for the app.
+   * Only such a token, loaded by a `wrapper` surface, makes an app-bound connection. Never set by gui.open or a terminal.
+   */
+  appBound?: true;
 }
 
 interface LaunchRecord extends LaunchBinding {
@@ -120,7 +125,7 @@ export class GuiAccess {
     if (!inTtl) return { kind: 'expired' };
     r.consumedBy = connId;
     r.consumedAt = now;
-    return { kind: 'fresh', binding: { deviceId: r.deviceId, principal: r.principal, askedBy: r.askedBy } };
+    return { kind: 'fresh', binding: { deviceId: r.deviceId, principal: r.principal, askedBy: r.askedBy, ...(r.appBound === true ? { appBound: true as const } : {}) } };
   }
 
   /** Issue a GUI session token for a WebSocket connection. */

@@ -188,7 +188,8 @@ export const CACHED_RULE_LAPSE_MS = 30 * 24 * 60 * 60 * 1000;
  * TD-2026-11-29-483: the presence classes a learned row may carry (an allowlist, checked per class in
  * RuleBook#presenceLearns). Extended by name, never by a chain of conditions (slice B adds `click`).
  */
-export const RULE_LEARN_PRESENCE: ReadonlySet<string> = new Set(['fresh', 'cli', 'standing', 'cached']);
+// S4 B5 (TD-2026-11-29-496): `click` learns only with the decide row's own clickKeyId on the learned row (below)
+export const RULE_LEARN_PRESENCE: ReadonlySet<string> = new Set(['fresh', 'cli', 'standing', 'cached', 'click']);
 /** A presence value's class: `standing:<grantId>` is `standing`, any other value is itself. */
 export const presenceKindOf = (presence: string): string => (presence.startsWith(STANDING_PREFIX) ? 'standing' : presence);
 
@@ -316,6 +317,8 @@ export class RuleBook {
   readonly #requests = new Map<string, { tool: string; inputHash: string; commandHash: string | null; argv: string[] | null; hsid?: string; command?: string; commandChars?: number; words?: string; bindHash?: string; irreversible?: boolean; op?: string | null }>();
   /** TD-2026-11-29-483: cardId → the presence its always decide row carried */
   readonly #decidePresence = new Map<string, string>();
+  /** S4 B5: the click key a click always's decide row names (the learned row must name the same one) */
+  readonly #decideClickKey = new Map<string, string>();
   /** TD-2026-11-29-483: ruleId → the kernel time (ms) of its newest approval.auto use */
   readonly #lastUsed = new Map<string, number>();
   /** 8.0:local-lane C6'a2-1: cardId → the always decide row was presence 'fresh' exactly AND carried a rootSig */
@@ -398,6 +401,8 @@ export class RuleBook {
       }
       bump(this.#always, p.cardId, key, MAX_TRACKED_REQUESTS);
       bump(this.#decidePresence, p.cardId, typeof p.presence === 'string' ? p.presence : '', MAX_TRACKED_REQUESTS);
+      if (p.presence === 'click' && typeof p.clickKeyId === 'string') bump(this.#decideClickKey, p.cardId, p.clickKeyId, MAX_TRACKED_REQUESTS);
+      else this.#decideClickKey.delete(p.cardId);
       // 8.0:local-lane C6'a2-1: a destructive tool rule needs THIS: fresh presence exactly and the root signature
       const rs = obj(p.rootSig);
       bump(this.#freshRoot, p.cardId, p.presence === 'fresh' && !!rs && typeof rs.signer === 'string' && rs.signer.length > 0 && typeof rs.sig === 'string' && rs.sig.length > 0, MAX_TRACKED_REQUESTS);
@@ -520,6 +525,9 @@ export class RuleBook {
       return !!sd && p.presence === `${STANDING_PREFIX}${sd.grantId}` && typeof p.repoKey === 'string' && sd.repos.includes(p.repoKey);
     }
     if (kind === 'cached') return this.#decidePresence.get(cardId) === 'cached' && p.match !== 'repo-edits';
+    // S4 B5 (Aegis §1/§5): a click learns only together with its clickKeyId, the decide row's own, never repo-edits (a
+    // destructive tool rule needs fresh + root below, so a click never forms one)
+    if (kind === 'click') return this.#decidePresence.get(cardId) === 'click' && typeof p.clickKeyId === 'string' && this.#decideClickKey.get(cardId) === p.clickKeyId && p.match !== 'repo-edits';
     return true;
   }
 
@@ -538,7 +546,8 @@ export class RuleBook {
   /** TD-2026-11-29-483: a rule made under cached presence that went CACHED_RULE_LAPSE_MS unused (kernel clock). */
   lapsed(ruleId: string, now: number = this.#clock()): boolean {
     const r = this.#rules.get(ruleId);
-    if (!r || r.presence !== 'cached') return false;
+    // S4: a click-made rule (no presence at all) lapses like a cached one
+    if (!r || (r.presence !== 'cached' && r.presence !== 'click')) return false;
     const learned = r.learnedAt ? Date.parse(r.learnedAt) : NaN;
     const last = Math.max(this.#lastUsed.get(ruleId) ?? -Infinity, Number.isFinite(learned) ? learned : -Infinity);
     return Number.isFinite(last) && now - last > CACHED_RULE_LAPSE_MS;
