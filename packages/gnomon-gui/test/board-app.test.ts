@@ -43,6 +43,8 @@ const FACTS = `(() => { try {
 const facts = (as: string) => ({ read: FACTS, as });
 /** what a press and the focus did, in order, with page times (named in a failure) */
 const TRACE = { read: `(globalThis.__trace = [], ['mousedown', 'mouseup', 'click', 'focusin', 'focusout'].forEach((k) => document.addEventListener(k, (e) => { const t = e.target; globalThis.__trace.push([k, Math.round(performance.now()), Math.round(e.timeStamp), t && (t.id || (t.className && String(t.className).slice(0, 30)) || t.tagName), e.defaultPrevented, document.getElementById('board-turn').hidden]); }, true)), 1)`, as: 'trace-on' };
+/** T-2026-11-28-009: a drawn rect whose selection is settled: its op answered, then a real press on its edge with Select, so dim.select is sent exactly once (a drag's release sends it or drops it by a race with a frame) */
+const rectSettled = (): unknown[] => [{ until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'), { press: '.bd-host [data-key="tool:select"]' }, { at: [250, 225], press: true }, ...settled('the selection answered')];
 /** when the stack or the pinned zone was last re-laid out (app.ts clears and refills them), and the wait until a card key takes a press again */
 const stackWatch = { read: `(globalThis.__stackAt = performance.now(), (() => { const o = new MutationObserver(() => (globalThis.__stackAt = performance.now())); for (const id of ['stack', 'pinned']) { const e = document.getElementById(id); if (e) o.observe(e, { childList: true }); } })(), 1)`, as: 'stackWatch' };
 const stackQuiet = { until: `performance.now() - globalThis.__stackAt >= 320`, as: 'the card keys past the re-layout guard (300ms)' };
@@ -147,7 +149,11 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('/board opens a new dimension titled with the session; a mark is drawn and saved; Esc folds it to the edge tab; ⌥B reopens it with its marks and the same hash; /boards lists it and a row opens it', async () => {
     const a = await real(
       [
-        facts('start'), ...typeBoard, facts('opened'), ...drawRect, facts('drawn'), ...foldByEsc, facts('folded'),
+        // (T-2026-11-28-009, CI on PR #152: the drag's release reads the selection one frame later and sends dim.select
+        // only if the rect's op is answered by then, so `drawn` held 2 frames or 3. The op and that frame are waited
+        // out, then a real press on the rect's edge with Select settles it: the selection is sent exactly once)
+        facts('start'), ...typeBoard, facts('opened'), ...drawRect, { until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'),
+        { press: '.bd-host [data-key="tool:select"]' }, { at: [250, 225], press: true }, ...settled('the selection answered'), facts('drawn'), ...foldByEsc, facts('folded'),
         { key: 'b', alt: true }, { wait: 2200 }, facts('reopened'), { key: 'b', alt: true }, { wait: 900 }, facts('folded2'),
         { press: '#composer-text' }, ...type('/boards'), { key: 'Enter' }, { wait: 400 },
         { read: `({ head: document.querySelector('#palette-list .menu-h')?.textContent ?? null, rows: [...document.querySelectorAll('#palette-list [data-dim]')].map((r) => r.textContent), composer: document.getElementById('composer-text').value })`, as: 'list' },
@@ -166,7 +172,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     expect(f('opened').active).toMatch(/excalidraw/);
     // never a bare "verified" and no log row on the face (design check.words): a new board has no mark to check yet
     expect(f('opened').check).toBe('nothing to check yet');
-    expect(f('drawn')).toMatchObject({ rows: ['session.start:command', 'op:add'], frames: 2, nodes: 1, marks: 1, pending: 0, keep: 'saved', sameAsMod: true, drift: 0 });
+    expect(f('drawn')).toMatchObject({ rows: ['session.start:command', 'op:add'], frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0, keep: 'saved', sameAsMod: true, drift: 0 });
     // the check does not vouch for the row after its point
     expect(f('drawn').check).toBe('checked up to 1 change ago');
     // P4b-3: the check is READ ON THE LEAF, whole, at the foot's right end (it was a hover title on the head's 8px glyph)
@@ -176,15 +182,15 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     expect(f('reopened').chk).toMatchObject({ bad: false, whole: true });
     expect(f('reopened').chk!.text).toBe('checked up to the last change');
     // Esc folds: dim.close, the leaf goes, the edge tab `<title> · board` shows, focus returns
-    expect(f('folded')).toMatchObject({ open: false, rows: ['session.start:command', 'op:add', 'session.end'], frames: 3 });
+    expect(f('folded')).toMatchObject({ open: false, rows: ['session.start:command', 'op:add', 'session.end'], frames: 4 });
     expect(f('folded').tab).toMatch(/^Totals are off by a cen… · board$/);
     // ⌥B (a `menu` entry) reopens the same dimension: the mark is there and the fold is the mod's
-    expect(f('reopened')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, drift: 0, frames: 4 });
+    expect(f('reopened')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, drift: 0, frames: 5 });
     // their own fold undone: no line about an ended dimension
     expect(f('reopened').line).toMatch(/opened here/);
     expect(f('reopened').rows.slice(3)).toEqual(['session.start:menu']);
     // ⌥B again folds it
-    expect(f('folded2')).toMatchObject({ open: false, frames: 5 });
+    expect(f('folded2')).toMatchObject({ open: false, frames: 6 });
     // /boards: the palette as the Dimensions list, this repo's dimensions; the composer keeps no command text
     const list = a.list as { head: string | null; rows: string[]; composer: string };
     expect(list.head).toBe('Dimensions');
@@ -193,7 +199,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     // the time is the kernel's `lastAt` (hh:mm today, else the date: the preview's clocks are not the same day)
     expect(list.rows[0]).toMatch(/^○Totals are off by a cent.*(\d\d:\d\d|[A-Z][a-z]{2} \d{1,2}( \d{4})?) · folded · opening starts it again$/);
     // Enter on the row opens it on that press (typed: `command`)
-    expect(f('fromList')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, frames: 6 });
+    expect(f('fromList')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, frames: 7 });
     expect(f('fromList').rows.slice(-1)).toEqual(['session.start:command']);
   }, 180_000);
 
@@ -348,14 +354,14 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
 
   it('held still, the leaf still folds (Esc and the esc key) and a fold while down is not a close; with nothing pending the line is "Reconnecting" alone', async () => {
     const a = await real(
-      [...typeBoard, ...drawRect, { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
+      [...typeBoard, ...drawRect, ...rectSettled(), { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
     );
     const f = (k: string): Facts => a[k] as Facts;
     expect(a.errors).toEqual([]);
-    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', line: 'Not connected', frames: 2 });
+    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', line: 'Not connected', frames: 3 });
     // an untrusted esc click and Esc key fold nothing, held still or not (Aegis L2)
     expect(f('untrusted')).toMatchObject({ open: true, inert: 'link-down' });
-    expect(f('folded')).toMatchObject({ open: false, frames: 2 });
+    expect(f('folded')).toMatchObject({ open: false, frames: 3 });
     expect(f('folded').tab).toMatch(/· board$/);
   }, 120_000);
 
@@ -555,13 +561,13 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('#gui-board-turn: show chat: a synthetic press does nothing and says nothing; a real press folds, focus in the chat at its latest row; ⌥B reopens the same board; held still it does not fold and says why', async () => {
     const synth = `(() => { document.querySelector('.bd-host .bd-leaf [role="status"]').textContent = ''; document.querySelector('#board-turn .bd-turn-key').click(); document.querySelector('#board-turn .bd-turn-key').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1; })()`;
     const a = await real([
-      ...typeBoard, ...drawRect, { read: `(globalThis.__hash = ${CUR}.session.hash(), 1)`, as: 'h' },
+      ...typeBoard, ...drawRect, ...rectSettled(), { read: `(globalThis.__hash = ${CUR}.session.hash(), 1)`, as: 'h' },
       { read: synth, as: 's' }, { wait: 500 }, facts('synthetic'), strip('synthetic-strip'),
       { press: '#board-turn .bd-turn-key' }, { wait: 900 }, facts('shown'), strip('shown-strip'),
       { key: 'b', alt: true }, { wait: 2200 }, facts('reopened'), { read: `${CUR}.session.hash() === globalThis.__hash`, as: 'sameHash' },
     ]);
     expect(a.errors).toEqual([]);
-    expect(fa(a, 'synthetic')).toMatchObject({ open: true, toasts: [], frames: 2 });
+    expect(fa(a, 'synthetic')).toMatchObject({ open: true, toasts: [], frames: 3 });
     expect((a['synthetic-strip'] as Strip).said).toBe('');
     expect(fa(a, 'shown')).toMatchObject({ open: false, active: 'viewport' });
     expect(fa(a, 'shown').rows.slice(-1)).toEqual(['session.end']);
