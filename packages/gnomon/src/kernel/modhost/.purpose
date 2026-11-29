@@ -17,6 +17,10 @@ components:
       holds '://', and its scheme pattern is bounded to 32 characters; the
       unbounded pattern re-scanned each line from every letter and an 8 MiB
       stderr spam took seconds to drain (mod-mcp-relay-stderr.test.ts).
+      prepareRelaySpawn passes the mod id to modMcpEnv, which sets
+      GNOMON_MOD_NAME=<mod id> in the server's env (the marker host.ts gives a
+      regular mod; Constellation's sandboxedBy() then fires under the relay).
+      Set at spawn, in no launch hash: no card is re-raised.
       #mod-mcp-relay (T-2026-11-28-004; founder call TD-2026-11-28-361: every
       mod server on the relay): the SDK relay between a Claude session and its
       mods' MCP servers (modhost/mcp-relay.ts, mcp-relay-spawn.ts). mcp.json

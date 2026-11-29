@@ -367,6 +367,18 @@ describe('Aegis review fixes (I3, I4, I5, N4, N5, N6, N8)', () => {
     expect(r.dropped.sort()).toEqual(['alias', 'evil']);
     expect(Object.keys(r.servers)).toEqual(['ok']);
   });
+  it.skipIf(process.platform !== 'darwin')('the relayed server is spawned with the kernel-set GNOMON_MOD_NAME=<mod id>, never a manifest GNOMON_* value or the session hsid', async () => {
+    const t = tmp();
+    const cwd = path.join(t.userHome, 'Documents');
+    fs.mkdirSync(cwd, { recursive: true });
+    const spec = { mod: 'gnomon.constellation', server: 'gm_gnomon_constellation', launch: { command: '/bin/true', args: [], env: { GNOMON_MOD_NAME: 'spoofed', GNOMON_HSID: 'fake', OK: '1' } }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [], credentials: [] as Array<'git'> }, ungranted: [], extended: false };
+    let seen: Record<string, string> | undefined;
+    const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: { PATH: '/usr/bin:/bin', GNOMON_HSID: 'h1' }, projectDir: cwd, roots: [cwd], platform: 'darwin', macosMajor: () => 15, sip: () => true, index: 0, spawn: ((_c: string, _a: string[], o: { env: Record<string, string> }) => { seen = o.env; throw new Error('captured'); }) as never };
+    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/captured/);
+    expect(seen?.GNOMON_MOD_NAME).toBe('gnomon.constellation');
+    expect(seen?.GNOMON_HSID).toBeUndefined();
+    expect(seen?.OK).toBe('1');
+  });
   it('I3: a write root inside the session cwd (or holding it) is refused at spawn, never spawned', async () => {
     const t = tmp();
     const cwd = path.join(t.userHome, 'Documents');

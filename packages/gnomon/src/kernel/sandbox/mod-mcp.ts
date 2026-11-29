@@ -25,7 +25,10 @@
  * passthrough's decision, not this module's).
  *
  * modMcpEnv: the server env from an ALLOWLIST, never claude's env (probe item 5: claude passes its messaging token and
- * SSH_AUTH_SOCK down to stdio servers).
+ * SSH_AUTH_SOCK down to stdio servers). The kernel itself sets GNOMON_MOD_NAME=<mod id>, the marker host.ts gives a
+ * regular mod, so a relayed server can tell it is sandboxed (Constellation's sandboxedBy() then never spawns an opener
+ * with a sign-in token in its argv). The manifest's launch env can never set or override a GNOMON_* name. GNOMON_HSID
+ * is NOT passed: it is a session identifier, regular mods do not get it either, and a server needs only the marker.
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -143,6 +146,8 @@ export interface ModMcpEnvInput {
   /** the session env the kernel built for claude (never claude's own, which adds its handles) */
   sessionEnv: Readonly<Record<string, string | undefined>>;
   userHome: string;
+  /** the mod id: the kernel sets GNOMON_MOD_NAME to it (never the manifest, never the person) */
+  modName: string;
   /** the override's env values (validated; write-root values included) */
   launchEnv: Readonly<Record<string, string>>;
   /** claude's launch cwd: the worktree if there is one, else the session cwd */
@@ -163,6 +168,7 @@ export function modMcpEnv(i: ModMcpEnvInput): Record<string, string> {
   if (i.extended && i.tmpDir) out.TMPDIR = i.tmpDir;
   else if (typeof i.sessionEnv.TMPDIR === 'string') out.TMPDIR = i.sessionEnv.TMPDIR;
   for (const [k, v] of Object.entries(i.launchEnv)) if (!/^GNOMON_/i.test(k)) out[k] = v;
+  out.GNOMON_MOD_NAME = i.modName; // after the launch env, so nothing from the manifest can stand in its place
   out.CLAUDE_PROJECT_DIR = i.projectDir;
   if (i.extended) {
     out.GIT_TERMINAL_PROMPT = '0';
