@@ -244,6 +244,39 @@ describe('#release-darwin --dry-run --unsigned', () => {
     expect(rel.failureBanner(new Error('x'), { packageDir: path.join(d, 'nowhere'), version })).toMatch(/still holds no Gnomon\.app\.zip/);
   });
 
+  it('T-2026-11-29-004: a successful run keeps only this and the previous build in --out; a failed one prunes nothing; neither leaves a $TMPDIR dir', () => {
+    const version = (JSON.parse(readFileSync(path.join(rel.PKG, 'package.json'), 'utf8')) as { version: string }).version;
+    const arch = process.arch === 'x64' ? 'x64' : 'arm64';
+    const pair = (v: string, a = arch): string[] => [`Gnomon-${v}-darwin-${a}.zip`, `Gnomon-${v}-darwin-${a}.zip.sha256`];
+    const other = arch === 'arm64' ? 'x64' : 'arm64';
+    const planted = [...pair('0.0.1'), ...pair('0.0.2'), ...pair('0.0.3'), ...pair('0.0.1', other), 'notes.txt'];
+    const plant = (out: string): void => {
+      for (const n of planted) writeFileSync(path.join(out, n), 'old');
+    };
+    // a failed run (here: the scratch platform package is another version, refused after the zip is made) prunes nothing
+    const failOut = tmp();
+    plant(failOut);
+    const scratch = tmp();
+    writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: `@a-company/gnomon-darwin-${arch}`, version: '0.0.0' }));
+    const failTmp = tmp();
+    const failed = spawnSync(process.execPath, [SCRIPT, '--dry-run', '--unsigned', '--zip', '--arch', arch, '--out', failOut, '--package-dir', scratch, '--allow-unsigned-for-tests'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, TMPDIR: failTmp } });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toMatch(/REFUSING TO PACKAGE/);
+    expect(fs.readdirSync(failOut).filter((n) => planted.includes(n)).sort()).toEqual([...planted].sort());
+    expect(fs.readdirSync(failTmp)).toEqual([]);
+    // a successful run keeps the current and 0.0.3 (the exact previous), deletes 0.0.1 and 0.0.2, leaves the rest
+    const out = tmp();
+    plant(out);
+    const okTmp = tmp();
+    const ok = spawnSync(process.execPath, [SCRIPT, '--dry-run', '--unsigned', '--zip', '--arch', arch, '--out', out], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, TMPDIR: okTmp } });
+    expect(ok.status, ok.stderr).toBe(0);
+    const s = JSON.parse(ok.stdout) as { pruned: string[] };
+    expect(s.pruned).toEqual([...pair('0.0.1'), ...pair('0.0.2')].sort().map((n) => path.join(out, n)));
+    for (const p of s.pruned) expect(ok.stderr).toContain(`removed old build ${p}`);
+    expect(fs.readdirSync(out).sort()).toEqual(['Gnomon.app', ...pair(version), ...pair('0.0.3'), ...pair('0.0.1', other), 'notes.txt'].sort());
+    expect(fs.readdirSync(okTmp)).toEqual([]);
+  }, 240_000);
+
   it('8.2.1: any failure exits 1 with the RELEASE FAILED banner (never exit 0, never a quiet line)', () => {
     const r = spawnSync(process.execPath, [SCRIPT, '--notarize', '--unsigned', '--out', tmp()], { encoding: 'utf8', timeout: 30_000 });
     expect(r.status).toBe(1);

@@ -171,6 +171,13 @@ node packages/gnomon/scripts/release-darwin.mjs --dry-run --unsigned  # layout +
 Build each arch on a Mac of that arch: the Swift helpers, cargo and the sherpa
 platform package build for the host only.
 
+After a successful run, `packages/gnomon/release/` (or `--out`) keeps only this
+version's `Gnomon-<version>-darwin-<arch>.zip` and the exact previous version's,
+each with its `.sha256`. Older zips for that arch are deleted (ordered by semver,
+and each delete is logged). Other arches and other files are left alone. A failed
+run deletes nothing. The `$TMPDIR` dirs the run and its helpers create are removed
+when it exits, whether it succeeds or fails.
+
 ## Dev build, sign, notarize (founder, macOS)
 
 On a fresh machine, install Rust and the Tauri CLI once:

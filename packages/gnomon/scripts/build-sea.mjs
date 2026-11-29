@@ -37,10 +37,11 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeTempDir, removeTempDir } from './temp-dirs.mjs';
 
 export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PACKAGES = path.resolve(PKG, '..');
@@ -243,7 +244,7 @@ export async function buildSeaBinary({ baseNode, main, out, identifier, release 
 export function selfTest(kernel, version) {
   const r = capture(kernel, ['--version'], { env: { HOME: os.homedir(), PATH: '/usr/bin:/bin' } });
   if (r.status !== 0 || !r.stdout.includes(version)) throw new Error(`${kernel} --version answered ${JSON.stringify(r.stdout || r.stderr)}, not ${version}`);
-  const d = mkdtempSync(path.join(os.tmpdir(), 'gnomon-sea-selftest-'));
+  const d = makeTempDir('gnomon-sea-selftest-');
   try {
     const marker = path.join(d, 'ran');
     const inj = path.join(d, 'inject.js');
@@ -253,7 +254,7 @@ export function selfTest(kernel, version) {
     if (existsSync(marker)) throw new Error(`${kernel} ran a NODE_OPTIONS --require: the SEA does not ignore NODE_OPTIONS; refused`);
     return { version: r.stdout, nodeOptionsIgnored: true };
   } finally {
-    rmSync(d, { recursive: true, force: true });
+    removeTempDir(d);
   }
 }
 
@@ -276,7 +277,7 @@ export async function buildKernelSea({ pkg = PKG, outDir = PKG, sign = 'auto', n
   if (process.platform !== 'darwin') throw new Error('the SEA kernel is built on macOS (codesign, Mach-O injection)');
   const s = await resolveSigning(sign);
   const version = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8')).version;
-  const work = mkdtempSync(path.join(os.tmpdir(), 'gnomon-build-sea-'));
+  const work = makeTempDir('gnomon-build-sea-');
   try {
     const base = await pinnedBaseNode({ nodeCache, work });
     // 1. the children's node, signed first: its cdhash goes into the SEA
@@ -307,7 +308,7 @@ export async function buildKernelSea({ pkg = PKG, outDir = PKG, sign = 'auto', n
     const test = selfTest(kernel, version);
     return { kernel, profile: 'dev', version, nodeVersion: built.nodeVersion, sha256: built.sha256, signing: s.signing, identity: s.name, signature: built.signature, selfTest: test, childNode: { path: to, signature: nodeSig, requirement: childReq }, distTree: build.distTree, note: s.note };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    removeTempDir(work);
   }
 }
 

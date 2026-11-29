@@ -19,9 +19,9 @@
 //      sha256 from packages/gnomon's release manifest (write-release-manifest.mjs, G-HLP-01, T-2026-10-21-028)
 // Notarization is a separate, optional step: scripts/notarize-darwin.mjs.
 // Never run by tests and never in CI with --unsigned off (no identity there).
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { makeTempDir, removeTempDir } from '../../gnomon/scripts/temp-dirs.mjs';
 import { APP_NAME, EXE_NAME, PKG_ROOT, TEAM, checkProfile, fail, findIdentity, helperFlavor, run, sha256File } from './signing.mjs';
 
 if (process.platform !== 'darwin') fail('the darwin helper builds on macOS only');
@@ -55,7 +55,7 @@ const version = /gnomon-helper (\S+)/.exec(run(built, ['--version']).stdout)?.[1
 if (!version) fail('the built helper does not answer --version');
 
 // 2. bundle (built in a temp dir, moved into place last, so a failed sign never leaves a half-signed app)
-const stage = mkdtempSync(path.join(os.tmpdir(), 'gnomon-helper-build-'));
+const stage = makeTempDir('gnomon-helper-build-');
 const app = path.join(stage, APP_NAME);
 mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
 const exe = path.join(app, 'Contents', 'MacOS', EXE_NAME);
@@ -138,7 +138,7 @@ const dest = path.join(outDir, APP_NAME);
 rmSync(dest, { recursive: true, force: true });
 const mv = run('/bin/mv', [app, dest]);
 if (mv.status !== 0) fail(`could not move the bundle into ${outDir}: ${mv.stderr}`);
-rmSync(stage, { recursive: true, force: true });
+removeTempDir(stage);
 
 // 5. checksums
 const destExe = path.join(dest, 'Contents', 'MacOS', EXE_NAME);

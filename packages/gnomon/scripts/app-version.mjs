@@ -12,9 +12,9 @@
  *   appZipVersionProblems(zip, want) the same for a Gnomon.app.zip, unpacked with ditto into a fresh temp dir (macOS)
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { makeTempDir, removeTempDir } from './temp-dirs.mjs';
 
 /** Relative to Gnomon.app (the shim's LAYOUT.kernelPackage, and the kernel's build stamp). */
 export const KERNEL_PACKAGE_REL = 'Contents/Resources/kernel/package.json';
@@ -47,13 +47,14 @@ export function appVersionProblems(app, want) {
 export function appZipVersionProblems(zip, want) {
   if (!existsSync(zip)) return [`no ${zip}`];
   if (process.platform !== 'darwin') return [`${zip}: the app's version is read by unpacking it with ditto, on macOS only`];
-  const work = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-app-version-')));
+  const tmp = makeTempDir('gnomon-app-version-');
+  const work = realpathSync(tmp);
   try {
     const x = spawnSync('/usr/bin/ditto', ['-x', '-k', zip, work], { encoding: 'utf8' });
     const app = path.join(work, 'Gnomon.app');
     if (x.status !== 0 || !existsSync(app)) return [`${zip} does not unpack to Gnomon.app: ${String(x.stderr ?? '').trim().slice(0, 300)}`];
     return appVersionProblems(app, want);
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    removeTempDir(tmp);
   }
 }

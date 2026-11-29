@@ -6,9 +6,8 @@
 //
 // Uses the notarytool keychain profile `gnomon-notary` (validated by probe
 // P00); no credential is read, passed or printed by this script.
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { makeTempDir, removeTempDir } from '../../gnomon/scripts/temp-dirs.mjs';
 import { APP_NAME, HELPER_REQUIREMENT, NOTARY_PROFILE, PKG_ROOT, fail, run } from './signing.mjs';
 
 if (process.platform !== 'darwin') fail('notarization runs on macOS only');
@@ -18,7 +17,7 @@ const app = path.resolve(i >= 0 ? process.argv[i + 1] : path.join(PKG_ROOT, 'bin
 const req = run('/usr/bin/codesign', ['--verify', '--strict', `-R=${HELPER_REQUIREMENT}`, app]);
 if (req.status !== 0) fail(`${app} is not the Developer-ID-signed helper (build it first): ${req.stderr.slice(0, 300)}`);
 
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'gnomon-helper-notary-'));
+const tmp = makeTempDir('gnomon-helper-notary-');
 const zip = path.join(tmp, 'GnomonHelper.zip');
 try {
   const z = run('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, zip]);
@@ -37,5 +36,5 @@ try {
   const sp = run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '-vv', app]);
   process.stdout.write(`${JSON.stringify({ app, notarization: res.status, id: res.id, spctl: sp.status === 0 ? 'accepted' : sp.stderr.slice(0, 200) }, null, 2)}\n`);
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  removeTempDir(tmp);
 }
