@@ -101,7 +101,13 @@ export function chromeRunRoot() {
     sweepChromeLeftovers({ base });
   }
   const root = mkdtempSync(path.join(base, `${RUN_PREFIX}${process.pid}-`));
-  writeFileSync(path.join(root, RUN_MARK), JSON.stringify({ tool: RUN_TOOL, root, pid: process.pid, started: new Date().toISOString() }));
+  try {
+    writeFileSync(path.join(root, RUN_MARK), JSON.stringify({ tool: RUN_TOOL, root, pid: process.pid, started: new Date().toISOString() }));
+  } catch (err) {
+    // (a full disk: an unmarked run folder could never be swept, so it goes now)
+    removeRun(root);
+    throw err;
+  }
   run = root;
   return root;
 }
