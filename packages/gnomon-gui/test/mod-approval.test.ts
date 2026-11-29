@@ -60,11 +60,11 @@ describe('the session line says the kernel reason (T-2026-11-29-008)', () => {
   it('an EPERM under its write root: "neurons can\'t write its vault folder"', () => {
     expect(bar({ relayFailed: { cause: 'write-denied', code: 1, folder: 'vault folder' } })[0]).toMatchObject({ state: 'failed', text: "neurons can't write its vault folder ·", keys: [{ label: 'Open Mods', act: 'mods' }] });
   });
-  it('any other exit: "neurons exited (code N); see Mods"', () => {
-    expect(bar({ relayFailed: { cause: 'exited', code: 3, folder: null } })[0]!.text).toBe('neurons exited (code 3); see Mods ·');
+  it('any other exit: "neurons stopped as it started (exit code N); see Mods"', () => {
+    expect(bar({ relayFailed: { cause: 'exited', code: 3, folder: null } })[0]!.text).toBe('neurons stopped as it started (exit code 3); see Mods ·');
   });
   it('a refusal: the kernel refused it (the row says why)', () => {
-    expect(bar({ relayRefused: 'drive Vault isn\'t connected' })[0]!.text).toBe("neurons wasn't started: the kernel refused it ·");
+    expect(bar({ relayRefused: 'drive Vault isn\'t connected' })[0]!.text).toBe("neurons wasn't started; see Mods for why ·");
   });
   it('"Gnomon can\'t see why" only when the kernel has no reason', () => {
     expect(bar({})[0]!.text).toBe("neurons failed to start in this session · Gnomon can't see why from here ·");
@@ -82,7 +82,7 @@ describe('stale state after an approval (T-2026-11-29-006)', () => {
   });
   it('a session opened after it keeps its own failure', () => {
     expect(bar({ approvedAt: '2026-11-29T18:00:00.000Z' }, '2026-11-29T18:05:00.000Z')[0]!.text).toContain('failed to start');
-    expect(bar({ approvedAt: '2026-11-29T18:00:00.000Z', relayFailed: { cause: 'exited', code: 1, folder: null } }, '2026-11-29T18:05:00.000Z')[0]!.text).toBe('neurons exited (code 1); see Mods ·');
+    expect(bar({ approvedAt: '2026-11-29T18:00:00.000Z', relayFailed: { cause: 'exited', code: 1, folder: null } }, '2026-11-29T18:05:00.000Z')[0]!.text).toBe('neurons stopped as it started (exit code 1); see Mods ·');
   });
 });
 
@@ -108,5 +108,37 @@ describe('the Mods row (T-2026-11-29-008)', () => {
     const body = new FEl('div');
     paintMods(fdoc, body, modsViewOf(statusOf({ relayFailed: { cause: 'write-denied', code: 1, folder: 'vault folder' } })), emptyUi());
     expect(body.text).toContain("last start: can't write its vault folder");
+  });
+});
+
+describe('review fixes (Mika, Aegis L1 / L2)', () => {
+  const keyOf = (m: Record<string, unknown>, ui = emptyUi()) => {
+    const body = new FEl('div');
+    paintMods(fdoc, body, modsViewOf(statusOf(m)), ui);
+    return { body, key: body.all().find((e) => e.attrs.get('data-mod-act') === 'approve') };
+  };
+  it('a busy Approve… reads "Approve…", never "Approve……"', () => {
+    const ui = emptyUi();
+    ui.busy.add('approve:gnomon.neurons');
+    expect(keyOf(NEEDS, ui).key?.text).toBe('Approve…');
+  });
+  it('a waiting approval card is said on the row', () => {
+    expect(mcpText(modsViewOf(statusOf({ ...NEEDS, setupPending: 'card:A1' })).installed[0]!)).toBe('gm_gnomon_neurons · needs your approval: its vault folder and git sign-in · an approval card waits · your launch override');
+  });
+  it('the row says "last start: stopped (exit code N)"', () => {
+    expect(keyOf({ relayFailed: { cause: 'exited', code: 2, folder: null } }).body.text).toContain('last start: stopped (exit code 2)');
+  });
+  it('L1: a folder the card cannot grant: the row and bar say why, and no Approve…', () => {
+    const blocked = { needsApproval: { folders: ['vault folder'], signIn: true, blocked: { env: 'NEURONS_VAULT', folder: 'vault folder' }, declined: false } };
+    expect(mcpText(modsViewOf(statusOf(blocked)).installed[0]!)).toBe("gm_gnomon_neurons · its vault folder (NEURONS_VAULT) isn't a folder Gnomon can grant: choose another in Mods · your launch override");
+    expect(keyOf(blocked).key).toBeUndefined();
+    expect(bar(blocked)[0]).toMatchObject({ text: "neurons: its vault folder (NEURONS_VAULT) isn't a folder Gnomon can grant: choose another in Mods ·", keys: [{ label: 'Open Mods' }] });
+    expect(bar({ needsApproval: { folders: ['vault folder'], blocked: { env: '/Users/x', folder: 'x' } } })[0]!.text).toBe('neurons needs your approval for its vault folder ·');
+  });
+  it('L2: a declined card: "approval declined" with Approve…, and the bar says so', () => {
+    const declined = { needsApproval: { folders: ['vault folder'], signIn: true, blocked: null, declined: true } };
+    expect(mcpText(modsViewOf(statusOf(declined)).installed[0]!)).toBe('gm_gnomon_neurons · approval declined: its vault folder and git sign-in · your launch override');
+    expect(keyOf(declined).key?.text).toBe('Approve…');
+    expect(bar(declined)[0]).toMatchObject({ text: "neurons wasn't started: you declined its approval ·", keys: [{ label: 'Approve in Mods' }] });
   });
 });

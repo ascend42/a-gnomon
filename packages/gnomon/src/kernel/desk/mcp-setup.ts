@@ -54,6 +54,7 @@ import { checkMcpOverride, effectiveLaunch, folderWordOf, isAbsoluteCommand, lau
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
 import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { relayedOn } from './mcp-passthrough.js';
+import { isUserPaused } from '../modhost/control.js';
 import { ENV_SECRET_LINE, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
 import type { DiscoverInput } from './mcp-servers.js';
 
@@ -76,7 +77,7 @@ export const SETUP_PROBLEM_TEXT: Readonly<Record<SetupProblem, string>> = Object
 });
 
 /** Why a request item is refused or skipped at allow (closed: replies and events use these, never a thrown message). */
-export const SETUP_REFUSALS = Object.freeze(['not-installed', 'no-server', 'configured', 'card-pending', 'stale', 'project', 'disqualified', 'secret-arg', 'not-permitted', 'twice', 'too-many', 'too-large', 'not-needed'] as const);
+export const SETUP_REFUSALS = Object.freeze(['not-installed', 'no-server', 'configured', 'card-pending', 'stale', 'project', 'disqualified', 'secret-arg', 'not-permitted', 'twice', 'too-many', 'too-large', 'not-needed', 'paused'] as const);
 export type SetupRefusal = (typeof SETUP_REFUSALS)[number];
 const REFUSAL_TEXT: Readonly<Record<SetupRefusal, string>> = Object.freeze({
   'not-installed': 'is not an installed, granted, unpaused mod',
@@ -92,12 +93,24 @@ const REFUSAL_TEXT: Readonly<Record<SetupRefusal, string>> = Object.freeze({
   'too-many': `at most ${MOD_SETUP_MAX} mods on one card`,
   'too-large': 'the card would be longer than a card shows in full: set up fewer at once',
   'not-needed': 'does not need your approval (its write folders are approved, or it has none)',
+  paused: 'is paused: start it first, then approve it',
 });
 
 /**
  * T-2026-11-29-008: the cause of a relayed server's last failed start, in words the row and the session bar show
  * (names only): 'write-denied' (a denied write under its write root `folder`) or 'exited' (its exit code).
  */
+/** Aegis L3: reapprove's answer when its card would be longer than a card shows in full (no card is raised). */
+export const TOO_LARGE = 'too-large' as const;
+
+/** The status form of NEEDS APPROVAL (names and words only). */
+export interface ApprovalState extends NeedsApproval {
+  /** Aegis L1: the write folder the card cannot grant (its env name and words), or null */
+  blocked: { env: string; folder: string } | null;
+  /** Aegis L2: its approval card was denied for the launch in force */
+  declined: boolean;
+}
+
 interface ApprovalPlan {
   m: DeskMod;
   entry: ManifestMcp;
@@ -656,11 +669,28 @@ export class ModSetup {
     return this.#live(this.#approved, mod)?.at ?? null;
   }
 
-  /** T-2026-11-29-008: whether this mod's server needs approval now (status: names and words only). */
-  needsApprovalOf(mod: string): NeedsApproval | null {
+  /**
+   * T-2026-11-29-008: whether this mod's server needs approval now (status: names and words only), and (Aegis L1) when
+   * its write folder is one the card cannot grant (a dot folder, ~/Library, …): `blocked` names that env, and no
+   * Approve… is offered, since its card could only fail; (Aegis L2) `declined`: the person denied its card and the
+   * override and grant are still the ones they denied.
+   */
+  needsApprovalOf(mod: string): ApprovalState | null {
     const m = this.#o.mods().find((x) => x.name === mod);
-    return m ? needsApprovalOf(m, readMcpOverrides(this.#o.home), readMcpGrants(this.#o.home), this.#platform()) : null;
+    const a = m ? needsApprovalOf(m, readMcpOverrides(this.#o.home), readMcpGrants(this.#o.home), this.#platform()) : null;
+    if (!a) return null;
+    let blocked: ApprovalState['blocked'] = null;
+    try {
+      this.#plan(mod);
+    } catch (e) {
+      const env = /write root ([A-Za-z_][A-Za-z0-9_]*):/.exec(String((e as Error).message ?? e))?.[1] ?? a.writeEnv[0]!;
+      blocked = { env, folder: folderWordOf(mod, env) };
+    }
+    return { ...a, blocked, declined: this.#live(this.#declined, mod) !== null };
   }
+
+  /** Aegis L2: mod → a denied approval card, with the override and grant it was denied for (no card is re-raised by itself) */
+  readonly #declined = new Map<string, { stood: string }>();
 
   /** A card allowed this mod's launch: the old refusal and failure go, and the approval is stamped. */
   #approvedNow(mod: string): void {
@@ -699,6 +729,8 @@ export class ModSetup {
   async #approve(asker: ModSetupAsker, raw: unknown): Promise<Record<string, unknown>> {
     if (typeof raw !== 'string' || !parseModId(raw)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `${MOD_SETUP_REQUEST}: approve is a mod id`, { field: 'approve' });
     const mod = raw;
+    // Aegis N2: a paused mod's server reaches no session; approve it once it runs again
+    if (isUserPaused(this.#o.home, mod)) throw bad('approve', 'paused', '', { name: mod });
     const m = this.#o.mods().find((x) => x.name === mod);
     if (!m) throw bad('approve', 'not-installed', '', { name: mod });
     if (!m.manifest.provides?.mcp?.[0]) throw bad('approve', 'no-server', '', { name: mod });
@@ -713,6 +745,7 @@ export class ModSetup {
       throw bad('approve', 'not-permitted', '', { name: mod, reason: String((e as Error).message ?? e).replace(/^mcp config: /, '').slice(0, 200) });
     }
     const cardId = await this.reapprove(mod, needsApprovalWhy(a), { cause: 'needs-approval', asker });
+    if (cardId === TOO_LARGE) throw bad('approve', 'too-large', '', { name: mod });
     if (!cardId) throw bad('approve', 'not-permitted', '', { name: mod });
     return { pending: true, cardId, mods: [mod], note: 'the kernel raised the approval card: decide it in the stack' };
   }
@@ -724,10 +757,13 @@ export class ModSetup {
    * now (the drive is not connected) no card is raised and the row says why; the next spawn tries again. Never a
    * second card while one waits.
    */
-  async reapprove(mod: string, why: string, o: { cause?: 'needs-approval'; asker?: ModSetupAsker } = {}): Promise<string | null> {
+  async reapprove(mod: string, why: string, o: { cause?: 'needs-approval'; asker?: ModSetupAsker } = {}): Promise<string | typeof TOO_LARGE | null> {
     // a server that needs approval: the row says so from the store (needsApprovalOf), not as a refusal
     if (o.cause !== 'needs-approval') this.#relayRefused.set(mod, { why: why.slice(0, 200), stood: this.#overrideOf(mod) });
     if (this.pendingOf(mod)) return null;
+    // Aegis L2: a card the person denied is not raised again by a spawn while the launch they denied stands; the row's
+    // Approve… (a human asker) raises it
+    if (!o.asker && this.#live(this.#declined, mod)) return null;
     let p: ApprovalPlan;
     try {
       p = this.#plan(mod);
@@ -750,6 +786,9 @@ export class ModSetup {
       `launch ${hash}`,
       o.asker ? REQUESTED_VIA(o.asker.credential) : approval ? 'requested by: the kernel (its launch was set before Gnomon asked for write folders and sign-in)' : 'requested by: the kernel (a pinned write root no longer matched at spawn)',
     ];
+    // Aegis L3: the same size check as request(): the card-size cap refuses, never cuts
+    const shown = batchCardBlock(lines);
+    if (shown.size > (this.#o.maxCardChars ?? MAX_CARD_CHARS)) return TOO_LARGE;
     const cardId = mintId('card');
     this.#pending.set(mod, cardId);
     try {
@@ -760,11 +799,13 @@ export class ModSetup {
         attended: true,
         detail: { action: 'mod.mcp.setup', mods: [{ name: mod, server, from: 'override', source: 'override', envNames: Object.keys(launch.env).sort(), edited: [], launchHash: hash, reapprove: true, ...(approval ? { approval: true } : {}) }], rootRows: [] },
         lines,
+        block: shown.block,
         decisions: ['allow', 'deny'],
         handOnly: true,
         timeoutMs: MOD_SETUP_CARD_TTL_MS,
         effect: async (decision) => {
           if (this.#pending.get(mod) === cardId) this.#pending.delete(mod);
+          if (decision === 'deny') this.#declined.set(mod, { stood: this.#overrideOf(mod) });
           if (decision !== 'allow') return;
           // re-pinned at allow: exactly what the card showed, or nothing (a root that moved again is 'changed')
           let again: GrantPlan;

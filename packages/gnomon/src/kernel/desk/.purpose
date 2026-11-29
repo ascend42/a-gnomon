@@ -76,6 +76,12 @@ components:
       grant stay as recorded (T-2026-11-29-006). mcp-passthrough adds
       NeedsApproval, needsApprovalOf (darwin only: win32 unchanged),
       folderWordOf (env NAME → "vault folder") and RelaySpec.approval.
+      Review (Aegis L1-L3, N2): needsApprovalOf adds blocked{env, folder}
+      (planGrant refuses the place: no card, no Approve…) and declined (a
+      denied card, remembered while the override and grant stand: a spawn
+      never re-raises it, the human Approve… does); reapprove applies the
+      batchCardBlock / maxCardChars check (TOO_LARGE); approve refuses a
+      paused mod.
     path: src/kernel/desk/
     type: module
     tags: [gnomon, kernel, desk, mcp, paradigm-8]

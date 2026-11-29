@@ -809,10 +809,10 @@ T-2026-11-28-004; Aegis option (b) and its addendum; founder calls TD-2026-11-28
 - "<mod> waits on its approval card in the stack · Show the card";
 - "<mod> needs your approval for its vault folder · Approve in Mods";
 - "<mod> can't write its vault folder · Open Mods";
-- "<mod> exited (code N); see Mods · Open Mods";
-- "<mod> wasn't started: the kernel refused it · Open Mods".
+- "<mod> stopped as it started (exit code N); see Mods · Open Mods";
+- "<mod> wasn't started; see Mods for why · Open Mods".
 
-Only when the kernel has no reason does it read "failed to start in this session · Gnomon can't see why from here". The row adds "last start: <cause>". A refusal, failure or approval stamp lasts only while the mod's override and grant stay as they were when it was recorded; an allow, the Configure card or a hand edit clears it (T-2026-11-29-006), and a successful start clears the failure.
+Review (Aegis L1-L3, N2): a write folder the card cannot grant (a dot folder, `~/Library` and the like) sets `needsApproval.blocked{env, folder}`, so no Approve… is offered and the row and line read "its vault folder (NEURONS_VAULT) isn't a folder Gnomon can grant: choose another in Mods". A denied approval card is remembered (`needsApproval.declined`) while the override and grant stand: no spawn raises it again, the row reads "approval declined" and Approve… raises it, and the line reads "<mod> wasn't started: you declined its approval · Approve in Mods". The approval card gets the same `batchCardBlock` and `maxCardChars` check as `request()` (too large: no card, the request is refused `too-large`). A paused mod is refused `paused`. The row says " · an approval card waits" while one waits and "last start: stopped (exit code N)". Only when the kernel has no reason does it read "failed to start in this session · Gnomon can't see why from here". The row adds "last start: <cause>". A refusal, failure or approval stamp lasts only while the mod's override and grant stay as they were when it was recorded; an allow, the Configure card or a hand edit clears it (T-2026-11-29-006), and a successful start clears the failure.
 
 ### 3.9 `#peer-link` — kernel linking (`$kernel-pairing`, `$handoff-brief`, `^peer-paired`, P8-R9, P8-D73–D76)
 

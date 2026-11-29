@@ -2501,6 +2501,10 @@ components:
       its vault folder · Approve in Mods / waits on its approval card / can't
       write its vault folder / exited (code N); see Mods / wasn't started: the
       kernel refused it; "Gnomon can't see why" only with no reason.
+      Review: busy keys never double the "…"; "an approval card waits";
+      "stopped as it started (exit code N)" / row "stopped (exit code N)";
+      "wasn't started; see Mods for why"; blocked (no Approve…, "isn't a
+      folder Gnomon can grant") and declined ("approval declined" + Approve…).
       T-2026-11-29-006: a failure from an init older than mcp.approvedAt (and
       no newer reason) reads "approved: starts in new sessions". Kernel words
       are re-checked (folder words lower-case only; a malformed cause is

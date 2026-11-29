@@ -14,7 +14,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ManifestMcp, ManifestV2 } from '../src/kernel/manifest/manifest.js';
 import { removeTree } from '../src/kernel/manifest/index.js';
 import { folderWordOf, MCP_OVERRIDES_SCHEMA, MCP_OVERRIDES_SCHEMA_V2, mcpOverridesPath, mergeDeskMcp, needsApprovalOf, readMcpGrants, readMcpOverrides, type DeskMod, type RelaySpec } from '../src/kernel/desk/mcp-passthrough.js';
-import { ModSetup } from '../src/kernel/desk/mcp-setup.js';
+import { ModSetup, TOO_LARGE } from '../src/kernel/desk/mcp-setup.js';
+import { writePause } from '../src/kernel/modhost/control.js';
 import { prepareRelaySpawn, type RelaySpawnContext } from '../src/kernel/modhost/mcp-relay-spawn.js';
 import { ModMcpRelay, RelayRefused } from '../src/kernel/modhost/mcp-relay.js';
 import { RelayStderr } from '../src/kernel/modhost/mcp-relay-stderr.js';
@@ -32,14 +33,14 @@ afterEach(async () => {
 });
 
 /** A home whose override store is the 8.2.1 v2 one: neurons' command, args and NEURONS_VAULT, no grant. */
-function rig() {
+function rig(o: { maxCardChars?: number; vaultRel?: string } = {}) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(privateTmpRoot(), 'gna-')));
   cleanups.push(() => removeTree(root));
   const userHome = path.join(root, 'user');
   const home = path.join(root, 'gnomon');
   const cwd = path.join(root, 'repo');
   const sessTmp = path.join(root, 'sesstmp');
-  const vault = path.join(userHome, 'neurons');
+  const vault = path.join(userHome, o.vaultRel ?? 'neurons');
   for (const d of [userHome, home, cwd, sessTmp, vault, path.join(userHome, '.claude')]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
   const script = path.join(root, 'srv', 'dist', 'cli', 'main.js');
   fs.mkdirSync(path.dirname(script), { recursive: true });
@@ -64,7 +65,7 @@ function rig() {
   };
   let clock = Date.parse('2026-11-29T18:00:00Z');
   const events: Array<Record<string, unknown>> = [];
-  const setup = new ModSetup({ home, broker, mods: () => [modOf()], userHome, pathDirs: () => [], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true, platform: 'darwin', now: () => clock });
+  const setup = new ModSetup({ home, broker, mods: () => [modOf()], userHome, pathDirs: () => [], launchKey: KEY, emit: (e) => events.push(e), runsIn: 'mod-mcp', kernelPrincipal: 'p:abcdefgh/kernel', remotes: () => [], keychain: true, platform: 'darwin', now: () => clock, ...(o.maxCardChars ? { maxCardChars: o.maxCardChars } : {}) });
   const spawned: Array<{ command: string; args: readonly string[] }> = [];
   const fakeSpawn = ((c: string, a: readonly string[]) => {
     spawned.push({ command: c, args: a });
@@ -245,5 +246,50 @@ describe('the kernel reason for the row and the bar (T-2026-11-29-008, T-2026-11
     v.mods['gnomon.neurons']!.args = ['mcp', '--other'];
     fs.writeFileSync(mcpOverridesPath(t.home), JSON.stringify(v));
     expect(t.setup.approvedAtOf('gnomon.neurons')).toBeNull();
+  });
+});
+
+describe('Aegis review lows (T-2026-11-29-008)', () => {
+  it('L1: a write folder the card cannot grant (a dot folder) is blocked: no card, the request names why', async () => {
+    const t = rig({ vaultRel: '.hidden-vault' });
+    expect(t.setup.needsApprovalOf('gnomon.neurons')).toMatchObject({ blocked: { env: 'NEURONS_VAULT', folder: 'vault folder' }, declined: false });
+    expect(await t.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' })).toBeNull();
+    await expect(t.setup.request(HUMAN, { approve: 'gnomon.neurons' })).rejects.toMatchObject({ refusal: { data: { why: 'not-permitted' } } });
+    expect(t.raised).toHaveLength(0);
+    expect(rig().setup.needsApprovalOf('gnomon.neurons')?.blocked).toBeNull();
+  });
+
+  it('L2: a denied card is not raised again by a spawn while the launch stands; Approve… raises it', async () => {
+    const t = rig();
+    expect(await t.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' })).toBeTruthy();
+    await t.decide(0, 'deny');
+    expect(t.setup.needsApprovalOf('gnomon.neurons')?.declined).toBe(true);
+    expect(await t.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' })).toBeNull();
+    expect(t.raised).toHaveLength(1);
+    expect(await t.setup.request(HUMAN, { approve: 'gnomon.neurons' })).toMatchObject({ pending: true });
+    expect(t.raised).toHaveLength(2);
+    // a change of the launch ends the denial
+    await t.decide(1, 'deny');
+    const v = JSON.parse(fs.readFileSync(mcpOverridesPath(t.home), 'utf8')) as { mods: Record<string, Record<string, unknown>> };
+    v.mods['gnomon.neurons']!.args = ['mcp', '--other'];
+    fs.writeFileSync(mcpOverridesPath(t.home), JSON.stringify(v));
+    expect(t.setup.needsApprovalOf('gnomon.neurons')?.declined).toBe(false);
+    expect(await t.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' })).toBeTruthy();
+  });
+
+  it('L3: the approval card is size-checked like request(): too large raises nothing', async () => {
+    const t = rig({ maxCardChars: 200 });
+    expect(await t.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' })).toBe(TOO_LARGE);
+    await expect(t.setup.request(HUMAN, { approve: 'gnomon.neurons' })).rejects.toMatchObject({ refusal: { data: { why: 'too-large' } } });
+    expect(t.raised).toHaveLength(0);
+    const ok = rig();
+    await ok.setup.reapprove('gnomon.neurons', 'x', { cause: 'needs-approval' });
+    expect(ok.raised[0]!.block).toBeTruthy();
+  });
+
+  it('N2: a paused mod is refused', async () => {
+    const t = rig();
+    writePause(t.home, 'gnomon.neurons');
+    await expect(t.setup.request(HUMAN, { approve: 'gnomon.neurons' })).rejects.toMatchObject({ refusal: { data: { why: 'paused' } } });
   });
 });

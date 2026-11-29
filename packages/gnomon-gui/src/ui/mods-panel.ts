@@ -84,7 +84,7 @@ export const emptyUi = (): ModsUi => ({ busy: new Set(), results: new Map(), con
 
 const key = (doc: MiniDoc, act: string, label: string, attrs: Record<string, string>, ui: ModsUi, busyKey: string): MiniEl => {
   const busy = ui.busy.has(busyKey);
-  const b = h(doc, 'button', { class: 'key', type: 'button', 'data-mod-act': act, ...attrs, ...(busy ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, busy ? `${label}…` : label);
+  const b = h(doc, 'button', { class: 'key', type: 'button', 'data-mod-act': act, ...attrs, ...(busy ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, busy ? (label.endsWith('…') ? label : `${label}…`) : label);
   if (busy) (b as unknown as { disabled: boolean }).disabled = true;
   return b;
 };
@@ -179,7 +179,7 @@ function installedEl(doc: MiniDoc, m: InstalledMod, ui: ModsUi): MiniEl {
   const review = m.mcp?.launch === 'needs-config' && !m.mcp.setupPending && !m.pending.length && reviewOffers(m).length > 0;
   if (tap) keys.appendChild(key(doc, 'setup', SETUP_COPY.key, { ...n, 'data-decl': tap.declId }, ui, `setup:${m.name}`));
   // T-2026-11-29-008: a server that needs approval: one press raises its approval card (none while one waits)
-  if (m.mcp?.needsApproval && m.state !== 'paused' && !m.mcp.setupPending && !m.pending.length) keys.appendChild(key(doc, 'approve', SETUP_COPY.approve, n, ui, `approve:${m.name}`));
+  if (m.mcp?.needsApproval && !m.mcp.needsApproval.blocked && m.state !== 'paused' && !m.mcp.setupPending && !m.pending.length) keys.appendChild(key(doc, 'approve', SETUP_COPY.approve, n, ui, `approve:${m.name}`));
   if (review && ui.reviewOpen !== m.name) keys.appendChild(h(doc, 'button', { class: tap ? 'key quiet' : 'key', type: 'button', 'data-mod-act': 'review', ...n }, SETUP_COPY.review));
   if (m.state === 'paused') keys.appendChild(key(doc, 'start', 'Start', n, ui, `start:${m.name}`));
   else if (m.state !== 'error') keys.appendChild(key(doc, 'pause', 'Pause', n, ui, `pause:${m.name}`));

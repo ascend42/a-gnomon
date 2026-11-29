@@ -133,7 +133,7 @@ export interface InstalledModView {
    * 9). launch: needs-config when that command is not absolute (never launched). setup: the Claude Code servers it
    * can be set up from (needs-config mods only; names only). setupPending: the waiting setup card.
    */
-  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null; relayRefused?: string | null; needsApproval?: { folders: string[]; signIn: boolean } | null; relayFailed?: RelayFailure | null; approvedAt?: string | null } | null;
+  mcp: { server: string; overridden: boolean; configRequested: boolean; configurable: { command: boolean; args: boolean; env: string[]; secret: string[] }; command: string; args: string[]; launch: 'ok' | 'needs-config'; setup: SetupRow[]; setupPending: string | null; setupSkipped: SetupSkipped | null; relayRefused?: string | null; needsApproval?: { folders: string[]; signIn: boolean; blocked: { env: string; folder: string } | null; declined: boolean } | null; relayFailed?: RelayFailure | null; approvedAt?: string | null } | null;
   offers: Array<{ kind: string; title: string }>;
   desk: DeskTallyView;
   /** the shipped first-party tree differs from the pin: installing it raises a re-pin (Update) card */
@@ -331,7 +331,7 @@ export class ModsAdmin {
               // the card), the cause of the last failed start, and when a card last approved this launch
               needsApproval: (() => {
                 const a = state !== 'paused' ? (this.#o.setup?.needsApprovalOf(name) ?? null) : null;
-                return a ? { folders: a.folders, signIn: a.signIn } : null;
+                return a ? { folders: a.folders, signIn: a.signIn, blocked: a.blocked, declined: a.declined } : null;
               })(),
               relayFailed: this.#o.setup?.relayFailedOf(name) ?? null,
               approvedAt: this.#o.setup?.approvedAtOf(name) ?? null,
