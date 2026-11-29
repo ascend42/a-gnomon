@@ -50,7 +50,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { resolveMcpLaunch, type ManifestMcp, type McpUserConfig } from '../manifest/manifest.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
-import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
+import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpGrants, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
 import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { relayedOn } from './mcp-passthrough.js';
@@ -364,8 +364,8 @@ export class ModSetup {
   readonly #pending = new Map<string, string>();
   /** mod → the candidate-set key last offered (mcp.setup.offered fires on a change only; Aegis note 4) */
   readonly #offered = new Map<string, string>();
-  /** Aegis N3: mod → its skip on the newest allowed card */
-  readonly #skipped = new Map<string, SetupSkipped>();
+  /** Aegis N3: mod → its skip on the newest allowed card, with the mod's override as it stood then (T-2026-11-28-006) */
+  readonly #skipped = new Map<string, { skip: SetupSkipped; stood: string }>();
   /** Aegis N7: the offers' discovery, cached on its input files' stamps and a short TTL */
   #cache: { key: string; at: number; decls: McpServerDecl[] } | null = null;
 
@@ -407,7 +407,21 @@ export class ModSetup {
 
   /** Aegis N3: the skip the newest allowed card recorded for this mod, or null. */
   skippedOf(mod: string): SetupSkipped | null {
-    return this.#skipped.get(mod) ?? null;
+    const s = this.#skipped.get(mod);
+    if (!s) return null;
+    // T-2026-11-28-006: a skip lives only until the mod's override or grant CHANGES, by any path (this card, the
+    // Configure card, `gnomon mod config`'s card, a re-approve, a hand edit): the store is the one truth, so it is compared
+    // by content (a write of the same config changes nothing, and keeps the skip)
+    if (this.#overrideOf(mod) !== s.stood) {
+      this.#skipped.delete(mod);
+      return null;
+    }
+    return s.skip;
+  }
+
+  /** The mod's override and grant in the store now, as one comparable string. */
+  #overrideOf(mod: string): string {
+    return JSON.stringify([readMcpOverrides(this.#o.home)[mod] ?? null, readMcpGrants(this.#o.home)[mod] ?? null]);
   }
 
   /** The waiting setup card of a mod, or null. */
@@ -522,7 +536,7 @@ export class ModSetup {
           for (const it of items) {
             const why = stillSame(it);
             if (why) {
-              this.#skipped.set(it.cand.mod, { cardId, mod: it.cand.mod, why });
+              this.#skipped.set(it.cand.mod, { skip: { cardId, mod: it.cand.mod, why }, stood: this.#overrideOf(it.cand.mod) });
               this.#o.emit?.({ event: 'mcp.setup.skipped', mod: it.cand.mod, cardId, why });
               continue;
             }
@@ -652,7 +666,7 @@ export class ModSetup {
             again = { pins: [], drives: [], credentials: [], lines: [] };
           }
           if (launchHashOf(launch, this.#o.launchKey, { writeRoots: again.pins, credentials: again.credentials }) !== hash || JSON.stringify(readMcpOverrides(this.#o.home)[mod]) !== JSON.stringify(config)) {
-            this.#skipped.set(mod, { cardId, mod, why: 'changed' });
+            this.#skipped.set(mod, { skip: { cardId, mod, why: 'changed' }, stood: this.#overrideOf(mod) });
             this.#o.emit?.({ event: 'mcp.setup.skipped', mod, cardId, why: 'changed' });
             return;
           }

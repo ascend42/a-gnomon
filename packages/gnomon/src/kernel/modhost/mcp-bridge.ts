@@ -334,6 +334,7 @@ export const MOD_BRIDGE_MOD_SENTENCES: Readonly<Record<ModRefusalCode, string>> 
   CALL: 'The mod refused the call.',
   LOG: 'The mod refused the call.',
   APPEND_BUDGET: 'The mod refused the call.',
+  FRAME: 'The call or its answer was too large to send.',
 });
 
 /** The one sentence between the fence's opening tag and the JSON (Aegis A3: data whatever its "by", a person's marks included). */

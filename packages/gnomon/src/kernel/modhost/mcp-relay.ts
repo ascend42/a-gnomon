@@ -35,6 +35,7 @@ import type { ChildProcess } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import * as path from 'node:path';
 import type { RelaySpec } from '../desk/mcp-passthrough.js';
+import { RelayStderr } from './mcp-relay-stderr.js';
 
 export const MOD_MCP_RELAY_LIMITS = Object.freeze({
   /** per request (Claude Code has no practical limit of its own: probe item 2) */
@@ -74,6 +75,8 @@ export interface RelayPort {
   reapprove?(spec: RelaySpec, why: string): void;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(t: unknown): void;
+  /** item 5: where this server's redacted stderr is kept for the session (null: the ring only) */
+  stderrFile?(server: string): string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -111,7 +114,12 @@ class RelayServer {
   init: Json | null = null;
   initialized = false;
   attempts = 0;
-  constructor(readonly spec: RelaySpec) {}
+  /** item 5: the server's redacted stderr, across its respawns in this session */
+  readonly stderr: RelayStderr;
+  constructor(readonly spec: RelaySpec, file: string | null) {
+    // Aegis nit: an arg value may be a secret too (a token passed on the command line)
+    this.stderr = new RelayStderr({ file, secrets: [...Object.values(spec.launch.env ?? {}), ...(spec.launch.args ?? [])] });
+  }
 }
 
 export class ModMcpRelay {
@@ -120,8 +128,21 @@ export class ModMcpRelay {
   #closed = false;
 
   constructor(specs: readonly RelaySpec[], port: RelayPort) {
-    for (const s of specs) this.#servers.set(s.server, new RelayServer(s));
     this.#port = port;
+    for (const s of specs) this.#servers.set(s.server, new RelayServer(s, this.#stderrFile(s.server)));
+  }
+
+  #stderrFile(server: string): string | null {
+    try {
+      return this.#port.stderrFile?.(server) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** item 5: the redacted stderr lines this session kept for a server (the ring) */
+  stderrOf(server: string): readonly string[] {
+    return this.#servers.get(server)?.stderr.lines() ?? [];
   }
 
   has(server: string): boolean {
@@ -198,6 +219,7 @@ export class ModMcpRelay {
       s.state = 'dead';
     }
     await Promise.all(waits);
+    for (const s of this.#servers.values()) s.stderr.close();
   }
 
   /* ── internals ─────────────────────────────────────────────────────────── */
@@ -241,6 +263,12 @@ export class ModMcpRelay {
     this.#send(s, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid, reason: 'timed out at the Gnomon relay' } }));
   }
 
+  /** item 5: the short redacted tail for an mcp.relay.failed event (names and short text only), or nothing */
+  #tailOf(s: RelayServer): { stderr?: string } {
+    const t = s.stderr.tail();
+    return t ? { stderr: t } : {};
+  }
+
   #send(s: RelayServer, line: string): void {
     if (s.state === 'up' && s.child?.stdin?.writable) {
       s.child.stdin.write(`${line}\n`);
@@ -263,11 +291,12 @@ export class ModMcpRelay {
       s.state = 'refused';
       s.why = refused ? e.why : `the server could not start: ${(e as Error).message ?? String(e)}`.slice(0, 300);
       s.queue = [];
-      this.#port.event(refused ? 'mcp.relay.refused' : 'mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: s.why });
+      this.#port.event(refused ? 'mcp.relay.refused' : 'mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: s.why, ...this.#tailOf(s) });
       if (refused && e.reapprove) this.#port.reapprove?.(s.spec, e.why);
       for (const key of [...s.pending.keys()]) this.#settle(s, key, rpcError(s.pending.get(key)!.id, -32603, `${s.spec.server}: ${s.why}`));
       return;
     }
+    s.stderr.attach(r.child.stderr); // drained from the first byte, so the pipe never fills
     if (this.#closed) {
       s.child = r.child;
       await this.#kill(s);
@@ -305,7 +334,7 @@ export class ModMcpRelay {
   #capBroken(s: RelayServer, child: ChildProcess): void {
     s.buf = '';
     s.why = `a line was larger than the relay carries (${MOD_MCP_RELAY_LIMITS.lineBytes} bytes)`;
-    this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'line-cap' });
+    this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'line-cap', ...this.#tailOf(s) });
     s.attempts = Number.MAX_SAFE_INTEGER; // a broken cap is not retried
     this.#down(s, child);
     void this.#killChild(child);
@@ -355,7 +384,21 @@ export class ModMcpRelay {
     if (s.child !== child) return;
     if (!this.#closed) {
       if (!s.why) s.why = `the server exited (${signal ?? `code ${code ?? '?'}`})`;
-      this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'exited', ...(code !== null ? { code } : {}), ...(signal ? { signal } : {}) });
+      // item 5: the event waits briefly for the last stderr bytes (a child's exit can come before its pipe's end)
+      const ev = (): void => this.#port.event('mcp.relay.failed', { server: s.spec.server, name: s.spec.mod, why: 'exited', ...(code !== null ? { code } : {}), ...(signal ? { signal } : {}), ...this.#tailOf(s) });
+      const err = child.stderr;
+      if (err && !err.readableEnded && !err.destroyed) {
+        let done = false;
+        const once = (): void => {
+          if (done) return;
+          done = true;
+          s.stderr.flush();
+          ev();
+        };
+        err.once('end', once);
+        err.once('close', once);
+        this.#setTimer(once, 100);
+      } else ev();
     }
     this.#down(s, child);
   }

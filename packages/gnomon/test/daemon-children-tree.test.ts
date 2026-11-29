@@ -63,6 +63,32 @@ describe('descendant sweep (real processes, POSIX)', () => {
     expect(rows.find((r) => r.kind === 'session.exited')!.payload).toMatchObject({ hsid: 'h-setsid', reason: 'session.stop', tree: 'exited' });
   }, 20_000);
 
+  it('T-2026-11-28-007: a leader that exits on its own leaves a SIGTERM-ignoring group member; it is reaped before the exit row', async () => {
+    const control = processControlFor();
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: 'boot-T', graceMs: 300 });
+    // the member stays in the leader's group (no setsid); the leader prints its pid, waits for "go", then exits 0
+    const EXITER = `const {spawn}=require('node:child_process');const g=spawn(process.execPath,['-e',${JSON.stringify(GRANDCHILD)}],{stdio:'ignore'});g.unref();process.stdout.write(String(g.pid)+'\\n');process.stdin.once('data',()=>process.exit(0))`;
+    const leader = spawn(process.execPath, ['-e', EXITER], { detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    leaders.push(leader);
+    const gpid = await new Promise<number>((resolve, reject) => {
+      let buf = '';
+      leader.stdout!.on('data', (d: Buffer) => {
+        buf += d.toString('utf8');
+        if (buf.includes('\n')) resolve(Number(buf.trim()));
+      });
+      leader.once('exit', () => reject(new Error('leader exited early')));
+    });
+    escaped.push(gpid);
+    await children.track({ kind: 'session', child: leader, hsid: 'h-natural' });
+    leader.stdin!.write('go\n');
+    const end = Date.now() + 10_000;
+    while (!rows.some((r) => r.kind === 'session.exited') && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    expect(isAlive(gpid)).toBe(false);
+    expect(control.probeGroup(leader.pid!)).toBe('gone');
+    expect(rows.find((r) => r.kind === 'session.exited')!.payload).toMatchObject({ hsid: 'h-natural', code: 0, tree: 'exited', treeDetail: 'group-reaped-after-exit' });
+  }, 20_000);
+
   it('the real snapshot lists this process with its ppid and an lstart witness', async () => {
     const control = processControlFor();
     const rows = await control.snapshot!();

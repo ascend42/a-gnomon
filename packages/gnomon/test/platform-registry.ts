@@ -254,5 +254,7 @@ export const PLATFORM_REGISTRY: PlatformRow[] = [
   { test: 'test/mod-mcp-relay.test.ts', platforms: ['darwin', 'linux'], sibling: 'test/mod-mcp-relay-win32.test.ts', na: 'the relay runs only on darwin (relayedOn); its JSON-RPC rules use POSIX process groups and file URLs; win32 has no relay (its sibling)' },
   { test: 'test/mcp-setup.test.ts', platforms: ['darwin', 'linux', 'win32'], na: 'no sibling needed: matching, the copy, the card and the canary run on every platform; marked only because a fixture command is node.exe on win32 (an override command must be an .exe there)' },
   { test: 'test/mods-admin.test.ts', platforms: ['darwin', 'linux', 'win32'], na: 'no sibling needed: the Mods requests and status run on every platform; marked only because the #mcp-setup fixture command is node.exe on win32' },
+  { test: 'test/resume-claim.test.ts', platforms: ['darwin', 'linux', 'win32'], na: 'no sibling needed: the resume claim (T-2026-11-28-007) is platform-neutral and runs on every platform; it refuses at cwd-gone before any spawn' },
+  { test: 'test/mod-mcp-relay-stderr.test.ts', platforms: ['darwin', 'linux', 'win32'], na: 'no sibling needed: the relay stderr capture runs on every platform (plain node children); the 0600 mode check is skipped inline on win32' },
   { test: 'test/boot-session.test.ts', platforms: ['darwin', 'linux', 'win32'], na: 'no sibling needed: one file asserts every platform inline — a UUID on macOS (kern.bootsessionuuid) / Linux (boot_id), `unknown` on win32 until the helper boot id of the parity phase (P8-D78, P8-D83)' },
 ];

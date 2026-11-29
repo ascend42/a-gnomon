@@ -462,6 +462,27 @@ describe('Aegis follow-ups (8.2 mod-setup review)', () => {
     expect(s.skippedOf('gnomon.constellation')).toBeNull();
   });
 
+  it('T-2026-11-28-006: a skip outlives no override write: the `mod config` card (another path) clears it; reads alone keep it', async () => {
+    const t = rig({});
+    write(t, { neurons: neuronsServer(t), constellation: { command: t.node, args: [] } });
+    const mod = modOf('gnomon.neurons', NEURONS);
+    const { s, b } = setupOf(t, [mod, modOf('gnomon.constellation', CONSTELLATION)]);
+    await s.request(HUMAN, { items: [{ name: 'gnomon.neurons', from: 'user::neurons' }, { name: 'gnomon.constellation', from: 'user::constellation' }] });
+    write(t, { neurons: neuronsServer(t, { args: [t.script, 'other'] }), constellation: { command: t.node, args: [] } });
+    await b.decide(0, 'allow');
+    expect(s.skippedOf('gnomon.neurons')).toMatchObject({ why: 'changed' });
+    expect(s.skippedOf('gnomon.neurons')).toMatchObject({ why: 'changed' }); // a read does not clear it
+    writeMcpOverride(t.home, 'gnomon.constellation', null); // another mod's write leaves this skip alone
+    expect(s.skippedOf('gnomon.neurons')).toMatchObject({ why: 'changed' });
+    // configured another way: `gnomon mod config` writes a request; its own card's allow writes the override
+    requestMcpConfig(t.home, mod, { command: t.node, args: [t.script, 'mcp'] });
+    await new McpConfigCards({ home: t.home, broker: b.broker, mods: () => [mod], requestedBy: 'p:x/cli', launchKey: KEY }).scan();
+    expect(b.raised).toHaveLength(2);
+    await b.decide(1, 'allow');
+    expect(readMcpOverrides(t.home)['gnomon.neurons']).toBeDefined();
+    expect(s.skippedOf('gnomon.neurons')).toBeNull();
+  });
+
   it('N4: a typed env name never masks a change of the copied one at allow', async () => {
     const t = rig({});
     write(t, { neurons: neuronsServer(t), constellation: { command: t.node, args: [] } });

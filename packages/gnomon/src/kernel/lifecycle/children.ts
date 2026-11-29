@@ -39,6 +39,14 @@
  * start from, so the verdict is `unverifiable` with
  * `treeDetail:'leader-gone-before-stop'`, never `exited`.
  *
+ * Natural exit (T-2026-11-28-007): a session / local-runner leader that exits
+ * with no stop begun has its group probed before its exit row. Members still in
+ * the group are reaped (SIGTERM, grace, SIGKILL, polled) and the row says
+ * `tree:'exited', treeDetail:'group-reaped-after-exit'`, or `tree:'alive',
+ * treeDetail:'group-survived-exit'` when one will not die. A group with nothing
+ * left writes the row as before (no tree). The child stays tracked and holds
+ * idle until the reap ends.
+ *
  * sweepOrphans (rule 4, G-DMN-04): on start, every KERNEL-written
  * `session.spawned` with no `session.exited` / `session.orphaned` is an orphan
  * of a crashed daemon. `session.orphaned` is written BEFORE any signal (chain
@@ -122,7 +130,7 @@ interface Tracked {
   stopReason?: string;
   /** Set synchronously when a stop begins; the exit row waits for it. */
   tree?: Promise<TreeVerdict>;
-  /** Why the verdict is `unverifiable` when it is not "no snapshot" (session.exited{treeDetail}). */
+  /** Why the verdict is `unverifiable` when it is not "no snapshot", or that a natural exit's group was reaped (session.exited{treeDetail}). */
   treeDetail?: string;
   /** The exit-row write (sessions). */
   row?: Promise<void>;
@@ -144,10 +152,12 @@ function within(p: Promise<void>, ms: number): Promise<boolean> {
   });
 }
 
-async function groupGone(control: ProcessControl, pgid: number, ms: number, pollMs = 25): Promise<boolean> {
+/** `again`: signalled at every poll the group is still alive (a member forked after the first SIGKILL dies too). */
+async function groupGone(control: ProcessControl, pgid: number, ms: number, pollMs = 25, again?: 'SIGKILL'): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (control.probeGroup(pgid) !== 'alive') return true;
+    if (again) control.signalGroup(pgid, again);
     await new Promise((r) => setTimeout(r, pollMs));
   }
   return control.probeGroup(pgid) !== 'alive';
@@ -218,10 +228,14 @@ export class DaemonChildren {
       });
     }
     t.row = t.exited.then(async () => {
+      // T-2026-11-28-007: a leader that exits on its own (no stop began) may leave members of its group running: reap
+      // them before the row, still tracked (a stopAll meanwhile sees it) and still holding idle
+      const natural = session && !t.tree ? await this.#reapAfterExit(t.pid) : null;
       this.#live.delete(t);
       release?.();
       if (!session) return;
-      const tree = t.tree ? await t.tree : undefined;
+      const tree = t.tree ? await t.tree : natural?.tree;
+      if (!t.tree && natural) t.treeDetail = natural.treeDetail;
       await this.#o
         .append('session.exited', {
           spawnId,
@@ -312,6 +326,25 @@ export class DaemonChildren {
     }
     if (t.input.kind === 'mod') await this.#o.append('mod.stopped', { name: t.input.name ?? null, reason }).catch(() => undefined);
     return survivor;
+  }
+
+  /**
+   * T-2026-11-28-007: after a session leader exits on its own, its group is probed; members still in it (a forked tool
+   * child) get SIGTERM, then SIGKILL after the grace, polled until gone. Reaped, not flagged: the session has ended, the
+   * kernel owns its group, and a member left running would outlive every stop (the daemon could idle-exit beside it,
+   * the M1.9 falsifier). null when nothing of the group is left, or it cannot be probed (win32: the parity phase).
+   * Residual: a member that called setsid left the group before the leader died; no stop snapshot exists to find it.
+   */
+  async #reapAfterExit(pgid: number): Promise<{ tree: TreeVerdict; treeDetail: string } | null> {
+    const control = this.#o.control;
+    if (control.probeGroup(pgid) !== 'alive') return null;
+    control.signalGroup(pgid, 'SIGTERM');
+    if (!(await groupGone(control, pgid, this.#graceMs))) {
+      control.signalGroup(pgid, 'SIGKILL');
+      // Aegis nit: SIGKILL again at each poll, so a member forked in a race with the first kill dies too
+      if (!(await groupGone(control, pgid, this.#graceMs, 25, 'SIGKILL'))) return { tree: 'alive', treeDetail: 'group-survived-exit' };
+    }
+    return { tree: 'exited', treeDetail: 'group-reaped-after-exit' };
   }
 
   /** Graceful window, then SIGKILL every descendant whose start witness still matches; poll to a verdict. */

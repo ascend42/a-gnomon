@@ -276,12 +276,14 @@ export class PreviewDimMod {
         gi++;
         continue;
       }
-      if (cur.length === 0) {
+      // a mark that fits no row even alone is refused; one that fits alone but not in the bytes left stops (`more`),
+      // as the mod does (T-2026-11-27-010 L-1)
+      if (cur.length === 0 && b === null) {
         unfit++;
         gi++;
         continue;
       }
-      if (rows.length + 1 >= M.CALL_ROWS) break;
+      if (cur.length === 0 || rows.length + 1 >= M.CALL_ROWS) break;
       rows.push(opsOf(cur));
       used += curBytes;
       cur = [];

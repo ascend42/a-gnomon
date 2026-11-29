@@ -560,6 +560,48 @@ describe('round 3 (Aegis R2-1, R2-2, low)', () => {
     expect(JSON.stringify(reply)).not.toContain('secret');
     ch.close(new Error('done'));
   });
+
+  it('T-2026-11-26-003: a kernel.call reply over the 4 MiB frame gets a FRAME error reply within milliseconds (never dropped to the timeout)', async () => {
+    const written: string[] = [];
+    const stdin = new Writable({ write: (c, _e, cb) => (written.push(String(c)), cb()) });
+    const stdout = new PassThrough();
+    const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() }) as unknown as ChildProcess;
+    // a log.read page of about 5 MiB (the shape the unbounded test log produced: rows of many ops)
+    const page = { rows: Array.from({ length: 1_000 }, (_, i) => ({ seq: i, payload: { ops: 'x'.repeat(5_300) } })) };
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeGreaterThan(4 * 1024 * 1024);
+    let calls = 0;
+    const ch = new ModChannel(child, async (method, params) => (calls++, method === 'kernel.call' && params.verb === 'log.read' ? page : { ok: true }));
+    const t0 = Date.now();
+    stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'kernel.call', params: { verb: 'log.read', params: {} } })}\n`);
+    for (let i = 0; i < 200 && !written.length; i++) await new Promise((res) => setTimeout(res, 5));
+    const ms = Date.now() - t0;
+    expect(written).toHaveLength(1);
+    expect(ms).toBeLessThan(500);
+    const reply = JSON.parse(written[0]!) as { id: number; result?: unknown; error: { code: number; message: string; data: { code: string; data: Record<string, unknown> } } };
+    expect(reply.id).toBe(7);
+    expect(reply).not.toHaveProperty('result');
+    expect(reply.error.data).toMatchObject({ code: 'BAD_REQUEST', data: { modCode: 'FRAME', why: 'too-large', maxBytes: 4 * 1024 * 1024 } });
+    expect(Buffer.byteLength(written[0]!)).toBeLessThan(1024);
+    expect(ch.protocolErrors).toBe(1);
+    // the channel still answers the next call
+    stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'kernel.call', params: { verb: 'state.get', params: {} } })}\n`);
+    for (let i = 0; i < 200 && written.length < 2; i++) await new Promise((res) => setTimeout(res, 5));
+    expect(JSON.parse(written[1]!)).toMatchObject({ id: 8, result: { ok: true } });
+    expect(calls).toBe(2);
+    ch.close(new Error('done'));
+  });
+
+  it('T-2026-11-26-003: a host → mod request that cannot be framed (oversize or not JSON) is rejected FRAME at once; nothing is written', async () => {
+    const written: string[] = [];
+    const stdin = new Writable({ write: (c, _e, cb) => (written.push(String(c)), cb()) });
+    const stdout = new PassThrough();
+    const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() }) as unknown as ChildProcess;
+    const ch = new ModChannel(child, async () => ({}));
+    await expect(ch.request('view.render', { big: 'x'.repeat(4 * 1024 * 1024 + 1) })).rejects.toMatchObject({ modCode: 'FRAME', detail: { why: 'too-large' } });
+    await expect(ch.request('view.render', { n: 1n } as never)).rejects.toMatchObject({ modCode: 'FRAME', detail: { why: 'not-json' } });
+    expect(written).toEqual([]);
+    ch.close(new Error('done'));
+  });
 });
 
 describe('M1.11 slice 3 (named, not built)', () => {

@@ -238,6 +238,25 @@ describe('Aegis N6: Review first args round-trip', () => {
   it('quoteArgs then splitArgs gives the same list', () => {
     for (const a of [['/x/main.js', 'mcp'], ['--dir', '/Users/me/My Vault', "it's"], ['say "hi"', 'plain'], []]) expect(splitArgs(quoteArgs(a))).toEqual(a);
   });
+
+  it('T-2026-11-28-006: an arg holding both quote kinds round-trips', () => {
+    for (const a of [[`it's "hi"`], [`"'`], [`'"`], [`a"b'c`], [`--x="it's"`, 'y'], [`"`, `'`, '']]) expect(splitArgs(quoteArgs(a))).toEqual(a);
+  });
+
+  it('T-2026-11-28-006 property: 2,000 random lists over quotes, spaces and tabs round-trip', () => {
+    let seed = 0x6006;
+    const rnd = (n: number): number => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) % n;
+    const alphabet = ['a', 'Z', '-', '=', '/', ' ', '\t', '"', "'", '\\', 'é'];
+    for (let k = 0; k < 2000; k++) {
+      const list = Array.from({ length: rnd(5) }, () => Array.from({ length: rnd(8) }, () => alphabet[rnd(alphabet.length)]!).join(''));
+      expect(splitArgs(quoteArgs(list)), JSON.stringify(list)).toEqual(list);
+    }
+  });
+
+  it('an unclosed quote is a plain character; adjacent pieces join', () => {
+    expect(splitArgs(`a"b c`)).toEqual(['a"b', 'c']);
+    expect(splitArgs(`--x="y z" w`)).toEqual(['--x=y z', 'w']);
+  });
 });
 
 describe('#gui-mod-setup the session line is grouped (Mika A1)', () => {
