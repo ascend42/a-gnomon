@@ -82,6 +82,22 @@ describe('#mod-mcp-relay item 5: the server\'s stderr', () => {
   }, 30_000);
 });
 
+describe('#mod-mcp-relay item 5: the drain keeps up with a spamming server (PR #152 CI)', () => {
+  it('8 MiB of 1 KiB lines of letters drain in well under 2 s (the unbounded scheme scan took about 6 s here, more on CI)', () => {
+    const e = new RelayStderr({ file: null, secrets: ['s3cr3t-value'] });
+    const chunk = `${'x'.repeat(1023)}\n`.repeat(64);
+    const t = performance.now();
+    for (let i = 0; i < 128; i++) e.take(chunk);
+    expect(performance.now() - t).toBeLessThan(2_000);
+    expect(e.bytes).toBe(8 * 1024 * 1024);
+  });
+  it('the bounded scheme still redacts every real URL userinfo, a long scheme included', () => {
+    expect(redactStderr('push to git+ssh://matt:pw@github.com/x and https://tok@h.io', [])).toBe('push to git+ssh://***@github.com/x and https://***@h.io');
+    expect(redactStderr('svn+a-very-long-scheme-name-xx://u:p@h', [])).toBe('svn+a-very-long-scheme-name-xx://***@h');
+    expect(redactStderr('no url here: user@host', [])).toBe('no url here: user@host');
+  });
+});
+
 describe('#mod-mcp-relay item 5: the kernel spawn pipes stderr (source fence)', () => {
   it('prepareRelaySpawn spawns with stderr piped (the relay drains it), never ignored', () => {
     const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'kernel', 'modhost', 'mcp-relay-spawn.ts'), 'utf8');

@@ -8,11 +8,11 @@
 // time over the DevTools protocol (no package needed; default path is the macOS app), waiting for each fixture to say
 // it is ready. `--only <fixture>` shoots one fixture. Files are <fixture>-<theme>.png.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromeLaunchDirs, stopChrome } from './chrome-temp.mjs';
 import { fixtureUrl, startPreview, THEMES } from './preview.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,8 +65,11 @@ const READY_TIMEOUT_MS = 30_000;
  * no `board ready` row), so its shots showed a board that was not there.
  */
 async function shootOneWithChrome(bin, job) {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'gnomon-preview-'));
-  const chrome = spawn(bin, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${W},${H}`, '--hide-scrollbars', '--remote-debugging-port=0', job.url], { stdio: 'ignore' });
+  // (its profile and temp folder are the launch's own, removed with it: T-2026-11-27-007)
+  const dirs = chromeLaunchDirs('preview-');
+  const profile = dirs.profile;
+  const chrome = spawn(bin, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${W},${H}`, '--hide-scrollbars', '--remote-debugging-port=0', job.url], { stdio: 'ignore', env: dirs.env });
+  chrome.on('error', () => undefined);
   let ws = null;
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');
@@ -118,9 +121,12 @@ async function shootOneWithChrome(bin, job) {
     } catch {
       /* already closed */
     }
-    chrome.kill();
-    await sleep(200);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    await stopChrome(chrome);
+    try {
+      dirs.dispose();
+    } catch {
+      /* a helper still writing: the run folder goes on exit */
+    }
   }
 }
 

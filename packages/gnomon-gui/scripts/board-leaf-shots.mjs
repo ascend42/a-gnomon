@@ -7,10 +7,10 @@
 // --clip captures only the leaf (#preview-board) instead of the window. test/board-leaf-golden.test.ts imports
 // shootLeaf() for the G-DDL-07 leaf goldens. No build on import.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromeLaunchDirs, stopChrome } from './chrome-temp.mjs';
 import { fixtureUrl, startPreview } from './preview.mjs';
 
 export const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -37,6 +37,7 @@ const KEYS = { Tab: ['Tab', 9], Escape: ['Escape', 27], Enter: ['Enter', 13], Ar
  * {drag: [[x, y], [x, y], …]} presses at the first point of the stage, moves through the others with a frame
  * between moves (the engine keeps the first move of a frame) and releases at the last; {hold: [[x, y], …]} does the
  * same and does NOT release ({release: [x, y]} does);
+ * {again: true} presses once more exactly where the last press was, with nothing read in between (a double press);
  * {key: 'Tab' | 'r' | …, shift?, meta?}; {paste: text} puts text on the clipboard and pastes it with the keyboard;
  * {read: expression} evaluates and records the value under `as`; {wait: ms}.
  * For the C8 test (test/board-c8.test.ts): {clip: {'text/html': …, 'text/plain': …, 'image/png': <base64>}} puts
@@ -57,8 +58,11 @@ export const LAUNCH_ATTEMPTS = 3;
  * wait for the port (tests shorten it).
  */
 async function launch(chrome, width, height, portWaitMs) {
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'gnomon-leaf-'));
-  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  // (its profile AND its temp folder are the launch's own, inside the run folder chrome-temp.mjs removes on exit:
+  // T-2026-11-27-007, the scoped_dir* folders a killed Chrome left in the system temp folder)
+  const dirs = chromeLaunchDirs('leaf-');
+  const profile = dirs.profile;
+  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env: dirs.env });
   proc.on('error', () => undefined); // a chrome that cannot be spawned shows as "did not open its DevTools port"
   const close = async (ws) => {
     try {
@@ -66,9 +70,12 @@ async function launch(chrome, width, height, portWaitMs) {
     } catch {
       /* already closed */
     }
-    proc.kill();
-    await sleep(200);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    await stopChrome(proc);
+    try {
+      dirs.dispose();
+    } catch {
+      /* a helper still writing: the run folder goes on exit */
+    }
   };
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');
@@ -162,7 +169,10 @@ export async function shootLeaf({ chrome, url, width, height, clip = false, time
     const acted = {};
     const centre = async (selector) => JSON.parse(await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return 'null'; const b = e.getBoundingClientRect(); return JSON.stringify({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); })()`));
     const mouse = (type, x, y, extra = {}) => call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' || type === 'mouseMoved' ? 0 : 1, clickCount: 1, ...extra });
+    // the point of the last {press} or {at}: {again: true} presses it once more with nothing read in between
+    let lastPoint = null;
     const pressAt = async (x, y, clickCount = 1) => {
+      lastPoint = { x, y };
       await mouse('mouseMoved', x, y, { button: 'none' });
       await mouse('mousePressed', x, y, { clickCount });
       await mouse('mouseReleased', x, y, { clickCount });
@@ -245,6 +255,16 @@ export async function shootLeaf({ chrome, url, width, height, clip = false, time
           }
           if (!a.hold) await mouse('mouseReleased', pts[pts.length - 1].x, pts[pts.length - 1].y, a.alt ? { modifiers: 1 } : {});
           await sleep(a.settle ?? 120);
+          continue;
+        }
+        if (a.again) {
+          // a person's double press: the second press lands where the first did, at once. (Resolving the selector
+          // again cost a page evaluate between the presses, which under load waited out the page's own work; and
+          // once the first press had hidden the element its rect was 0×0, so the press went to the page's corner.
+          // T-2026-11-28-009.)
+          if (!lastPoint) throw new Error('{again} with no press before it');
+          await pressAt(lastPoint.x, lastPoint.y);
+          await sleep(a.settle ?? 90);
           continue;
         }
         let p = null;

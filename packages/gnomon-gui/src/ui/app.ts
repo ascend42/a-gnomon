@@ -919,6 +919,10 @@ let showChatHeldUntil = 0;
 document.addEventListener('mousedown', (e) => {
   if (performance.now() >= showChatHeldUntil) return;
   const t = e.target instanceof Element ? e.target : null;
+  // T-2026-11-28-009 (traced under load): the turn strip is still drawn for a moment after show chat's fold (the next
+  // paint hides it), so the second press landed on its show chat key, took the focus from the chat, and when the strip
+  // went the focus fell to BODY. Within the hold a press on the strip leaves focus where show chat put it
+  if (t && t.closest('#board-turn')) return void e.preventDefault();
   if (!t || t.closest('button, a[href], input, textarea, select, [tabindex], [contenteditable]')) return;
   e.preventDefault(); // (the default of a mousedown is the focus move; the press itself still happens)
 }, true);

@@ -21,6 +21,7 @@ import type { NoticeStrip } from './board-dock.js';
 import { workParts } from '../core/live-turn.js';
 import { displayText, h, type MiniDoc, type MiniEl } from '../core/render.js';
 import type { FoldedItem } from '../core/store.js';
+import { upMenu, upMenuKey } from './up-menu.js';
 
 /** A reply cut narrower than this is no reply (the row drops it): about four characters at 11.5px. */
 const REPLY_MIN_PX = 28;
@@ -240,26 +241,17 @@ export function mountBoardTurn(o: { el: HTMLElement; onShowChat: (e: Event) => v
   const placeMenu = (m: HTMLElement): void => {
     const key = el.querySelector<HTMLElement>('[data-undo-key^="more|"]');
     if (!key) return;
-    key.after(m);
     const strip = el.getBoundingClientRect();
-    const k = key.getBoundingClientRect();
     const room = o.menuRoom?.() ?? null;
-    const bottom = Math.min(room?.bottom ?? strip.top, strip.top) - 4;
-    const top = (room?.top ?? 0) + 4;
-    m.style.bottom = `${strip.bottom - bottom}px`;
-    m.style.maxHeight = `${Math.max(0, bottom - top)}px`;
-    // Mika E3 r3: inside the stage. Its right edge on the key while the rows fit left of it; else the right edge goes
-    // out to the stage's right edge. A row that still does not fit shortens by the slot's ladder, the time always kept
-    const left = Math.max(room?.left ?? strip.left, strip.left) + 4;
-    const right = Math.min(room?.right ?? strip.right, strip.right) - 4;
-    m.style.maxWidth = '';
-    m.style.right = `${Math.max(0, strip.right - k.right)}px`;
+    // (the one upward menu, ui/up-menu.ts: inside the stage, its bottom above the foot and the strip)
     for (const r of m.querySelectorAll('.bd-menu-row')) r.classList.remove('m-1', 'm-2', 'm-3', 'm-4', 'm-wrap');
-    const natural = m.scrollWidth;
-    if (natural > k.right - left) {
-      m.style.right = `${Math.max(0, strip.right - right)}px`;
-      m.style.maxWidth = `${Math.max(0, right - left)}px`;
-    } else m.style.maxWidth = `${Math.max(0, k.right - left)}px`;
+    upMenu(key, m, {
+      frame: strip,
+      top: (room?.top ?? 0) + 4,
+      bottom: Math.min(room?.bottom ?? strip.top, strip.top) - 4,
+      left: Math.max(room?.left ?? strip.left, strip.left) + 4,
+      right: Math.min(room?.right ?? strip.right, strip.right) - 4,
+    });
     for (const r of m.querySelectorAll<HTMLElement>('.bd-menu-row')) {
       const w = r.querySelector<HTMLElement>('.bd-menu-words');
       if (!w) continue;
@@ -324,13 +316,14 @@ export function mountBoardTurn(o: { el: HTMLElement; onShowChat: (e: Event) => v
   });
   el.addEventListener('keydown', (e) => {
     if (!menuOpen) return;
+    // the one upward menu's keys (design components.menu.upward.keyboard; ui/up-menu.ts)
+    const m = el.querySelector<HTMLElement>('.bd-undo-menu');
+    if (m && upMenuKey(e, { key: el.querySelector<HTMLElement>('[data-undo-key^="more|"]'), menu: m, first: '.bd-menu-words', close: closeMenu })) return;
+    // (Esc anywhere else in the strip closes it too)
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       closeMenu(true);
-    } else if (e.key === 'ArrowDown' && (e.target as HTMLElement | null)?.closest?.('[data-undo-key^="more|"]')) {
-      e.preventDefault();
-      el.querySelector<HTMLElement>('.bd-undo-menu .bd-menu-words')?.focus();
     }
   });
 

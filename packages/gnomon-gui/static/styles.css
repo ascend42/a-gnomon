@@ -358,6 +358,12 @@ html, body {
   transition: margin var(--reflow) cubic-bezier(.2, .8, .2, 1), transform var(--reflow), top var(--reflow);
 }
 [data-theme="night"] .card { border: 1px solid var(--rule); border-left: var(--edge-w) solid var(--edge, var(--key-edge)); }
+/* T-2026-11-27-003: in the folded pile the night sheet keeps the fold under-shadow (--fold, no blur): with no shadow
+   at all, the next card's title line showed in the sliver a tilted sheet leaves above it ("Allow Bash" between cards) */
+[data-theme="night"] .pile .card { box-shadow: 3px 4px 0 -1px var(--fold); }
+/* (a sheet that lies on another also covers the deepest part of that sliver, the tilt's far corner, in the sheet's
+   own fill: over the sheet under it it does not show) */
+[data-theme="night"] .pile:not(:hover):not(:focus-within):not(.fan):not(.open) .card:has(+ .card) { box-shadow: 3px 4px 0 -1px var(--fold), 0 5px 0 0 var(--sheet); }
 .card.kind-knot { --edge: var(--knot-edge); }
 .card.failed { --edge: var(--fail-edge); }
 .card.kind-gate-class, .card.held { --edge: var(--warn-edge); }
@@ -1292,6 +1298,13 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 .chead-meta > .pink { flex: none; display: inline-flex; align-items: baseline; }
 .chead-proj { display: block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 @media (max-width: 1279px) { .chead-proj { max-width: 10ch; } }
+/* T-2026-11-28-007 (3): the session's TITLE has priority over the meta: when the title's row is narrow (1024: "TOTALS A…"
+   beside the model and run mode keys), the project shows as its swatch alone; the name stays in the swatch's title and
+   is still read out (visually hidden, never display: none), and the keys keep their whole words */
+@container chead-l (max-width: 359px) { .chead-meta > .pink .chead-proj { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+/* (Mika, PR #152 polish) a lone swatch takes no " · " after it: the backend word goes with the name, and so does the
+   separator before the key that follows; the swatch's own space sets the key apart */
+@container chead-l (max-width: 359px) { .chead-meta > .chead-backend, .chead-meta > .pink + .chead-backend + .chead-sep { display: none; } }
 .more-wrap { position: relative; display: inline-flex; }
 .more-btn { font-size: var(--fs-reading); line-height: 18px; padding: 0 8px; border-color: transparent; }
 .more-menu { min-width: 200px; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }
