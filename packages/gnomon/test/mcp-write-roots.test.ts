@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { checkWriteRootPlace, mountLineOf, pinWriteRoot, remoteUserinfo, urlCarriesSecret, verifyWriteRootPin, type PlaceInput } from '../src/kernel/desk/mcp-write-roots.js';
 import { effectiveGrant, launchHashOf, mcpOverridesPath, mergeDeskMcp, readMcpGrants, readMcpOverrides, writeMcpOverride, MCP_OVERRIDES_SCHEMA, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
 import { readManifest, validateMcpUserConfig } from '../src/kernel/manifest/manifest.js';
-import { packageRootOf, prepareRelaySpawn } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { liveSessionRoots, packageRootOf, prepareRelaySpawn } from '../src/kernel/modhost/mcp-relay-spawn.js';
 import { RelayRefused } from '../src/kernel/modhost/mcp-relay.js';
 
 const dirs: string[] = [];
@@ -279,7 +279,7 @@ describe('spawn-time refusals (addendum 6)', () => {
     const spec = { mod: 'gnomon.x', server: 'gm_gnomon_x', launch: { command: process.execPath, args: [path.join(pkg, 'index.js')], env: { V: vault } }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [pinned.pin], credentials: [] as Array<'git'> }, ungranted: [], extended: true };
     let spawned = false;
     const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd: path.join(pkg, 'repo'), userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [path.join(pkg, 'repo')] }, sessionEnv: { PATH: '/usr/bin:/bin' }, projectDir: path.join(pkg, 'repo'), roots: [path.join(pkg, 'repo')], platform: 'darwin', index: 0, spawn: (() => { spawned = true; throw new Error('no'); }) as never };
-    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/overlaps a path the session can write/);
+    await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/this server's code \(.*\) holds a folder this session can change \(.*\): open the session elsewhere, or install the server outside it/);
     expect(spawned).toBe(false);
   });
   it('a swapped write root refuses with reapprove (re-raises the setup card)', async () => {
@@ -372,13 +372,37 @@ describe('Aegis review fixes (I3, I4, I5, N4, N5, N6, N8)', () => {
     const cwd = path.join(t.userHome, 'Documents');
     fs.mkdirSync(cwd, { recursive: true });
     const spec = { mod: 'gnomon.constellation', server: 'gm_gnomon_constellation', launch: { command: '/bin/true', args: [], env: { GNOMON_MOD_NAME: 'spoofed', GNOMON_HSID: 'fake', OK: '1' } }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [], credentials: [] as Array<'git'> }, ungranted: [], extended: false };
+    const other = path.join(t.userHome, 'other-repo'); // another live session's root
+    fs.mkdirSync(path.join(other, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(t.userHome, 'tools'), { recursive: true });
     let seen: Record<string, string> | undefined;
-    const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: { PATH: `${path.join(cwd, 'bin')}:/usr/bin:/bin`, GNOMON_HSID: 'h1' }, projectDir: cwd, roots: [cwd], platform: 'darwin', macosMajor: () => 15, sip: () => true, index: 0, spawn: ((_c: string, _a: string[], o: { env: Record<string, string> }) => { seen = o.env; throw new Error('captured'); }) as never };
+    const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: { PATH: `${path.join(cwd, 'bin')}:${path.join(other, 'bin')}:${path.join(t.userHome, 'tools')}:/usr/bin:/bin`, GNOMON_HSID: 'h1' }, projectDir: cwd, roots: [cwd], liveRoots: liveSessionRoots([{ cwd: other }], [cwd]), platform: 'darwin', macosMajor: () => 15, sip: () => true, index: 0, spawn: ((_c: string, _a: string[], o: { env: Record<string, string> }) => { seen = o.env; throw new Error('captured'); }) as never };
     await expect(prepareRelaySpawn(spec, ctx, 1)).rejects.toThrow(/captured/);
     expect(seen?.GNOMON_MOD_NAME).toBe('gnomon.constellation');
     expect(seen?.GNOMON_HSID).toBeUndefined();
     expect(seen?.OK).toBe('1');
-    expect(seen?.PATH).toBe('/bin:/usr/bin'); // the session root's bin dropped, the command's dir first
+    // this session's root and another LIVE session's root are dropped; an unrelated home dir stays; the command's dir first
+    expect(seen?.PATH).toBe(`/bin:${fs.realpathSync(path.join(t.userHome, 'tools'))}:/usr/bin`);
+  });
+  it('liveSessionRoots: every live session\'s cwd and worktree, deduped, with this session\'s own', () => {
+    expect(liveSessionRoots([{ cwd: '/a' }, { cwd: '/b', worktree: '/b-wt' }, { cwd: '/a' }], ['/own'])).toEqual(['/own', '/a', '/b', '/b-wt']);
+  });
+  it('a PLAIN server whose code holds the session folder (a repo checkout) is refused with what to do, never spawned', async () => {
+    const t = tmp();
+    const repo = path.join(t.userHome, 'src', 'my-mod');
+    fs.mkdirSync(path.join(repo, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'package.json'), '{}');
+    fs.writeFileSync(path.join(repo, 'dist', 'mcp.js'), '');
+    const spec = { mod: 'gnomon.x', server: 'gm_gnomon_x', launch: { command: process.execPath, args: [path.join(repo, 'dist', 'mcp.js')], env: {} }, launchHash: 'h', tier: 'first-party' as const, grant: { writeRoots: [], credentials: [] as Array<'git'> }, ungranted: [], extended: false };
+    for (const cwd of [repo, path.join(repo, 'dist')]) {
+      let spawned = false;
+      const ctx = { home: t.gnomon, hsid: 'h1', hsidShort: 'h1', userHome: t.userHome, policyInput: { home: t.gnomon, cwd, userClaudeDir: path.join(t.userHome, '.claude'), userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null }, extras: { uid: 0, tmpdir: t.root, home: t.userHome, roots: [cwd] }, sessionEnv: { PATH: '/usr/bin:/bin' }, projectDir: cwd, roots: [cwd], platform: 'darwin', index: 0, spawn: (() => { spawned = true; throw new Error('no'); }) as never };
+      const err = await prepareRelaySpawn(spec, ctx, 1).then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(RelayRefused);
+      expect((err as Error).message).toMatch(/^this server's code \(.*my-mod\) (is inside|holds) a folder this session can change \(.*\): open the session elsewhere, or install the server outside it$/);
+      expect(spawned).toBe(false);
+      fs.rmSync(path.join(t.gnomon, 'sessions'), { recursive: true, force: true });
+    }
   });
   it('I3: a write root inside the session cwd (or holding it) is refused at spawn, never spawned', async () => {
     const t = tmp();

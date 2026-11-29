@@ -21,8 +21,13 @@ components:
       GNOMON_MOD_NAME=<mod id> in the server's env (the marker host.ts gives a
       regular mod; Constellation's sandboxedBy() then fires under the relay).
       It also passes command + sessionWritable(sessionPolicy) so modMcpEnv
-      filters the server PATH. Set at spawn, in no launch hash: no card is
-      re-raised.
+      filters the server PATH, plus liveRoots (liveSessionRoots: every live
+      session's cwd/worktree, from the supervisor at spawn) so another open
+      session's roots leave it too. The package-root overlap check runs for
+      EVERY server, plain too (RelayRefused "this server's code (…) is
+      inside a folder this session can change (…): open the session
+      elsewhere, or install the server outside it"). Set at spawn, in no
+      launch hash: no card is re-raised.
       #mod-mcp-relay (T-2026-11-28-004; founder call TD-2026-11-28-361: every
       mod server on the relay): the SDK relay between a Claude session and its
       mods' MCP servers (modhost/mcp-relay.ts, mcp-relay-spawn.ts). mcp.json

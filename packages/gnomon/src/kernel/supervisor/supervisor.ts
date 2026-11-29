@@ -149,7 +149,7 @@ import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, 
 import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer } from './kernel-mcp.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
-import { prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
+import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
 import { relayStderrDir } from '../modhost/mcp-relay-stderr.js';
 import type { RelaySpec } from '../desk/mcp-passthrough.js';
 import { bridgeHeld, MOD_BRIDGE_ENTRY, MOD_BRIDGE_LIMITS, MOD_BRIDGE_SERVER, modBridgeAnswer, newBridgeRate, type BridgeRate, type BridgeSession, type ModBridge } from '../modhost/mcp-bridge.js';
@@ -1322,6 +1322,7 @@ export class SessionSupervisor {
           spawn: async (spec, attempt) => {
             const r = await prepareRelaySpawn(spec, {
               home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
+              liveRoots: liveSessionRoots(this.#sessions.values(), roots), // read at spawn: every live session's roots leave the server's PATH
               platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#o.sipEnabled ? { sip: this.#o.sipEnabled } : {}), // never the SIP stub (Aegis 1(b)): mod-mcp is not the session floor
               kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
             }, attempt);
