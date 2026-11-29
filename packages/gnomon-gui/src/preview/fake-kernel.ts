@@ -29,7 +29,7 @@ import { PARADIGM_CONTEXT_MOD, PARADIGM_CONTEXT_VIEW, paradigmContextView } from
 export const PREVIEW_MARKER = 'gnomon-preview:fake-kernel:v1';
 
 /** Every method the preview kernel answers (test/preview.test.ts checks app.ts calls nothing else). */
-export const PREVIEW_METHODS: readonly string[] = Object.freeze(['hello', 'auth', 'status', 'log.read', 'approve', 'log.append', 'session.send', 'session.open', 'mod.view', 'mod.command']);
+export const PREVIEW_METHODS: readonly string[] = Object.freeze(['hello', 'auth', 'status', 'log.read', 'approve', 'log.append', 'session.send', 'session.open', 'session.stop', 'mod.view', 'mod.command']);
 
 export interface PreviewKey {
   subtle: SubtleCrypto;
@@ -164,6 +164,32 @@ export class FakeKernel implements Transport {
   }
 
   /** Append a row as the kernel would and deliver it to the follow subscription. */
+  /** #gui-session-hide: the hidden set the rows say (session.open clears it) */
+  #hidden(): Set<string> {
+    const out = new Set<string>();
+    for (const r of this.rows) {
+      if (r.view !== 'full') continue;
+      const pl = r.event.payload as { hsid?: unknown; hidden?: unknown };
+      if (typeof pl?.hsid !== 'string') continue;
+      if (r.event.kind === 'session.hidden') pl.hidden === true ? out.add(pl.hsid) : out.delete(pl.hsid);
+      else if (r.event.kind === 'session.open') out.delete(pl.hsid);
+    }
+    return out;
+  }
+  /** a session opened in the rows' last boot and not ended */
+  #live(hsid: string): boolean {
+    let live = false;
+    for (const r of this.rows) {
+      if (r.view !== 'full') continue;
+      if (r.event.kind === 'daemon.start') live = false;
+      else if (r.event.session === hsid || (r.event.payload as { hsid?: unknown })?.hsid === hsid) {
+        if (r.event.kind === 'session.open') live = true;
+        else if (['session.exited', 'session.orphaned', 'session.refused'].includes(r.event.kind)) live = false;
+      }
+    }
+    return live;
+  }
+
   append(kind: string, payload: Record<string, unknown>, session?: string, more: { principal?: string; scope?: Record<string, unknown> } = {}): number {
     const head = this.rows.length ? this.rows[this.rows.length - 1]!.seq : 0;
     const row = { seq: head + 1, view: 'full', event: { schemaVersion: 'event:v1', log: PREVIEW_LOG_ID, seq: head + 1, at: new Date().toISOString(), principal: more.principal ?? KERNEL_PRINCIPAL, kind, payload, ...(session ? { session } : {}), ...(more.scope ? { scope: more.scope } : {}) } } as LogRow;
@@ -222,6 +248,8 @@ export class FakeKernel implements Transport {
       case 'status':
         // #gui-folder-field: the kernel opens the chooser (a shot sets __ffPreview.chooser false for no-chooser)
         // founder report 2026-10-23 (dictation at the caret): a shot may show live words (__vxPreview.capture: status.voice.capture)
+        // #gui-session-hide: a fixture that names sessionsHidden gets the live set, as of the head (status.log.seq)
+        if (Array.isArray(this.#status.sessionsHidden)) return { ...withCapture(structuredClone(this.#status)), sessionsHidden: [...this.#hidden()], log: { seq: this.rows.length ? this.rows[this.rows.length - 1]!.seq : 0 } };
         return { ...withCapture(structuredClone(this.#status)), folders: { chooser: previewFolders().chooser !== false }, ...(previewFolders().mods ? { mods: previewFolders().mods } : {}), ...(previewFolders().local ? { local: previewFolders().local } : {}) };
       case 'log.read': {
         if (p.follow === true) {
@@ -243,6 +271,16 @@ export class FakeKernel implements Transport {
         return { cardId, decided: true };
       }
       case 'log.append': {
+        // #gui-session-hide (8.2:session-hide): owner rules are the kernel's; the preview refuses a live session like it
+        if (p.kind === 'request.session.hide') {
+          const pl = (p.payload ?? {}) as { hsid?: unknown; hidden?: unknown };
+          if (typeof pl.hsid !== 'string' || typeof pl.hidden !== 'boolean') throw refusal('BAD_REQUEST', 'bad-params', 'request.session.hide takes {hsid, hidden}');
+          if (this.#hidden().has(pl.hsid) === pl.hidden) return { hsid: pl.hsid, hidden: pl.hidden, changed: false };
+          if (pl.hidden && this.#live(pl.hsid)) throw Object.assign(refusal('UNSUPPORTED', 'live', 'the session is still running: stop it first (Stop and remove)'), {});
+          this.append('request.session.hide', { hsid: pl.hsid, hidden: pl.hidden }, pl.hsid);
+          this.append('session.hidden', { hsid: pl.hsid, hidden: pl.hidden }, pl.hsid);
+          return { hsid: pl.hsid, hidden: pl.hidden, changed: true };
+        }
         // #gui-folder-field: request.folder.* answered from the preview set (a shot may override it: __ffPreview)
         if (typeof p.kind === 'string' && p.kind.startsWith('request.folder.')) return previewFolderAnswer(p.kind, (p.payload ?? {}) as Record<string, unknown>);
         // #gui-offer-slip: the kernel decides the offer (offer.decided on the offer's own conversation)
@@ -272,6 +310,12 @@ export class FakeKernel implements Transport {
           v.replyMode = (p.payload as { mode?: unknown }).mode === 'show' ? 'show' : 'speak';
         }
         return { ok: true };
+      }
+      case 'session.stop': {
+        // #gui-session-hide "Stop and remove": the preview's session ends at once
+        const hsid = String(p.hsid ?? '');
+        if (this.#live(hsid)) setTimeout(() => this.append('session.exited', { hsid, reason: 'stopped', code: 0 }, hsid), 150);
+        return { signals: ['control_request:interrupt', 'stdin:close'], exited: false };
       }
       case 'session.send':
         // founder report 2026-10-23: a shot may refuse the send the way the kernel refuses an unverified voice draft (__vxPreview.send)

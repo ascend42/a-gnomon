@@ -31,6 +31,10 @@ export interface DeskModSpec {
   serverTools: readonly string[];
   /** env names the user may set */
   env: readonly string[];
+  /** T-2026-11-28-004: config.writeEnv / config.credentials the manifest declares, and its version (default 1.1.0) */
+  writeEnv?: readonly string[];
+  credentials?: readonly string[];
+  version?: string;
   /** fixtures: offer replies (golden carries a `shown`) and negatives (golden `shown: null`) */
   offerFixtures: readonly string[];
   negativeFixtures: readonly string[];
@@ -77,7 +81,7 @@ export function deskModSuite(spec: DeskModSpec): void {
       const s = mcp[0]!;
       expect('name' in s, 'a manifest:2 server entry carries no name').toBe(false);
       expect(mcpServerName(spec.name)).toBe(spec.server);
-      expect(s.config).toEqual({ command: true, args: true, env: [...spec.env] });
+      expect(s.config).toEqual({ command: true, args: true, env: [...spec.env], ...(spec.writeEnv ? { writeEnv: [...spec.writeEnv] } : {}), ...(spec.credentials ? { credentials: [...spec.credentials] } : {}) });
       for (const part of [s.command, ...(s.args ?? [])]) {
         expect(part, 'a committed manifest names no absolute path').not.toMatch(/^([/\\~]|[A-Za-z]:)/);
         expect(part).not.toMatch(/Users|home|ascend/i);
@@ -172,8 +176,8 @@ export function deskModSuite(spec: DeskModSpec): void {
       const io = { stdout: { write: (s: string) => out.push(s) }, stderr: { write: (s: string) => out.push(s) } };
       expect(await runModCommand(['install', DIR, '--home', home], io, { trust: new DevTestRootAuthority(DEV_TEST_ROOT_ACK) })).toBe(0);
       const text = out.join('');
-      expect(text).toContain(`│ Install mod ${spec.name} 1.1.0 (mod) by gnomon from package, tier first-party`);
-      expect(text).toContain(`version: first install of ${spec.name} 1.1.0`);
+      expect(text).toContain(`│ Install mod ${spec.name} ${spec.version ?? '1.1.0'} (mod) by gnomon from package, tier first-party`);
+      expect(text).toContain(`version: first install of ${spec.name} ${spec.version ?? '1.1.0'}`);
       expect(text).toContain(`mcp server name: ${spec.server}`);
       for (const o of offers) expect(text).toContain(o.kind);
     });

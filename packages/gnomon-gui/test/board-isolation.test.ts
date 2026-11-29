@@ -122,7 +122,10 @@ describe('#gui-board isolation: core/ and ui/ never import React or board code',
     // which is 1.2 MB or more on its own
     // The E3 review rounds (r1 to r4: the notices' fallbacks, the strip's ladders, the menu's place, chips) grew it to
     // 1,450,552 at 802e05fb: the cap goes to 1_500_000, still far under the engine
-    expect(app.length).toBeLessThan(1_500_000);
+    // 8.2 fixes: measured with this build against 9a668cb7 (1,476,461), #148 mod setup (0e3209e8, 1,495,589, +19,128)
+    // and #gui-session-hide (1,494,926, +18,465) merge to 1,514,054: both are page code, neither the engine. The cap goes
+    // to 1_550_000, still far under the engine
+    expect(app.length).toBeLessThan(1_550_000);
     expect(app).not.toMatch(/\bplanDimUndo\b/);
   });
 

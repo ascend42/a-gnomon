@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { RUNS_IN_TEXT } from '../src/kernel/desk/mcp-server-cards.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   McpConfigCards,
@@ -43,7 +44,7 @@ describe('#mcp-passthrough: merge', () => {
   it('S0b: one server per mod, gm_<pub>_<name> (≤ 28) else gx_<name[0..13]>_<hash10>; repo servers come first', () => {
     const r = mergeDeskMcp({ github: { command: 'gh-mcp' } }, [deskMod('neurons'), deskMod('constellation')]);
     expect(Object.keys(r.servers)).toEqual(['github', 'gm_acme_constellation', 'gm_acme_neurons']);
-    expect(r.servers['gm_acme_neurons']).toEqual({ type: 'stdio', command: '/usr/local/bin/npx', args: ['neurons-server'] });
+    expect(r.servers['gm_acme_neurons']).toEqual({ type: 'stdio', command: '/usr/local/bin/npx', args: ['neurons-server'], env: { GNOMON_MOD_NAME: 'acme.neurons' } });
     expect(serverNameOf('gnomon.neurons')).toBe('gm_gnomon_neurons');
     expect(serverNameOf('gnomon.constellation')).toBe('gm_gnomon_constellation');
     // '-' is never turned into '_'
@@ -100,7 +101,7 @@ describe('#mcp-passthrough: merge', () => {
     expect(r.servers).toEqual({});
     expect(r.skipped).toEqual([{ mod: 'acme.constellation', server: 'gm_acme_constellation', why: 'needs-config' }]);
     const ok = mergeDeskMcp({}, [m], { overrides: { 'acme.constellation': { command: ABS, args: ['/src/a-constellation/mcp.js'] } } });
-    expect(ok.servers['gm_acme_constellation']).toEqual({ type: 'stdio', command: ABS, args: ['/src/a-constellation/mcp.js'] });
+    expect(ok.servers['gm_acme_constellation']).toEqual({ type: 'stdio', command: ABS, args: ['/src/a-constellation/mcp.js'], env: { GNOMON_MOD_NAME: 'acme.constellation' } });
     expect(mergeDeskMcp({}, [m], { overrides: { 'acme.constellation': { command: 'node' } } }).servers).toEqual({});
     for (const c of ['/usr/bin/node', 'C:\\Program Files\\node.exe', 'D:/node.exe']) expect(isAbsoluteCommand(c), c).toBe(true);
     for (const c of ['node', 'neurons', '//host/share/x', '\\\\host\\share\\x', './x', 'C:node']) expect(isAbsoluteCommand(c), c).toBe(false);
@@ -117,8 +118,8 @@ describe('#mcp-passthrough: merge', () => {
     const plain = deskMod('constellation');
     const overrides = { 'acme.neurons': { command: ABS, args: ['/src/a-neurons/dist/mcp.js'], env: { NEURONS_VAULT: '/v' } }, 'acme.constellation': { command: ABS } };
     const r = mergeDeskMcp({}, [declared, plain], { overrides });
-    expect(r.servers['gm_acme_neurons']).toEqual({ type: 'stdio', command: ABS, args: ['/src/a-neurons/dist/mcp.js'], env: { NEURONS_VAULT: '/v' } });
-    expect(r.servers['gm_acme_constellation']).toEqual({ type: 'stdio', command: '/usr/local/bin/npx', args: ['constellation-server'] }); // undeclared ⇒ ignored
+    expect(r.servers['gm_acme_neurons']).toEqual({ type: 'stdio', command: ABS, args: ['/src/a-neurons/dist/mcp.js'], env: { NEURONS_VAULT: '/v', GNOMON_MOD_NAME: 'acme.neurons' } });
+    expect(r.servers['gm_acme_constellation']).toEqual({ type: 'stdio', command: '/usr/local/bin/npx', args: ['constellation-server'], env: { GNOMON_MOD_NAME: 'acme.constellation' } }); // undeclared ⇒ ignored
     expect(r.added.find((a) => a.mod === 'acme.neurons')!.overridden).toBe(true);
     expect(r.added.find((a) => a.mod === 'acme.constellation')!.overridden).toBe(false);
     const entry = declared.manifest.provides!.mcp![0]!;
@@ -180,7 +181,7 @@ describe('#mcp-passthrough: the override store (kernel state, human card)', () =
       },
       card: () => ({ state: 'pending' }) as never,
     };
-    const cards = new McpConfigCards({ home, broker: broker as never, mods: () => [mod], requestedBy: 'p:abcdefgh/cli', launchKey: KEY });
+    const cards = new McpConfigCards({ home, broker: broker as never, mods: () => [mod], requestedBy: 'p:abcdefgh/cli', launchKey: KEY, platform: 'darwin' });
     await cards.scan();
     await cards.scan(); // not raised twice
     expect(raised).toHaveLength(1);
@@ -191,7 +192,8 @@ describe('#mcp-passthrough: the override store (kernel state, human card)', () =
     expect(text).toContain('env names NEURONS_TOKEN');
     expect(text).not.toContain('s3cret-value');
     expect(text).toContain(launchHashOf({ command: ABS, args: ['/src/mcp.js'], env: { NEURONS_TOKEN: 's3cret-value' } }, KEY));
-    expect(text).toContain("env values are written to this session's mcp.json and readable by the session");
+    // #mod-mcp-relay: on darwin the server runs behind the relay, so its env values never reach mcp.json
+    expect(text).toContain(RUNS_IN_TEXT['mod-mcp'].values);
     expect(text).toContain('requested by: a request file under the Gnomon home');
     expect(readMcpOverrides(home)).toEqual({});
     await raised[0]!.effect('allow');

@@ -22,6 +22,7 @@ import { DIM_GRANT_QUIET_MS } from '../core/dim-session.js';
 import { MENU_CUT_TAIL, menuCutHeight, railDrawGroups, railKeyAction, railLayout, railTitle, railTool, zoomPercent, type RailTool } from '../core/board-rail.js';
 import { sealOf, SEAL_BEAD_RADIUS, SEAL_CENTRE, SEAL_POLYGONS, SEAL_ROUND_RADIUS, SEAL_VIEWBOX, sealBeadPoint, sealLetterBaseline, type Seal } from '../core/board-seal.js';
 import { customEntry, heldRefusals, MARKER_OFF_TITLE, TRAY_FILL, trayRefusalLine, TRAY_LINE, TRAY_WEIGHTS, wellName, type CustomContext } from '../core/board-tray.js';
+import { upMenu, upMenuKey } from './up-menu.js';
 
 export interface BoardLeafOptions {
   title: string;
@@ -1181,21 +1182,18 @@ export function mountBoardLeaf(parent: HTMLElement, o: BoardLeafOptions): BoardL
       return row;
     });
     syncKids(handsMenu, rows);
-    if (handsMenu.previousElementSibling !== moreEl) moreEl.after(handsMenu);
     // above the foot, never over it; its right edge on the key; inside the leaf (never past its left inset); its
-    // height up to the head's bottom, the rows scrolling inside (board-centre-only)
+    // height up to the head's bottom, the rows scrolling inside (board-centre-only). The one upward menu
+    // (ui/up-menu.ts, design components.menu.upward); out to the foot's right inset when its rows do not fit, a row
+    // that still does not fit cuts its name and session with … (whole in title=). aegis I6: too short for one row, it
+    // takes the leaf's whole height (over the foot, and the head when it must), so every hand's row is in view; Esc
+    // or a press outside gives the leaf back
     const f = foot.getBoundingClientRect();
-    const k = moreEl.getBoundingClientRect();
-    const top = head.getBoundingClientRect().bottom + 4;
-    // (as the notices' menu, Mika E3 r3) its right edge on the key while its rows fit left of it; else out to the
-    // foot's right inset; a row that still does not fit cuts its name and session with … (whole in title=)
-    const left = f.left + 14;
-    handsMenu.style.maxWidth = '';
-    handsMenu.style.right = `${Math.max(0, f.right - k.right)}px`;
-    const natural = handsMenu.scrollWidth;
-    const wide = natural > k.right - left;
-    handsMenu.style.right = `${wide ? 14 : Math.max(0, f.right - k.right)}px`;
-    handsMenu.style.maxWidth = `${Math.max(0, (wide ? f.right - 14 : k.right) - left)}px`;
+    const lb = el.getBoundingClientRect();
+    const noRoom = handsNoRoom();
+    upMenu(moreEl, handsMenu, noRoom
+      ? { frame: f, top: lb.top + 4, bottom: lb.bottom - 4, left: f.left + 14, right: f.right - 14 }
+      : { frame: f, top: head.getBoundingClientRect().bottom + 4, bottom: f.top - 4, left: f.left + 14, right: f.right - 14, cssBottom: true });
     // mika F1 (the foot's F1-a rule in a row): when the session is cut and the name is the shared one, the name goes
     // and the session is measured again; a row whose name or session is cut or gone has both whole in title=
     const isCut = (x: Element | null): boolean => !!x && (x as HTMLElement).scrollWidth > (x as HTMLElement).clientWidth + 0.5;
@@ -1211,16 +1209,6 @@ export function mountBoardLeaf(parent: HTMLElement, o: BoardLeafOptions): BoardL
       const gone = (!!name && name.hidden) || isCut(name) || (!!sess && !sess.hidden && isCut(sess));
       if (gone && full) hand.title = full;
       else hand.removeAttribute('title');
-    }
-    // aegis I6: too short, it takes the leaf's whole height (over the foot, and the head when it must), so every
-    // hand's row is in view; Esc or a press outside gives the leaf back
-    if (handsNoRoom()) {
-      const lb = el.getBoundingClientRect();
-      handsMenu.style.bottom = `${Math.round(f.bottom - (lb.bottom - 4))}px`;
-      handsMenu.style.maxHeight = `${Math.max(0, lb.height - 8)}px`;
-    } else {
-      handsMenu.style.bottom = '';
-      handsMenu.style.maxHeight = `${Math.max(0, f.top - 4 - top)}px`;
     }
   }
   let footDrawing = false;
@@ -1637,18 +1625,12 @@ export function mountBoardLeaf(parent: HTMLElement, o: BoardLeafOptions): BoardL
     }
     // the hands menu: Esc closes it ONLY and returns focus to '+<k> ▾' (the leaf stays open); ↓ from the key goes
     // into its rows, ↑ ↓ move between the rows' keys
+    // (the one upward menu's keys, ui/up-menu.ts; mika 8: too short, the menu covers '+<k> ▾', so ↑ from the first
+    // row closes it, as Esc does: focus never lands on a key hidden under the menu, WCAG 2.4.11)
     if (handsOpen && active instanceof HTMLElement && foot.contains(active)) {
+      if (upMenuKey(e, { key: moreEl, menu: handsMenu, first: '.bd-grant', close: closeHands, keyCovered: handsNoRoom })) return;
+      // (Esc on any other key of the foot closes it too, and only it: the leaf stays open)
       if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), closeHands(true));
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const keys = [...handsMenu.querySelectorAll<HTMLElement>('.bd-grant')];
-        const at = keys.indexOf(active);
-        // (mika 8: ↑ from the first row goes back to '+<k> ▾'; too short, the menu covers that key, so ↑ there closes
-        // the menu first, as Esc does: focus never lands on a key hidden under the menu, WCAG 2.4.11)
-        if (e.key === 'ArrowUp' && active !== moreEl && keys.indexOf(active) === 0 && handsNoRoom()) return void (e.preventDefault(), e.stopPropagation(), closeHands(true));
-        const next = active === moreEl ? (e.key === 'ArrowDown' ? keys[0] : undefined) : at === 0 && e.key === 'ArrowUp' ? (moreEl ?? undefined) : at >= 0 ? keys[at + (e.key === 'ArrowDown' ? 1 : -1)] : undefined;
-        if (next) next.focus();
-        if (active === moreEl || at >= 0) return void (e.preventDefault(), e.stopPropagation());
-      }
     }
     const s = st();
     // held still (the link is down, the fold is out of date) Esc folds the leaf at once: there is no tool to leave

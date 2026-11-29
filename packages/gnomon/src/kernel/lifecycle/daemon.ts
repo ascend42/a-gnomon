@@ -123,7 +123,7 @@ import { Scheduler } from '../scheduler/index.js';
 import { DaemonChildren, sweepOrphans } from './children.js';
 import { planResume, resumeAfterUpgrade, type ResumeReport, type ResumeRow } from '../supervisor/resume.js';
 import { processControlFor, processStartMs } from './process-control.js';
-import { SessionSupervisor, createSessionPort, lateVoicePort, SessionNames, SESSION_NAME_SEED_KINDS, type NameRow } from '../supervisor/index.js';
+import { SessionSupervisor, createSessionPort, lateVoicePort, SessionNames, SESSION_NAME_SEED_KINDS, sessionLive, type NameRow } from '../supervisor/index.js';
 import { ClaudeRepinCards, REPIN_POLL_MS } from '../runner/repin-card.js';
 import { resolveClaudeSource } from '../runner/preflight.js';
 import { osUserHome, sessionNodeDir, sessionPathFor } from '../runner/env.js';
@@ -141,6 +141,7 @@ import { linkedFolders } from '../manifest/install.js';
 import { sweepStaging } from '../manifest/snapshot.js';
 import { ModHost, type KernelCallRequest } from '../modhost/host.js';
 import { StagedCardPickup } from '../modhost/control.js';
+import { keepRelayEvent } from '../modhost/mcp-relay-stderr.js';
 import { FeedBacklog, FEED_BACKLOG_KINDS, type FeedSourceRow } from '../modhost/feed.js';
 import { createModKernelCall, createModRelayPort } from '../modhost/bridge.js';
 import { createModBridge, type ModBridgeOptions, type ModBridgeSeams } from '../modhost/mcp-bridge.js';
@@ -168,7 +169,8 @@ import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.j
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
+import { ModSetup } from '../desk/mcp-setup.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
 import { DeskTally } from '../desk/desk-stats.js';
@@ -1159,6 +1161,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const deskMods = new DeskMods(home, authority);
   let offerRouter: OfferRouter | null = null;
   const deskAdded = new Map<string, Set<string>>();
+  /** #mod-mcp-relay: the relayed mod servers fixed for each session (bounded like deskAdded) */
+  const deskRelayed = new Map<string, readonly RelaySpec[]>();
   // #git-verbs (T-2026-10-23-002): git init / push / repo create run by the kernel for a session, outside its sandbox,
   // behind ^git-init-gate / ^git-push-gate (run mode, the card, Always rules from the same RuleBook)
   const gitVerbs = new GitVerbs({
@@ -1196,6 +1200,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // slice C5'a1 (Arky 6): request.mcp.trust previews and commits against the lane's newest listing; trust rows
     listedOf: (id) => mcpListCache.newest(id),
     trust: mcpTrust,
+    // #mcp-setup (Aegis items-1-2 Q3): a mod launch override's command and absolute-path args are write-denied too
+    modLaunches: () => overrideLaunches(deskMods.list(), readMcpOverrides(home)),
   });
   // Aegis L3: a trusted server that is on nowhere any more is dropped again (a disabled drop row that failed to write)
   mcpServers.reconcileTrust();
@@ -1212,6 +1218,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     ...(seams.modBridge?.foldWindowMs !== undefined ? { foldWindowMs: seams.modBridge.foldWindowMs } : {}),
   }, { ...(seams.modBridge?.allow ? { allow: seams.modBridge.allow } : {}), ...(seams.modBridge?.currentPin ? { currentPin: seams.modBridge.currentPin } : {}) });
   const supervisor: SessionSupervisor = new SessionSupervisor({
+    // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
+    modRelay: {
+      specs: (hsid) => deskRelayed.get(hsid) ?? [],
+      // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
+      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent),
+      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press
+      reapprove: (spec, why) => void modSetup.reapprove(spec.mod, why).catch(() => null),
+    },
     mcpDenyWrite: (ctx) => mcpServers.sessionDenies(ctx),
     // TD-2026-10-27-833 slice C2': local sessions reach the same servers (first-party Paradigm + the enabled ones)
     localMcp: (ctx) => mcpServers.composeLocal(ctx),
@@ -1236,7 +1250,13 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }
       const repo = deskRepoScope(repoKeyOf([ctx.cwd, ...(ctx.worktree ? [ctx.worktree] : [])]));
       const mine = mcpServers.compose(ctx);
-      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home) });
+      // #mod-mcp-relay (TD-2026-11-28-361 call 1): on darwin every mod server goes through the SDK relay under its own
+      // mod-mcp profile; win32 keeps the stdio path for plain servers and refuses extended ones (sandbox-unavailable)
+      const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: relayedOn(process.platform) });
+      if (deskRelayed.size >= 512) deskRelayed.delete(deskRelayed.keys().next().value!);
+      deskRelayed.set(ctx.hsid, r.relayed);
+      for (const x of r.relayed) if (x.ungranted.length) emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: x.mod, server: x.server, what: 'writes', why: `approve again to grant writes (${x.ungranted.join(', ')})` } as DaemonEvent);
+      for (const sk of r.skipped) if (sk.why === 'sandbox-unavailable') emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: sk.mod, server: sk.server ?? null, why: 'sandbox-unavailable' } as DaemonEvent);
       // H1b: the servers actually added to THIS session (offers and kept go only through them)
       if (deskAdded.size >= 512) deskAdded.delete(deskAdded.keys().next().value!);
       deskAdded.set(ctx.hsid, new Set(r.added.map((a) => a.server)));
@@ -1548,11 +1568,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     const rows = router.observe(e);
     for (const row of rows) setImmediate(() => void log.append({ kind: row.kind, principal: kernelPrincipal, payload: { ...row.payload }, session: row.session }).catch(() => undefined));
   });
-  // #session-names (8.0:session-rename): a fold over session.open{by} and session.renamed, seeded from the log so a
+  // #session-names (8.0:session-rename, 8.2:session-hide): a fold over session.open{by}, session.renamed and session.hidden, seeded from the log so a
   // name survives a restart; the human's request.session.rename writes the two kernel rows. Display text only.
   const sessionNames = new SessionNames({
     kernelPrincipal,
     append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+    // 8.2:session-hide (Aegis condition 1): liveness is the supervisor's own state (Claude and local lanes), never the GUI's
+    isLive: (hsid) => sessionLive(supervisor.liveStateOf(hsid)),
+    onError: (event, data) => emit({ kind: 'daemon.desk', event: `session.${event}`, hsid: data.hsid } as DaemonEvent),
   });
   try {
     const seed: NameRow[] = [];
@@ -1579,18 +1602,34 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   log.onCommit((e) => folderPicker.observe(e));
   // #mcp-passthrough (Aegis D2): `gnomon mod config` requests reach the human only as a root-class card
   let mcpCardsTimer: NodeJS.Timeout | null = null;
-  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home) });
+  const mcpCards = new McpConfigCards({ home, broker, mods: () => deskMods.list(), requestedBy: `p:${authority.ns ?? '00000000'}/cli`, launchKey: deskLaunchKey(home), busy: (mod) => modSetup.pendingOf(mod) !== null, userHome: mcpUserHome, ...(process.env.TMPDIR ? { tmpdir: process.env.TMPDIR } : {}) });
   // #mods-admin (the GUI Mods panel): the `gnomon mod` verbs as human requests + status.mods.installed/available,
   // with the Desk counts of `gnomon desk stats` kept live by #desk-stats' DeskTally
   const deskTally = new DeskTally({ log, kernelPrincipal });
   // #turn-economy: the derived per-turn economy view (no log kind of its own), seeded on first read, fed by onCommit
   const economyTally = new EconomyTally({ log, kernelPrincipal });
+  // #mcp-setup (8.2 fixes item 1): set up a needs-config mod's server from the human's Claude Code config (^mod-mcp-config)
+  const modSetup = new ModSetup({
+    home,
+    broker,
+    mods: () => deskMods.list(),
+    userHome: mcpUserHome,
+    pathDirs: mcpPathDirs,
+    liveRepos: () => supervisor.liveScopes().map((x) => x.cwd),
+    launchKey: deskLaunchKey(home),
+    // #mod-mcp-relay (TD-2026-11-28-361): on darwin a mod server runs outside the session under mod-mcp
+    runsIn: relayedOn(process.platform) ? 'mod-mcp' : 'session',
+    kernelPrincipal,
+    ...(process.env.TMPDIR ? { tmpdir: process.env.TMPDIR } : {}),
+    emit: (e) => emit({ kind: 'daemon.desk', ...e } as DaemonEvent),
+  });
   const modsAdmin = new ModsAdmin({
     home,
     trust: authority,
     host: mods,
     scan: () => modPickup.scan(),
     scanConfig: () => mcpCards.scan(),
+    setup: modSetup,
     raised: () => modPickup.raised(),
     desk: deskTally,
     logRequest: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, connId: ids.connId }).then(() => undefined),
@@ -1769,7 +1808,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           return rulesStatus(syncRuleBook(), { pendingCardId: rulesApply.pendingCardId(), repoName, skipped: rulesApply.lastSkipped(), paused: (r) => toolRulePaused(r, src) });
         },
       },
-      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal) },
+      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)

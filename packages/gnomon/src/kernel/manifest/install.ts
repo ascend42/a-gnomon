@@ -142,7 +142,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   'sha256:504da78f2a97ffb4b51b103025aa2f9629485ff00d089d5448c7fc8df347d217', // packages/gnomon-mods/ledger 1.1.1 (gnomon.ledger)
   'sha256:bd25b714bff0cc79910399c8aa48248184f30a87d360ce71694e4da8029e0dad', // packages/gnomon-mods/paradigm-context 1.1.2 (gnomon.paradigm-context)
   // S0b: manifest:2, publisher gnomon (no index.mjs, so no modAbiId echo: unchanged by the S1.2 move)
-  'sha256:978705dfe2caa6dd26663ab9c5c8ace2d9cac755d86ee2b45bf582aff070862a', // packages/gnomon-mods/neurons 1.1.0 (gnomon.neurons, was neurons-brain)
+  // T-2026-11-28-004 (#mod-mcp-relay): 1.2.0 declares config.writeEnv ['NEURONS_VAULT'] and config.credentials ['git'];
+  // the 1.1.0 pin stays (superseded, not retired): an existing install keeps its first-party tier and loads with no
+  // write roots (its manifest declares none) until the person approves the Update card for 1.2.0
+  'sha256:d0e46a8b0884ba094613369cc170aab415825f4263d3cb62761c2035f4a44ef8', // packages/gnomon-mods/neurons 1.2.0 (gnomon.neurons)
+  'sha256:978705dfe2caa6dd26663ab9c5c8ace2d9cac755d86ee2b45bf582aff070862a', // packages/gnomon-mods/neurons 1.1.0 (superseded by 1.2.0; was neurons-brain)
   'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (gnomon.constellation)
   // S1.3: the dimension mod (the one writer of dimension rows; echoes the current modAbiId, declares two tools).
   // S1.4 P0 retired the 1.0.0 pin (sha256:7e79c843…): dim-shape.mjs was rebuilt from the tightened contract as

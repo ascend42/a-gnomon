@@ -27,7 +27,10 @@ components:
       S1.4 E-fix (T-2026-11-27-006): after the person's undo of an agent's
       restyle and re-word the board draws no countermark and no words sign,
       and the redo brings both back (the preview stand-in writes undo.prior as
-      the mod does; test/board-e3-app.test.ts). Mika's copy: the sandbox line
+      the mod does; test/board-e3-app.test.ts). T-2026-11-27-010 L-1: the
+      stand-in's undo packing stops with more when a mark fits a row alone but
+      not the call's bytes left, as the mod does; only a mark that fits no row
+      alone is refused (test/preview-undo-pack.test.ts). Mika's copy: the sandbox line
       reads 'this Mac can’t sandbox it'.
       S1.4 D-list pass (design hands_foot.overflow, T-2026-11-26-004): the
       hands foot's '+<k> ▾' key (ui/board-leaf.ts moreKey, drawHandsMenu):
@@ -1217,6 +1220,44 @@ components:
       session.rename "Rename session" (not in BLOCK_SAFE_COMMANDS). Trusted
       gestures only. The title tooltip shows the full title and the hsid.
       Test: test/rename.test.ts.
+  gui-session-hide:
+    description: >-
+      8.2:session-hide (T-2026-11-28-002; TD-2026-11-28-518 one press,
+      TD-2026-11-28-897; Aegis item 2 conditions 3, 4, 6). core/hide.ts
+      (PURE): hideRequest (log.append request.session.hide{hsid, hidden}),
+      planRemove (ended/failed/orphaned hide at once, a live row is
+      stop-then-hide), RemovedLines (the in-place "Removed · Undo" line for
+      UNDO_MS = 8000 on an injected clock), StopThenHide (sessions stopped
+      from their key, handed back once not live), matchesSearch (hidden left
+      out unless Show removed), isRemoveKey (Delete/Backspace on a focused row
+      button only, no modifier, never a field), removedNote ("may still be
+      running" for an orphan with probe stale-boot/unattributable and action
+      none). core/store.ts: status.sessionsHidden is the authority as of
+      status.log.seq (setHiddenStatus); newer session.hidden / session.open
+      rows go over it (isHidden, hiddenCount); groups({includeHidden}) marks
+      rows hidden and leaves them out by default; cards, visibleCards and
+      pending counts never read hidden. ui/app.ts: railRowEl wraps each row
+      (.srow) with a quiet remove key beside the button on hover/focus, at most 46% of the row so it never covers its centre ("stop &
+      remove" on a live row, which sends session.stop then the hide),
+      the undo line kept in place (Active for a stopped row), "Show removed
+      (N)" at the foot with Restore, focus kept across repaints (Undo after a
+      keyboard remove), the header's #chead-removed "Removed from the
+      sidebar · Restore", palette session.remove "Remove from sidebar" (not
+      block-safe). Trusted gestures only; no confirm dialog. Preview fixture
+      sessions-removed; the fake kernel serves the hide and session.stop.
+      Rework (Aegis I-2 N-1 N-4 P-1, Mika B1-B8): "Remove" / "Stop and
+      remove" / "Stopping…" (title + " (Delete)"); Delete on a live row only
+      focuses its key (removeKeyPlan); "Stopped and removed · Show again";
+      RemovedLines pause/resume on hover or person-moved focus, expiry moves
+      focus to the next row and says it once in #toast-say; "▸ Removed" toggle
+      like Past; a note wraps to a second line; no strike-through; the head's
+      meta " · removed" (leftover room only, as "started") and the
+      transcript line's Restore replace the refused chead-removed group;
+      StopThenHide drops an hsid opened again; singlePress on remove, Undo,
+      Restore; a click with detail 2 renames (the list rename input no longer
+      passes spellcheck/autocomplete to h(), which threw).
+      Tests: test/session-hide.test.ts, test/session-hide-browser.test.ts
+      (real Chrome, shots with GNOMON_SHOTS_DIR).
   gui-model-picker:
     description: >-
       Founder ask 2026-10-20 ("is there no way to change the model of what
@@ -2207,8 +2248,105 @@ components:
     tests:
       - test/dictation.test.ts
       - test/dictation-caret.test.ts
+  gui-stack-pile:
+    description: >-
+      #gui-stack-pile (T-2026-11-27-003) - static/styles.css .pile: in the
+      night theme the folded pile's sheets keep the fold under-shadow
+      (3px 4px 0 -1px --fold, no blur), and a folded sheet lying on another
+      adds a 5px band in its own --sheet fill: with no shadow at night the
+      title line of the card behind showed in the sliver a tilted sheet
+      leaves ("Allow Bash" between cards). Fanned, nothing changes.
+    path: static/styles.css
+    type: style
+    tags: [gnomon, gui, night-theme, stack]
+    tests:
+      - test/pile-night.test.ts
+  gui-up-menu:
+    description: >-
+      #gui-up-menu (T-2026-11-27-004) - src/ui/up-menu.ts: the board leaf's
+      ONE upward menu (design components.menu.upward). upMenu(key, menu,
+      room) puts the menu right after its key, upward, its right edge on the
+      key while its rows fit left of it (else out to the room's right edge),
+      its height capped to the room; upMenuKey(e, ...) keys it: down from the
+      key to the first row's first key, up/down between rows, up from the
+      first row back to the key (or closing when the menu covers the key),
+      Esc closes back to the key; Tab is native through every row key. Used
+      by the E3 notices' +k (ui/board-turn.ts, which gains up/down between
+      rows) and the hands foot's +k (ui/board-leaf.ts). Closing on focus
+      leaving the strip or foot stays with each caller. Open (Luna, out of
+      scope): should a keyed hand go behind +k before it loses all its words.
+    path: src/ui/up-menu.ts
+    type: module
+    tags: [gnomon, gui, gui-board, design-system]
+    tests:
+      - test/board-e3-review.test.ts
+      - test/board-grant-key.test.ts
+  gui-chat-head-fit:
+    description: >-
+      #gui-chat-head-fit (T-2026-11-28-007 item 3) - static/styles.css: the
+      session TITLE has priority in the chat head. When the title's row
+      (container chead-l) is under 360px (a 1024 window), the project shows
+      as its swatch alone: its name is visually hidden (still read out) and
+      stays in the swatch's title. The model and run mode keys keep their
+      whole words and names. At 1024 the title had 83px ("Totals a...") and
+      now has 127px; 1280 is unchanged. A lone swatch takes no " · " after
+      it: the backend word and the separator before the model key go with
+      the name (Mika, PR #152).
+    path: static/styles.css
+    type: style
+    tags: [gnomon, gui, chat-head]
+    tests:
+      - test/chat-head-fit.test.ts
+  gui-chrome-temp:
+    description: >-
+      #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -
+      scripts/chrome-temp.mjs gives every real Chrome the GUI harness starts
+      (scripts/board-leaf-shots.mjs shootLeaf, scripts/preview-shots.mjs) its
+      own profile AND its own temp folder (TMPDIR, TMP, TEMP and
+      MAC_CHROMIUM_TMPDIR, which a Mac Chrome reads instead of TMPDIR) inside
+      one run folder per process, $TMPDIR/gnomon-chrome-run-<pid>-<random>/,
+      marked with .gnomon-chrome-run {tool, root, pid}. A launch's folder is
+      removed after Chrome has exited (stopChrome: a bounded wait, then
+      SIGKILL); the run folder goes with its last launch and on exit. The
+      first launch of a process sweeps earlier runs' leftovers: ONLY folders
+      named with the prefix, real folders owned by this user, whose mark names
+      this tool and this very path, and whose pid no longer runs; never
+      scoped_dir*, com.google.Chrome.* or any other app's temp files. Before
+      it, each run left com.google.Chrome.* and scoped_dir* folders in the
+      system temp folder (about 2,300, 1.2 GB, one ENOSPC).
+      packages/gnomon/test/gui-browser-darwin.test.ts gives its Chrome the
+      same private temp folder.
+    path: scripts/chrome-temp.mjs
+    type: module
+    tags: [gnomon, gui, test-infra, disk]
+    tests:
+      - test/chrome-temp.test.ts
   gui-preview:
     description: >-
+      T-2026-11-28-009: shootLeaf's {again: true} presses once more exactly
+      where the last press was, with nothing read in between (a double press;
+      test/board-shots-again.test.ts). test/board-app.test.ts waits on signals,
+      not fixed times, where it flaked: the double press no longer re-resolves
+      a key the fold hid (its 0x0 rect sent the press to the page corner);
+      G-DDL-08 core waits until every mod.command is answered (kernel.__out)
+      and settles the selection with a real press (so do the /board test,
+      'held still' and 'show chat' since CI on PR #152), since a release's
+      dim.select is sent or dropped by a race with a frame; card presses wait
+      out app.ts RELAYOUT_GUARD_MS from the stack's last re-lay.
+      T-2026-11-28-009 (CI run 46227851728, attempts 1 and 2: 'held still'
+      and '/board opens' each at 4 frames, dim.select twice). Shared cause:
+      #gui-preview's stand-in mod had no dim.select branch (it fell to the op
+      path and was refused), so the page never recorded a selection as taken
+      and the settling press re-sent the one a drag's release had sent when
+      its op was answered within a frame. The stand-in now answers dim.select
+      as index.mjs does. #gui-dim-session also drops a select of the ids
+      already on their way, and status().selecting says one waits (stamp gate,
+      limiter) or flies; settled() waits on it, and on the leaf's link-down
+      inert after down(). New test: a second press on the selected rect
+      sends nothing. GNOMON_CPU_THROTTLE=<rate> throttles every test here.
+      Product (app.ts, traced under load): within show chat's hold a
+      press on the turn strip, still drawn until the next paint, no longer
+      takes the focus from the chat (it fell to BODY when the strip went).
       #gui-preview (DEV ONLY; never in the kernel-served bundle) - the GUI
       fixture preview for designers and agents. scripts/preview.mjs serves
       the REAL static/index.html, boot.js and styles.css on 127.0.0.1 only
@@ -2260,7 +2398,8 @@ components:
       the kernel's stamp rule and the mod's REAL checks, rows and fold
       (packages/gnomon-mods/dimension/model.mjs, bundled into the preview
       only; src/preview/dim-mod.ts restates the command flow of the mod's
-      index.mjs and says so); rows come back on the followed log.
+      index.mjs and says so, dim.select included: per hsid, memory only,
+      never a row); rows come back on the followed log.
     path: src/preview/
     type: module
     tags: [gnomon, gui, dev-tool, preview]
@@ -2339,7 +2478,21 @@ components:
   gui-mods-panel:
     description: >-
       The Mods panel (founder dogfood 2026-10-21: "Install Workshop does
-      nothing; no way to see which mods are on"). core/mods.ts (PURE):
+      nothing; no way to see which mods are on"). #gui-mod-setup (8.2 fixes
+      item 1): a needs-config row's key "Set up from your Claude Code config"
+      sends one request.mod.setup (the card is the review), "Review first"
+      opens the form filled from the kernel's row (names only), a banner sends
+      every one-press mod on one card, Settings > MCP servers points at Mods,
+      and modServerNotices gives the session's kernel-voiced line (isn't set
+      up / waits on its card / failed to start in this session; GUI words and
+      short names only, never a cause). Review fixes: keys follow the items
+      (Set up <ready> + Review the rest in Mods, or Open Mods); open(mod)
+      scrolls to and focuses the row; focus returns to Review first on Cancel;
+      the review form leads with the scope note and groups source, command and
+      env; the setup key comes first and Configure steps aside. T-2026-11-28-006:
+      quoteArgs and splitArgs are shell-style (adjacent quoted pieces join, an
+      unclosed quote is plain), so an arg holding both ' and " round-trips and
+      an untouched args field sends nothing. core/mods.ts (PURE):
       modsViewOf(status, stack cards) gives installed / available / pending;
       request builders for request.mod.install|link|pause|start|uninstall|
       config; folderPathError; configRequest (only manifest-declared fields,
@@ -3204,7 +3357,8 @@ components:
 # focus {hsid: target}; a press while pending, link-down, held, before the grant map arrived or for a session that is
 # not live is dropped, never queued; the map arrives with the dim.open answer or, for a session resumed after a
 # reconnect, with the backlog read before connect), select(ids, cause) (dim.select: lowest priority, latest wins,
-# dropped while an edit batch waits, own hsid only), touch(cause) (the hash point after an agent turn: dim.check rides
+# dropped while an edit batch waits, own hsid only; the ids already on their way are not sent again, and
+# status().selecting is true while a select waits or flies), touch(cause) (the hash point after an agent turn: dim.check rides
 # on the person's NEXT trusted press, because every GUI mod.command needs a gesture stamp; once per turn; hash and attr
 # recorded, attr only recorded), dim.op ok answers are hash points too (the fold is checked BEFORE the answer's settle
 # emits, and a check that a later row completes emits on its own: a moved check is always an emitted status, so the

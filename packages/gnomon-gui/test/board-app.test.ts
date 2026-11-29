@@ -25,14 +25,14 @@ import { TURN_COPY } from '../src/core/board-turn.js';
 const A = 'globalThis.gnomonPreviewApp';
 const CUR = `${A}.board.dock.current()`;
 const ERRORS = { read: "(globalThis.__errs = [], addEventListener('error', (e) => globalThis.__errs.push(String(e.message) + ' ' + String(e.error && e.error.stack).slice(0, 600))), 1)", as: 'listening' };
-/** count every `mod.command` frame the page sends from here on */
-const COUNT = { read: `(() => { const k = ${A}.kernel; if (!k.__n) { k.__n = { n: 0 }; const send = k.send.bind(k); k.__g = []; k.__approve = { n: 0 }; k.send = (s) => { if (String(s).includes('"mod.command"')) { k.__n.n++; try { const m = JSON.parse(s); k.__g.push([m.params.commandId, m.params.args.gesture ? m.params.args.gesture.n : null]); } catch {} } if (String(s).includes('"method":"approve"')) k.__approve.n++; return send(s); }; } return 1; })()`, as: 'counting' };
+/** count every `mod.command` frame the page sends from here on (`__out`: the ids of those not answered yet) */
+const COUNT = { read: `(() => { const k = ${A}.kernel; if (!k.__n) { k.__n = { n: 0 }; const send = k.send.bind(k); k.__g = []; k.__approve = { n: 0 }; k.__out = new Set(); k.send = (s) => { if (String(s).includes('"mod.command"')) { k.__n.n++; try { const m = JSON.parse(s); k.__g.push([m.params.commandId, m.params.args.gesture ? m.params.args.gesture.n : null]); k.__out.add(m.id); if (k.onMessage && !k.onMessage.__w) { const om = k.onMessage; const w = (x) => { try { const f = JSON.parse(x); if (f && f.id !== undefined) k.__out.delete(f.id); } catch {} return om(x); }; w.__w = 1; k.onMessage = w; } } catch {} } if (String(s).includes('"method":"approve"')) k.__approve.n++; return send(s); }; } return 1; })()`, as: 'counting' };
 const FACTS = `(() => { try {
   const c = ${CUR}; const k = ${A}.kernel; const l = document.querySelector('.bd-host .bd-leaf'); const st = c ? c.session.status() : null; const hd = c ? c.leaf.handle() : null;
   const rows = k.rows.filter((r) => String(r.event.kind).startsWith('modns.gnomon.dimension.')).map((r) => String(r.event.kind).slice('modns.gnomon.dimension.'.length) + (r.event.payload.opened ? ':' + r.event.payload.opened : '') + (Array.isArray(r.event.payload.ops) ? ':' + r.event.payload.ops.map((o) => o.type).join('+') : ''));
   const tab = document.querySelector('.bd-edgetab'); const field = document.querySelector('.bd-host .bd-board textarea');
   return { open: !!l, title: l ? l.querySelector('.title').textContent : null, line: l ? l.querySelector('.bd-keep').textContent : null, inert: l ? (l.dataset.inert ?? '') : null, check: l ? (l.dataset.check ?? '') : null,
-    tab: tab && !tab.hidden ? tab.textContent : null, rows, frames: k.__n ? k.__n.n : 0,
+    tab: tab && !tab.hidden ? tab.textContent : null, rows, frames: k.__n ? k.__n.n : 0, cmds: k.__g ? k.__g.map((g) => g[0]) : [],
     phase: st && st.phase, keep: st && st.keep, link: st && st.link, pending: st && st.pending, nodes: c ? c.session.view().nodes.size : null, texts: c ? [...c.session.view().nodes.values()].filter((n) => n.node.kind === 'text').map((n) => n.node.text) : null,
     sameAsMod: c ? c.session.hash() === ${A}.mod.hash(c.session.dim) : null, marks: hd && hd.isAlive() ? hd.count() : null, drift: hd && hd.isAlive() ? hd.drift().length : null, tool: hd && hd.isAlive() ? hd.state().tool : null,
     field: field ? field.value : null, toasts: [...document.querySelectorAll('#toasts > *')].map((t) => t.textContent), reconnect: !document.getElementById('reconnect').hidden,
@@ -41,6 +41,17 @@ const FACTS = `(() => { try {
     active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName + '.' + document.activeElement.className) : null, card: !!(document.activeElement && document.activeElement.closest('.card')), errs: (globalThis.__errs || []).length};
 } catch (e) { return { threw: String(e && e.stack).slice(0, 500) }; } })()`;
 const facts = (as: string) => ({ read: FACTS, as });
+/** what a press and the focus did, in order, with page times (named in a failure) */
+const TRACE = { read: `(globalThis.__trace = [], ['mousedown', 'mouseup', 'click', 'focusin', 'focusout'].forEach((k) => document.addEventListener(k, (e) => { const t = e.target; globalThis.__trace.push([k, Math.round(performance.now()), Math.round(e.timeStamp), t && (t.id || (t.className && String(t.className).slice(0, 30)) || t.tagName), e.defaultPrevented, document.getElementById('board-turn').hidden]); }, true)), 1)`, as: 'trace-on' };
+/** T-2026-11-28-009: a drawn rect whose selection is settled: its op answered, then a real press on its edge with Select, so dim.select is sent exactly once (a drag's release sends it or drops it by a race with a frame) */
+const rectSettled = (): unknown[] => [{ until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'), { press: '.bd-host [data-key="tool:select"]' }, { at: [250, 225], press: true }, ...settled('the selection answered')];
+/** when the stack or the pinned zone was last re-laid out (app.ts clears and refills them), and the wait until a card key takes a press again */
+const stackWatch = { read: `(globalThis.__stackAt = performance.now(), (() => { const o = new MutationObserver(() => (globalThis.__stackAt = performance.now())); for (const id of ['stack', 'pinned']) { const e = document.getElementById(id); if (e) o.observe(e, { childList: true }); } })(), 1)`, as: 'stackWatch' };
+const stackQuiet = { until: `performance.now() - globalThis.__stackAt >= 320`, as: 'the card keys past the re-layout guard (300ms)' };
+/** T-2026-11-28-009: no frame waits: every mod.command sent has been answered, after the frames that may still send one (a release reads the selection one frame later), and no dim.select is on its way (one waiting at the stamp gate or the limiter is not on the wire yet: `selecting`) */
+const settled = (as: string): unknown[] => [{ await: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', as: `${as}-frames` }, { until: `${A}.kernel.__out.size === 0 && (!${CUR} || (${CUR}.session.status().pending === 0 && !${CUR}.session.status().selecting))`, as, timeoutMs: 15_000 }];
+/** a CPU slowdown for every test here that names none (Emulation.setCPUThrottlingRate): `GNOMON_CPU_THROTTLE=6` reproduces a slow CI runner's timing */
+const THROTTLE = Number(process.env.GNOMON_CPU_THROTTLE ?? 0) || 0;
 const SHOTS = process.env.GNOMON_SHOTS_DIR ?? '';
 const keepShot = (name: string, png: Buffer): void => {
   if (!SHOTS) return;
@@ -48,12 +59,14 @@ const keepShot = (name: string, png: Buffer): void => {
   writeFileSync(path.join(SHOTS, `s14b-${name}.png`), png);
 };
 const fa = (a: Record<string, unknown>, k: string): Facts => a[k] as Facts;
-type Facts = { chk: { text: string; bad: boolean; whole: boolean; title: string | null } | null; open: boolean; title: string | null; line: string | null; inert: string | null; check: string | null; tab: string | null; rows: string[]; frames: number; phase: string | null; keep: string | null; link: string | null; pending: number | null; nodes: number | null; texts: string[] | null; sameAsMod: boolean | null; marks: number | null; drift: number | null; tool: string | null; field: string | null; toasts: string[]; reconnect: boolean; active: string | null; card: boolean };
+type Facts = { cmds: string[]; chk: { text: string; bad: boolean; whole: boolean; title: string | null } | null; open: boolean; title: string | null; line: string | null; inert: string | null; check: string | null; tab: string | null; rows: string[]; frames: number; phase: string | null; keep: string | null; link: string | null; pending: number | null; nodes: number | null; texts: string[] | null; sameAsMod: boolean | null; marks: number | null; drift: number | null; tool: string | null; field: string | null; toasts: string[]; reconnect: boolean; active: string | null; card: boolean };
 const type = (s: string): unknown[] => [...s].map((k) => ({ key: k, settle: 25 }));
 /** the board is OPEN: its leaf has left `loading` with a live engine handle and the session's open has been answered (never a fixed sleep: Probe saw rows fail under load) */
 const BOARD_UP = `(() => { const c = ${CUR}; if (!c) return false; const hd = c.leaf.handle(); return c.leaf.state() !== 'loading' && !!hd && hd.isAlive() && c.session.status().phase !== 'opening'; })()`;
 const typeBoard = [{ press: '#composer-text' }, ...type('/board'), { key: 'Enter' }, { until: BOARD_UP, as: 'the board open after /board', timeoutMs: 30_000 }, { wait: 300 }];
 const drawRect = [{ press: '.bd-host [data-key="tool:rect"]' }, { drag: [[250, 200], [290, 225], [330, 250]] }, { wait: 500 }];
+/** the link is down and the leaf is held still by it (kernel.close() reaches the page by its own events) */
+const linkDown = (as: string): unknown[] => [{ read: `(${A}.down(), 1)`, as }, { until: `(() => { const l = document.querySelector('.bd-host .bd-leaf'); return !!l && l.dataset.inert === 'link-down' && ${CUR}.session.status().link === 'down'; })()`, as: `${as}: the leaf held still`, timeoutMs: 15_000 }];
 const foldByEsc = [{ press: '.bd-host .bd-head .spacer' }, { key: 'Escape' }, { wait: 900 }];
 /* #gui-board-turn: the focused session, turns driven as the kernel would write them, and what the strip shows */
 const HS = `document.querySelector('#session-list .session-row.active').dataset.hsid`;
@@ -132,7 +145,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   }, 60_000);
   afterAll(() => p.close());
   const real = async (actions: unknown[], o: { shot?: string; fixture?: string; theme?: string; width?: number; height?: number; cpuThrottle?: number } = {}): Promise<Record<string, unknown>> => {
-    const r = (await shootLeaf({ chrome, url: `${fixtureUrl(p.url, o.fixture ?? 'desk', o.theme ?? 'day', 'off')}&dim=1`, width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 60_000, cpuThrottle: o.cpuThrottle ?? 0, actions: [ERRORS, COUNT, ...actions, { read: 'globalThis.__errs', as: 'errors' }] })) as { png: Buffer; acted: Record<string, unknown> };
+    const r = (await shootLeaf({ chrome, url: `${fixtureUrl(p.url, o.fixture ?? 'desk', o.theme ?? 'day', 'off')}&dim=1`, width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 60_000, cpuThrottle: o.cpuThrottle ?? THROTTLE, actions: [ERRORS, COUNT, ...actions, { read: 'globalThis.__errs', as: 'errors' }] })) as { png: Buffer; acted: Record<string, unknown> };
     if (o.shot) keepShot(o.shot, r.png);
     return r.acted;
   };
@@ -140,7 +153,11 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('/board opens a new dimension titled with the session; a mark is drawn and saved; Esc folds it to the edge tab; ⌥B reopens it with its marks and the same hash; /boards lists it and a row opens it', async () => {
     const a = await real(
       [
-        facts('start'), ...typeBoard, facts('opened'), ...drawRect, facts('drawn'), ...foldByEsc, facts('folded'),
+        // (T-2026-11-28-009, CI on PR #152: the drag's release reads the selection one frame later and sends dim.select
+        // only if the rect's op is answered by then, so `drawn` held 2 frames or 3. The op and that frame are waited
+        // out, then a real press on the rect's edge with Select settles it: the selection is sent exactly once)
+        facts('start'), ...typeBoard, facts('opened'), ...drawRect, { until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'),
+        { press: '.bd-host [data-key="tool:select"]' }, { at: [250, 225], press: true }, ...settled('the selection answered'), facts('drawn'), ...foldByEsc, facts('folded'),
         { key: 'b', alt: true }, { wait: 2200 }, facts('reopened'), { key: 'b', alt: true }, { wait: 900 }, facts('folded2'),
         { press: '#composer-text' }, ...type('/boards'), { key: 'Enter' }, { wait: 400 },
         { read: `({ head: document.querySelector('#palette-list .menu-h')?.textContent ?? null, rows: [...document.querySelectorAll('#palette-list [data-dim]')].map((r) => r.textContent), composer: document.getElementById('composer-text').value })`, as: 'list' },
@@ -159,7 +176,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     expect(f('opened').active).toMatch(/excalidraw/);
     // never a bare "verified" and no log row on the face (design check.words): a new board has no mark to check yet
     expect(f('opened').check).toBe('nothing to check yet');
-    expect(f('drawn')).toMatchObject({ rows: ['session.start:command', 'op:add'], frames: 2, nodes: 1, marks: 1, pending: 0, keep: 'saved', sameAsMod: true, drift: 0 });
+    expect(f('drawn')).toMatchObject({ rows: ['session.start:command', 'op:add'], frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0, keep: 'saved', sameAsMod: true, drift: 0 });
     // the check does not vouch for the row after its point
     expect(f('drawn').check).toBe('checked up to 1 change ago');
     // P4b-3: the check is READ ON THE LEAF, whole, at the foot's right end (it was a hover title on the head's 8px glyph)
@@ -169,15 +186,15 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     expect(f('reopened').chk).toMatchObject({ bad: false, whole: true });
     expect(f('reopened').chk!.text).toBe('checked up to the last change');
     // Esc folds: dim.close, the leaf goes, the edge tab `<title> · board` shows, focus returns
-    expect(f('folded')).toMatchObject({ open: false, rows: ['session.start:command', 'op:add', 'session.end'], frames: 3 });
+    expect(f('folded')).toMatchObject({ open: false, rows: ['session.start:command', 'op:add', 'session.end'], frames: 4 });
     expect(f('folded').tab).toMatch(/^Totals are off by a cen… · board$/);
     // ⌥B (a `menu` entry) reopens the same dimension: the mark is there and the fold is the mod's
-    expect(f('reopened')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, drift: 0, frames: 4 });
+    expect(f('reopened')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, drift: 0, frames: 5 });
     // their own fold undone: no line about an ended dimension
     expect(f('reopened').line).toMatch(/opened here/);
     expect(f('reopened').rows.slice(3)).toEqual(['session.start:menu']);
     // ⌥B again folds it
-    expect(f('folded2')).toMatchObject({ open: false, frames: 5 });
+    expect(f('folded2')).toMatchObject({ open: false, frames: 6 });
     // /boards: the palette as the Dimensions list, this repo's dimensions; the composer keeps no command text
     const list = a.list as { head: string | null; rows: string[]; composer: string };
     expect(list.head).toBe('Dimensions');
@@ -186,7 +203,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     // the time is the kernel's `lastAt` (hh:mm today, else the date: the preview's clocks are not the same day)
     expect(list.rows[0]).toMatch(/^○Totals are off by a cent.*(\d\d:\d\d|[A-Z][a-z]{2} \d{1,2}( \d{4})?) · folded · opening starts it again$/);
     // Enter on the row opens it on that press (typed: `command`)
-    expect(f('fromList')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, frames: 6 });
+    expect(f('fromList')).toMatchObject({ open: true, phase: 'open', nodes: 1, marks: 1, sameAsMod: true, frames: 7 });
     expect(f('fromList').rows.slice(-1)).toEqual(['session.start:command']);
   }, 180_000);
 
@@ -225,9 +242,9 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('the link goes while a text is being typed: the field stays open, Esc does not lose the words, the fold is not said saved; back up, the words return only into a text the person opens, and their own press commits them', async () => {
     const a = await real(
       [
-        ...typeBoard, ...drawRect, facts('before'),
-        { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 300 }, ...type('held'), facts('typing'),
-        { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'),
+        ...typeBoard, ...drawRect, ...rectSettled(), facts('before'),
+        { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 300 }, ...settled('the text press answered'), ...type('held'), facts('typing'),
+        ...linkDown('down'), { wait: 500 }, facts('down'),
         { key: 'Escape' }, { wait: 300 }, facts('esc-down'), ...type('!'), { wait: 200 }, facts('typed-down'),
         { press: '#reconnect-btn' }, { wait: 3000 }, facts('back'),
         { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 600 }, facts('reopened-text'),
@@ -237,14 +254,18 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const f = (k: string): Facts => a[k] as Facts;
     if (process.env.GNOMON_DEBUG) console.log(JSON.stringify(a, null, 1));
     expect(a.errors).toEqual([]);
-    expect(f('typing')).toMatchObject({ field: 'held', nodes: 1, frames: 2 });
+    // the rect's op and its selection are settled first (rectSettled: dim.open, dim.op, dim.select, exactly; a drag's
+    // release alone sent its select or dropped it by a race with a frame, so this test held 2 frames or 3), and the
+    // text press that takes the rect out of the selection says so once (dim.select [])
+    expect(f('before')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'] });
+    expect(f('typing')).toMatchObject({ field: 'held', nodes: 1, frames: 4, cmds: ['dim.open', 'dim.op', 'dim.select', 'dim.select'] });
     // down: held still, the field still open with its words, nothing sent; the line says the words are held
-    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', link: 'down', field: 'held', frames: 2, line: KEEP_COPY.wordsHeld });
+    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', link: 'down', field: 'held', frames: 4, line: KEEP_COPY.wordsHeld });
     // (nothing is coming by itself here: the line says "Not connected", as the Reconnect dialog does)
     expect(KEEP_COPY.wordsHeld).toMatch(/^Not connected/);
     // Esc does not end the edit: the words are there, and the line says so
-    expect(f('esc-down')).toMatchObject({ open: true, field: 'held', line: KEEP_COPY.wordsHeld, frames: 2 });
-    expect(f('typed-down')).toMatchObject({ field: 'held!', frames: 2 });
+    expect(f('esc-down')).toMatchObject({ open: true, field: 'held', line: KEEP_COPY.wordsHeld, frames: 4 });
+    expect(f('typed-down')).toMatchObject({ field: 'held!', frames: 4 });
     // back: a NEW leaf on the new connection; nothing was committed; the line never says everything is saved
     expect(f('back')).toMatchObject({ open: true, link: 'up', inert: '', nodes: 1, texts: [], field: null, sameAsMod: true, line: KEEP_COPY.wordsWait });
     expect(f('back').line).not.toMatch(/everything here is saved/);
@@ -294,11 +315,11 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const KEYS: Array<Record<string, unknown>> = [{ key: 'a', meta: true }, { key: 'Delete' }, { key: 'Backspace' }, { key: 'ArrowRight' }, { key: 'ArrowDown' }, { key: 'r' }, { key: 'o' }, { key: 't' }, { key: 'n' }, { key: '2' }, { key: '7' }, { key: 'd', meta: true }, { key: 'z', meta: true }, { key: 'z', meta: true, shift: true }, { key: 'v', meta: true, commands: ['paste'] }, { key: 'x', meta: true, commands: ['cut'] }, { key: 'Enter' }, { key: ' ' }];
     const press = (tag: string) => KEYS.flatMap((k, i) => [{ ...k, settle: 90 }, { read: ENGINE, as: `${tag}${i}` }, facts(`${tag}f${i}`)]);
     const hold = why === 'link-down'
-      ? [{ read: `(${A}.down(), 1)`, as: 'held' }, { wait: 500 }]
+      ? [...linkDown('held'), { wait: 500 }]
       // a board with a mark that then opens out of date: folded, the mod made to answer a wrong hash, reopened
-      : [...foldByEsc, { read: lie, as: 'held' }, { key: 'b', alt: true }, { wait: 2500 }];
+      : [...foldByEsc, { read: lie, as: 'held' }, { key: 'b', alt: true }, { until: `${BOARD_UP} && ${CUR}.session.status().readOnly`, as: 'the board reopened out of date', timeoutMs: 30_000 }, { wait: 500 }, ...settled('the reopen answered')];
     const a = await real([
-      ...typeBoard, ...drawRect, { press: '.bd-host [data-key="tool:select"]' }, { at: [290, 225], press: true }, { wait: 200 }, { read: ENGINE, as: 'drawn' },
+      ...typeBoard, ...drawRect, ...rectSettled(), { read: ENGINE, as: 'drawn' },
       ...hold, facts('heldFacts'), { read: ENGINE, as: 'before' },
       // focus where the engine's own canvas is (its container keeps focus from the press before the hold, or takes this one)
       { read: `(() => { const c = ${CUR}; c.leaf.handle().focus(); return document.activeElement ? document.activeElement.className : null; })()`, as: 'focusOn' },
@@ -339,16 +360,25 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     }
   }, 180_000);
 
+  it('a selection the mod has taken is not sent again: a second real press on the selected rect sends no dim.select (a drag\'s release that sent its select made every exact frame count one high)', async () => {
+    const a = await real([...typeBoard, ...drawRect, ...rectSettled(), facts('once'), { at: [250, 225], press: true }, ...settled('the second press'), facts('twice'), { at: [250, 225], press: true }, ...settled('the third press'), facts('thrice')]);
+    const f = (k: string): Facts => a[k] as Facts;
+    expect(a.errors).toEqual([]);
+    expect(f('once')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0 });
+    expect(f('twice')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0 });
+    expect(f('thrice')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'] });
+  }, 120_000);
+
   it('held still, the leaf still folds (Esc and the esc key) and a fold while down is not a close; with nothing pending the line is "Reconnecting" alone', async () => {
     const a = await real(
-      [...typeBoard, ...drawRect, { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
+      [...typeBoard, ...drawRect, ...rectSettled(), ...linkDown('down'), { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
     );
     const f = (k: string): Facts => a[k] as Facts;
     expect(a.errors).toEqual([]);
-    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', line: 'Not connected', frames: 2 });
+    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', line: 'Not connected', frames: 3 });
     // an untrusted esc click and Esc key fold nothing, held still or not (Aegis L2)
     expect(f('untrusted')).toMatchObject({ open: true, inert: 'link-down' });
-    expect(f('folded')).toMatchObject({ open: false, frames: 2 });
+    expect(f('folded')).toMatchObject({ open: false, frames: 3 });
     expect(f('folded').tab).toMatch(/· board$/);
   }, 120_000);
 
@@ -548,13 +578,13 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('#gui-board-turn: show chat: a synthetic press does nothing and says nothing; a real press folds, focus in the chat at its latest row; ⌥B reopens the same board; held still it does not fold and says why', async () => {
     const synth = `(() => { document.querySelector('.bd-host .bd-leaf [role="status"]').textContent = ''; document.querySelector('#board-turn .bd-turn-key').click(); document.querySelector('#board-turn .bd-turn-key').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1; })()`;
     const a = await real([
-      ...typeBoard, ...drawRect, { read: `(globalThis.__hash = ${CUR}.session.hash(), 1)`, as: 'h' },
+      ...typeBoard, ...drawRect, ...rectSettled(), { read: `(globalThis.__hash = ${CUR}.session.hash(), 1)`, as: 'h' },
       { read: synth, as: 's' }, { wait: 500 }, facts('synthetic'), strip('synthetic-strip'),
       { press: '#board-turn .bd-turn-key' }, { wait: 900 }, facts('shown'), strip('shown-strip'),
       { key: 'b', alt: true }, { wait: 2200 }, facts('reopened'), { read: `${CUR}.session.hash() === globalThis.__hash`, as: 'sameHash' },
     ]);
     expect(a.errors).toEqual([]);
-    expect(fa(a, 'synthetic')).toMatchObject({ open: true, toasts: [], frames: 2 });
+    expect(fa(a, 'synthetic')).toMatchObject({ open: true, toasts: [], frames: 3 });
     expect((a['synthetic-strip'] as Strip).said).toBe('');
     expect(fa(a, 'shown')).toMatchObject({ open: false, active: 'viewport' });
     expect(fa(a, 'shown').rows.slice(-1)).toEqual(['session.end']);
@@ -762,17 +792,34 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('#gui-board-turn (Aegis L2): a double press on show chat folds once and the first press’s focus move holds (the chat at its latest row)', async () => {
     const a = await real([
       // (the fold is waited for by condition, then the focus move it ends with: a fixed 900ms failed once under a loaded full run)
-      ...typeBoard, { press: '#board-turn .bd-turn-key', settle: 0 }, { press: '#board-turn .bd-turn-key' }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 15_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'),
+      // (the second press lands where the first did, at once: T-2026-11-28-009. Re-resolving the key cost a page
+      // evaluate between the presses, and once the fold had hidden the strip the key's rect was 0×0, so the press
+      // went to the page's top-left corner, well after the hold)
+      ...typeBoard, TRACE, { press: '#board-turn .bd-turn-key', settle: 0 }, { again: true }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 15_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'), { read: 'globalThis.__trace', as: 'trace' },
     ]);
     expect(a.errors).toEqual([]);
-    expect(fa(a, 'shown')).toMatchObject({ open: false, active: 'viewport' });
+    expect(fa(a, 'shown'), JSON.stringify(a.trace)).toMatchObject({ open: false, active: 'viewport' });
+  }, 120_000);
+
+  it('T-2026-11-28-009: the second press of a double press lands on the strip still drawn after the fold, and focus stays in the chat', async () => {
+    // (traced under load: show chat had folded and focused the chat, the strip was still drawn until the next paint, the
+    // second press took the focus onto its key, and the strip's going dropped it to BODY. Here the strip's hiding is
+    // held until after the second press, so that frame is always there)
+    const holdStrip = { read: `(() => { const el = document.getElementById('board-turn'); const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden'); globalThis.__keep = true; Object.defineProperty(el, 'hidden', { configurable: true, get() { return d.get.call(this); }, set(v) { if (v && globalThis.__keep) { globalThis.__wanted = true; return; } d.set.call(this, v); } }); return 1; })()`, as: 'hold' };
+    const letGo = { read: `(globalThis.__keep = false, globalThis.__wanted && (document.getElementById('board-turn').hidden = true), 1)`, as: 'letGo' };
+    const a = await real([
+      ...typeBoard, TRACE, holdStrip, { press: '#board-turn .bd-turn-key', settle: 0 }, { until: `!${CUR} && document.activeElement === document.getElementById('viewport') && globalThis.__wanted === true`, as: 'folded, the chat focused, the strip still drawn', timeoutMs: 15_000 },
+      { again: true, settle: 0 }, letGo, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 15_000 }, facts('shown'), { read: 'globalThis.__trace', as: 'trace' },
+    ]);
+    expect(a.errors).toEqual([]);
+    expect(fa(a, 'shown'), JSON.stringify(a.trace)).toMatchObject({ open: false, active: 'viewport' });
   }, 120_000);
 
   it('T-2026-11-26-001 (under CPU throttling, as on CI): the second press of a fast double press on show chat lands where the strip was, after the fold, and focus stays in the chat', async () => {
     // the cause, traced: at 6x the second press arrives after the fold, on the page's header (no focus there), and its
     // mousedown blurred the chat to BODY. A person's fast double press does the same: fixed in the product (app.ts showChatAt)
     const a = await real([
-      ...typeBoard, { press: '#board-turn .bd-turn-key', settle: 0 }, { press: '#board-turn .bd-turn-key' }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 30_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 30_000 }, facts('shown'),
+      ...typeBoard, { press: '#board-turn .bd-turn-key', settle: 0 }, { again: true }, { until: `!${CUR}`, as: 'the board folded', timeoutMs: 30_000 }, { until: `document.getElementById('board-turn').hidden`, as: 'the strip gone', timeoutMs: 30_000 }, facts('shown'),
     ], { cpuThrottle: 6 });
     expect(a.errors).toEqual([]);
     expect(fa(a, 'shown')).toMatchObject({ open: false, active: 'viewport' });
@@ -877,7 +924,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
       { read: focus('Resolve'), as: 'fResolve' }, { key: ' ', settle: 500 }, { read: state, as: 'sResolve' },
     ];
     const without = await real([{ read: state, as: 's0' }, ...acts]);
-    const withBoard = await real([...typeBoard, ...drawRect, facts('before'), { read: state, as: 's0' }, ...acts, facts('after')]);
+    const withBoard = await real([...typeBoard, ...drawRect, { until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'), facts('before'), { read: state, as: 's0' }, ...acts, facts('after')]);
     if (process.env.GNOMON_DEBUG) console.log('CARD', JSON.stringify(without));
     expect(without.errors).toEqual([]);
     expect(withBoard.errors).toEqual([]);
@@ -1088,7 +1135,12 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const focusCard = { read: `(() => { const c = document.querySelector('#stack .card [data-decision], #pinned .card [data-decision], #stack .card button, #pinned .card button'); if (c) c.focus(); return !!(document.activeElement && document.activeElement.closest('.card')); })()`, as: 'focused' };
     const steps = KEYS.flatMap((k, i) => [{ ...focusCard, as: `card${i}` }, { ...k, settle: 120 }, facts(`k${i}`)]);
     const a = await real([
-      ...typeBoard, ...drawRect, { press: '.bd-host [data-key="tool:select"]' }, facts('before'), ...steps,
+      // (T-2026-11-28-009: the drag's release reads the selection one frame later and sends dim.select only if the
+      // rect's op has been answered by then, else drops it: a race with a paint, so `before` held 2 frames or 3. The
+      // op and that frame are waited out, then a real press on the rect's edge with Select settles it: the selection
+      // is sent exactly once, whichever way the race went, and the next frame is the one the keys must not add)
+      ...typeBoard, ...drawRect, { until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'),
+      { press: '.bd-host [data-key="tool:select"]' }, { at: [250, 225], press: true }, ...settled('the selection answered'), facts('before'), ...steps,
       // a text being typed on the board: a programmatic card focus does not run
       // (the press that wakes the board is one whole gesture: for 500ms after it nothing more reaches the engine. The
       // page now paints at full speed in the harness, so the next press must wait that out, as a person's does)
@@ -1098,7 +1150,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const f = (k: string): Facts => a[k] as Facts;
     expect(a.errors).toEqual([]);
     const before = f('before');
-    expect(before).toMatchObject({ open: true, nodes: 1, marks: 1, frames: 2, tool: 'select' });
+    expect(before).toMatchObject({ open: true, nodes: 1, marks: 1, frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], tool: 'select' });
     KEYS.forEach((k, i) => {
       const name = `${k.meta ? 'Cmd+' : ''}${k.shift ? 'Shift+' : ''}${k.alt ? 'Alt+' : ''}${String(k.key)}`;
       expect(a[`card${i}`], `a card had focus for ${name}`).toBe(true);
@@ -1123,7 +1175,8 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
       return { leaf: r('.bd-host .bd-leaf'), turn: r('#board-turn'), turnRows: document.querySelectorAll('#board-turn .bd-turn-r').length, roomWithout: (() => { const c = globalThis.gnomonPreviewApp.board.dock.current(); return c ? c.leaf.room() + document.getElementById('board-turn').offsetHeight : null; })(), pane: r('#pane-transcript'), stack: r('#stack'), status: r('#status-line'), pinned: r('#pinned'), composer: r('#composer'), cards: document.querySelectorAll('#pinned .card').length, head: r('.bd-host .bd-head'), toast: r('#toasts'), line: (() => { const k = document.querySelector('.bd-host .bd-keep'); return k ? k.scrollWidth <= k.clientWidth + 1 : null; })() }; })()`;
     const first = pinned === 'two' ? [] : [{ read: `(() => { const rows = [...document.querySelectorAll('#session-list [data-hsid]')]; const idle = rows.find((x) => /idle/.test(x.textContent)); return idle ? idle.dataset.hsid : null; })()`, as: 'idle' }];
     // 0 pinned: an idle session of the fixture is focused; 2 pinned: one of the fixture's three is decided by a real press
-    const zero = pinned === 'two' ? [{ press: '#pinned .card [data-decision="deny"]' }, { wait: 900 }] : [{ read: `(() => { const rows = [...document.querySelectorAll('#session-list [data-hsid]')]; const idle = rows.find((x) => /idle/.test(x.textContent)); if (idle) idle.click(); return !!idle; })()`, as: 'switched' }, { wait: 400 }];
+    // (the press waits out the cards' re-layout guard and then for the card to go: T-2026-11-28-009)
+    const zero = pinned === 'two' ? [stackWatch, stackQuiet, { press: '#pinned .card [data-decision="deny"]' }, { until: `document.querySelectorAll('#pinned .card').length === 2`, as: 'the denied card gone', timeoutMs: 15_000 }] : [{ read: `(() => { const rows = [...document.querySelectorAll('#session-list [data-hsid]')]; const idle = rows.find((x) => /idle/.test(x.textContent)); if (idle) idle.click(); return !!idle; })()`, as: 'switched' }, { wait: 400 }];
     const a = await real([...first, ...zero, ...typeBoard, { read: RECTS, as: 'rects' }, facts('f'), { read: `(() => { const c = ${CUR}; return c ? c.leaf.state() : null; })()`, as: 'state' }], { fixture, theme, width, height, shot: `app-board-${width}-${theme}-${pinned === 'two' ? 'pinned2' : 'pinned0'}` });
     expect(a.errors).toEqual([]);
     // P4b-3: wherever the leaf draws its foot, the check stands whole in it beside the hands (the 424px leaf included)
@@ -1189,12 +1242,25 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const steps = KEYS.flatMap((k, i) => [{ ...focusCard, as: `card${i}` }, { ...k, settle: 100 }, facts(`k${i}`)]);
     const a = await real(
       [
-        { key: 'k', meta: true }, { wait: 200 }, ...type(title), { wait: 200 }, { read: `(document.querySelector('#palette-list .pal-row.sel') || {}).textContent ?? null`, as: 'row' }, { key: 'Enter' }, { wait: 500 },
+        // (T-2026-11-28-009: every step waits for what it is for, never a fixed time: the palette open, the row
+        // chosen, the layout in force, each denied card gone, the board open and nothing it sent left unanswered)
+        { key: 'k', meta: true }, { until: `!document.getElementById('palette').hidden`, as: 'the palette open' }, ...type(title),
+        { until: `((document.querySelector('#palette-list .pal-row.sel') || {}).textContent || '').includes(${JSON.stringify(title)})`, as: 'the layout row chosen' },
+        { read: `(document.querySelector('#palette-list .pal-row.sel') || {}).textContent ?? null`, as: 'row' }, { key: 'Enter' },
+        { until: `document.getElementById('palette').hidden && (JSON.parse(localStorage.getItem('gnomon.gui.layout') || '{}').name ?? null) === ${JSON.stringify(preset)}`, as: 'the layout in force' },
         // the reported windows: pinned cards are decided by real presses until the board has the room the report names
-        ...Array.from({ length: deny }, () => [{ press: '#pinned .card [data-decision="deny"]' }, { wait: 900 }]).flat(),
+        // (a card key takes no press for 300ms after the stack is re-laid out, app.ts RELAYOUT_GUARD_MS: a key that
+        // moved under the pointer. So each press waits out that window from the stack's last re-lay, which the layout
+        // change and every decided card cause; a fixed 900ms after the last press was usually, not always, enough)
+        ...(deny ? [stackWatch] : []),
+        ...Array.from({ length: deny }, (_, i) => [
+          { read: `(globalThis.__pinned${i} = document.querySelectorAll('#pinned .card').length)`, as: `pinned${i}` },
+          stackQuiet, { press: '#pinned .card [data-decision="deny"]' },
+          { until: `document.querySelectorAll('#pinned .card').length === globalThis.__pinned${i} - 1`, as: `denied card ${i + 1} gone`, timeoutMs: 15_000 },
+        ]).flat(),
         // (or a session with no pinned card at all: the stack's cards are then the ones a key could reach)
         ...(idle ? toIdle : []),
-        ...typeBoard, { read: RECTS, as: 'rects' },
+        ...typeBoard, ...settled('the open answered'), { read: RECTS, as: 'rects' },
         facts('before'), ...steps,
       ],
       { fixture: idle ? 'desk' : 'always-scopes', width, height, cpuThrottle: slow, shot: `app-ddl08-${preset}-${width}x${height}` },

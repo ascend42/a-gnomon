@@ -38,6 +38,7 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, removeLabel, singlePress, STOPPING_WORD, StopThenHide } from '../core/hide.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workParts } from '../core/live-turn.js';
@@ -60,7 +61,8 @@ import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, 
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
 import { DELAY_KEY, DICTATION_POLL_MS, delayLabel, placeWords, plainAppend, type TextRange, dictationNote, dictationStatusOf, draftControls, hasDraft, inheritedQuote, initialDictation, liveLine, parseDelay, pieceFraction, reduceDictation, releaseTurnRows, ringFraction, ringRemaining, sendClaim, sendRequest, serializeDelay, uncheckedWords, unverifiedQuote, unverifiedTextsOf, type DictationEvent, type QueuedTurnRow } from '../core/dictation.js';
 import { modPanelsFocus, modPanelsStatus, mountModPanels } from './mod-panels-mount.js';
-import { mountMods } from './mods-panel.js';
+import { mountMods, requestMod } from './mods-panel.js';
+import { modServerNotices, modsViewOf, noticeLines, setupRequest } from '../core/mods.js';
 import { mountModelPicker, type ModelPicker } from './model-picker.js';
 import { mountTierPicker, type TierPicker } from './tier-picker.js';
 import { KeptFlow, mountToolsDrawer, type ToolsDrawer } from './tools-drawer.js';
@@ -270,6 +272,18 @@ let feedView = false; // S2.3: the kernel feed is a palette view (view.kernel-fe
 const expandedActs = new Set<string>(); // S2.5: activity lines the human expanded (keys are stable per transcript)
 const PAST_KEY = 'gnomon.gui.pastOpen';
 let pastOpen = localStorage.getItem(PAST_KEY) === '1'; // S2.2: Past is collapsed by default; the toggle persists per browser
+/* #gui-session-hide (8.2:session-hide): "Show removed (N)" is off by default (per tab); the in-place undo lines and
+   the sessions stopped from "Stop and remove", waiting to end (core/hide.ts) */
+let showRemoved = false;
+const removedLines = new RemovedLines(() => Date.now());
+const stopThenHide = new StopThenHide();
+let removedTimer: ReturnType<typeof setTimeout> | null = null;
+/** a live row stopped by "Stop and remove" keeps its undo line in Active, where the person pressed (not in Past) */
+const undoInActive = new Set<string>();
+/** after a keyboard remove or restore, the key to focus once the rail is painted again (a kernel row repaints it) */
+let railFocus: string | null = null;
+let railPainting = false;
+let placingFocus = false;
 const follow = new Follow(); // stickiness: core/follow.ts (unit-tested)
 /** founder report 2026-10-23: only the user's own scroll changes stickiness (core/follow.ts scrollEvent) */
 const intent = new ScrollIntent();
@@ -391,6 +405,8 @@ function paintChatHead(): void {
     const off = s.backend === 'local' ? serversOffText(serversOffOf(store.transcript(s.hsid), s.hsid)) : '';
     if (off) meta.appendChild(h(doc, 'span', { class: 'chead-off' }, off) as unknown as Node);
     // Mika (2026-10-23): "started · 9m" is the one part that ellipsizes, so the model key is never the one clipped
+    // #gui-session-hide (Mika B2): a removed session says so in the meta; it gives way like "started", never the title
+    if (store.isHidden(s.hsid)) meta.appendChild(h(doc, 'span', { class: 'chead-removed' }, ' · removed') as unknown as Node);
     meta.appendChild(h(doc, 'span', { class: 'chead-when' }, `${started ? ` · started ${started}` : ''}${mins !== null && Number.isFinite(mins) ? ` · ${mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`}` : ''}`) as unknown as Node);
   }
   const t = s ? sessionTitle(s) : '';
@@ -637,7 +653,9 @@ function itemEl(it: FoldedItem): HTMLElement {
   const slips = slipsAt.get(it.key) ?? [];
   // #gui-host-hints: the reply text above is shown verbatim; a host slip under it says the Gnomon way
   const host = it.role === 'assistant' && !rawMode ? hostHintsFor(it.key, it.text) : [];
-  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v))) as unknown as HTMLElement;
+  // #gui-session-hide (Mika B2): the line that removed this session carries Restore while it is removed
+  const restore = it.role === 'system' && focused && store.hiddenRowSeq(focused) === it.seq ? h(doc, 'button', { class: 'key quiet trow-key', type: 'button', 'data-unhide': focused, 'aria-label': 'Restore this session to the sidebar' }, 'Restore') : null;
+  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v)), ...(restore ? [' ', restore] : [])) as unknown as HTMLElement;
 }
 
 /**
@@ -901,6 +919,10 @@ let showChatHeldUntil = 0;
 document.addEventListener('mousedown', (e) => {
   if (performance.now() >= showChatHeldUntil) return;
   const t = e.target instanceof Element ? e.target : null;
+  // T-2026-11-28-009 (traced under load): the turn strip is still drawn for a moment after show chat's fold (the next
+  // paint hides it), so the second press landed on its show chat key, took the focus from the chat, and when the strip
+  // went the focus fell to BODY. Within the hold a press on the strip leaves focus where show chat put it
+  if (t && t.closest('#board-turn')) return void e.preventDefault();
   if (!t || t.closest('button, a[href], input, textarea, select, [tabindex], [contenteditable]')) return;
   e.preventDefault(); // (the default of a mousedown is the focus move; the press itself still happens)
 }, true);
@@ -1038,7 +1060,40 @@ function closeDrawers(): void {
 /** S2.2 / fidelity 2: the rail as the comp: ACTIVE n, then ONE line per session (12px swatch in the project hue · name
  * (sessionTitle) · right-aligned state note), grouped by project order but with no heading rows; then ▸ PAST n
  * (collapsed by default). Voice attaches from the header pill's menu (never a rail row). The kernel feed is a palette view. */
-function sessionRowEl(s: ReturnType<GuiStore['groups']>[number]['sessions'][number], hue: number): HTMLElement {
+type RailRow = ReturnType<GuiStore['groups']>[number]['sessions'][number];
+/**
+ * #gui-session-hide: a rail row in its wrap. The remove control is a quiet key BESIDE the row button (a key never sits
+ * inside a button), shown on the wrap's hover or focus. A row removed in this tab collapses in place to
+ * "Removed · Undo" while its undo window stands; under "Show removed" a removed row is dimmed with Restore.
+ */
+function railRowEl(s: RailRow, hue: number): HTMLElement {
+  const title = sessionTitle(s);
+  const kind = s.hidden ? removedLines.kindOf(s.hsid) : null;
+  if (kind) {
+    // Mika B3/B4: the line in place; no live region of its own (the one announcement goes through #toast-say)
+    const w = removedLineWords(kind);
+    return h(doc, 'div', { class: `srow removed-line${kind === 'stopped' ? ' stopped' : ''}`, 'data-removed': s.hsid, 'data-title': title },
+      h(doc, 'span', { class: `swatch h${hue}` }),
+      h(doc, 'span', { class: 'sname' }, h(doc, 'span', { class: 'rm-word' }, w.lead), h(doc, 'span', { class: 'rm-title' }, ` · ${title}`)),
+      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `${w.key} · put ${title} back in the sidebar` }, w.key),
+    ) as unknown as HTMLElement;
+  }
+  if (s.hidden) {
+    const note = removedNote(s);
+    return h(doc, 'div', { class: `srow is-removed${note ? ' has-note' : ''}`, 'data-removed': s.hsid },
+      sessionRowEl(s, hue, note),
+      h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Restore ${title} to the sidebar` }, 'Restore'),
+    ) as unknown as HTMLElement;
+  }
+  const live = isLiveState(s.state);
+  const lab = removeLabel(live);
+  const waiting = stopThenHide.has(s.hsid);
+  return h(doc, 'div', { class: `srow${waiting ? ' stopping-remove' : ''}` },
+    sessionRowEl(s, hue),
+    h(doc, 'button', { class: 'key quiet srow-key srow-rm', type: 'button', 'data-remove': s.hsid, 'data-live': live ? '1' : '0', 'aria-label': lab.aria(title), title: lab.title(title), ...(waiting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, waiting ? STOPPING_WORD : lab.text),
+  ) as unknown as HTMLElement;
+}
+function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
   const was = lastState.get(s.hsid);
   lastState.set(s.hsid, s.state);
   if (s.state === 'failed' && was !== undefined && was !== 'failed') drooped.add(s.hsid);
@@ -1052,23 +1107,140 @@ function sessionRowEl(s: ReturnType<GuiStore['groups']>[number]['sessions'][numb
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${note.tone}` }, `${mic}${note.text}`),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : {}) }, removedText !== undefined ? removedText : `${mic}${note.text}`),
   ) as unknown as HTMLElement;
 }
 function paintSessions(): void {
   // #gui-session-rename: a list rename holds the rail still (a repaint would drop the input); it repaints on settle
   if (renaming?.where === 'list') return void (sessionsDirty = true);
   const list = $('session-list');
+  // #gui-session-hide: a repaint keeps keyboard focus on the same row or key (a kernel row repaints the rail)
+  const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
+  const keepFocus = had ? (['hsid', 'remove', 'unhide'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
+  // Mika B4: if the focused key's line goes, focus moves to the row after it (else the one before)
+  const wrap = had?.closest('.srow');
+  const nextRow = (wrap?.nextElementSibling?.querySelector('button[data-hsid]') ?? wrap?.previousElementSibling?.querySelector('button[data-hsid]')) as HTMLElement | null | undefined;
+  const nextSel = nextRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nextRow.dataset.hsid)}"]` : null;
+  railPainting = true; // clearing drops the focused key: its focusout must not repaint inside this paint
+  const linesBefore = new Map([...list.querySelectorAll<HTMLElement>('.removed-line')].map((x) => [x.dataset.removed!, { title: x.dataset.title ?? '', kind: x.classList.contains('stopped') ? ('stopped' as const) : ('removed' as const) }]));
   clear(list);
   const q = ($('session-search') as HTMLInputElement).value.trim().toLowerCase();
-  const groups = store.groups().map((g) => ({ ...g, hue: groupHue(g.repo, g.sessions), sessions: g.sessions.filter((s) => !q || s.hsid.toLowerCase().includes(q) || g.repo.toLowerCase().includes(q) || sessionTitle(s).toLowerCase().includes(q)) }));
-  const active = groups.map((g) => ({ ...g, sessions: splitActivePast(g.sessions).active })).filter((g) => g.sessions.length);
-  const past = groups.flatMap((g) => splitActivePast(g.sessions).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
-  const nActive = active.reduce((n, g) => n + g.sessions.length, 0);
+  // #gui-session-hide: a removed session leaves the lists (search included) unless it still shows its undo line in
+  // place; with "Show removed" on, removed rows list dimmed at the foot, each with Restore
+  const all = store.groups({ includeHidden: true }).map((g) => ({ ...g, hue: groupHue(g.repo, g.sessions.filter((s) => !s.hidden)) }));
+  const inPlace = (s: RailRow): boolean => !s.hidden || removedLines.showing(s.hsid);
+  const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
+  const held = (s: RailRow): boolean => s.hidden && undoInActive.has(s.hsid) && removedLines.showing(s.hsid);
+  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
+  const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  for (const h of [...undoInActive]) if (!stopThenHide.has(h) && !removedLines.showing(h)) undoInActive.delete(h);
+  const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
   list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
-  for (const g of active) for (const s of g.sessions) list.appendChild(sessionRowEl(s, g.hue));
-  list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.length))) as unknown as Node);
-  if (pastOpen) for (const { s, hue } of past) list.appendChild(sessionRowEl(s, hue));
+  for (const g of active) for (const s of g.sessions) list.appendChild(railRowEl(s, g.hue));
+  list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.filter((x) => !x.s.hidden).length))) as unknown as Node);
+  if (pastOpen) for (const { s, hue } of past) list.appendChild(railRowEl(s, hue));
+  const removed = all.flatMap((g) => g.sessions.filter((s) => s.hidden && !removedLines.showing(s.hsid)).map((s) => ({ s, hue: g.hue, repo: g.repo }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  if (removed.length) {
+    const tw = removedToggleWords(showRemoved, removed.length);
+    list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle removed-toggle', type: 'button', 'data-removed-toggle': '1', 'aria-expanded': String(showRemoved) }, h(doc, 'span', null, tw.label), h(doc, 'span', null, tw.count)) as unknown as Node);
+    if (showRemoved) for (const { s, hue, repo } of removed) if (matchesSearch(s, repo, sessionTitle(s), q, true)) list.appendChild(railRowEl(s, hue));
+  } else showRemoved = false;
+  if (!railFocus && keepFocus) {
+    const k = list.querySelector<HTMLElement>(keepFocus);
+    placingFocus = true;
+    if (k) k.focus();
+    else if (nextSel) list.querySelector<HTMLElement>(nextSel)?.focus();
+    placingFocus = false;
+  }
+  railPainting = false;
+  // Mika B4: a line that ran out (not undone: the session is still removed) is said once, politely
+  for (const [hsid, w] of linesBefore) if (!removedLines.showing(hsid) && store.isHidden(hsid)) put($('toast-say'), removedSay(w.title, w.kind));
+  if (railFocus) {
+    const k = list.querySelector<HTMLElement>(railFocus);
+    if (k) {
+      // Mika B4: focus the page places after a keyboard remove is not a hold (focus the person moves there is)
+      placingFocus = true;
+      k.focus();
+      placingFocus = false;
+      railFocus = null;
+    }
+  }
+  // one timer: the next undo line to go repaints the rail
+  if (removedTimer) clearTimeout(removedTimer);
+  removedTimer = null;
+  const due = removedLines.due();
+  if (due !== null) removedTimer = setTimeout(() => {
+    removedTimer = null;
+    paintSessions();
+  }, due + 20);
+}
+
+/* ── #gui-session-hide: remove a session from the sidebar (one press, no confirm; core/hide.ts) ── */
+/** Send request.session.hide (a trusted gesture only); the row's line changes once the kernel answers. */
+async function sendHide(hsid: string, hidden: boolean, trusted: boolean): Promise<boolean> {
+  if (!trusted) return false;
+  if (!client) {
+    notice('not connected: nothing was changed', 'fail', { source: 'hide' });
+    return false;
+  }
+  try {
+    await client.call('log.append', hideRequest(hsid, hidden));
+    notice(null, 'info', { source: 'hide' });
+    return true;
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the sidebar was not changed', 'fail', { source: 'hide' });
+    return false;
+  }
+}
+/** One press: an ended row hides at once (then "Removed · Undo"); a live row is "Stop and remove". */
+async function removeSession(hsid: string | null, trusted: boolean, refocus: boolean): Promise<void> {
+  const s = hsid ? store.sessions.get(hsid) : undefined;
+  if (!trusted || !s || stopThenHide.has(s.hsid)) return;
+  const plan = planRemove({ state: s.state, hidden: store.isHidden(s.hsid) }, isLiveState);
+  if (plan.kind === 'none') return;
+  if (plan.kind === 'stop-then-hide') {
+    if (!client) return notice('not connected: nothing was changed', 'fail', { source: 'hide' });
+    stopThenHide.add(s.hsid, s.openSeq ?? null);
+    undoInActive.add(s.hsid);
+    paintSessions();
+    try {
+      await client.call('session.stop', { hsid: s.hsid });
+    } catch (err) {
+      stopThenHide.cancel(s.hsid);
+      undoInActive.delete(s.hsid);
+      paintSessions();
+      return notice(err instanceof RpcError ? refusalText(err.refusal) : 'the session was not stopped', 'fail', { source: 'hide' });
+    }
+    return finishStopThenHide();
+  }
+  removedLines.mark(s.hsid);
+  if (await sendHide(s.hsid, true, trusted)) {
+    if (refocus) railFocus = `[data-removed="${CSS.escape(s.hsid)}"] [data-unhide]`;
+    paintSessions();
+    if (s.hsid === focused) paintTranscript(true);
+  } else {
+    removedLines.clear(s.hsid);
+    paintSessions();
+  }
+}
+/** A session stopped by "Stop and remove" ended: hide it now (the kernel checks again that it is not live). */
+function finishStopThenHide(): void {
+  for (const hsid of stopThenHide.ended((x) => store.sessions.get(x)?.state, isLiveState, (x) => store.sessions.get(x)?.openSeq ?? null)) {
+    removedLines.mark(hsid, 'stopped'); // Mika B3: "Stopped and removed · <title> [Show again]"
+    void sendHide(hsid, true, true).then((ok) => {
+      if (!ok) removedLines.clear(hsid);
+      paintSessions();
+    });
+  }
+}
+async function restoreSession(hsid: string, trusted: boolean, refocus = true): Promise<void> {
+  if (await sendHide(hsid, false, trusted)) {
+    removedLines.clear(hsid);
+    if (refocus) railFocus = `button[data-hsid="${CSS.escape(hsid)}"]`;
+    paintSessions();
+    paintChatHead();
+    if (hsid === focused) paintTranscript(true); // the transcript's Restore key goes with the state
+  }
 }
 
 /* ── #gui-session-rename: inline rename (header, session list, palette) ── */
@@ -1087,7 +1259,11 @@ function startRename(hsid: string | null, where: 'head' | 'list', trusted: boole
   } else {
     const row = $('session-list').querySelector(`[data-hsid="${CSS.escape(s.hsid)}"]`);
     if (!row) return;
-    input = h(doc, 'input', { class: 'field rename-input', type: 'text', 'aria-label': `Rename session ${sessionTitle(s)}`, maxlength: '160', spellcheck: 'false', autocomplete: 'off' }) as unknown as HTMLInputElement;
+    // (Aegis P-1) the render allowlist refuses `spellcheck` and `autocomplete`, which threw here so the list rename never
+    // opened: they are set as properties after
+    input = h(doc, 'input', { class: 'field rename-input', type: 'text', 'aria-label': `Rename session ${sessionTitle(s)}`, maxlength: '160' }) as unknown as HTMLInputElement;
+    input.spellcheck = false;
+    input.autocomplete = 'off';
     const swatch = row.querySelector('.swatch')?.cloneNode(true) ?? null;
     row.replaceWith(h(doc, 'div', { class: `${row.className} renaming`, 'data-renaming': s.hsid }, swatch as never, input as never) as unknown as Node);
   }
@@ -1718,6 +1894,7 @@ function schedule(what: Set<string>): void {
     pending = new Set();
     if ([...w].some((x) => x === 'feed' || x.startsWith('transcript:'))) paintTranscript();
     if (w.has('sessions') || w.has('cards')) {
+      if (w.has('sessions')) finishStopThenHide(); // #gui-session-hide: "Stop and remove" follows the session's end
       paintSessions();
       paintChatHead(); // S2: the session's name (its first message) and the empty centre's counts follow the log
     }
@@ -1849,6 +2026,11 @@ const mcpServers = new McpServersController({
   decide: (cardId) => {
     settings.close();
     focusCardGroup(cardId);
+  },
+  // #gui-mod-setup: Settings › MCP servers points at Mods for mod servers that need setup
+  openMods: () => {
+    settings.close();
+    modsPanel.open();
   },
   focus: (sel) => (document.querySelector(`#settings-body [data-section="${MCP_SECTION}"] ${sel}`) as HTMLElement | null)?.focus(),
   connId: () => session?.connId ?? null, // a card's skips are shown only to the connection that decided it
@@ -2072,7 +2254,57 @@ const loopsView = mountLoopsView({
   onCardClick: (e) => onCardPress(e),
 });
 const modsPanel = mountMods(document, { client: () => client, status: () => status, cards: () => store.cards.values(), refreshStatus: () => refreshStatus(), focusCard: (cardId) => focusCard(cardId) });
-store.onChange(() => modsPanel.repaint());
+store.onChange(() => {
+  modsPanel.repaint();
+  paintModNotice();
+});
+
+/**
+ * #gui-mod-setup (8.2 fixes item 1): one kernel-voiced line at the foot of the focused session's transcript for a mod
+ * server it does not have: "gm_x isn't set up, so this session doesn't have it · Set up from your Claude Code config"
+ * (one press when the kernel marks a one-press candidate, else Mods opens at the row) or "gm_x failed to start · Review
+ * its setup". GUI constant words and the server name only: a failed row's detail (it may echo env values) is never shown.
+ */
+const modNotice = document.createElement('div');
+modNotice.id = 'mod-notice';
+modNotice.className = 'mod-notice';
+modNotice.setAttribute('role', 'status');
+modNotice.setAttribute('aria-label', 'mod servers this session does not have');
+modNotice.hidden = true;
+document.getElementById('pinned')?.before(modNotice);
+let modNoticeKey = '';
+function paintModNotice(): void {
+  const view = modsViewOf(status, store.cards.values());
+  const ls = focused ? noticeLines(modServerNotices(view, store.transcript(focused)), view) : [];
+  const k = JSON.stringify(ls);
+  if (k === modNoticeKey) return;
+  modNoticeKey = k;
+  while (modNotice.firstChild) modNotice.removeChild(modNotice.firstChild);
+  modNotice.hidden = ls.length === 0;
+  const doc = document as unknown as MiniDoc;
+  for (const l of ls) {
+    // Mika A8: the words carry their own " ·"; the keys wrap beside them
+    const line = h(doc, 'p', { class: 'meta k-line kernel-owned mod-notice-line', 'data-notice-state': l.state }, h(doc, 'span', { class: 'mod-notice-text' }, l.text));
+    for (const key of l.keys) line.appendChild(h(doc, 'button', { class: key.quiet ? 'key quiet' : 'key', type: 'button', 'data-notice-act': key.act, 'data-notice-items': JSON.stringify(key.items ?? []), 'data-notice-mod': key.mod ?? '', 'data-notice-card': key.cardId ?? '' }, key.label));
+    modNotice.appendChild(line as unknown as Node);
+  }
+}
+modNotice.addEventListener('click', (e) => {
+  if (!e.isTrusted) return; // G-GUI-04
+  const b = (e.target as HTMLElement).closest('[data-notice-act]') as HTMLButtonElement | null;
+  if (!b || b.disabled) return;
+  const act = b.dataset.noticeAct;
+  if (act === 'card') return void focusCard(b.dataset.noticeCard ?? '');
+  if (act === 'mods') return void modsPanel.open(b.dataset.noticeMod || undefined);
+  const items = JSON.parse(b.dataset.noticeItems ?? '[]') as Array<{ name: string; from: string }>;
+  if (!items.length) return void modsPanel.open();
+  b.disabled = true;
+  void requestMod(client, setupRequest(items)).then((r) => {
+    toasts().show(r.text, { kind: r.fail ? 'fail' : 'info' });
+    b.disabled = false;
+    return refreshStatus();
+  });
+});
 /** Settings → Revoke: the standing feed's own request (request.grant.standing.revoke, a tighten, no presence). */
 async function revokeGrant(grantId: string): Promise<void> {
   if (!client) return notice('not connected: the grant was not revoked', 'fail', { source: 'revoke' });
@@ -2206,6 +2438,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   try {
     status = await c.call<Record<string, unknown>>('status');
     statusAt = Date.now();
+    hiddenFromStatus(status);
   } catch {
     status = null;
   }
@@ -2517,6 +2750,7 @@ function focus(hsid: string | null): void {
   focused = hsid;
   boardDock.sessionChanged(); // the board leaf follows the session: the open dimension is left and what it lost is said
   modPanelsFocus(hsid); // K3: the mod panels re-render for the new focus (the host joins it to the repo); first, so a later paint error never skips it
+  paintModNotice(); // #gui-mod-setup: the line is the focused session's
   if (hsid) feedView = false;
   closeDrawers();
   closeModeMenu();
@@ -3184,6 +3418,12 @@ function trustDropRow(r: { kind: string; payload?: unknown; principal?: string }
   });
 }
 
+/** #gui-session-hide (Aegis condition 4): status.sessionsHidden is the authority as of status.log.seq */
+function hiddenFromStatus(st: Record<string, unknown> | null): void {
+  const lg = st?.log && typeof st.log === 'object' ? (st.log as Record<string, unknown>) : null;
+  store.setHiddenStatus(st?.sessionsHidden, lg?.seq);
+}
+
 /* ── run mode (§11.4 control, §11.5 ⇧Tab; P8-D86/D87) ─────────────── */
 /** The control's state is the kernel's status.runModes only (never a guess): re-read on a mode row (store 'modes'). */
 async function refreshStatus(): Promise<void> {
@@ -3192,6 +3432,7 @@ async function refreshStatus(): Promise<void> {
   try {
     status = await client.call<Record<string, unknown>>('status');
     statusAt = Date.now(); // Aegis L2: the capture overlay ages from here (a failed read keeps the old status)
+    hiddenFromStatus(status);
   } catch {
     /* keep the last status; the control shows what it last knew */
   }
@@ -3204,6 +3445,7 @@ async function refreshStatus(): Promise<void> {
   localModel.statusChanged(); // #gui-local-model: a card waiting from an earlier load; the check after an Allow
   rulesUi = rulesReconcile(rulesUi, rulesStatusOf(status), (cardId) => store.cards.has(cardId)); // #gui-rules-view
   mcpServers.reconcile(); // #gui-mcp-servers: marks for servers gone, broken or already on drop
+  paintModNotice(); // #gui-mod-setup: the session's line for a mod server it does not have
   settings.repaint(); // #gui-settings: the sheet re-reads the same status
   modsPanel.repaint(); // #gui-mods-panel: installed / available / pending
   modPanelsStatus(status); // a mod installed, paused or removed: its views (and the Workshop key) follow
@@ -4110,6 +4352,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
     openNewSessionSheet();
   }
   else if (id === 'session.rename') startRename(focused, 'head', trusted);
+  else if (id === 'session.remove') void removeSession(focused, trusted, false);
   else if (id === 'composer.focus') $('composer-text').focus();
   else if (id === 'view.kernel-feed') {
     // S2.3: the raw kernel feed, on demand only (it is never the default centre)
@@ -4403,21 +4646,68 @@ function wire(): void {
       localStorage.setItem(PAST_KEY, pastOpen ? '1' : '0');
       return paintSessions();
     }
+    // #gui-session-hide: the row's remove control, Undo and Restore, and the "Show removed (N)" toggle
+    if ((e.target as HTMLElement).closest('[data-removed-toggle]')) {
+      showRemoved = !showRemoved;
+      return paintSessions();
+    }
+    // Aegis P-1: one press only on these keys, so a double click never removes and then undoes
+    const rm = (e.target as HTMLElement).closest('[data-remove]') as HTMLElement | null;
+    if (rm) return void (singlePress((e as MouseEvent).detail) && removeSession(rm.dataset.remove || null, e.isTrusted, (e as MouseEvent).detail === 0));
+    const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
+    if (un) return void (singlePress((e as MouseEvent).detail) && restoreSession(un.dataset.unhide || '', e.isTrusted));
     const b = (e.target as HTMLElement).closest('[data-hsid]') as HTMLElement | null;
+    // Aegis P-1: the second click of a double click renames in place (the first one's repaint swallows dblclick)
+    if (b && (e as MouseEvent).detail === 2 && !b.closest('.is-removed')) return startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     if (b) focus(b.dataset.hsid || null);
   });
+  // Mika B4: an undo line holds still while it is pointed at or focused (resumes when both have left it)
+  const lineHeld = new Map<string, { hover: boolean; focus: boolean }>();
+  const holdLine = (e: Event, what: 'hover' | 'focus', on: boolean): void => {
+    if (railPainting || (what === 'focus' && on && placingFocus)) return;
+    const l = (e.target as HTMLElement).closest('.removed-line') as HTMLElement | null;
+    const hsid = l?.dataset.removed;
+    if (!l || !hsid) return;
+    const rel = (e as FocusEvent | PointerEvent).relatedTarget as Node | null;
+    if (!on && rel && l.contains(rel)) return; // moving inside the line
+    const st = lineHeld.get(hsid) ?? { hover: false, focus: false };
+    st[what] = on;
+    lineHeld.set(hsid, st);
+    if (st.hover || st.focus) removedLines.pause(hsid);
+    else {
+      lineHeld.delete(hsid);
+      removedLines.resume(hsid);
+      setTimeout(paintSessions, 0); // the repaint timer starts again from what was left (never inside a paint)
+    }
+  };
+  $('session-list').addEventListener('pointerover', (e) => holdLine(e, 'hover', true));
+  $('session-list').addEventListener('pointerout', (e) => holdLine(e, 'hover', false));
+  $('session-list').addEventListener('focusin', (e) => holdLine(e, 'focus', true));
+  $('session-list').addEventListener('focusout', (e) => holdLine(e, 'focus', false));
   $('session-search').addEventListener('input', paintSessions);
-  // #gui-session-rename: double-click a row (or F2 on it) renames it in place; double-click or ✎ in the header
-  $('session-list').addEventListener('dblclick', (e) => {
-    const b = (e.target as HTMLElement).closest('button[data-hsid]') as HTMLElement | null;
-    if (b) startRename(b.dataset.hsid || null, 'list', e.isTrusted);
-  });
+  // #gui-session-rename: double-click a row (the click handler above, detail 2) or F2 on it renames it in place
   $('session-list').addEventListener('keydown', (e) => {
     const b = (e.target as HTMLElement).closest('button[data-hsid]') as HTMLElement | null;
     if (b && (e as KeyboardEvent).key === 'F2') {
       e.preventDefault();
       startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     }
+    // #gui-session-hide: Delete or Backspace on the focused row (never while the rename input or a field has focus)
+    if (!renaming && isRemoveKey(e as KeyboardEvent, e.target as HTMLElement)) {
+      e.preventDefault();
+      const t = e.target as HTMLElement;
+      if (t.closest('.is-removed')) return;
+      const hsid = t.dataset.remove ?? t.dataset.hsid ?? null;
+      const st = hsid ? store.sessions.get(hsid)?.state : undefined;
+      // Mika B1 (Aegis N-3): on a LIVE row the key only moves focus to its "Stop and remove" key, which says its name
+      if (removeKeyPlan(t.dataset.remove ? 'key' : 'row', st !== undefined && isLiveState(st)) === 'focus-key') return void t.closest('.srow')?.querySelector<HTMLElement>('[data-remove]')?.focus();
+      void removeSession(hsid, e.isTrusted, true);
+    }
+  });
+  // #gui-session-hide (Mika B2): the transcript's "removed from the sidebar" line carries Restore
+  $('viewport').addEventListener('click', (e) => {
+    const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
+    if (un && singlePress((e as MouseEvent).detail)) void restoreSession(un.dataset.unhide || '', e.isTrusted, false);
   });
   $('transcript-title').addEventListener('dblclick', (e) => startRename(focused, 'head', e.isTrusted));
   $('rename-btn').addEventListener('click', (e) => startRename(focused, 'head', e.isTrusted));
@@ -4790,6 +5080,12 @@ export function devBoard(): { dock: typeof boardDock; sessions: DimSessions; foc
 }
 
 /** DEV ONLY (#gui-preview rules-*): open Settings › Rules in a staged state for the reference shots (presses need trust). */
+/** #gui-mod-setup DEV ONLY: open the Mods sheet for a preview fixture (its menu item takes a trusted press). */
+export function devOpenMods(): void {
+  if (!__GNOMON_PREVIEW__) return; // false in scripts/build.mjs: the served bundle drops it
+  modsPanel.open();
+}
+
 export function devRulesState(kind: string): void {
   if (!__GNOMON_PREVIEW__) return; // false in scripts/build.mjs: the served bundle drops it
   const rs = rulesStatusOf(status);

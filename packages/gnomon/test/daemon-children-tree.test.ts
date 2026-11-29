@@ -9,7 +9,7 @@
  * record `session.exited{tree:'exited'}`. POSIX-only: Windows has no ps or
  * process groups (job objects are the parity phase, P8-D78).
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonChildren, processControlFor } from '../src/kernel/lifecycle/index.js';
 
@@ -38,6 +38,25 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Running = the pid exists and is NOT a zombie. A killed member whose leader already exited is reparented to init
+ * (launchd on darwin); until init reaps it, it is a zombie: dead, but `kill(pid, 0)` still succeeds. The reap cannot
+ * shorten that window, it is init's. So "dead" is checked as "not running", and "reaped from the table" is waited for.
+ */
+function isRunning(pid: number): boolean {
+  if (!isAlive(pid)) return false;
+  const r = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', PATH: '/usr/bin:/bin' } });
+  if (r.status !== 0) return false; // left the table between the two reads
+  return !r.stdout.trim().startsWith('Z');
+}
+
+/** Wait (bounded) for init to reap `pid` out of the process table; true when it is gone. */
+async function reapedByInit(pid: number, ms = 10_000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (isAlive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return !isAlive(pid);
+}
+
 describe('descendant sweep (real processes, POSIX)', () => {
   it('a tool child that ran setsid and ignores SIGTERM does not survive the session stop; tree verdict exited', async () => {
     const control = processControlFor();
@@ -59,8 +78,40 @@ describe('descendant sweep (real processes, POSIX)', () => {
     await children.track({ kind: 'session', child: leader, hsid: 'h-setsid' });
     const survivors = await children.stop(leader, 'session.stop');
     expect(survivors).toBe(false);
-    expect(isAlive(gpid)).toBe(false);
+    expect(isRunning(gpid)).toBe(false); // killed by the time stop returns (a zombie awaiting init is dead)
+    expect(await reapedByInit(gpid)).toBe(true);
     expect(rows.find((r) => r.kind === 'session.exited')!.payload).toMatchObject({ hsid: 'h-setsid', reason: 'session.stop', tree: 'exited' });
+  }, 20_000);
+
+  it('T-2026-11-28-007: a leader that exits on its own leaves a SIGTERM-ignoring group member; it is reaped before the exit row', async () => {
+    const control = processControlFor();
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const children = new DaemonChildren({ append: async (kind, payload) => void rows.push({ kind, payload }), control, boot: 'boot-T', graceMs: 300 });
+    // the member stays in the leader's group (no setsid); the leader prints its pid, waits for "go", then exits 0
+    const EXITER = `const {spawn}=require('node:child_process');const g=spawn(process.execPath,['-e',${JSON.stringify(GRANDCHILD)}],{stdio:'ignore'});g.unref();process.stdout.write(String(g.pid)+'\\n');process.stdin.once('data',()=>process.exit(0))`;
+    const leader = spawn(process.execPath, ['-e', EXITER], { detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    leaders.push(leader);
+    const gpid = await new Promise<number>((resolve, reject) => {
+      let buf = '';
+      leader.stdout!.on('data', (d: Buffer) => {
+        buf += d.toString('utf8');
+        if (buf.includes('\n')) resolve(Number(buf.trim()));
+      });
+      leader.once('exit', () => reject(new Error('leader exited early')));
+    });
+    escaped.push(gpid);
+    await children.track({ kind: 'session', child: leader, hsid: 'h-natural' });
+    leader.stdin!.write('go\n');
+    const end = Date.now() + 10_000;
+    while (!rows.some((r) => r.kind === 'session.exited') && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    // at the exit row the member is no longer running and the group has nothing signallable left. On darwin a
+    // zombie-only group answers kill(-pgid, 0) with EPERM (probe 'foreign'), so the row-time check is "not alive"
+    expect(isRunning(gpid)).toBe(false);
+    expect(control.probeGroup(leader.pid!)).not.toBe('alive');
+    // once init has reaped the zombie, the group is gone outright
+    expect(await reapedByInit(gpid)).toBe(true);
+    expect(control.probeGroup(leader.pid!)).toBe('gone');
+    expect(rows.find((r) => r.kind === 'session.exited')!.payload).toMatchObject({ hsid: 'h-natural', code: 0, tree: 'exited', treeDetail: 'group-reaped-after-exit' });
   }, 20_000);
 
   it('the real snapshot lists this process with its ppid and an lstart witness', async () => {

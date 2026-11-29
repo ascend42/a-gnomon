@@ -174,6 +174,8 @@ export function ghPath(): string | null {
  */
 export const PUSH_CONFIG_KEYS = /^(credential\..+|core\.sshcommand)$/i;
 export const PUSH_CONFIG_SCOPES: readonly string[] = Object.freeze(['system', 'global', 'unknown']);
+/** T-2026-11-28-004 (#mod-mcp-relay, Aegis addendum (2)): a mod server's snapshot also keeps who commits. */
+export const MOD_SNAPSHOT_EXTRA_KEYS = /^user\.(name|email)$/i;
 
 /** Aegis round 2 L2: what a snapshot runs and where its entries came from (checked against each session's write allows at push). */
 export interface PushConfigSnapshot {
@@ -204,7 +206,12 @@ export function helperProgram(key: string, value: string, searchDirs: readonly s
   return null;
 }
 
-export async function capturePushConfig(o: { dir: string; git: string; userHome: string; exec?: Exec; from?: Readonly<Record<string, string | undefined>> }): Promise<PushConfigSnapshot> {
+/**
+ * `mod` (T-2026-11-28-004, a first-party mod server's credential grant): the snapshot also keeps user.name/user.email
+ * (otherwise its commits fail), copies ~/.ssh/known_hosts beside it (`~/.ssh` stays unreadable to the server), and pins
+ * `ssh -F <copy> -o UserKnownHostsFile=<kh copy> -o BatchMode=yes`. The kernel's own push snapshot is unchanged.
+ */
+export async function capturePushConfig(o: { dir: string; git: string; userHome: string; exec?: Exec; from?: Readonly<Record<string, string | undefined>>; mod?: boolean }): Promise<PushConfigSnapshot> {
   const exec = o.exec ?? execTool;
   fs.mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   const env = { PATH: [path.dirname(o.git), '/usr/bin', '/bin'].join(path.delimiter), HOME: o.userHome, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', ...(o.from?.XDG_CONFIG_HOME ? { XDG_CONFIG_HOME: o.from.XDG_CONFIG_HOME } : {}) };
@@ -223,7 +230,7 @@ export async function capturePushConfig(o: { dir: string; git: string; userHome:
     const nl = fields[i + 2]!.indexOf('\n');
     const key = nl < 0 ? fields[i + 2]! : fields[i + 2]!.slice(0, nl);
     const value = nl < 0 ? 'true' : fields[i + 2]!.slice(nl + 1);
-    if (!PUSH_CONFIG_SCOPES.includes(scope) || !PUSH_CONFIG_KEYS.test(key)) continue;
+    if (!PUSH_CONFIG_SCOPES.includes(scope) || !(PUSH_CONFIG_KEYS.test(key) || (o.mod === true && MOD_SNAPSHOT_EXTRA_KEYS.test(key)))) continue;
     if (/^core\.sshcommand$/i.test(key)) ssh = true;
     if (origin.startsWith('file:')) {
       try {
@@ -245,7 +252,20 @@ export async function capturePushConfig(o: { dir: string; git: string; userHome:
     } catch {
       fs.rmSync(copy, { force: true });
     }
-    await exec(o.git, ['config', '--file', tmp, 'core.sshCommand', `ssh -F '${pinned.replace(/'/g, `'\\''`)}'`], { cwd: o.dir, env, timeoutMs: VERB_TIMEOUTS.read });
+    const sq = (x: string): string => `'${x.replace(/'/g, `'\\''`)}'`;
+    let extra = '';
+    if (o.mod === true) {
+      const kh = path.join(o.dir, 'known_hosts');
+      let khPinned = '/dev/null';
+      try {
+        fs.writeFileSync(kh, fs.readFileSync(path.join(o.userHome, '.ssh', 'known_hosts')), { mode: 0o600 });
+        khPinned = kh;
+      } catch {
+        fs.rmSync(kh, { force: true });
+      }
+      extra = ` -o UserKnownHostsFile=${sq(khPinned)} -o BatchMode=yes`;
+    }
+    await exec(o.git, ['config', '--file', tmp, 'core.sshCommand', `ssh -F ${sq(pinned)}${extra}`], { cwd: o.dir, env, timeoutMs: VERB_TIMEOUTS.read });
   }
   const out = path.join(o.dir, 'gitconfig');
   fs.renameSync(tmp, out);

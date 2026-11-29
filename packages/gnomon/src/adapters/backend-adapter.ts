@@ -73,6 +73,8 @@ export interface ControlChannel {
 /** claude-code (#kernel-mcp): the answer to an SDK MCP server message. */
 export interface SdkMcpChannel {
   mcpResponseLine(requestId: string, response: unknown): string;
+  /** #mod-mcp-relay: a server-initiated MCP message (tools/list_changed) on the SDK channel */
+  mcpMessageLine?(requestId: string, serverName: string, message: unknown): string;
 }
 
 /** local: text for the running turn, read at its next step. */

@@ -41,6 +41,7 @@
  *   - provides.knowledge needs `knowledge:provide`.
  */
 import { createHash } from 'node:crypto';
+import * as path from 'node:path';
 import {
   canonicalJson,
   FIRST_PARTY_DISPLAY_NAMES,
@@ -166,7 +167,17 @@ export interface ManifestMcpConfig {
   env?: string[];
   /** env names (a subset of env) that hold SECRETS; refused in a per-user override until a secret store exists (Aegis S1 M2) */
   secret?: string[];
+  /**
+   * T-2026-11-28-004 (#mod-mcp-relay, Aegis condition 1): env names (a subset of env, disjoint from secret) whose
+   * value is a directory this server may WRITE under its own `mod-mcp` profile (never the session's). Each value must
+   * be an absolute path, without `${`, expressible in SBPL; where it may be is checked at the card and at every spawn.
+   */
+  writeEnv?: string[];
+  /** T-2026-11-28-004 (Aegis addendum (2)): `['git']` lets the server use the human's git sign-in; first-party only */
+  credentials?: Array<'git'>;
 }
+/** The credential kinds a provides.mcp server may declare (first-party only). */
+export const MCP_CREDENTIAL_KINDS = Object.freeze(['git'] as const);
 /** A per-user override of a provides.mcp server's launch (validateMcpUserConfig); only what config permits. */
 export interface McpUserConfig {
   command?: string;
@@ -593,7 +604,7 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
     if (o.config !== undefined) {
       const w = `provides.mcp[${i}].config`;
       const cfg = obj(o.config, w);
-      closed(cfg, ['command', 'args', 'env', 'secret'], w);
+      closed(cfg, ['command', 'args', 'env', 'secret', 'writeEnv', 'credentials'], w);
       for (const k of ['command', 'args'] as const) if (cfg[k] !== undefined && cfg[k] !== true) fail('SCHEMA', `${w}.${k} must be true when present`, { field: `${w}.${k}` });
       const names = arr(cfg.env, `${w}.env`);
       if (names.length > MCP_CONFIG_LIMITS.env) fail('SCHEMA', `${w}.env lists at most ${MCP_CONFIG_LIMITS.env} names`, { field: `${w}.env` });
@@ -607,9 +618,25 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
         if (seen.has(name)) fail('SCHEMA', `${w}.env: duplicate ${name}`, { field: `${w}.env[${j}]` });
         seen.add(name);
       });
-      arr(cfg.secret, `${w}.secret`).forEach((n, j) => {
+      const secrets = arr(cfg.secret, `${w}.secret`);
+      secrets.forEach((n, j) => {
         if (typeof n !== 'string' || !seen.has(n)) fail('SCHEMA', `${w}.secret[${j}] must name an env entry of this config`, { field: `${w}.secret[${j}]` });
       });
+      // #mod-mcp-relay (Aegis condition 1): writeEnv ⊆ env, disjoint from secret, no duplicates
+      const writes = new Set<string>();
+      arr(cfg.writeEnv, `${w}.writeEnv`).forEach((n, j) => {
+        if (typeof n !== 'string' || !seen.has(n)) fail('SCHEMA', `${w}.writeEnv[${j}] must name an env entry of this config`, { field: `${w}.writeEnv[${j}]` });
+        if (secrets.includes(n)) fail('SCHEMA', `${w}.writeEnv[${j}]: ${String(n)} is marked secret; a write root is shown on the card`, { field: `${w}.writeEnv[${j}]` });
+        if (writes.has(n as string)) fail('SCHEMA', `${w}.writeEnv: duplicate ${String(n)}`, { field: `${w}.writeEnv[${j}]` });
+        writes.add(n as string);
+      });
+      // Aegis addendum (2): credentials are refused below the first-party tier (like FIRST_PARTY_ONLY_CAPABILITIES)
+      const creds = arr(cfg.credentials, `${w}.credentials`);
+      creds.forEach((c, j) => {
+        if (typeof c !== 'string' || !(MCP_CREDENTIAL_KINDS as readonly string[]).includes(c)) fail('SCHEMA', `${w}.credentials[${j}] must be one of ${MCP_CREDENTIAL_KINDS.join(', ')}`, { field: `${w}.credentials[${j}]` });
+        if (creds.indexOf(c) !== j) fail('SCHEMA', `${w}.credentials: duplicate ${String(c)}`, { field: `${w}.credentials[${j}]` });
+      });
+      if (creds.length && opts.tier !== 'first-party') fail('SCHEMA', `${w}.credentials: only a first-party mod may use the human's sign-in`, { field: `${w}.credentials` });
     }
   });
   const offers = arr(provides.offers, 'provides.offers');
@@ -812,6 +839,13 @@ export function validateMcpUserConfig(entry: ManifestMcp, value: unknown): McpUs
       // Aegis S1 M2: an override's env values land in the session's mcp.json (readable by the session); no secrets there
       if (allow.secret?.includes(k)) fail('SCHEMA', `${w}.env: ${k} is marked secret; secrets cannot be set through an override yet`, { field: `env.${k}` });
       if (typeof v !== 'string' || v.length > MCP_CONFIG_LIMITS.value || COMMAND_UNSAFE.test(v)) fail('SCHEMA', `${w}.env.${k} must be a string without line separator, format or control characters`, { field: `env.${k}` });
+      // #mod-mcp-relay (Aegis condition 1): a write root is an absolute path, no `${`, expressible in SBPL (no quote,
+      // backslash or newline); where it may be is mcp-write-roots' rule (at the card and at every spawn)
+      // a Windows drive path is absolute too (win32 has no relay: there the value is a plain env value, never pinned)
+      const winAbs = typeof v === 'string' && /^[A-Za-z]:\\[^\\]/.test(v) && !v.includes('/');
+      if (allow.writeEnv?.includes(k) && typeof v === 'string' && (!(path.posix.isAbsolute(v) || winAbs) || v.includes('${') || /["\n\r]/.test(v) || (!winAbs && v.includes('\\')) || v.startsWith('//'))) {
+        fail('SCHEMA', `${w}.env.${k} is a write root: it must be an absolute path without \${, quotes or backslashes`, { field: `env.${k}` });
+      }
       env[k] = v as string;
     }
     out.env = env;

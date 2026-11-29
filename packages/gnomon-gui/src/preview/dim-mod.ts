@@ -43,6 +43,8 @@ export const PREVIEW_DIM_REPO = 'repo:0123456789abcdef';
 
 export class PreviewDimMod {
   readonly #dims = new Map<string, { repo: string; state: DimState }>();
+  /** index.mjs `selections`: what each hsid last said is selected, per dimension (memory only) */
+  readonly #selections = new Map<string, Map<string, string[]>>();
   /** S1.4 E3 stand-in of the mod's undo history: each dimension's op rows with the state just before each (newest 512) */
   readonly #hist = new Map<string, Array<{ row: DimRow; before: DimState }>>();
   /** STAND-IN of the mod's pins (model.mjs offerPin): an agent turn that touched another hand's mark, oldest first, cap 8 */
@@ -185,6 +187,15 @@ export class PreviewDimMod {
       const seq = write(S.DIM_KINDS.end, payload);
       return typeof seq === 'number' ? { ok: true, already: false, dim: a.dim, seq, ops: payload.ops, nodes: payload.nodes, hash: S.dimHash(e.state) } : seq;
     }
+    // index.mjs dim.select: what this hsid last said is selected, memory only, never a row (it fell through to the op
+    // path here and was refused, so the page never knew a selection was taken and sent it again on the next press)
+    if (commandId === 'dim.select') {
+      const ids = (a as unknown as { ids: string[] }).ids;
+      let byHsid = this.#selections.get(a.dim);
+      if (!byHsid) this.#selections.set(a.dim, (byHsid = new Map()));
+      byHsid.set(a.hsid, ids);
+      return { ok: true, dim: a.dim, selected: ids.length };
+    }
     // S1.4 E3 stand-in of index.mjs dim.check: the hash point, no write, with the stand-in's pins
     if (commandId === 'dim.check') return { ok: true, dim: a.dim, seq: state.seq, hash: S.dimHash(state), ...this.#answerOf(state, a.dim) };
     if (state.ended) return M.refusal('dim-ended');
@@ -276,12 +287,14 @@ export class PreviewDimMod {
         gi++;
         continue;
       }
-      if (cur.length === 0) {
+      // a mark that fits no row even alone is refused; one that fits alone but not in the bytes left stops (`more`),
+      // as the mod does (T-2026-11-27-010 L-1)
+      if (cur.length === 0 && b === null) {
         unfit++;
         gi++;
         continue;
       }
-      if (rows.length + 1 >= M.CALL_ROWS) break;
+      if (cur.length === 0 || rows.length + 1 >= M.CALL_ROWS) break;
       rows.push(opsOf(cur));
       used += curBytes;
       cur = [];

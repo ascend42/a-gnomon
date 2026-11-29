@@ -11,12 +11,34 @@ context:
     shell-readonly.ts decide tool calls; kernel-mcp.ts is the MCP server
     sessions talk to.
   - >-
-    session-names.ts folds session.open / session.renamed rows; host-guidance.ts
+    session-names.ts folds session.open / session.renamed / session.hidden rows; host-guidance.ts
     and voice-origin.ts shape what a turn carries.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  supervisor-mod-relay:
+    description: >-
+      T-2026-11-28-004 (#mod-mcp-relay in #supervisor): a Claude session's
+      relayed mod servers (options.modRelay.specs(hsid), fixed by deskMcp's
+      mergeDeskMcp().relayed) get one ModMcpRelay per session; #onMcp
+      dispatches their names after the gnomon-mods check, every other SDK name
+      keeps the control error. Each spawn derives the mod-mcp profile from the
+      session's own policyInput, is tracked as kind mcp-server, and logs
+      session.sandbox{phase:'mod-mcp-profile', server, profileHash,
+      policyHash, extended, writeRoots (env names), credentials}. Each spawn
+      passes liveRoots = liveSessionRoots(#sessions, this session's roots),
+      read at spawn, so the server's PATH drops every live session's roots.
+      At session
+      exit the relay closes (process groups killed) and its dirs go.
+      MCP_TOOL_TIMEOUT is not set (process-wide; kernel verbs wait on cards
+      inside a tools/call). local-session's mcpPolicy uses the one mod-mcp
+      builder (#mod-mcp-sandbox).
+    path: src/kernel/supervisor/supervisor.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, mcp, paradigm-8]
+    tests:
+      - test/mod-mcp-relay-neurons.e2e.test.ts
   session-names:
     description: >-
       #session-names (8.0:session-rename, spec §3.3 "Session names").
@@ -39,6 +61,37 @@ components:
       never reaches a path. The raw CLI form is `gnomon session rename`
       (src/cli/session-cli.ts runSessionRename, the gnomon mode device
       connection). Tests: test/session-names.test.ts, socket-abi.test.ts.
+      8.2:session-hide (TD-2026-11-28-897, Aegis item 2 conditions 1-6): the
+      same fold folds session.hidden{hsid, hidden} (kernel rows only, last
+      row wins, only for an owned hsid) and a later kernel session.open on
+      the hsid clears it (a resume or respawn is never hidden). hide()
+      serves log.append{kind:'request.session.hide', payload:{hsid, hidden}}
+      from a gui or device human connection only; closed payload; owner
+      only (NOT_FOUND otherwise); hidden:true on a LIVE session (the
+      isLive callback, sessionLive(supervisor.liveStateOf), a view
+      kept apart from stateOf, whose 'exited' still means the exit path is
+      done: starting
+      (Aegis I-1: from before session.open until registered or refused;
+      T-2026-11-28-007: a resume claims its hsid at the already-resumed
+      check and holds it until it settles, so a second resume of the same
+      hsid is refused and never shares #starting),
+      running or stopping, Claude or local lane; a gone child reads exited
+      before #onExit (Aegis I-2); absent callback = live) is refused
+      UNSUPPORTED reason/why 'live' with no row (the closed refusal codes
+      have no CONFLICT), and the kernel never stops it; a live session
+      found after the append is taken back (session.hidden false) and
+      refused; a failed take-back is reported (onError, daemon.desk
+      session.hide.takeback-failed). Only onCommit folds (Aegis N-2). A repeat
+      writes nothing (changed:false). Writes
+      request.session.hide then session.hidden (checked at append). The
+      hidden entry is evicted with its owner at SESSION_NAMES_CAP.
+      status.sessionsHidden (hiddenFor) is the asker's own hidden hsids,
+      human class only, the GUI's authority; session.hidden is not in the
+      mod feed. Display state, never a capability: cards, counts and the
+      session are untouched. CLI `gnomon session hide|unhide <hsid>`
+      (runSessionHide). Tests: test/session-hide.test.ts,
+      test/session-hide-live.test.ts (a real supervisor and the fake
+      claude), socket-abi.test.ts.
   kernel-mcp:
     description: >-
       #kernel-mcp (T-2026-10-23-002; spec §6.6): the kernel's own MCP server

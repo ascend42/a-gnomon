@@ -11,10 +11,67 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  mod-mcp-relay:
+    description: >-
+      PR #152 CI: the stderr drain redacts URL userinfo only in a line that
+      holds '://', and its scheme pattern is bounded to 32 characters; the
+      unbounded pattern re-scanned each line from every letter and an 8 MiB
+      stderr spam took seconds to drain (mod-mcp-relay-stderr.test.ts).
+      prepareRelaySpawn passes the mod id to modMcpEnv, which sets
+      GNOMON_MOD_NAME=<mod id> in the server's env (the marker host.ts gives a
+      regular mod; Constellation's sandboxedBy() then fires under the relay).
+      It also passes command + sessionWritable(sessionPolicy) so modMcpEnv
+      filters the server PATH, plus liveRoots (liveSessionRoots: every live
+      session's cwd/worktree, from the supervisor at spawn) so another open
+      session's roots leave it too. The package-root overlap check runs for
+      EVERY server, plain too (RelayRefused "this server's code (…) is
+      inside a folder this session can change (…): open the session
+      elsewhere, or install the server outside it"). Set at spawn, in no
+      launch hash: no card is re-raised.
+      #mod-mcp-relay (T-2026-11-28-004; founder call TD-2026-11-28-361: every
+      mod server on the relay): the SDK relay between a Claude session and its
+      mods' MCP servers (modhost/mcp-relay.ts, mcp-relay-spawn.ts). mcp.json
+      names each mod server {type:'sdk', name}; the supervisor hands this
+      session's relayed names to ModMcpRelay. Raw JSON-RPC, ids preserved,
+      many outstanding per server, routed by id; annotations unchanged;
+      exactly one answer per control request; a 5 min per-request timeout
+      (answers an error, cancels at the server, never kills it);
+      notifications/cancelled forwarded and the late answer dropped;
+      tools/list_changed forwarded, progress and logging dropped; roots/list
+      answered with the session roots, other server requests refused; line
+      cap 1 MiB kills the server, a claude message over 256 KiB is refused;
+      lazy spawn (initialize arrives at session start), own process group,
+      killed at session end, a crash respawns up to 3 times with initialize
+      replayed. prepareRelaySpawn: pins re-checked (a mismatch refuses and
+      may re-raise the setup card), launchCheck and the package-root overlap
+      rule for extended servers, the mod git snapshot (user.*, known_hosts,
+      BatchMode) for credentials, then the mod-mcp profile. Never a stdio
+      fallback. Events mcp.relay.{started,failed,refused} (names only).
+      Item 5 (mcp-relay-stderr.ts RelayStderr): the server's stderr is piped
+      and drained continuously, redacted (URL userinfo, launch-env values),
+      kept in a 50-line / 8 KiB ring whose 400-char tail rides on
+      mcp.relay.failed{stderr}, and written in full to
+      <home>/logs/mcp-relay/<hsid>/<server>.log (0600, 256 KiB cap per
+      server per session, newest 20 session dirs kept, never a live one).
+      Args values are secrets too; a forced cut redacts first and carries its
+      tail. The daemon routes relay events through keepRelayEvent: the tail
+      goes to <home>/logs/mcp-relay/relay-events.jsonl (0600), the event on
+      the daemon stderr (the app's kernel.log) says stderrKept only.
+    path: src/kernel/modhost/mcp-relay.ts
+    type: module
+    tags: [gnomon, kernel, modhost, mcp, paradigm-8]
+    signals: ["!mcp.relay.started", "!mcp.relay.failed", "!mcp.relay.refused"]
+    tests:
+      - test/mod-mcp-relay.test.ts
+      - test/mod-mcp-relay-neurons.e2e.test.ts
+      - test/mod-mcp-relay-claude.probe.test.ts
   mods-admin:
     description: >-
       #mods-admin (the GUI Mods panel's kernel half; founder dogfood
-      2026-10-21). src/kernel/modhost/mods-admin.ts: status() merges
+      2026-10-21). 8.2 fixes item 1: status.mods.installed[].mcp shows the
+      EFFECTIVE launch (args through shownArgs), launch ok|needs-config,
+      setup[] (#mcp-setup, names only) and setupPending; request.mod.setup
+      routes to #mcp-setup ModSetup (^mod-mcp-config). src/kernel/modhost/mods-admin.ts: status() merges
       installed / available / catalog into the human class's status.mods
       (pin, tier, source, version, run state, MCP server, offers, Desk counts,
       a shipped first-party tree that is not the pin = update; available =
@@ -177,7 +234,12 @@ components:
       GNOMON_EGRESS_PROXY only; tracked by DaemonChildren kind mod IN MEMORY
       (no mod.spawned/mod.exited kind: adding one moves clientApiId);
       init must echo mod-abi:v1 and MOD_ABI_ID. channel.ts - JSON-RPC 2.0
-      NDJSON over stdio (1 MiB frames, stderr tail). Calls serialized per mod
+      NDJSON over stdio (1 MiB frames, stderr tail). A host frame that does
+      not encode (over MAX_FRAME_BYTES 4 MiB, or not JSON) is never dropped
+      (T-2026-11-26-003): a reply is answered with a small error reply,
+      modCode FRAME (BAD_REQUEST, why too-large | not-json, maxBytes), so the
+      mod's call fails at once instead of at its timeout; a host->mod request
+      is rejected FRAME locally. Calls serialized per mod
       so mod->host requests are attributed exactly; effects.ts enforces
       state.get=read, state.set=write, kernel.call by verb (approve never,
       log.append only own declared modns, session.send only inside a tool

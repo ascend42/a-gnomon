@@ -2244,8 +2244,9 @@ function checkPayload(kind: string, payload: unknown): void {
   // T-2026-10-21-006: offer.suppressed is closed (names only, never message text) and checked at append;
   // T-2026-10-21-008: offer.retired and session.anomaly likewise (ids and closed reasons only)
   // 8.0:session-rename: request.session.rename and session.renamed carry a normalised display name (isSessionName)
+  // 8.2:session-hide: request.session.hide and session.hidden are closed {hsid, hidden:boolean}
   // 8.0:rules-view: approval.rule.disabled / approval.rule.enabled are closed (ids, an ISO time, a closed cause)
-  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled') {
+  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled') {
     const errors = validateKindPayload(kind, payload);
     if (errors.length) throw logRefusal('BAD_REQUEST', 'bad-payload', `${kind} payload: ${errors.slice(0, 4).join('; ')}`, { kind });
   }

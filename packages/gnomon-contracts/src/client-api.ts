@@ -175,6 +175,9 @@ export const CLIENT_API_DESCRIPTOR = deepFreeze({
   sessionAnomaly: { reasons: [...SESSION_ANOMALY_REASONS] },
   // 8.0:session-rename: request.session.rename{hsid, name} → session.renamed{hsid, name}; the name's limits ('' resets)
   sessionRename: { nameMax: SESSION_NAME_MAX, inputMax: SESSION_NAME_INPUT_MAX, reset: '' },
+  // 8.2:session-hide (TD-2026-11-28-897): request.session.hide{hsid, hidden} → session.hidden{hsid, hidden}; owner only,
+  // refused while the session is live (UNSUPPORTED, reason and why 'live'; the closed refusal codes have no CONFLICT); display state, never a capability
+  sessionHide: { request: 'request.session.hide', row: 'session.hidden', keys: ['hsid', 'hidden'], liveRefusal: { code: 'UNSUPPORTED', reason: 'live', why: 'live' } },
   // 8.0:git-verbs (T-2026-10-23-002): git.verb{verb, phase, why}'s closed values and the host rule
   gitVerbs: { verbs: [...GIT_VERBS], phases: [...GIT_VERB_PHASES], reasons: [...GIT_VERB_REASONS], hostPattern: GIT_VERB_HOST_PATTERN.source },
   // 8.0:local-lane (TD-2026-10-27-833 slice C1): tool.brokered{class, decision}'s closed values and the name rules
