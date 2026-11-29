@@ -28,6 +28,7 @@
  */
 import type { ShownRefusal } from './client.js';
 import { displayText } from './render.js';
+import { capName } from './toasts.js';
 
 export const RULES_EMPTY = 'No Always rules yet. When you choose Always on a card, the rule shows here.';
 /** Mika C1: the filter field shows above this many rules. */
@@ -79,7 +80,7 @@ export interface RuleItem {
 export type RuleMade = 'password' | 'unlock' | 'standing' | 'cli';
 const MADE: readonly string[] = ['password', 'unlock', 'standing', 'cli'];
 /** The Rules view's words for how a rule was made. */
-export const MADE_TEXT: Readonly<Record<RuleMade, string>> = Object.freeze({ password: 'made with your password', unlock: 'made under the unlock, no password', standing: "made under today's grant", cli: 'made from the terminal' });
+export const MADE_TEXT: Readonly<Record<RuleMade, string>> = Object.freeze({ password: 'made with your password', unlock: 'made while unlocked, no password', standing: "made under today's standing grant", cli: 'made from the terminal' });
 
 /** C5'b: status.rules[].paused (closed): the server is not trusted now, the tool changed, the server is off. */
 export type RulePause = 'untrusted' | 'changed' | 'server-off';
@@ -478,12 +479,12 @@ export function ruleLearnedText(scope: string | undefined, prefix: string | unde
     } catch {
       words = [];
     }
-    if (words.length) return `Rule learned: Bash commands starting "${words.join(' ')}" pass in this repo. Any other command still asks.`;
+    if (words.length) return `Rule learned: Bash commands starting "${capName(words.join(' '), 40)}" pass in this repo. Any other command still asks.`;
   }
-  if (scope === 'file') return 'Rule learned: edits to this file pass in this repo, any content. Other files still ask.';
-  if (scope === 'repo-edits') return 'Rule learned: every edit auto-edits would allow passes in this repo. Commands still ask.';
+  if (scope === 'file') return 'Rule learned: edits to this file pass. Other files still ask.';
+  if (scope === 'repo-edits') return 'Rule learned: edits pass in this repo, as auto-edits allows. Commands still ask.';
   if (scope === 'tool') return `Rule learned: ${toolScope ? `${toolScope.tool} on ${toolScope.server}` : (tool ?? 'this tool')} passes in this repo, any arguments. Other tools still ask.`;
-  if (tool === 'Bash') return 'Rule learned: this exact command passes in this repo. A different command, even by one word, still asks.';
+  if (tool === 'Bash') return 'Rule learned: this exact command passes in this repo. Any change to it still asks.';
   return `Rule learned: this exact ${tool ?? 'tool'} call passes in this repo. Different arguments still ask.`;
 }
 
@@ -496,5 +497,18 @@ export function repinNoticeOf(r: { kind: string; payload?: unknown }): string | 
   const p = r.payload as Record<string, unknown>;
   if (p.modeRef !== 'repin:claude-binary' || p.tool !== 'claude-binary') return null;
   const v = typeof p.path === 'string' ? /(\d+\.\d+\.\d+)$/.exec(p.path)?.[1] : undefined;
-  return `Claude Code updated${v ? ` to ${v}` : ''}: Gnomon re-pinned it (same Anthropic signature, newer version). New sessions run it.`;
+  return `Claude Code updated${v ? ` to ${v}` : ''} and trusted (same Anthropic signature). New sessions use it.`;
+}
+
+/** Mika (#158): the Rule learned toast's one key, as the rule-ran toast's (toasts.ts RULE_RAN_TOAST). */
+export const RULE_LEARNED_TOAST = Object.freeze({ key: 'Revoke', removing: 'Revoking…', removed: 'Rule removed: it asks again next time', ariaLabel: 'Revoke the rule just learned' });
+/** Aegis #158: the repin notify toast's one-click revert to the previous copy. */
+export const REPIN_TOAST = Object.freeze({ key: 'Revert', reverting: 'Reverting…', reverted: 'Reverted: new sessions use the previous Claude Code again', ariaLabel: 'Revert to the previous Claude Code' });
+
+/** The revert request for a repin notify row (`to` = the sha the row's inputHash names), else null. */
+export function repinRevertRequestOf(r: { kind: string; payload?: unknown }): { kind: 'request.repin.revert'; payload: { to: string } } | null {
+  if (repinNoticeOf(r) === null) return null;
+  const h = (r.payload as Record<string, unknown>).inputHash;
+  const m = typeof h === 'string' ? /^sha256:([0-9a-f]{64})$/.exec(h) : null;
+  return m ? { kind: 'request.repin.revert', payload: { to: m[1]! } } : null;
 }

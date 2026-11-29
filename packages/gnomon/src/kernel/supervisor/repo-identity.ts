@@ -11,9 +11,12 @@
  *   1. every root is realpath'd; walk up from each to the first `.git` entry (lstat, never followed);
  *   2. a `.git` DIRECTORY is the common dir;
  *   3. a `.git` FILE (a linked worktree) must be one line `gitdir: <abs>`; that gitdir must hold `commondir`
- *      (relative or absolute) AND a `gitdir` file pointing BACK at this `.git` file (realpath equal), so a stray
- *      `.git` file in a downloaded tree cannot borrow another repo's rules: the back link lives inside the other
- *      repo's own `.git`, which no session can write (the session profile write-denies `.git`);
+ *      (relative or absolute) AND a `gitdir` file pointing BACK at this `.git` file (realpath equal), AND (Aegis
+ *      #158 H1) the gitdir must sit exactly in `<common>/worktrees/` (realpath(dirname(gitdir)) ===
+ *      realpath(common)/worktrees), AND the common dir must not lie inside the session's own roots unless it is a
+ *      root's own `.git`. The session profile does NOT write-deny `.git` (spec §15.5 :2026), so a session can build
+ *      any link file inside its roots: these checks make a link that resolves to another repo's common dir need
+ *      files inside THAT repo's `.git/worktrees`, which lies outside the roots (a session writes only there);
  *   4. every root must resolve to the SAME common dir, else the legacy key.
  * MIGRATION: rules learned before 8.2.3 carry `repoKeyOf(roots)`; `legacyRepoKeyOf` is that key and the matcher
  * takes both (match either key: the old key cannot be re-derived into the new one, a hash is one-way).
@@ -46,7 +49,8 @@ function smallText(p: string): string | null {
 }
 
 /** The realpath of the git common dir of `root`, or null (not a repo, or a linkage that does not verify). */
-export function gitCommonDirOf(root: string): string | null {
+export function gitCommonDirOf(root: string, sessionRoots: readonly string[] = [root]): string | null {
+  const roots = sessionRoots.map((r) => real(r)).filter((r): r is string => r !== null);
   let dir = real(root);
   for (let i = 0; dir && i < MAX_WALK; i++) {
     const dotGit = path.join(dir, '.git');
@@ -70,7 +74,13 @@ export function gitCommonDirOf(root: string): string | null {
       const common = smallText(path.join(gitdir, 'commondir'));
       if (!common) return null;
       const c = real(path.resolve(gitdir, common.trim()));
-      return c && fs.existsSync(path.join(c, 'HEAD')) ? c : null;
+      if (!c || !fs.existsSync(path.join(c, 'HEAD'))) return null;
+      // Aegis #158 H1: git keeps a linked worktree's gitdir at <common>/worktrees/<name>, nowhere else
+      if (real(path.dirname(gitdir)) !== path.join(c, 'worktrees')) return null;
+      // … and a common dir inside the session's own roots (writable by the session) is never another repo's identity,
+      // unless it is a root's own .git
+      if (roots.some((r) => (c === r || c.startsWith(r + path.sep)) && c !== path.join(r, '.git'))) return null;
+      return c;
     }
     if (st) return null; // a .git that is neither (a symlink, a socket): fail closed
     const up = path.dirname(dir);
@@ -88,7 +98,7 @@ export function legacyRepoKeyOf(roots: readonly string[]): string {
 /** The repo key a learned rule and a standing grant use: sha256 of the git common dir's realpath, else the legacy key. */
 export function ruleRepoKeyOf(roots: readonly string[]): string {
   if (!roots.length) return repoKeyOf(roots);
-  const dirs = new Set<string | null>(roots.map((r) => gitCommonDirOf(r)));
+  const dirs = new Set<string | null>(roots.map((r) => gitCommonDirOf(r, roots)));
   if (dirs.size !== 1 || dirs.has(null)) return repoKeyOf(roots);
   return sha([...dirs][0]!);
 }

@@ -1802,6 +1802,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       offer: { decide: (asker: Parameters<OfferRouter['decide']>[0], payload: unknown) => router.decide(asker, payload), mute: (asker: Parameters<OfferRouter['mute']>[0], payload: unknown) => router.mute(asker, payload) },
       mods: { request: (asker: ModAsker, kind: string, payload: unknown) => modsAdmin.request(asker, kind, payload), status: () => modsAdmin.status() as unknown as Record<string, unknown> },
       // TD-2026-10-23-939 follow-up: the GUI's revoke, the SAME handler (and queue) as the unix-only rules.revoke verb
+      // Aegis #158: the auto-passed repin's one-click revert (the notify toast's key)
+      repin: { revert: (payload: unknown) => repin.revertAuto(payload) },
       rules: {
         revoke: (ctx: Parameters<typeof rulesRevoke>[0], payload: unknown) => rulesRevoke(ctx, payload),
         // 8.0:rules-view (#rules-apply): the Rules view's one save, and status.rules (human class only)

@@ -25,7 +25,7 @@ import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { gitCommonDirOf, legacyRepoKeyOf, ruleRepoKeyOf, ruleRepoKeysOf } from '../src/kernel/supervisor/repo-identity.js';
 import { ccToolAlwaysOffer, firstPartyReadPass, outsideReadPass } from '../src/kernel/supervisor/first-party-reads.js';
 import { commitPin, prepareClaude, readClaudePin } from '../src/kernel/runner/binary.js';
-import { ClaudeRepinCards, REPIN_AUTO_MODE_REF, sameChannel, versionGreater } from '../src/kernel/runner/repin-card.js';
+import { ClaudeRepinCards, REPIN_AUTO_MODE_REF, REPIN_REVERT_MODE_REF, sameChannel, versionGreater } from '../src/kernel/runner/repin-card.js';
 import { CLAUDE_EXPECTED_TEAM, type PlatformClaudeVerifier } from '../src/platform/claude-verifier.js';
 
 const HUMAN = 'p:abcdefgh/matt';
@@ -222,11 +222,17 @@ describe('item 1: Always becomes cached class (G-BRK-05 rebaselined: destructive
 });
 
 describe('item 1: the per-tool Always for Claude Code MCP tools (first-party, non-destructive, keyed on tool + op)', () => {
-  it('offered only on the verified first-party server and a non-destructive op', () => {
+  it('Aegis #158 M1: offered only on the verified first-party server and a (tool, op) in the closed allowlist', () => {
     expect(ccToolAlwaysOffer('mcp__paradigm__paradigm_lore', { op: 'record' }, true)).toEqual({ server: 'paradigm', tool: 'paradigm_lore', op: 'record' });
+    for (const [t, op] of [['paradigm_task', 'create'], ['paradigm_task', 'update'], ['paradigm_decision', 'record'], ['paradigm_session', 'checkpoint'], ['paradigm_wisdom', 'context']] as const) {
+      expect(ccToolAlwaysOffer(`mcp__paradigm__${t}`, { op }, true), `${t} ${op}`).not.toBeNull();
+    }
     expect(ccToolAlwaysOffer('mcp__paradigm__paradigm_lore', { op: 'record' }, false)).toBeNull(); // a lookalike
-    expect(ccToolAlwaysOffer('mcp__paradigm__paradigm_task', { op: 'delete' }, true)).toBeNull(); // destructive op
     expect(ccToolAlwaysOffer('mcp__other__thing', {}, true)).toBeNull(); // a user server: no trusted annotation
+    // never anything that changes enforcement or the tool surface, and never an op nobody listed
+    for (const [t, op] of [['paradigm_task', 'delete'], ['paradigm_override', null], ['paradigm_propose_block', null], ['paradigm_optout_register', null], ['paradigm_tool_activate', null], ['paradigm_shift', null], ['paradigm_reindex', null], ['paradigm_hooks', 'install'], ['paradigm_config', 'set'], ['paradigm_agent', 'bench'], ['paradigm_lore', 'reindex'], ['paradigm_session', 'handoff']] as const) {
+      expect(ccToolAlwaysOffer(`mcp__paradigm__${t}`, op === null ? {} : { op }, true), `${t} ${op}`).toBeNull();
+    }
   });
 
   it('a cached tool Always learns a rule for that tool AND op; another op or an untrusted server still cards', async () => {
@@ -308,6 +314,36 @@ describe('item 3: rules key on the git common dir', () => {
     expect(b.match(keys, 'Bash', inputHash({ command: 'make' }), { command: 'make' })?.ruleId).toBe(C);
   });
 
+  it('Aegis #158 H1: a forged worktree link (gitdir in the tree, back link, commondir at a real repo) gets its own key', () => {
+    const { main } = repoWithWorktree();
+    const y = path.join(tmp(), 'Y');
+    fs.mkdirSync(path.join(y, '.x'), { recursive: true });
+    fs.writeFileSync(path.join(y, '.git'), `gitdir: ${path.join(y, '.x')}\n`);
+    fs.writeFileSync(path.join(y, '.x', 'gitdir'), `${path.join(y, '.git')}\n`);
+    fs.writeFileSync(path.join(y, '.x', 'commondir'), `${path.join(main, '.git')}\n`);
+    expect(gitCommonDirOf(y)).toBeNull();
+    expect(ruleRepoKeyOf([y])).toBe(legacyRepoKeyOf([y]));
+    expect(ruleRepoKeyOf([y])).not.toBe(ruleRepoKeyOf([main]));
+  });
+
+  it('Aegis #158 H1: a link into a repo INSIDE the session roots (writable worktrees dir) never borrows that repo\'s key', () => {
+    const { main } = repoWithWorktree();
+    // the session root is the PARENT of main: it can write main/.git/worktrees/evil itself
+    const parent = path.dirname(main);
+    const y = path.join(parent, 'Y');
+    fs.mkdirSync(y);
+    const evil = path.join(main, '.git', 'worktrees', 'evil');
+    fs.mkdirSync(evil, { recursive: true });
+    fs.writeFileSync(path.join(y, '.git'), `gitdir: ${evil}\n`);
+    fs.writeFileSync(path.join(evil, 'gitdir'), `${path.join(y, '.git')}\n`);
+    fs.writeFileSync(path.join(evil, 'commondir'), '../..\n');
+    // seen from a session rooted at Y alone, the link is git's own shape: it resolves (the link files lie outside Y)
+    expect(gitCommonDirOf(y)).toBe(fs.realpathSync(path.join(main, '.git')));
+    // a session whose roots include the parent (so it could have written the link) gets its own key
+    expect(gitCommonDirOf(y, [y, parent])).toBeNull();
+    expect(ruleRepoKeyOf([y, parent])).toBe(legacyRepoKeyOf([y, parent]));
+  });
+
   it('a stray .git file with no back link (a downloaded tree naming another repo\'s worktree) keeps the legacy key', () => {
     const { main, wt } = repoWithWorktree();
     const stray = path.join(tmp(), 'tarball');
@@ -357,12 +393,29 @@ describe('item 4: auto-pass allowlists', () => {
     expect(outsideReadPass('Read', { file_path: path.join(home, '.ssh', 'id_ed25519') }, ctx)).toBe(false);
     expect(outsideReadPass('Read', { file_path: path.join(repo, '.env') }, ctx)).toBe(false);
     expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(home, '.ssh') }, ctx)).toBe(false);
-    expect(outsideReadPass('Glob', { pattern: '**/*.ts', path: repo }, ctx)).toBe(true);
-    expect(outsideReadPass('Glob', { pattern: `${home}/.ssh/*`, path: repo }, ctx)).toBe(false);
-    expect(outsideReadPass('Glob', { pattern: '../../.ssh/*', path: repo }, ctx)).toBe(false);
+    // Aegis #158 M2(3): another repo root gets Read of ONE file only: no Glob, no Grep, no directory Read
+    expect(outsideReadPass('Glob', { pattern: '**/*.ts', path: repo }, ctx)).toBe(false);
+    expect(outsideReadPass('Grep', { pattern: 'x', path: repo }, ctx)).toBe(false);
+    expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(repo, 'src', 'a.ts') }, ctx)).toBe(false); // a file target too
+    expect(outsideReadPass('Read', { file_path: path.join(repo, 'src') }, ctx)).toBe(false);
+    expect(outsideReadPass('Glob', { pattern: '*.h', path: '/usr/include' }, ctx)).toBe(fs.existsSync('/usr/include'));
+    expect(outsideReadPass('Grep', { pattern: 'x', path: '/usr/lib' }, ctx)).toBe(true);
+    expect(outsideReadPass('Glob', { pattern: `${home}/.ssh/*`, path: '/usr/lib' }, ctx)).toBe(false);
+    expect(outsideReadPass('Glob', { pattern: '../../.ssh/*', path: '/usr/lib' }, ctx)).toBe(false);
     // a symlink into ~/.ssh from an allowed place is resolved first
     fs.symlinkSync(path.join(home, '.ssh', 'id_ed25519'), path.join(repo, 'src', 'link'));
     expect(outsideReadPass('Read', { file_path: path.join(repo, 'src', 'link') }, ctx)).toBe(false);
+    // Aegis #158 M2(1): a dot component below ANY place is refused, not only under $HOME (a repo on /Volumes)
+    const vol = path.join(tmp('gnomon-fa-vol-'), 'repo');
+    fs.mkdirSync(path.join(vol, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(vol, '.git', 'config'), '[remote]');
+    fs.writeFileSync(path.join(vol, 'a.ts'), 'a');
+    expect(outsideReadPass('Read', { file_path: path.join(vol, 'a.ts') }, { home, repoRoots: [vol] })).toBe(true);
+    expect(outsideReadPass('Read', { file_path: path.join(vol, '.git', 'config') }, { home, repoRoots: [vol] })).toBe(false);
+    // Aegis #158 M2(2): var/ and etc/ under the toolchain prefixes are never auto-read
+    for (const d of ['/opt/homebrew/etc', '/opt/homebrew/var', '/usr/local/etc', '/usr/local/var']) {
+      if (fs.existsSync(d)) expect(outsideReadPass('Grep', { pattern: 'x', path: d }, ctx), d).toBe(false);
+    }
     // the home itself is never a "repo root" that allows everything
     expect(outsideReadPass('Read', { file_path: path.join(repo, 'src', 'a.ts') }, { home, repoRoots: [home] })).toBe(false);
   });
@@ -410,6 +463,38 @@ describe('item 5: the claude-binary repin auto-passes only for a same-team, stri
     expect(pin.auto).toMatchObject({ modeRef: REPIN_AUTO_MODE_REF, version: '2.1.305', previousVersion: '2.1.304', team: CLAUDE_EXPECTED_TEAM });
     expect(w.rows.map((r) => r.kind)).toEqual(['approval.auto']);
     expect(w.rows[0]!.payload).toEqual({ tool: 'claude-binary', path: w.next, inputHash: `sha256:${pin.sha256}`, modeRef: REPIN_AUTO_MODE_REF });
+  });
+
+  it('Aegis #158: the one-click revert re-pins the previous copy (still on disk), row first, and the reverted sha is not re-pinned', async () => {
+    const w = await world('2.1.305');
+    await w.repin.poll();
+    const auto = readClaudePin(w.home)!;
+    expect(auto.auto?.previous?.sha256).toBe(w.before);
+    // refusals first: another sha, and a payload of the wrong shape
+    await expect(w.repin.revertAuto({ to: 'a'.repeat(64) })).rejects.toThrow(/not that automatic re-pin/);
+    await expect(w.repin.revertAuto({ to: auto.sha256, extra: 1 })).rejects.toThrow(/payload/);
+    expect(await w.repin.revertAuto({ to: auto.sha256 })).toEqual({ reverted: true, to: w.before, from: auto.sha256 });
+    const back = readClaudePin(w.home)!;
+    expect(back.sha256).toBe(w.before);
+    expect(back.auto).toBeUndefined();
+    expect(w.rows.map((r) => r.payload.modeRef)).toEqual([REPIN_AUTO_MODE_REF, REPIN_REVERT_MODE_REF]);
+    // a later poll sees the same newer binary again: suppressed, so no auto re-pin and no card
+    fs.utimesSync(w.next, new Date(), new Date(Date.now() + 5000));
+    expect(await w.repin.poll()).toBeNull();
+    expect(readClaudePin(w.home)!.sha256).toBe(w.before);
+    // a second revert has nothing to revert
+    await expect(w.repin.revertAuto({ to: auto.sha256 })).rejects.toThrow(/not that automatic re-pin/);
+  });
+
+  it('Aegis #158: the revert refuses when the previous copy no longer hashes to its pin', async () => {
+    const w = await world('2.1.305');
+    await w.repin.poll();
+    const auto = readClaudePin(w.home)!;
+    const prevCopy = auto.auto!.previous!.copy!.path;
+    fs.chmodSync(prevCopy, 0o700);
+    fs.appendFileSync(prevCopy, 'tampered');
+    await expect(w.repin.revertAuto({ to: auto.sha256 })).rejects.toThrow(/no longer on disk/);
+    expect(readClaudePin(w.home)!.sha256).toBe(auto.sha256);
   });
 
   it('a downgrade, an equal version, a different team or another channel keeps its card', async () => {

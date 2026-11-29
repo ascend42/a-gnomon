@@ -681,7 +681,10 @@ components:
       sha256(realpath(git common dir)) when every root resolves to the same
       common dir (a .git dir, or a linked worktree's .git file whose gitdir
       holds commondir AND a gitdir back link to this .git file), else the
-      legacy repoKeyOf(roots). ruleRepoKeysOf = [new, legacy]: cards'
+      legacy repoKeyOf(roots). Aegis #158 H1: the gitdir must sit in
+      <common>/worktrees/ and the common dir must not lie inside the session's
+      roots unless it is a root's own .git (sessions can write .git in their
+      roots). ruleRepoKeysOf = [new, legacy]: cards'
       ruleScope uses the first, matching tries both (migration: match either
       key). Run modes and strictness keep repoKeyOf.
     path: src/kernel/supervisor/repo-identity.ts
@@ -701,8 +704,13 @@ components:
       AND op) and mode:ask:outside-read (Read/Glob/Grep realpath'd under
       another Gnomon repo root, /usr, /opt/homebrew, the global node prefix or
       ~/.claude/plans; never a dot-path under $HOME, .env*, a keychain).
-      ccToolAlwaysOffer decides the per-tool Always offer on a first-party
-      Claude Code MCP card (detail.ccTool + toolScopes + a tool-scope node).
+      Aegis #158 M2: Glob/Grep only under the system places (/usr,
+      /opt/homebrew, the node prefix); another repo root or ~/.claude/plans
+      gets Read of one file; a dot component below any place and var/ or etc/
+      under a toolchain prefix are refused. ccToolAlwaysOffer decides the
+      per-tool Always offer on a first-party Claude Code MCP card
+      (detail.ccTool + toolScopes + a tool-scope node) from the closed
+      FIRST_PARTY_ALWAYS_OPS (tool, op) allowlist (Aegis #158 M1).
     path: src/kernel/supervisor/first-party-reads.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8]

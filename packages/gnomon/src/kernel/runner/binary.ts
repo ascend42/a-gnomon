@@ -54,7 +54,7 @@ export interface ClaudePin {
   /** TD-2026-10-19-063: the re-pin card whose approval wrote this pin (its approval.decide row carries the cardId) */
   approval?: { cardId: string; contentHash: string; decisionSig?: string; rootSig?: { signer: string; sig: string } };
   /** TD-2026-11-29-483: a re-pin that auto-passed (same expected team as before, a strictly newer version, same channel) */
-  auto?: { modeRef: string; version: string; previousVersion: string; team: string };
+  auto?: { modeRef: string; version: string; previousVersion: string; team: string; previous?: { sha256: string; source: string; copy?: { path: string; size: number; mtimeMs: number }; signer?: { team: string | null; verified: boolean } } };
 }
 
 export const pinPath = (home: string): string => path.join(home, 'claude-pin.json');

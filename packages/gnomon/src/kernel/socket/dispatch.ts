@@ -131,7 +131,7 @@ import { SERVER_FEATURES } from './auth.js';
 import { resolveRef } from '../refs/resolve.js';
 import { refuseAppend, type AppendClass } from './log-append.js';
 import type { SessionPort } from '../supervisor/port.js';
-import { isModId, MOD_ABI_ID } from '@a-company/gnomon-contracts';
+import { isModId, MOD_ABI_ID, RefusedError } from '@a-company/gnomon-contracts';
 import type { VoiceControl } from '../voice/voice-control.js';
 
 const SESSION_METHODS: readonly string[] = ['session.open', 'session.send', 'session.stop'];
@@ -447,6 +447,12 @@ export interface HumanRequestPort {
    * connection: the same handler as the unix-only rules.revoke verb (kernel-signed approval.rule.revoked, one at a
    * time). Revoking only narrows, so no presence; the GUI's "stop allowing edits by rule" and the Rules view use it.
    */
+  /**
+   * Aegis #158 (TD-2026-11-29-483): request.repin.revert{to} from the human on a gui or device connection: revert an
+   * auto-passed claude-binary re-pin to the previous copy (#session-runner ClaudeRepinCards.revertAuto). Dispatcher-only.
+   * A refusal is an Error whose message is the reason (answered BAD_REQUEST bad-params).
+   */
+  repin?: { revert(payload: unknown): Promise<unknown> };
   rules?: {
     revoke(ctx: { connId: string; principal: string; surface: string | null; isLive: () => boolean }, payload: unknown): Promise<unknown>;
     /**
@@ -1028,6 +1034,17 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         try {
           return await o.requests.rules.revoke({ connId: s.connId, principal: s.principal, surface: s.client?.surface ?? null, isLive: () => !ctx.closed && conns.get(s.connId) === s }, pa.payload);
         } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // Aegis #158: the repin notify toast's one-click revert (gui/device human only; narrows back to the previous copy)
+      if (pa?.kind === 'request.repin.revert' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.repin) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.repin.revert(pa.payload);
+        } catch (err) {
+          if (err instanceof Error && !(err instanceof RefusedError)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', err.message.slice(0, 200));
           throw asRpcRefusal(err);
         }
       }

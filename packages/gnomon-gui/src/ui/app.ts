@@ -48,7 +48,7 @@ import { cardIn, notArrivedText, uncoverStack, type CardLabel, type CoveringShee
 import { mountToasts, noticeChannel, type Notice, type NoticeOptions, type ToastHandle, type Toasts } from './toasts.js';
 import { RULE_RAN_TOAST, ruleRanByMerge, ruleRanOf, ruleRanText, type RuleRanBy, ruleRevokeFailWords, ruleRevokeRequest, trustDropToastOf, TRUST_DROP_TOAST, type ToastKind } from '../core/toasts.js';
 import { mountSettings } from './settings-sheet.js';
-import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
+import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, repinRevertRequestOf, RULE_LEARNED_TOAST, REPIN_TOAST, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
 import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION } from '../core/mcp-servers.js';
@@ -1861,16 +1861,32 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
     // takes no presence (request.rules.revoke, the Rules view's own path). The rule id is the card id.
     if (decision === 'always') {
       const text = ruleLearnedText(keyEl?.dataset.scope, keyEl?.dataset.prefix, c0?.tool ?? null, c0 && c0.kind === 'permission' ? toolScopesOf(c0.card as Record<string, unknown>) : null);
-      toasts().show(text, {
+      // Mika #158: the rule-ran toast's Revoke, copied: once per press, "Revoking…", the removed text, its fail words
+      const learned = { handle: null as unknown as ToastHandle };
+      learned.handle = toasts().show(text, {
         kind: 'info',
         key: {
-          label: 'Revoke',
+          label: RULE_LEARNED_TOAST.key,
+          ariaLabel: RULE_LEARNED_TOAST.ariaLabel,
           onPress: (e: MouseEvent) => {
-            if (!e.isTrusted || !client) return;
-            void client.call('log.append', { kind: 'request.rules.revoke', payload: { ruleId: cardId } }).then(
-              () => notice('Rule revoked: that request asks again', 'info'),
-              (err: unknown) => notice(`Could not revoke the rule: ${err instanceof Error ? err.message : String(err)}`, 'fail'),
-            );
+            const k = learned.handle.keyEl;
+            if (!e.isTrusted || !k || k.getAttribute('aria-disabled') === 'true') return; // G-GUI-04; once per press
+            if (!client) return void notice('Not removed: nothing was sent, Gnomon is not connected · next: try again once it is', 'fail', { source: 'rule-revoke' });
+            k.setAttribute('aria-disabled', 'true');
+            k.setAttribute('aria-busy', 'true');
+            k.textContent = RULE_LEARNED_TOAST.removing;
+            client
+              .call('log.append', ruleRevokeRequest(cardId))
+              .then(() => {
+                learned.handle.update(RULE_LEARNED_TOAST.removed, { dropKey: true });
+                void refreshStatus();
+              })
+              .catch((err: unknown) => {
+                k.removeAttribute('aria-disabled');
+                k.removeAttribute('aria-busy');
+                k.textContent = RULE_LEARNED_TOAST.key;
+                notice(ruleRevokeFailWords(err instanceof RpcError ? err.refusal.reason : null, !(err instanceof RpcError)), 'fail', { source: 'rule-revoke' });
+              });
           },
         },
       });
@@ -3342,7 +3358,38 @@ function draftWaitingOf(): string | null {
 function repinRow(r: { kind: string; payload?: unknown; principal?: string }): void {
   if (!isKernelPrincipal(r.principal, kernelPrincipalOf(session?.principal))) return;
   const text = repinNoticeOf(r);
-  if (text) toasts().show(text, { kind: 'info' });
+  if (!text) return;
+  // Aegis #158 (the auto-pass's condition): one key reverts to the previous copy, which stays on disk
+  const req = repinRevertRequestOf(r);
+  const t = { handle: null as unknown as ToastHandle };
+  t.handle = toasts().show(text, {
+    kind: 'info',
+    ...(req
+      ? {
+          key: {
+            label: REPIN_TOAST.key,
+            ariaLabel: REPIN_TOAST.ariaLabel,
+            onPress: (e: MouseEvent) => {
+              const k = t.handle.keyEl;
+              if (!e.isTrusted || !k || k.getAttribute('aria-disabled') === 'true') return; // G-GUI-04; once per press
+              if (!client) return void notice('Not reverted: nothing was sent, Gnomon is not connected · next: try again once it is', 'fail', { source: 'repin-revert' });
+              k.setAttribute('aria-disabled', 'true');
+              k.setAttribute('aria-busy', 'true');
+              k.textContent = REPIN_TOAST.reverting;
+              client
+                .call('log.append', req)
+                .then(() => t.handle.update(REPIN_TOAST.reverted, { dropKey: true }))
+                .catch((err: unknown) => {
+                  k.removeAttribute('aria-disabled');
+                  k.removeAttribute('aria-busy');
+                  k.textContent = REPIN_TOAST.key;
+                  notice(`Not reverted: ${err instanceof RpcError ? err.refusal.message ?? err.message : 'Gnomon did not answer'}`, 'fail', { source: 'repin-revert' });
+                });
+            },
+          },
+        }
+      : {}),
+  });
 }
 
 /** #gui-rules-view: rows that change status.rules re-read it; a kernel enabled{cause:'expired'} is a 6 s toast. */

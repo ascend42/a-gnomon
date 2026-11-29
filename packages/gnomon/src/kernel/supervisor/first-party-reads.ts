@@ -67,23 +67,40 @@ export function firstPartyReadPass(tool: string, input: unknown, firstParty: boo
 }
 
 /**
- * Destructive op words: a first-party op whose name says it deletes or overwrites is never offered a per-tool Always
- * (Aegis §3: per-tool Always for MCP tools is non-destructive only).
+ * Aegis #158 M1: the closed allowlist of first-party (tool → ops) a per-tool Always may be OFFERED on (`null` = the
+ * tool takes no op). The read set, plus the routine records an agent writes as it works: lore record, task create /
+ * update, decision record and the session ops. Never anything that changes enforcement or the tool surface itself
+ * (override, propose_block, optout_register, tool_activate, shift, reindex, hooks, config, the agent roster …): those
+ * are simply absent, so a new op is never offered until someone adds it here on purpose.
  */
-const DESTRUCTIVE_OP = /(delete|remove|purge|reset|drop|clear|prune|destroy|wipe|revoke|uninstall|overwrite|rollback|force)/i;
+export const FIRST_PARTY_ALWAYS_OPS: Readonly<Record<string, readonly (string | null)[]>> = Object.freeze({
+  ...FIRST_PARTY_READ_OPS,
+  paradigm_lore: ['search', 'get', 'record'],
+  paradigm_lore_record: [null],
+  paradigm_task: ['create', 'update'],
+  paradigm_task_create: [null],
+  paradigm_task_update: [null],
+  paradigm_decision: ['record'],
+  paradigm_decision_record: [null],
+  paradigm_session: ['recover', 'checkpoint', 'health', 'stats'],
+  paradigm_session_checkpoint: [null],
+  paradigm_session_health: [null],
+  paradigm_session_stats: [null],
+});
 
 /**
  * Is this Claude Code MCP call one the card may offer a per-tool Always on? Only the verified first-party server
- * (a user server's tools carry no annotation the kernel can trust), and never a destructive op.
+ * (a user server's tools carry no annotation the kernel can trust) and only a (tool, op) in FIRST_PARTY_ALWAYS_OPS.
  */
 export function ccToolAlwaysOffer(tool: string, input: unknown, firstParty: boolean): { server: string; tool: string; op: string | null } | null {
   if (!firstParty || !tool.startsWith(FIRST_PARTY_TOOL_PREFIX)) return null;
   const name = tool.slice(FIRST_PARTY_TOOL_PREFIX.length);
-  if (!/^paradigm_[a-z0-9_]{1,64}$/.test(name) || DESTRUCTIVE_OP.test(name)) return null;
+  if (!Object.hasOwn(FIRST_PARTY_ALWAYS_OPS, name)) return null;
   if (input !== undefined && !isObj(input)) return null;
+  const hasOp = isObj(input) && Object.hasOwn(input, 'op');
   const op = mcpOpOf(input);
-  if (isObj(input) && Object.hasOwn(input, 'op') && (op === null || !/^[a-z][a-z0-9_-]{0,63}$/.test(op) || DESTRUCTIVE_OP.test(op))) return null;
-  return { server: 'paradigm', tool: name, op };
+  if (hasOp && op === null) return null;
+  return FIRST_PARTY_ALWAYS_OPS[name]!.includes(op) ? { server: 'paradigm', tool: name, op } : null;
 }
 
 export interface OutsideReadContext {
@@ -129,25 +146,47 @@ export function sensitiveRead(p: string, home: string): boolean {
   return false;
 }
 
-/** The allowlisted places (realpath'd). `~/.claude/plans` is the one dot-path allowed (it is checked first). */
-function allowedPlaces(ctx: OutsideReadContext): { plans: string | null; places: string[] } {
+const hasDotSeg = (rel: string): boolean => rel.split(path.sep).some((seg) => seg.startsWith('.'));
+
+/** Aegis #158 M2(2): the state and config trees under the toolchain prefixes (never read without a card). */
+const TOOLCHAIN_PREFIXES = ['/opt/homebrew', '/usr/local', '/usr'];
+const TOOLCHAIN_DENIED = TOOLCHAIN_PREFIXES.flatMap((d) => [path.join(d, 'var'), path.join(d, 'etc')]);
+
+/**
+ * The allowlisted places (realpath'd), split by what they allow (Aegis #158 M2(3)): `system` (the toolchain and system
+ * dirs) allow Read, Glob and Grep; `fileOnly` (other Gnomon repo roots, `~/.claude/plans`) allow Read of ONE file.
+ */
+function allowedPlaces(ctx: OutsideReadContext): { system: string[]; fileOnly: string[] } {
   const h = real(ctx.home) ?? ctx.home;
-  const plans = real(path.join(h, '.claude', 'plans'));
   // never the filesystem root, the home itself or an ancestor of it (a "repo" there would allow everything)
-  const places = ['/usr', '/opt/homebrew', ...nodePrefixDirs(ctx.pathEnv), ...ctx.repoRoots].map((x) => real(x)).filter((x): x is string => x !== null && x !== '/' && !under(h, x));
-  return { plans, places };
+  const keep = (xs: readonly string[]): string[] => xs.map((x) => real(x)).filter((x): x is string => x !== null && x !== '/' && !under(h, x));
+  const plans = real(path.join(h, '.claude', 'plans'));
+  return { system: keep(['/usr', '/opt/homebrew', ...nodePrefixDirs(ctx.pathEnv)]), fileOnly: [...keep(ctx.repoRoots), ...(plans ? [plans] : [])] };
 }
 
-/** Is this one target (absolute) an allowlisted outside read? */
-export function outsideReadTargetOk(target: string, ctx: OutsideReadContext): boolean {
+/**
+ * Is this one target (absolute) an allowlisted outside read? `search` (Glob / Grep) is allowed only under a system
+ * place; a Read only of a regular file. Under EVERY place, a dot component below the place is refused (Aegis #158
+ * M2(1): a repo root's `.git/config` on `/Volumes` too, not only under $HOME), and so is `var/` or `etc/` under a
+ * toolchain prefix (M2(2)).
+ */
+export function outsideReadTargetOk(target: string, ctx: OutsideReadContext, kind: 'read' | 'search' = 'read'): boolean {
   if (!path.isAbsolute(target) || target.includes('\u0000')) return false;
   const p = real(target);
   if (!p) return false;
-  const { plans, places } = allowedPlaces(ctx);
-  if (plans && under(p, plans)) return !/^\.env/i.test(path.basename(p)) && !path.relative(plans, p).split(path.sep).some((s) => s.startsWith('.'));
-  if (sensitiveRead(p, ctx.home)) return false;
-
-  return places.some((d) => under(p, d));
+  if (sensitiveRead(p, ctx.home) && !under(p, real(path.join(ctx.home, '.claude', 'plans')) ?? '\u0000')) return false;
+  if (TOOLCHAIN_DENIED.some((d) => under(p, d))) return false;
+  const { system, fileOnly } = allowedPlaces(ctx);
+  const inPlace = (places: readonly string[]): boolean => places.some((d) => under(p, d) && !hasDotSeg(path.relative(d, p)));
+  if (inPlace(system)) return true;
+  if (kind === 'search') return false;
+  let file = false;
+  try {
+    file = fs.statSync(p).isFile();
+  } catch {
+    file = false;
+  }
+  return file && !/^\.env/i.test(path.basename(p)) && inPlace(fileOnly);
 }
 
 const relPattern = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && v.length <= 1024 && !path.isAbsolute(v) && !v.startsWith('~') && !v.split(/[\\/]/).includes('..');
@@ -155,10 +194,10 @@ const relPattern = (v: unknown): boolean => typeof v === 'string' && v.length > 
 /** (b) Does this Read / Glob / Grep pass as an allowlisted outside read? */
 export function outsideReadPass(tool: string, input: unknown, ctx: OutsideReadContext): boolean {
   if (!isObj(input)) return false;
-  if (tool === 'Read') return typeof input.file_path === 'string' && outsideReadTargetOk(input.file_path, ctx);
-  if (tool === 'Glob') return typeof input.path === 'string' && relPattern(input.pattern) && outsideReadTargetOk(input.path, ctx);
+  if (tool === 'Read') return typeof input.file_path === 'string' && outsideReadTargetOk(input.file_path, ctx, 'read');
+  if (tool === 'Glob') return typeof input.path === 'string' && relPattern(input.pattern) && outsideReadTargetOk(input.path, ctx, 'search');
   if (tool === 'Grep') {
-    if (typeof input.path !== 'string' || !outsideReadTargetOk(input.path, ctx)) return false;
+    if (typeof input.path !== 'string' || !outsideReadTargetOk(input.path, ctx, 'search')) return false;
     return input.glob === undefined || relPattern(input.glob);
   }
   return false;

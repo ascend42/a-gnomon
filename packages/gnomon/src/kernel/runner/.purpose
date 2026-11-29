@@ -19,7 +19,11 @@ components:
       approval.auto{tool:'claude-binary', path, inputHash:'sha256:<to>',
       modeRef:'repin:claude-binary'} is written before the pin (no row: the
       card), the pin records `auto`, the GUI shows a toast (repinNoticeOf).
-      Otherwise the gate-class card as before. Test:
+      Otherwise the gate-class card as before. Aegis #158: the toast's one
+      key, request.repin.revert{to} (dispatch.ts, dispatcher-only, human on
+      gui/device), runs ClaudeRepinCards.revertAuto: back to auto.previous's
+      copy (still on disk, re-hashed), row approval.auto{modeRef:
+      'repin:claude-binary:revert'} first, `to` suppressed. Test:
       test/approvals-friction-a.test.ts.
     session-identity-env: >-
       Fix 2026-10-20 (not_subscription_auth after a self-upgrade). runner/env.ts
