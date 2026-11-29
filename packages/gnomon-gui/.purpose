@@ -2278,6 +2278,20 @@ components:
     tests:
       - test/board-e3-review.test.ts
       - test/board-grant-key.test.ts
+  gui-chat-head-fit:
+    description: >-
+      #gui-chat-head-fit (T-2026-11-28-007 item 3) - static/styles.css: the
+      session TITLE has priority in the chat head. When the title's row
+      (container chead-l) is under 360px (a 1024 window), the project shows
+      as its swatch alone: its name is visually hidden (still read out) and
+      stays in the swatch's title. The model and run mode keys keep their
+      whole words and names. At 1024 the title had 83px ("Totals a...") and
+      now has 127px; 1280 is unchanged.
+    path: static/styles.css
+    type: style
+    tags: [gnomon, gui, chat-head]
+    tests:
+      - test/chat-head-fit.test.ts
   gui-chrome-temp:
     description: >-
       #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -
