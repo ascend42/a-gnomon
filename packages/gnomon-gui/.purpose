@@ -2289,7 +2289,9 @@ components:
       as its swatch alone: its name is visually hidden (still read out) and
       stays in the swatch's title. The model and run mode keys keep their
       whole words and names. At 1024 the title had 83px ("Totals a...") and
-      now has 127px; 1280 is unchanged.
+      now has 127px; 1280 is unchanged. A lone swatch takes no " · " after
+      it: the backend word and the separator before the model key go with
+      the name (Mika, PR #152).
     path: static/styles.css
     type: style
     tags: [gnomon, gui, chat-head]

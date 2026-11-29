@@ -1302,6 +1302,9 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
    beside the model and run mode keys), the project shows as its swatch alone; the name stays in the swatch's title and
    is still read out (visually hidden, never display: none), and the keys keep their whole words */
 @container chead-l (max-width: 359px) { .chead-meta > .pink .chead-proj { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+/* (Mika, PR #152 polish) a lone swatch takes no " · " after it: the backend word goes with the name, and so does the
+   separator before the key that follows; the swatch's own space sets the key apart */
+@container chead-l (max-width: 359px) { .chead-meta > .chead-backend, .chead-meta > .pink + .chead-backend + .chead-sep { display: none; } }
 .more-wrap { position: relative; display: inline-flex; }
 .more-btn { font-size: var(--fs-reading); line-height: 18px; padding: 0 8px; border-color: transparent; }
 .more-menu { min-width: 200px; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }

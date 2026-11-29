@@ -16,9 +16,11 @@ const HEAD = `(() => { const q = (s) => document.querySelector(s); const t = q('
   const key = (e) => e && !e.hidden ? { text: e.textContent.trim(), whole: e.scrollWidth <= e.clientWidth + 0.5, name: e.getAttribute('aria-label') || e.textContent.trim() } : null;
   const pb = proj ? proj.getBoundingClientRect() : null;
   return { title: Math.round(t.getBoundingClientRect().width), titleText: t.textContent, model: key(q('.chead-meta .model-btn')), mode: key(q('#mode-btn')),
-    proj: proj ? { text: proj.textContent, shown: pb.width > 2 && pb.height > 2, swatchTitle: pink ? pink.getAttribute('title') : null } : null }; })()`;
+    proj: proj ? { text: proj.textContent, shown: pb.width > 2 && pb.height > 2, swatchTitle: pink ? pink.getAttribute('title') : null } : null,
+    // what the meta draws from the swatch to the model key, as seen (hidden parts left out)
+    lead: (() => { const out = []; for (const e of q('.chead-meta').children) { if (e.classList.contains('model-btn') || e.querySelector('.model-btn')) break; if (getComputedStyle(e).display === 'none') continue; const t = e.classList.contains('pink') ? (pb.width > 2 ? e.textContent : '■ ') : e.textContent; out.push(t); } return out.join('').replace(/\s+/g, ' ').trim(); })() }; })()`;
 type Key = { text: string; whole: boolean; name: string } | null;
-type Head = { title: number; titleText: string; model: Key; mode: Key; proj: { text: string; shown: boolean; swatchTitle: string | null } | null };
+type Head = { lead: string; title: number; titleText: string; model: Key; mode: Key; proj: { text: string; shown: boolean; swatchTitle: string | null } | null };
 
 describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the chat head gives the session title priority', () => {
   let p: { url: string; close: () => Promise<void> };
@@ -43,5 +45,8 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the chat head give
     expect(h.proj!.text.length).toBeGreaterThan(0);
     expect(h.proj!.swatchTitle).toBe(h.proj!.text);
     expect(h.proj!.shown).toBe(width !== 1024);
+    // (Mika, PR #152) a lone swatch is not followed by a stray separator: "■ default ▾", never "■ · default ▾"
+    if (width === 1024) expect(h.lead, JSON.stringify(h)).toBe('■');
+    else expect(h.lead.startsWith(`■ ${h.proj!.text}`)).toBe(true);
   }, 120_000);
 });
