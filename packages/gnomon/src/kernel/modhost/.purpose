@@ -20,7 +20,9 @@ components:
       prepareRelaySpawn passes the mod id to modMcpEnv, which sets
       GNOMON_MOD_NAME=<mod id> in the server's env (the marker host.ts gives a
       regular mod; Constellation's sandboxedBy() then fires under the relay).
-      Set at spawn, in no launch hash: no card is re-raised.
+      It also passes command + sessionWritable(sessionPolicy) so modMcpEnv
+      filters the server PATH. Set at spawn, in no launch hash: no card is
+      re-raised.
       #mod-mcp-relay (T-2026-11-28-004; founder call TD-2026-11-28-361: every
       mod server on the relay): the SDK relay between a Claude session and its
       mods' MCP servers (modhost/mcp-relay.ts, mcp-relay-spawn.ts). mcp.json

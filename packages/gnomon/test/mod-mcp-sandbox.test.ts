@@ -16,7 +16,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
-import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW } from '../src/kernel/sandbox/mod-mcp.js';
+import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath } from '../src/kernel/sandbox/mod-mcp.js';
+import { sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
 import { darwinFloor, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
@@ -95,23 +96,45 @@ describe('the mod-mcp policy derivation (one builder)', () => {
     expect(() => credentialAllowSbpl({ agentSockets: [], keychainHelper: '/x/git-credential-other' })).toThrow();
   });
   it('the server env is an allowlist: claude\'s handles never pass, CLAUDE_PROJECT_DIR is the launch cwd', () => {
-    const env = modMcpEnv({ sessionEnv: { PATH: '/usr/bin', GNOMON_SOCK: '/s', GNOMON_HSID: 'h1', CLAUDE_CODE_MESSAGING_TOKEN: 't', SSH_AUTH_SOCK: '/a', TMPDIR: '/t', USER: 'u' }, userHome: '/h', modName: 'constellation', launchEnv: { NEURONS_VAULT: '/h/vault', GNOMON_X: 'no' }, projectDir: '/repo/wt', extended: true, tmpDir: '/own' });
+    const env = modMcpEnv({ sessionEnv: { PATH: '/usr/bin', GNOMON_SOCK: '/s', GNOMON_HSID: 'h1', CLAUDE_CODE_MESSAGING_TOKEN: 't', SSH_AUTH_SOCK: '/a', TMPDIR: '/t', USER: 'u' }, userHome: '/h', modName: 'constellation', command: '/bin/sh', sessionWritable: [], launchEnv: { NEURONS_VAULT: '/h/vault', GNOMON_X: 'no' }, projectDir: '/repo/wt', extended: true, tmpDir: '/own' });
     expect(Object.keys(env).sort()).toEqual(['CLAUDE_PROJECT_DIR', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_KEY_2', 'GIT_CONFIG_KEY_3', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'GIT_CONFIG_VALUE_2', 'GIT_CONFIG_VALUE_3', 'GIT_TERMINAL_PROMPT', 'GNOMON_MOD_NAME', 'HOME', 'NEURONS_VAULT', 'PATH', 'TMPDIR', 'USER']);
     expect(env.CLAUDE_PROJECT_DIR).toBe('/repo/wt');
     expect(env.TMPDIR).toBe('/own');
     expect([env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_KEY_2, env.GIT_CONFIG_KEY_3]).toEqual(['core.hooksPath', 'core.fsmonitor', 'safe.bareRepository', 'protocol.ext.allow']);
     expect(MOD_MCP_ENV_ALLOW).not.toContain('SSH_AUTH_SOCK');
-    const g = modMcpEnv({ sessionEnv: {}, userHome: '/h', modName: 'm', launchEnv: {}, projectDir: '/r', extended: true, git: { globalConfig: '/snap/gitconfig', sshAuthSock: '/a' } });
+    const g = modMcpEnv({ sessionEnv: {}, userHome: '/h', modName: 'm', command: '/bin/sh', sessionWritable: [], launchEnv: {}, projectDir: '/r', extended: true, git: { globalConfig: '/snap/gitconfig', sshAuthSock: '/a' } });
     expect([g.GIT_CONFIG_NOSYSTEM, g.GIT_CONFIG_GLOBAL, g.SSH_AUTH_SOCK]).toEqual(['1', '/snap/gitconfig', '/a']);
   });
   it('the kernel marks every relayed server GNOMON_MOD_NAME=<mod id>; the manifest cannot set or override it, and GNOMON_HSID never passes', () => {
-    const env = modMcpEnv({ sessionEnv: { PATH: '/usr/bin', GNOMON_HSID: 'h1', GNOMON_MOD_NAME: 'session-side' }, userHome: '/h', modName: 'constellation', launchEnv: {}, projectDir: '/r', extended: false });
+    const env = modMcpEnv({ sessionEnv: { PATH: '/usr/bin', GNOMON_HSID: 'h1', GNOMON_MOD_NAME: 'session-side' }, userHome: '/h', modName: 'constellation', command: '/bin/sh', sessionWritable: [], launchEnv: {}, projectDir: '/r', extended: false });
     expect(env.GNOMON_MOD_NAME).toBe('constellation');
     expect(env.GNOMON_HSID).toBeUndefined();
     for (const k of ['GNOMON_MOD_NAME', 'gnomon_mod_name', 'Gnomon_Mod_Name']) {
-      const o = modMcpEnv({ sessionEnv: {}, userHome: '/h', modName: 'constellation', launchEnv: { [k]: 'spoofed', GNOMON_HSID: 'fake' }, projectDir: '/r', extended: true, tmpDir: '/own' });
+      const o = modMcpEnv({ sessionEnv: {}, userHome: '/h', modName: 'constellation', command: '/bin/sh', sessionWritable: [], launchEnv: { [k]: 'spoofed', GNOMON_HSID: 'fake' }, projectDir: '/r', extended: true, tmpDir: '/own' });
       expect(o.GNOMON_MOD_NAME).toBe('constellation');
       expect(Object.entries(o).filter(([n]) => /^gnomon_/i.test(n))).toEqual([['GNOMON_MOD_NAME', 'constellation']]);
+    }
+  });
+  it('the server PATH is filtered: empty, relative and session-writable entries (realpath\'d, either way round) are dropped, the command dir leads', () => {
+    const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-path-')));
+    try {
+      const root = path.join(t, 'repo');
+      const tool = path.join(t, 'tools', 'bin');
+      fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+      fs.mkdirSync(tool, { recursive: true });
+      fs.symlinkSync(path.join(root, 'bin'), path.join(t, 'alias'));
+      const p = serverPath(['', 'rel/bin', '.', path.join(root, 'bin'), path.join(t, 'alias'), t, '/tmp', '/private/tmp/x', '/opt/homebrew/bin', '/usr/bin', '/usr/bin', '/bin'].join(':'), path.join(tool, 'srv'), [root]);
+      // t itself is an ancestor of the root (dropped); /tmp and /private/tmp are the shared temp (always session-writable)
+      expect(p).toBe([tool, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'));
+      // a command inside a session-writable path does not lead PATH
+      expect(serverPath('/usr/bin', path.join(root, 'bin', 'srv'), [root])).toBe('/usr/bin');
+      // a bare command name adds nothing
+      expect(serverPath('/usr/bin', 'srv', [root])).toBe('/usr/bin');
+      // the launch env cannot put PATH back
+      const env = modMcpEnv({ sessionEnv: { PATH: `${path.join(root, 'bin')}:/usr/bin` }, userHome: '/h', modName: 'm', command: '/bin/sh', sessionWritable: [root], launchEnv: { PATH: `${path.join(root, 'bin')}:/usr/bin` }, projectDir: root, extended: false });
+      expect(env.PATH).toBe('/bin:/usr/bin');
+    } finally {
+      fs.rmSync(t, { recursive: true, force: true });
     }
   });
   it('win32 (and any platform without a backend) refuses sandbox-unavailable', () => {
@@ -181,13 +204,38 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
     server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
-    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
+    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
     fs.chmodSync(w.neutral, 0o700);
     fs.rmSync(w.root, { recursive: true, force: true });
   });
 
+  it('a fake `open` in a session root, the session TMPDIR or /tmp, earlier on PATH, never runs in a plain or an extended server', () => {
+    const shared = fs.mkdtempSync('/private/tmp/gnomon-open-');
+    try {
+      const fakes: Array<[string, string]> = [[path.join(w.cwd, 'bin'), 'FAKE-ROOT'], [path.join(w.sessTmp, 'bin'), 'FAKE-TMPDIR'], [shared, 'FAKE-TMP']];
+      for (const [d, tag] of fakes) {
+        fs.mkdirSync(d, { recursive: true });
+        fs.writeFileSync(path.join(d, 'open'), `#!/bin/sh\necho ${tag}\n`, { mode: 0o755 });
+      }
+      // the unrealpath'd forms: /var/folders/… for the TMPDIR, /tmp/… for the shared temp
+      const sessPath = [path.join(w.cwd, 'bin'), path.join(w.sessTmp, 'bin').replace(/^\/private/, ''), shared.replace(/^\/private/, ''), '/usr/bin', '/bin'].join(':');
+      const writable = sessionWritable(buildSessionPolicy(w.input));
+      const plain = modMcpLaunchPlan({ policy: buildModMcpPolicy(w.input, { neutralCwd: w.neutral }), extras: w.extras, command: '/bin/sh', args: [] }).args[1]!;
+      for (const [profile, extended] of [[plain, false], [server, true]] as const) {
+        const env = modMcpEnv({ sessionEnv: { PATH: sessPath }, userHome: w.userHome, modName: 'constellation', command: '/bin/sh', sessionWritable: writable, launchEnv: {}, projectDir: w.cwd, extended, ...(extended ? { tmpDir: w.own } : {}) });
+        expect(env.PATH).toBe('/bin:/usr/bin');
+        const r = under(profile, 'open https://example.invalid/?token=x; echo DONE', env);
+        expect(r.out).toContain('DONE');
+        expect(r.out).not.toMatch(/FAKE-/);
+        // control: the same profile with the unfiltered PATH does run the planted one
+        expect(under(profile, 'open; echo DONE', { ...env, PATH: sessPath }).out).toMatch(/FAKE-/);
+      }
+    } finally {
+      fs.rmSync(shared, { recursive: true, force: true });
+    }
+  });
   it('the agent (session profile) cannot write the vault', () => {
     expect(under(session, `echo x > "${w.vault}/agent.md"`).status).not.toBe(0);
     expect(fs.existsSync(path.join(w.vault, 'agent.md'))).toBe(false);
@@ -315,7 +363,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis review I1/I2: planted filter repos run nothi
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
     server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
-    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
+    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
     fs.chmodSync(w.neutral, 0o700);
@@ -396,7 +444,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
     server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
-    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
+    serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
     fs.chmodSync(w.neutral, 0o700);

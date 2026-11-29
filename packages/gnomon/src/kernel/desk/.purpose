@@ -247,7 +247,10 @@ components:
       POSIX /… or a Windows drive path; // and UNC refused) is never added
       (skipped needs-config, daemon diag daemon.desk.mcp.unconfigured with
       the gnomon mod config hint); both shipped first-party defaults fail it
-      until configured. S0b regression fix: the session base is the repo's
+      until configured. A plain stdio entry (no relay, e.g. win32) carries
+      env GNOMON_MOD_NAME=<mod id> (launch GNOMON_* names dropped), added
+      after launchHashOf so it feeds no hash and re-raises no card.
+      S0b regression fix: the session base is the repo's
       VERIFIED GENERATED distro mcp.json (.gnomon/generated/.mcp.json, named
       gm_<pub>_<distro> by renderGenerated) and is passed as opts.distro /
       repoServersOnly(repo, distro): kernel output, so it bypasses the

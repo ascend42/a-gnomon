@@ -374,7 +374,10 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
         skipped.push({ mod: m.name, server, why: 'sandbox-unavailable' });
         continue;
       } else {
-        servers[server] = { type: 'stdio', command: launch.command, args: launch.args, ...(Object.keys(launch.env).length ? { env: launch.env } : {}) };
+        // the regular-mod marker (no relay here, e.g. win32): set after the launch env, which never keeps a GNOMON_* name;
+        // it is added to the entry only, after launchHashOf, so it feeds no hash and re-raises no card
+        const env = Object.fromEntries(Object.entries(launch.env).filter(([k]) => !/^GNOMON_/i.test(k)));
+        servers[server] = { type: 'stdio', command: launch.command, args: launch.args, env: { ...env, GNOMON_MOD_NAME: m.name } };
       }
       added.push({ mod: m.name, server, launchHash, overridden });
     }
