@@ -71,7 +71,15 @@ export interface RuleItem {
   paused?: RulePause | null;
   /** C6'b2-2 (K3): a tool rule's class as it was learned (status.rules[].class); null: not a tool rule, or not known */
   class?: 'destructive' | 'mutate' | null;
+  /** TD-2026-11-29-483: how the rule was made (status.rules[].made); null: not known */
+  made?: RuleMade | null;
 }
+
+/** TD-2026-11-29-483 (closed): with your password, under the device's unlock (no password), under today's grant, from the CLI. */
+export type RuleMade = 'password' | 'unlock' | 'standing' | 'cli';
+const MADE: readonly string[] = ['password', 'unlock', 'standing', 'cli'];
+/** The Rules view's words for how a rule was made. */
+export const MADE_TEXT: Readonly<Record<RuleMade, string>> = Object.freeze({ password: 'made with your password', unlock: 'made under the unlock, no password', standing: "made under today's grant", cli: 'made from the terminal' });
 
 /** C5'b: status.rules[].paused (closed): the server is not trusted now, the tool changed, the server is off. */
 export type RulePause = 'untrusted' | 'changed' | 'server-off';
@@ -99,7 +107,7 @@ export function rulesStatusOf(status: unknown): RulesStatus {
         if (!x || typeof x !== 'object') return [];
         const r = x as Record<string, unknown>;
         if (typeof r.ruleId !== 'string' || typeof r.words !== 'string' || typeof r.repoKey !== 'string' || (r.state !== 'on' && r.state !== 'off')) return [];
-        return [{ ruleId: r.ruleId, match: str(r.match) ?? 'exact', tool: str(r.tool) ?? '?', repoKey: r.repoKey, repoName: str(r.repoName), words: r.words, learnedAt: str(r.learnedAt), hsid: str(r.hsid), state: r.state, until: r.state === 'off' ? str(r.until) : null, paused: PAUSES.includes(r.paused as string) ? (r.paused as RulePause) : null, class: r.class === 'destructive' || r.class === 'mutate' ? r.class : null }];
+        return [{ ruleId: r.ruleId, match: str(r.match) ?? 'exact', tool: str(r.tool) ?? '?', repoKey: r.repoKey, repoName: str(r.repoName), words: r.words, learnedAt: str(r.learnedAt), hsid: str(r.hsid), state: r.state, until: r.state === 'off' ? str(r.until) : null, paused: PAUSES.includes(r.paused as string) ? (r.paused as RulePause) : null, class: r.class === 'destructive' || r.class === 'mutate' ? r.class : null, made: MADE.includes(r.made as string) ? (r.made as RuleMade) : null }];
       })
     : [];
   return { built: o.built === true, now: str(o.now), presets: { hour: str(p.hour), tomorrow: str(p.tomorrow) }, pendingCardId: str(o.pendingCardId), rules };
@@ -317,6 +325,8 @@ export interface RuleRowView {
   what: string;
   where: string;
   since: string;
+  /** TD-2026-11-29-483: how it was made (MADE_TEXT), or null */
+  made?: string | null;
   /** from the card asked in <session> (the title=) */
   from: string | null;
   state: string;
@@ -387,6 +397,7 @@ export function rowView(r: RuleItem, ui: RulesUi, rs: RulesStatus, sessionName?:
     what: r.words,
     where: r.repoName ?? 'a repo not open now',
     since: sinceText(r.learnedAt, rs.now),
+    made: r.made ? MADE_TEXT[r.made] : null,
     from: name ? `from the card asked in ${name}` : r.hsid ? `from a card in session ${r.hsid.slice(-10)}` : null,
     state: stateText(r, rs.now),
     off: r.state === 'off',
@@ -451,4 +462,39 @@ export function expiryToastOf(row: { kind?: unknown; payload?: unknown }, rs: Ru
   if (p.cause !== 'expired' || typeof p.ruleId !== 'string') return null;
   const r = rs.rules.find((x) => x.ruleId === p.ruleId);
   return `rule back on: ${r ? r.words : 'an Always rule'}`;
+}
+
+/**
+ * TD-2026-11-29-483 (Aegis floor §3): the toast a learned Always raises, "Rule learned: … · Revoke". It says exactly
+ * what passes next time AND what still asks (the old "no card next time" was false for an exact rule). `scope` and
+ * `prefix` are the Always key's data-scope / data-prefix (core/render.ts approveParamsOf reads the same).
+ */
+export function ruleLearnedText(scope: string | undefined, prefix: string | undefined, tool: string | null, toolScope: { tool: string; server: string } | null = null): string {
+  if (scope === 'prefix') {
+    let words: string[] = [];
+    try {
+      const p = JSON.parse(prefix ?? '') as unknown;
+      if (Array.isArray(p) && p.every((w) => typeof w === 'string')) words = p as string[];
+    } catch {
+      words = [];
+    }
+    if (words.length) return `Rule learned: Bash commands starting "${words.join(' ')}" pass in this repo. Any other command still asks.`;
+  }
+  if (scope === 'file') return 'Rule learned: edits to this file pass in this repo, any content. Other files still ask.';
+  if (scope === 'repo-edits') return 'Rule learned: every edit auto-edits would allow passes in this repo. Commands still ask.';
+  if (scope === 'tool') return `Rule learned: ${toolScope ? `${toolScope.tool} on ${toolScope.server}` : (tool ?? 'this tool')} passes in this repo, any arguments. Other tools still ask.`;
+  if (tool === 'Bash') return 'Rule learned: this exact command passes in this repo. A different command, even by one word, still asks.';
+  return `Rule learned: this exact ${tool ?? 'tool'} call passes in this repo. Different arguments still ask.`;
+}
+
+/**
+ * TD-2026-11-29-483: the notify toast for approval.auto{modeRef:'repin:claude-binary'} (the kernel re-pinned a newer
+ * Claude Code from the same signer team and channel with no card), else null.
+ */
+export function repinNoticeOf(r: { kind: string; payload?: unknown }): string | null {
+  if (r.kind !== 'approval.auto' || !r.payload || typeof r.payload !== 'object') return null;
+  const p = r.payload as Record<string, unknown>;
+  if (p.modeRef !== 'repin:claude-binary' || p.tool !== 'claude-binary') return null;
+  const v = typeof p.path === 'string' ? /(\d+\.\d+\.\d+)$/.exec(p.path)?.[1] : undefined;
+  return `Claude Code updated${v ? ` to ${v}` : ''}: Gnomon re-pinned it (same Anthropic signature, newer version). New sessions run it.`;
 }

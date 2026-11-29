@@ -294,10 +294,16 @@ describe('broker on the helper-held approvals key (approve without a client deci
     expect(r.helper.unlocks.size).toBe(0);
   });
 
-  it('fresh-class decisions (always) take a touch even with an unlock', async () => {
+  // TD-2026-11-29-483 (G-BRK-05 rebaselined): an exact always is cached class and rides the helper's unlock; an
+  // alwaysFresh card's always (a tainted or loop session) is still fresh class and takes a touch even with an unlock
+  it('fresh-class decisions (an alwaysFresh always) take a touch even with an unlock; an exact always rides it', async () => {
     const r = rig();
     await r.broker.approve(gui(), { cardId: (await r.permission()).cardId, decision: 'allow' });
-    const d = await r.broker.approve(gui(), { cardId: (await r.permission()).cardId, decision: 'always' });
+    const cached = await r.broker.approve(gui(), { cardId: (await r.permission()).cardId, decision: 'always' });
+    expect(cached.presence).toBe('cached');
+    expect(r.helper.prompts.length).toBe(1);
+    const fresh = await r.broker.raise({ kind: 'permission', requestedBy: AGENT, attended: true, detail: { tool: 'Bash', input: 'ls' }, lines: ['Bash: ls'], tool: 'Bash', toolInput: { command: 'ls' }, ruleScope: { repoKey: 'sha256:' + '0'.repeat(64) }, alwaysFresh: true });
+    const d = await r.broker.approve(gui(), { cardId: fresh.cardId, decision: 'always' });
     expect(d.presence).toBe('fresh');
     expect(r.helper.prompts.length).toBe(2);
   });

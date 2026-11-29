@@ -12,7 +12,7 @@
  *   approval.request{card:{cardId:C, kind:'permission'}, tool, tool_input}
  *   approval.decide{cardId:C, decision:'always'}
  *   approval.rule.learned{cardId:C, tool, matchExact:true, repoKey,
- *                         presence ≠ 'cached'}
+ *                         presence fresh | cli | cached (TD-2026-11-29-483)}
  * and the request's tool equals the learned row's tool. The rule is keyed
  * (repoKey, tool, inputHash) with inputHash = sha256 over the canonical
  * tool_input (permission.ts inputHash, the same function the card uses):
@@ -92,6 +92,22 @@
  * destructive (PrefixMatchContext.toolClass), and a mutate rule never matches a destructive call (nor the reverse;
  * the bindHash covers the class too).
  */
+/*
+ * CACHED ALWAYS (TD-2026-11-29-483, 8.2.3 slice A; Aegis floor §3; amends S25-C2 / B8): a learned row with presence
+ * 'cached' forms a rule ONLY when the card's approval.decide{always} row is presence 'cached' too, and only for an
+ * exact, prefix, file or non-destructive tool scope (never repo-edits, never a destructive tool rule). A rule made
+ * under cached presence LAPSES after CACHED_RULE_LAPSE_MS (30 days) with no use: its last use is the newest
+ * kernel-signed approval.auto{modeRef:'rule:<id>'} row (else its learnedAt); a lapsed rule never matches and is not
+ * listed (a later always learns a new one). A rule whose time is unknown never lapses.
+ *
+ * CLAUDE CODE MCP TOOLS (same decision; Aegis floor §3/§6): `match:'tool'` with no bindHash on a `mcp__<server>__<tool>`
+ * name — later calls of that ONE tool with the SAME `op` (from the kernel-signed request row's tool_input.op; null when
+ * none) in the repo. It matches only while ctx.ccMcpTrusted (the supervisor re-checks the server's identity).
+ *
+ * REPO KEYS (same decision, item 2): a rule is stored under the repo key the card carried — since 8.2.3 the git common
+ * dir key (repo-identity.ts ruleRepoKeyOf), before it the session root-set key. `match` takes the list of keys the
+ * session's roots map to (new, then legacy): an old rule still matches where it did, a new one across worktrees.
+ */
 import path from 'node:path';
 import { sanitizeDisplayText } from '@a-company/gnomon-contracts';
 import type { KernelLog } from '../log/index.js';
@@ -153,6 +169,8 @@ export interface PrefixMatchContext {
    * value (absent included) matches only a mutate tool rule.
    */
   toolClass?: 'mutate' | 'destructive';
+  /** TD-2026-11-29-483: the Claude Code MCP call's server is the verified one its tool rules were learned on (absent ⇒ none match) */
+  ccMcpTrusted?: boolean;
 }
 
 /** The tools a scoped edit rule covers (the auto-edits tools). */
@@ -161,13 +179,25 @@ export const EDIT_RULE_TOOLS: readonly string[] = Object.freeze(['Edit', 'Write'
 /** 8.0:local-lane C5'a2: a brokered MCP tool's rule name (contracts TOOL_NAME's mcp form; tool-broker.ts brokeredToolName). */
 export const BROKERED_RULE_TOOL = /^mcp:[a-z0-9][a-z0-9_-]{0,63}\/[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const BIND_HASH = /^sha256:[0-9a-f]{64}$/;
+/** TD-2026-11-29-483: a Claude Code MCP tool name (broker.ts CC_MCP_TOOL) */
+export const CC_RULE_TOOL = /^mcp__[A-Za-z0-9][A-Za-z0-9_-]{0,63}__[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+/** TD-2026-11-29-483 (Aegis floor §3): a rule made under cached presence lapses after this long unused */
+export const CACHED_RULE_LAPSE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * TD-2026-11-29-483: the presence classes a learned row may carry (an allowlist, checked per class in
+ * RuleBook#presenceLearns). Extended by name, never by a chain of conditions (slice B adds `click`).
+ */
+export const RULE_LEARN_PRESENCE: ReadonlySet<string> = new Set(['fresh', 'cli', 'standing', 'cached']);
+/** A presence value's class: `standing:<grantId>` is `standing`, any other value is itself. */
+export const presenceKindOf = (presence: string): string => (presence.startsWith(STANDING_PREFIX) ? 'standing' : presence);
 
 export const MAX_RULES = 1024;
 export const MAX_TRACKED_REQUESTS = 4096;
 // approval.mode.set (Aegis H1, TD-2026-10-23-939 follow-up): a REPO tightened (the emergency brake) stops its repo-edits rules
 // grant.standing / grant.standing.revoked (TD-2026-10-23-815): a standing-covered always is verified against the grant's own rows
 // approval.rule.disabled / approval.rule.enabled (8.0:rules-view): off for a time, and back on
-export const RULE_KINDS = Object.freeze(['approval.request', 'approval.decide', 'approval.rule.learned', 'approval.rule.revoked', 'approval.mode.set', 'grant.standing', 'grant.standing.revoked', 'approval.rule.disabled', 'approval.rule.enabled'] as const);
+export const RULE_KINDS = Object.freeze(['approval.request', 'approval.decide', 'approval.rule.learned', 'approval.rule.revoked', 'approval.mode.set', 'grant.standing', 'grant.standing.revoked', 'approval.rule.disabled', 'approval.rule.enabled', 'approval.auto'] as const);
 export const RULE_ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 const STANDING_PREFIX = 'standing:';
 const GRANT_ID = /^card:[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -199,6 +229,8 @@ export interface AlwaysRule {
   bindHash?: string;
   /** tool rules only (8.0:local-lane C6'a2-1): a destructive tool rule (its card was irreversible; root class, fresh) */
   destructive?: boolean;
+  /** TD-2026-11-29-483: a Claude Code MCP tool rule's op (null: the call named none); absent on every other rule */
+  op?: string | null;
   /** prefix rules only: the literal argv words */
   prefix?: string[];
   /** file rules only: the absolute path the auto-edits pass resolved on the card */
@@ -246,6 +278,11 @@ export function ruleWords(r: AlwaysRule): string {
   if (r.match === 'prefix') return `Bash commands starting ${(r.prefix ?? []).join(' ')} …`;
   if (r.match === 'file') return `edits to ${r.path ?? '?'}`;
   if (r.match === 'repo-edits') return 'edits in this repo (same as auto-edits)';
+  if (r.match === 'tool' && CC_RULE_TOOL.test(r.tool)) {
+    const m = /^mcp__(.+?)__(.+)$/.exec(r.tool)!;
+    const clean = (x: string): string => sanitizeDisplayText(x).text;
+    return `any call of ${clean(m[2]!)}${r.op ? ` op ${clean(r.op)}` : ''} on the ${clean(m[1]!)} MCP server (any other arguments)`;
+  }
   if (r.match === 'tool') return toolRuleWords(r.tool);
   if (r.tool === 'Bash') {
     if (r.command === undefined) return 'this exact Bash command';
@@ -276,7 +313,11 @@ function bump<V>(m: Map<string, V>, k: string, v: V, cap: number): void {
 
 export class RuleBook {
   readonly #trust: KernelTrust;
-  readonly #requests = new Map<string, { tool: string; inputHash: string; commandHash: string | null; argv: string[] | null; hsid?: string; command?: string; commandChars?: number; words?: string; bindHash?: string; irreversible?: boolean }>();
+  readonly #requests = new Map<string, { tool: string; inputHash: string; commandHash: string | null; argv: string[] | null; hsid?: string; command?: string; commandChars?: number; words?: string; bindHash?: string; irreversible?: boolean; op?: string | null }>();
+  /** TD-2026-11-29-483: cardId → the presence its always decide row carried */
+  readonly #decidePresence = new Map<string, string>();
+  /** TD-2026-11-29-483: ruleId → the kernel time (ms) of its newest approval.auto use */
+  readonly #lastUsed = new Map<string, number>();
   /** 8.0:local-lane C6'a2-1: cardId → the always decide row was presence 'fresh' exactly AND carried a rootSig */
   readonly #freshRoot = new Map<string, boolean>();
   /** cardId → the decide row's scope key ('exact' or the canonical prefix JSON) */
@@ -313,7 +354,14 @@ export class RuleBook {
       const bindHash = BROKERED_RULE_TOOL.test(p.tool) && typeof p.bindHash === 'string' && BIND_HASH.test(p.bindHash) ? p.bindHash : null;
       // 8.0:local-lane C6'a2-1: a destructive brokered card is flagged irreversible (the flags inside its contentHash)
       const irreversible = Array.isArray(p.flags) && p.flags.includes('irreversible');
-      bump(this.#requests, card.cardId, { tool: p.tool, inputHash: inputHash(p.tool_input), commandHash: p.tool === 'Bash' ? bashCommandHash(p.tool_input) : null, argv: p.tool === 'Bash' && obj(p.tool_input) && typeof obj(p.tool_input)!.command === 'string' ? simpleArgv(String(obj(p.tool_input)!.command)) : null, ...(typeof r.session === 'string' ? { hsid: r.session } : {}), ...commandTextOf(p.tool, p.tool_input), ...((): { words?: string } => { const w = p.tool === 'gnomon_git_push' ? pushRuleWords(p.tool_input) : null; return w ? { words: w } : {}; })(), ...(bindHash ? { bindHash } : {}), ...(irreversible ? { irreversible: true } : {}) }, MAX_TRACKED_REQUESTS);
+      bump(this.#requests, card.cardId, { tool: p.tool, inputHash: inputHash(p.tool_input), commandHash: p.tool === 'Bash' ? bashCommandHash(p.tool_input) : null, argv: p.tool === 'Bash' && obj(p.tool_input) && typeof obj(p.tool_input)!.command === 'string' ? simpleArgv(String(obj(p.tool_input)!.command)) : null, ...(typeof r.session === 'string' ? { hsid: r.session } : {}), ...commandTextOf(p.tool, p.tool_input), ...((): { words?: string } => { const w = p.tool === 'gnomon_git_push' ? pushRuleWords(p.tool_input) : null; return w ? { words: w } : {}; })(), ...(bindHash ? { bindHash } : {}), ...(irreversible ? { irreversible: true } : {}), ...(CC_RULE_TOOL.test(p.tool) ? { op: obj(p.tool_input) && typeof obj(p.tool_input)!.op === 'string' ? String(obj(p.tool_input)!.op) : null } : {}) }, MAX_TRACKED_REQUESTS);
+    } else if (r.kind === 'approval.auto') {
+      // TD-2026-11-29-483: a rule's last use (the cached-rule lapse clock), kernel time
+      const at = typeof r.at === 'string' ? Date.parse(r.at) : NaN;
+      if (typeof p.modeRef === 'string' && p.modeRef.startsWith('rule:') && Number.isFinite(at)) {
+        const id = p.modeRef.slice(5);
+        if (this.#rules.has(id) && at > (this.#lastUsed.get(id) ?? -Infinity)) bump(this.#lastUsed, id, at, MAX_RULES);
+      }
     } else if (r.kind === 'grant.standing') {
       // TD-2026-10-23-815: the grant as minted (kernel-signed; a malformed row covers nothing)
       const exp = typeof p.expiresAt === 'string' ? Date.parse(p.expiresAt) : NaN;
@@ -349,6 +397,7 @@ export class RuleBook {
         }
       }
       bump(this.#always, p.cardId, key, MAX_TRACKED_REQUESTS);
+      bump(this.#decidePresence, p.cardId, typeof p.presence === 'string' ? p.presence : '', MAX_TRACKED_REQUESTS);
       // 8.0:local-lane C6'a2-1: a destructive tool rule needs THIS: fresh presence exactly and the root signature
       const rs = obj(p.rootSig);
       bump(this.#freshRoot, p.cardId, p.presence === 'fresh' && !!rs && typeof rs.signer === 'string' && rs.signer.length > 0 && typeof rs.sig === 'string' && rs.sig.length > 0, MAX_TRACKED_REQUESTS);
@@ -361,15 +410,20 @@ export class RuleBook {
       if (typeof cardId !== 'string' || (!exact && !isPrefix && !isEdit && !isTool) || typeof p.tool !== 'string' || typeof p.repoKey !== 'string') return;
       // Aegis W4-A L2: only a fresh (or CLI) touch learns a rule, never cached or click. TD-2026-10-23-815: or a standing
       // grant the fold verified at the decide row (same grant, permission:always, the rule's repo among its repos)
-      if (p.presence !== 'fresh' && p.presence !== 'cli') {
-        const sd = this.#standingDecides.get(cardId);
-        if (typeof p.presence !== 'string' || !sd || p.presence !== `${STANDING_PREFIX}${sd.grantId}` || !sd.repos.includes(p.repoKey)) return;
-      }
+      // TD-2026-11-29-483: the presence must be one of RULE_LEARN_PRESENCE and pass that presence's own check
+      if (!this.#presenceLearns(cardId, p)) return;
       const req = this.#requests.get(cardId);
       const decided = this.#always.get(cardId);
       if (!req || req.tool !== p.tool || decided === undefined) return;
       const base = { ruleId: cardId, repoKey: p.repoKey, tool: p.tool, inputHash: req.inputHash, seq: typeof r.seq === 'number' ? r.seq : null, presence: String(p.presence ?? 'fresh'), ...(typeof r.at === 'string' ? { learnedAt: r.at } : {}), ...(req.hsid ? { hsid: req.hsid } : {}) };
       // 8.0:local-lane C5'a2: a brokered MCP tool learns ONLY a tool rule (never exact, prefix or edits)
+      const isCc = CC_RULE_TOOL.test(p.tool);
+      // TD-2026-11-29-483: a Claude Code MCP tool learns an exact or (offered) tool rule; its tool rule carries no bindHash
+      if (isTool && isCc) {
+        if (decided !== '@tool' || p.bindHash !== undefined || req.op === undefined) return;
+        bump(this.#rules, cardId, { ...base, match: 'tool', op: req.op }, MAX_RULES);
+        return;
+      }
       if (BROKERED_RULE_TOOL.test(p.tool) !== isTool) return;
       if (isTool) {
         // the decide row's scope is the tool scope, and the learned bindHash is the one the kernel-signed request row
@@ -378,7 +432,7 @@ export class RuleBook {
         // 8.0:local-lane C6'a2-1 (TD-2026-10-28-969): a destructive (irreversible) card learns only from a FRESH touch
         // with the root key — never standing, CLI, cached or voice
         if (req.irreversible) {
-          if (p.presence !== 'fresh' || this.#freshRoot.get(cardId) !== true) return;
+          if (p.presence !== 'fresh' || this.#freshRoot.get(cardId) !== true) return; // never cached (TD-2026-11-29-483)
           bump(this.#rules, cardId, { ...base, match: 'tool', bindHash: req.bindHash, destructive: true }, MAX_RULES);
           return;
         }
@@ -424,6 +478,7 @@ export class RuleBook {
       this.#always.delete(p.ruleId);
       this.#freshRoot.delete(p.ruleId);
       this.#off.delete(p.ruleId);
+      this.#lastUsed.delete(p.ruleId);
     } else if (r.kind === 'approval.rule.disabled') {
       // 8.0:rules-view: off, on a rule that STANDS (an off row for an unknown or revoked rule marks nothing)
       if (typeof p.ruleId !== 'string' || !this.#rules.has(p.ruleId)) return;
@@ -450,6 +505,24 @@ export class RuleBook {
     }
   }
 
+  /**
+   * TD-2026-11-29-483: may a learned row with this presence form a rule? The presence's class (presenceKindOf) must be
+   * in RULE_LEARN_PRESENCE, then: fresh / cli need nothing more; standing needs the grant the fold verified at the
+   * decide row (same grant, permission:always, the rule's repo among its repos, TD-2026-10-23-815); cached needs the
+   * decide row to say cached too and a scope other than repo-edits (a destructive tool rule needs fresh + root below).
+   */
+  #presenceLearns(cardId: string, p: Record<string, unknown>): boolean {
+    if (typeof p.presence !== 'string') return false;
+    const kind = presenceKindOf(p.presence);
+    if (!RULE_LEARN_PRESENCE.has(kind)) return false;
+    if (kind === 'standing') {
+      const sd = this.#standingDecides.get(cardId);
+      return !!sd && p.presence === `${STANDING_PREFIX}${sd.grantId}` && typeof p.repoKey === 'string' && sd.repos.includes(p.repoKey);
+    }
+    if (kind === 'cached') return this.#decidePresence.get(cardId) === 'cached' && p.match !== 'repo-edits';
+    return true;
+  }
+
   /** 8.0:rules-view: the rule's state at `now` (the kernel clock): an off whose time has passed reads on. */
   stateOf(ruleId: string, now: number = this.#clock()): RuleState {
     const f = this.#off.get(ruleId);
@@ -459,7 +532,16 @@ export class RuleBook {
 
   /** The rule stands and no live off flag covers it at `now`. */
   isOn(ruleId: string, now: number = this.#clock()): boolean {
-    return this.#rules.has(ruleId) && this.stateOf(ruleId, now).state === 'on';
+    return this.#rules.has(ruleId) && !this.lapsed(ruleId, now) && this.stateOf(ruleId, now).state === 'on';
+  }
+
+  /** TD-2026-11-29-483: a rule made under cached presence that went CACHED_RULE_LAPSE_MS unused (kernel clock). */
+  lapsed(ruleId: string, now: number = this.#clock()): boolean {
+    const r = this.#rules.get(ruleId);
+    if (!r || r.presence !== 'cached') return false;
+    const learned = r.learnedAt ? Date.parse(r.learnedAt) : NaN;
+    const last = Math.max(this.#lastUsed.get(ruleId) ?? -Infinity, Number.isFinite(learned) ? learned : -Infinity);
+    return Number.isFinite(last) && now - last > CACHED_RULE_LAPSE_MS;
   }
 
   /** The kernel clock this book reads (status shows it; the apply handler validates `until` against it). */
@@ -487,10 +569,26 @@ export class RuleBook {
    * input is a Bash command that is one literal simple command whose argv starts with the prefix, `ctx` allows prefix
    * rules (not manual mode) and #prefix-policy passes the argv against the session roots.
    */
-  match(repoKey: string, tool: string, hash: string, toolInput?: unknown, ctx?: PrefixMatchContext): AlwaysRule | null {
+  match(repoKeys: string | readonly string[], tool: string, hash: string, toolInput?: unknown, ctx?: PrefixMatchContext): AlwaysRule | null {
     // 8.0:rules-view: an off rule never matches (one clock reading for the whole match)
     const now = this.#clock();
-    const live = [...this.#rules.values()].filter((r) => this.isOn(r.ruleId, now));
+    // TD-2026-11-29-483: the session's repo keys (the git common dir key, then the legacy root-set key); the first key's
+    // rules are tried first so a repo-keyed rule wins over a legacy one for the same request
+    const keys = typeof repoKeys === 'string' ? [repoKeys] : [...repoKeys];
+    for (const repoKey of keys) {
+      const m = this.#matchOne(repoKey, tool, hash, toolInput, ctx, now);
+      if (m) return m;
+    }
+    return null;
+  }
+
+  #matchOne(repoKey: string, tool: string, hash: string, toolInput: unknown, ctx: PrefixMatchContext | undefined, now: number): AlwaysRule | null {
+    const live = [...this.#rules.values()].filter((r) => r.repoKey === repoKey && this.isOn(r.ruleId, now));
+    // TD-2026-11-29-483: a Claude Code MCP tool rule: same tool, same op, the server still the verified one, never in manual
+    if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true) {
+      const op = toolInput !== null && typeof toolInput === 'object' && !Array.isArray(toolInput) && typeof (toolInput as Record<string, unknown>).op === 'string' ? String((toolInput as Record<string, unknown>).op) : null;
+      for (const r of live) if (r.match === 'tool' && r.tool === tool && r.op !== undefined && r.op === op) return r;
+    }
     // 8.0:local-lane C5'a2 (^local-tool-grant): a brokered MCP tool matches only a tool rule with the call's bindHash NOW,
     // never in manual mode; a rule whose binding differs is dormant (it stands, it does not match)
     if (tool.startsWith('mcp:')) {
@@ -537,8 +635,10 @@ export class RuleBook {
     return last;
   }
 
+  /** The standing rules, lapsed ones left out (TD-2026-11-29-483). */
   list(): AlwaysRule[] {
-    return [...this.#rules.values()];
+    const now = this.#clock();
+    return [...this.#rules.values()].filter((r) => !this.lapsed(r.ruleId, now));
   }
 
   /** Everything up to `seq` has been scanned (rule kind or not): the next read starts after it. */

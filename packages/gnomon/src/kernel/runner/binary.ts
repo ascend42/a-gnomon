@@ -53,6 +53,8 @@ export interface ClaudePin {
   signer?: { team: string | null; verified: boolean };
   /** TD-2026-10-19-063: the re-pin card whose approval wrote this pin (its approval.decide row carries the cardId) */
   approval?: { cardId: string; contentHash: string; decisionSig?: string; rootSig?: { signer: string; sig: string } };
+  /** TD-2026-11-29-483: a re-pin that auto-passed (same expected team as before, a strictly newer version, same channel) */
+  auto?: { modeRef: string; version: string; previousVersion: string; team: string };
 }
 
 export const pinPath = (home: string): string => path.join(home, 'claude-pin.json');
@@ -77,7 +79,7 @@ export function writeClaudePin(home: string, pin: ClaudePin): void {
  * The re-pin the CLI (offline) or the approved re-pin card (TD-2026-10-19-063) writes; logged by the
  * supervisor at the next open. `extra` carries the card's private copy, signer and approval record.
  */
-export function repinClaudeBinary(home: string, sha256: string, source: string, extra: Pick<ClaudePin, 'copy' | 'signer' | 'approval'> = {}): ClaudePin {
+export function repinClaudeBinary(home: string, sha256: string, source: string, extra: Pick<ClaudePin, 'copy' | 'signer' | 'approval' | 'auto'> = {}): ClaudePin {
   if (!/^[0-9a-f]{64}$/.test(sha256)) throw new TypeError('#session-runner: a pin is a sha256 hex digest');
   const prev = readClaudePin(home);
   const pin: ClaudePin = { schemaVersion: CLAUDE_PIN_SCHEMA, sha256, source, pinnedAt: new Date().toISOString(), by: 'repin', from: prev?.sha256 ?? null, logged: false, ...extra };

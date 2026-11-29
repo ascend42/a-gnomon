@@ -19,9 +19,13 @@
  *      (TD-2026-10-20-086 F5, superseding S25-H1: keyed by the launch-token
  *      deviceId via unlockKeyOf, so it survives a reconnect; G-BRK-05) or
  *      proves fresh presence and opens one; `fresh`
- *      and `root` always prove fresh presence — `always` under a cached
- *      unlock is refused FORBIDDEN `presence` when no fresh presence comes
- *      (G-BRK-05); `root` additionally signs the decision with the root key
+ *      and `root` always prove fresh presence. TD-2026-11-29-483 (8.2.3,
+ *      G-BRK-05 rebaselined): a permission `always` is CACHED class on an
+ *      exact, prefix, file or non-destructive tool scope; it stays fresh on
+ *      a repo-edits scope, an irreversible card or an alwaysFresh card (a
+ *      tainted, peer or loop session), and root on a destructive tool —
+ *      a fresh `always` under a cached unlock is refused FORBIDDEN
+ *      `presence` when no fresh presence comes; `root` additionally signs the decision with the root key
  *      (install, use-api-token). Presence is a PresenceToken BOUND to
  *      {cardId, contentHash(, decision)} and checked on the kernel-trusted
  *      clock (T-2026-10-18-003). The provider is the M1.3 helper; until then
@@ -82,7 +86,7 @@ import { RootUnavailableError } from '../identity/root-authority.js';
 import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, type DecisionBatchResult, type DecisionSignRequest, type DecisionSignResult } from '../identity/hardware.js';
 import { clickKindOf, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
 import { versionAtLeast } from '../identity/helper.js';
-import { baseClass, CLICK_KINDS, KIND_DECISIONS, validDecisions, type DecisionClass } from './classes.js';
+import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
 import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from './unlock.js';
 import { SESSION_DISARM_REASON } from './arm-custody.js';
@@ -289,6 +293,11 @@ export interface RaiseInput {
   maxNoteChars?: number;
   /** `always` (S-L1): the repo the standing rule is scoped to; carried on approval.rule.learned. A card without it never takes `always`. */
   ruleScope?: { repoKey: string };
+  /**
+   * TD-2026-11-29-483 (Aegis floor §3, §7): this card's `always` stays FRESH whatever its scope (the requesting session is
+   * tainted, peer-linked or a loop's). Kernel-set by the raiser, never by a client.
+   */
+  alwaysFresh?: boolean;
 }
 
 /** #standing-grant (TD-2026-10-20-086 F6): the live grant that covers a decision. */
@@ -352,6 +361,8 @@ interface CardRecord {
   privateNote?: boolean;
   maxNoteChars?: number;
   ruleScope?: { repoKey: string };
+  /** TD-2026-11-29-483: RaiseInput.alwaysFresh */
+  alwaysFresh?: boolean;
   /** F6: a standing-grant card (RaiseInput.standingGrant): allow is fresh, not root */
   standingGrant?: boolean;
   /** TD-2026-10-20-294: the argv of a Bash permission card's command when it is ONE literal simple command (simpleArgv), else absent */
@@ -368,6 +379,15 @@ const EDIT_SCOPE_TOOLS: readonly string[] = Object.freeze(['Edit', 'Write', 'Mul
 const digestScope = (sc: ShownScope): string => scopeDigest(sc.kind === 'prefix' ? { kind: 'prefix', prefix: sc.prefix } : { kind: sc.kind });
 /** 8.0:local-lane C5'a2 (^local-tool-grant): the namespaced name of a brokered MCP card (tool-broker.ts brokeredToolName). */
 const BROKERED_MCP_TOOL = /^mcp:[a-z0-9][a-z0-9_-]{0,63}\/[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+/** TD-2026-11-29-483: a Claude Code MCP tool name (`mcp__<server>__<tool>`), the per-tool Always's other shape. */
+export const CC_MCP_TOOL = /^mcp__[A-Za-z0-9][A-Za-z0-9_-]{0,63}__[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+/** The per-tool offer a Claude Code MCP card's detail carries (detail.ccTool, inside the contentHash), or null. */
+export function ccToolOf(detail: Record<string, unknown> | undefined): { server: string; tool: string; op: string | null } | null {
+  const c = detail?.ccTool;
+  if (c === null || typeof c !== 'object' || Array.isArray(c)) return null;
+  const o = c as Record<string, unknown>;
+  return typeof o.server === 'string' && typeof o.tool === 'string' && (o.op === null || typeof o.op === 'string') ? { server: o.server, tool: o.tool, op: o.op as string | null } : null;
+}
 const BIND_HASH = /^sha256:[0-9a-f]{64}$/;
 /**
  * 8.0:local-lane C5'a2: the bindHash a brokered card's detail carries (detail.brokered.bindHash, inside the contentHash),
@@ -595,7 +615,7 @@ export class ApprovalBroker {
     const bindHash = Array.isArray(input.detail.toolScopes) && (input.detail.toolScopes as unknown[]).includes('tool') ? brokeredBindHashOf(input.detail) : null;
     await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}) }, input.hsid ? { session: input.hsid } : {});
     if (input.standingGrant && input.kind !== 'grant') throw fail('BAD_REQUEST', 'bad-params', 'standingGrant is a grant card');
-    this.#cards.set(cardId, { card, detail: input.detail, ...(input.standingGrant ? { standingGrant: true } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(input.presence ? { presence: input.presence } : {}), ...(input.effect ? { effect: input.effect } : {}), ...(input.prepare ? { prepare: input.prepare } : {}), ...(input.rootDecisions ? { rootDecisions: [...input.rootDecisions] } : {}), ...(input.decisions ? { decisions: [...input.decisions] } : {}), ...(input.checkNote ? { checkNote: input.checkNote } : {}), ...(input.privateNote ? { privateNote: true } : {}), ...(typeof input.maxNoteChars === 'number' && input.maxNoteChars > NOTE_MAX_CHARS ? { maxNoteChars: Math.min(input.maxNoteChars, NOTE_ABS_MAX_CHARS) } : {}), ...(input.ruleScope ? { ruleScope: { repoKey: input.ruleScope.repoKey } } : {}), ...((): { bashArgv?: string[] } => { const a = input.ruleScope ? bashArgvOf(input.kind, input.tool, input.toolInput) : null; return a ? { bashArgv: a } : {}; })(), ...(input.handOnly || (input.kind === 'gate-class' && input.detail?.target === 'claude-binary') ? { handOnly: true } : {}), waiters: [] });
+    this.#cards.set(cardId, { card, detail: input.detail, ...(input.standingGrant ? { standingGrant: true } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(input.presence ? { presence: input.presence } : {}), ...(input.effect ? { effect: input.effect } : {}), ...(input.prepare ? { prepare: input.prepare } : {}), ...(input.rootDecisions ? { rootDecisions: [...input.rootDecisions] } : {}), ...(input.decisions ? { decisions: [...input.decisions] } : {}), ...(input.checkNote ? { checkNote: input.checkNote } : {}), ...(input.privateNote ? { privateNote: true } : {}), ...(typeof input.maxNoteChars === 'number' && input.maxNoteChars > NOTE_MAX_CHARS ? { maxNoteChars: Math.min(input.maxNoteChars, NOTE_ABS_MAX_CHARS) } : {}), ...(input.ruleScope ? { ruleScope: { repoKey: input.ruleScope.repoKey } } : {}), ...(input.alwaysFresh === true ? { alwaysFresh: true } : {}), ...((): { bashArgv?: string[] } => { const a = input.ruleScope ? bashArgvOf(input.kind, input.tool, input.toolInput) : null; return a ? { bashArgv: a } : {}; })(), ...(input.handOnly || (input.kind === 'gate-class' && input.detail?.target === 'claude-binary') ? { handOnly: true } : {}), waiters: [] });
     return card;
   }
 
@@ -678,8 +698,9 @@ export class ApprovalBroker {
    * was not written (the caller answers only after it). Slice C6'a2-4: a brokered call names its author when the human
    * started it ("/"; absent: the model's) and the callId its tool.brokered row carries too.
    */
-  async auto(p: { hsid: string; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string }): Promise<void> {
-    await this.#o.log('approval.auto', { hsid: p.hsid, tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}) }, { session: p.hsid });
+  // TD-2026-11-29-483: hsid null = a kernel act no session asked for (the claude-binary repin auto-pass's notify row)
+  async auto(p: { hsid: string | null; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string }): Promise<void> {
+    await this.#o.log('approval.auto', { ...(p.hsid !== null ? { hsid: p.hsid } : {}), tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}) }, p.hsid !== null ? { session: p.hsid } : {});
   }
 
   /**
@@ -843,7 +864,7 @@ export class ApprovalBroker {
     if (decision === 'always' && flags.includes('peer')) throw fail('FORBIDDEN', 'peer-always', 'a peer-flagged card never takes always', { gate: 'link', cardId });
     // F6 (Aegis open point 1): ONLY the standing-grant card's allow is fresh (one presence, no root key); other grants stay root
     // Aegis Q3: a decision whose effect uses the root key is root class (never standing, never by voice)
-    const cls = r.rootDecisions?.includes(decision) ? 'root' : r.standingGrant && decision === 'allow' ? 'fresh' : baseClass(String(card.kind), decision, flags);
+    let cls = r.rootDecisions?.includes(decision) ? 'root' : r.standingGrant && decision === 'allow' ? 'fresh' : baseClass(String(card.kind), decision, flags);
     if (cls === undefined) throw fail('BAD_REQUEST', 'bad-params', `${decision} is not a decision of a ${String(card.kind)} card (valid: ${validDecisions(String(card.kind)).join(', ')})`, { cardId });
     // Aegis W4-B M2: a click-class (Windows) approvals key has no root key behind it in the helper and no decision.sign
     // (the helper never shows the exact root line it signs): root-class decisions stay refused until a Windows root key
@@ -880,7 +901,10 @@ export class ApprovalBroker {
         // mutate or (C6'a2-1, root class, helper 1.10.0) destructive tool of a server trusted NOW, never manual or a loop
         // session) that carries a ruleScope
         const offered = Array.isArray(r.detail.toolScopes) ? (r.detail.toolScopes as unknown[]) : [];
-        if (String(card.kind) !== 'permission' || !r.tool || !BROKERED_MCP_TOOL.test(r.tool) || !offered.includes('tool') || brokeredBindHashOf(r.detail) === null || !r.ruleScope) {
+        // TD-2026-11-29-483 (Aegis floor §3/§6): OR a Claude Code MCP card (mcp__<server>__<tool>) the SUPERVISOR offered
+        // the per-tool scope on (detail.ccTool inside contentHash: the verified first-party server, a non-destructive op)
+        const cc = String(card.kind) === 'permission' && !!r.tool && CC_MCP_TOOL.test(r.tool) && offered.includes('tool') && ccToolOf(r.detail) !== null && !!r.ruleScope;
+        if (!cc && (String(card.kind) !== 'permission' || !r.tool || !BROKERED_MCP_TOOL.test(r.tool) || !offered.includes('tool') || brokeredBindHashOf(r.detail) === null || !r.ruleScope)) {
           throw fail('BAD_REQUEST', 'bad-params', 'a tool scope needs a brokered card the kernel offered that scope on', { cardId });
         }
         scope = { kind: 'tool' };
@@ -888,6 +912,9 @@ export class ApprovalBroker {
     }
     // 8.0:local-lane C5'a2: a brokered card never learns an exact (or any other) rule: its always takes the tool scope
     if (decision === 'always' && isBrokeredCard(r.detail) && scope?.kind !== 'tool') throw fail('BAD_REQUEST', 'bad-params', "a brokered card takes always only with scope {kind:'tool'}", { cardId });
+    // TD-2026-11-29-483 (Aegis floor): a cached-class always stays FRESH for repo-edits (auto-edits by another name) and
+    // on an alwaysFresh card (tainted, peer or loop session); destructive tool always is root (rootDecisions, above)
+    cls = alwaysClassOf(cls, decision, { scopeKind: scope?.kind ?? null, alwaysFresh: r.alwaysFresh === true });
     if (r.checkNote) {
       const why = r.checkNote(decision, typeof p.note === 'string' ? p.note : undefined);
       if (why !== null) throw fail('BAD_REQUEST', 'bad-params', why, { cardId });
@@ -1011,7 +1038,7 @@ export class ApprovalBroker {
       presence = 'fresh'; // unreachable in M1.6 (no held cards); withdraw takes no presence
     } else if (helperCached) {
       presence = 'cached';
-    } else if (helperSigns && cls === 'cached' && this.#approvals.clickClass === true && !isCli && CLICK_KINDS.includes(String(card.kind))) {
+    } else if (helperSigns && cls === 'cached' && decision !== 'always' && this.#approvals.clickClass === true && !isCli && CLICK_KINDS.includes(String(card.kind))) {
       // W4 (Windows hybrid, TD-2026-10-22-278): a click-class decision takes no presence and opens no unlock; the
       // approvals key still signs it (decisionSig verified by the key before it is returned). Only the routine kinds
       // (CLICK_KINDS, Aegis W4-A L3): any other cached-class decision falls through and takes presence.
@@ -1132,7 +1159,9 @@ export class ApprovalBroker {
     if (standing && this.#standing) await this.#standing.used(standing, { cardId, decision, hsid: card.hsid ?? null, connId: ctx.connId });
     if (decision === 'always') {
       // 8.0:local-lane C5'a2: a tool rule names the card's bindHash (the same one its approval.request row carries)
-      const match = scope?.kind === 'prefix' ? { match: 'prefix', prefix: scope.prefix } : scope?.kind === 'file' ? { match: 'file', path: scope.path } : scope?.kind === 'repo-edits' ? { match: 'repo-edits' } : scope?.kind === 'tool' ? { match: 'tool', bindHash: brokeredBindHashOf(r.detail) } : { matchExact: true };
+      // TD-2026-11-29-483: a Claude Code MCP tool rule has no bindHash (the rule folds its op from the request row)
+      const bh = brokeredBindHashOf(r.detail);
+      const match = scope?.kind === 'prefix' ? { match: 'prefix', prefix: scope.prefix } : scope?.kind === 'file' ? { match: 'file', path: scope.path } : scope?.kind === 'repo-edits' ? { match: 'repo-edits' } : scope?.kind === 'tool' ? { match: 'tool', ...(bh ? { bindHash: bh } : {}) } : { matchExact: true };
       await this.#o.log('approval.rule.learned', { cardId, tool: r.tool ?? null, ...match, presence, repoKey: r.ruleScope?.repoKey ?? null }, { connId: ctx.connId });
     }
     for (const why of this.#suspicions(ctx, isCli, prov, presence, cls)) {
@@ -1192,6 +1221,11 @@ export class ApprovalBroker {
 
   /** The kernel-signed prompt for (card, decision) on this connection. */
   #promptOf(r: CardRecord, decision: string, ctx: DecideContext, cls: DecisionClass, scope: ShownScope | null = null): SignedPresencePrompt {
+    // TD-2026-11-29-483: a cached-class always names the unlock it opens AND the rule it learns
+    if (decision === 'always' && cls === 'cached') {
+      const what = scope?.kind === 'prefix' ? `Bash commands whose words start ${shownPrefixWords(scope.prefix)} (${scope.prefix.length} words)` : scope?.kind === 'file' ? `edits to ${JSON.stringify(scope.path)} (any content)` : scope?.kind === 'tool' ? `${String(r.tool)} calls (any arguments)` : 'this exact request';
+      return composePresencePrompt(this.#o.kernel, r.card, { decision, connId: ctx.connId, guiSessions: this.#o.guiSessions?.() ?? 0, reason: `presence unlocks this device until the screen locks (12 h at most); always is a standing rule: always allow ${what} in this repo` });
+    }
     const reason =
       decision === 'always' && scope?.kind === 'prefix'
         ? `fresh presence: always allow Bash commands whose words start ${shownPrefixWords(scope.prefix)} (${scope.prefix.length} words) in this repo`

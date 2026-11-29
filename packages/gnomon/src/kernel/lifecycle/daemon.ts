@@ -83,6 +83,7 @@ import { LOOSEN_TIMEOUT_MS, modeSourceOf, RunModeBook, RunModeControl } from '..
 import { StrictnessBook, StrictnessControl, strictnessSourceOf } from '../broker/strictness.js';
 import { StandingGrantBook, StandingGrants, standingSourceOf } from '../broker/standing-grant.js';
 import { repoKeyOf } from '../supervisor/repo-hooks.js';
+import { ruleRepoKeyOf } from '../supervisor/repo-identity.js';
 import { paradigmCliResolver, wireLoops } from '../loops/wire.js';
 import { resolveLoopsEnabled } from '../loops/gate.js'; // #loops-gate
 import type { CardV1 } from '@a-company/gnomon-contracts';
@@ -1136,7 +1137,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       return standingBook;
     },
     log: brokerLog,
-    repoKeyOfPath: (abs) => repoKeyOf([abs]),
+    // TD-2026-11-29-483 item 2: a grant's repo is the git common dir key (the key permission cards' rules carry) AND the
+    // legacy root-set key (run-mode cards' scope.repo), so both repo-scoped tuples still match
+    repoKeyOfPath: (abs) => ruleRepoKeyOf([abs]),
+    legacyRepoKeyOfPath: (abs) => repoKeyOf([abs]),
   });
   broker.setStanding(standingGrants);
   // TD-2026-10-19-063: the GUI re-pin of the claude binary. A refused open and a poll of the resolved source
@@ -1286,6 +1290,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       ),
     // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts)
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
+    // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
+    firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,

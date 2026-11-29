@@ -1151,6 +1151,21 @@ components:
     tags: [gnomon, gui, dimension, clipboard, pure]
     tests:
       - test/dim-clipboard.test.ts
+  gui-rule-learned-toast:
+    description: >-
+      TD-2026-11-29-483 (8.2.3 slice A; Aegis floor §3): an Always decision
+      raises "Rule learned: … · Revoke" (core/rules.ts ruleLearnedText: what
+      passes next time and what still asks; replaces the false "Always rule
+      saved: no card next time"); Revoke files request.rules.revoke with no
+      presence. The Rules view's meta line says how a rule was made
+      (status.rules[].made, MADE_TEXT). An approval.auto{modeRef:
+      'repin:claude-binary'} row is an info toast (repinNoticeOf).
+      toolScopesOf also verifies a Claude Code MCP card's ccTool offer.
+    path: src/ui/app.ts
+    type: module
+    tags: [gnomon, gui, approvals]
+    tests:
+      - test/rule-learned-toast.test.ts
   gui-rules-view:
     description: >-
       8.0:rules-view (founder: see the list of rules, revert a bad call,

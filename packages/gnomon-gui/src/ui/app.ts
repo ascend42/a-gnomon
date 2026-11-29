@@ -48,7 +48,7 @@ import { cardIn, notArrivedText, uncoverStack, type CardLabel, type CoveringShee
 import { mountToasts, noticeChannel, type Notice, type NoticeOptions, type ToastHandle, type Toasts } from './toasts.js';
 import { RULE_RAN_TOAST, ruleRanByMerge, ruleRanOf, ruleRanText, type RuleRanBy, ruleRevokeFailWords, ruleRevokeRequest, trustDropToastOf, TRUST_DROP_TOAST, type ToastKind } from '../core/toasts.js';
 import { mountSettings } from './settings-sheet.js';
-import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
+import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
 import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION } from '../core/mcp-servers.js';
@@ -1857,8 +1857,24 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
       remountCardRows(cardId);
       $<HTMLTextAreaElement>('composer-text').focus();
     }
-    // #gui-rules-view (Mika C1): an Always decision says where its rule lives
-    if (decision === 'always') toasts().show('Always rule saved: no card next time', { kind: 'info', key: { label: 'see Rules', onPress: (e: MouseEvent) => e.isTrusted && settings.open('rules') } });
+    // TD-2026-11-29-483 (Aegis floor §3): "Rule learned: … · Revoke" — what passes next time and what still asks; Revoke
+    // takes no presence (request.rules.revoke, the Rules view's own path). The rule id is the card id.
+    if (decision === 'always') {
+      const text = ruleLearnedText(keyEl?.dataset.scope, keyEl?.dataset.prefix, c0?.tool ?? null, c0 && c0.kind === 'permission' ? toolScopesOf(c0.card as Record<string, unknown>) : null);
+      toasts().show(text, {
+        kind: 'info',
+        key: {
+          label: 'Revoke',
+          onPress: (e: MouseEvent) => {
+            if (!e.isTrusted || !client) return;
+            void client.call('log.append', { kind: 'request.rules.revoke', payload: { ruleId: cardId } }).then(
+              () => notice('Rule revoked: that request asks again', 'info'),
+              (err: unknown) => notice(`Could not revoke the rule: ${err instanceof Error ? err.message : String(err)}`, 'fail'),
+            );
+          },
+        },
+      });
+    }
   } catch (err) {
     // a refused accept restarts nothing; a delivery-unknown one may: keep the marker then (the close decides)
     if (upgrade && !(err instanceof RpcError && err.refusal.code === 'DELIVERY_UNKNOWN')) clearRestarting(sessionStorage);
@@ -2409,6 +2425,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
         loopRow(r); // #gui-loops: loop done toasts and a status re-read
         localModel.row(r); // #gui-local-model: our card's outcome, a restart, a removal elsewhere, a probe
         rulesRow(r); // #gui-rules-view: a rule row re-reads status.rules; a timed off that ended is a 6 s toast
+        repinRow(r); // TD-2026-11-29-483: an auto-passed claude-binary re-pin is a notify toast, never a card
         trustDropRow(r); // C5'b: a server whose trust the kernel dropped (it changed) is a warn toast
         ruleRanRow(r); // C6'b2-2: an Always rule passed an MCP call with no card: "ran by rule", one toast per rule
         mcpFailRow(r); // C6'b1: a server of my running local session stopped: a fail toast with "see Tools"
@@ -3319,6 +3336,13 @@ let draftWaitingShown: string | null = null;
 function draftWaitingOf(): string | null {
   const on = dictationOn() && dict.parts.length > 0;
   return on && dict.hsid && dictationNote(dict) === 'draft waiting' ? sessionName(dict.hsid) : null;
+}
+
+/** TD-2026-11-29-483: the kernel's notify row for a claude-binary re-pin that passed with no card (repinNoticeOf). */
+function repinRow(r: { kind: string; payload?: unknown; principal?: string }): void {
+  if (!isKernelPrincipal(r.principal, kernelPrincipalOf(session?.principal))) return;
+  const text = repinNoticeOf(r);
+  if (text) toasts().show(text, { kind: 'info' });
 }
 
 /** #gui-rules-view: rows that change status.rules re-read it; a kernel enabled{cause:'expired'} is a 6 s toast. */

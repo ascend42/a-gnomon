@@ -348,6 +348,8 @@ export function rulesStatus(
         // 8.0:local-lane C6'a2-3 (K3): a tool rule's class, as it was learned (an irreversible card learns a destructive
         // rule, which matches destructive calls only; any other a mutate one), so the Rules view can tag it. Tool rules only.
         ...(r.match === 'tool' ? { class: r.destructive === true ? 'destructive' : 'mutate' } : {}),
+        // TD-2026-11-29-483 (Aegis floor §3): how the rule was made — the presence its learned row carries, in a word
+        made: r.presence === 'cached' ? 'unlock' : r.presence.startsWith('standing:') ? 'standing' : r.presence === 'cli' ? 'cli' : 'password',
         ...(st.state === 'off' ? { until: st.until, offSince: st.since } : {}),
       };
     }),

@@ -68,8 +68,11 @@ describe('TD-2026-10-23-815: a standing-covered always forms a rule only when it
   it('the rule repo must be one of the grant repos', () => {
     expect(book([grant({ repos: [OTHER] }), ...decided(), learned()]).list()).toEqual([]);
   });
-  it('cached and click presence still never learn', () => {
-    expect(book([grant(), ...decided({ presence: 'cached' }), learned({ presence: 'cached' })]).list()).toEqual([]);
+  // TD-2026-11-29-483 (rebaselined): a cached always learns when its decide row is cached too; click never does
+  it('click presence never learns; cached learns only when the decide row says cached', () => {
+    expect(book([grant(), ...decided({ presence: 'click' }), learned({ presence: 'click' })]).list()).toEqual([]);
+    expect(book([grant(), ...decided({ presence: 'fresh' }), learned({ presence: 'cached' })]).list()).toEqual([]);
+    expect(book([grant(), ...decided({ presence: 'cached' }), learned({ presence: 'cached' })]).list()).toHaveLength(1);
   });
 });
 

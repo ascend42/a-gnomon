@@ -64,6 +64,19 @@ components:
     tests:
       - test/standing-grant.test.ts
   approval-broker:
+    cached-always: >-
+      TD-2026-11-29-483 (8.2.3 slice A; amends S25-C2, B8, G-BRK-05): a
+      permission `always` is cached class on its base (classes.ts); the one
+      gate classes.ts alwaysClassOf raises it to fresh for a repo-edits scope
+      or an alwaysFresh card (RaiseInput.alwaysFresh: a tainted local session,
+      a loop session), irreversible cards stay fresh by flag, destructive tool
+      rules root. The click path never carries an always. A Claude Code MCP
+      card the supervisor offered the per-tool scope on (detail.ccTool, CC_MCP_TOOL)
+      takes {kind:'tool'}; its learned row has no bindHash. The cached prompt
+      names the unlock and the rule. broker.auto takes hsid null (the repin
+      notify row). Standing grants made from a path carry both repo keys
+      (standing-grant.ts legacyRepoKeyOfPath). Test:
+      test/approvals-friction-a.test.ts.
     description: >-
       8.0:loops (gnomon-loops.md §3.1, §3.3): classes.ts rows loop-trust
       {allow root, deny fresh} (never always, never standing, hand-only) and

@@ -22,7 +22,10 @@ export type DecisionClass = 'fresh' | 'cached' | 'root' | 'none';
 
 /** Valid decisions per kind with their base class. */
 export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<CardDecision, DecisionClass>>>>> = Object.freeze({
-  permission: { allow: 'cached', deny: 'cached', always: 'fresh' },
+  // TD-2026-11-29-483 (8.2.3, amends S25-C2 / B8): a permission `always` is CACHED class on its base; the broker raises
+  // it to fresh for a repo-edits scope or an alwaysFresh card (tainted, peer or loop session), irreversible cards are
+  // fresh by flag (below) and a destructive tool always is root (RaiseInput.rootDecisions)
+  permission: { allow: 'cached', deny: 'cached', always: 'cached' },
   budget: { resume: 'fresh', deny: 'fresh' },
   knot: { resolve: 'fresh', deny: 'fresh' },
   tend: { accept: 'fresh', reject: 'fresh' },
@@ -71,8 +74,26 @@ export const M16_RAISABLE_KINDS: readonly CardKind[] = Object.freeze(['permissio
  */
 export const CLICK_KINDS: readonly string[] = Object.freeze(['permission', 'ask-user', 'plan']);
 
-/** Decisions that create a standing rule (B8: never under a cached unlock, never under an arm). */
+/**
+ * Decisions that create a standing rule (B8 as amended by TD-2026-11-29-483: never under a voice arm; `install` never
+ * under a cached unlock; a permission `always` on an exact, prefix, file or non-destructive tool scope may ride the
+ * device's cached unlock, every other `always` takes fresh presence or the root key).
+ */
 export const STANDING_DECISIONS: readonly string[] = Object.freeze(['always', 'install']);
+
+/**
+ * TD-2026-11-29-483 (8.2.3; Aegis floor §3, §7): THE gate for a permission `always`'s class, given its base class
+ * (baseClass or rootDecisions). A cached base stays cached only for an exact, prefix, file or non-destructive tool
+ * scope on a card that is not alwaysFresh (a tainted, peer or loop session); a repo-edits scope (auto-edits by another
+ * name) or an alwaysFresh card raises it to fresh. Irreversible cards are already fresh (baseClass) and a destructive
+ * tool always is already root (rootDecisions), so neither base is lowered. Every other decision passes through.
+ * Shared by the broker (decide) and any later presence path (slice B's click key) so the rule lives in one place.
+ */
+export function alwaysClassOf(base: DecisionClass, decision: string, o: { scopeKind?: string | null; alwaysFresh?: boolean }): DecisionClass {
+  if (decision !== 'always' || base !== 'cached') return base;
+  if (o.alwaysFresh === true || o.scopeKind === 'repo-edits') return 'fresh';
+  return 'cached';
+}
 
 export function validDecisions(kind: string): string[] {
   const t = (KIND_DECISIONS as Record<string, Record<string, DecisionClass>>)[kind];

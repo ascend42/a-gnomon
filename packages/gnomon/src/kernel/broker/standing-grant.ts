@@ -190,6 +190,8 @@ export interface StandingDeps {
   clock?: () => number;
   /** an absolute path to its repo key (repo-hooks.ts repoKeyOf); absent ⇒ only repo keys are accepted */
   repoKeyOfPath?: (abs: string) => string;
+  /** TD-2026-11-29-483: the pre-8.2.3 key of the same path, added beside repoKeyOfPath's (absent ⇒ none) */
+  legacyRepoKeyOfPath?: (abs: string) => string;
   timeoutMs?: number;
   /** told after a grant is minted, used or revoked (the GUI re-reads status on the rows anyway) */
   onChange?: () => void;
@@ -244,7 +246,10 @@ export class StandingGrants implements StandingSeam {
     const repos: string[] = [];
     for (const r of rawRepos) {
       if (typeof r === 'string' && REPO_KEY.test(r)) repos.push(r);
-      else if (typeof r === 'string' && this.#d.repoKeyOfPath && r.startsWith('/') && r.length <= 4096 && !r.includes('\u0000')) repos.push(this.#d.repoKeyOfPath(r));
+      else if (typeof r === 'string' && this.#d.repoKeyOfPath && r.startsWith('/') && r.length <= 4096 && !r.includes('\u0000')) {
+        repos.push(this.#d.repoKeyOfPath(r));
+        if (this.#d.legacyRepoKeyOfPath) repos.push(this.#d.legacyRepoKeyOfPath(r));
+      }
       else throw fail('BAD_REQUEST', 'bad-params', 'each repo is a repo key (sha256:<hex>) or an absolute path');
     }
     const repoSet = [...new Set(repos)].sort();
