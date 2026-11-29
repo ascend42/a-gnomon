@@ -34,11 +34,15 @@ export const RELAY_STDERR_LIMITS = Object.freeze({
 const SECRET_MIN = 6;
 /** at least this much is carried across a forced cut (a URL's userinfo is matched whole) */
 const CARRY_MIN = 512;
-const USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
+// (the scheme is bounded: unbounded, `[a-z][a-z0-9+.-]*` re-scanned the rest of the line from every letter, so a
+// 1 KiB line of letters cost about 500k steps and an 8 MiB stderr spam took seconds to drain (CI, PR #152); real
+// schemes are short, RFC 3986 names none past 32)
+const USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi;
 
 /** A line as it may be kept: URL userinfo and every known secret value replaced. */
 export function redactStderr(line: string, secrets: readonly string[]): string {
-  let out = line.replace(USERINFO, '$1***@');
+  // (no '://' in the line, no URL userinfo to find: the scan is skipped)
+  let out = line.includes('://') ? line.replace(USERINFO, '$1***@') : line;
   for (const v of secrets) if (v.length >= SECRET_MIN) out = out.split(v).join('***');
   return out;
 }
