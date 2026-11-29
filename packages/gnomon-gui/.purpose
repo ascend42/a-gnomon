@@ -2245,6 +2245,19 @@ components:
     tests:
       - test/dictation.test.ts
       - test/dictation-caret.test.ts
+  gui-stack-pile:
+    description: >-
+      #gui-stack-pile (T-2026-11-27-003) - static/styles.css .pile: in the
+      night theme the folded pile's sheets keep the fold under-shadow
+      (3px 4px 0 -1px --fold, no blur), and a folded sheet lying on another
+      adds a 5px band in its own --sheet fill: with no shadow at night the
+      title line of the card behind showed in the sliver a tilted sheet
+      leaves ("Allow Bash" between cards). Fanned, nothing changes.
+    path: static/styles.css
+    type: style
+    tags: [gnomon, gui, night-theme, stack]
+    tests:
+      - test/pile-night.test.ts
   gui-chrome-temp:
     description: >-
       #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -

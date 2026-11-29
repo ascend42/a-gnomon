@@ -358,6 +358,12 @@ html, body {
   transition: margin var(--reflow) cubic-bezier(.2, .8, .2, 1), transform var(--reflow), top var(--reflow);
 }
 [data-theme="night"] .card { border: 1px solid var(--rule); border-left: var(--edge-w) solid var(--edge, var(--key-edge)); }
+/* T-2026-11-27-003: in the folded pile the night sheet keeps the fold under-shadow (--fold, no blur): with no shadow
+   at all, the next card's title line showed in the sliver a tilted sheet leaves above it ("Allow Bash" between cards) */
+[data-theme="night"] .pile .card { box-shadow: 3px 4px 0 -1px var(--fold); }
+/* (a sheet that lies on another also covers the deepest part of that sliver, the tilt's far corner, in the sheet's
+   own fill: over the sheet under it it does not show) */
+[data-theme="night"] .pile:not(:hover):not(:focus-within):not(.fan):not(.open) .card:has(+ .card) { box-shadow: 3px 4px 0 -1px var(--fold), 0 5px 0 0 var(--sheet); }
 .card.kind-knot { --edge: var(--knot-edge); }
 .card.failed { --edge: var(--fail-edge); }
 .card.kind-gate-class, .card.held { --edge: var(--warn-edge); }
