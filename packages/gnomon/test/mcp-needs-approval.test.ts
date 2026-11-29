@@ -20,6 +20,7 @@ import { prepareRelaySpawn, type RelaySpawnContext } from '../src/kernel/modhost
 import { ModMcpRelay, RelayRefused } from '../src/kernel/modhost/mcp-relay.js';
 import { RelayStderr } from '../src/kernel/modhost/mcp-relay-stderr.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { privateTmpRoot } from './daemon-helpers.js';
 import { waitFor } from './session-helpers.js';
 
@@ -171,11 +172,13 @@ describe('NEEDS APPROVAL: a declared write root with no pin (T-2026-11-29-008)',
     expect(spec.grant.credentials).toEqual(['git']);
     // with the floor withheld (SIP off, as on the macos-15 CI runner) the spawn gets past needs-approval and every pin
     // check and is refused only for the floor: the plan is the extended one
+    // (on linux the floor fails earlier, on the macOS probe: only darwin can name SIP)
     const e = await prepareRelaySpawn(spec, { ...t.ctx(), sip: () => false }, 1).catch((x: unknown) => x);
-    expect(e).toBeInstanceOf(Error);
-    expect((e as RelayRefused).cause).toBeUndefined();
-    expect(String((e as Error).message) + JSON.stringify(e)).toMatch(/sip/i);
-    expect(String((e as Error).message)).not.toContain('needs your approval');
+    expect(e).toBeInstanceOf(LifecycleRefusal);
+    expect(e).not.toBeInstanceOf(RelayRefused);
+    expect((e as LifecycleRefusal).reason).toBe('sandbox-unavailable');
+    expect((e as LifecycleRefusal).detail.profile).toBe('mod-mcp');
+    if (process.platform === 'darwin') expect((e as LifecycleRefusal).detail.floor).toBe('sip');
     expect(t.spawned).toHaveLength(0);
   });
 
