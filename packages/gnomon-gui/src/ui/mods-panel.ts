@@ -239,10 +239,33 @@ export function paintMods(doc: MiniDoc, body: { firstChild: unknown; removeChild
   add.appendChild(h(doc, 'p', { class: 'meta settings-how' }, 'The terminal form of every key here: gnomon mod install | link | pause | start | uninstall | config.'));
 }
 
-/** Split an arguments field on spaces, keeping "quoted" or 'quoted' runs whole. */
+/**
+ * Split an arguments field on spaces, keeping "quoted" or 'quoted' runs whole. Adjacent pieces join into one arg,
+ * shell-style (`"it's"'"'` is `it's"`), so every list quoteArgs writes reads back the same (T-2026-11-28-006). A quote
+ * with no closing partner is a plain character.
+ */
 export function splitArgs(s: string): string[] {
   const out: string[] = [];
-  for (const m of s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]!);
+  let cur: string | null = null;
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i]!;
+    if (/\s/.test(c)) {
+      if (cur !== null) out.push(cur);
+      cur = null;
+      i++;
+      continue;
+    }
+    const close = c === '"' || c === "'" ? s.indexOf(c, i + 1) : -1;
+    if (close > i) {
+      cur = (cur ?? '') + s.slice(i + 1, close);
+      i = close + 1;
+    } else {
+      cur = (cur ?? '') + c;
+      i++;
+    }
+  }
+  if (cur !== null) out.push(cur);
   return out;
 }
 

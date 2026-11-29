@@ -27,7 +27,10 @@ components:
       S1.4 E-fix (T-2026-11-27-006): after the person's undo of an agent's
       restyle and re-word the board draws no countermark and no words sign,
       and the redo brings both back (the preview stand-in writes undo.prior as
-      the mod does; test/board-e3-app.test.ts). Mika's copy: the sandbox line
+      the mod does; test/board-e3-app.test.ts). T-2026-11-27-010 L-1: the
+      stand-in's undo packing stops with more when a mark fits a row alone but
+      not the call's bytes left, as the mod does; only a mark that fits no row
+      alone is refused (test/preview-undo-pack.test.ts). Mika's copy: the sandbox line
       reads 'this Mac can’t sandbox it'.
       S1.4 D-list pass (design hands_foot.overflow, T-2026-11-26-004): the
       hands foot's '+<k> ▾' key (ui/board-leaf.ts moreKey, drawHandsMenu):
@@ -2468,7 +2471,10 @@ components:
       (Set up <ready> + Review the rest in Mods, or Open Mods); open(mod)
       scrolls to and focuses the row; focus returns to Review first on Cancel;
       the review form leads with the scope note and groups source, command and
-      env; the setup key comes first and Configure steps aside. core/mods.ts (PURE):
+      env; the setup key comes first and Configure steps aside. T-2026-11-28-006:
+      quoteArgs and splitArgs are shell-style (adjacent quoted pieces join, an
+      unclosed quote is plain), so an arg holding both ' and " round-trips and
+      an untouched args field sends nothing. core/mods.ts (PURE):
       modsViewOf(status, stack cards) gives installed / available / pending;
       request builders for request.mod.install|link|pause|start|uninstall|
       config; folderPathError; configRequest (only manifest-declared fields,

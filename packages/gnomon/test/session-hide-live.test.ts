@@ -88,6 +88,29 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     expect(await r.names().hide(ASKER, { hsid, hidden: true })).toMatchObject({ changed: true });
   }, 60_000);
 
+  it('T-2026-11-28-007: a second resume of the same hsid while the first is in preflight is refused, and the hsid stays starting', async () => {
+    const hsid = 'hsid:v1:01J000000000000000000000R2';
+    const input = { hsid, uuid: '0b6c1c5e-8f3a-4d2e-9a77-2f1d3c4b5a69', drainedEventId: 'ev:01J00000000000000000000000', drainedAt: new Date().toISOString(), outcome: 'clean', principal: HUMAN, principalClass: 'human', layersHash: 'sha256:00', gitHash: null, permit: null };
+    let second: Promise<string> | null = null;
+    let stateAfterSecond: string | null = null;
+    const r = rig(async (kind, p) => {
+      if (kind === 'session.open' && p.hsid === hsid && !second) {
+        // the first resume is in preflight (its session.open row is being committed): a second one arrives
+        second = r.sup.resume({ ...input, cwd: w.cwd } as never).then(() => 'opened', (e: unknown) => `refused:${(e as Error).message}`);
+        await second;
+        stateAfterSecond = r.sup.liveStateOf(hsid);
+      }
+    });
+    const first = await r.sup.resume({ ...input, cwd: w.cwd } as never).then(() => 'opened', () => 'refused');
+    expect(await second).toMatch(/^refused:.*already resumed/);
+    expect(stateAfterSecond).toBe('starting'); // the second's settling never cleared the first's claim
+    expect(r.rows.filter((x) => x.kind === 'session.open' && x.payload.hsid === hsid)).toHaveLength(1);
+    expect(first).toBe('refused'); // no carried permit: the re-attribution refuses it
+    expect(r.sup.liveStateOf(hsid)).not.toBe('starting');
+    // the claim is released: a later resume runs its own preflight again (and is refused there, not as claimed)
+    expect(await r.sup.resume({ ...input, cwd: w.cwd } as never).then(() => 'opened', (e: unknown) => (/already resumed/.test((e as Error).message) ? 'claimed' : 'refused'))).toBe('refused');
+  }, 60_000);
+
   it('Aegis I-2: a hide arriving at the session.exited commit, while the supervisor\'s exit path is still queued, is accepted', async () => {
     let atExit: unknown = null;
     let stateAtExit: string | null = null;
