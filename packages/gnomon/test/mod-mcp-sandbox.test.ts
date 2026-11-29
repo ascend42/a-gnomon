@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
@@ -116,7 +117,10 @@ describe('the mod-mcp policy derivation (one builder)', () => {
     }
   });
   it('the server PATH is filtered: empty, relative and session-writable entries (realpath\'d, either way round) are dropped, the command dir leads', () => {
-    const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-path-')));
+    // the fixture lives OUTSIDE every shared temp dir (os.tmpdir() is /tmp on Linux), so a dropped /tmp is dropped as temp
+    const base = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '.cache');
+    fs.mkdirSync(base, { recursive: true });
+    const t = fs.realpathSync(fs.mkdtempSync(path.join(base, 'gnomon-path-')));
     try {
       const root = path.join(t, 'repo');
       const tool = path.join(t, 'tools', 'bin');
@@ -125,14 +129,15 @@ describe('the mod-mcp policy derivation (one builder)', () => {
       fs.symlinkSync(path.join(root, 'bin'), path.join(t, 'alias'));
       const p = serverPath(['', 'rel/bin', '.', path.join(root, 'bin'), path.join(t, 'alias'), t, '/tmp', '/private/tmp/x', '/opt/homebrew/bin', '/usr/bin', '/usr/bin', '/bin'].join(':'), path.join(tool, 'srv'), [root]);
       // t itself is an ancestor of the root (dropped); /tmp and /private/tmp are the shared temp (always session-writable)
-      expect(p).toBe([tool, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'));
+      // /usr/bin and /bin by their realpaths, deduped (merged-usr Linux: /bin is /usr/bin)
+      expect(p).toBe([...new Set([tool, '/opt/homebrew/bin', fs.realpathSync('/usr/bin'), fs.realpathSync('/bin')])].join(':'));
       // a command inside a session-writable path does not lead PATH
       expect(serverPath('/usr/bin', path.join(root, 'bin', 'srv'), [root])).toBe('/usr/bin');
       // a bare command name adds nothing
       expect(serverPath('/usr/bin', 'srv', [root])).toBe('/usr/bin');
       // the launch env cannot put PATH back
       const env = modMcpEnv({ sessionEnv: { PATH: `${path.join(root, 'bin')}:/usr/bin` }, userHome: '/h', modName: 'm', command: '/bin/sh', sessionWritable: [root], launchEnv: { PATH: `${path.join(root, 'bin')}:/usr/bin` }, projectDir: root, extended: false });
-      expect(env.PATH).toBe('/bin:/usr/bin');
+      expect(env.PATH).toBe([...new Set([fs.realpathSync('/bin'), fs.realpathSync('/usr/bin')])].join(':'));
     } finally {
       fs.rmSync(t, { recursive: true, force: true });
     }

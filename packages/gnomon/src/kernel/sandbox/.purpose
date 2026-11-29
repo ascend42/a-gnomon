@@ -51,7 +51,8 @@ components:
       marker, so a relayed server knows it is sandboxed; no launch-env
       GNOMON_* name is ever kept, and GNOMON_HSID is never passed), PATH =
       serverPath(): the session PATH less empty, relative and realpath'd
-      entries overlapping a session-writable path either way round, the
+      entries overlapping a session-writable path either way round (the
+      shared temp dirs by their host names too: /tmp, /var/tmp), the
       realpath'd command dir first (a filter, not a pin; attack-tested with
       planted `open`s under sandbox-exec),
       CLAUDE_PROJECT_DIR = the worktree else the cwd, git hooks

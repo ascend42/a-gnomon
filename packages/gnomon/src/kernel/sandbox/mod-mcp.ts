@@ -170,7 +170,8 @@ const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b.en
 
 /** The server's PATH: the session PATH less empty, relative and session-writable entries (realpath'd), command dir first. */
 export function serverPath(sessionPath: string | undefined, command: string, sessionWritable: readonly string[]): string {
-  const writable = [...sessionWritable, ...WRITE_TEMP_PATHS].map((w) => realpathLoose(w));
+  // the shared temp dirs by their host names too (/tmp, /var/tmp: /private/… on darwin, themselves on Linux)
+  const writable = [...sessionWritable, ...WRITE_TEMP_PATHS, '/tmp', '/var/tmp'].map((w) => realpathLoose(w));
   const keep = (dir: string): string | null => {
     if (!dir || !path.isAbsolute(dir)) return null;
     const real = realpathLoose(dir);
