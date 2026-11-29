@@ -199,6 +199,11 @@ export interface DimSessionStatus extends DimLiveStatus {
    * the HASH matched. False when the hash differed too (only the mismatch line), or no point compared yet.
    */
   attrOff: boolean;
+  /**
+   * A `dim.select` waits (at the stamp gate or the limiter) or flies: true from `select()` taking it until its answer.
+   * A selection is never counted in `pending` (it is not an edit), so this is the only word that one is on its way.
+   */
+  selecting: boolean;
 }
 
 /**
@@ -381,6 +386,8 @@ export class DimSession {
   #checkDue = false;
   /** dim.select: the one in flight, and the latest wanted after it (latest wins) */
   #selectFlying = false;
+  /** the ids of the `dim.select` waiting or flying (as JSON), while `#selectFlying` */
+  #selectFlyingKey: string | null = null;
   #selectNext: { ids: string[]; g: Gesture } | null = null;
   #selectSent: string | null = '[]';
   /** S1.4 E3: the standing notices (kept by DimSessions across a rebuild) */
@@ -663,7 +670,7 @@ export class DimSession {
   status(): DimSessionStatus {
     const store = this.#x.deps.store;
     const head = store.stateAt(this.dim);
-    return { ...this.#live.status(), dim: this.dim, hsid: this.hsid, phase: this.#phase, title: head.title, seq: head.seq, partial: this.#partial, dropped: store.stats().dropped, verified: this.#verified, checkedSeq: this.#checkedSeq, readOnly: this.#readOnly, attr: this.#attr, checkDue: this.#checkDue, attrOff: this.#attrOff };
+    return { ...this.#live.status(), dim: this.dim, hsid: this.hsid, phase: this.#phase, title: head.title, seq: head.seq, partial: this.#partial, dropped: store.stats().dropped, verified: this.#verified, checkedSeq: this.#checkedSeq, readOnly: this.#readOnly, attr: this.#attr, checkDue: this.#checkDue, attrOff: this.#attrOff, selecting: this.#selectFlying || this.#selectNext !== null };
   }
 
   get alive(): boolean {
@@ -994,6 +1001,9 @@ export class DimSession {
     const list = [...new Set(ids.filter((id) => typeof id === 'string'))].slice(0, 64);
     const key = JSON.stringify(list);
     if (key === this.#selectSent && !this.#selectFlying) return;
+    // the same selection as the one already on its way: it is the latest, so nothing after it is worth sending
+    // (a press on the mark a drag's release just selected sent it twice when that first select still waited)
+    if (this.#selectFlying && key === this.#selectFlyingKey) return void (this.#selectNext = null);
     const g = gestureOf(cause, Date.now());
     if (!g) return;
     this.#selectNext = { ids: list, g };
@@ -1008,6 +1018,7 @@ export class DimSession {
     this.#selectNext = null;
     this.#selectFlying = true;
     const key = JSON.stringify(next.ids);
+    this.#selectFlyingKey = key;
     void this.#command(next.g, 'dim.select', { ids: next.ids })
       .then((r) => {
         if (isPlainObject(r) && r.ok === true) this.#selectSent = key;
@@ -1015,6 +1026,7 @@ export class DimSession {
       .catch(() => undefined)
       .finally(() => {
         this.#selectFlying = false;
+        this.#selectFlyingKey = null;
         this.#pumpSelect();
       });
   }

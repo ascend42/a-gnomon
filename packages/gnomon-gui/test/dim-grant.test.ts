@@ -261,6 +261,37 @@ describe('S1.4 P4b dim.select: lowest priority, latest wins, per hsid', () => {
     expect(w.of('dim.select').map((c) => c.args.ids)).toEqual([[ULID(1)], [ULID(3)]]);
     for (const c of w.of('dim.select')) expect(c.args.focus).toEqual({ hsid: A });
   });
+
+  it('the same selection while it is on its way is not sent again; `selecting` says one is on its way until its answer', async () => {
+    const w = world({ attached: [A, B] });
+    const { s } = await opened(w);
+    w.hold();
+    expect(s.status().selecting).toBe(false);
+    s.select([ULID(1)], press('pointerup'));
+    expect(s.status().selecting).toBe(true);
+    await flush(DIM_SEND_LIMITS.gapMs * 2);
+    expect(w.of('dim.select')).toHaveLength(1);
+    // a press on the mark the release just selected: the same ids, the first not answered yet
+    s.select([ULID(1)], press('pointerup'));
+    expect(s.status().selecting).toBe(true);
+    w.answer(w.of('dim.select')[0]!);
+    await flush(DIM_SEND_LIMITS.gapMs * 2);
+    expect(w.of('dim.select')).toHaveLength(1);
+    expect(s.status().selecting).toBe(false);
+    // an intermediate selection then the one in flight again: the latest is the one already on its way
+    s.select([ULID(2)], press('pointerup'));
+    await flush(DIM_SEND_LIMITS.gapMs * 2);
+    s.select([ULID(3)], press('pointerup'));
+    s.select([ULID(2)], press('pointerup'));
+    w.answer(w.of('dim.select')[1]!);
+    await flush(DIM_SEND_LIMITS.gapMs * 2);
+    expect(w.of('dim.select').map((c) => c.args.ids)).toEqual([[ULID(1)], [ULID(2)]]);
+    expect(s.status().selecting).toBe(false);
+    // a different selection still goes
+    s.select([ULID(3)], press('pointerup'));
+    await flush(DIM_SEND_LIMITS.gapMs * 2);
+    expect(w.of('dim.select').map((c) => c.args.ids)).toEqual([[ULID(1)], [ULID(2)], [ULID(3)]]);
+  });
 });
 
 describe('S1.4 P4b the hash point after an agent turn (Aegis C2.6) and the arrival line', () => {
