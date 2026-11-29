@@ -48,8 +48,10 @@ const rectSettled = (): unknown[] => [{ until: `${CUR}.session.view().nodes.size
 /** when the stack or the pinned zone was last re-laid out (app.ts clears and refills them), and the wait until a card key takes a press again */
 const stackWatch = { read: `(globalThis.__stackAt = performance.now(), (() => { const o = new MutationObserver(() => (globalThis.__stackAt = performance.now())); for (const id of ['stack', 'pinned']) { const e = document.getElementById(id); if (e) o.observe(e, { childList: true }); } })(), 1)`, as: 'stackWatch' };
 const stackQuiet = { until: `performance.now() - globalThis.__stackAt >= 320`, as: 'the card keys past the re-layout guard (300ms)' };
-/** T-2026-11-28-009: no frame waits: every mod.command sent has been answered, after the frames that may still send one (a release reads the selection one frame later) */
-const settled = (as: string): unknown[] => [{ await: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', as: `${as}-frames` }, { until: `${A}.kernel.__out.size === 0 && (!${CUR} || ${CUR}.session.status().pending === 0)`, as, timeoutMs: 15_000 }];
+/** T-2026-11-28-009: no frame waits: every mod.command sent has been answered, after the frames that may still send one (a release reads the selection one frame later), and no dim.select is on its way (one waiting at the stamp gate or the limiter is not on the wire yet: `selecting`) */
+const settled = (as: string): unknown[] => [{ await: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', as: `${as}-frames` }, { until: `${A}.kernel.__out.size === 0 && (!${CUR} || (${CUR}.session.status().pending === 0 && !${CUR}.session.status().selecting))`, as, timeoutMs: 15_000 }];
+/** a CPU slowdown for every test here that names none (Emulation.setCPUThrottlingRate): `GNOMON_CPU_THROTTLE=6` reproduces a slow CI runner's timing */
+const THROTTLE = Number(process.env.GNOMON_CPU_THROTTLE ?? 0) || 0;
 const SHOTS = process.env.GNOMON_SHOTS_DIR ?? '';
 const keepShot = (name: string, png: Buffer): void => {
   if (!SHOTS) return;
@@ -63,6 +65,8 @@ const type = (s: string): unknown[] => [...s].map((k) => ({ key: k, settle: 25 }
 const BOARD_UP = `(() => { const c = ${CUR}; if (!c) return false; const hd = c.leaf.handle(); return c.leaf.state() !== 'loading' && !!hd && hd.isAlive() && c.session.status().phase !== 'opening'; })()`;
 const typeBoard = [{ press: '#composer-text' }, ...type('/board'), { key: 'Enter' }, { until: BOARD_UP, as: 'the board open after /board', timeoutMs: 30_000 }, { wait: 300 }];
 const drawRect = [{ press: '.bd-host [data-key="tool:rect"]' }, { drag: [[250, 200], [290, 225], [330, 250]] }, { wait: 500 }];
+/** the link is down and the leaf is held still by it (kernel.close() reaches the page by its own events) */
+const linkDown = (as: string): unknown[] => [{ read: `(${A}.down(), 1)`, as }, { until: `(() => { const l = document.querySelector('.bd-host .bd-leaf'); return !!l && l.dataset.inert === 'link-down' && ${CUR}.session.status().link === 'down'; })()`, as: `${as}: the leaf held still`, timeoutMs: 15_000 }];
 const foldByEsc = [{ press: '.bd-host .bd-head .spacer' }, { key: 'Escape' }, { wait: 900 }];
 /* #gui-board-turn: the focused session, turns driven as the kernel would write them, and what the strip shows */
 const HS = `document.querySelector('#session-list .session-row.active').dataset.hsid`;
@@ -141,7 +145,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   }, 60_000);
   afterAll(() => p.close());
   const real = async (actions: unknown[], o: { shot?: string; fixture?: string; theme?: string; width?: number; height?: number; cpuThrottle?: number } = {}): Promise<Record<string, unknown>> => {
-    const r = (await shootLeaf({ chrome, url: `${fixtureUrl(p.url, o.fixture ?? 'desk', o.theme ?? 'day', 'off')}&dim=1`, width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 60_000, cpuThrottle: o.cpuThrottle ?? 0, actions: [ERRORS, COUNT, ...actions, { read: 'globalThis.__errs', as: 'errors' }] })) as { png: Buffer; acted: Record<string, unknown> };
+    const r = (await shootLeaf({ chrome, url: `${fixtureUrl(p.url, o.fixture ?? 'desk', o.theme ?? 'day', 'off')}&dim=1`, width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 60_000, cpuThrottle: o.cpuThrottle ?? THROTTLE, actions: [ERRORS, COUNT, ...actions, { read: 'globalThis.__errs', as: 'errors' }] })) as { png: Buffer; acted: Record<string, unknown> };
     if (o.shot) keepShot(o.shot, r.png);
     return r.acted;
   };
@@ -238,9 +242,9 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
   it('the link goes while a text is being typed: the field stays open, Esc does not lose the words, the fold is not said saved; back up, the words return only into a text the person opens, and their own press commits them', async () => {
     const a = await real(
       [
-        ...typeBoard, ...drawRect, facts('before'),
-        { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 300 }, ...type('held'), facts('typing'),
-        { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'),
+        ...typeBoard, ...drawRect, ...rectSettled(), facts('before'),
+        { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 300 }, ...settled('the text press answered'), ...type('held'), facts('typing'),
+        ...linkDown('down'), { wait: 500 }, facts('down'),
         { key: 'Escape' }, { wait: 300 }, facts('esc-down'), ...type('!'), { wait: 200 }, facts('typed-down'),
         { press: '#reconnect-btn' }, { wait: 3000 }, facts('back'),
         { press: '.bd-host [data-key="tool:text"]' }, { at: [420, 120], press: true }, { wait: 600 }, facts('reopened-text'),
@@ -250,14 +254,18 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const f = (k: string): Facts => a[k] as Facts;
     if (process.env.GNOMON_DEBUG) console.log(JSON.stringify(a, null, 1));
     expect(a.errors).toEqual([]);
-    expect(f('typing')).toMatchObject({ field: 'held', nodes: 1, frames: 2 });
+    // the rect's op and its selection are settled first (rectSettled: dim.open, dim.op, dim.select, exactly; a drag's
+    // release alone sent its select or dropped it by a race with a frame, so this test held 2 frames or 3), and the
+    // text press that takes the rect out of the selection says so once (dim.select [])
+    expect(f('before')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'] });
+    expect(f('typing')).toMatchObject({ field: 'held', nodes: 1, frames: 4, cmds: ['dim.open', 'dim.op', 'dim.select', 'dim.select'] });
     // down: held still, the field still open with its words, nothing sent; the line says the words are held
-    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', link: 'down', field: 'held', frames: 2, line: KEEP_COPY.wordsHeld });
+    expect(f('down')).toMatchObject({ open: true, inert: 'link-down', link: 'down', field: 'held', frames: 4, line: KEEP_COPY.wordsHeld });
     // (nothing is coming by itself here: the line says "Not connected", as the Reconnect dialog does)
     expect(KEEP_COPY.wordsHeld).toMatch(/^Not connected/);
     // Esc does not end the edit: the words are there, and the line says so
-    expect(f('esc-down')).toMatchObject({ open: true, field: 'held', line: KEEP_COPY.wordsHeld, frames: 2 });
-    expect(f('typed-down')).toMatchObject({ field: 'held!', frames: 2 });
+    expect(f('esc-down')).toMatchObject({ open: true, field: 'held', line: KEEP_COPY.wordsHeld, frames: 4 });
+    expect(f('typed-down')).toMatchObject({ field: 'held!', frames: 4 });
     // back: a NEW leaf on the new connection; nothing was committed; the line never says everything is saved
     expect(f('back')).toMatchObject({ open: true, link: 'up', inert: '', nodes: 1, texts: [], field: null, sameAsMod: true, line: KEEP_COPY.wordsWait });
     expect(f('back').line).not.toMatch(/everything here is saved/);
@@ -307,11 +315,11 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     const KEYS: Array<Record<string, unknown>> = [{ key: 'a', meta: true }, { key: 'Delete' }, { key: 'Backspace' }, { key: 'ArrowRight' }, { key: 'ArrowDown' }, { key: 'r' }, { key: 'o' }, { key: 't' }, { key: 'n' }, { key: '2' }, { key: '7' }, { key: 'd', meta: true }, { key: 'z', meta: true }, { key: 'z', meta: true, shift: true }, { key: 'v', meta: true, commands: ['paste'] }, { key: 'x', meta: true, commands: ['cut'] }, { key: 'Enter' }, { key: ' ' }];
     const press = (tag: string) => KEYS.flatMap((k, i) => [{ ...k, settle: 90 }, { read: ENGINE, as: `${tag}${i}` }, facts(`${tag}f${i}`)]);
     const hold = why === 'link-down'
-      ? [{ read: `(${A}.down(), 1)`, as: 'held' }, { wait: 500 }]
+      ? [...linkDown('held'), { wait: 500 }]
       // a board with a mark that then opens out of date: folded, the mod made to answer a wrong hash, reopened
-      : [...foldByEsc, { read: lie, as: 'held' }, { key: 'b', alt: true }, { wait: 2500 }];
+      : [...foldByEsc, { read: lie, as: 'held' }, { key: 'b', alt: true }, { until: `${BOARD_UP} && ${CUR}.session.status().readOnly`, as: 'the board reopened out of date', timeoutMs: 30_000 }, { wait: 500 }, ...settled('the reopen answered')];
     const a = await real([
-      ...typeBoard, ...drawRect, { press: '.bd-host [data-key="tool:select"]' }, { at: [290, 225], press: true }, { wait: 200 }, { read: ENGINE, as: 'drawn' },
+      ...typeBoard, ...drawRect, ...rectSettled(), { read: ENGINE, as: 'drawn' },
       ...hold, facts('heldFacts'), { read: ENGINE, as: 'before' },
       // focus where the engine's own canvas is (its container keeps focus from the press before the hold, or takes this one)
       { read: `(() => { const c = ${CUR}; c.leaf.handle().focus(); return document.activeElement ? document.activeElement.className : null; })()`, as: 'focusOn' },
@@ -352,9 +360,18 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
     }
   }, 180_000);
 
+  it('a selection the mod has taken is not sent again: a second real press on the selected rect sends no dim.select (a drag\'s release that sent its select made every exact frame count one high)', async () => {
+    const a = await real([...typeBoard, ...drawRect, ...rectSettled(), facts('once'), { at: [250, 225], press: true }, ...settled('the second press'), facts('twice'), { at: [250, 225], press: true }, ...settled('the third press'), facts('thrice')]);
+    const f = (k: string): Facts => a[k] as Facts;
+    expect(a.errors).toEqual([]);
+    expect(f('once')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0 });
+    expect(f('twice')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'], nodes: 1, marks: 1, pending: 0 });
+    expect(f('thrice')).toMatchObject({ frames: 3, cmds: ['dim.open', 'dim.op', 'dim.select'] });
+  }, 120_000);
+
   it('held still, the leaf still folds (Esc and the esc key) and a fold while down is not a close; with nothing pending the line is "Reconnecting" alone', async () => {
     const a = await real(
-      [...typeBoard, ...drawRect, ...rectSettled(), { read: `(${A}.down(), 1)`, as: 'down' }, { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
+      [...typeBoard, ...drawRect, ...rectSettled(), ...linkDown('down'), { wait: 500 }, facts('down'), { read: `(document.querySelector('.bd-host .bd-head .key:last-child').click(), document.querySelector('.bd-host .bd-leaf').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), 1)`, as: 'synthetic' }, { wait: 400 }, facts('untrusted'), { key: 'Escape' }, { wait: 500 }, facts('folded')],
     );
     const f = (k: string): Facts => a[k] as Facts;
     expect(a.errors).toEqual([]);
@@ -907,7 +924,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the r
       { read: focus('Resolve'), as: 'fResolve' }, { key: ' ', settle: 500 }, { read: state, as: 'sResolve' },
     ];
     const without = await real([{ read: state, as: 's0' }, ...acts]);
-    const withBoard = await real([...typeBoard, ...drawRect, facts('before'), { read: state, as: 's0' }, ...acts, facts('after')]);
+    const withBoard = await real([...typeBoard, ...drawRect, { until: `${CUR}.session.view().nodes.size === 1`, as: 'the rect drawn', timeoutMs: 15_000 }, ...settled('the rect answered'), facts('before'), { read: state, as: 's0' }, ...acts, facts('after')]);
     if (process.env.GNOMON_DEBUG) console.log('CARD', JSON.stringify(without));
     expect(without.errors).toEqual([]);
     expect(withBoard.errors).toEqual([]);
