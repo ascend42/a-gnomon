@@ -436,6 +436,11 @@ flows:
       (SIGTERM, grace, SIGKILL re-sent at each poll) and the row says tree exited +
       treeDetail 'group-reaped-after-exit' (or alive + 'group-survived-exit');
       both lanes (session, local-runner); win32 (unprobeable) unchanged.
+      "Reaped" means killed: a killed member is init's zombie until init
+      reaps it, and on darwin a zombie-only group answers kill(-pgid, 0)
+      with EPERM (probe 'foreign', not 'alive'), so the row can land
+      before the pid leaves the table; Linux reports the zombie as alive
+      and the poll waits for init.
       stopAll takes ONE snapshot for all its children (T-2026-10-19-011),
       not one `ps` per child; a single stop takes its own.
       T-2026-10-19-009 item 3 (readiness handshake, Orca Adopt 3): the
