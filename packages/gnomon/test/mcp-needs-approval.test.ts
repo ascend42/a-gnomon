@@ -19,6 +19,7 @@ import { writePause } from '../src/kernel/modhost/control.js';
 import { prepareRelaySpawn, type RelaySpawnContext } from '../src/kernel/modhost/mcp-relay-spawn.js';
 import { ModMcpRelay, RelayRefused } from '../src/kernel/modhost/mcp-relay.js';
 import { RelayStderr } from '../src/kernel/modhost/mcp-relay-stderr.js';
+import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { privateTmpRoot } from './daemon-helpers.js';
 import { waitFor } from './session-helpers.js';
 
@@ -158,14 +159,34 @@ describe('NEEDS APPROVAL: a declared write root with no pin (T-2026-11-29-008)',
     expect(t.setup.approvedAtOf('gnomon.neurons')).toBe('2026-11-29T18:00:00.000Z');
   });
 
-  it.skipIf(process.platform !== 'darwin')('starting a session after allow spawns the server extended (pins and sign-in)', async () => {
+  it('after allow, the next session plans the server extended (pins and sign-in), never refused needs-approval', async () => {
     const t = rig();
     expect(await t.setup.reapprove('gnomon.neurons', 'needs your approval: its vault folder and git sign-in', { cause: 'needs-approval' })).toBeTruthy();
     await t.decide(0, 'allow');
     const spec = t.specOf();
     expect(spec.ungranted).toEqual([]);
+    expect(spec.approval).toBeUndefined();
     expect(spec.extended).toBe(true);
+    expect(spec.grant.writeRoots.map((w) => [w.env, w.real])).toEqual([['NEURONS_VAULT', t.vault]]);
     expect(spec.grant.credentials).toEqual(['git']);
+    // with the floor withheld (SIP off, as on the macos-15 CI runner) the spawn gets past needs-approval and every pin
+    // check and is refused only for the floor: the plan is the extended one
+    const e = await prepareRelaySpawn(spec, { ...t.ctx(), sip: () => false }, 1).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(Error);
+    expect((e as RelayRefused).cause).toBeUndefined();
+    expect(String((e as Error).message) + JSON.stringify(e)).toMatch(/sip/i);
+    expect(String((e as Error).message)).not.toContain('needs your approval');
+    expect(t.spawned).toHaveLength(0);
+  });
+
+  // the real spawn needs the mod-mcp floor (macOS 15+, SIP enabled: the real probe by design, Aegis 1(b)), as the other
+  // real-spawn relay tests do (mod-mcp-sandbox, mod-mcp-relay-neurons.e2e); a CI runner with SIP off skips it
+  it.skipIf(!darwinFloor().ok)('starting a session after allow spawns the server extended (pins and sign-in)', async () => {
+    const t = rig();
+    expect(await t.setup.reapprove('gnomon.neurons', 'needs your approval: its vault folder and git sign-in', { cause: 'needs-approval' })).toBeTruthy();
+    await t.decide(0, 'allow');
+    const spec = t.specOf();
+    expect(spec.extended).toBe(true);
     const r = await prepareRelaySpawn(spec, t.ctx(), 1);
     cleanups.push(() => r.child.emit('exit', 0, null));
     expect(t.spawned).toHaveLength(1);
