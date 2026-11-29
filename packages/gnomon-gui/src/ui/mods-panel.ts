@@ -21,7 +21,7 @@
  *     banner at the top sends every one-press mod on one grouped card.
  */
 import { RpcError, type GnomonClient, type ShownRefusal } from '../core/client.js';
-import { bannerKey, bannerText, configRequest, configurable, deskText, folderPathError, installRequest, linkRequest, mcpText, modsViewOf, offerFacts, oneTapOffer, projectRowText, quoteArgs, pauseRequest, resultText, reviewOffers, setupBanner, SETUP_COPY, setupRequest, startRequest, stateText, uninstallRequest, type ConfigForm, type InstalledMod, type ModPending, type ModRequest, type ModsView } from '../core/mods.js';
+import { approveRequest, bannerKey, bannerText, configRequest, configurable, deskText, failureWords, folderPathError, installRequest, linkRequest, mcpText, modsViewOf, offerFacts, oneTapOffer, projectRowText, quoteArgs, pauseRequest, resultText, reviewOffers, setupBanner, SETUP_COPY, setupRequest, startRequest, stateText, uninstallRequest, type ConfigForm, type InstalledMod, type ModPending, type ModRequest, type ModsView } from '../core/mods.js';
 import { h, type MiniDoc, type MiniEl } from '../core/render.js';
 import { FolderField, fieldView, type FolderFieldView } from '../core/folder-field.js';
 import { focusFolder, folderFieldEl, routeFolderPress } from './folder-field.js';
@@ -166,6 +166,8 @@ function installedEl(doc: MiniDoc, m: InstalledMod, ui: ModsUi): MiniEl {
   for (const o of (m.mcp?.launch === 'needs-config' ? m.mcp.setup : []).filter((x) => x.problem)) row.appendChild(h(doc, 'p', { class: 'meta mod-offer-off', 'aria-disabled': 'true' }, o.source === 'project' ? projectRowText(o.name) : `your ${o.name} server (${o.source}) can't be copied: ${o.problem}`));
   // #mod-mcp-relay: the kernel's own words for a server it refused to start (the setup card is raised again when it can be)
   if (m.mcp?.relayRefused) row.appendChild(h(doc, 'p', { class: 'meta mod-result fail', role: 'status' }, `not started: ${m.mcp.relayRefused}`));
+  // T-2026-11-29-008: the kernel's cause of its last failed start ("can't write its vault folder", "exited (code 1)")
+  else if (m.mcp?.relayFailed && !m.mcp.needsApproval) row.appendChild(h(doc, 'p', { class: 'meta mod-result fail', role: 'status' }, `last start: ${failureWords(m.mcp.relayFailed)}`));
   if (m.mcp?.setupSkipped) row.appendChild(h(doc, 'p', { class: 'meta mod-result fail', role: 'status' }, `the setup card skipped it: its server changed before you allowed it (card ${m.mcp.setupSkipped.cardId.slice(-6)})`));
   if (m.offers.length) row.appendChild(h(doc, 'p', { class: 'meta mod-offers' }, `offers: ${m.offers.map((o) => (o.title ? `${o.title} (${o.kind})` : o.kind)).join(' · ')}`));
   if (m.offers.length || m.desk.shown || m.desk.suppressed || m.desk.kept) row.appendChild(h(doc, 'p', { class: 'meta mod-desk', title: 'the Desk counts of gnomon desk stats' }, `Desk: ${deskText(m.desk)}`));
@@ -176,6 +178,8 @@ function installedEl(doc: MiniDoc, m: InstalledMod, ui: ModsUi): MiniEl {
   const tap = oneTapOffer(m);
   const review = m.mcp?.launch === 'needs-config' && !m.mcp.setupPending && !m.pending.length && reviewOffers(m).length > 0;
   if (tap) keys.appendChild(key(doc, 'setup', SETUP_COPY.key, { ...n, 'data-decl': tap.declId }, ui, `setup:${m.name}`));
+  // T-2026-11-29-008: a server that needs approval: one press raises its approval card (none while one waits)
+  if (m.mcp?.needsApproval && m.state !== 'paused' && !m.mcp.setupPending && !m.pending.length) keys.appendChild(key(doc, 'approve', SETUP_COPY.approve, n, ui, `approve:${m.name}`));
   if (review && ui.reviewOpen !== m.name) keys.appendChild(h(doc, 'button', { class: tap ? 'key quiet' : 'key', type: 'button', 'data-mod-act': 'review', ...n }, SETUP_COPY.review));
   if (m.state === 'paused') keys.appendChild(key(doc, 'start', 'Start', n, ui, `start:${m.name}`));
   else if (m.state !== 'error') keys.appendChild(key(doc, 'pause', 'Pause', n, ui, `pause:${m.name}`));
@@ -414,6 +418,7 @@ export function mountMods(document: Document, d: ModsDeps): ModsPanel {
     if (act === 'install' || act === 'update') return void send(`${act}:${name}`, name, installRequest(b.dataset.path!));
     // #gui-mod-setup: one press = one request; the card in the stack is the review
     if (act === 'setup') return void send(`setup:${name}`, name, setupRequest([{ name, from: b.dataset.decl! }]));
+    if (act === 'approve') return void send(`approve:${name}`, name, approveRequest(name));
     if (act === 'setup-all') {
       const items = JSON.parse(b.dataset.items ?? '[]') as Array<{ name: string; from: string }>;
       return void (items.length ? send('setup-all', 'setup-all', setupRequest(items)) : undefined);

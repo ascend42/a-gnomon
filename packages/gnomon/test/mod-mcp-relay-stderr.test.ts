@@ -108,7 +108,7 @@ describe('#mod-mcp-relay item 5: the kernel spawn pipes stderr (source fence)', 
 
   it('the daemon sends every relay event through keepRelayEvent (no stderr text reaches the daemon stderr)', () => {
     const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'kernel', 'lifecycle', 'daemon.ts'), 'utf8');
-    const line = src.split('\n').find((l) => /^\s+event: \(name, data\) => emit\(\{ kind: 'daemon\.desk'/.test(l))!;
+    const line = src.split('\n').find((l) => /^\s+event: \(name, data\) => .*emit\(\{ kind: 'daemon\.desk'/.test(l))!;
     expect(line).toContain('...keepRelayEvent(home, data)');
   });
 });

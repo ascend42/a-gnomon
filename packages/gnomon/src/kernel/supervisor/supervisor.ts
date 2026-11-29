@@ -383,7 +383,7 @@ export interface SupervisorOptions {
   modRelay?: {
     specs(hsid: string): readonly RelaySpec[];
     event(name: string, data: Record<string, unknown>): void;
-    reapprove?(spec: RelaySpec, why: string): void;
+    reapprove?(spec: RelaySpec, why: string, cause?: 'needs-approval'): void;
     /** TEST RIG ONLY: the spawn seam (default prepareRelaySpawn's own node spawn) */
     spawn?: Parameters<typeof prepareRelaySpawn>[1]['spawn'];
   };
@@ -1339,7 +1339,7 @@ export class SessionSupervisor {
           event: (name, data) => port.event(name, { hsid, ...data }),
           // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
           stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
-          ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string) => port.reapprove!(spec, why) } : {}),
+          ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string, cause?: 'needs-approval') => port.reapprove!(spec, why, cause) } : {}),
         });
         s.relay = { r: relay, dirs };
       }

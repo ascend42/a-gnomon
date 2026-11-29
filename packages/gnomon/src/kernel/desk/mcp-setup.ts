@@ -50,7 +50,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { resolveMcpLaunch, type ManifestMcp, type McpUserConfig } from '../manifest/manifest.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
-import { checkMcpOverride, effectiveLaunch, isAbsoluteCommand, launchHashOf, readMcpConfigRequest, readMcpGrants, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides } from './mcp-passthrough.js';
+import { checkMcpOverride, effectiveLaunch, folderWordOf, isAbsoluteCommand, launchHashOf, needsApprovalOf, needsApprovalWhy, readMcpConfigRequest, readMcpGrants, readMcpOverrides, serverNameOf, writeMcpOverride, type DeskMod, type McpLaunch, type McpOverrides, type NeedsApproval } from './mcp-passthrough.js';
 import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, shellOf, shownArgs, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
 import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { relayedOn } from './mcp-passthrough.js';
@@ -76,7 +76,7 @@ export const SETUP_PROBLEM_TEXT: Readonly<Record<SetupProblem, string>> = Object
 });
 
 /** Why a request item is refused or skipped at allow (closed: replies and events use these, never a thrown message). */
-export const SETUP_REFUSALS = Object.freeze(['not-installed', 'no-server', 'configured', 'card-pending', 'stale', 'project', 'disqualified', 'secret-arg', 'not-permitted', 'twice', 'too-many', 'too-large'] as const);
+export const SETUP_REFUSALS = Object.freeze(['not-installed', 'no-server', 'configured', 'card-pending', 'stale', 'project', 'disqualified', 'secret-arg', 'not-permitted', 'twice', 'too-many', 'too-large', 'not-needed'] as const);
 export type SetupRefusal = (typeof SETUP_REFUSALS)[number];
 const REFUSAL_TEXT: Readonly<Record<SetupRefusal, string>> = Object.freeze({
   'not-installed': 'is not an installed, granted, unpaused mod',
@@ -91,7 +91,26 @@ const REFUSAL_TEXT: Readonly<Record<SetupRefusal, string>> = Object.freeze({
   twice: 'names the same mod twice',
   'too-many': `at most ${MOD_SETUP_MAX} mods on one card`,
   'too-large': 'the card would be longer than a card shows in full: set up fewer at once',
+  'not-needed': 'does not need your approval (its write folders are approved, or it has none)',
 });
+
+/**
+ * T-2026-11-29-008: the cause of a relayed server's last failed start, in words the row and the session bar show
+ * (names only): 'write-denied' (a denied write under its write root `folder`) or 'exited' (its exit code).
+ */
+interface ApprovalPlan {
+  m: DeskMod;
+  entry: ManifestMcp;
+  config: McpUserConfig;
+  launch: McpLaunch;
+  grant: GrantPlan;
+}
+
+export interface RelayFailure {
+  cause: 'write-denied' | 'exited';
+  code: number | null;
+  folder: string | null;
+}
 /** Why an item was skipped at allow (closed). */
 export const SETUP_SKIPS = Object.freeze(['changed', 'gone', 'configured'] as const);
 export type SetupSkip = (typeof SETUP_SKIPS)[number];
@@ -458,7 +477,9 @@ export class ModSetup {
     if (asker.principalClass !== 'human' || !asker.principal || (asker.credential !== 'gui' && asker.credential !== 'device')) {
       throw new RpcRefusal('FORBIDDEN', 'human-only', `${MOD_SETUP_REQUEST} is the human's, on a gui or device connection (never voice, an agent or a session)`);
     }
-    if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items')) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `${MOD_SETUP_REQUEST} takes {items:[{name, from, command?, args?, env?}]}`, { field: 'items' });
+    // T-2026-11-29-008: {approve: <mod>} raises the one-press approval card of a server that needs approval
+    if (isObj(payload) && Object.keys(payload).length === 1 && Object.hasOwn(payload, 'approve')) return this.#approve(asker, payload.approve);
+    if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items')) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `${MOD_SETUP_REQUEST} takes {items:[{name, from, command?, args?, env?}]} or {approve: <mod>}`, { field: 'items' });
     const list = payload.items;
     if (!Array.isArray(list) || list.length === 0) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `${MOD_SETUP_REQUEST}: items is a non-empty list`, { field: 'items' });
     if (list.length > MOD_SETUP_MAX) throw bad('items', 'too-many', '', { max: MOD_SETUP_MAX });
@@ -544,7 +565,7 @@ export class ModSetup {
             // exactly the config whose hash the card showed (Aegis Q6), never a fresh copy
             // #mod-mcp-relay: the pins and sign-in the card showed (stillSame re-pinned them: a moved root is 'changed')
             writeMcpOverride(home, it.cand.mod, it.config, { writeRoots: it.grant.pins, credentials: it.grant.credentials });
-            this.#relayRefused.delete(it.cand.mod);
+            this.#approvedNow(it.cand.mod);
             this.#o.emit?.({ event: 'mcp.setup.set', mod: it.cand.mod, cardId, launchHash: it.hash });
           }
         },
@@ -598,41 +619,128 @@ export class ModSetup {
     }
   }
 
-  /* ── #mod-mcp-relay: a refused pin re-raises this card ─────────────────── */
+  /* ── #mod-mcp-relay: a refused pin, or a server that needs approval, raises this card ── */
 
-  /** mod → the relay's last readable refusal ("drive not connected", "drive remounted: approve again", …) */
-  readonly #relayRefused = new Map<string, string>();
+  /**
+   * mod → the relay's last readable refusal ("drive not connected", "drive remounted: approve again", …), with the
+   * mod's override and grant as they stood then: it lives only until they change, by any path (T-2026-11-29-006).
+   */
+  readonly #relayRefused = new Map<string, { why: string; stood: string }>();
+  /** T-2026-11-29-008: mod → the cause of its server's last failed start (cleared by a start or a change) */
+  readonly #relayFailed = new Map<string, { f: RelayFailure; stood: string }>();
+  /** T-2026-11-29-008: mod → when a card last approved its launch (an older session's failure says "approved") */
+  readonly #approved = new Map<string, { at: string; stood: string }>();
+
+  #live<T>(m: Map<string, { stood: string } & T>, mod: string): (T & { stood: string }) | null {
+    const e = m.get(mod);
+    if (!e) return null;
+    if (e.stood !== this.#overrideOf(mod)) {
+      m.delete(mod);
+      return null;
+    }
+    return e;
+  }
 
   /** The relay's last refusal of this mod's server (the Mods row says it), or null. */
   relayRefusedOf(mod: string): string | null {
-    return this.#relayRefused.get(mod) ?? null;
+    return this.#live(this.#relayRefused, mod)?.why ?? null;
   }
 
-  /**
-   * A relayed server refused at spawn because a write-root pin no longer holds: the same `mod.mcp.setup` card,
-   * prefilled from the override in force, one press. When the root cannot be pinned now (the drive is not connected)
-   * no card is raised and the row says why; the next spawn tries again. Never a second card while one waits.
-   */
-  async reapprove(mod: string, why: string): Promise<string | null> {
-    this.#relayRefused.set(mod, why.slice(0, 200));
-    if (this.pendingOf(mod)) return null;
+  /** T-2026-11-29-008: the cause of this mod's server's last failed start, or null. */
+  relayFailedOf(mod: string): RelayFailure | null {
+    return this.#live(this.#relayFailed, mod)?.f ?? null;
+  }
+
+  /** T-2026-11-29-008: when a card last approved this mod's launch (ISO), while that launch is still the one in force. */
+  approvedAtOf(mod: string): string | null {
+    return this.#live(this.#approved, mod)?.at ?? null;
+  }
+
+  /** T-2026-11-29-008: whether this mod's server needs approval now (status: names and words only). */
+  needsApprovalOf(mod: string): NeedsApproval | null {
+    const m = this.#o.mods().find((x) => x.name === mod);
+    return m ? needsApprovalOf(m, readMcpOverrides(this.#o.home), readMcpGrants(this.#o.home), this.#platform()) : null;
+  }
+
+  /** A card allowed this mod's launch: the old refusal and failure go, and the approval is stamped. */
+  #approvedNow(mod: string): void {
+    this.#relayRefused.delete(mod);
+    this.#relayFailed.delete(mod);
+    this.#approved.set(mod, { at: new Date((this.#o.now ?? Date.now)()).toISOString(), stood: this.#overrideOf(mod) });
+  }
+
+  /** T-2026-11-29-008: a relay event (the daemon's port): a start clears the failure, an exit records its cause. */
+  noteRelay(event: string, data: Record<string, unknown>): void {
+    const mod = typeof data.name === 'string' ? data.name : null;
+    if (!mod) return;
+    if (event === 'mcp.relay.started') this.#relayFailed.delete(mod);
+    else if (event === 'mcp.relay.failed' && data.why === 'exited') {
+      const env = typeof data.env === 'string' ? data.env : null;
+      const f: RelayFailure = { cause: data.cause === 'write-denied' && env ? 'write-denied' : 'exited', code: typeof data.code === 'number' && Number.isInteger(data.code) ? data.code : null, folder: data.cause === 'write-denied' && env ? folderWordOf(mod, env) : null };
+      this.#relayFailed.set(mod, { f, stood: this.#overrideOf(mod) });
+    }
+  }
+
+  /** What the card would grant for this mod now (throws with the reason when its roots cannot be pinned). */
+  #plan(mod: string): ApprovalPlan {
     const m = this.#o.mods().find((x) => x.name === mod);
     const entry = m?.manifest.provides?.mcp?.[0];
     const config = readMcpOverrides(this.#o.home)[mod];
-    if (!m || !entry || config === undefined) return null;
-    let launch: McpLaunch;
-    let grant: GrantPlan;
+    if (!m || !entry || config === undefined) throw new Error('no launch override is in force');
+    const launch = resolveMcpLaunch(entry, checkMcpOverride(entry, config, this.#platform()));
+    const grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+    return { m, entry, config, launch, grant };
+  }
+
+  /**
+   * T-2026-11-29-008: request.mod.setup{approve: <mod>} (the Mods row's Approve…, the human): the same card the relay
+   * raises for a server that needs approval. A card already waiting is returned, never a second one.
+   */
+  async #approve(asker: ModSetupAsker, raw: unknown): Promise<Record<string, unknown>> {
+    if (typeof raw !== 'string' || !parseModId(raw)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `${MOD_SETUP_REQUEST}: approve is a mod id`, { field: 'approve' });
+    const mod = raw;
+    const m = this.#o.mods().find((x) => x.name === mod);
+    if (!m) throw bad('approve', 'not-installed', '', { name: mod });
+    if (!m.manifest.provides?.mcp?.[0]) throw bad('approve', 'no-server', '', { name: mod });
+    const waiting = this.pendingOf(mod);
+    if (waiting) return { pending: true, cardId: waiting, mods: [mod], note: 'its approval card is already in the stack: decide it there' };
+    if (readMcpConfigRequest(this.#o.home, mod)) throw bad('approve', 'card-pending', '', { name: mod });
+    const a = this.needsApprovalOf(mod);
+    if (!a) throw bad('approve', 'not-needed', '', { name: mod });
     try {
-      launch = resolveMcpLaunch(entry, checkMcpOverride(entry, config, this.#platform()));
-      grant = planGrant({ writeEnv: entry.config?.writeEnv ?? [], credentials: entry.config?.credentials ?? [], tier: m.tier, env: launch.env, place: cardPlace(this.#o.userHome, this.#o.home, this.#o.tmpdir), ...(this.#o.keychain !== undefined ? { keychain: this.#o.keychain } : {}), ...(this.#o.remotes ? { remotes: this.#o.remotes } : {}) });
+      this.#plan(mod);
+    } catch (e) {
+      throw bad('approve', 'not-permitted', '', { name: mod, reason: String((e as Error).message ?? e).replace(/^mcp config: /, '').slice(0, 200) });
+    }
+    const cardId = await this.reapprove(mod, needsApprovalWhy(a), { cause: 'needs-approval', asker });
+    if (!cardId) throw bad('approve', 'not-permitted', '', { name: mod });
+    return { pending: true, cardId, mods: [mod], note: 'the kernel raised the approval card: decide it in the stack' };
+  }
+
+  /**
+   * A relayed server refused at spawn because a write-root pin no longer holds, or because it NEEDS APPROVAL (a declared
+   * write root, no pin; cause 'needs-approval', T-2026-11-29-008): the same `mod.mcp.setup` card, prefilled from the
+   * override in force, one press; allow writes the v3 entry with its pins and sign-in. When the root cannot be pinned
+   * now (the drive is not connected) no card is raised and the row says why; the next spawn tries again. Never a
+   * second card while one waits.
+   */
+  async reapprove(mod: string, why: string, o: { cause?: 'needs-approval'; asker?: ModSetupAsker } = {}): Promise<string | null> {
+    // a server that needs approval: the row says so from the store (needsApprovalOf), not as a refusal
+    if (o.cause !== 'needs-approval') this.#relayRefused.set(mod, { why: why.slice(0, 200), stood: this.#overrideOf(mod) });
+    if (this.pendingOf(mod)) return null;
+    let p: ApprovalPlan;
+    try {
+      p = this.#plan(mod);
     } catch {
       return null; // nothing to pin yet (e.g. drive not connected): the row carries `why`
     }
+    const { m, entry, config, launch, grant } = p;
     const hash = launchHashOf(launch, this.#o.launchKey, { writeRoots: grant.pins, credentials: grant.credentials });
     const server = serverNameOf(mod);
     const runsIn = this.#o.runsIn ?? 'session';
+    const approval = o.cause === 'needs-approval';
     const lines = [
-      `Approve mod ${mod}'s MCP server ${server} again: ${why}`,
+      approval ? `Approve mod ${mod}'s MCP server ${server}: it ${why}` : `Approve mod ${mod}'s MCP server ${server} again: ${why}`,
       `command ${launch.command}`,
       `args ${shownArgs(launch.args).join(' ') || '(none)'}`,
       `env names ${Object.keys(launch.env).sort().join(', ') || '(none)'} (values not shown)`,
@@ -640,7 +748,7 @@ export class ModSetup {
       RUNS_IN_TEXT[runsIn].sandbox,
       RUNS_IN_TEXT[runsIn].starts,
       `launch ${hash}`,
-      'requested by: the kernel (a pinned write root no longer matched at spawn)',
+      o.asker ? REQUESTED_VIA(o.asker.credential) : approval ? 'requested by: the kernel (its launch was set before Gnomon asked for write folders and sign-in)' : 'requested by: the kernel (a pinned write root no longer matched at spawn)',
     ];
     const cardId = mintId('card');
     this.#pending.set(mod, cardId);
@@ -648,9 +756,9 @@ export class ModSetup {
       const card = await this.#o.broker.raise({
         kind: 'grant',
         cardId,
-        requestedBy: this.#o.kernelPrincipal ?? 'kernel',
+        requestedBy: o.asker?.principal ?? this.#o.kernelPrincipal ?? 'kernel',
         attended: true,
-        detail: { action: 'mod.mcp.setup', mods: [{ name: mod, server, from: 'override', source: 'override', envNames: Object.keys(launch.env).sort(), edited: [], launchHash: hash, reapprove: true }], rootRows: [] },
+        detail: { action: 'mod.mcp.setup', mods: [{ name: mod, server, from: 'override', source: 'override', envNames: Object.keys(launch.env).sort(), edited: [], launchHash: hash, reapprove: true, ...(approval ? { approval: true } : {}) }], rootRows: [] },
         lines,
         decisions: ['allow', 'deny'],
         handOnly: true,
@@ -671,8 +779,8 @@ export class ModSetup {
             return;
           }
           writeMcpOverride(this.#o.home, mod, config, { writeRoots: again.pins, credentials: again.credentials });
-          this.#relayRefused.delete(mod);
-          this.#o.emit?.({ event: 'mcp.setup.set', mod, cardId, launchHash: hash, reapprove: true });
+          this.#approvedNow(mod);
+          this.#o.emit?.({ event: 'mcp.setup.set', mod, cardId, launchHash: hash, reapprove: true, ...(approval ? { approval: true } : {}) });
         },
       });
       return card.cardId;

@@ -57,18 +57,34 @@ components:
       tail. The daemon routes relay events through keepRelayEvent: the tail
       goes to <home>/logs/mcp-relay/relay-events.jsonl (0600), the event on
       the daemon stderr (the app's kernel.log) says stderrKept only.
+      T-2026-11-29-008 NEEDS APPROVAL: prepareRelaySpawn refuses a spec with
+      a non-empty ungranted (a declared writeEnv its launch sets, no pin: a
+      v2 override entry, or v3 without that pin) FIRST, before any spawn:
+      RelayRefused(cause 'needs-approval', reapprove), words from
+      needsApprovalWhy ("needs your approval: its vault folder and git
+      sign-in"); the relay passes the cause to port.reapprove and on the
+      mcp.relay.refused event. RelayStderr takes the server's write roots
+      (pinned real path and launch env value, by env name) and marks the
+      stream write-denied when a RAW line (before redaction) holds
+      EPERM/EACCES/operation not permitted/permission denied and names a path
+      under one; mcp.relay.failed{why:'exited'} then carries cause
+      write-denied | exited and the env name (never the path).
     path: src/kernel/modhost/mcp-relay.ts
     type: module
     tags: [gnomon, kernel, modhost, mcp, paradigm-8]
     signals: ["!mcp.relay.started", "!mcp.relay.failed", "!mcp.relay.refused"]
     tests:
       - test/mod-mcp-relay.test.ts
+      - test/mcp-needs-approval.test.ts
       - test/mod-mcp-relay-neurons.e2e.test.ts
       - test/mod-mcp-relay-claude.probe.test.ts
   mods-admin:
     description: >-
       #mods-admin (the GUI Mods panel's kernel half; founder dogfood
-      2026-10-21). 8.2 fixes item 1: status.mods.installed[].mcp shows the
+      2026-10-21). T-2026-11-29-008: status.mods.installed[].mcp adds
+      needsApproval{folders, signIn} (unpaused only), relayFailed{cause,
+      code, folder} and approvedAt from ModSetup (names and words, never a
+      value; not in clientApiId). 8.2 fixes item 1: status.mods.installed[].mcp shows the
       EFFECTIVE launch (args through shownArgs), launch ok|needs-config,
       setup[] (#mcp-setup, names only) and setupPending; request.mod.setup
       routes to #mcp-setup ModSetup (^mod-mcp-config). src/kernel/modhost/mods-admin.ts: status() merges

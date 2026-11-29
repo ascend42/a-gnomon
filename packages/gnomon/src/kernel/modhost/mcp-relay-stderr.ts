@@ -83,8 +83,13 @@ export class RelayStderr {
   /** bytes read in all (a spamming server is visible by count, not by content) */
   bytes = 0;
 
-  constructor(o: { file: string | null; secrets: readonly string[] }) {
+  /** T-2026-11-29-008: the write roots (env name and path) a denied write is matched against, on the RAW line */
+  readonly #roots: ReadonlyArray<{ env: string; path: string }>;
+  #denied: string | null = null;
+
+  constructor(o: { file: string | null; secrets: readonly string[]; writeRoots?: ReadonlyArray<{ env: string; path: string }> }) {
     this.#file = o.file;
+    this.#roots = (o.writeRoots ?? []).filter((r) => r.path.length >= 4);
     this.#secrets = [...new Set(o.secrets.filter((v) => typeof v === 'string' && v.length >= SECRET_MIN))].sort((a, b) => b.length - a.length);
     this.#carry = Math.max(CARRY_MIN, (this.#secrets[0]?.length ?? 0) - 1);
   }
@@ -109,6 +114,7 @@ export class RelayStderr {
     // a run with no newline never grows without bound: it is kept as a cut line. Redacted BEFORE the cut, and the
     // last #carry characters go forward, so a secret straddling the cut is still whole when it is matched (Aegis nit)
     if (this.#partial.length > RELAY_STDERR_LIMITS.lineBytes * 4) {
+      this.#watch(this.#partial);
       const red = redactStderr(this.#partial, this.#secrets);
       const at = Math.max(0, red.length - this.#carry);
       this.#line(red.slice(0, at));
@@ -122,7 +128,23 @@ export class RelayStderr {
     this.#partial = '';
   }
 
+  /**
+   * T-2026-11-29-008: an EPERM / EACCES / "operation not permitted" naming a path under one of the server's write roots
+   * marks the stream write-denied (the env NAME is kept, never the path): the row says "can't write its vault folder".
+   * Read on the raw line, since redaction replaces the root's own value.
+   */
+  #watch(raw: string): void {
+    if (this.#denied !== null || !this.#roots.length || !/\b(EPERM|EACCES)\b|operation not permitted|permission denied/i.test(raw)) return;
+    this.#denied = this.#roots.find((r) => raw.includes(r.path))?.env ?? null;
+  }
+
+  /** The env name of the write root a denied write named, or null. */
+  writeDenied(): string | null {
+    return this.#denied;
+  }
+
   #line(raw: string): void {
+    this.#watch(raw);
     const line = cut(redactStderr(raw.replace(/\r$/, ''), this.#secrets), RELAY_STDERR_LIMITS.lineBytes);
     if (!line.trim()) return;
     this.#ring.push(line);
