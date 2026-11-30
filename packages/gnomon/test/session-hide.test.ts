@@ -6,6 +6,7 @@
  * kernel restart are in socket-abi.test.ts; the CLI form is at the end.
  */
 import { withoutClickDelta } from '../../gnomon-contracts/test/click-delta.js';
+import { withoutSessionPanelDelta } from '../../gnomon-contracts/test/session-panel-delta.js';
 import * as fs from 'node:fs';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -295,6 +296,7 @@ describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
     const { ABI_ID } = await import('../src/kernel/socket/dispatch.js');
     const d = JSON.parse(JSON.stringify(c.CLIENT_API_DESCRIPTOR));
     // the delta: the descriptor key, the two kinds (list, reservation, closed payload), and the reason 'live'
+    withoutSessionPanelDelta(d); // 8.2:session-panel (folded into the same 8.2.3 move) sits on top: strip it first
     withoutClickDelta(d); // 8.2:click (8.2.3) moved the id once more on top: strip that delta first
     delete d.sessionHide;
     const ev = d.schemas['event.v1.schema.json'];
