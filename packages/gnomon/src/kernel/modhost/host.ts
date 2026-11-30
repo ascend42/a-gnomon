@@ -67,11 +67,12 @@
  * (cap 3 per 10 min, then the mod stays down until started again); a crash
  * never reaches the kernel (G-MOD-03): every channel error is contained.
  * T-2026-11-30-004: #restartLoop is the one auto-restart path (an exit, an
- * unhonoured cancel). Each attempt takes a slot; an attempt that fails in its
+ * unhonoured cancel, a linked folder's change, whose first relaunch is free).
+ * Each attempt takes a slot; an attempt that fails in its
  * start like a crash (CRASHED, init refused, MOD_ERROR or TIMEOUT at init, ABI
  * without a needs-update pin; one `mod.health{why:'init-failed'}` row each) is
  * retried; at the cap the mod is DOWN with `mod.health{why:'restart-cap'}`
- * (inspect `state:'down'`, status().down, the Mods panel DOWN_NOTE). A child
+ * (also written once when a relay admit() trips the cap; inspect `state:'down'`, status().down, the Mods panel DOWN_NOTE). A child
  * that exits while still in init is its START's failure (Running.inInit):
  * #onExit counts nothing for it, and the start's awaiter does. Paused, SANDBOX
  * and needs-update keep their own state and rows and are not retried.
@@ -320,7 +321,7 @@ export interface CallOptions {
 /** Host-composed (never mod text): what a mod refused ABI at init is waiting for. */
 export const NEEDS_UPDATE_NOTE = 'needs an update for this Gnomon';
 /** Host-composed (T-2026-11-30-004): why a mod the auto-restart gave up on is not running (the Mods panel state line). */
-export const DOWN_NOTE = `down after ${RESTART_CAP.n} crashes in ${RESTART_CAP.windowMs / 60_000} minutes. Start brings it back`;
+export const DOWN_NOTE = `down after ${RESTART_CAP.n} restarts in ${RESTART_CAP.windowMs / 60_000} minutes. Start brings it back`;
 const needsUpdateText = (name: string): string => `${name} ${NEEDS_UPDATE_NOTE}: it was built for another mod ABI. Update it in the Mods panel, or install its current build`;
 
 export class ModHost {
@@ -488,7 +489,9 @@ export class ModHost {
   async #onFolderChanged(name: string): Promise<void> {
     if (this.#closed || !this.#running.has(name)) return;
     await this.stop(name, 'changed');
-    await this.#launch(name).catch(() => undefined); // a refused start is already logged
+    // T-2026-11-30-004 (Aegis L2): the relaunch itself takes no slot (an edit is not a crash), but a relaunch that
+    // fails like a crash is counted and retried by the same loop, so a crash-in-init after an edit reaches the cap
+    await this.#restartLoop(name, { firstFree: true });
   }
 
   /** Start (or return) the child for `name` — the OPERATOR path: it also lifts a restart-cap `down`. Paused mods return their pause; nothing from a changed tree loads. */
@@ -520,7 +523,11 @@ export class ModHost {
       this.#needsUpdate.delete(name); // another pin now: one fresh attempt
     }
     if (this.#down.has(name) || this.restarts(name) >= RESTART_CAP.n) {
-      this.#down.add(name);
+      if (!this.#down.has(name)) {
+        // Aegis L1: the relay tripped the cap — the same row #takeRestartSlot writes, once per newly-down name
+        this.#down.add(name);
+        this.#emit('mod.health', { name, ok: false, why: 'restart-cap' });
+      }
       throw new ModRefusal('DOWN', `${name} is down (restart cap ${RESTART_CAP.n} per ${RESTART_CAP.windowMs / 60_000} min); an operator start brings it back`, { name });
     }
     if (!effectiveInstall(readGrants(this.#o.home, this.#o.trust), name)) {
@@ -725,21 +732,22 @@ export class ModHost {
   }
 
   /**
-   * T-2026-11-30-004 (Aegis): the ONE auto-restart path (an unexpected exit, an unhonoured cancel). It owns every
-   * attempt: each takes a RESTART_CAP slot first; an attempt that fails as a crash (CRASHED, a failed or refused init
+   * T-2026-11-30-004 (Aegis): the ONE auto-restart path (an unexpected exit, an unhonoured cancel, a linked folder's
+   * change). It owns every attempt: each takes a RESTART_CAP slot first (`firstFree`: the folder-change relaunch,
+   * not a crash, takes none for its first attempt); an attempt that fails as a crash (CRASHED, a failed or refused init
    * incl. MOD_ERROR / TIMEOUT / ABI without a needs-update pin) is retried; at the cap the mod is DOWN with a
    * mod.health{why:'restart-cap'} row. A failure with its own state and rows ends the loop untouched: paused (a
    * resolved start), SANDBOX, ABI needs-update, a refused load, the host stopping. So an auto-restart never leaves a
    * mod "stopped" without a reason, and a crash-in-init loop is bounded by the cap's window (≤ RESTART_CAP.n
    * attempts per RESTART_CAP.windowMs), never a spin.
    */
-  async #restartLoop(name: string): Promise<void> {
-    for (;;) {
+  async #restartLoop(name: string, opts: { firstFree?: boolean } = {}): Promise<void> {
+    for (let first = true; ; first = false) {
       // a start already in flight (the operator's, or the one that just answered init) settles first: never adopt it
       const inflight = this.#starting.get(name);
       if (inflight) await inflight.catch(() => undefined);
       if (this.#closed || this.#running.has(name) || this.#paused.has(name)) return;
-      if (!this.#takeRestartSlot(name)) return;
+      if (!(first && opts.firstFree) && !this.#takeRestartSlot(name)) return;
       try {
         await this.#launch(name);
         return; // running, or paused with its own row

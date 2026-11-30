@@ -262,10 +262,12 @@ components:
       call with the caller hsid) => FORBIDDEN + mod.effect.refused. Timeout =>
       cancel{cancelToken}, unhonoured => restart; crash => mod.health{ok:false}
       + restart (cap 3/10 min). T-2026-11-30-004: #restartLoop is the one
-      auto-restart path; a restart that fails in its start like a crash
+      auto-restart path (unexpected exit, unhonoured cancel, linked folder
+      change, whose first relaunch takes no slot); a restart that fails in its start like a crash
       (CRASHED, init refused/errored/timed out, ABI without needs-update; one
       mod.health{why:init-failed} row each) is counted and retried, and at the
-      cap the mod is DOWN with mod.health{why:restart-cap} (inspect
+      cap the mod is DOWN with mod.health{why:restart-cap} (written once too
+      when a relay admit trips the cap; inspect
       state:down, status().down, Mods panel DOWN_NOTE); a child that exits in
       init is its start's failure (Running.inInit), never a second count;
       paused, SANDBOX and needs-update are not retried. block.ts closed kit:v1 gate (256 KiB / 2000
