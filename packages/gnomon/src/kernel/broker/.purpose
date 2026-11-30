@@ -41,10 +41,26 @@ components:
       PresenceModeRequests serves request.presence.mode{op: off | on | arm}: off is
       ONE root grant card {action:'presence.mode'} (clickKindOf maps it, B4), on
       is a narrowing from any human principal. Tests: test/click-approvals.test.ts.
+      8.2.4 (#wrapper-identity, TD-2026-11-30-560 F8/F9, ^click-armed): with
+      Touch ID off, ClickMode asks ClickHelperPort.wrapperIdentity() (helper >=
+      1.12.0, no presence) at start() and again after every helper exit
+      (helperExited, wired from onHelperExit in the daemon); Touch ID on never
+      asks. Each answer is logged wrapper.identity{ok:true, identifier, teamId,
+      cdhash, pid} or {ok:false, why}. Verified: the first app-bound connection
+      that clicks (keyFor) or asks to arm is armed with NO presence, logged
+      approval.click.armed{via:'app-identity', connId, modeRowHash,
+      wrapperCdhash} before its first click key opens (the contract requires
+      connId on every armed row, so the arm is written on the first app-bound
+      connection rather than at start). statusFor(conn) reads armed via
+      app-identity for an app-bound connection of a verified launch, so the GUI
+      shows no password prompt. A helper exit disarms an identity arm (a password
+      or off-card arm survives). Not verified or helper < 1.12.0: arm() is the
+      password path unchanged. status.clickApprovals.armedVia names the arm.
     path: src/kernel/broker/click-mode.ts
     type: module
-    signals: ['!approval.presence.mode', '!approval.click.opened', '!approval.click.revoked']
-    tags: [gnomon, kernel, broker, approvals, click, macos, '8.2.3']
+    signals: ['!approval.presence.mode', '!approval.click.opened', '!approval.click.revoked', '!approval.click.armed', '!wrapper.identity']
+    gates: ['^click-armed']
+    tags: [gnomon, kernel, broker, approvals, click, macos, '8.2.3', '8.2.4']
   batch-card:
     description: >-
       #batch-card (founder 2026-10-23: "grouped cards of related things, one
