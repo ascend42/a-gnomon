@@ -101,8 +101,9 @@ export class ClickMode {
   }
 
   /** status.clickApprovals: what the GUI's switch, "Touch ID off" mark and arming prompt read. */
-  status(): { available: boolean; mode: 'on' | 'off'; armed: boolean; keys: number; cardId: string | null } {
-    return { available: this.#helper !== null, mode: this.#mode, armed: this.#armed, keys: this.#keys.size, cardId: this.#cardId };
+  status(): { available: boolean; mode: 'on' | 'off'; armed: boolean; cardId: string | null } {
+    // G-HON-03: no bare count here (the open keys are rows: approval.click.opened / revoked)
+    return { available: this.#helper !== null, mode: this.#mode, armed: this.#armed, cardId: this.#cardId };
   }
 
   get off(): boolean {

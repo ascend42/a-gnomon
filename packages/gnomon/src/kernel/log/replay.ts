@@ -310,17 +310,18 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
         div('decision-sig-click-refused', 'a click always with a malformed scope');
         continue;
       }
-      const table = macClickRefusal({ kind: clickKindOf(card), decision, flags: card.flags ?? [], op: typeof card.detail?.op === 'string' ? card.detail.op : (card.op ?? null), scopeKind: sc?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
-      if (table !== null) {
-        div('click-beyond-table', table);
-        continue;
-      }
       // B2: an always binds its scope in field 7 (exact = {kind:'exact'}); an answer binds its text digest there
       const digest = decision === 'always' ? clickScopeDigest(sc) : (str(pl.noteHash) ?? (typeof pl.note === 'string' ? answerDigest(pl.note) : undefined));
       const m = clickApproveMessage({ cardId, cardKind: clickKindOf(card), cardClass: clickClassOf(card), decision, contentHash, approver: by, ...(digest !== undefined ? { answerDigest: digest } : {}) });
       const why = clickCardRefusal(m, card);
       if (why) {
         div('decision-sig-click-refused', why);
+        continue;
+      }
+      // the kernel's macOS table inside the helper rule (the helper rule first, so a root kind keeps its own reason)
+      const table = macClickRefusal({ kind: clickKindOf(card), decision, flags: card.flags ?? [], op: typeof card.detail?.op === 'string' ? card.detail.op : (card.op ?? null), scopeKind: sc?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+      if (table !== null) {
+        div('click-beyond-table', table);
         continue;
       }
       const v = keyRing.verify(pl.clickKeyId, 'approveClick', m.subarray('gnomon:approve:v2\n'.length).toString('utf8'), Buffer.from(sigB64, 'base64'));

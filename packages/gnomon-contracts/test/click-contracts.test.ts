@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ADDITIVE_ENUMS, CLIENT_API_DESCRIPTOR, CLIENT_API_ID, computeClientApiId, EVENT_KINDS, KIND_PAYLOADS, KIT_ID, kindOwner, PRESENCE_VALUES, RESERVATION_TAGS, validateKindPayload } from '../src/index.js';
 
+import { CLIENT_API_ID_8_2_2, withoutClickDelta } from './click-delta.js';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const copy = (): any => JSON.parse(JSON.stringify(CLIENT_API_DESCRIPTOR));
 const CARD = 'card:01J9Z8Y7X6W5V4T3S2R1Q0P9N8';
@@ -64,6 +66,9 @@ describe('8.2:click: the one clientApiId move', () => {
     expect(CLIENT_API_ID).toBe('sha256:a18e55721852712da14dedd4c375d96dac329c0cd387ade66c17d416fbd7f618');
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
+  });
+  it('INVERSE: removing exactly the click delta gives back the 8.2.2 clientApiId', () => {
+    expect(computeClientApiId(withoutClickDelta(copy()))).toBe(CLIENT_API_ID_8_2_2);
   });
   it("INVERSE: removing 'click' from the presence enum, or the descriptor entry, moves the id away from the pin", () => {
     const noEntry = copy();
