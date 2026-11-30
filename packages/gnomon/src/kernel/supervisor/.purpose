@@ -737,6 +737,36 @@ components:
     tags: [gnomon, kernel, approvals, paradigm-8]
     tests:
       - test/approvals-friction-a.test.ts
+  auto-work:
+    description: >-
+      #auto-work classifier (8.2.4 plan §B, TD-2026-11-30-560 F3; spec
+      §3.4.1 G-AWK-12..18) in src/kernel/supervisor/auto-work.ts. PURE:
+      classifyAutoWork maps the gnomon_check input {command:
+      test|build|lint|typecheck|run, script?, args?, cwd?, family?} plus a
+      context (roots, session PATH, private HOME/TMPDIR, session cache dir,
+      injectable fs) to {ok, family, argv, env, cwd, root, pm?} or {ok:false,
+      why} with a closed WORK_CHECK_REASONS value (bad-input, not-a-root,
+      home-root). Families js (<pm> test | <pm> run <script>; pm from the
+      ROOT lockfile only; script matches SCRIPT_RE and exists in the nearest
+      package.json; positional path args only), npx (--no-install
+      tsc|vitest|eslint, closed flags), cargo (test|build|check|clippy
+      --offline, closed flags), go (test|build|vet, ./... default,
+      GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local). Every arg
+      printable ASCII, `--` refused, each passes argMatchRefusal
+      (#prefix-policy). argv0 resolved on the session PATH skipping dirs
+      inside a root; its realpath must be outside every root (argv[0] is
+      that realpath). cwd a root or inside one by realpath (K1); a
+      home-or-above root refuses. env built by the kernel: PATH minus in-root
+      dirs, private HOME/TMPDIR, SESSION_CACHE_ENV, CI=1,
+      npm_config_offline=true, never NODE_OPTIONS. bashCheckOf (the F1 steer
+      matcher, wired by B3) maps ONE literal simple command (simpleArgv)
+      naming a family to the structured input, else null. Not the boundary:
+      #work-check containment is.
+    path: src/kernel/supervisor/auto-work.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
+    tests:
+      - test/auto-work-classifier.test.ts
   prefix-policy:
     description: >-
       #prefix-policy (TD-2026-10-20-294, Aegis H1/M1/M3) in
@@ -764,6 +794,8 @@ components:
       non-ASCII escaped \uXXXX for the presence prompt (M1; the GUI mirrors
       it). Residual: Claude's persistent Bash cwd is unknown to the kernel;
       git trusts repo config written before the rule or by a carded command.
+      argMatchRefusal (8.2.4) is the per-argument half of prefixMatchRefusal,
+      exported for #auto-work (each argument of a contained check passes it).
     path: src/kernel/supervisor/prefix-policy.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8, move-1]

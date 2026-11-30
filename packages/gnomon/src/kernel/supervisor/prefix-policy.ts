@@ -224,19 +224,32 @@ export function prefixMatchRefusal(argv: readonly string[], prefix: readonly str
   if (why) return why;
   if (!roots.length) return 'no session roots';
   for (const a of argv.slice(prefix.length)) {
-    if (CHDIR_OPTIONS.some((o) => optHit(a, o))) return `${a}: a directory/config option`;
-    const vals = [a, ...(a.includes('=') ? [a.slice(a.indexOf('=') + 1)] : [])];
-    for (const v of vals) {
-      if (v.startsWith('~') || v.includes('\\') || v.split('/').includes('..')) return `${a}: a path that can leave the roots`;
-      if (v.startsWith('/') && !within(v, roots)) return `${a}: an absolute path outside the session roots`;
-      const gate = gateClassOf(v, roots);
-      if (gate) return `${a}: a gate-class path (${gate})`;
-    }
+    const bad = argMatchRefusal(a, roots);
+    if (bad) return bad;
   }
   if (normalArgv0(prefix[0] ?? '') === 'git') {
     const later = argv.slice(2);
     for (const a of later) if (gitPrefixOptBad(a)) return `git ${a.split('=')[0]}: an option that runs a program or redirects git`;
     if ((prefix[1] ?? '').toLowerCase() === 'branch' && !later.every((a) => GIT_BRANCH_LIST.has(a) || /^--(sort|format)=/.test(a))) return 'git branch only lists under a prefix rule';
+  }
+  return null;
+}
+
+/**
+ * null when ONE later argument `a` may follow a matched prefix in a session whose roots are `roots`, else why not:
+ * no directory/config option (CHDIR_OPTIONS), no path that can leave the roots (`..`, `~`, `\\`, an absolute path
+ * outside them, also after `=`), no gate-class path. prefixMatchRefusal applies it to every later word; #auto-work
+ * applies it to every argument of a contained check (the build-tool prefix itself is never a rule).
+ */
+export function argMatchRefusal(a: string, roots: readonly string[]): string | null {
+  if (!roots.length) return 'no session roots';
+  if (CHDIR_OPTIONS.some((o) => optHit(a, o))) return `${a}: a directory/config option`;
+  const vals = [a, ...(a.includes('=') ? [a.slice(a.indexOf('=') + 1)] : [])];
+  for (const v of vals) {
+    if (v.startsWith('~') || v.includes('\\') || v.split('/').includes('..')) return `${a}: a path that can leave the roots`;
+    if (v.startsWith('/') && !within(v, roots)) return `${a}: an absolute path outside the session roots`;
+    const gate = gateClassOf(v, roots);
+    if (gate) return `${a}: a gate-class path (${gate})`;
   }
   return null;
 }

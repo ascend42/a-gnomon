@@ -36,6 +36,13 @@ components:
       calls: each pin + the callee's CURRENT hash, closure: digest of the
       gate-class files (manifest/layers.ts gateClassPathRule file/test/code/env
       rules + tsconfig*) in the repo root and on the way to each argv path};
+      closureOfRoots (8.2.4, #auto-work suspension, G-AWK-18) is the
+      generic form over session roots sharing closureOf's file hashing and
+      digest cache: each root, every package dir a workspace declaration
+      names (package.json workspaces, pnpm-workspace.yaml, Cargo [workspace]
+      members, go.work use; bounded WORKSPACE_MAX_DEPTH/DIRS), extra dirs'
+      chains and .cargo/config[.toml], never node_modules/.git;
+      closureChanges names what moved;
       coreHash omits the closure. The kernel's protected set adds callees' and
       closure paths. State is a fold of kernel-signed loop.trusted|untrusted|
       closure.changed|paused|resumed|deleted rows keyed {loopId, scope,
@@ -88,6 +95,7 @@ components:
       - test/loop-compiled.test.ts
       - test/loop-cli.test.ts
       - test/decision-batch.test.ts
+      - test/auto-work-classifier.test.ts
   loops-gate:
     description: >-
       #loops-gate (TD-2026-10-24-447; docs/specs/gnomon-loops.md §11, G-LOOP-29) in

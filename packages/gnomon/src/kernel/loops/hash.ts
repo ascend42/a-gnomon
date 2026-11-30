@@ -325,7 +325,32 @@ export function closureOf(compiled: CompiledLoop, ctx: HashContext): Closure {
   // TD-2026-10-23-268: the loop's own repo env files are not closure: the kernel reads only the names the loop declares
   // and the check copy never carries them, so editing a value needs no re-trust (the file NAMES are in the definition)
   const ownEnv = new Set(repoEnvFiles(compiled.envFiles));
+  const files = closureFilesIn(root, dirs, ctx.cache, (rel) => ownEnv.has(rel));
+  // EVERY closure file is hashed (Aegis LP2 #3); only the listing the card shows is capped
+  const digest = tagged(shaHex(canonicalJson({ files })));
+  const truncated = Math.max(0, files.length - CLOSURE_MAX_FILES);
+  return { digest, files: files.slice(0, CLOSURE_MAX_FILES), truncated, all: files };
+}
+
+/**
+ * The closure files (isClosureName) directly in each of `dirs` (all inside `root`), repo-relative and sorted. With
+ * `cargoConfig`, also `<dir>/.cargo/config` and `<dir>/.cargo/config.toml` (cargo reads them in every ancestor).
+ */
+function closureFilesIn(root: string, dirs: Iterable<string>, cache: FileHashCache | undefined, skip: (rel: string) => boolean = () => false, cargoConfig = false): ClosureFile[] {
   const files: ClosureFile[] = [];
+  const add = (abs: string): void => {
+    const rel = path.relative(root, abs).split(path.sep).join('/');
+    if (skip(rel)) return;
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(abs);
+    } catch {
+      return;
+    }
+    if (!st.isFile() && !st.isSymbolicLink()) return;
+    const dg = fileSha(abs, cache);
+    files.push({ rel, sha256: dg ? dg.sha256 : 'unreadable' });
+  };
   for (const d of [...dirs].sort()) {
     let names: string[];
     try {
@@ -333,26 +358,185 @@ export function closureOf(compiled: CompiledLoop, ctx: HashContext): Closure {
     } catch {
       continue;
     }
-    for (const name of names.sort()) {
-      if (!isClosureName(name)) continue;
-      const abs = path.join(d, name);
-      if (ownEnv.has(path.relative(root, abs).split(path.sep).join('/'))) continue;
-      let st: fs.Stats;
-      try {
-        st = fs.lstatSync(abs);
-      } catch {
-        continue;
-      }
-      if (!st.isFile() && !st.isSymbolicLink()) continue;
-      const dg = fileSha(abs, ctx.cache);
-      files.push({ rel: path.relative(root, abs).split(path.sep).join('/'), sha256: dg ? dg.sha256 : 'unreadable' });
-    }
+    for (const name of names.sort()) if (isClosureName(name)) add(path.join(d, name));
+    if (cargoConfig) for (const n of ['config', 'config.toml']) add(path.join(d, '.cargo', n));
   }
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-  // EVERY closure file is hashed (Aegis LP2 #3); only the listing the card shows is capped
-  const digest = tagged(shaHex(canonicalJson({ files })));
-  const truncated = Math.max(0, files.length - CLOSURE_MAX_FILES);
-  return { digest, files: files.slice(0, CLOSURE_MAX_FILES), truncated, all: files };
+  return files;
+}
+
+/* ── closureOfRoots (#auto-work suspension; 8.2.4 plan §B) ────────────────── */
+
+/** Workspace package dirs a root may declare are expanded at most this deep / this many (the rest still hash the root). */
+export const WORKSPACE_MAX_DEPTH = 6;
+export const WORKSPACE_MAX_DIRS = 2048;
+
+export interface RootsClosureFile extends ClosureFile {
+  /** the realpath'd root `rel` is relative to */
+  root: string;
+}
+export interface RootsClosure {
+  /** sha256 over every closure file of every root */
+  digest: string;
+  /** every closure file, by root then rel */
+  all: RootsClosureFile[];
+  /** how many dirs were walked (roots, workspace package dirs, extra dirs and their chains) */
+  dirs: number;
+  /** a workspace pattern was cut at WORKSPACE_MAX_DEPTH / WORKSPACE_MAX_DIRS */
+  capped: boolean;
+}
+export interface ClosureOfRootsOptions {
+  /** the shared digest cache (the loop registry's, so a file is hashed once) */
+  cache?: FileHashCache;
+  /** extra directories (a check's cwd, path arguments): each adds its chain up to its root */
+  dirs?: readonly string[];
+}
+
+const SKIP_SEG = (seg: string): boolean => seg === 'node_modules' || seg === '.git';
+
+/** The workspace patterns a root declares: package.json workspaces, pnpm-workspace.yaml, Cargo [workspace] members, go.work use. */
+export function workspacePatterns(root: string): string[] {
+  const out: string[] = [];
+  const read = (n: string): string | null => {
+    try {
+      return fs.readFileSync(path.join(root, n), 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const pj = read('package.json');
+  if (pj) {
+    try {
+      const w = (JSON.parse(pj) as { workspaces?: unknown }).workspaces;
+      const list = Array.isArray(w) ? w : w && typeof w === 'object' && Array.isArray((w as { packages?: unknown }).packages) ? (w as { packages: unknown[] }).packages : [];
+      for (const x of list) if (typeof x === 'string') out.push(x);
+    } catch {
+      /* an unparsable package.json is itself a closure file; it names no workspaces */
+    }
+  }
+  const pnpm = read('pnpm-workspace.yaml');
+  if (pnpm) {
+    let inPk = false;
+    for (const line of pnpm.split(/\r?\n/)) {
+      if (/^packages\s*:/.test(line)) {
+        inPk = true;
+        continue;
+      }
+      if (inPk && /^\S/.test(line)) inPk = false;
+      const m = inPk ? /^\s*-\s*['"]?([^'"#]+?)['"]?\s*(#.*)?$/.exec(line) : null;
+      if (m) out.push(m[1]!);
+    }
+  }
+  const cargo = read('Cargo.toml');
+  if (cargo) {
+    const ws = /^\[workspace\][ \t]*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(cargo);
+    const m = ws ? /^\s*members\s*=\s*\[([^\]]*)\]/m.exec(ws[1]!) : null;
+    if (m) for (const q of m[1]!.matchAll(/["']([^"']+)["']/g)) out.push(q[1]!);
+  }
+  const gw = read('go.work');
+  if (gw) {
+    const block = /\buse\s*\(([^)]*)\)/s.exec(gw);
+    const words = block ? block[1]!.split(/\s+/) : [...gw.matchAll(/^\s*use\s+(\S+)/gm)].map((m) => m[1]!);
+    for (const w of words) if (w && !w.startsWith('//')) out.push(w);
+  }
+  return out;
+}
+
+/** Expand one workspace pattern (`*`, `**` and `?` per segment) to the dirs inside `root` it names. Excludes (`!x`) are ignored: over-including is the safe side. */
+function expandPattern(root: string, pattern: string, budget: { left: number; capped: boolean }): string[] {
+  const pat = pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!pat || pat.startsWith('!') || pat.startsWith('/') || /^[A-Za-z]:/.test(pat)) return [];
+  const segs = pat.split('/').filter((x) => x && x !== '.');
+  if (segs.includes('..')) return [];
+  const out: string[] = [];
+  const re = (seg: string): RegExp => {
+    const body = seg.replace(/[.+^$(){}|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    return new RegExp('^' + body + '$');
+  };
+  const subdirs = (d: string): string[] => {
+    try {
+      return fs
+        .readdirSync(d, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !SKIP_SEG(e.name))
+        .map((e) => e.name)
+        .sort();
+    } catch {
+      return [];
+    }
+  };
+  const walk = (d: string, i: number, depth: number): void => {
+    if (budget.left <= 0 || depth > WORKSPACE_MAX_DEPTH) {
+      budget.capped = true;
+      return;
+    }
+    if (i === segs.length) {
+      out.push(d);
+      budget.left--;
+      return;
+    }
+    const seg = segs[i]!;
+    if (seg === '**') {
+      walk(d, i + 1, depth);
+      for (const n of subdirs(d)) walk(path.join(d, n), i, depth + 1);
+      return;
+    }
+    if (!/[*?]/.test(seg)) {
+      if (!SKIP_SEG(seg)) walk(path.join(d, seg), i + 1, depth + 1);
+      return;
+    }
+    const r = re(seg);
+    for (const n of subdirs(d)) if (r.test(n)) walk(path.join(d, n), i + 1, depth + 1);
+  };
+  walk(root, 0, 0);
+  return out;
+}
+
+/**
+ * #auto-work suspension (8.2.4 plan §B "Suspension when gate-class files change"): the config closure of a set of
+ * roots — the closure files (isClosureName, plus `.cargo/config[.toml]`) in each root, in every package dir a
+ * workspace declaration names (package.json `workspaces`, pnpm-workspace.yaml, Cargo `[workspace] members`,
+ * go.work `use`), and on the chain from each extra dir up to its root; never under node_modules or .git. Shares
+ * closureOf's digest cache and file hashing. A root that does not exist adds nothing; a symlinked package dir
+ * leaving its root is skipped.
+ */
+export function closureOfRoots(roots: readonly string[], opts: ClosureOfRootsOptions = {}): RootsClosure {
+  const all: RootsClosureFile[] = [];
+  let ndirs = 0;
+  const budget = { left: WORKSPACE_MAX_DIRS, capped: false };
+  const realRoots = [...new Set(roots.map((r) => realOf(r)).filter((r): r is string => r !== null))].sort();
+  for (const root of realRoots) {
+    const dirs = new Set<string>([root]);
+    const addChain = (p: string): void => {
+      let d = realOf(p) ?? p;
+      for (let i = 0; i < 64 && inside(root, d); i++) {
+        if (!path.relative(root, d).split(path.sep).some(SKIP_SEG)) dirs.add(d);
+        if (d === root) break;
+        d = path.dirname(d);
+      }
+    };
+    for (const pat of workspacePatterns(root)) for (const d of expandPattern(root, pat, budget)) {
+      const real = realOf(d);
+      if (real && inside(root, real)) addChain(real);
+    }
+    for (const d of opts.dirs ?? []) if (inside(root, realOf(d) ?? d)) addChain(d);
+    ndirs += dirs.size;
+    for (const f of closureFilesIn(root, dirs, opts.cache, undefined, true)) all.push({ root, ...f });
+  }
+  const digest = tagged(shaHex(canonicalJson({ roots: realRoots.map((root) => ({ root, files: all.filter((f) => f.root === root).map(({ rel, sha256 }) => ({ rel, sha256 })) })) })));
+  return { digest, all, dirs: ndirs, capped: budget.capped };
+}
+
+/** The repo-relative paths that differ between two closures of the same roots (added, removed or changed), sorted. */
+export function closureChanges(before: RootsClosure, after: RootsClosure): Array<{ root: string; rel: string }> {
+  const key = (f: RootsClosureFile): string => `${f.root}\u0000${f.rel}`;
+  const a = new Map(before.all.map((f) => [key(f), f.sha256]));
+  const b = new Map(after.all.map((f) => [key(f), f.sha256]));
+  const out: Array<{ root: string; rel: string }> = [];
+  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k)) {
+    const [root, rel] = k.split('\u0000') as [string, string];
+    out.push({ root, rel });
+  }
+  return out.sort((x, y) => (x.root + x.rel < y.root + y.rel ? -1 : 1));
 }
 
 /** The repo-relative argv path words of every run check (for the protected set). */
