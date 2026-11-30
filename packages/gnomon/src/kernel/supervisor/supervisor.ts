@@ -821,8 +821,12 @@ export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourc
 export class SessionSupervisor {
   readonly #o: SupervisorOptions;
   readonly #sessions = new Map<string, Session>();
-  /** 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal) */
-  readonly #starting = new Set<string>();
+  /**
+   * 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal), each with
+   * the roots it claimed (T-2026-11-29-002: liveRoots counts a starting session's cwd and worktree too). Bounded by the
+   * opens in flight; an entry leaves when its open settles.
+   */
+  readonly #starting = new Map<string, { cwd: string; worktree?: string }>();
   readonly #history: Array<Record<string, unknown>> = [];
   readonly #usedTurnPermits = new Set<string>();
   /** P8-D94: raised, undecided repo-hook cards by repoKey|setHash|hookId (bounded: MAX_PENDING_HOOK_CARDS) */
@@ -1067,6 +1071,14 @@ export class SessionSupervisor {
     }
   }
 
+  /**
+   * #mod-mcp-relay (T-2026-11-29-002): every registered AND starting session's roots (cwd, worktree), deduped, after
+   * `own`. A session still in #starting has its roots recorded when its hsid is claimed, so it is never missed.
+   */
+  liveRoots(own: readonly string[] = []): string[] {
+    return liveSessionRoots([...this.#sessions.values(), ...this.#starting.values()], own);
+  }
+
   /** Whether `hsid` is a session this kernel resumed after an upgrade (the `session.resume` hello feature gates it). */
   resumed(hsid: string): boolean {
     return this.#resumed.has(hsid);
@@ -1078,7 +1090,7 @@ export class SessionSupervisor {
    */
   async #spawnClaude(req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     const hsid = r?.hsid ?? mintHsid();
-    this.#starting.add(hsid);
+    this.#starting.set(hsid, { cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) });
     try {
       return await this.#spawnClaudeAt(hsid, req, r);
     } finally {
@@ -1337,7 +1349,7 @@ export class SessionSupervisor {
           spawn: async (spec, attempt) => {
             const r = await prepareRelaySpawn(spec, {
               home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
-              liveRoots: liveSessionRoots(this.#sessions.values(), roots), // read at spawn: every live session's roots leave the server's PATH
+              liveRoots: this.liveRoots(roots), // read at spawn: every live (and starting) session's roots leave the server's PATH
               platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#o.sipEnabled ? { sip: this.#o.sipEnabled } : {}), // never the SIP stub (Aegis 1(b)): mod-mcp is not the session floor
               kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
             }, attempt);
@@ -1353,7 +1365,7 @@ export class SessionSupervisor {
           roots: () => roots,
           event: (name, data) => port.event(name, { hsid, ...data }),
           // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
-          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
+          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting.keys()].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
           ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string, cause?: 'needs-approval') => port.reapprove!(spec, why, cause) } : {}),
         });
         s.relay = { r: relay, dirs };

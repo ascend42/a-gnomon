@@ -27,8 +27,11 @@ components:
       session's own policyInput, is tracked as kind mcp-server, and logs
       session.sandbox{phase:'mod-mcp-profile', server, profileHash,
       policyHash, extended, writeRoots (env names), credentials}. Each spawn
-      passes liveRoots = liveSessionRoots(#sessions, this session's roots),
-      read at spawn, so the server's PATH drops every live session's roots.
+      passes liveRoots = supervisor.liveRoots(this session's roots), read at
+      spawn: liveSessionRoots over #sessions AND #starting, so the server's
+      PATH drops every live session's roots. #starting maps each hsid to the
+      cwd/worktree it claimed (T-2026-11-29-002), so a session between its
+      session.open row and its registration is counted too.
       At session
       exit the relay closes (process groups killed) and its dirs go.
       MCP_TOOL_TIMEOUT is not set (process-wide; kernel verbs wait on cards
@@ -39,6 +42,7 @@ components:
     tags: [gnomon, kernel, supervisor, mcp, paradigm-8]
     tests:
       - test/mod-mcp-relay-neurons.e2e.test.ts
+      - test/session-hide-live.test.ts
   session-names:
     description: >-
       #session-names (8.0:session-rename, spec §3.3 "Session names").

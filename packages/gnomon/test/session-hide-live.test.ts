@@ -72,6 +72,20 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     expect(atOpen).toEqual({ refused: expect.objectContaining({ why: 'live' }) });
   }, 60_000);
 
+  it('T-2026-11-29-002: a starting session\'s roots are recorded with its hsid claim, so liveRoots counts them; they leave when it settles', async () => {
+    let atOpen: string[] = [];
+    const r = rig(async (kind) => {
+      if (kind === 'session.open') atOpen = r.sup.liveRoots(['/own']);
+    });
+    const o = await r.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    expect(atOpen).toEqual(['/own', w.cwd]);
+    expect(r.sup.liveRoots()).toEqual([w.cwd]); // registered now: counted through #sessions
+    await r.sup.stop(HUMAN, { hsid: o.hsid });
+    expect(await waitFor(() => r.sup.stateOf(o.hsid) === 'exited', 10_000)).toBe(true);
+    const own = path.join(w.home, 'own');
+    expect(r.sup.liveRoots([own])).toEqual([own]); // settled and exited: no roots left behind
+  }, 60_000);
+
   it('Aegis I-1: a RESUME in preflight is starting too; once it is refused it is not live any more', async () => {
     const hsid = 'hsid:v1:01J000000000000000000000R1';
     let atOpen: unknown = null;
