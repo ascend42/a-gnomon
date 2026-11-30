@@ -222,6 +222,16 @@ const CARD_CLASSES = ['reversible', 'destructive', 'irreversible'];
 export function clickApproveMessage(f: { cardId: string; cardKind: string; cardClass: string; decision: string; contentHash: string; approver: string; answerDigest?: string }): Buffer {
   return Buffer.from(`${CLICK_APPROVE_DOMAIN}${[f.cardId, f.cardKind, f.cardClass, f.decision, f.contentHash, f.approver, ...(f.answerDigest ? [f.answerDigest] : [])].join('\n')}`, 'utf8');
 }
+/**
+ * B2 (Aegis click ruling, TD-2026-11-29-496): a click ALWAYS binds its scope in field 7 of the approve:v2 preimage,
+ * sha256(canonicalJson(scope)) with an exact always as {kind:'exact'}; the helper accepts field 7 without reading it
+ * (ClickKey.swift parseClickApprove), so no helper release. A prefix scope names its words, as contracts scopeDigest.
+ */
+export function clickScopeDigest(scope: { kind: string; prefix?: readonly string[] } | null): string {
+  const s = scope ?? { kind: 'exact' };
+  return sha256Tag(canonicalJson(s.kind === 'prefix' ? { kind: 'prefix', prefix: [...(s.prefix ?? [])] } : { kind: s.kind }));
+}
+
 /** The click rule on the bytes: null = a click key may sign it (and a verifier may accept it). */
 export function clickDecisionRefusal(m: Buffer): string | null {
   const d = Buffer.from(CLICK_APPROVE_DOMAIN, 'utf8');
@@ -270,7 +280,7 @@ export interface ClickCardRecord {
  */
 export function clickKindOf(card: Pick<ClickCardRecord, 'kind' | 'detail'>): string {
   const d = card.detail ?? {};
-  if (card.kind === 'grant') return d.action === 'mod.uninstall' ? 'uninstall' : d.action === 'mod.mcp.config' ? 'mod.mcp.config' : d.action === 'local.config' ? 'local.config' : d.action === 'kernel-custody' ? 'kernel-custody' : d.action === 'log.quarantine' ? 'log.quarantine' : 'grant';
+  if (card.kind === 'grant') return d.action === 'mod.uninstall' ? 'uninstall' : d.action === 'mod.mcp.config' ? 'mod.mcp.config' : d.action === 'local.config' ? 'local.config' : d.action === 'kernel-custody' ? 'kernel-custody' : d.action === 'log.quarantine' ? 'log.quarantine' : d.action === 'presence.mode' ? 'presence.mode' : 'grant';
   if (card.kind === 'strictness' && d.op === 'voice.enrol') return 'voice.enrol';
   return card.kind;
 }

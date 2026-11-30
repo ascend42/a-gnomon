@@ -96,6 +96,10 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   // V2e (T-2026-10-19-026): the voice app's lifecycle and enrolment, no terminal step
   { id: 'voice.client.start', title: 'Voice: start the voice app' },
   { id: 'voice.client.stop', title: 'Voice: stop the voice app' },
+  // S4 (#gui-click-approvals, TD-2026-11-29-496): the Touch ID switch and the per-launch arming (Settings › Permissions)
+  { id: 'approvals.touchid.off', title: 'Approvals: turn off Touch ID / password (one click per card)' },
+  { id: 'approvals.touchid.on', title: 'Approvals: turn Touch ID / password back on' },
+  { id: 'approvals.click.arm', title: 'Approvals: unlock click approvals for this launch' },
   { id: 'voice.enrol', title: 'Voice: teach Gnomon your voice' },
   // dictation (TD-2026-10-20-262): the Talk rung's (push-to-talk) auto-send delay after silence, per machine.
   // TD-2026-10-20-125: open-mic (ambient) speech never auto-sends; it waits in the composer for Enter / Send
@@ -147,7 +151,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
  * The explicit decision for every command a block may NOT name. With BLOCK_SAFE_COMMANDS it must cover every
  * GUI_COMMANDS id (a prefix ending in `.` covers a family): a command with no decision fails the test.
  */
-export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.']);
+export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.']); // S4: a block never flips the Touch ID switch or arms clicks
 
 export type Pane = 'sessions' | 'transcript' | 'stack' | 'workshop';
 export const PANES: readonly Pane[] = Object.freeze(['sessions', 'transcript', 'stack', 'workshop'] as const);

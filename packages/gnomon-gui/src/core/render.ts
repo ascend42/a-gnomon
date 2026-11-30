@@ -430,8 +430,13 @@ export function toolScopesOf(card: Record<string, unknown>): ToolScopeView | nul
   const detail = (nodes[0] as { detail?: unknown }).detail;
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return null;
   if (typeof card.contentHash !== 'string' || cardContentHash(card, detail) !== card.contentHash) return null;
-  const d = detail as { toolScopes?: unknown; brokered?: unknown; tool?: unknown };
+  const d = detail as { toolScopes?: unknown; brokered?: unknown; tool?: unknown; ccTool?: unknown };
   if (!Array.isArray(d.toolScopes) || d.toolScopes.length !== 1 || d.toolScopes[0] !== 'tool') return null;
+  // TD-2026-11-29-483: a Claude Code MCP card's per-tool Always (the verified first-party server; never destructive)
+  const cc = d.ccTool && typeof d.ccTool === 'object' && !Array.isArray(d.ccTool) ? (d.ccTool as Record<string, unknown>) : null;
+  if (cc && typeof cc.server === 'string' && cc.server && typeof cc.tool === 'string' && cc.tool && (cc.op === null || typeof cc.op === 'string')) {
+    return { tool: displayText(cc.op ? `${cc.tool} ${cc.op}` : cc.tool).slice(0, 120), server: displayText(cc.server).slice(0, 80) };
+  }
   const b = d.brokered && typeof d.brokered === 'object' && !Array.isArray(d.brokered) ? (d.brokered as Record<string, unknown>) : null;
   if (!b || typeof b.server !== 'string' || !b.server || typeof b.tool !== 'string' || !b.tool || typeof b.bindHash !== 'string') return null;
   const out = { tool: displayText(b.tool).slice(0, 120), server: displayText(b.server).slice(0, 80) };

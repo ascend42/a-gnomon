@@ -491,7 +491,8 @@ export class RunModeControl {
         if (MODE_RANK[to] > MODE_RANK[ceiling]) throw this.#overCeiling(to, ceiling, level); // the level rose while the card waited
         const cur = scope.hsid ? this.view(scope.hsid, scope.repo).chosen : this.#repoMode(scope.repo, null).mode;
         // Aegis L1 (TD-2026-10-20-086 F6): record the presence that really carried the allow (a standing grant's id, else fresh)
-        const presence = typeof ctx.presence === 'string' && ctx.presence.startsWith('standing:') ? (ctx.presence as `standing:${string}`) : 'fresh';
+        // S4 (TD-2026-11-29-496 (2)): or a click (Touch ID off, the founder kept run-mode loosening on the click list)
+        const presence = typeof ctx.presence === 'string' && ctx.presence.startsWith('standing:') ? (ctx.presence as `standing:${string}`) : ctx.presence === 'click' ? 'click' : 'fresh';
         await this.#d.broker.modeSet({ scope, from: cur, to, by: { principal: asker.principal!, connId: ctx.connId }, presence }, { connId: ctx.connId, ...(scope.hsid ? { session: scope.hsid } : {}) });
         this.#d.book().apply(scope, to);
         this.#changed();

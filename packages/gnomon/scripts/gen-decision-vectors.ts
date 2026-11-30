@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { canonicalJson } from '@a-company/gnomon-contracts';
-import { checkDecisionBatch, CLICK_APPROVABLE_KINDS, clickApproveMessage, clickDecisionRefusal, decisionRowV2, intentOf, BatchRefusal } from '../src/kernel/identity/decision-batch.ts';
+import { checkDecisionBatch, CLICK_APPROVABLE_KINDS, clickApproveMessage, clickDecisionRefusal, clickScopeDigest, decisionRowV2, intentOf, BatchRefusal } from '../src/kernel/identity/decision-batch.ts';
 const C = 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ', C2 = 'card:01HZZZZZZZZZZZZZZZZZZZZZZY';
 const H = 'sha256:' + 'a'.repeat(64), H2 = 'sha256:' + 'b'.repeat(64), MH = 'sha256:' + 'c'.repeat(64), MH2 = 'sha256:' + 'd'.repeat(64), PK = 'sha256:' + 'e'.repeat(64);
 const ME = 'p:abcdefgh/matt', T = '2026-10-20T12:00:00.000Z';
@@ -199,6 +199,9 @@ addc('a presence:v1', presence);
 addc('a row-sig:v1', row(modeRow()));
 addc('an approve-voice:v1', 'gnomon:approve-voice:v1\nx');
 addc('an empty field', cm({ cardKind: '' }));
+// Aegis F3 (S4): golden field-7 vectors, a click Always binds its scope digest (decision-batch.ts clickScopeDigest)
+addc('golden field 7: an exact always binds {kind:exact}', cm({ decision: 'always', answerDigest: clickScopeDigest(null) }));
+addc('golden field 7: a prefix always binds its words', cm({ decision: 'always', answerDigest: clickScopeDigest({ kind: 'prefix', prefix: ['git', 'status'] }) }));
 // Aegis S2 M-3 (helper 1.11.1): the click-approvable kinds are an allowlist; anything else is refused
 for (const k of CLICK_APPROVABLE_KINDS) addc(`allowlist: a ${k} allow is a click`, cm({ cardKind: k }));
 for (const k of ['question', 'voice-arm', 'repin', 'root-grant', 'Permission', 'permission ', 'future-kind']) addc(`allowlist: ${JSON.stringify(k)} is not click-approvable`, cm({ cardKind: k }));

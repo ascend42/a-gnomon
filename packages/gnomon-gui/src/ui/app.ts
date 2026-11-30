@@ -48,7 +48,7 @@ import { cardIn, notArrivedText, uncoverStack, type CardLabel, type CoveringShee
 import { mountToasts, noticeChannel, type Notice, type NoticeOptions, type ToastHandle, type Toasts } from './toasts.js';
 import { RULE_RAN_TOAST, ruleRanByMerge, ruleRanOf, ruleRanText, type RuleRanBy, ruleRevokeFailWords, ruleRevokeRequest, trustDropToastOf, TRUST_DROP_TOAST, type ToastKind } from '../core/toasts.js';
 import { mountSettings } from './settings-sheet.js';
-import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
+import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, repinRevertRequestOf, RULE_LEARNED_TOAST, REPIN_TOAST, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
 import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION } from '../core/mcp-servers.js';
@@ -82,6 +82,8 @@ import { mountBoardDock } from './board-dock.js';
 import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
+import { armNeeded, CLICK_RUNS, clickApprovalsOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
+import { showArmToast } from './click-arm.js';
 import { hhmm, loopsOff, cardLoopOf, choicePath, loopCardTitle, leafMeta, loopAlerts, loopRowToast, loopsOf, loopsWord, pauseAllText, PAUSE_ALL_REQUEST, trustSlip } from '../core/loops.js';
 import { canAttach, cardNoticeStep, escStopsSpeaking, isVoiceWidenCard, SPEAK_POLL_MS, SPEAK_WATCH_MS, speakPollWanted, stopSpeakingShown, planVoice, sessionName, voiceRefusalNote, voiceRequest, voiceStatusOf, type VoiceState } from '../core/voice.js';
 
@@ -1857,8 +1859,40 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
       remountCardRows(cardId);
       $<HTMLTextAreaElement>('composer-text').focus();
     }
-    // #gui-rules-view (Mika C1): an Always decision says where its rule lives
-    if (decision === 'always') toasts().show('Always rule saved: no card next time', { kind: 'info', key: { label: 'see Rules', onPress: (e: MouseEvent) => e.isTrusted && settings.open('rules') } });
+    // TD-2026-11-29-483 (Aegis floor §3): "Rule learned: … · Revoke" — what passes next time and what still asks; Revoke
+    // takes no presence (request.rules.revoke, the Rules view's own path). The rule id is the card id.
+    if (decision === 'always') {
+      const text = ruleLearnedText(keyEl?.dataset.scope, keyEl?.dataset.prefix, c0?.tool ?? null, c0 && c0.kind === 'permission' ? toolScopesOf(c0.card as Record<string, unknown>) : null);
+      // Mika #158: the rule-ran toast's Revoke, copied: once per press, "Revoking…", the removed text, its fail words
+      const learned = { handle: null as unknown as ToastHandle };
+      learned.handle = toasts().show(text, {
+        kind: 'info',
+        key: {
+          label: RULE_LEARNED_TOAST.key,
+          ariaLabel: RULE_LEARNED_TOAST.ariaLabel,
+          onPress: (e: MouseEvent) => {
+            const k = learned.handle.keyEl;
+            if (!e.isTrusted || !k || k.getAttribute('aria-disabled') === 'true') return; // G-GUI-04; once per press
+            if (!client) return void notice('Not removed: nothing was sent, Gnomon is not connected · next: try again once it is', 'fail', { source: 'rule-revoke' });
+            k.setAttribute('aria-disabled', 'true');
+            k.setAttribute('aria-busy', 'true');
+            k.textContent = RULE_LEARNED_TOAST.removing;
+            client
+              .call('log.append', ruleRevokeRequest(cardId))
+              .then(() => {
+                learned.handle.update(RULE_LEARNED_TOAST.removed, { dropKey: true });
+                void refreshStatus();
+              })
+              .catch((err: unknown) => {
+                k.removeAttribute('aria-disabled');
+                k.removeAttribute('aria-busy');
+                k.textContent = RULE_LEARNED_TOAST.key;
+                notice(ruleRevokeFailWords(err instanceof RpcError ? err.refusal.reason : null, !(err instanceof RpcError)), 'fail', { source: 'rule-revoke' });
+              });
+          },
+        },
+      });
+    }
   } catch (err) {
     // a refused accept restarts nothing; a delivery-unknown one may: keep the marker then (the close decides)
     if (upgrade && !(err instanceof RpcError && err.refusal.code === 'DELIVERY_UNKNOWN')) clearRestarting(sessionStorage);
@@ -2411,6 +2445,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
         loopRow(r); // #gui-loops: loop done toasts and a status re-read
         localModel.row(r); // #gui-local-model: our card's outcome, a restart, a removal elsewhere, a probe
         rulesRow(r); // #gui-rules-view: a rule row re-reads status.rules; a timed off that ended is a 6 s toast
+        repinRow(r); // TD-2026-11-29-483: an auto-passed claude-binary re-pin is a notify toast, never a card
         trustDropRow(r); // C5'b: a server whose trust the kernel dropped (it changed) is a warn toast
         ruleRanRow(r); // C6'b2-2: an Always rule passed an MCP call with no card: "ran by rule", one toast per rule
         mcpFailRow(r); // C6'b1: a server of my running local session stopped: a fail toast with "see Tools"
@@ -2444,6 +2479,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   } catch {
     status = null;
   }
+  paintClickApprovals();
   modPanelRow = mountModPanels({ client: c, status, focused: () => focused, workshop: { openMods: () => modsPanel.open(), refreshStatus: () => refreshStatus() } }); // K0 mod panels (ui/mod-panels-mount.ts)
   voicePresenceDone = false; // ambient's Touch ID is once per GUI login (V2d)
   paintMode();
@@ -3323,6 +3359,44 @@ function draftWaitingOf(): string | null {
   return on && dict.hsid && dictationNote(dict) === 'draft waiting' ? sessionName(dict.hsid) : null;
 }
 
+/** TD-2026-11-29-483: the kernel's notify row for a claude-binary re-pin that passed with no card (repinNoticeOf). */
+function repinRow(r: { kind: string; payload?: unknown; principal?: string }): void {
+  if (!isKernelPrincipal(r.principal, kernelPrincipalOf(session?.principal))) return;
+  const text = repinNoticeOf(r);
+  if (!text) return;
+  // Aegis #158 (the auto-pass's condition): one key reverts to the previous copy, which stays on disk
+  const req = repinRevertRequestOf(r);
+  const t = { handle: null as unknown as ToastHandle };
+  t.handle = toasts().show(text, {
+    kind: 'info',
+    ...(req
+      ? {
+          key: {
+            label: REPIN_TOAST.key,
+            ariaLabel: REPIN_TOAST.ariaLabel,
+            onPress: (e: MouseEvent) => {
+              const k = t.handle.keyEl;
+              if (!e.isTrusted || !k || k.getAttribute('aria-disabled') === 'true') return; // G-GUI-04; once per press
+              if (!client) return void notice('Not reverted: nothing was sent, Gnomon is not connected · next: try again once it is', 'fail', { source: 'repin-revert' });
+              k.setAttribute('aria-disabled', 'true');
+              k.setAttribute('aria-busy', 'true');
+              k.textContent = REPIN_TOAST.reverting;
+              client
+                .call('log.append', req)
+                .then(() => t.handle.update(REPIN_TOAST.reverted, { dropKey: true }))
+                .catch((err: unknown) => {
+                  k.removeAttribute('aria-disabled');
+                  k.removeAttribute('aria-busy');
+                  k.textContent = REPIN_TOAST.key;
+                  notice(`Not reverted: ${err instanceof RpcError ? err.refusal.message ?? err.message : 'Gnomon did not answer'}`, 'fail', { source: 'repin-revert' });
+                });
+            },
+          },
+        }
+      : {}),
+  });
+}
+
 /** #gui-rules-view: rows that change status.rules re-read it; a kernel enabled{cause:'expired'} is a 6 s toast. */
 function rulesRow(r: { kind: string; payload?: unknown; principal?: string }): void {
   if (!RULE_ROW_KINDS.has(r.kind)) return;
@@ -3441,6 +3515,7 @@ async function refreshStatus(): Promise<void> {
   paintMode();
   paintVoice();
   paintSessions();
+  paintClickApprovals();
   if (teach) teach = reduceTeach(teach, { type: 'status', status }); // the kernel's one take counter
   voiceSheet.repaint();
   standingFeed.repaint(); // F6: today's grant (status.standing)
@@ -4056,6 +4131,49 @@ function voiceAct(a: string, trusted: boolean): void {
   if (a === 'enrol') return openEnrol(trusted);
   if (a === 'start' || a === 'restart') void voiceClientOp('start', trusted);
 }
+/**
+ * S4 (#gui-click-approvals): the Touch ID switch and the per-launch arming. The kernel decides who may (off and arm:
+ * the app only); the page sends the human's own press and repaints from status. Off raises one root card (the stack).
+ */
+async function presenceModeOp(op: 'off' | 'on' | 'arm', trusted: boolean): Promise<boolean> {
+  if (!trusted) return false; // G-GUI-04: a script-made press changes nothing
+  if (!client) {
+    notice(NOT_CONNECTED, 'fail', { source: 'touchid' });
+    return false;
+  }
+  let ok = false;
+  try {
+    await client.call('log.append', presenceModeRequest(op));
+    ok = true;
+    notice(DONE_TEXT[op], 'info', { source: 'touchid' });
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : NOT_CONNECTED, 'fail', { source: 'touchid' });
+  } finally {
+    await refreshStatus();
+  }
+  return ok;
+}
+
+/**
+ * S4: the persistent "Touch ID off" mark (its text and sr-only tail are static in index.html; only the title changes),
+ * and the once-per-launch arming toast (ui/click-arm.ts: persistent, never replaced by a notice; busy while asking).
+ */
+let armToast: ToastHandle | null = null;
+let armClosed = false;
+function paintClickApprovals(): void {
+  const v = clickApprovalsOf(status);
+  const mark = $('touchid-off');
+  mark.hidden = !v.off || link.state !== 'connected';
+  mark.title = markTitle(v);
+  if (armNeeded(v)) {
+    if (!armClosed && !armToast?.present) armToast = showArmToast(toasts(), () => presenceModeOp('arm', true), () => (armClosed = true));
+  } else {
+    armToast?.dismiss();
+    armToast = null;
+    if (!v.off) armClosed = false;
+  }
+}
+
 async function voiceClientOp(op: 'start' | 'stop', trusted: boolean): Promise<void> {
   if (!trusted) return;
   closeVoiceMenu();
@@ -4370,6 +4488,9 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id.startsWith('mode.') && (RUN_MODES as readonly string[]).includes(id.slice(5))) void setMode(id.slice(5) as RunMode, 'session', trusted);
   else if (id === 'voice.client.start') void voiceClientOp('start', trusted);
   else if (id === 'voice.client.stop') void voiceClientOp('stop', trusted);
+  else if (id === CLICK_RUNS.off) void presenceModeOp('off', trusted);
+  else if (id === CLICK_RUNS.on) void presenceModeOp('on', trusted);
+  else if (id === CLICK_RUNS.arm) void presenceModeOp('arm', trusted);
   else if (id === 'voice.enrol') openEnrol(trusted); // the Voice settings sheet, at "your voice" (it closes Settings first)
   else if (id.startsWith('voice.delay.')) setDictationDelay(parseDelay(id.slice(12)));
   else if (id === 'voice.dictation.hold') {

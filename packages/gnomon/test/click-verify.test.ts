@@ -11,6 +11,7 @@ import { canonicalJson } from '@a-company/gnomon-contracts';
 import { clickApproveMessage, clickCardRefusal, clickClassOf, clickKindOf } from '../src/kernel/identity/decision-batch.js';
 import { clickKeyId, KeyRing, SIGNATURE_DOMAINS, type SignatureDomain } from '../src/kernel/log/signer.js';
 import { checkDecisionSigs } from '../src/kernel/log/replay.js';
+import { presenceModeRow, presenceModeRowHashOf } from '../src/kernel/broker/click-mode.js';
 
 const CV = JSON.parse(readFileSync(new URL('../../gnomon-contracts/test/fixtures/click-approve-vectors.json', import.meta.url), 'utf8')) as { vectors: Array<{ name: string; message: string; refused: string | null }> };
 const HUMAN = 'p:abcdefgh/matt';
@@ -96,14 +97,30 @@ describe('clickCardRefusal (Aegis S2 M-1): the preimage names the actual card re
 describe('replay checkDecisionSigs (Aegis S2 M-1): a click decision verifies only against its logged card', () => {
   const cardId = 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ';
   const env = (seq: number, kind: string, payload: Record<string, unknown>) => ({ seq, kind, hash: H, envelope: canonicalJson({ kind, payload }) });
+  /**
+   * S4 B3: replay registers a click key only from an approval.click.opened row that cites the live root-signed mode-off
+   * row, so every click decision here follows that prelude (the off card, its root decide, the mode row, the opened row).
+   */
+  const MODE_CARD = 'card:01HZZZZZZZZZZZZZZZZZZZZZZM';
+  const prelude = (x963: Buffer, keyId: string) => {
+    const row = presenceModeRow('off', MODE_CARD);
+    const rowHash = presenceModeRowHashOf(row);
+    return [
+      env(-4, 'approval.request', { card: { cardId: MODE_CARD, kind: 'grant', contentHash: H, block: { type: 'card', children: [{ type: 'root-rows', rootDecisions: ['allow'], detail: { action: 'presence.mode', mode: 'off', rootRows: [row] } }] } } }),
+      env(-3, 'approval.decide', { cardId: MODE_CARD, decision: 'allow', by: HUMAN, contentHash: H, decisionSig: 'x', rowsDigest: H, rootKind: 'presence.mode', rootSig: { signer: 'r', sig: 's' } }),
+      env(-2, 'approval.presence.mode', { mode: 'off', cause: 'human', cardId: MODE_CARD, rowHash }),
+      env(-1, 'approval.click.opened', { connId: 'conn:01HZZZZZZZZZZZZZZZZZZZZZZA', deviceId: 'dev:abcdefgh/mac', keyId, publicKey: x963.toString('base64'), modeRowHash: rowHash, bounds: {} }),
+    ];
+  };
   const setup = (card: Record<string, unknown>) => {
     const k = clickKey();
     const ring = new KeyRing();
-    const id = ring.addClick(k.x963);
+    const id = clickKeyId(k.x963);
     const sign = (kind: string, cls: string, decision = 'allow') => der(k.priv, clickApproveMessage({ cardId, cardKind: kind, cardClass: cls, decision, contentHash: H, approver: HUMAN })).toString('base64');
     const req = env(1, 'approval.request', { card: { cardId, contentHash: H, ...card } });
-    const decide = (sig: string, extra: Record<string, unknown> = {}, decision = 'allow') => env(2, 'approval.decide', { cardId, decision, by: HUMAN, contentHash: H, decisionSig: sig, clickKeyId: id, ...extra });
-    const run = (rows: ReturnType<typeof env>[]) => checkDecisionSigs(rows, ring, { keyIdsFor: () => [] }).divergences.map((d) => d.reason);
+    const decide = (sig: string, extra: Record<string, unknown> = {}, decision = 'allow') => env(2, 'approval.decide', { cardId, decision, by: HUMAN, contentHash: H, decisionSig: sig, clickKeyId: id, connId: 'conn:01HZZZZZZZZZZZZZZZZZZZZZZA', ...extra });
+    // the mode card's own decide row is a root decision with no approvals key here: only click divergences are kept
+    const run = (rows: ReturnType<typeof env>[]) => checkDecisionSigs([...prelude(k.x963, id), ...rows], ring, { keyIdsFor: () => [] }).divergences.filter((d) => d.seq > 0).map((d) => d.reason);
     return { sign, req, decide, run };
   };
 
@@ -121,10 +138,12 @@ describe('replay checkDecisionSigs (Aegis S2 M-1): a click decision verifies onl
 
   it('FALSIFIER: a click signed for another kind or class than the logged card never verifies', () => {
     const t = setup({ kind: 'permission', flags: ['irreversible'] });
-    expect(t.run([t.req, t.decide(t.sign('permission', 'reversible'))])).toEqual(['decision-sig-bad']);
-    expect(t.run([t.req, t.decide(t.sign('plan', 'irreversible'))])).toEqual(['decision-sig-bad']);
-    expect(t.run([t.req, t.decide(t.sign('permission', 'irreversible'), { cardKind: 'plan' })])).toEqual(['decision-sig-click-refused']);
-    expect(t.run([t.req, t.decide(t.sign('permission', 'irreversible'))])).toEqual([]);
+    // S4: a non-deny on an irreversible card is outside the macOS click table, so these use deny (the table allows it)
+    expect(t.run([t.req, t.decide(t.sign('permission', 'reversible', 'deny'), {}, 'deny')])).toEqual(['decision-sig-bad']);
+    expect(t.run([t.req, t.decide(t.sign('plan', 'irreversible', 'deny'), {}, 'deny')])).toEqual(['decision-sig-bad']);
+    expect(t.run([t.req, t.decide(t.sign('permission', 'irreversible', 'deny'), { cardKind: 'plan' }, 'deny')])).toEqual(['decision-sig-click-refused']);
+    expect(t.run([t.req, t.decide(t.sign('permission', 'irreversible', 'deny'), {}, 'deny')])).toEqual([]);
+    expect(t.run([t.req, t.decide(t.sign('permission', 'irreversible'))])).toEqual(['click-beyond-table']);
   });
 
   it('FALSIFIER: a click on a root card, an always on an irreversible card, or with no logged card never verifies', () => {

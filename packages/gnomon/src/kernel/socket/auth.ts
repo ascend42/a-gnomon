@@ -119,6 +119,8 @@ export interface ConnAuthState {
   credential?: 'device' | 'read-token' | 'gui';
   /** GUI connections: how the GUI token was obtained. */
   via?: 'launch' | 'reconnect' | 'resume';
+  /** S4 B1 (#click-approvals): a GUI connection from a wrapper-channel launch token loaded by the wrapper (web/endpoint.ts) */
+  appBound?: boolean;
   deviceId?: string;
   keyId?: string;
   tokenId?: string;

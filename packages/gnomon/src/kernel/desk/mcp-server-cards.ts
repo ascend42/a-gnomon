@@ -463,7 +463,18 @@ export class McpServers {
 
   /** Aegis L5: `mcp.user.added` only for servers that made it into the session's FINAL mcpServers (after the merge). */
   noteMerged(hsid: string, r: ComposeResult, finalServers: Record<string, unknown>): void {
+    // TD-2026-11-29-483 (#first-party-reads): the session's `paradigm` server IS the kernel's first-party entry only
+    // when compose added it AND that very entry reached the session (no distro, mod or user server took the name)
+    const fp = r.added.some((a) => a.id === FIRST_PARTY_PARADIGM && a.server === FIRST_PARTY_PARADIGM_NAME) && finalServers[FIRST_PARTY_PARADIGM_NAME] !== undefined && finalServers[FIRST_PARTY_PARADIGM_NAME] === r.servers[FIRST_PARTY_PARADIGM_NAME];
+    if (this.#fpServed.size >= 512) this.#fpServed.delete(this.#fpServed.keys().next().value!);
+    this.#fpServed.set(hsid, fp);
     for (const a of r.added) if (finalServers[a.server] !== undefined && finalServers[a.server] === r.servers[a.server]) this.#o.emit?.({ event: 'mcp.user.added', hsid, id: a.id, server: a.server, source: a.source, launchHash: a.launchHash });
+  }
+
+  readonly #fpServed = new Map<string, boolean>();
+  /** TD-2026-11-29-483: did THIS session get the kernel's own first-party Paradigm server under its name? (unknown ⇒ false) */
+  firstPartyServed(hsid: string): boolean {
+    return this.#fpServed.get(hsid) === true;
   }
 
   /** The session's own servers (first-party + enabled) for a session opened in `cwd`. */

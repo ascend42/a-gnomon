@@ -246,6 +246,16 @@
       "name": "allowlist: \"future-kind\" is not click-approvable",
       "message": "gnomon:approve:v2\ncard:01HZZZZZZZZZZZZZZZZZZZZZZZ\nfuture-kind\nreversible\nallow\nsha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\np:abcdefgh/matt",
       "refused": "a click approves only the click-approvable card kinds"
+    },
+    {
+      "name": "golden field 7: an exact always binds {kind:exact}",
+      "message": "gnomon:approve:v2\ncard:01HZZZZZZZZZZZZZZZZZZZZZZZ\npermission\nreversible\nalways\nsha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\np:abcdefgh/matt\nsha256:8e524d809de47f260fd6162fadebdfc39b0f26717be718e7f3fa514cb556482e",
+      "refused": null
+    },
+    {
+      "name": "golden field 7: a prefix always binds its words",
+      "message": "gnomon:approve:v2\ncard:01HZZZZZZZZZZZZZZZZZZZZZZZ\npermission\nreversible\nalways\nsha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\np:abcdefgh/matt\nsha256:8d55a7cd57ac28f7af05e043d9ab4b35a250f3966bf0fa79dc924d7842ad0794",
+      "refused": null
     }
   ]
 }

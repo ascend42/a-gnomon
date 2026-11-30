@@ -215,7 +215,8 @@
         "fresh",
         "cached",
         "cli",
-        "voice-armed"
+        "voice-armed",
+        "click"
       ],
       "x-gnomon-additive": true
     },

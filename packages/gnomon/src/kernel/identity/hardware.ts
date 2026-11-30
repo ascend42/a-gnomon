@@ -29,7 +29,7 @@
  */
 import { createHash, createPublicKey, type KeyObject } from 'node:crypto';
 import { canonicalJson, nsFromRootPublicKey } from '@a-company/gnomon-contracts';
-import { KeyRing, p256KeyId, signaturePreimage, type SignatureDomain } from '../log/signer.js';
+import { clickKeyId, KeyRing, p256KeyId, signaturePreimage, type SignatureDomain } from '../log/signer.js';
 import { beginHardwarePresence, completeHardwarePresence, PresenceToken, type PresenceBinding, type PresencePurpose } from './presence.js';
 import { RootUnavailableError, RootVerifier, rowMessage, type RootAuthority } from './root-authority.js';
 import { HELPER_OP_TIMEOUT_MS, HELPER_SIGN_TIMEOUT_MS, HelperRefusal, HelperUnavailableError, versionAtLeast, type HelperOnceSync, type HelperPush, type HelperReply, type HelperTransport } from './helper.js';
@@ -598,6 +598,49 @@ export class HelperApprovalsKey {
   /** Protocol v2: the helper's session observer ended every arm and unlock (lock, sleep, user switch). */
   onHelperPush(cb: (p: HelperPush) => void): void {
     this.#helper.onPush?.(cb);
+  }
+
+  /* ── S4 click key (helper 1.11.1; TD-2026-11-29-496, Aegis click ruling) ─────────────────────────────────── */
+
+  /** The helper's stored presence mode (its keychain item): off carries the signed mode row's hash. Throws when unreadable. */
+  async presenceMode(): Promise<{ mode: 'on' | 'off'; rowHash: string | null }> {
+    const r = await this.#helper.request({ op: 'presence.mode' }, HELPER_OP_TIMEOUT_MS);
+    if (r.mode !== 'on' && r.mode !== 'off') throw new HelperUnavailableError('protocol', 'the helper named no presence mode');
+    const rowHash = typeof r.rowHash === 'string' && /^sha256:[0-9a-f]{64}$/.test(r.rowHash) ? r.rowHash : null;
+    if (r.mode === 'off' && rowHash === null) throw new HelperUnavailableError('protocol', 'an off presence mode without its row hash');
+    return { mode: r.mode, rowHash };
+  }
+
+  /** Touch ID back on (a narrowing, no presence): the helper revokes every click key first. */
+  async presenceModeOn(): Promise<boolean> {
+    const r = await this.#helper.request({ op: 'presence.mode.on' }, HELPER_OP_TIMEOUT_MS);
+    return r.stored === true;
+  }
+
+  /**
+   * click.open for ONE app-bound connection (the per-connection connId, never an unlockKeyOf `udev:` key, Aegis §3):
+   * the helper checks its own stored mode is off by exactly this row and that the session is usable.
+   */
+  async clickOpen(connId: string, modeRowHash: string): Promise<{ keyId: string; publicKey: string; bounds: Record<string, unknown> }> {
+    const r = await this.#helper.request({ op: 'click.open', connId, appBound: true, modeRowHash }, HELPER_OP_TIMEOUT_MS);
+    const pub = typeof r.publicKey === 'string' ? Buffer.from(r.publicKey, 'base64') : Buffer.alloc(0);
+    if (typeof r.keyId !== 'string' || pub.length !== 65 || pub[0] !== 0x04 || clickKeyId(pub) !== r.keyId) throw new HelperUnavailableError('protocol', 'the helper returned a click key whose id is not its key');
+    const bounds = r.bounds !== null && typeof r.bounds === 'object' && !Array.isArray(r.bounds) ? (r.bounds as Record<string, unknown>) : {};
+    return { keyId: r.keyId, publicKey: pub.toString('base64'), bounds };
+  }
+
+  /** click.sign one gnomon:approve:v2 preimage under the connection's click key: the DER signature (base64). */
+  async clickSign(connId: string, keyId: string, preimage: Buffer): Promise<string> {
+    let r: HelperReply;
+    try {
+      r = await this.#helper.request({ op: 'click.sign', connId, keyId, messages: [preimage.toString('base64')] }, HELPER_SIGN_TIMEOUT_MS);
+    } catch (e) {
+      if (e instanceof HelperRefusal) throw new HardwarePresenceDenied(`click: ${e.code}`);
+      throw e;
+    }
+    const sigs = r.sigs;
+    if (!Array.isArray(sigs) || sigs.length !== 1 || typeof sigs[0] !== 'string') throw new HelperUnavailableError('protocol', 'the helper returned the wrong number of click signatures');
+    return sigs[0];
   }
 
   /** Fresh presence for a non-decision purpose (challenge only). */

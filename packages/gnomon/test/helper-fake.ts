@@ -10,7 +10,7 @@
  */
 import { createHash, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import { HelperRefusal, HelperUnavailableError, versionAtLeast, type HelperPush, type HelperReply, type HelperSessionCause, type HelperTransport } from '../src/kernel/identity/helper.js';
-import { BatchRefusal, checkDecisionBatch } from '../src/kernel/identity/decision-batch.js';
+import { BatchRefusal, checkDecisionBatch, clickDecisionRefusal } from '../src/kernel/identity/decision-batch.js';
 
 const DOMAINS: Record<string, string[]> = { root: ['gnomon:row-sig:v1\n'], approvals: ['gnomon:approve:v1\n', 'gnomon:presence:v1\n'] };
 const CACHED_DOMAINS = ['gnomon:approve:v1\n'];
@@ -74,6 +74,10 @@ export interface FakeHelperOptions {
   version?: string;
   /** called while a decision.sign prompt is "on screen" (tests: hold it, advance a clock) */
   duringPrompt?: () => void;
+  /** S4: the stored presence mode at start (Mode.swift's keychain item); 'unreadable' = a malformed item */
+  mode?: { mode: 'on' | 'off'; rowHash?: string } | 'unreadable';
+  /** S4: click.sign refuses (no-click) once */
+  clickSignFails?: boolean;
 }
 
 export class FakeHelper implements HelperTransport {
@@ -81,6 +85,11 @@ export class FakeHelper implements HelperTransport {
   readonly unlocks = new Set<string>();
   /** helper 1.6.0: voice arms, a separate store keyed by armId */
   readonly arms = new Map<string, { human: string; voice: string }>();
+  /** S4 (ClickKey.swift): one click key per connId; the stored mode (Mode.swift); a usable session */
+  readonly clicks = new Map<string, { keyId: string; priv: KeyObject; x963: Buffer }>();
+  mode: { mode: 'on' | 'off'; rowHash?: string } | 'unreadable' = { mode: 'on' };
+  sessionUsable = true;
+  clickOps: Array<{ op: string; connId: string }> = [];
   prompts: string[] = [];
   signs: Array<{ key: string; mode: string; connId?: string; n: number }> = [];
   #alive = true;
@@ -97,6 +106,7 @@ export class FakeHelper implements HelperTransport {
     const p: HelperPush = { push: 'session', cause, arms: [...this.arms.keys()].sort(), unlocks: this.unlocks.size, seq: ++this.#seq };
     this.arms.clear();
     this.unlocks.clear();
+    this.clicks.clear();
     for (const cb of this.#push) cb(p);
     return p;
   }
@@ -109,6 +119,7 @@ export class FakeHelper implements HelperTransport {
   /** `gen` = keys that already exist in this fake SE; null = an empty SE. */
   constructor(gen: string | null = 'test0001', opts: FakeHelperOptions = {}) {
     this.opts = opts;
+    if (opts.mode !== undefined) this.mode = opts.mode;
     if (gen !== null) for (const k of ['root', 'approvals', ...(opts.presenceKey ? ['presence'] : [])]) {
       const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
       this.keys.set(`${gen}.${k}`, { priv: privateKey, pub: publicKey });
@@ -137,6 +148,7 @@ export class FakeHelper implements HelperTransport {
     this.#alive = true;
     this.unlocks.clear();
     this.arms.clear();
+    this.clicks.clear();
     this.createdHere.clear();
   }
 
@@ -154,6 +166,7 @@ export class FakeHelper implements HelperTransport {
     this.#alive = false;
     this.unlocks.clear();
     this.arms.clear();
+    this.clicks.clear();
     for (const cb of this.#exit) cb();
   }
 
@@ -208,6 +221,16 @@ export class FakeHelper implements HelperTransport {
         this.opts.duringPrompt?.();
         if (!this.#touch()) throw new HelperRefusal('presence-denied', 'cancelled');
         this.signs.push({ key: 'decision', mode: 'fresh', n: approvals.length + root.length });
+        // S4 (Mode.swift storedModeOf): a signed presence.mode batch stores its mode with the row hash of root[1]
+        {
+          const dRow = JSON.parse(root[0]!.subarray('gnomon:row-sig:v1\n'.length).toString('utf8')) as Record<string, unknown>;
+          if (dRow.cardKind === 'presence.mode' && root.length === 2) {
+            const mRow = JSON.parse(root[1]!.subarray('gnomon:row-sig:v1\n'.length).toString('utf8')) as Record<string, unknown>;
+            const h = `sha256:${createHash('sha256').update(root[1]!).digest('hex')}`;
+            if (mRow.mode === 'on') this.clicks.clear();
+            this.mode = mRow.mode === 'off' ? { mode: 'off', rowHash: h } : { mode: 'on' };
+          }
+        }
         const signWith = (key: KeyObject, msgs: Buffer[], offset: number): string[] =>
           msgs.map((m, i) => cryptoSign('sha256', i + offset === this.opts.corruptSig ? Buffer.concat([m, Buffer.from('x')]) : m, { key: this.opts.wrongKey ? this.#other.privateKey : key, dsaEncoding: 'der' }).toString('base64'));
         return { ok: true, approvalSigs: signWith(ak.priv, approvals, 0), rootSigs: signWith(rk.priv, root, approvals.length), kept: false, ...(this.opts.shown === undefined ? { shown: line } : this.opts.shown === null ? {} : { shown: this.opts.shown }) };
@@ -242,7 +265,51 @@ export class FakeHelper implements HelperTransport {
         const c = String(req.connId);
         const closed = [...this.arms].filter(([, a]) => a.human === c || a.voice === c).map(([id]) => id);
         for (const id of closed) this.arms.delete(id);
-        return { ok: true, dropped: this.unlocks.delete(c), arms: closed };
+        return { ok: true, dropped: this.unlocks.delete(c), arms: closed, click: this.clicks.delete(c) };
+      }
+      case 'presence.mode': {
+        if (this.mode === 'unreadable') throw new HelperRefusal('mode-unreadable', 'the stored presence mode is malformed');
+        return { ok: true, mode: this.mode.mode, ...(this.mode.rowHash ? { rowHash: this.mode.rowHash } : {}) };
+      }
+      case 'presence.mode.on':
+        this.clicks.clear();
+        this.mode = { mode: 'on' };
+        return { ok: true, stored: true, mode: 'on' };
+      case 'click.open': {
+        const c = String(req.connId);
+        this.clickOps.push({ op: 'open', connId: c });
+        if (req.appBound !== true) throw new HelperRefusal('click-refused', 'a click key binds only an app-bound GUI connection');
+        if (this.mode === 'unreadable' || this.mode.mode !== 'off' || this.mode.rowHash !== req.modeRowHash) throw new HelperRefusal('click-refused', 'Touch ID is not switched off by that signed row');
+        if (!this.sessionUsable) throw new HelperRefusal('session-locked', 'locked');
+        this.clicks.delete(c);
+        if (this.clicks.size >= 8) throw new HelperRefusal('click-refused', 'full');
+        const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+        const jwk = publicKey.export({ format: 'jwk' });
+        const x963 = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, 'base64url'), Buffer.from(jwk.y!, 'base64url')]);
+        const keyId = `click:${createHash('sha256').update(x963).digest('hex').slice(0, 32)}`;
+        this.clicks.set(c, { keyId, priv: privateKey, x963 });
+        return { ok: true, keyId, publicKey: x963.toString('base64'), bounds: { absoluteSeconds: 43200, maxSignatures: 512, perMinute: 60 } };
+      }
+      case 'click.sign': {
+        const c = String(req.connId);
+        this.clickOps.push({ op: 'sign', connId: c });
+        const msgs = Array.isArray(req.messages) ? req.messages.map((m) => Buffer.from(String(m), 'base64')) : [];
+        for (const m of msgs) {
+          const why = clickDecisionRefusal(m);
+          if (why) throw new HelperRefusal('domain-refused', why);
+        }
+        if (!this.sessionUsable) {
+          this.clicks.clear();
+          throw new HelperRefusal('no-click', 'locked');
+        }
+        const e = this.clicks.get(c);
+        if (!e || e.keyId !== req.keyId) throw new HelperRefusal('no-click', 'no live click key with this id for this connection');
+        if (this.opts.clickSignFails) {
+          this.opts = { ...this.opts, clickSignFails: false };
+          this.clicks.delete(c);
+          throw new HelperRefusal('no-click', 'the click key no longer signs');
+        }
+        return { ok: true, keyId: e.keyId, sigs: msgs.map((m) => cryptoSign('sha256', m, { key: e.priv, dsaEncoding: 'der' }).toString('base64')) };
       }
       case 'arm.close':
         return { ok: true, closed: this.arms.delete(String(req.armId)) };

@@ -22,6 +22,23 @@ description: >-
   red and marks Deny as the default (focused) key.
 
 components:
+  gui-click-approvals:
+    description: >-
+      #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts
+      (pure) + ui/app.ts presenceModeOp / paintClickApprovals: Settings > Permissions
+      "Use Touch ID / password for approvals" (a toggle: off sends
+      request.presence.mode{op:'off'}, the kernel raises ONE root card; on is a
+      narrowing, no password; a browser tab reads it and can only turn it on), this
+      launch's one-click row, the once-per-launch arming toast (ui/click-arm.ts:
+      PERSISTENT, so no notice replaces it; key "Unlock with password", full words in
+      aria-label; busy with aria-disabled / aria-busy "Waiting for your password…"
+      while asked, restored on a failed password; op 'arm', the app only), the persistent "Touch ID off" mark in the header's
+      quiet kernel status (the risk-chip component), and the Rules view's click-made
+      mark (made 'click'). Reads status.clickApprovals only; never asks for a click.
+      Tests: test/click-approvals.test.ts.
+    path: src/core/click-approvals.ts
+    type: module
+    tags: [gnomon, gui, approvals, click, '8.2.3']
   gui-board:
     description: >-
       S1.4 E-fix (T-2026-11-27-006): after the person's undo of an agent's
@@ -1151,6 +1168,24 @@ components:
     tags: [gnomon, gui, dimension, clipboard, pure]
     tests:
       - test/dim-clipboard.test.ts
+  gui-rule-learned-toast:
+    description: >-
+      TD-2026-11-29-483 (8.2.3 slice A; Aegis floor §3): an Always decision
+      raises "Rule learned: … · Revoke" (core/rules.ts ruleLearnedText: what
+      passes next time and what still asks; replaces the false "Always rule
+      saved: no card next time"); Revoke files request.rules.revoke with no
+      presence. The Rules view's meta line says how a rule was made
+      (status.rules[].made, MADE_TEXT). An approval.auto{modeRef:
+      'repin:claude-binary'} row is an info toast (repinNoticeOf) whose one key
+      reverts to the previous copy (repinRevertRequestOf, REPIN_TOAST). Both
+      keys copy the rule-ran Revoke: once per press, busy text, the result
+      text with dropKey, fail words (RULE_LEARNED_TOAST).
+      toolScopesOf also verifies a Claude Code MCP card's ccTool offer.
+    path: src/ui/app.ts
+    type: module
+    tags: [gnomon, gui, approvals]
+    tests:
+      - test/rule-learned-toast.test.ts
   gui-rules-view:
     description: >-
       8.0:rules-view (founder: see the list of rules, revert a bad call,
