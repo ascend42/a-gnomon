@@ -1,0 +1,40 @@
+{
+  "probe": "p-nested-sbx",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "step1": {
+      "cmd": "sandbox-exec -p '(version 1)(allow default)' /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' /usr/bin/true",
+      "rc": 71,
+      "stdout": "",
+      "stderr": "sandbox-exec: sandbox_apply: Operation not permitted\n",
+      "nestingRefused": true
+    },
+    "step2": {
+      "cmd": "sandbox-exec -f <session.sb> /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' /usr/bin/curl -sS -m 3 https://example.com",
+      "rc": 71,
+      "stdout": "",
+      "stderr": "sandbox-exec: sandbox_apply: Operation not permitted\n",
+      "nestingRefused": true
+    },
+    "controls": {
+      "outerAllowDefaultAlone": 0,
+      "sessionProfileAlone": 0,
+      "sessionStderr": ""
+    },
+    "sessionProfileFirstLine": ";; gnomon session profile v10 (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+    "nestingWorks": false,
+    "summary": "P-B1: nesting REFUSED (step1 rc=71, step2 rc=71; controls 0/0)"
+  },
+  "specRefs": [
+    "arky-8.2.4-plan P-B1",
+    "T-2026-11-29-009",
+    "gnomon.md §15.5"
+  ],
+  "at": "2026-11-30T23:26:20.091Z"
+}

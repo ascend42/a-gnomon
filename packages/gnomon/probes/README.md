@@ -117,6 +117,11 @@ prompt-free half and records `partial`.
   npm 11): all three pass with NO mach-lookup and NO read beyond the plan's list. The kernel's deny reporting is
   rate-limited, so `survivedDenies` is a sample; the profile's own control (`log_capture_sees_denies`) proves the
   capture is live. `~/.aws` is absent on the dev Mac, so its read is ENOENT, flagged in `evidence.absentPaths`.
+- **P-B1 `p-nested-sbx`** (does not block 8.2.4; agent-runnable): `node packages/gnomon/probes/run.mjs p-nested-sbx`.
+  Applies a second sandbox inside an `(allow default)` one and inside the real session profile (src's
+  `sessionProfileSbpl` via tsx; dist bundles but does not export it). `pass` = measured; the finding is
+  `evidence.nestingWorks`. Finding (macOS 15.x): REFUSED both times, rc 71, `sandbox_apply: Operation not
+  permitted`; each outer profile alone runs (controls). A Bash-transparent rewrite in 8.3 is not available.
 
 ## P09: Safari by hand
 
