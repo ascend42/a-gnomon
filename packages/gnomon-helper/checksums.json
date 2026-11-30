@@ -3,7 +3,7 @@
   "note": "sha256 per built helper executable; written by scripts/build-darwin.mjs. ADVISORY: the kernel does not read this file; a release kernel pins the helper sha256 from its release manifest (packages/gnomon/scripts/write-release-manifest.mjs, G-HLP-01) on top of the code-signing requirement and the version floor. A timestamped signature changes the sha on every build.",
   "binaries": {
     "bin/darwin/GnomonHelper.app/Contents/MacOS/gnomon-helper": {
-      "sha256": "249085d185147a77c2ee096ef46e67b3d987a1e17099edd75ff097c9948a62ef",
+      "sha256": "c2daa38c2ba54f462e62b76562774d667bf261fbc4f6fdf12dd182eb39c1a48f",
       "version": "1.11.2",
       "signed": true,
       "identity": "Developer ID Application: Matthew Canoy (SW4BMQ8PNL)",
