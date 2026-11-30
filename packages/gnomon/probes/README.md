@@ -105,6 +105,19 @@ prompt-free half and records `partial`.
 
 `GNOMON_PROBE_ADHOC=1` forces ad-hoc signing everywhere. This is the half an agent can run.
 
+## 8.2.4: the security-build probes (arky-8.2.4-plan.md)
+
+- **P-B2 `p-work-check`** (blocks B1, `#work-check`; agent-runnable, darwin):
+  `node packages/gnomon/probes/run.mjs p-work-check --timeout 600000`. A first-cut default-deny work-check SBPL
+  lives in the probe (`workCheckSbpl`). It starts with no mach-lookup and the plan's read list, runs `npm test` and
+  `node --test` in a tmp fixture repo and `npx --no-install tsc --noEmit` in gnomon-contracts (worktree = second root),
+  reads the kernel's sandbox deny lines (`log show`, process == kernel), and adds only what a failing run was denied.
+  Then it checks every refusal in the plan (network, credential reads, O_APPEND on rc files, writes outside the roots
+  and to `package.json`, launchers, a LaunchServices `bootstrap_look_up`, `security`). Finding (macOS 15, node 26,
+  npm 11): all three pass with NO mach-lookup and NO read beyond the plan's list. The kernel's deny reporting is
+  rate-limited, so `survivedDenies` is a sample; the profile's own control (`log_capture_sees_denies`) proves the
+  capture is live. `~/.aws` is absent on the dev Mac, so its read is ENOENT, flagged in `evidence.absentPaths`.
+
 ## P09: Safari by hand
 
 Open `p09-ed25519-matrix/safari.html` in real Safari (File > Open File). It
