@@ -151,7 +151,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
  * The explicit decision for every command a block may NOT name. With BLOCK_SAFE_COMMANDS it must cover every
  * GUI_COMMANDS id (a prefix ending in `.` covers a family): a command with no decision fails the test.
  */
-export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.']);
+export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.']); // S4: a block never flips the Touch ID switch or arms clicks
 
 export type Pane = 'sessions' | 'transcript' | 'stack' | 'workshop';
 export const PANES: readonly Pane[] = Object.freeze(['sessions', 'transcript', 'stack', 'workshop'] as const);
