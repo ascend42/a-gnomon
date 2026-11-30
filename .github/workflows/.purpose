@@ -48,17 +48,23 @@ components:
       build:gnomon once then test:gnomon:ci (no rebuild, no speed falsifiers;
       contracts, G-KRN-02, G-SEC-01, G-WIN-05, every security, sandbox, pin,
       contract-id, replay and honesty test) and typecheck; on macOS it also
-      runs the SIP-stubbed e2e steps (formerly gnomon-e2e-sip-stubbed). Job
-      `board-browser` (if browser): three macos-15 jobs, board-app.test.ts in
-      two GNOMON_BROWSER_SHARD halves and board-grant-key + board-dims-list,
-      GNOMON_BROWSER_TESTS=1 (a missing Chrome fails), contracts build only;
-      max-parallel 2 when native runs too, so a run never holds more than 5
-      macOS runners. Job `probes-ci` (if browser): macos-15 / windows-latest,
-      p-harness, P09, P12 (3 runs), artifacts. Job `native` (if native):
-      macos-15 swift build + swift test of gnomon-helper (the former
-      helper-swift job), gnomon-voice-io, the gnomon-wrapper cargo test
-      against the built kernel dist; windows-latest the Rust helper. A
-      skipped job reports success, so none is ever left pending.
+      runs the SIP-stubbed e2e steps (formerly gnomon-e2e-sip-stubbed) and,
+      when native is on, the native macOS steps (swift build + swift test of
+      gnomon-helper, gnomon-voice-io, the gnomon-wrapper cargo test against
+      the kernel dist it built); test needs `changes` for that and has a 30
+      min timeout. Job `board-browser` (if browser): two macos-15 jobs, each a
+      GNOMON_BROWSER_SHARD half of board-app.test.ts plus one whole file
+      (board-dims-list, board-grant-key), GNOMON_BROWSER_TESTS=1 (a missing
+      Chrome fails), contracts build only. Job `probes-ci` (if browser):
+      macos-15 / windows-latest, p-harness, P09, P12 (3 runs), artifacts,
+      45 min timeout. Job `native` (if native): windows-latest only, the Rust
+      helper. A run asks for at most 4 macOS jobs at once (test, probes, 2
+      board), one under the free plan's account-wide 5, and as few as its
+      time to green allows: on a macOS arm64 capacity shortage GitHub cancels
+      an assigned job it cannot acquire after 15 min ("not acquired by Runner
+      of type hosted"), which neither timeout-minutes nor the concurrency
+      group causes; re-run the failed jobs. A skipped job reports success, so
+      none is ever left pending.
     path: gnomon.yml
     tags: [ci, gnomon, paradigm-8, windows-parity]
 

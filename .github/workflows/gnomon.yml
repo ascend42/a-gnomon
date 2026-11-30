@@ -36,9 +36,14 @@ concurrency:
 # no check waits forever if one is ever made required. Security, attack, sandbox, pin, contract-id, replay and honesty
 # tests live in `test` and run on all three OSes on every PR this workflow triggers on.
 #
-# macOS concurrency (the free plan runs 5 macOS jobs at once): test, probes, native and up to 3 board shards. The
-# e2e steps run inside the macOS `test` job; the board matrix drops to 2 at a time when native also runs, so a run
-# never holds more than 5 macOS runners.
+# macOS runners (T-2026-11-30-003 follow-up): a run asks for at most FOUR macOS jobs, all at once: test (which also
+# carries the e2e steps and, when native changed, the native macOS steps), probes, and two board shards. The free plan
+# runs 5 macOS jobs at once account-wide, so one slot stays free for a second PR. Fewer asks also matter for another
+# reason: on a day GitHub is short of macOS arm64 capacity, a job can be assigned and then never picked up. GitHub
+# cancels it 15 minutes later ("The job was not acquired by Runner of type hosted even after multiple attempts").
+# That is neither timeout-minutes, which does not count queue time, nor this concurrency group. Each macOS job asked
+# for is another chance of that, so the run asks for as few as its time to green allows. A cancelled job of that
+# kind is fixed by re-running the failed jobs.
 jobs:
   changes:
     name: changes
@@ -93,7 +98,11 @@ jobs:
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    # needs changes: the native macOS steps below run only when a native source changed
+    needs: changes
     runs-on: ${{ matrix.os }}
+    # A hung job must not hold a macOS slot for the 6 h default. The macOS leg with the native steps takes ~10-13 min.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -199,13 +208,53 @@ jobs:
           GNOMON_BROWSER_TESTS: '1'
         run: npx vitest run test/dimension-board-browser.test.ts
 
+      # The native macOS steps (when native changed; always on main), moved in from the native job so a run asks for
+      # one macOS runner fewer. They reuse this job's install and its build:gnomon kernel dist. !cancelled(): a failed
+      # test above does not hide the native result. Unsigned: signing identities and secrets never enter CI.
+      - name: Build gnomon-helper (darwin, unsigned)
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.native == 'true' }}
+        working-directory: packages/gnomon-helper/darwin
+        run: |
+          swift build
+          .build/debug/gnomon-helper --version
+
+      # Aegis L2 (C6'a2-1): the helper's unit tests, including testSharedBindingVectors over the shared decision.sign
+      # vectors (packages/gnomon-contracts/test/fixtures/decision-batch-vectors.json). Pure logic, unsigned (no Secure
+      # Enclave, no entitlements). macOS 15: the package's deployment floor (TD-2026-10-22-220), so the test bundle
+      # loads.
+      - name: swift test (gnomon-helper, darwin, unsigned)
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.native == 'true' }}
+        working-directory: packages/gnomon-helper/darwin
+        run: swift test
+
+      # #gnomon-voice-io (TD-2026-10-19-298, V2b): macOS only (AVAudioEngine, CoreAudio, Carbon). Unsigned; the
+      # unit tests need no audio hardware, and nothing here opens the mic (--selftest is founder-run, PROBES.md).
+      - name: Build + test gnomon-voice-io (darwin, unsigned)
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.native == 'true' }}
+        working-directory: packages/gnomon-voice/io-darwin
+        run: |
+          swift build
+          swift test
+          .build/debug/gnomon-voice-io --version
+
+      # #gnomon-wrapper (M1.13 slice 1): macOS only. Unsigned, no notarization (identities never enter CI). build.rs
+      # pins the tree hash of the kernel dist built above and tests/live_kernel.rs runs against it (with CI=true it
+      # fails rather than skips when dist or node is missing). The Windows wrapper (WebView2, named-pipe channel) is
+      # the parity phase (P8-D78), so it is not built there.
+      - name: Test gnomon-wrapper (Rust/Tauri, macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' && needs.changes.outputs.native == 'true' }}
+        working-directory: packages/gnomon-wrapper
+        run: cargo test --locked
+
   # The board and the GUI in a REAL Chrome (T-2026-11-25-001 item 7; boards S1.3 P4b-3; split T-2026-11-30-003). The
   # tests drive the dev preview's real ui/app.ts with real pointer and key input over the DevTools protocol, on
   # macos-15, whose image carries Google Chrome where the suites look. GNOMON_BROWSER_TESTS=1 is the ask: with it a
   # missing Chrome FAILS, it never skips. No retry, no longer timeouts, and no assertion differs from a local run.
-  # board-app.test.ts is split into two shards by GNOMON_BROWSER_SHARD (test/browser-shard.ts: every 2nd test, in
-  # source order; the two together run each test once). Only the gnomon-contracts build is needed (the GUI's one
-  # workspace import); the board is built in memory by the tests.
+  # Two macOS jobs. board-app.test.ts is split into two halves by GNOMON_BROWSER_SHARD (test/browser-shard.ts: every
+  # 2nd test, in source order; the two together run each test once), and each half also runs one whole file, which
+  # does not read the variable. Sized on run 46471687375: half 1 (~430 s) + board-dims-list (~125 s), half 2 (~320 s)
+  # + board-grant-key (~295 s), so each job is ~10-11 min, under the ~14 min probes job. Only the gnomon-contracts
+  # build is needed (the GUI's one workspace import); the board is built in memory by the tests.
   # Local: `npm run test:browser` runs these and every other real-Chrome file (goldens, CSP engines).
   board-browser:
     name: board in a real Chrome (${{ matrix.part }})
@@ -215,19 +264,14 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # 5 macOS runners at once at most: 2 shards at a time when the native macOS job runs too
-      max-parallel: ${{ needs.changes.outputs.native == 'true' && 2 || 3 }}
       matrix:
         include:
-          - part: board-app 1 of 2
+          - part: board-app 1 of 2, Dimensions list
             shard: '1/2'
-            files: test/board-app.test.ts
-          - part: board-app 2 of 2
+            files: test/board-app.test.ts test/board-dims-list.test.ts
+          - part: board-app 2 of 2, draw keys and sessions
             shard: '2/2'
-            files: test/board-app.test.ts
-          - part: draw keys, Dimensions list, sessions
-            shard: ''
-            files: test/board-grant-key.test.ts test/board-dims-list.test.ts
+            files: test/board-app.test.ts test/board-grant-key.test.ts
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -260,6 +304,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     runs-on: ${{ matrix.os }}
+    # P12 has its own 35 min step budget; this bounds the job so a hang never holds a macOS slot for 6 h.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -328,74 +374,20 @@ jobs:
           path: ${{ runner.temp }}/probe-results/*.json
           if-no-files-found: warn
 
+  # The Windows native leg. The macOS native steps run inside the macOS `test` job (see there), so a run asks for one
+  # macOS runner fewer.
   native:
-    name: native (${{ matrix.os }})
+    name: native (windows-latest)
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-latest]
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Unsigned: signing identities and secrets never enter CI.
-      - name: Build gnomon-helper (darwin, unsigned)
-        if: runner.os == 'macOS'
-        working-directory: packages/gnomon-helper/darwin
-        run: |
-          swift build
-          .build/debug/gnomon-helper --version
-
-      # Aegis L2 (C6'a2-1): the helper's unit tests, including testSharedBindingVectors over the shared decision.sign
-      # vectors (packages/gnomon-contracts/test/fixtures/decision-batch-vectors.json). Pure logic, unsigned (no Secure
-      # Enclave, no entitlements). macOS 15: the package's deployment floor (TD-2026-10-22-220), so the test bundle
-      # loads. Folded in from its own job (T-2026-11-30-003): one macOS runner fewer, on the build above.
-      - name: swift test (gnomon-helper, darwin, unsigned)
-        if: runner.os == 'macOS'
-        working-directory: packages/gnomon-helper/darwin
-        run: swift test
-
-      # #gnomon-voice-io (TD-2026-10-19-298, V2b): macOS only (AVAudioEngine, CoreAudio, Carbon). Unsigned; the
-      # unit tests need no audio hardware, and nothing here opens the mic (--selftest is founder-run, PROBES.md).
-      - name: Build + test gnomon-voice-io (darwin, unsigned)
-        if: runner.os == 'macOS'
-        working-directory: packages/gnomon-voice/io-darwin
-        run: |
-          swift build
-          swift test
-          .build/debug/gnomon-voice-io --version
-
-      # #gnomon-wrapper (M1.13 slice 1): macOS only. Unsigned, no notarization (identities never enter CI).
-      # The Windows wrapper (WebView2, named-pipe channel) is the parity phase (P8-D78), so it is not built there.
-      # The kernel dist is built FIRST: build.rs pins its tree hash and tests/live_kernel.rs runs against it
-      # (with CI=true it fails rather than skips when dist or node is missing).
-      - name: Setup Node.js (gnomon-wrapper live test)
-        if: runner.os == 'macOS'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Install dependencies (gnomon-wrapper live test)
-        if: runner.os == 'macOS'
-        uses: ./.github/actions/install-deps
-
-      - name: Build the kernel dist (gnomon-wrapper live test)
-        if: runner.os == 'macOS'
-        run: npm run build:gnomon
-
-      - name: Test gnomon-wrapper (Rust/Tauri, macOS)
-        if: runner.os == 'macOS'
-        working-directory: packages/gnomon-wrapper
-        run: cargo test --locked
-
       # W0 (docs/plans/gnomon-windows.md): the Rust helper's own tests (pure checks: SDDL verdicts, path, pipe-name
-      # and URL bounds, argv quoting) plus a release build. The WebView2 wrapper joins this leg in W6.
+      # and URL bounds, argv quoting) plus a release build, unsigned. The WebView2 wrapper joins this leg in W6.
       - name: Test + build gnomon-helper (win32, unsigned)
-        if: runner.os == 'Windows'
         working-directory: packages/gnomon-helper/win32
         run: |
           cargo test --locked
