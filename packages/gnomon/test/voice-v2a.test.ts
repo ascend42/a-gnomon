@@ -289,7 +289,7 @@ describe('#gnomon-voice V2a idle auto-off and status', () => {
   it('the voice goldens stay put', () => {
     expect(ABI_ID).toBe('sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35');
     // moved once by TD-2026-10-19-063 (gui.resume, merged before V2e; m1-1-reservations.test.ts records it), never by voice
-    expect(CLIENT_API_ID).toBe('sha256:a18e55721852712da14dedd4c375d96dac329c0cd387ade66c17d416fbd7f618');
+    expect(CLIENT_API_ID).toBe('sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065');
   });
 });
 

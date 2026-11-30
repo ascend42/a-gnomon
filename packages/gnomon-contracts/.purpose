@@ -25,12 +25,13 @@ components:
     click-contract: >-
       8.2:click (TD-2026-11-29-496 (3), the founder's ONE batched clientApiId move,
       sha256:4fe6765bdaae3fbdbc983175d02fc25b0eb2c195f0819e05fa58fc9f5dc916da ->
-      sha256:a18e55721852712da14dedd4c375d96dac329c0cd387ade66c17d416fbd7f618; kitId
+      sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065; kitId
       unchanged): presence 'click' in PRESENCE_VALUES (additive); kernel-owned kinds
       request.presence.mode{op: off|on|arm}, approval.presence.mode{mode, cause,
       cardId?, rowHash?, connId?} (an off row cites its card and row hash),
       approval.click.opened{connId, deviceId, keyId, publicKey, modeRowHash, bounds},
-      approval.click.revoked{keyId, cause} (closed, checked at append); reserved
+      approval.click.revoked{keyId, cause}, approval.click.armed{connId,
+      modeRowHash, via: arm|off-card} (closed, checked at append; Aegis F1); reserved
       fields approval.decide{clickKeyId, cardKind, cardClass},
       approval.rule.learned{clickKeyId}, approval.request{op}; descriptor key
       clickApprovals. Tests: test/click-contracts.test.ts (with the inverse test).

@@ -86,6 +86,11 @@ export type CardDecision = (typeof CARD_DECISIONS)[number];
  * ID is off (approval.decide{presence:'click', clickKeyId}); no presence was proved for that card, the click key signed it.
  */
 export const PRESENCE_VALUES = ['fresh', 'cached', 'cli', 'voice-armed', 'click'] as const;
+/**
+ * 8.2:click (Aegis F2): THE one sentence about how long clicks stay unlocked. The helper's password dialog (kernel
+ * CLICK_ARM_PROMPT) and the GUI's Settings row both show exactly this. Not a descriptor input (no id move).
+ */
+export const CLICK_UNLOCK_LASTS = 'Clicks stay unlocked until you quit Gnomon. Locking the Mac pauses them; after you unlock the Mac, they resume without asking for your password again.';
 /** 8.2:click: request.presence.mode{op}: off raises the ONE root card, on narrows (no presence), arm takes one password per launch. */
 export const PRESENCE_MODE_OPS = ['off', 'on', 'arm'] as const;
 /** 8.2:click: approval.presence.mode{cause}: what set the mode (human, a missing or mismatched row at kernel start, a quarantine). */

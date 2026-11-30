@@ -118,7 +118,7 @@ describe('replay checkDecisionSigs (Aegis S2 M-1): a click decision verifies onl
     const id = clickKeyId(k.x963);
     const sign = (kind: string, cls: string, decision = 'allow') => der(k.priv, clickApproveMessage({ cardId, cardKind: kind, cardClass: cls, decision, contentHash: H, approver: HUMAN })).toString('base64');
     const req = env(1, 'approval.request', { card: { cardId, contentHash: H, ...card } });
-    const decide = (sig: string, extra: Record<string, unknown> = {}, decision = 'allow') => env(2, 'approval.decide', { cardId, decision, by: HUMAN, contentHash: H, decisionSig: sig, clickKeyId: id, ...extra });
+    const decide = (sig: string, extra: Record<string, unknown> = {}, decision = 'allow') => env(2, 'approval.decide', { cardId, decision, by: HUMAN, contentHash: H, decisionSig: sig, clickKeyId: id, connId: 'conn:01HZZZZZZZZZZZZZZZZZZZZZZA', ...extra });
     // the mode card's own decide row is a root decision with no approvals key here: only click divergences are kept
     const run = (rows: ReturnType<typeof env>[]) => checkDecisionSigs([...prelude(k.x963, id), ...rows], ring, { keyIdsFor: () => [] }).divergences.filter((d) => d.seq > 0).map((d) => d.reason);
     return { sign, req, decide, run };

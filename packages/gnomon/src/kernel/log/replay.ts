@@ -192,7 +192,7 @@ export type DecisionSigDivergence = 'decision-sig-bad' | 'decision-sig-v1-after-
  * root-signed mode-off row (PresenceModeFold). A click decision before its key's opened row, after its revoked row,
  * after a mode-on row, or outside the macOS click table (incl. a non-deny on a peer card) is a divergence.
  */
-export type ClickDivergence = 'click-opened-unbacked' | 'click-key-unopened' | 'click-key-revoked' | 'click-after-mode-on' | 'click-beyond-table';
+export type ClickDivergence = 'click-conn-mismatch' | 'click-opened-unbacked' | 'click-key-unopened' | 'click-key-revoked' | 'click-after-mode-on' | 'click-beyond-table';
 
 /** The P8-D98 reservation tag: a kind carrying it is written only by a P8-D98 kernel (a cutover marker). */
 const D98_TAG = '8.0:P8-D98';
@@ -215,6 +215,8 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
   const modes = new PresenceModeFold();
   /** click keyId → its state in the log (S4 B3) */
   const clickKeys = new Map<string, 'live' | 'revoked' | 'mode-on'>();
+  /** Aegis F4: the connection each click key was opened for */
+  const clickConn = new Map<string, string>();
   for (const r of rows) {
     if (cutoverSeq === undefined && isD98Kind(r.kind)) cutoverSeq = r.seq;
     if (r.kind === 'approval.request' || r.kind === 'approval.decide' || r.kind === 'approval.presence.mode' || r.kind === 'approval.click.opened' || r.kind === 'approval.click.revoked') {
@@ -236,6 +238,7 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
         } else {
           keyRing.addClick(pub);
           clickKeys.set(cp.keyId, 'live');
+          if (typeof cp.connId === 'string') clickConn.set(cp.keyId, cp.connId);
         }
         continue;
       } else if (r.kind === 'approval.click.revoked') {
@@ -303,6 +306,11 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
       }
       if (keyState === 'mode-on') {
         div('click-after-mode-on', `a click decision under ${pl.clickKeyId.slice(0, 40)} after Touch ID went back on`);
+        continue;
+      }
+      // Aegis F4: a key signs only for the connection it was opened for
+      if (pl.connId !== clickConn.get(pl.clickKeyId)) {
+        div('click-conn-mismatch', `a click decision under ${pl.clickKeyId.slice(0, 40)} from another connection than its opened row`);
         continue;
       }
       const sc = decision === 'always' && pl.scope !== undefined ? parseApproveScope(pl.scope) : null;

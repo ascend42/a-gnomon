@@ -82,7 +82,8 @@ import { mountBoardDock } from './board-dock.js';
 import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
-import { ARM_LABEL, armNeeded, CLICK_RUNS, clickApprovalsOf, MARK_TEXT, MARK_TITLE, presenceModeRequest } from '../core/click-approvals.js';
+import { armNeeded, CLICK_RUNS, clickApprovalsOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
+import { showArmToast } from './click-arm.js';
 import { hhmm, loopsOff, cardLoopOf, choicePath, loopCardTitle, leafMeta, loopAlerts, loopRowToast, loopsOf, loopsWord, pauseAllText, PAUSE_ALL_REQUEST, trustSlip } from '../core/loops.js';
 import { canAttach, cardNoticeStep, escStopsSpeaking, isVoiceWidenCard, SPEAK_POLL_MS, SPEAK_WATCH_MS, speakPollWanted, stopSpeakingShown, planVoice, sessionName, voiceRefusalNote, voiceRequest, voiceStatusOf, type VoiceState } from '../core/voice.js';
 
@@ -4134,32 +4135,43 @@ function voiceAct(a: string, trusted: boolean): void {
  * S4 (#gui-click-approvals): the Touch ID switch and the per-launch arming. The kernel decides who may (off and arm:
  * the app only); the page sends the human's own press and repaints from status. Off raises one root card (the stack).
  */
-async function presenceModeOp(op: 'off' | 'on' | 'arm', trusted: boolean): Promise<void> {
-  if (!trusted) return; // G-GUI-04: a script-made press changes nothing
-  if (!client) return notice('not connected: Touch ID was not changed', 'fail', { source: 'touchid' });
+async function presenceModeOp(op: 'off' | 'on' | 'arm', trusted: boolean): Promise<boolean> {
+  if (!trusted) return false; // G-GUI-04: a script-made press changes nothing
+  if (!client) {
+    notice(NOT_CONNECTED, 'fail', { source: 'touchid' });
+    return false;
+  }
+  let ok = false;
   try {
     await client.call('log.append', presenceModeRequest(op));
-    notice(op === 'off' ? 'Approve the card in the stack with your password to turn Touch ID off' : op === 'on' ? 'Touch ID and password are back on for approvals' : 'Click approvals are unlocked until you quit Gnomon', 'info', { source: 'touchid' });
+    ok = true;
+    notice(DONE_TEXT[op], 'info', { source: 'touchid' });
   } catch (err) {
-    notice(err instanceof RpcError ? refusalText(err.refusal) : 'Touch ID was not changed', 'fail', { source: 'touchid' });
+    notice(err instanceof RpcError ? refusalText(err.refusal) : NOT_CONNECTED, 'fail', { source: 'touchid' });
   } finally {
     await refreshStatus();
   }
+  return ok;
 }
 
-/** S4: the persistent "Touch ID off" mark, and the once-per-launch arming ask (a held toast; its key is the press). */
-let armAsked = false;
+/**
+ * S4: the persistent "Touch ID off" mark (its text and sr-only tail are static in index.html; only the title changes),
+ * and the once-per-launch arming toast (ui/click-arm.ts: persistent, never replaced by a notice; busy while asking).
+ */
+let armToast: ToastHandle | null = null;
+let armClosed = false;
 function paintClickApprovals(): void {
   const v = clickApprovalsOf(status);
   const mark = $('touchid-off');
   mark.hidden = !v.off || link.state !== 'connected';
-  put(mark, MARK_TEXT);
-  mark.title = MARK_TITLE;
-  if (armNeeded(v) && !armAsked) {
-    armAsked = true;
-    notice('Touch ID is off for approvals. Unlock clicks for this launch with your password once.', 'warn', { held: true, source: 'touchid', key: { label: ARM_LABEL, ariaLabel: `${ARM_LABEL} (asks for your password once)`, onPress: (e) => void presenceModeOp('arm', e.isTrusted) } });
+  mark.title = markTitle(v);
+  if (armNeeded(v)) {
+    if (!armClosed && !armToast?.present) armToast = showArmToast(toasts(), () => presenceModeOp('arm', true), () => (armClosed = true));
+  } else {
+    armToast?.dismiss();
+    armToast = null;
+    if (!v.off) armClosed = false;
   }
-  if (!v.off) armAsked = false;
 }
 
 async function voiceClientOp(op: 'start' | 'stop', trusted: boolean): Promise<void> {

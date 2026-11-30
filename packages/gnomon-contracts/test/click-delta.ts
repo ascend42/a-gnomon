@@ -2,7 +2,7 @@
  * 8.2:click (TD-2026-11-29-496 (3)): EXACTLY the click move, removed from a descriptor copy. The inverse tests use it:
  * removing it gives back the 8.2.2 clientApiId, so the move is this delta and nothing else.
  */
-const KINDS = ['request.presence.mode', 'approval.presence.mode', 'approval.click.opened', 'approval.click.revoked'];
+const KINDS = ['request.presence.mode', 'approval.presence.mode', 'approval.click.opened', 'approval.click.revoked', 'approval.click.armed'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutClickDelta(d: any): any {

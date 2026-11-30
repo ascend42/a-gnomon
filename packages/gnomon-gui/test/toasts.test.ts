@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { splitToastText, TOAST_INFO_MS, TOAST_MAX, TOAST_WARN_MS, toastClass, toastClosable, toastLive, toastMayClip, toastOverflow, toastTag, toastTtl } from '../src/core/toasts.js';
 import { mountToasts, noticeChannel } from '../src/ui/toasts.js';
+import { showArmToast } from '../src/ui/click-arm.js';
 import { cardIn, notArrivedText, uncoverStack } from '../src/ui/card-focus.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,6 +89,9 @@ class FakeEl {
   }
   setAttribute(k: string, v: string): void {
     this.attrs.set(k, v);
+  }
+  removeAttribute(k: string): void {
+    this.attrs.delete(k);
   }
   getAttribute(k: string): string | null {
     return this.attrs.get(k) ?? null;
@@ -447,5 +451,68 @@ describe("C6'b2-2: toast variant rule-ran — one toast updated in place", () =>
     h.update('rule removed; its next call takes a card', { dropKey: true });
     expect(body.title).toBe('');
     expect(lines().at(-1)).toContain('rule removed; its next call takes a card');
+  });
+});
+
+describe('S4 the arming toast (Mika review on #159)', () => {
+  const setup = () => {
+    const doc = new FakeDoc();
+    const region = doc.createElement('div');
+    const t = mountToasts(doc as unknown as Document, region as unknown as HTMLElement);
+    const key = () => all(region).find((e) => e.className.includes('toast-key'))!;
+    return { region, t, key, notice: noticeChannel(t) };
+  };
+  it('is persistent: later notices never replace it; only a done unlock or the person closes it', async () => {
+    const r = setup();
+    const h = showArmToast(r.t, async () => true);
+    for (let i = 0; i < 6; i++) r.notice(`saved ${i}`, 'info');
+    r.notice('a failure', 'fail');
+    expect(h.present).toBe(true);
+    expect(r.region.text()).toContain('Approvals still ask for your password. Unlock once and approving is one click until you quit Gnomon.');
+  });
+  it('is persistent: it outlives a warn toast lifetime many times over', () => {
+    vi.useFakeTimers();
+    try {
+      const r = setup();
+      const h = showArmToast(r.t, async () => true);
+      vi.advanceTimersByTime(TOAST_WARN_MS * 20);
+      expect(h.present).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('its key is busy while the password is asked (no second request), restored on a failed password, dismissed when done', async () => {
+    const r = setup();
+    let calls = 0;
+    let finish!: (ok: boolean) => void;
+    const h = showArmToast(r.t, () => (calls++, new Promise<boolean>((res) => (finish = res))));
+    expect(r.key().textContent).toBe('Unlock with password');
+    expect(r.key().getAttribute('aria-label')).toBe('Unlock click approvals for this launch (asks for your password once)');
+    r.key().fire('click');
+    expect(r.key().getAttribute('aria-busy')).toBe('true');
+    expect(r.key().getAttribute('aria-disabled')).toBe('true');
+    expect(r.key().textContent).toBe('Waiting for your password…');
+    r.key().fire('click');
+    expect(calls).toBe(1);
+    finish(false);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.key().getAttribute('aria-busy')).toBeNull();
+    expect(r.key().textContent).toBe('Unlock with password');
+    expect(h.present).toBe(true);
+    r.key().fire('click');
+    finish(true);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(h.present).toBe(false);
+    expect(calls).toBe(2);
+  });
+  it('a script-made press sends nothing', () => {
+    const r = setup();
+    let calls = 0;
+    showArmToast(r.t, async () => (calls++, true));
+    r.key().fire('click', { isTrusted: false });
+    expect(calls).toBe(0);
+  });
+  it('toast keys and close words never break mid-word (styles.css)', () => {
+    expect(read('static', 'styles.css')).toContain('.toast-key, .toast-close { white-space: nowrap; overflow-wrap: normal; }');
   });
 });

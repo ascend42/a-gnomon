@@ -9,11 +9,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mintId, RefusedError } from '@a-company/gnomon-contracts';
+import { CLICK_UNLOCK_LASTS, mintId, RefusedError } from '@a-company/gnomon-contracts';
+import { readFileSync } from 'node:fs';
 import { ApprovalBroker, type DecideContext } from '../src/kernel/broker/index.js';
 import { CLICK_KINDS, MAC_CLICK_DECISIONS, macClickRefusal } from '../src/kernel/broker/classes.js';
-import { ClickMode, ClickModeRefusal, isAppBound, PresenceModeFold, PresenceModeRequests, presenceModeRow, presenceModeRowHashOf } from '../src/kernel/broker/click-mode.js';
-import { CLICK_APPROVABLE_KINDS, CLICK_ROOT_KINDS, clickKindOf } from '../src/kernel/identity/decision-batch.js';
+import { CLICK_ARM_PROMPT, ClickMode, ClickModeRefusal, isAppBound, PresenceModeFold, PresenceModeRequests, presenceModeRow, presenceModeRowHashOf } from '../src/kernel/broker/click-mode.js';
+import { CLICK_APPROVABLE_KINDS, CLICK_ROOT_KINDS, clickApproveMessage, clickKindOf, clickScopeDigest } from '../src/kernel/identity/decision-batch.js';
 import { HelperApprovalsKey, HardwareRootAuthority } from '../src/kernel/identity/hardware.js';
 import { KeyRing, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { checkDecisionSigs } from '../src/kernel/log/replay.js';
@@ -69,9 +70,10 @@ function rig(o: { mode?: ConstructorParameters<typeof FakeHelper>[1]['mode']; ro
   const requests = new PresenceModeRequests({ click, home, log, broker, beginRootDecision, mintCardId: () => mintId('card') });
   const ask = (ctx: DecideContext, op: string) => requests.request({ connId: ctx.connId, principal: ctx.principal, principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}), ...(ctx.appBound ? { appBound: true } : {}) }, { op });
   /** Touch ID off through the ONE root card (one password), then armed (one password): the founder's flow */
-  const switchOff = async (): Promise<string> => {
+  /** decided on the app it also arms the launch (Aegis F5); decided from a tab it does not */
+  const switchOff = async (decider: DecideContext = app()): Promise<string> => {
     const r = (await ask(app(), 'off')) as { cardId: string };
-    await broker.approve(app(), { cardId: r.cardId, decision: 'allow' });
+    await broker.approve(decider, { cardId: r.cardId, decision: 'allow' });
     return r.cardId;
   };
   const bash = (command: string, extra: Record<string, unknown> = {}) => broker.raise({ kind: 'permission', requestedBy: AGENT, attended: true, detail: { tool: 'Bash', input: command }, lines: [`Bash: ${command}`], tool: 'Bash', toolInput: { command }, ruleScope: { repoKey: REPO }, ...extra });
@@ -181,7 +183,7 @@ describe('arming (B1 interim, founder (1)): one password per kernel start, app-b
   it('FALSIFIER: a browser tab, gui.open or the CLI can never arm; the app arms with ONE password', async () => {
     const r = rig();
     await r.click.start();
-    await r.switchOff();
+    await r.switchOff(tab()); // F5: decided from a tab, the launch is not armed
     expect(await refusal(r.ask(tab(), 'arm'))).toBeInstanceOf(ClickModeRefusal);
     expect(await refusal(r.ask(cli(), 'arm'))).toBeInstanceOf(ClickModeRefusal);
     expect(isAppBound({ principalClass: 'human', credential: 'gui', deviceId: DEV })).toBe(false);
@@ -194,7 +196,7 @@ describe('arming (B1 interim, founder (1)): one password per kernel start, app-b
   it('before arming a decision on the app still takes presence', async () => {
     const r = rig();
     await r.click.start();
-    await r.switchOff();
+    await r.switchOff(tab());
     const card = await r.bash('ls');
     await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
     expect(r.decide(card.cardId).presence).not.toBe('click');
@@ -414,6 +416,61 @@ describe('defence in depth (Aegis §7 medium): in click mode a GUI XSS is approv
     const csp = contentSecurityPolicy(4321);
     expect(csp).toContain("script-src 'self'");
     for (const loose of ["'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", "'unsafe-hashes'", 'nonce-', 'sha256-']) expect(csp).not.toContain(loose);
+  });
+});
+
+describe('Aegis review fixes on #159 (F1-F5)', () => {
+  it('F1: a successful arm is logged approval.click.armed{connId, modeRowHash, via:arm}; a refused arm logs none', async () => {
+    const r = rig();
+    await r.click.start();
+    await r.ask(tab(), 'off').catch(() => undefined);
+    const cardId = (await r.ask(app(), 'off')) as { cardId: string };
+    await r.broker.approve(tab(), { cardId: cardId.cardId, decision: 'allow' }); // decided from a tab: off, NOT armed (F5)
+    expect(r.click.off).toBe(true);
+    expect(r.click.armed).toBe(false);
+    await r.ask(tab(), 'arm').catch(() => undefined);
+    expect(r.of('approval.click.armed')).toEqual([]);
+    r.helper.opts = { ...r.helper.opts, touch: false };
+    await r.ask(app(), 'arm').catch(() => undefined); // a declined password: no row
+    expect(r.of('approval.click.armed')).toEqual([]);
+    r.helper.opts = { ...r.helper.opts, touch: true };
+    await r.ask(app(), 'arm');
+    expect(r.of('approval.click.armed').map((x) => x.payload)).toEqual([{ connId: A, modeRowHash: r.helper.mode !== 'unreadable' ? r.helper.mode.rowHash : '', via: 'arm' }]);
+  });
+  it('F5: the off card decided on the app also arms this launch (one password in all), logged via off-card', async () => {
+    const r = rig();
+    await r.click.start();
+    const before = r.helper.evaluations;
+    await r.switchOff();
+    expect(r.click.armed).toBe(true);
+    expect(r.of('approval.click.armed').map((x) => x.payload.via)).toEqual(['off-card']);
+    const card = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
+    expect(r.decide(card.cardId).presence).toBe('click');
+    expect(r.helper.evaluations - before).toBe(1);
+    expect(r.replay()).toEqual([]);
+  });
+  it('F4: replay refuses a click decision whose connId is not its key opened row connId', async () => {
+    const r = rig();
+    await r.click.start();
+    await r.switchOff();
+    const card = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
+    const moved = r.rows.map((x) => (x.kind === 'approval.decide' && x.payload.cardId === card.cardId ? { ...x, payload: { ...x.payload, connId: B } } : x));
+    expect(r.replay(moved)).toContain('click-conn-mismatch');
+  });
+  it('F2: the password dialog says exactly the one sentence the GUI shows', () => {
+    expect(CLICK_ARM_PROMPT).toContain(CLICK_UNLOCK_LASTS);
+    expect(CLICK_UNLOCK_LASTS).toBe('Clicks stay unlocked until you quit Gnomon. Locking the Mac pauses them; after you unlock the Mac, they resume without asking for your password again.');
+  });
+  it('F3: the golden field-7 vectors are exactly the kernel preimage of an exact and a prefix click Always', () => {
+    const v = (JSON.parse(readFileSync(new URL('../../gnomon-contracts/test/fixtures/click-approve-vectors.json', import.meta.url), 'utf8')) as { vectors: Array<{ name: string; message: string; refused: string | null }> }).vectors;
+    const at = (n: string) => v.find((x) => x.name === n)!;
+    const m = (d: string) => clickApproveMessage({ cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ', cardKind: 'permission', cardClass: 'reversible', decision: 'always', contentHash: `sha256:${'a'.repeat(64)}`, approver: 'p:abcdefgh/matt', answerDigest: d }).toString('utf8');
+    expect(clickScopeDigest(null)).toBe('sha256:8e524d809de47f260fd6162fadebdfc39b0f26717be718e7f3fa514cb556482e');
+    expect(clickScopeDigest({ kind: 'prefix', prefix: ['git', 'status'] })).toBe('sha256:8d55a7cd57ac28f7af05e043d9ab4b35a250f3966bf0fa79dc924d7842ad0794');
+    expect(at('golden field 7: an exact always binds {kind:exact}')).toEqual({ name: 'golden field 7: an exact always binds {kind:exact}', message: m(clickScopeDigest(null)), refused: null });
+    expect(at('golden field 7: a prefix always binds its words').message).toBe(m(clickScopeDigest({ kind: 'prefix', prefix: ['git', 'status'] })));
   });
 });
 

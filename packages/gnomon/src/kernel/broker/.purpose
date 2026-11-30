@@ -20,9 +20,13 @@ components:
       ClickMode: the helper's stored presence mode is the switch; at kernel start
       it is read and checked against the root-decided presence.mode card in this
       log (PresenceModeFold), and an unproved or unreadable off goes back on
-      (approval.presence.mode{mode:'on', cause}). Click mode is ARMED by one
-      ordinary presence (purpose click.arm) on an app-bound connection per kernel
-      start (B1 interim): a GUI connection whose launch token was minted on the
+      (approval.presence.mode{mode:'on', cause}). Click mode is ARMED once per
+      kernel start (not per connection; B1 interim) by one ordinary presence
+      (purpose click.arm) asked on an app-bound connection, or by the off card's own
+      password when that card is decided on an app-bound connection (Aegis F5);
+      either is logged approval.click.armed{connId, modeRowHash, via} (Aegis F1).
+      Replay also requires a click decide row's connId to be its key's opened
+      connId (Aegis F4). App-bound: a GUI connection whose launch token was minted on the
       wrapper channel (cli/launch-tty.ts launchAppBound) and loaded with surface
       wrapper. gui.open refuses while Touch ID is off. One helper click key per
       app-bound connId (never udev:), opened on the next decision only and logged

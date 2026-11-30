@@ -6,6 +6,7 @@
   "x-gnomon-kinds": [
     "approval.auto",
     "approval.auto.miss",
+    "approval.click.armed",
     "approval.click.opened",
     "approval.click.revoked",
     "approval.decide",
@@ -303,6 +304,7 @@
   "x-gnomon-reserved-kinds": {
     "approval.auto": "M1.1:P8-D86-D88",
     "approval.auto.miss": "8.0:TD-2026-10-20-086",
+    "approval.click.armed": "8.2:click",
     "approval.click.opened": "8.2:click",
     "approval.click.revoked": "8.2:click",
     "approval.effect.failed": "8.0:P8-D98",
@@ -982,6 +984,11 @@
     "approval.click.revoked": [
       "keyId",
       "cause"
+    ],
+    "approval.click.armed": [
+      "connId",
+      "modeRowHash",
+      "via"
     ],
     "session.context.threshold": [
       "hsid",

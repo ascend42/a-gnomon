@@ -7,8 +7,9 @@
  *            the kernel reads it and, for off, looks for the root-decided presence.mode card in its OWN log whose
  *            signed row hashes to the helper's rowHash (findOffRow). Missing, mismatched or unreadable: it calls
  *            presence.mode.on and logs approval.presence.mode{mode:'on', cause}. Fail closed.
- *   arming   B1 interim (founder (1)): click mode is armed by ONE ordinary presence on an APP-BOUND connection per
- *            kernel start. App-bound = a GUI connection whose launch token was minted on the wrapper channel
+ *   arming   B1 interim (founder (1)): click mode is armed ONCE PER KERNEL START (not per connection) by one ordinary
+ *            presence taken on an app-bound connection, logged approval.click.armed (Aegis F1). The off card's own
+ *            password also arms the launch, only when it was decided on an app-bound connection (Aegis F5). App-bound = a GUI connection whose launch token was minted on the wrapper channel
  *            (cli/launch-tty.ts serveWrapperChannel, launchAppBound) and loaded with surface 'wrapper'. gui.open, the
  *            terminal and a browser tab are never app-bound, so they never arm and never hold a click key.
  *   keys     one helper click key per app-bound connection (the per-connection connId, never unlockKeyOf's `udev:`),
@@ -19,7 +20,7 @@
  * The kernel picks the click path (the broker asks macClickRefusal and this module); the GUI never asks for it. A
  * failed click falls back to the normal presence path, never a silent approval.
  */
-import { canonicalJson } from '@a-company/gnomon-contracts';
+import { canonicalJson, CLICK_UNLOCK_LASTS } from '@a-company/gnomon-contracts';
 import { KeyRing, signaturePreimage } from '../log/signer.js';
 import { presenceModeRowHash, PRESENCE_MODE_SCHEMA } from '../identity/decision-batch.js';
 import type { PresenceBinding, PresencePurpose, PresenceToken } from '../identity/presence.js';
@@ -48,7 +49,7 @@ export interface ClickConn {
 export type ClickRevokeCause = 'closed' | 'mode-on' | 'screen-lock' | 'display-sleep' | 'system-sleep' | 'user-switch' | 'helper-exit' | 'sign-failed';
 
 /** The plain words of the per-launch arming prompt (Mika/Luna: say what it does, once). */
-export const CLICK_ARM_PROMPT = 'Unlock click approvals for this launch: until you quit Gnomon or the Mac locks, approving a card is one click. Gnomon installs, grants and other root actions still ask for your password.';
+export const CLICK_ARM_PROMPT = `Unlock click approvals for this launch. ${CLICK_UNLOCK_LASTS}`;
 
 /** The presence.mode root row for a card: no createdAt, so the logged card's rootRows hash to the exact signed row. */
 export function presenceModeRow(mode: 'on' | 'off', cardId: string): Record<string, unknown> {
@@ -147,7 +148,7 @@ export class ClickMode {
   }
 
   /** The presence.mode card's effect (root-decided, one password): the helper stored off by exactly this row. */
-  async setOff(cardId: string, rowHash: string, connId: string): Promise<void> {
+  async setOff(cardId: string, rowHash: string, connId: string, appBound = false): Promise<void> {
     const h = this.#helper;
     if (!h) throw new ClickModeRefusal('no helper');
     const m = await h.presenceMode();
@@ -156,8 +157,10 @@ export class ClickMode {
     this.#mode = 'off';
     this.#rowHash = rowHash;
     this.#cardId = cardId;
-    // the decision that switched it off took a password on this connection; it does not arm clicks by itself
-    this.#armed = false;
+    // Aegis F5: the off card's root password also arms THIS launch, only when it was decided on an app-bound connection
+    // (never a browser tab or the CLI, which cannot raise the card anyway)
+    this.#armed = appBound;
+    if (appBound) await this.#o.log('approval.click.armed', { connId, modeRowHash: rowHash, via: 'off-card' }, { connId });
   }
 
   /** Touch ID back on: a narrowing, no presence, any human principal. Every click key is revoked first. */
@@ -174,7 +177,8 @@ export class ClickMode {
   }
 
   /**
-   * B1 interim (founder (1)): ONE ordinary presence on an app-bound connection arms click mode until the kernel stops.
+   * B1 interim (founder (1)): ONE ordinary presence taken on an app-bound connection arms click mode for this kernel
+   * start (every app-bound connection of it, until the kernel stops), logged approval.click.armed (Aegis F1).
    * Refused on any other connection (gui.open, the terminal, a browser tab, the CLI, an agent).
    */
   async arm(c: ClickConn): Promise<{ armed: true }> {
@@ -185,6 +189,7 @@ export class ClickMode {
     if (!h) throw new ClickModeRefusal('no helper');
     await h.provePresence('click.arm', { action: 'click.arm', connId: c.connId, modeRowHash: this.#rowHash ?? '' }, c.connId, CLICK_ARM_PROMPT);
     this.#armed = true;
+    await this.#o.log('approval.click.armed', { connId: c.connId, modeRowHash: this.#rowHash!, via: 'arm' }, { connId: c.connId });
     return { armed: true };
   }
 
@@ -361,7 +366,7 @@ export class PresenceModeRequests {
         effect: async (decision, ctx) => {
           if (this.#open === cardId) this.#open = null;
           if (decision !== 'allow') return;
-          await this.#d.click.setOff(cardId, rowHash, ctx.connId);
+          await this.#d.click.setOff(cardId, rowHash, ctx.connId, ctx.appBound === true);
         },
       });
     } catch (err) {

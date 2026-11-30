@@ -29,9 +29,10 @@ components:
       "Use Touch ID / password for approvals" (a toggle: off sends
       request.presence.mode{op:'off'}, the kernel raises ONE root card; on is a
       narrowing, no password; a browser tab reads it and can only turn it on), this
-      launch's click unlock row, the once-per-launch arming ask (a held toast whose
-      key "Unlock click approvals for this launch" is the human's trusted press,
-      op 'arm', the app only), the persistent "Touch ID off" mark in the header's
+      launch's one-click row, the once-per-launch arming toast (ui/click-arm.ts:
+      PERSISTENT, so no notice replaces it; key "Unlock with password", full words in
+      aria-label; busy with aria-disabled / aria-busy "Waiting for your password…"
+      while asked, restored on a failed password; op 'arm', the app only), the persistent "Touch ID off" mark in the header's
       quiet kernel status (the risk-chip component), and the Rules view's click-made
       mark (made 'click'). Reads status.clickApprovals only; never asks for a click.
       Tests: test/click-approvals.test.ts.

@@ -85,7 +85,7 @@ import type { RootAuthority } from '../identity/root-authority.js';
 import { RootUnavailableError } from '../identity/root-authority.js';
 import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, type DecisionBatchResult, type DecisionSignRequest, type DecisionSignResult } from '../identity/hardware.js';
 import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
-import type { ClickMode } from './click-mode.js';
+import { isAppBound, type ClickMode } from './click-mode.js';
 import { versionAtLeast } from '../identity/helper.js';
 import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
@@ -198,6 +198,8 @@ export type CardEffect = (
     rowSigs?: ReadonlyArray<{ signer: string; sig: string }>;
     /** what RaiseInput.prepare returned for this decision */
     prepared?: PreparedRows;
+    /** S4 (Aegis F5): the deciding connection is app-bound (click-mode.ts isAppBound), kernel-derived */
+    appBound?: boolean;
   },
 ) => Promise<void> | void;
 
@@ -1203,7 +1205,7 @@ export class ApprovalBroker {
     }
     if (r.effect) {
       try {
-        await r.effect(decision, { token, rootSig, connId: ctx.connId, decisionSig, presence, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}) });
+        await r.effect(decision, { token, rootSig, connId: ctx.connId, decisionSig, presence, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}), ...(isAppBound({ principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.appBound ? { appBound: true } : {}), ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}) }) ? { appBound: true } : {}) });
       } catch (err) {
         // P8-D98 (slice A2): the honest kind, exactly one row, no suspect row; the card stays pending (approve's catch)
         await this.#o.log('approval.effect.failed', { cardId, decision, effect: effectNameOf(card), reason: effectFailureReason(err) }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) }).catch(() => undefined);

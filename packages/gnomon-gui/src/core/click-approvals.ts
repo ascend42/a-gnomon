@@ -12,6 +12,7 @@
  *     "Unlock click approvals for this launch" (request.presence.mode{op:'arm'}).
  *   - the persistent "Touch ID off" mark in the header's quiet kernel status while the switch is off.
  */
+import { CLICK_UNLOCK_LASTS } from '@a-company/gnomon-contracts';
 import type { SettingRow } from './settings.js';
 
 export interface ClickApprovalsView {
@@ -40,10 +41,27 @@ export function presenceModeRequest(op: 'off' | 'on' | 'arm'): { kind: 'request.
 /** The GUI command ids (core/commands.ts) the Settings rows run. */
 export const CLICK_RUNS = Object.freeze({ off: 'approvals.touchid.off', on: 'approvals.touchid.on', arm: 'approvals.click.arm' });
 
-/** The words the arming ask and the mark use (Luna/Mika: plain, one idea each). */
+/** The words the arming ask and the mark use (Mika review on #159: plain, one idea each). */
 export const ARM_LABEL = 'Unlock click approvals for this launch';
+/** the toast's key: short on the key, the full words in aria-label */
+export const ARM_KEY_LABEL = 'Unlock with password';
+export const ARM_KEY_ARIA = `${ARM_LABEL} (asks for your password once)`;
+export const ARM_KEY_BUSY = 'Waiting for your password…';
+export const ARM_TOAST_TEXT = 'Approvals still ask for your password. Unlock once and approving is one click until you quit Gnomon.';
+/** Aegis F2: the one sentence (contracts CLICK_UNLOCK_LASTS), also in the helper's password dialog */
+export const UNLOCK_LASTS = CLICK_UNLOCK_LASTS;
 export const MARK_TEXT = 'Touch ID off';
-export const MARK_TITLE = 'Touch ID and password are off for approvals: approving a card in this app is one click. Installs, grants and other root actions still ask for your password. Turn it back on in Settings › Permissions.';
+export const MARK_TITLE = 'Touch ID and password are off for approvals: approving a card in this app is one click. Installs, grants and other Gnomon changes still ask for your password. Turn it back on in Settings › Permissions.';
+/** the mark's title while Touch ID is off and clicks are not unlocked yet */
+export const MARK_TITLE_LOCKED = 'Approvals still ask for your password until you unlock clicks for this launch (Settings › Permissions).';
+/** the not-connected failure, per op */
+export const NOT_CONNECTED = 'Not changed: Gnomon is not connected · next: try again once it is';
+/** the success notices */
+export const DONE_TEXT = Object.freeze({ off: 'Approve its card in the stack with your password to turn this off.', on: 'Approvals ask for Touch ID or your password again', arm: 'Approving is one click until you quit Gnomon' });
+
+export function markTitle(v: ClickApprovalsView): string {
+  return v.off && !v.armed ? MARK_TITLE_LOCKED : MARK_TITLE;
+}
 
 /** Should the app ask, now, for the one password of this launch? (the app only, Touch ID off, not yet armed) */
 export function armNeeded(v: ClickApprovalsView): boolean {
@@ -54,11 +72,12 @@ export function armNeeded(v: ClickApprovalsView): boolean {
 export function clickApprovalRows(v: ClickApprovalsView): SettingRow[] {
   if (!v.available) return [];
   const rows: SettingRow[] = [];
-  if (v.pendingCard) rows.push({ kind: 'readonly', id: 'touchid-approvals', label: 'Use Touch ID / password for approvals', value: 'on · waiting on its card in the stack', how: 'Approve the card with your password once to turn it off.' });
-  else if (!v.off && !v.appBound) rows.push({ kind: 'readonly', id: 'touchid-approvals', label: 'Use Touch ID / password for approvals', value: 'on', how: 'Turn it off from the Gnomon app; a browser tab never approves by click.' });
-  else rows.push({ kind: 'toggle', id: 'touchid-approvals', label: 'Use Touch ID / password for approvals', run: v.off ? CLICK_RUNS.on : CLICK_RUNS.off, on: !v.off, note: v.off ? 'Off: approving a card in the app is one click. Turning it back on needs no password.' : 'Turning it off asks for your password once. Root actions (installs, grants, API tokens, pairing, loop trust) always ask.' });
+  const label = 'Ask for Touch ID or password to approve';
+  if (v.pendingCard) rows.push({ kind: 'readonly', id: 'touchid-approvals', label, value: 'on · waiting on its card in the stack', how: 'Approve its card in the stack with your password to turn this off.' });
+  else if (!v.off && !v.appBound) rows.push({ kind: 'readonly', id: 'touchid-approvals', label, value: 'on', how: 'Turn it off from the Gnomon app; a browser tab never approves by click.' });
+  else rows.push({ kind: 'toggle', id: 'touchid-approvals', label, run: v.off ? CLICK_RUNS.on : CLICK_RUNS.off, on: !v.off, note: v.off ? 'Off: in the Gnomon app, approving a card is one click. Turning it back on needs no password.' : 'Turning this off asks for your password once. Installs, grants, API tokens, pairing and loop trust always ask.' });
   if (v.off && v.appBound) {
-    rows.push(v.armed ? { kind: 'readonly', id: 'click-armed', label: 'Click approvals', value: 'unlocked for this launch', how: 'Until you quit Gnomon. Locking the Mac pauses them until your next approval.' } : { kind: 'action', id: 'click-armed', label: 'Click approvals · locked for this launch', run: CLICK_RUNS.arm, note: ARM_LABEL });
+    rows.push(v.armed ? { kind: 'readonly', id: 'click-armed', label: 'One-click approving', value: 'on until you quit Gnomon', how: UNLOCK_LASTS } : { kind: 'action', id: 'click-armed', label: 'One-click approving · locked', run: CLICK_RUNS.arm, note: 'Unlock with your password; lasts until you quit Gnomon' });
   }
   return rows;
 }

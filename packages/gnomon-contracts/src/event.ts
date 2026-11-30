@@ -203,12 +203,14 @@ const TABLE: Row[] = [
   ['request', 'kernel', 'session.hide', SESSION_HIDE],
   ['session', 'kernel', 'hidden', SESSION_HIDE],
   // 8.2:click (TD-2026-11-29-496): request.presence.mode{op} — the human's ask (off: the ONE root card; on: a narrowing;
-  // arm: one password per kernel start on the app-bound wrapper connection). approval.presence.mode{mode, cause, cardId?,
+  // arm: one password per kernel start, asked on an app-bound wrapper connection; it arms the whole launch). approval.presence.mode{mode, cause, cardId?,
   // rowHash?} — the kernel's record of the switch (off cites the root-decided card and the helper's row hash; on is a
   // narrowing). approval.click.opened{connId, deviceId, keyId, publicKey, modeRowHash, bounds} — the helper opened a
   // click key for ONE app-bound connection; approval.click.revoked{keyId, cause} — the kernel dropped it.
   ['request', 'kernel', 'presence.mode', CLICK],
-  ['approval', 'kernel', 'presence.mode click.opened click.revoked', CLICK],
+  // approval.click.armed{connId, modeRowHash, via} — click mode was ARMED for this kernel start (Aegis F1: a refused and a
+  // successful arm differ in the log); via 'arm' (the per-launch password) or 'off-card' (the off card's own password, app-bound only)
+  ['approval', 'kernel', 'presence.mode click.opened click.revoked click.armed', CLICK],
   ['request', 'kernel', 'offer.decide offer.mute mod.install', DESK],
   // the context meter (TD-2026-10-20-812): session.context.threshold{hsid, usedTokens, windowTokens, ratio} — a Paradigm
   // session crossed the meter's threshold (Claude checkpoints, then the human is ASKED); request.session.restart{hsid,
@@ -598,6 +600,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'approval.presence.mode': Object.freeze(['mode', 'cause', 'cardId', 'rowHash', 'connId']),
   'approval.click.opened': Object.freeze(['connId', 'deviceId', 'keyId', 'publicKey', 'modeRowHash', 'bounds']),
   'approval.click.revoked': Object.freeze(['keyId', 'cause']),
+  'approval.click.armed': Object.freeze(['connId', 'modeRowHash', 'via']),
   'session.context.threshold': Object.freeze(['hsid', 'usedTokens', 'windowTokens', 'ratio']),
   // 8.0:git-verbs: closed, ids and closed values only (host is a validated DNS name, never a URL)
   'git.verb': Object.freeze(['hsid', 'verb', 'phase', 'inputHash', 'why', 'cardId', 'host', 'exitCode']),
@@ -1361,6 +1364,11 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('publicKey' in v) c.str('publicKey', v.publicKey, X963_B64, 'an X9.63 P-256 public key (base64, 88 chars)');
       if ('modeRowHash' in v) c.str('modeRowHash', v.modeRowHash, SHA256_TAGGED, 'sha256:<hex>');
       if ('bounds' in v && (v.bounds === null || typeof v.bounds !== 'object' || Array.isArray(v.bounds))) c.fail('bounds', 'the helper bounds object');
+      break;
+    case 'approval.click.armed':
+      if ('connId' in v) c.str('connId', v.connId, ID_PATTERNS.conn, 'conn:<ULID>');
+      if ('modeRowHash' in v) c.str('modeRowHash', v.modeRowHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('via' in v) c.closedEnum('via', v.via, ['arm', 'off-card']);
       break;
     case 'approval.click.revoked':
       if ('keyId' in v) c.str('keyId', v.keyId, CLICK_KEY_ID, 'click:<32 hex>');

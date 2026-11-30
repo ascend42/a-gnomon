@@ -27,7 +27,7 @@ describe('8.2:click: the kinds', () => {
   });
   it('every kind is kernel-owned and reserved 8.2:click', () => {
     expect(RESERVATION_TAGS).toContain('8.2:click');
-    for (const k of ['request.presence.mode', 'approval.presence.mode', 'approval.click.opened', 'approval.click.revoked']) {
+    for (const k of ['request.presence.mode', 'approval.presence.mode', 'approval.click.opened', 'approval.click.revoked', 'approval.click.armed']) {
       expect(kindOwner(k)).toBe('kernel');
       expect(EVENT_KINDS[k]!.reserved).toBe('8.2:click');
       expect(KIND_PAYLOADS[k]).toBeDefined();
@@ -51,6 +51,9 @@ describe('8.2:click: the kinds', () => {
     expect(validateKindPayload('approval.click.opened', { ...opened, extra: 1 }).length).toBeGreaterThan(0);
     expect(validateKindPayload('approval.click.revoked', { keyId: KEY, cause: 'closed' })).toEqual([]);
     expect(validateKindPayload('approval.click.revoked', { keyId: KEY, cause: 'whim' }).length).toBeGreaterThan(0);
+    expect(validateKindPayload('approval.click.armed', { connId: CONN, modeRowHash: H, via: 'arm' })).toEqual([]);
+    expect(validateKindPayload('approval.click.armed', { connId: CONN, modeRowHash: H, via: 'off-card' })).toEqual([]);
+    expect(validateKindPayload('approval.click.armed', { connId: CONN, modeRowHash: H, via: 'cli' }).length).toBeGreaterThan(0);
   });
 });
 
@@ -63,7 +66,7 @@ describe('8.2:click: the one clientApiId move', () => {
     expect([d.modeRow, d.opened, d.revoked]).toEqual(['approval.presence.mode', 'approval.click.opened', 'approval.click.revoked']);
   });
   it('pins: clientApiId moved once (from the 8.2.2 sha256:4fe6765b…); kitId did not move; the ids file agrees', () => {
-    expect(CLIENT_API_ID).toBe('sha256:a18e55721852712da14dedd4c375d96dac329c0cd387ade66c17d416fbd7f618');
+    expect(CLIENT_API_ID).toBe('sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065');
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
   });

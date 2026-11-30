@@ -1241,6 +1241,8 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
    first") in ink, caps at the label step, and warn's edge is dashed where fail's is solid */
 .toast.warn { border-left: 3px dashed var(--warn-edge); }
 .toast.fail { border-left-color: var(--fail-edge); }
+/* Mika (#159): a key or close word never breaks mid-word inside the toast's pre-wrap/anywhere text */
+.toast-key, .toast-close { white-space: nowrap; overflow-wrap: normal; }
 .toast-tag { font-size: var(--fs-label); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink); }
 .toast-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 /* the clamp opens on hover or focus (a clamped text is focusable), and a fail is never clamped */

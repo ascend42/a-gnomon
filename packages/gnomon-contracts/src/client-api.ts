@@ -181,7 +181,7 @@ export const CLIENT_API_DESCRIPTOR = deepFreeze({
   // 8.2:click (TD-2026-11-29-496 (3)): macOS click approvals. presence 'click' (PRESENCE_VALUES); request.presence.mode{op}
   // (off: one root card; on: a narrowing, no presence; arm: one password per kernel start on the app-bound connection);
   // the kernel's rows approval.presence.mode, approval.click.opened, approval.click.revoked
-  clickApprovals: { presence: 'click', request: 'request.presence.mode', ops: [...PRESENCE_MODE_OPS], modeRow: 'approval.presence.mode', modeCauses: [...PRESENCE_MODE_CAUSES], opened: 'approval.click.opened', revoked: 'approval.click.revoked', revokeCauses: [...CLICK_REVOKE_CAUSES], decideFields: ['clickKeyId', 'cardKind', 'cardClass'] },
+  clickApprovals: { presence: 'click', request: 'request.presence.mode', ops: [...PRESENCE_MODE_OPS], modeRow: 'approval.presence.mode', modeCauses: [...PRESENCE_MODE_CAUSES], opened: 'approval.click.opened', revoked: 'approval.click.revoked', armed: 'approval.click.armed', armedVia: ['arm', 'off-card'], revokeCauses: [...CLICK_REVOKE_CAUSES], decideFields: ['clickKeyId', 'cardKind', 'cardClass'] },
   // 8.0:git-verbs (T-2026-10-23-002): git.verb{verb, phase, why}'s closed values and the host rule
   gitVerbs: { verbs: [...GIT_VERBS], phases: [...GIT_VERB_PHASES], reasons: [...GIT_VERB_REASONS], hostPattern: GIT_VERB_HOST_PATTERN.source },
   // 8.0:local-lane (TD-2026-10-27-833 slice C1): tool.brokered{class, decision}'s closed values and the name rules
