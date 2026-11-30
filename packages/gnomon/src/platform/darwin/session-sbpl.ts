@@ -192,6 +192,9 @@ function filter(p: PolicyPath): string {
   return `(${p.match === 'subpath' ? 'subpath' : p.match === 'prefix' ? 'prefix' : 'literal'} ${q(p.path)})`;
 }
 
+/** #work-check (8.2.4 B1): one PolicyPath as SBPL filter text, the session profile's own rendering (re-used, not copied). */
+export const policyPathSbpl = (p: PolicyPath): string => filter(p);
+
 /** T-008: the git denies beyond policy.ts's hooks/config/info (pointer file, config.worktree, submodules). */
 export function extraGitDenies(roots: readonly string[]): { filters: string[]; paths: string[] } {
   const filters: string[] = [];

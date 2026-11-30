@@ -1,0 +1,127 @@
+/**
+ * #work-check, platform-neutral half (8.2.4 B1, TD-2026-11-30-560; spec §15.5 work-check row; arky-8.2.4-plan.md §B
+ * "Tests"): the generated darwin SBPL as text, posix paths only (runs on every host). Default-deny and no network rule
+ * (F4); gate-class write denies after the root allow, and agreeing with gateClassPathRule; exec denies; the credential
+ * and persistence denies last; the registry refuses linux and win32; a root at or above $HOME is refused. The
+ * enforcement half under sandbox-exec is test/work-check-sandbox.test.ts (darwin).
+ */
+import { describe, expect, it } from 'vitest';
+import { GATE_CLASS_NAMES, gateClassPathRule } from '../src/kernel/manifest/layers.js';
+import { PERSISTENCE_PATHS, type PolicyPath } from '../src/kernel/manifest/policy.js';
+import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.js';
+import { rootAboveHome, WORK_CHECK_BACKENDS, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
+import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
+import { WORK_CHECK_EXTRA_DENY_DIRS, workCheckGateClassRegexes, workCheckProfileSbpl, WorkCheckSbplError } from '../src/platform/darwin/work-check-sbpl.js';
+
+const UH = '/Users/u';
+const HOME = '/Users/u/.gnomon';
+const ROOT = '/Users/u/code/app';
+const input = (over: Partial<Parameters<typeof workCheckProfileSbpl>[0]> = {}): Parameters<typeof workCheckProfileSbpl>[0] => ({
+  nodeReal: '/opt/homebrew/Cellar/node/22.0.0/bin/node',
+  rootsReal: [ROOT],
+  privateReal: `${HOME}/sessions/abcd1234-wc1`,
+  cacheReal: '/private/var/folders/xy/T/gnomon-cache/0123456789abcdef',
+  toolchainReal: ['/opt/homebrew'],
+  homeReal: HOME,
+  denyWrite: [{ path: `${ROOT}/.git/hooks`, match: 'subpath', class: 'git' }, { path: ROOT, match: 'steering', class: 'settings' }, { path: '/Users/u/.claude', match: 'subpath', class: 'settings' }] as PolicyPath[],
+  lastDenyReal: workCheckLastDenyPaths(UH, HOME),
+  ...over,
+});
+const lines = (s: string): string[] => s.split('\n').filter(Boolean);
+const idx = (ls: string[], f: (l: string) => boolean): number => ls.findIndex(f);
+const lastIdx = (ls: string[], f: (l: string) => boolean): number => ls.map(f).lastIndexOf(true);
+
+describe('#work-check SBPL (pure)', () => {
+  it('is default-deny with no network rule and no mach-lookup at all (F4, P-B2)', () => {
+    const s = lines(workCheckProfileSbpl(input())).filter((l) => !l.startsWith(';;')).join('\n');
+    expect(lines(s)).toContain('(deny default)');
+    expect(s).not.toMatch(/network/);
+    expect(s).not.toMatch(/mach-lookup/);
+    expect(s).not.toMatch(/appleevent/);
+    expect(s).not.toMatch(/\(allow default\)/);
+  });
+
+  it('renders the gate-class and denyWrite re-denies AFTER the roots write allow', () => {
+    const ls = lines(workCheckProfileSbpl(input()));
+    const allow = idx(ls, (l) => l.startsWith('(allow file-write*') && l.includes(`(subpath "${ROOT}")`));
+    const gate = idx(ls, (l) => l.startsWith('(deny file-write*') && l.includes('regex') && l.includes('[Pp][Aa][Cc][Kk]'));
+    const session = idx(ls, (l) => l.startsWith('(deny file-write*') && l.includes(`(subpath "${ROOT}/.git/hooks")`));
+    expect(allow).toBeGreaterThan(0);
+    expect(gate).toBeGreaterThan(allow);
+    expect(session).toBeGreaterThan(allow);
+    // the steering regex of the root comes along; a denyWrite entry outside every root does not
+    expect(ls[session]).toContain('[Cc][Ll][Aa][Uu][Dd][Ee]');
+    expect(ls[session]).not.toContain('(subpath "/Users/u/.claude")');
+    // no later rule re-allows writes inside a root
+    for (const l of ls.slice(gate + 1)) if (/^\(allow [^)]*file-write\*/.test(l)) expect(l).not.toContain(ROOT);
+  });
+
+  it('gate-class regexes agree with gateClassPathRule, any case and depth', () => {
+    const rx = workCheckGateClassRegexes(ROOT).map((r) => new RegExp(r));
+    const hit = (rel: string): boolean => rx.some((r) => r.test(`${ROOT}/${rel}`));
+    const corpus = [
+      ...GATE_CLASS_NAMES.files, ...GATE_CLASS_NAMES.dirs, ...GATE_CLASS_NAMES.dirs.map((d) => `${d}/x/y`),
+      'Package.JSON', 'sub/pkg/package.json', '.Git/hooks/pre-commit', 'a/.github/workflows/ci.yml', 'CLAUDE.md', 'docs/claude-notes.md',
+      '.env', '.env.local', 'vitest.config.ts', 'packages/x/vite.config.mts', 'jest.config.js', '.mocharc', '.mocharc.yml', 'babel.config.json',
+      'eslint.config.mjs', '.eslintrc.cjs', '.prettierrc', 'prettier.config.js', '.lintstagedrc.json', 'lint-staged.config.js', '.lefthook.yml',
+      'Makefile', 'tsconfig.json', 'package.json.', 'Makefile ',
+      // negatives
+      'src/index.ts', 'test/a.test.ts', 'README.md', 'src/env.ts', 'docs/vitest.md', 'environment.ts', 'packagejson', 'src/claude.ts', '.envx', 'lib/make.js',
+    ];
+    for (const rel of corpus) expect(hit(rel), rel).toBe(gateClassPathRule(rel) !== null);
+    // beyond the rule: node_modules is write-denied too (a run never rewrites the deps the next run executes)
+    for (const d of WORK_CHECK_EXTRA_DENY_DIRS) expect(hit(`${d}/.bin/vitest`)).toBe(true);
+    // each SBPL string literal stays short: sandbox-exec's reader refuses a long one ("Error reading string", measured)
+    for (const r of workCheckGateClassRegexes(ROOT)) expect(r.length).toBeLessThan(2000);
+    // anchored at the root: a sibling folder is not this root's business
+    expect(rx.some((r) => r.test('/Users/u/code/app2/package.json'))).toBe(false);
+  });
+
+  it('denies the launchers, the helper, the keychain helper and security after every exec allow', () => {
+    const ls = lines(workCheckProfileSbpl(input()));
+    const allow = idx(ls, (l) => l.startsWith('(allow process-exec*'));
+    const deny = idx(ls, (l) => l.startsWith('(deny process-exec*') && l.includes('/usr/bin/open'));
+    expect(deny).toBeGreaterThan(allow);
+    for (const l of ['/usr/bin/open', '/usr/bin/osascript', '/bin/launchctl', '/usr/bin/security']) expect(ls[deny]).toContain(`(literal "${l}")`);
+    expect(ls.some((l) => l.startsWith('(deny process-exec') && l.includes('GnomonHelper'))).toBe(true);
+    expect(idx(ls, (l) => l.includes('git-credential-osxkeychain') && l.startsWith('(deny process-exec*'))).toBeGreaterThan(allow);
+    expect(lastIdx(ls, (l) => l.startsWith('(allow process-exec'))).toBe(allow);
+  });
+
+  it('denies the credential stores and persistence paths LAST, after the private dir re-allow', () => {
+    const ls = lines(workCheckProfileSbpl(input()));
+    const last = ls[ls.length - 1]!;
+    expect(last.startsWith('(deny file-read* file-write*')).toBe(true);
+    for (const c of LOOP_CHECK_CREDENTIAL_STORES) expect(last).toContain(`(subpath "${UH}/${c}")`);
+    for (const p of PERSISTENCE_PATHS) expect(last).toContain(`(subpath "${UH}/${p.rel}")`);
+    expect(last).toContain(`(subpath "${HOME}/keys")`);
+    const homeDeny = idx(ls, (l) => l === `(deny file-read* file-write* (subpath "${HOME}"))`);
+    const reallow = idx(ls, (l) => l === `(allow file-read* file-write* (subpath "${HOME}/sessions/abcd1234-wc1"))`);
+    expect(homeDeny).toBeGreaterThan(0);
+    expect(reallow).toBe(homeDeny + 1);
+    expect(ls.length - 1).toBeGreaterThan(reallow);
+  });
+
+  it('refuses inexpressible paths', () => {
+    expect(() => workCheckProfileSbpl(input({ rootsReal: ['/Users/u/a"b'] }))).toThrow(WorkCheckSbplError);
+    expect(() => workCheckProfileSbpl(input({ rootsReal: [] }))).toThrow(WorkCheckSbplError);
+  });
+
+  it('a root at or above $HOME is refused', () => {
+    expect(rootAboveHome('/Users/u', UH)).toBe(true);
+    expect(rootAboveHome('/Users', UH)).toBe(true);
+    expect(rootAboveHome('/', UH)).toBe(true);
+    expect(rootAboveHome('/Users/u/code/app', UH)).toBe(false);
+    expect(rootAboveHome('/Users/u2', UH)).toBe(false);
+  });
+
+  it('registry: darwin only; linux and win32 refuse sandbox-unavailable and are not available', () => {
+    expect(Object.keys(WORK_CHECK_BACKENDS)).toEqual(['darwin']);
+    for (const p of ['linux', 'win32']) {
+      expect(workCheckAvailable(p)).toBe(false);
+      expect(() => workCheckLaunchPlan({ home: HOME, privateDir: '/x', roots: [ROOT], cwd: ROOT, argv: ['/usr/bin/true'], env: {} }, p)).toThrow(LifecycleRefusal);
+    }
+    expect(workCheckAvailable('darwin', () => 14, () => true)).toBe(false);
+    expect(workCheckAvailable('darwin', () => 15, () => false)).toBe(false);
+  });
+});

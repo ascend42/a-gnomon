@@ -1,0 +1,26 @@
+version: "2.0"
+name: gnomon-platform
+description: >-
+  Platform backends the kernel calls through registries (G-WIN-05: no platform
+  branch in kernel code): the darwin SBPL generators (darwin/*-sbpl.ts), the
+  win32 helpers and the linux stand-ins.
+components:
+  work-check-sbpl:
+    description: >-
+      #work-check darwin generator (8.2.4 B1, TD-2026-11-30-560):
+      workCheckProfileSbpl renders the default-deny `work-check` profile v1
+      from realpath'd inputs; workCheckGateClassRegexes renders
+      gateClassPathRule's names (layers.ts GATE_CLASS_NAMES) plus
+      node_modules as case-insensitive SBPL write-deny regexes below a root,
+      in chunks of 16 names (sandbox-exec's reader refuses a long string
+      literal, "Error reading string", measured). Re-uses the session
+      generator's PolicyPath rendering (session-sbpl.ts policyPathSbpl),
+      DARWIN_LAUNCHERS and helperDenySbpl. No network rule (F4), no
+      mach-lookup (P-B2). Not rendered, an accepted residual: the rule's
+      non-ascii and win-alias classes (on APFS a lookalike name is a
+      different file no tool loads). Pure: posix strings, no fs.
+    path: src/platform/darwin/work-check-sbpl.ts
+    type: module
+    tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]
+    tests:
+      - test/work-check-sbpl.test.ts

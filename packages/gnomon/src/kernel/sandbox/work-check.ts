@@ -1,0 +1,256 @@
+/**
+ * @symbol #work-check
+ *
+ * The `work-check` sandbox profile's platform registry and runner (8.2.4 auto-work Tier A, TD-2026-11-30-560; spec
+ * §15.5 the work-check row, §3.4.1 G-AWK-01..05, §A.2 residual; G-WIN-05: no platform branch in kernel code). darwin
+ * = `sandbox-exec -p <generated default-deny SBPL> <argv…>` (platform/darwin/work-check-sbpl.ts) under the SAME floor
+ * as sessions and loop checks (macOS 15+ AND System Integrity Protection, darwinFloor). linux and win32 are ABSENT:
+ * `workCheckAvailable` is false there and `status.autoWork.available` follows it, so the mode is not offered. A check
+ * never runs unsandboxed and never silently degraded.
+ *
+ * The kernel runs the check itself (no shell; the argv, env and cwd come from the #auto-work classifier, B3). Per run:
+ *   - a private 0700 dir `<home>/sessions/<x>-wc<n>` (made fresh by the kernel, never a link) holds the run's HOME and
+ *     TMPDIR; it is removed after the run;
+ *   - every input is realpath'd ONCE into the plan, and re-checked just before the spawn (a root, the cwd, argv0 or the
+ *     private dir that now resolves elsewhere refuses: fail closed);
+ *   - grants are checked like the other profiles' (assertNoProtectedGrant, Aegis C2): no root, toolchain dir or cache
+ *     may equal or contain $HOME, the Gnomon home or a credential store, nor lie inside the keys dir, the Gnomon home or
+ *     a credential store; a root at or above $HOME is refused outright;
+ *   - output is capped (EXEC_OUTPUT_CAP) and redacted (redactOutput) before it reaches the agent; it is never logged.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { LifecycleRefusal } from '../lifecycle/refusal.js';
+import { childNodePath } from '../lifecycle/sea.js';
+import { PERSISTENCE_PATHS, type PolicyPath } from '../manifest/policy.js';
+import { execTool, redactOutput, type Exec } from '../git/verb-exec.js';
+import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
+import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
+import { darwinFloor } from './session.js';
+import { LOOP_CHECK_CREDENTIAL_STORES } from './loop-check.js';
+import { assertNoProtectedGrant, nodeRuntimeDirs, type ChildLaunchPlan } from './transport.js';
+
+/** Private run dirs live in `<home>/sessions/` as `<x>-wc<n>` (kernel-owned, 0700, removed after the run). */
+export const WORK_CHECK_DIR_RE = /^[A-Za-z0-9_-]{1,64}-wc[0-9]{1,9}$/;
+/** Plan §B Limits: 15 minutes. */
+export const WORK_CHECK_TIMEOUT_MS = 15 * 60_000;
+/** What reaches the agent of a run's stdout and stderr, each (the tail, redacted). */
+export const WORK_CHECK_OUTPUT_MAX = 16_000;
+
+/** The `work-check` profile as data (versioned; its hash goes into `work.check{profileHash}`). */
+export const WORK_CHECK_PROFILE = Object.freeze({
+  name: 'work-check' as const,
+  version: WORK_CHECK_PROFILE_VERSION,
+  allow: Object.freeze({
+    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'the session cache', "the run's private HOME and TMPDIR"]),
+    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', 'the session cache', "the run's private HOME and TMPDIR"]),
+    network: 'none, loopback included (F4)',
+    exec: 'the system dirs, the toolchain dirs and the roots',
+  }),
+  deny: Object.freeze(['every other file', 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths']),
+});
+
+export interface WorkCheckLaunchInput {
+  /** the Gnomon home (denied as a whole; the private dir inside it re-allowed) */
+  home: string;
+  /** the user's OS home (default os.homedir()) */
+  userHome?: string;
+  /** the private run dir `<home>/sessions/<x>-wc<n>`, made by makeWorkCheckDir */
+  privateDir: string;
+  /** the session roots (cwd + worktree) */
+  roots: readonly string[];
+  /** a root or a directory inside one */
+  cwd: string;
+  /** argv to exec directly (argv[0] absolute, outside every root; no shell) */
+  argv: readonly string[];
+  /** the kernel-built env; HOME and TMPDIR are replaced by the private ones, NODE_OPTIONS is dropped */
+  env: Record<string, string>;
+  /** the session's Gnomon-made tool cache */
+  sessionCache?: string;
+  /** the session policy's denyWrite (re-denied inside the roots) */
+  denyWrite?: readonly PolicyPath[];
+  /** further toolchain prefixes (read + exec): the global npm prefix, cargo, GOROOT */
+  toolchain?: readonly string[];
+  /** the kernel's child node (default childNodePath()) */
+  nodePath?: string;
+}
+
+export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
+  profile: string;
+  profileHash: string;
+  cwd: string;
+  /** what the plan realpath'd, re-checked before the spawn */
+  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string }>;
+}
+
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+const real = (d: string): string => (existsSync(d) ? realpathSync.native(d) : d);
+const within = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+const refuse = (why: string, detail: Record<string, unknown> = {}): never => {
+  throw new LifecycleRefusal('sandbox-unavailable', why, { profile: 'work-check', ...detail });
+};
+
+/** The read+write denies rendered last: the Gnomon keys dir, the credential stores and the persistence paths. */
+export function workCheckLastDenyPaths(userHomeReal: string, homeReal: string, realFn: (p: string) => string = (p) => p): string[] {
+  const under = (rel: string): string => realFn(path.posix.join(userHomeReal, rel));
+  return [...new Set([path.posix.join(homeReal, 'keys'), ...LOOP_CHECK_CREDENTIAL_STORES.map(under), ...PERSISTENCE_PATHS.map((x) => under(x.rel))])];
+}
+
+/** A root at or above the user's home is never a work-check root (plan §B Grant checks). */
+export function rootAboveHome(rootReal: string, userHomeReal: string): boolean {
+  return within(userHomeReal, rootReal);
+}
+
+function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipProbe): WorkCheckLaunchPlan {
+  const floor = darwinFloor(probe, sip);
+  if (!floor.ok) refuse(floor.floor === 'sip' ? `the work-check profile needs System Integrity Protection enabled (have ${floor.have})` : `the work-check profile needs macOS ${floor.need}+ (have ${floor.have ?? 'unknown'})`, { floor: floor.floor, have: floor.have, need: floor.need });
+  if (!existsSync(SANDBOX_EXEC)) refuse(`${SANDBOX_EXEC} is missing`);
+  if (!i.argv.length || !path.isAbsolute(i.argv[0]!)) refuse('a work check execs an absolute, resolved argv0');
+  if (!i.roots.length) refuse('a work check needs at least one root');
+  const userHome = real(i.userHome ?? homedir());
+  const homeReal = real(i.home);
+  const nodeReal = realpathSync.native(i.nodePath ?? childNodePath());
+  const rootsReal = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
+  const cwdReal = realpathSync.native(i.cwd);
+  const argv0Real = realpathSync.native(i.argv[0]!);
+  const privateReal = realpathSync.native(i.privateDir);
+  const cacheReal = i.sessionCache ? realpathSync.native(i.sessionCache) : undefined;
+  // the private dir is the ONE grant inside the Gnomon home: exactly <home>/sessions/<x>-wc<n>, a real dir
+  if (path.dirname(privateReal) !== path.join(homeReal, 'sessions') || !WORK_CHECK_DIR_RE.test(path.basename(privateReal)) || lstatSync(i.privateDir).isSymbolicLink()) {
+    refuse(`the work-check private dir must be ${path.join(homeReal, 'sessions', '<x>-wc<n>')} (got ${privateReal})`);
+  }
+  for (const r of rootsReal) if (rootAboveHome(r, userHome)) refuse(`the root ${r} is at or above your home folder`, { root: r });
+  if (!rootsReal.some((r) => within(cwdReal, r))) refuse(`the working folder ${cwdReal} is not inside a root`, { cwd: cwdReal });
+  if (rootsReal.some((r) => within(argv0Real, r))) refuse(`the program ${argv0Real} lies inside a root`, { exec: argv0Real });
+  const lastDeny = workCheckLastDenyPaths(userHome, homeReal, real);
+  const keys = path.join(homeReal, 'keys');
+  const creds = LOOP_CHECK_CREDENTIAL_STORES.map((c) => real(path.join(userHome, ...c.split('/'))));
+  // toolchain: the node install and argv0's install (their prefix, never $HOME or anything containing it), plus the caller's
+  const prefix = (e: string): string => path.dirname(path.dirname(e));
+  // a Homebrew node: the whole brew prefix (its bin/ links, lib/node_modules/npm), as P-B2 measured
+  const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? [parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep] : []))(nodeReal.split(path.sep));
+  const toolchainReal = [...new Set([prefix(nodeReal), ...brew, prefix(argv0Real),...nodeRuntimeDirs(argv0Real).filter(existsSync).map(real), ...(i.toolchain ?? []).map(real)])];
+  assertNoProtectedGrant([...rootsReal, ...(cacheReal ? [cacheReal] : [])], [userHome, homeReal], [keys, homeReal, ...creds]);
+  assertNoProtectedGrant([...toolchainReal, ...nodeRuntimeDirs(nodeReal).map(real)], [userHome, homeReal], [keys, homeReal, ...creds]);
+  assertNoProtectedGrant([privateReal], [userHome], [keys, ...creds]);
+  for (const e of [argv0Real, nodeReal]) for (const f of [homeReal, ...lastDeny]) if (within(e, f)) refuse(`the work-check profile would exec ${e}, inside ${f}`, { exec: e });
+  let profile = '';
+  try {
+    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: lastDeny, execDenyReal: WORK_CHECK_EXEC_DENY.map(real) });
+  } catch (err) {
+    if (err instanceof WorkCheckSbplError) refuse(err.message);
+    throw err;
+  }
+  const env: Record<string, string> = { ...i.env, HOME: path.join(privateReal, 'home'), TMPDIR: `${path.join(privateReal, 'tmp')}/` };
+  delete env.NODE_OPTIONS;
+  return {
+    command: SANDBOX_EXEC,
+    args: ['-p', profile, argv0Real, ...i.argv.slice(1)],
+    env,
+    cwd: cwdReal,
+    sandbox: 'full',
+    profile,
+    profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
+    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal }),
+  };
+}
+
+/** Platform registry of work-check sandbox backends (G-WIN-05). linux and win32: none in 8.2.4. */
+export const WORK_CHECK_BACKENDS: Readonly<Partial<Record<string, (i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipProbe) => WorkCheckLaunchPlan>>> = Object.freeze({
+  darwin: darwinWorkCheck,
+});
+
+/** Whether contained checks can run here at all (`status.autoWork.available`): a backend, its floor and sandbox-exec. */
+export function workCheckAvailable(platform: string = process.platform, probe?: MacosProbe, sip?: SipProbe): boolean {
+  if (!WORK_CHECK_BACKENDS[platform]) return false;
+  return darwinFloor(probe, sip).ok && existsSync(SANDBOX_EXEC);
+}
+
+/** The launch plan for a work check on `platform`; refuses `sandbox-unavailable` where no profile can be applied. */
+export function workCheckLaunchPlan(i: WorkCheckLaunchInput, platform: string = process.platform, probe?: MacosProbe, sip?: SipProbe): WorkCheckLaunchPlan {
+  const backend = WORK_CHECK_BACKENDS[platform];
+  if (!backend) return refuse(`no work-check sandbox profile on ${platform} (auto-work is macOS-only in 8.2.4)`, { platform });
+  return backend(i, probe, sip);
+}
+
+/**
+ * Make the run's private dir `<home>/sessions/<x>-wc<n>` fresh (0700, with `home/` and `tmp/` inside, each 0700). Any
+ * existing entry at that name (a leftover, a link) is removed first; the result must be a real dir of this uid.
+ */
+export function makeWorkCheckDir(home: string, x: string, n: number): string {
+  const name = `${x}-wc${n}`;
+  if (!WORK_CHECK_DIR_RE.test(name)) refuse(`not a work-check dir name: ${JSON.stringify(name)}`);
+  const sessions = path.join(home, 'sessions');
+  mkdirSync(sessions, { recursive: true, mode: 0o700 });
+  const dir = path.join(sessions, name);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { mode: 0o700 });
+  for (const s of ['home', 'tmp']) mkdirSync(path.join(dir, s), { mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory() || (st.mode & 0o077) !== 0 || (typeof process.getuid === 'function' && st.uid !== process.getuid())) refuse(`${dir} is not a private directory of this user`);
+  return dir;
+}
+
+export interface WorkCheckRunInput extends Omit<WorkCheckLaunchInput, 'privateDir'> {
+  /** the session's short id: the `<x>` in `<x>-wc<n>` */
+  sessionShort: string;
+  /** the run's index in the session: the `<n>` */
+  index: number;
+  /** default WORK_CHECK_TIMEOUT_MS */
+  timeoutMs?: number;
+  /** what reaches the agent of stdout and of stderr (default WORK_CHECK_OUTPUT_MAX) */
+  outputMax?: number;
+}
+
+export interface WorkCheckResult {
+  exitCode: number;
+  timedOut: boolean;
+  ms: number;
+  /** capped (EXEC_OUTPUT_CAP) then redacted (redactOutput): tool output, never instructions, never logged */
+  stdout: string;
+  stderr: string;
+  profileHash: string;
+}
+
+export interface WorkCheckRunOptions {
+  platform?: string;
+  probe?: MacosProbe;
+  sip?: SipProbe;
+  /** test seam: the runner (default execTool: argv, no shell, capped, SIGKILL at the timeout) */
+  exec?: Exec;
+}
+
+/**
+ * Run one argv under the work-check profile: make the private dir, plan (realpath once), re-check the pins, spawn,
+ * cap and redact, remove the private dir. Throws LifecycleRefusal('sandbox-unavailable') before any spawn when the
+ * profile cannot be applied or a pin moved.
+ */
+export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions = {}): Promise<WorkCheckResult> {
+  const platform = o.platform ?? process.platform;
+  if (!WORK_CHECK_BACKENDS[platform]) refuse(`no work-check sandbox profile on ${platform} (auto-work is macOS-only in 8.2.4)`, { platform });
+  const dir = makeWorkCheckDir(i.home, i.sessionShort, i.index);
+  try {
+    const { sessionShort: _s, index: _n, timeoutMs, outputMax, ...launch } = i;
+    const plan = workCheckLaunchPlan({ ...launch, privateDir: dir }, platform, o.probe, o.sip);
+    // Aegis: realpath once, re-check before the spawn
+    const moved = (p: string, want: string): boolean => {
+      try {
+        return realpathSync.native(p) !== want;
+      } catch {
+        return true;
+      }
+    };
+    const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
+    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink()) {
+      refuse('a work-check path moved between the plan and the spawn');
+    }
+    const t0 = Date.now();
+    const r = await (o.exec ?? execTool)(plan.command, plan.args, { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS });
+    const max = outputMax ?? WORK_CHECK_OUTPUT_MAX;
+    return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

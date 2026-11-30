@@ -5,3 +5,4 @@ export * from './session.js';
 export * from './mod.js';
 export * from './loop-check.js';
 export * from './loop-act.js';
+export * from './work-check.js';

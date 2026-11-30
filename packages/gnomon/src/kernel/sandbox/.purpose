@@ -3,7 +3,8 @@ name: gnomon-kernel-sandbox
 description: >-
   The kernel sandbox profiles (darwin sandbox-exec) for what it spawns: the
   gnomon-web transport (transport.ts), sessions, mods, loop checks and loop acts
-  (session.ts, mod.ts, loop-check.ts, loop-act.ts).
+  (session.ts, mod.ts, loop-check.ts, loop-act.ts) and contained work checks
+  (work-check.ts, 8.2.4).
 context:
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
@@ -68,6 +69,44 @@ components:
     tags: [gnomon, kernel, sandbox, mcp, paradigm-8]
     tests:
       - test/mod-mcp-sandbox.test.ts
+  work-check:
+    description: >-
+      #work-check (8.2.4 auto-work Tier A, TD-2026-11-30-560, B1): the
+      `work-check` profile, v1, its header line `;; gnomon work-check profile
+      v1`. Kernel side sandbox/work-check.ts, darwin generator
+      platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,
+      no looser than probe P-B2 measured (no mach-lookup, no extra reads).
+      Rule order (last match wins): allows (exec: /bin, /usr/bin, /usr/sbin,
+      /usr/libexec, toolchain dirs, roots; read: the Node runtime, /usr/lib,
+      /System/Library, /bin, /usr/bin, toolchain, roots, session cache,
+      private dir; write: roots, private dir, session cache) -> write
+      re-denies inside the roots (the session policy's denyWrite there, every
+      gateClassPathRule name in any case at any depth, rendered from
+      layers.ts GATE_CLASS_NAMES, plus node_modules) -> exec denies
+      (DARWIN_LAUNCHERS, /usr/bin/security, the helper, any
+      git-credential-osxkeychain) -> the Gnomon home denied, then only the
+      private dir re-allowed -> last, the keys dir, LOOP_CHECK_CREDENTIAL_STORES
+      and PERSISTENCE_PATHS read+write denied. F4: no network-* rule at all,
+      loopback included. Per run the kernel makes a fresh 0700 private dir
+      `<home>/sessions/<x>-wc<n>` (home/ and tmp/ inside, HOME and TMPDIR
+      point there, NODE_OPTIONS dropped) and removes it after. Every input is
+      realpath'd once into the plan and re-checked before the spawn (a moved
+      path refuses). assertNoProtectedGrant covers roots, cache and toolchain;
+      a root at or above $HOME, an argv0 inside a root and a cwd outside the
+      roots are refused. Output is capped (EXEC_OUTPUT_CAP) and redacted
+      (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry
+      WORK_CHECK_BACKENDS: darwin only, under darwinFloor; workCheckAvailable
+      feeds status.autoWork.available (false on linux and win32). API for the
+      #auto-work verb (B3): runWorkCheck(input, {exec?}) ->
+      {exitCode, timedOut, ms, stdout, stderr, profileHash}. Residual (§A.2):
+      contained runs execute repo code as the user, inside the profile.
+    path: src/kernel/sandbox/work-check.ts
+    type: module
+    tags: [gnomon, kernel, sandbox, auto-work, paradigm-8, 8.2.4]
+    tests:
+      - test/work-check-sbpl.test.ts
+      - test/work-check-sandbox.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05]
   oracle-sandbox:
     description: >-
       #oracle-sandbox (spec §15.5) — the kernel's sandbox profiles. M1.4

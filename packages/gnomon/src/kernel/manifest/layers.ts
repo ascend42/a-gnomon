@@ -329,6 +329,12 @@ const GATE_TEST_CONFIG = /^(vitest|vite|jest|playwright|cypress|karma|mocha|ava|
 /** Aegis H2: config files that load and run code (lint/format plugins, staged-file hooks), any extension. */
 const GATE_CODE_CONFIG = /^(eslint\.config\..+|\.eslintrc.*|prettier\.config\..+|\.prettierrc.*|\.lintstagedrc.*|lint-staged\.config\..+|\.lefthook.*)$/;
 const GATE_MEMORY_NAME = /^claude[^/\\]*\.md$/;
+/**
+ * #work-check (8.2.4 B1): the gate-class name lists as data, so the darwin `work-check` profile renders the SAME list as
+ * SBPL write denies (platform/darwin/work-check-sbpl.ts; test/work-check-sbpl.test.ts proves the rendered regexes agree
+ * with gateClassPathRule name by name). Lower-case; the profile matches them in any case.
+ */
+export const GATE_CLASS_NAMES: Readonly<{ dirs: readonly string[]; files: readonly string[] }> = Object.freeze({ dirs: Object.freeze([...GATE_DIRS]), files: Object.freeze([...GATE_FILES]) });
 // eslint-disable-next-line no-control-regex
 const NON_ASCII = /[^\x00-\x7f]/;
 

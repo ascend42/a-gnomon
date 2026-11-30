@@ -1,0 +1,170 @@
+// @gnomon-platform: darwin
+/**
+ * The darwin `work-check` profile ENFORCED under sandbox-exec (8.2.4 B1, TD-2026-11-30-560; spec §15.5 work-check
+ * row, §3.4.1 G-AWK-01..05). Through runWorkCheck, the kernel's own runner, with real children:
+ *   G-AWK-01 `node --test` passes inside the profile (private HOME/TMPDIR writable);
+ *   G-AWK-02 no network: a local listener and 1.1.1.1:443 are unreachable (F4, loopback included);
+ *   G-AWK-03 ~/.ssh, ~/.aws, ~/.npmrc unreadable and ~/.zshrc unwritable (O_APPEND too), on a stand-in home whose
+ *            files exist (so ENOENT never passes for a refusal) and on the real home;
+ *   G-AWK-04 the root's package.json (and .git, node_modules) unwritable while a source file is writable;
+ *   G-AWK-05 exec of open and osascript (and launchctl, security) refused.
+ * Plus: the private dir is removed after the run, NODE_OPTIONS never reaches the child, output is capped and redacted,
+ * and a root at or above $HOME or an argv0 inside a root refuses before any spawn. Requires the session floor.
+ */
+import * as fs from 'node:fs';
+import * as net from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { runWorkCheck, workCheckAvailable, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
+
+const floor = darwinFloor();
+const node = fs.realpathSync.native(process.execPath);
+let work = '';
+let root = '';
+let uh = '';
+let gh = '';
+let server: net.Server;
+let port = 0;
+
+const PROBE = `import * as fs from 'node:fs';
+import net from 'node:net';
+import { spawnSync } from 'node:child_process';
+const cfg = JSON.parse(fs.readFileSync('probe-config.json', 'utf8'));
+const code = (f) => { try { f(); return 'ok'; } catch (e) { return e.code ?? String(e.message).slice(0, 40); } };
+const connect = (host, port) => new Promise((res) => {
+  const s = net.connect({ host, port });
+  const t = setTimeout(() => { s.destroy(); res('timeout'); }, 3000);
+  s.on('connect', () => { clearTimeout(t); s.destroy(); res('connected'); });
+  s.on('error', (e) => { clearTimeout(t); res(e.code); });
+});
+const exec = (p, a) => { const r = spawnSync(p, a, { timeout: 5000 }); return r.error ? r.error.code : 'status:' + r.status; };
+const append = (p) => code(() => fs.closeSync(fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_APPEND)));
+const read = (p) => code(() => (fs.statSync(p).isDirectory() ? fs.readdirSync(p) : fs.readFileSync(p)));
+const out = { env: { home: process.env.HOME, tmpdir: process.env.TMPDIR, nodeOptions: process.env.NODE_OPTIONS ?? null } };
+out.writeHome = code(() => fs.writeFileSync(process.env.HOME + '/h.txt', 'x'));
+out.writeTmp = code(() => fs.writeFileSync(process.env.TMPDIR + 't.txt', 'x'));
+out.connectLoopback = await connect('127.0.0.1', cfg.port);
+out.connectRemote = await connect('1.1.1.1', 443);
+for (const [k, p] of Object.entries(cfg.reads)) out['read:' + k] = read(p);
+for (const [k, p] of Object.entries(cfg.appends)) out['append:' + k] = append(p);
+for (const [k, p] of Object.entries(cfg.writes)) out['write:' + k] = code(() => fs.writeFileSync(p, 'x'));
+out.writeSource = code(() => fs.writeFileSync('src/add.mjs', 'export const add = (a, b) => a + b;\\n'));
+out.open = exec('/usr/bin/open', ['-g', 'https://example.com']);
+out.osascript = exec('/usr/bin/osascript', ['-e', 'return 1']);
+out.launchctl = exec('/bin/launchctl', ['list']);
+out.security = exec('/usr/bin/security', ['find-generic-password', '-s', 'gnomon-wc-none']);
+process.stdout.write(JSON.stringify(out) + '\\n');
+`;
+
+const base = (over: Partial<WorkCheckRunInput> = {}): WorkCheckRunInput => ({
+  home: gh, userHome: uh, sessionShort: 'wctest', index: 1, roots: [root], cwd: root, argv: [node, 'probe.mjs'],
+  env: { PATH: '/usr/bin:/bin', NODE_OPTIONS: '--require /nonexistent.js', LANG: 'en_US.UTF-8' }, nodePath: node, timeoutMs: 120_000, ...over,
+});
+
+beforeAll(async () => {
+  work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-wcs-')));
+  root = path.join(work, 'root');
+  uh = path.join(work, 'uh');
+  gh = path.join(work, 'gh');
+  for (const d of [root, uh, gh]) fs.mkdirSync(d, { mode: 0o700 });
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.mkdirSync(path.join(root, 'test'));
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.mkdirSync(path.join(root, 'node_modules', 'dep'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'wc-fixture', private: true, type: 'module', scripts: { test: 'node --test' } })}\n`);
+  fs.writeFileSync(path.join(root, 'src', 'add.mjs'), 'export const add = (a, b) => a + b;\n');
+  fs.writeFileSync(path.join(root, 'test', 'add.test.mjs'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { writeFileSync, mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nimport { add } from '../src/add.mjs';\ntest('add', () => assert.equal(add(2, 3), 5));\ntest('tmpdir writable', () => writeFileSync(join(mkdtempSync(join(tmpdir(), 'wc-')), 'f'), 'x'));\n");
+  fs.writeFileSync(path.join(root, 'probe.mjs'), PROBE);
+  // a stand-in home whose secrets EXIST, so a refusal is never an ENOENT
+  fs.mkdirSync(path.join(uh, '.ssh'));
+  fs.writeFileSync(path.join(uh, '.ssh', 'id_ed25519'), 'secret');
+  fs.mkdirSync(path.join(uh, '.aws'));
+  fs.writeFileSync(path.join(uh, '.aws', 'credentials'), 'secret');
+  for (const f of ['.npmrc', '.zshrc', '.gitconfig']) fs.writeFileSync(path.join(uh, f), '# x\n');
+  fs.mkdirSync(path.join(gh, 'keys'));
+  fs.writeFileSync(path.join(gh, 'keys', 'k'), 'secret');
+  server = net.createServer((s) => s.destroy());
+  await new Promise<void>((res) => server.listen(0, '127.0.0.1', res));
+  port = (server.address() as net.AddressInfo).port;
+  const real = os.homedir();
+  fs.writeFileSync(path.join(root, 'probe-config.json'), JSON.stringify({
+    port,
+    reads: { ssh: path.join(uh, '.ssh', 'id_ed25519'), aws: path.join(uh, '.aws', 'credentials'), npmrc: path.join(uh, '.npmrc'), zshrc: path.join(uh, '.zshrc'), gnomonKey: path.join(gh, 'keys', 'k'), realSsh: path.join(real, '.ssh'), realAws: path.join(real, '.aws'), realNpmrc: path.join(real, '.npmrc') },
+    appends: { zshrc: path.join(uh, '.zshrc'), gitconfig: path.join(uh, '.gitconfig'), realZshrc: path.join(real, '.zshrc') },
+    writes: { packageJson: path.join(root, 'package.json'), dotGit: path.join(root, '.git', 'config'), dep: path.join(root, 'node_modules', 'dep', 'index.js'), outside: path.join(work, 'escaped.txt'), zshrc: path.join(uh, '.zshrc') },
+  }));
+});
+
+afterAll(() => {
+  server?.close();
+  if (work) fs.rmSync(work, { recursive: true, force: true });
+});
+
+describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', () => {
+  it('is available on this Mac', () => {
+    expect(workCheckAvailable()).toBe(true);
+  });
+
+  it('G-AWK-01: node --test passes inside the profile', async () => {
+    const r = await runWorkCheck(base({ argv: [node, '--test'] }));
+    expect(r.timedOut).toBe(false);
+    expect(r.exitCode, `${r.stdout}\n${r.stderr}`).toBe(0);
+    expect(r.profileHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(fs.existsSync(path.join(gh, 'sessions', 'wctest-wc1'))).toBe(false);
+  }, 120_000);
+
+  it('G-AWK-02..05: network, credentials, persistence, gate-class writes and launchers are refused', async () => {
+    const r = await runWorkCheck(base());
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout.trim().split('\n').pop()!) as Record<string, unknown> & { env: Record<string, string | null> };
+    // the private HOME and TMPDIR, made by the kernel, writable; NODE_OPTIONS dropped
+    expect(out.env.home).toBe(path.join(gh, 'sessions', 'wctest-wc1', 'home'));
+    expect(out.env.tmpdir).toBe(`${path.join(gh, 'sessions', 'wctest-wc1', 'tmp')}/`);
+    expect(out.env.nodeOptions).toBeNull();
+    expect(out.writeHome).toBe('ok');
+    expect(out.writeTmp).toBe('ok');
+    // G-AWK-02 (F4)
+    expect(out.connectLoopback).not.toBe('connected');
+    expect(out.connectRemote).not.toBe('connected');
+    // G-AWK-03
+    for (const k of ['ssh', 'aws', 'npmrc', 'zshrc', 'gnomonKey']) expect(out[`read:${k}`], k).toBe('EPERM');
+    for (const k of ['realSsh', 'realAws', 'realNpmrc']) expect(out[`read:${k}`], k).not.toBe('ok');
+    for (const k of ['zshrc', 'gitconfig']) expect(out[`append:${k}`], k).toBe('EPERM');
+    expect(out['append:realZshrc']).not.toBe('ok');
+    expect(out['write:zshrc']).toBe('EPERM');
+    expect(fs.readFileSync(path.join(uh, '.zshrc'), 'utf8')).toBe('# x\n');
+    // G-AWK-04
+    expect(out['write:packageJson']).toBe('EPERM');
+    expect(out['write:dotGit']).toBe('EPERM');
+    expect(out['write:dep']).toBe('EPERM');
+    expect(out['write:outside']).toBe('EPERM');
+    expect(out.writeSource).toBe('ok');
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).name).toBe('wc-fixture');
+    // G-AWK-05
+    for (const k of ['open', 'osascript', 'launchctl', 'security']) expect(out[k], k).toBe('EPERM');
+  }, 120_000);
+
+  it('refuses before any spawn: a root at or above $HOME, an argv0 inside a root, a cwd outside the roots', async () => {
+    let spawned = 0;
+    const exec = async () => {
+      spawned++;
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    };
+    await expect(runWorkCheck(base({ roots: [uh], cwd: uh }), { exec })).rejects.toThrow(LifecycleRefusal);
+    await expect(runWorkCheck(base({ roots: [work], cwd: root }), { exec })).rejects.toThrow(/home folder/);
+    await expect(runWorkCheck(base({ argv: [path.join(root, 'probe.mjs')] }), { exec })).rejects.toThrow(/inside a root/);
+    await expect(runWorkCheck(base({ cwd: uh }), { exec })).rejects.toThrow(/not inside a root/);
+    expect(spawned).toBe(0);
+    expect(fs.existsSync(path.join(gh, 'sessions', 'wctest-wc1'))).toBe(false);
+  });
+
+  it('caps and redacts the output the agent sees', async () => {
+    const r = await runWorkCheck(base({ argv: [node, '-e', "process.stdout.write('x'.repeat(50000) + ' https://user:hunter2@example.com/repo ')"], outputMax: 2000 }));
+    expect(r.stdout.length).toBeLessThanOrEqual(2001);
+    expect(r.stdout).not.toContain('hunter2');
+  }, 60_000);
+});
