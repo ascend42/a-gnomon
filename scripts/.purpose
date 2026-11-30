@@ -2,7 +2,7 @@ version: 2.0.0
 description: Repo-level maintenance scripts (not shipped).
 components:
   test-browser:
-    description: '`npm run test:browser` (T-2026-11-30-003, TD-2026-11-30-757): every real-Chrome test on demand. Sets GNOMON_BROWSER_TESTS=1 (a missing Chrome fails, never skips), runs build:gnomon (unless --no-build), the whole gnomon-gui suite at half the cores (GNOMON_BROWSER_WORKERS overrides), then packages/gnomon test/gui-browser-darwin.test.ts and test/dimension-board-browser.test.ts. Extra args are gnomon-gui test files to run alone. Plain `npm test` / `test:gnomon` skip real Chrome; builders run this before a GUI, board or CSP PR. Zero deps, cmd.exe-safe.'
+    description: '`npm run test:browser` (T-2026-11-30-003, TD-2026-11-30-757): every real-Chrome test on demand. Sets GNOMON_BROWSER_TESTS=1 (a missing Chrome fails, never skips), runs build:gnomon (unless --no-build), the whole gnomon-gui suite at 3 workers (GNOMON_BROWSER_WORKERS overrides; 5 timed out on an M4), then packages/gnomon test/gui-browser-darwin.test.ts and test/dimension-board-browser.test.ts. Extra args are gnomon-gui test files to run alone. Plain `npm test` / `test:gnomon` skip real Chrome; builders run this before a GUI, board or CSP PR. Zero deps, cmd.exe-safe.'
     type: utility
     file: test-browser.mjs
     tags:

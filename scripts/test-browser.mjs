@@ -12,8 +12,8 @@
  *   npm run test:browser -- --no-build   skip the build (dist is current)
  *   npm run test:browser -- <files…>     only these gnomon-gui test files
  *
- * Half the cores by default (GNOMON_BROWSER_WORKERS overrides): Chrome tests run real input at frame timing, and a
- * saturated machine misses frames.
+ * 3 workers by default (GNOMON_BROWSER_WORKERS overrides): Chrome tests run real input at frame timing, and a
+ * saturated machine misses frames. Measured on an M4 (T-2026-11-30-003): at 5 workers three files timed out; at 3 they pass.
  */
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -24,7 +24,7 @@ const argv = process.argv.slice(2);
 const noBuild = argv.includes('--no-build');
 const files = argv.filter((a) => a !== '--no-build');
 const env = { ...process.env, GNOMON_BROWSER_TESTS: '1' };
-const workers = process.env.GNOMON_BROWSER_WORKERS ?? '50%';
+const workers = process.env.GNOMON_BROWSER_WORKERS ?? '3';
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 function run(cmd, args, cwd) {

@@ -523,6 +523,12 @@ describe('relay admission (Aegis F1) and in-flight cap (F2), round 2', () => {
     expect(h.running()).toEqual([]);
     expect(h.watching()).toEqual([]);
   }, 120_000); // four crash/respawn cycles: windows-latest spawns node far slower than macOS
+
+  // T-2026-11-30-004 (Aegis, medium): a crash of a RESTARTED child while its start is still in init counts a restart in
+  // #onExit, whose #launch then returns that same dying start; the mod is left restarts=3, running=[], down=[] (no
+  // relaunch, no restart-cap row). Never assert that state. Expected once fixed: the mod ends DOWN, with a mod.health
+  // { ok: false, why: 'restart-cap' } row, and a relay admit is refused DOWN.
+  it.todo('T-2026-11-30-004: a restarted child that crashes during init at the cap leaves the mod down with a restart-cap row (never neither running nor down)');
 });
 
 describe('round 3 (Aegis R2-1, R2-2, low)', () => {
