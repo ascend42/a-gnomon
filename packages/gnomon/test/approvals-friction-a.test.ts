@@ -8,6 +8,7 @@
  *   - the claude-binary repin auto-passes only for a same-team, strictly newer, same-channel update.
  * Platform-free apart from `git` (worktree linkage), which every dev and CI box has.
  */
+// @gnomon-platform: darwin, linux, win32
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -399,6 +400,10 @@ describe('item 4: auto-pass allowlists', () => {
     expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(pre, 'node_modules', 'pkg') }, { home, repoRoots: [], pathEnv: pre })).toBe(true);
     expect(outsideReadPass('Read', { file_path: path.join(pre, 'node_modules', 'pkg', 'index.js') }, { home, repoRoots: [], pathEnv: pre })).toBe(true);
     expect(outsideReadPass('Read', { file_path: path.join(home, '.ssh') }, { home, repoRoots: [], pathEnv: pre })).toBe(false);
+    // the glob escapes are refused under the win32 system place too
+    const nm = path.join(pre, 'node_modules');
+    expect(outsideReadPass('Glob', { pattern: `${home}/.ssh/*`, path: nm }, { home, repoRoots: [], pathEnv: pre })).toBe(false);
+    expect(outsideReadPass('Glob', { pattern: '../../.ssh/*', path: nm }, { home, repoRoots: [], pathEnv: pre })).toBe(false);
   });
 
   it('outside reads: an allowlisted place passes; ~/.ssh, dotfiles, .env and absolute globs get a card', () => {
@@ -425,7 +430,7 @@ describe('item 4: auto-pass allowlists', () => {
     expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(repo, 'src', 'a.ts') }, ctx)).toBe(false); // a file target too
     expect(outsideReadPass('Read', { file_path: path.join(repo, 'src') }, ctx)).toBe(false);
     expect(outsideReadPass('Glob', { pattern: '*.h', path: '/usr/include' }, ctx)).toBe(fs.existsSync('/usr/include'));
-    expect(outsideReadPass('Grep', { pattern: 'x', path: '/usr/lib' }, ctx)).toBe(true);
+    if (process.platform !== 'win32') expect(outsideReadPass('Grep', { pattern: 'x', path: '/usr/lib' }, ctx)).toBe(true); // win32: its sibling test
     expect(outsideReadPass('Glob', { pattern: `${home}/.ssh/*`, path: '/usr/lib' }, ctx)).toBe(false);
     expect(outsideReadPass('Glob', { pattern: '../../.ssh/*', path: '/usr/lib' }, ctx)).toBe(false);
     // a symlink into ~/.ssh from an allowed place is resolved first
