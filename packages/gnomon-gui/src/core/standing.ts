@@ -22,7 +22,10 @@ export const STANDING_TUPLE_TEXT: Readonly<Record<StandingTuple, string>> = Obje
   'voice.widen': 'opened the mic past Talk (Dictate, Send word, Pieces)',
   'voice-arm:allow': 'armed voice approvals',
   'daemon-stop:restart': 'restarted Gnomon (same build)',
+  'mode.loosen:auto-work': 'switched a folder to auto-work',
 });
+/** 8.2.4:approvals: mode.loosen:auto-work is a contract value only; the GUI asks for it once auto-work is offered. */
+const OFFERED_TUPLES: readonly StandingTuple[] = STANDING_TUPLES.filter((t) => t !== 'mode.loosen:auto-work');
 
 /** Card kinds a standing grant can cover (the kernel decides exactly; this only chooses when to offer). */
 export const OFFER_KINDS: ReadonlySet<string> = new Set(['strictness', 'permission', 'voice-arm', 'daemon-stop']);
@@ -121,7 +124,7 @@ export function shouldOffer(pendingKinds: Iterable<string>, view: StandingView, 
 }
 
 export function grantRequest(repo: string | null): { kind: 'request.grant.standing'; payload: { tuples: StandingTuple[]; repos: string[] } } {
-  return { kind: 'request.grant.standing', payload: { tuples: [...STANDING_TUPLES], repos: repo ? [repo] : [] } };
+  return { kind: 'request.grant.standing', payload: { tuples: [...OFFERED_TUPLES], repos: repo ? [repo] : [] } };
 }
 
 export function revokeRequest(grantId: string): { kind: 'request.grant.standing.revoke'; payload: { grantId: string } } {

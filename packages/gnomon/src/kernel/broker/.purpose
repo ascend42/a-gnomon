@@ -74,7 +74,8 @@ components:
       so later uses can be signed by the helper. While it stands, a human
       GUI decision on the same device that a tuple covers
       (STANDING_TUPLES: mode.loosen:auto-edits, permission:always,
-      voice.widen, voice-arm:allow, daemon-stop:restart with
+      voice.widen, voice-arm:allow, mode.loosen:auto-work (8.2.4 contract value,
+      F2 fresh presence; no card maps to it until B3), daemon-stop:restart with
       detail.binaryUnchanged and no update; NOT reconsider:extend, Aegis M2; repo-scoped
       ones only with a non-null granted repo) takes no prompt: approval.decide
       {presence:'standing:<grantId>'} then the notify row
@@ -354,7 +355,9 @@ components:
       ask, fail safe); the ceiling still applies; status.runModes
       .configDefault (test/run-mode-default.test.ts).
       RUN MODES (P8-D86/D87, src/kernel/broker/run-mode.ts + supervisor/
-      auto-edits.ts): manual | ask (default) | auto-edits, per repo and per
+      auto-edits.ts): manual | ask (default) | auto-edits (| auto-work: the
+      8.2.4:approvals contract value, MODE_RANK 3; no ceiling reaches it and the
+      config default refuses it until B3 wires it), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its

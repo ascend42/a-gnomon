@@ -34,7 +34,9 @@ components:
       log, session.inject must carry {origin, hash, bytes}; session.compacted
       (T-2026-10-18-016, P8-D93) must pass contracts
       validateSessionCompactedPayload (closed, typed) else bad-payload; replay
-      folds its summaryHash as a RECORDED host hash. Signer seam
+      folds its summaryHash as a RECORDED host hash. 8.2.4:approvals: session.tainted,
+      auto-work.suspended, auto-work.resumed, work.check and wrapper.identity are
+      closed at append too (APPROVALS_824_CLOSED, contracts validateKindPayload). Signer seam
       (signer.ts): Signer.sign(domain, message) prepends the §3.1 domain
       (gnomon:event-sig:v1 etc.), key classes limited to their domains;
       SoftwareEd25519Signer = the in-memory kernel key (keyId

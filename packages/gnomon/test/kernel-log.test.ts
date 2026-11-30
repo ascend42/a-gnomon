@@ -384,6 +384,23 @@ describe('#kernel-log labels (L6, §9.1, G-LOG-09)', () => {
       expect((await rejection(log.append({ kind: 'session.compacted', principal: KERNEL, session: HSID, payload: bad }))).reason).toBe('bad-payload');
     }
   });
+
+  it('8.2.4:approvals: session.tainted, auto-work.*, work.check and wrapper.identity are closed at append', async () => {
+    const log = openLog(tmpHome());
+    const H = sha256Tagged('x');
+    const good: Array<[string, Record<string, unknown>]> = [
+      ['session.tainted', { hsid: HSID, uuid: '0b6f0a52-6a0e-4c43-9a43-5a1c2f0e9d11', cause: 'web-search', tool: 'WebSearch', toolUseId: 'toolu_01Ab' }],
+      ['auto-work.suspended', { hsid: HSID, why: 'gate-class-changed', paths: ['package.json'], closureHash: H }],
+      ['auto-work.resumed', { hsid: HSID, cardId: 'card:01JABCDEFGHJKMNPQRSTVWXYZ1' }],
+      ['work.check', { phase: 'ran', hsid: HSID, family: 'npx', argvHash: H, closureHash: H, profileHash: H, exitCode: 0, ms: 10 }],
+      ['wrapper.identity', { ok: false, why: 'no-channel' }],
+    ];
+    for (const [kind, payload] of good) expect((await ev(log, { kind, principal: KERNEL, session: HSID, payload })).kind).toBe(kind);
+    expect((await ev(log, { kind: 'work.check', principal: KERNEL, session: HSID, payload: good[3]![1] })).sensitivity).toBe('sensitive');
+    for (const [kind, payload] of good) {
+      expect((await rejection(log.append({ kind, principal: KERNEL, session: HSID, payload: { ...payload, text: 'page text' } }))).reason).toBe('bad-payload');
+    }
+  });
 });
 
 describe('#kernel-log read projection (§9.3, ~ample-internal-logs)', () => {

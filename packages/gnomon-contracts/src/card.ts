@@ -97,6 +97,13 @@ export const PRESENCE_MODE_OPS = ['off', 'on', 'arm'] as const;
 export const PRESENCE_MODE_CAUSES = ['human', 'row-missing', 'helper-unreadable'] as const;
 /** 8.2:click: approval.click.revoked{cause}: why the kernel dropped a click key. */
 export const CLICK_REVOKE_CAUSES = ['closed', 'mode-on', 'screen-lock', 'display-sleep', 'system-sleep', 'user-switch', 'helper-exit', 'sign-failed'] as const;
+/**
+ * approval.click.armed{via} (CLOSED): how click mode was armed for this kernel start. `arm` (the per-launch password),
+ * `off-card` (the off card's own password, app-bound only) and, 8.2.4:approvals (T-2026-11-30-001), `app-identity`:
+ * the signed helper verified the wrapper's code identity (wrapper.identity{ok:true}); that row carries wrapperCdhash.
+ */
+export const CLICK_ARMED_VIAS = ['arm', 'off-card', 'app-identity'] as const;
+export type ClickArmedVia = (typeof CLICK_ARMED_VIAS)[number];
 export const VIA_VALUES = ['gui', 'wrapper', 'cli', 'client', 'voice', 'link'] as const;
 export const VOICE_ELIGIBILITY = ['none', 'reversible', 'gate', 'judgment'] as const;
 export const VOICE_INELIGIBLE_REASONS = ['hand-only', 'class', 'flagged', 'voice-phrase', 'policy'] as const;
@@ -114,7 +121,12 @@ export const APPROVER_POLICY_KINDS = ['self'] as const;
  */
 export const STRICTNESS_LEVELS = ['L0', 'L1', 'L2', 'L3'] as const;
 export type StrictnessLevel = (typeof STRICTNESS_LEVELS)[number];
-export const RUN_MODES = ['manual', 'ask', 'auto-edits'] as const;
+/**
+ * Ordered strictest first: manual < ask < auto-edits < auto-work. `auto-work` (8.2.4:approvals, TD-2026-11-30-560):
+ * contained checks (the kernel verb gnomon_check) pass with no card; L0 ceiling only, opt-in per repo or session,
+ * never the config default, and entering it takes FRESH presence (F2). An unknown value still reads as `manual`.
+ */
+export const RUN_MODES = ['manual', 'ask', 'auto-edits', 'auto-work'] as const;
 export type RunMode = (typeof RUN_MODES)[number];
 export function failSafeStrictnessLevel(l: unknown): StrictnessLevel {
   return (STRICTNESS_LEVELS as readonly unknown[]).includes(l) ? (l as StrictnessLevel) : 'L3';

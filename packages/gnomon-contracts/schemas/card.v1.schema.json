@@ -521,7 +521,8 @@
           "enum": [
             "manual",
             "ask",
-            "auto-edits"
+            "auto-edits",
+            "auto-work"
           ],
           "x-gnomon-additive": true
         },

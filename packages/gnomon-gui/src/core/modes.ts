@@ -29,7 +29,9 @@ import { RUN_MODES, type RunMode } from '@a-company/gnomon-contracts';
 
 export { RUN_MODES, type RunMode };
 
-const RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2 });
+const RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
+/** 8.2.4:approvals: auto-work is a contract value only until the GUI chunk shows it when status.autoWork.available. */
+const MENU_MODES: readonly RunMode[] = RUN_MODES.filter((m) => m !== 'auto-work');
 
 export function isRunMode(v: unknown): v is RunMode {
   return (RUN_MODES as readonly unknown[]).includes(v);
@@ -138,10 +140,12 @@ export const MODE_HELP: Readonly<Record<RunMode, string>> = Object.freeze({
   manual: 'writes and commands wait on an approved plan',
   ask: 'every write and command raises a card',
   'auto-edits': 'file edits in this folder pass with no card; commands, network and protected files still ask',
+  // 8.2.4:approvals: not in the menu yet (MENU_MODES); the GUI chunk sets the final wording
+  'auto-work': 'contained checks (tests, builds, lint) run with no card; everything else is as auto-edits',
 });
 
 export function menuEntries(v: SessionModeView, scope: ModeScope = defaultScope(v)): Array<{ mode: RunMode; current: boolean; disabled: boolean; note: string }> {
-  return RUN_MODES.map((mode) => {
+  return MENU_MODES.map((mode) => {
     const c = planFor(v, mode, scope);
     return {
       mode,

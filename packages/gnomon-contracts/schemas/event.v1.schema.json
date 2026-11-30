@@ -37,6 +37,8 @@
     "approval.voice.policy.narrowed",
     "approval.voice.refused",
     "approval.voice.withdrawn",
+    "auto-work.resumed",
+    "auto-work.suspended",
     "billing.api.active",
     "billing.api.card.requested",
     "billing.api.ended",
@@ -295,7 +297,9 @@
     "warpline.knot",
     "warpline.pick",
     "warpline.resolve",
-    "warpline.selvage.moved"
+    "warpline.selvage.moved",
+    "work.check",
+    "wrapper.identity"
   ],
   "x-gnomon-open-namespaces": [
     "credit",
@@ -328,6 +332,8 @@
     "approval.voice.policy.narrowed": "M1.1:P8-D58",
     "approval.voice.refused": "M1.1:P8-D58",
     "approval.voice.withdrawn": "M1.1:P8-D58",
+    "auto-work.resumed": "8.2.4:approvals",
+    "auto-work.suspended": "8.2.4:approvals",
     "contract.review.capped": "M1.1:P8-D86-D88",
     "contract.review.extended": "M1.1:P8-D86-D88",
     "contract.review.restarted": "M1.1:P8-D86-D88",
@@ -428,7 +434,9 @@
     "tool.result.sent": "8.0:local-lane",
     "tool.selection": "8.0:local-lane",
     "tool.trust": "8.0:local-lane",
-    "verdict.incident": "M1.1:P8-D86-D88"
+    "verdict.incident": "M1.1:P8-D86-D88",
+    "work.check": "8.2.4:approvals",
+    "wrapper.identity": "8.2.4:approvals"
   },
   "x-gnomon-reserved-payload-fields": {
     "session.inject": {
@@ -439,7 +447,15 @@
       "failed": "8.0:P8-D98"
     },
     "session.tainted": {
-      "taint": "M1.1:P8-R9"
+      "taint": "M1.1:P8-R9",
+      "hsid": "8.2.4:approvals",
+      "uuid": "8.2.4:approvals",
+      "cause": "8.2.4:approvals",
+      "tool": "8.2.4:approvals",
+      "toolUseId": "8.2.4:approvals"
+    },
+    "approval.click.armed": {
+      "wrapperCdhash": "8.2.4:approvals"
     },
     "oracle.result": {
       "round": "M1.1:P8-D86-D88",
@@ -1000,7 +1016,8 @@
     "approval.click.armed": [
       "connId",
       "modeRowHash",
-      "via"
+      "via",
+      "wrapperCdhash"
     ],
     "session.context.threshold": [
       "hsid",
@@ -1098,6 +1115,43 @@
       "configTarget",
       "nCtx",
       "aboveConfig"
+    ],
+    "session.tainted": [
+      "hsid",
+      "uuid",
+      "cause",
+      "tool",
+      "toolUseId",
+      "taint"
+    ],
+    "auto-work.suspended": [
+      "hsid",
+      "why",
+      "paths",
+      "closureHash"
+    ],
+    "auto-work.resumed": [
+      "hsid",
+      "cardId"
+    ],
+    "work.check": [
+      "phase",
+      "hsid",
+      "family",
+      "argvHash",
+      "closureHash",
+      "profileHash",
+      "exitCode",
+      "ms",
+      "why"
+    ],
+    "wrapper.identity": [
+      "ok",
+      "identifier",
+      "teamId",
+      "cdhash",
+      "pid",
+      "why"
     ]
   },
   "x-gnomon-compaction-reasons": [

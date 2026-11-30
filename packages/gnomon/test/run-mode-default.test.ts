@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadFuseConfig, parseRunModesSection, writeSignedConfig } from '../src/kernel/budget/index.js';
+import { ceilingOf, MODE_RANK } from '../src/kernel/broker/run-mode.js';
 import { DEV_TEST_ROOT_ACK, DevTestRootAuthority } from '../src/kernel/identity/root-authority.js';
 import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { ASK_GUI, controlRig, HSID_A } from './run-mode-helpers.js';
@@ -25,6 +26,9 @@ describe('F3: the root-signed config section', () => {
     expect(parseRunModesSection({ default: 'auto-edits' })).toEqual({ default: 'auto-edits' });
     expect(parseRunModesSection({ default: null })).toEqual({ default: null });
     expect(parseRunModesSection({ default: 'yolo' })).toBeNull();
+    expect(parseRunModesSection({ default: 'auto-work' })).toBeNull(); // 8.2.4:approvals F2: never the config default
+    // 8.2.4:approvals (contract move only): no ceiling reaches auto-work yet, so every ask for it is over the ceiling
+    for (const l of ['L0', 'L1', 'L2', 'L3', null] as const) expect(MODE_RANK['auto-work']).toBeGreaterThan(MODE_RANK[ceilingOf(l)]);
     expect(parseRunModesSection({ default: 'ask', extra: 1 })).toBeNull();
     expect(parseRunModesSection([])).toBeNull();
   });

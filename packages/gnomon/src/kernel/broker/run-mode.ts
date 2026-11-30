@@ -78,7 +78,8 @@ import type { RuleRow, RuleSource } from '../supervisor/rules.js';
 import { fail, type ApprovalBroker } from './broker.js';
 
 /** Stricter first: a lower rank takes more away from the agents. */
-export const MODE_RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2 });
+/** 8.2.4:approvals: auto-work ranks above auto-edits. Until B3 wires it, ceilingOf never returns it, so every ask for it is over the ceiling. */
+export const MODE_RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
 /** The repo default when no mode was ever set (Move 1's behaviour). */
 export const DEFAULT_RUN_MODE: RunMode = 'ask';
 /** The ⇧Tab cycle (§11.5): manual → ask → auto-edits → manual. */

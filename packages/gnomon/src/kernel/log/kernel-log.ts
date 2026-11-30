@@ -2229,6 +2229,9 @@ function truncatedRefusal(t: TruncationReport, tipSeq: number) {
 
 /* ── payload checks (G-LOG-03: an inject row must say what was injected) ─── */
 
+/** 8.2.4:approvals: the move's kinds whose closed payload is checked at append (contracts validateKindPayload). */
+const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set(['session.tainted', 'auto-work.suspended', 'auto-work.resumed', 'work.check', 'wrapper.identity']);
+
 function checkPayload(kind: string, payload: unknown): void {
   if (kind === 'session.inject') {
     if (!isPlainObject(payload)) throw logRefusal('BAD_REQUEST', 'bad-payload', 'session.inject needs {origin, hash, bytes}', { kind });
@@ -2247,7 +2250,9 @@ function checkPayload(kind: string, payload: unknown): void {
   // 8.2:session-hide: request.session.hide and session.hidden are closed {hsid, hidden:boolean}
   // 8.0:rules-view: approval.rule.disabled / approval.rule.enabled are closed (ids, an ISO time, a closed cause)
   // 8.2:rule-rekey: approval.rule.rekeyed is closed (a rule id and two repo keys)
-  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled' || kind === 'approval.rule.rekeyed') {
+  // 8.2.4:approvals: session.tainted (tool name and id only), auto-work.suspended / auto-work.resumed, work.check
+  // (hash-only) and wrapper.identity are closed
+  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled' || kind === 'approval.rule.rekeyed' || APPROVALS_824_CLOSED.has(kind)) {
     const errors = validateKindPayload(kind, payload);
     if (errors.length) throw logRefusal('BAD_REQUEST', 'bad-payload', `${kind} payload: ${errors.slice(0, 4).join('; ')}`, { kind });
   }

@@ -11,7 +11,7 @@ import { CARD_EXPIRY_WHYS, CARD_KINDS, CARD_STATES, CARD_FLAGS, CARD_DECISIONS, 
 import { FINDING_RESPONSES, FINDING_SEVERITIES } from './review-finding.js';
 import { RISK_TIERS, AGENT_REVERT_HOWS, KERNEL_REVERT_HOWS } from './change-note.js';
 import { REFUSAL_GATES, REFUSAL_REASONS, refuse, type Refusal, type RefusalCode } from './refusal.js';
-import { VOICE_DISARM_REASONS, INJECT_ORIGINS, ALWAYS_RULE_MATCHES, DRAIN_REASONS, DRAIN_OUTCOMES, DRAIN_EXIT_REASONS, DRAIN_INJECT_CHANNELS, DRAIN_DEADLINE_SOURCES, SANDBOX_D98_PHASES, RESUME_NOTES, RESUME_REFUSALS, TRACE_REFUSALS } from './event.js';
+import { TAINT_CAUSES, VOICE_DISARM_REASONS, INJECT_ORIGINS, ALWAYS_RULE_MATCHES, DRAIN_REASONS, DRAIN_OUTCOMES, DRAIN_EXIT_REASONS, DRAIN_INJECT_CHANNELS, DRAIN_DEADLINE_SOURCES, SANDBOX_D98_PHASES, RESUME_NOTES, RESUME_REFUSALS, TRACE_REFUSALS } from './event.js';
 
 export const GNOMON_RPC_V1 = 'gnomon-rpc:v1' as const;
 export const CLIENT_API_PATTERN = /^gnomon-rpc:v([1-9][0-9]*)$/;
@@ -275,6 +275,8 @@ export const ADDITIVE_ENUMS = deepFreeze({
   'kernel.revert.how': [...KERNEL_REVERT_HOWS],
   'finding.severity': [...FINDING_SEVERITIES],
   'finding.response': [...FINDING_RESPONSES],
+  // 8.2.4:approvals (#session-taint): session.tainted{cause}; an unknown cause renders opaquely (the session is still tainted)
+  'session.tainted.cause': [...TAINT_CAUSES],
 });
 
 /**

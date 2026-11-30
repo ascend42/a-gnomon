@@ -205,6 +205,8 @@ const TUPLE_TEXT: Readonly<Record<StandingTuple, string>> = Object.freeze({
   'voice.widen': 'widen voice to ambient listening',
   'voice-arm:allow': 'arm voice approvals',
   'daemon-stop:restart': 'restart Gnomon when its binary did not change',
+  // 8.2.4:approvals (F2): a contract value until B3 maps a card to it (tupleOf covers auto-edits only today)
+  'mode.loosen:auto-work': 'loosen a folder or session to auto-work',
 });
 
 /** The human's first-party GUI connection only: a CLI, an agent, a mod, voice or a peer never mints or uses one. */

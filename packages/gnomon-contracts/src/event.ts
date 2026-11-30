@@ -16,7 +16,7 @@ import { Checker, ISO_DATE_TIME, SHA256_TAGGED, type ValidateOptions } from './i
 import { ID_PATTERNS, HSID_PATTERN, KEY_ID_PATTERN, REPO_SCOPE_PATTERN, CONTRACT_ID_PATTERN, TURN_ID_PATTERN } from './ids.js';
 import { ANY_PRINCIPAL_PATTERN, DEVICE_ID_PATTERN } from './principal.js';
 import { validateRefV1 } from './ref.js';
-import { CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS } from './card.js';
+import { CLICK_ARMED_VIAS, CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS } from './card.js';
 import { isClaudeModel } from './claude-model.js';
 import { GIT_COMMIT_PATTERN, isModId } from './mod-id.js';
 import { OFFER_DECISIONS, OFFER_MOD_PATTERN, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_TOKEN_PATTERN, OFFER_TOOL_PATTERN, OFFER_LIMITS, contextInProblems, isOfferQuestion, isOfferTitle } from './offer.js';
@@ -36,6 +36,20 @@ export const INJECT_ORIGINS = ['kernel', 'client', 'peer'] as const;
 export const SESSION_TAINTS = ['none', 'peer', 'peer-teammate'] as const;
 
 /**
+ * session.tainted{cause} (8.2.4:approvals, T-2026-11-29-011; ADDITIVE: a client renders an unknown cause opaquely).
+ * Why the kernel marked a session tainted (session-long, no clear in 8.2.4, F7); one row per cause per session.
+ *   web-fetch          a WebFetch tool_result reached the session (subagents' included; an error body counts)
+ *   web-search         a WebSearch tool_result reached the session
+ *   peer-handoff       a peer principal (or origin peer) sent into the session
+ *   loop-origin        the session was spawned by a loop
+ *   inherited          a resume or fork of a conversation uuid that already had a session.tainted row
+ *   local-tool-result  a local-lane brokered tool result carrying outside content
+ *   skill-template     a local-lane skill template carrying outside content
+ */
+export const TAINT_CAUSES = ['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template'] as const;
+export type TaintCause = (typeof TAINT_CAUSES)[number];
+
+/**
  * `approval.suspect{reason}` values the spec names literally (§3.4): the voice
  * reasons (P8-D58) and `strictness-class` (P8-D86–D88). The TTY/ancestry/
  * cached-beyond-class/connId reasons are described in prose without literal
@@ -51,7 +65,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -99,6 +113,12 @@ const CLICK = '8.2:click' as const;
 const SESSION_PANEL = '8.2:session-panel' as const;
 /** T-2026-11-29-011 item 1 (8.2.4, Aegis lows on #158): approval.rule.rekeyed, ONE clientApiId move. */
 const RULE_REKEY = '8.2:rule-rekey' as const;
+/**
+ * 8.2.4 approvals (TD-2026-11-30-560; T-2026-11-29-009/-011, T-2026-11-30-001): session.tainted's closed payload,
+ * auto-work.suspended / auto-work.resumed, work.check, wrapper.identity, approval.click.armed{via:'app-identity',
+ * wrapperCdhash}, run mode auto-work and the standing tuple mode.loosen:auto-work. ONE clientApiId move.
+ */
+const APPROVALS_824 = '8.2.4:approvals' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
 const CLICK_KEY_ID = /^click:[0-9a-f]{32}$/;
 const X963_B64 = /^B[A-Za-z0-9+/]{86}=$/;
@@ -343,6 +363,20 @@ const TABLE: Row[] = [
   // open, or a restart whose launch, trust or pin binding no longer holds), so the GUI can say so. The server is its
   // label; the error is cleaned server text, capped (a field-level sensitive label: it can name a path).
   ['session', 'kernel', 'memory context mcp', LOCAL_LANE],
+  // ── 8.2.4:approvals (TD-2026-11-30-560) ──────────────────────────────────────────────────────────────────────
+  // session.tainted (registered above, M1.1) gains its closed payload {hsid, uuid, cause, tool?, toolUseId?} (#session-taint).
+  // auto-work.suspended{hsid, why, paths, closureHash} — a gate-class file changed (or a card touched a gate-class path),
+  // so contained checks stop passing with no card until the human resumes; paths are repo-relative, at most 32.
+  // auto-work.resumed{hsid, cardId} — the human allowed the Resume card; the kernel took a new closure snapshot.
+  ['auto-work', 'kernel', 'suspended resumed', APPROVALS_824],
+  // work.check{phase, hsid, family, argvHash, closureHash, profileHash, exitCode?, ms?, why?} — one contained check the
+  // kernel verb gnomon_check ran (#work-check): requested before any card or spawn, then exactly one of refused (why),
+  // ran (exitCode, ms: the process ran to its exit, pass or fail) or failed (why: it did not finish). HASH-ONLY, as
+  // git.verb: never argv text, paths or output.
+  ['work', 'kernel', 'check', APPROVALS_824],
+  // wrapper.identity{ok, identifier?, teamId?, cdhash?, pid?, why?} — the signed helper's check of the wrapper's code
+  // identity over the inherited channel (#wrapper-identity): ok carries identifier, teamId, cdhash and pid; not ok carries why.
+  ['wrapper', 'kernel', 'identity', APPROVALS_824],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -364,6 +398,8 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   // 8.0:local-lane (C6'a2): the args digest is of human-typed "/" arguments
   'tool.result.sent': 'sensitive',
   'skill.run': 'sensitive',
+  // 8.2.4:approvals: the argv digest is of model-chosen arguments (git.verb precedent)
+  'work.check': 'sensitive',
 };
 
 /** Field-level labels stricter than the event's (§9.1 / §9.3 redaction matrix). */
@@ -399,6 +435,8 @@ const FIELD_LABELS: Record<string, Record<string, Sensitivity>> = {
   'loop.proposed': { paths: 'sensitive' },
   // build step 12 (Aegis): the agent's loop.request row names its repo by path; the path is project detail
   'loop.request': { repo: 'sensitive' },
+  // 8.2.4:approvals: the changed gate-class paths are project detail (loop.landed precedent)
+  'auto-work.suspended': { paths: 'sensitive' },
 };
 
 function build(): Readonly<Record<string, EventKindSpec>> {
@@ -428,7 +466,10 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // P8-D98 (§2.4 rule 11, T-2026-10-19-014 B1): the drain interrupt's row is session.inject{channel:'drain'
   // (DRAIN_INJECT_CHANNELS), deadlineMs, deadlineSource (DRAIN_DEADLINE_SOURCES), failed?:true (the write failed)}.
   'session.inject': Object.freeze({ peerRootKeyId: R9, briefId: R9, deadlineMs: D98, deadlineSource: D98, failed: D98 }),
-  'session.tainted': Object.freeze({ taint: R9 }),
+  // 8.2.4:approvals (#session-taint): the closed taint row; `taint` stays the M1.1 reservation (optional, SESSION_TAINTS)
+  'session.tainted': Object.freeze({ taint: R9, hsid: APPROVALS_824, uuid: APPROVALS_824, cause: APPROVALS_824, tool: APPROVALS_824, toolUseId: APPROVALS_824 }),
+  // 8.2.4:approvals (T-2026-11-30-001): an app-identity arm names the verified wrapper's cdhash
+  'approval.click.armed': Object.freeze({ wrapperCdhash: APPROVALS_824 }),
   'oracle.result': Object.freeze({ round: D86, range: D86, findings: D86 }),
   'contract.knot': Object.freeze({ reopenOf: D86 }),
   'contract.built': Object.freeze({ note: D86, responses: D86 }),
@@ -552,14 +593,16 @@ export const RESERVED_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>>
  *   voice.widen             a strictness card widening voice to ambient (detail.op voice.widen), allow
  *   voice-arm:allow         a voice-arm card, allow
  *   daemon-stop:restart     a daemon-stop card the kernel marked binaryUnchanged (a restart, never an upgrade), accept
+ *   mode.loosen:auto-work   8.2.4:approvals (TD-2026-11-30-560 F2): a strictness card loosening a run mode to auto-work;
+ *                           entering auto-work takes FRESH presence, so, like auto-edits, only a standing grant spares it
  * (Aegis M2: `reconsider.extend` is NOT standing; the founder's F6 list does not name it.)
  * NEVER standing (no tuple names them, and the broker refuses them whatever a row says): root-class decisions
  * (install, use-api-token, peer-pair, a grant), a re-pin or any binary/publisher change, gate-class cards,
  * fallback-cloud, declassify, and every peer-raised (peer-flagged) card.
  */
-export const STANDING_TUPLES = ['mode.loosen:auto-edits', 'permission:always', 'voice.widen', 'voice-arm:allow', 'daemon-stop:restart'] as const;
+export const STANDING_TUPLES = ['mode.loosen:auto-edits', 'permission:always', 'voice.widen', 'voice-arm:allow', 'daemon-stop:restart', 'mode.loosen:auto-work'] as const;
 /** Tuples that apply only inside a granted repo (a match with no repo never uses them). */
-export const STANDING_REPO_TUPLES = ['mode.loosen:auto-edits', 'permission:always'] as const;
+export const STANDING_REPO_TUPLES = ['mode.loosen:auto-edits', 'permission:always', 'mode.loosen:auto-work'] as const;
 export type StandingTuple = (typeof STANDING_TUPLES)[number];
 /** grant.standing.revoked{reason} (CLOSED): the human's Revoke, or what ended the grant with the unlock. */
 export const STANDING_REVOKE_REASONS = ['human', 'screen-lock', 'display-sleep', 'system-sleep', 'user-switch', 'helper-exit'] as const;
@@ -616,7 +659,8 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'approval.presence.mode': Object.freeze(['mode', 'cause', 'cardId', 'rowHash', 'connId']),
   'approval.click.opened': Object.freeze(['connId', 'deviceId', 'keyId', 'publicKey', 'modeRowHash', 'bounds']),
   'approval.click.revoked': Object.freeze(['keyId', 'cause']),
-  'approval.click.armed': Object.freeze(['connId', 'modeRowHash', 'via']),
+  // 8.2.4:approvals: via app-identity carries wrapperCdhash (and only it does)
+  'approval.click.armed': Object.freeze(['connId', 'modeRowHash', 'via', 'wrapperCdhash']),
   'session.context.threshold': Object.freeze(['hsid', 'usedTokens', 'windowTokens', 'ratio']),
   // 8.0:git-verbs: closed, ids and closed values only (host is a validated DNS name, never a URL)
   'git.verb': Object.freeze(['hsid', 'verb', 'phase', 'inputHash', 'why', 'cardId', 'host', 'exitCode']),
@@ -637,6 +681,15 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // 8.0:local-lane (C6'a1): closed state and fit; refused carries fit, failed carries error
   'session.mcp': Object.freeze(['hsid', 'server', 'state', 'fit', 'error']),
   'session.context': Object.freeze(['hsid', 'target', 'previous', 'requested', 'configTarget', 'nCtx', 'aboveConfig']),
+  // 8.2.4:approvals: closed; the tool name and its tool_use id only, never page text
+  'session.tainted': Object.freeze(['hsid', 'uuid', 'cause', 'tool', 'toolUseId', 'taint']),
+  // 8.2.4:approvals: closed; repo-relative gate-class paths (≤ AUTO_WORK_SUSPEND_MAX_PATHS) and the closure digest
+  'auto-work.suspended': Object.freeze(['hsid', 'why', 'paths', 'closureHash']),
+  'auto-work.resumed': Object.freeze(['hsid', 'cardId']),
+  // 8.2.4:approvals: closed and hash-only (never argv text or output)
+  'work.check': Object.freeze(['phase', 'hsid', 'family', 'argvHash', 'closureHash', 'profileHash', 'exitCode', 'ms', 'why']),
+  // 8.2.4:approvals: closed; ok carries the verified identity, not ok carries why
+  'wrapper.identity': Object.freeze(['ok', 'identifier', 'teamId', 'cdhash', 'pid', 'why']),
 });
 
 /** Keys of a KIND_PAYLOADS entry that may be absent (every other key is required). */
@@ -654,7 +707,81 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'session.mcp': Object.freeze(['fit', 'error']),
   // 8.0:rules-view: cause 'human' carries batch, connId and cardId; cause 'expired' carries until (validateKindPayload)
   'approval.rule.enabled': Object.freeze(['batch', 'connId', 'cardId', 'until']),
+  // 8.2.4:approvals
+  'approval.click.armed': Object.freeze(['wrapperCdhash']),
+  'session.tainted': Object.freeze(['tool', 'toolUseId', 'taint']),
+  'work.check': Object.freeze(['exitCode', 'ms', 'why']),
+  'wrapper.identity': Object.freeze(['identifier', 'teamId', 'cdhash', 'pid', 'why']),
 });
+
+/** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
+export const AUTO_WORK_SUSPEND_REASONS = ['gate-class-changed', 'gate-class-edit'] as const;
+export type AutoWorkSuspendReason = (typeof AUTO_WORK_SUSPEND_REASONS)[number];
+/** auto-work.suspended{paths}: at most this many repo-relative paths (the rest are left out; closureHash covers them). */
+export const AUTO_WORK_SUSPEND_MAX_PATHS = 32;
+/** auto-work.suspended{paths[i]}: repo-relative, '/'-separated, at most this many characters. */
+export const AUTO_WORK_PATH_MAX = 1024;
+/**
+ * work.check{family} (CLOSED, 8.2.4:approvals, F3): the contained-check families.
+ *   js     <pm> test, or <pm> run <script> of an allowlisted script (pm npm|pnpm|yarn|bun, picked from the lockfile)
+ *   npx    npx --no-install tsc|vitest|eslint
+ *   cargo  cargo test|build|check|clippy --offline
+ *   go     go test|build|vet (GOFLAGS=-mod=readonly GOPROXY=off)
+ */
+export const WORK_CHECK_FAMILIES = ['js', 'npx', 'cargo', 'go'] as const;
+export type WorkCheckFamily = (typeof WORK_CHECK_FAMILIES)[number];
+/** work.check{phase} (CLOSED): requested (before any card or spawn), then one of refused | ran | failed. */
+export const WORK_CHECK_PHASES = ['requested', 'refused', 'ran', 'failed'] as const;
+export type WorkCheckPhase = (typeof WORK_CHECK_PHASES)[number];
+/**
+ * work.check{why} (CLOSED): why a check was refused (phase refused) or did not finish (phase failed).
+ *   bad-input            the classifier refused the call (family, script, flag, `--`, shell syntax, argv0 inside a root)
+ *   not-a-root           the cwd is not a root or a folder inside one
+ *   home-root            a root is the user's home, above it, or the filesystem root
+ *   unavailable          the work-check profile is not available here (linux, win32, below the darwin floor)
+ *   loop-session         a loop session's call (loops never take a contained check with no card)
+ *   denied               the human denied the card (or it expired)
+ *   no-approval-surface  no broker could take the card
+ *   busy                 a contained check already runs in this root
+ *   cancelled            the call was aborted or its session ended before the run finished
+ *   timeout              the run passed the kernel's limit and was killed
+ *   spawn-failed         the kernel could not start the run
+ */
+export const WORK_CHECK_REASONS = ['bad-input', 'not-a-root', 'home-root', 'unavailable', 'loop-session', 'denied', 'no-approval-surface', 'busy', 'cancelled', 'timeout', 'spawn-failed'] as const;
+export type WorkCheckReason = (typeof WORK_CHECK_REASONS)[number];
+/** work.check{ms}: the run's wall time, at most this (the kernel's limit is 15 min; the cap leaves room). */
+export const WORK_CHECK_MS_MAX = 24 * 60 * 60_000;
+/**
+ * wrapper.identity{why} (CLOSED, 8.2.4:approvals, T-2026-11-30-001): why the helper did not verify the wrapper.
+ *   no-channel           no inherited channel (fd 3 absent: not a wrapper launch, or not a socket)
+ *   helper-old           the helper is older than the wrapper.identity op
+ *   pid-mismatch         the channel peer is not the kernel's parent
+ *   orphaned             the kernel's parent is pid 1 (the wrapper exited)
+ *   ppid-changed         the kernel's parent changed during the check
+ *   requirement-failed   SecCodeCheckValidity against the wrapper requirement failed (identifier, team, anchor)
+ *   runtime-flags        no hardened runtime, or get-task-allow
+ *   entitlements         disable-library-validation or allow-dyld-environment-variables
+ *   ad-hoc               an ad-hoc signature
+ *   dev-identifier       the dev wrapper identifier on a release helper (F9)
+ *   helper-error         the helper did not answer, or answered malformed
+ */
+export const WRAPPER_IDENTITY_REASONS = ['no-channel', 'helper-old', 'pid-mismatch', 'orphaned', 'ppid-changed', 'requirement-failed', 'runtime-flags', 'entitlements', 'ad-hoc', 'dev-identifier', 'helper-error'] as const;
+export type WrapperIdentityReason = (typeof WRAPPER_IDENTITY_REASONS)[number];
+/** wrapper.identity{identifier}: a code-signing identifier (reverse-DNS), at most 255. */
+export const WRAPPER_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
+/** wrapper.identity{teamId}: an Apple team id. */
+export const WRAPPER_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/;
+/** wrapper.identity{cdhash} / approval.click.armed{wrapperCdhash}: a code directory hash, lowercase hex (20 bytes; 32 for a full SHA-256). */
+export const WRAPPER_CDHASH_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** session.tainted{toolUseId}: the backend's tool_use id (Claude toolu_…, or a local-lane call id). */
+export const TAINT_TOOL_USE_ID_PATTERN = /^[A-Za-z0-9_:-]{1,128}$/;
+/** auto-work.suspended{paths[i]}: repo-relative ('/'-separated, no leading '/', no '.' or '..' segment, no control or backslash). */
+export function isRepoRelPath(p: unknown): boolean {
+  if (typeof p !== 'string' || p.length === 0 || p.length > AUTO_WORK_PATH_MAX) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\]/.test(p) || p.startsWith('/') || /^[A-Za-z]:/.test(p)) return false;
+  return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+}
 
 /** git.verb{verb} (CLOSED, 8.0:git-verbs): the kernel-run git verbs a session may ask for. */
 export const GIT_VERBS = ['git.init', 'git.push', 'repo.create', 'git.worktree.add', 'git.worktree.remove'] as const;
@@ -1390,8 +1517,60 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
     case 'approval.click.armed':
       if ('connId' in v) c.str('connId', v.connId, ID_PATTERNS.conn, 'conn:<ULID>');
       if ('modeRowHash' in v) c.str('modeRowHash', v.modeRowHash, SHA256_TAGGED, 'sha256:<hex>');
-      if ('via' in v) c.closedEnum('via', v.via, ['arm', 'off-card']);
+      if ('via' in v) c.closedEnum('via', v.via, CLICK_ARMED_VIAS);
+      if ('wrapperCdhash' in v) c.str('wrapperCdhash', v.wrapperCdhash, WRAPPER_CDHASH_PATTERN, 'a cdhash (lowercase hex)');
+      if (('wrapperCdhash' in v) !== (v.via === 'app-identity')) c.fail('wrapperCdhash', 'is present exactly when via is app-identity');
       break;
+    case 'session.tainted':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('uuid' in v) c.str('uuid', v.uuid, UUID_PATTERN, 'a lowercase uuid (the conversation)');
+      if ('cause' in v) c.closedEnum('cause', v.cause, TAINT_CAUSES);
+      if ('tool' in v) c.str('tool', v.tool, TOOL_NAME, 'a tool name');
+      if ('toolUseId' in v) c.str('toolUseId', v.toolUseId, TAINT_TOOL_USE_ID_PATTERN, 'a tool_use id');
+      if ('taint' in v) c.closedEnum('taint', v.taint, SESSION_TAINTS);
+      if ('toolUseId' in v && !('tool' in v)) c.fail('toolUseId', 'names the tool it belongs to (tool)');
+      break;
+    case 'auto-work.suspended':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('why' in v) c.closedEnum('why', v.why, AUTO_WORK_SUSPEND_REASONS);
+      if ('paths' in v && c.arr('paths', v.paths)) {
+        const ps = v.paths as unknown[];
+        if (ps.length > AUTO_WORK_SUSPEND_MAX_PATHS) c.fail('paths', `at most ${AUTO_WORK_SUSPEND_MAX_PATHS}`);
+        ps.forEach((p, i) => {
+          if (!isRepoRelPath(p)) c.fail(`paths/${i}`, `must be a repo-relative path (≤ ${AUTO_WORK_PATH_MAX}, no '..', no leading '/')`);
+        });
+      }
+      if ('closureHash' in v) c.str('closureHash', v.closureHash, SHA256_TAGGED, 'sha256:<hex>');
+      break;
+    case 'auto-work.resumed':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID> (the Resume card)');
+      break;
+    case 'work.check':
+      if ('phase' in v) c.closedEnum('phase', v.phase, WORK_CHECK_PHASES);
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('family' in v) c.closedEnum('family', v.family, WORK_CHECK_FAMILIES);
+      for (const k of ['argvHash', 'closureHash', 'profileHash'] as const) if (k in v) c.str(k, v[k], SHA256_TAGGED, 'sha256:<hex>');
+      if ('exitCode' in v && (typeof v.exitCode !== 'number' || !Number.isInteger(v.exitCode) || v.exitCode < -1 || v.exitCode > 255)) c.fail('exitCode', 'must be an integer exit code (-1 = killed)');
+      if ('ms' in v && (typeof v.ms !== 'number' || !Number.isSafeInteger(v.ms) || v.ms < 0 || v.ms > WORK_CHECK_MS_MAX)) c.fail('ms', `must be an integer 0..${WORK_CHECK_MS_MAX}`);
+      if ('why' in v) c.closedEnum('why', v.why, WORK_CHECK_REASONS);
+      if ((v.phase === 'refused' || v.phase === 'failed') && !('why' in v)) c.fail('why', 'names why a refused or failed check stopped');
+      if ((v.phase === 'requested' || v.phase === 'ran') && 'why' in v) c.fail('why', 'only a refused or failed check names a why');
+      if (v.phase === 'ran' && !('exitCode' in v && 'ms' in v)) c.fail('exitCode', 'a ran check carries exitCode and ms');
+      if ((v.phase === 'requested' || v.phase === 'refused') && ('exitCode' in v || 'ms' in v)) c.fail('exitCode', 'only a ran or failed check carries exitCode or ms');
+      break;
+    case 'wrapper.identity': {
+      if ('ok' in v) c.bool('ok', v.ok);
+      if ('identifier' in v) c.str('identifier', v.identifier, WRAPPER_IDENTIFIER_PATTERN, 'a code-signing identifier');
+      if ('teamId' in v) c.str('teamId', v.teamId, WRAPPER_TEAM_ID_PATTERN, 'a 10-character team id');
+      if ('cdhash' in v) c.str('cdhash', v.cdhash, WRAPPER_CDHASH_PATTERN, 'a cdhash (lowercase hex)');
+      if ('pid' in v) c.int('pid', v.pid, 2);
+      if ('why' in v) c.closedEnum('why', v.why, WRAPPER_IDENTITY_REASONS);
+      const idKeys = ['identifier', 'teamId', 'cdhash', 'pid'] as const;
+      if (v.ok === true && (!idKeys.every((k) => k in v) || 'why' in v)) c.fail('ok', 'an ok row carries identifier, teamId, cdhash and pid, and no why');
+      if (v.ok === false && (!('why' in v) || idKeys.some((k) => k in v))) c.fail('ok', 'a not-ok row carries why and no identity');
+      break;
+    }
     case 'approval.click.revoked':
       if ('keyId' in v) c.str('keyId', v.keyId, CLICK_KEY_ID, 'click:<32 hex>');
       if ('cause' in v) c.closedEnum('cause', v.cause, CLICK_REVOKE_CAUSES);

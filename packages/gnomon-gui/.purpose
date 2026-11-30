@@ -1672,14 +1672,18 @@ components:
       chosen mode; "this session only" is the secondary entry (palette
       mode.*); a session that already has its own mode keeps session scope.
       F3: a folder on the root-signed default (status source 'config')
-      is labelled `mode: auto-edits (default) ▾`. Tests: test/modes.test.ts.
+      is labelled `mode: auto-edits (default) ▾`. 8.2.4:approvals: the contracts
+      gained auto-work; MENU_MODES leaves it out of the menu until the GUI chunk
+      shows it when status.autoWork.available. Tests: test/modes.test.ts.
     standing-feed: >-
       TD-2026-10-20-086 F6 (#standing-grant's GUI): core/standing.ts (PURE)
       reads status.standing fail-safe, turns grant.standing / .used /
       .revoked rows into feed lines (a use is also a toast naming what
       Gnomon did), decides the once-a-day offer (shouldOffer: a pending
       strictness/permission/voice-arm/daemon-stop card, no live
-      grant, not offered today) and builds request.grant.standing{tuples,
+      grant, not offered today) and builds request.grant.standing{tuples
+      (OFFERED_TUPLES: every tuple but the 8.2.4 contract value
+      mode.loosen:auto-work until auto-work is offered),
       repos} / request.grant.standing.revoke{grantId}. ui/standing-feed.ts
       (its own module; app.ts only mounts it and forwards live rows and
       status reads) shows each use as an info toast on the page's one toast
