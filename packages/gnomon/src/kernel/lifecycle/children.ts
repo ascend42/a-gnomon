@@ -381,7 +381,7 @@ export interface SweepResult {
   stopped: number;
 }
 
-export type OrphanProbe = 'alive' | 'gone' | 'foreign' | 'unsupported' | 'stale-boot' | 'unattributable';
+export type OrphanProbe = 'alive' | 'gone' | 'foreign' | 'zombie' | 'unsupported' | 'stale-boot' | 'unattributable';
 
 interface OpenSpawn {
   spawnId: string | null;

@@ -31,11 +31,24 @@
  * `unverifiable`, never `exited`. Witness resolution is one second: a pid
  * recycled within the same wall-clock second as its predecessor started is
  * indistinguishable (accepted, reported).
+ *
+ * `zombie` (T-2026-11-29-003): a group whose every member is a zombie (exited,
+ * not yet reaped by its parent) has nothing to signal. The signal-0 probe
+ * cannot tell: darwin answers EPERM (read as `foreign`), Linux answers success
+ * (read as `alive`). So on exactly those answers the row reads the process
+ * table for the group's members: darwin `ps -A -o pid=,pgid=,stat=` (absolute
+ * path, forked only on EPERM, which a live group of ours never gives); Linux
+ * /proc, first the leader's own stat (a running leader still in its group is
+ * `alive` with one read), then a bounded scan of /proc/<pid>/stat. Only when
+ * at least one member is listed and EVERY member is in state Z is the answer
+ * `zombie`; an unreadable table, an empty one, an over-cap scan or any live
+ * member keeps the signal-0 answer (fail closed: never `zombie` on doubt).
+ * Callers treat `zombie` as not alive and never signal it.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
-export type GroupProbe = 'alive' | 'gone' | 'foreign' | 'unsupported';
+export type GroupProbe = 'alive' | 'gone' | 'foreign' | 'zombie' | 'unsupported';
 
 /** One row of a process-table snapshot; `start` is the lstart witness. */
 export interface ProcRow {
@@ -144,17 +157,103 @@ function posixSnapshot(): Promise<ProcRow[] | null> {
   });
 }
 
-const POSIX_BASE = {
-  fidelity: 'full' as const,
-  probeGroup(pgid: number): GroupProbe {
+/** One process-table member of a group: its pid and whether its state is Z. */
+export interface GroupMember {
+  pid: number;
+  zombie: boolean;
+}
+
+/** True only when at least one member is listed and every member is a zombie (fail closed on an empty table). */
+export function zombieOnly(members: readonly GroupMember[] | null): boolean {
+  return members !== null && members.length > 0 && members.every((m) => m.zombie);
+}
+
+/** Parse `ps -A -o pid=,pgid=,stat=` output into the members of `pgid`; malformed lines are skipped. */
+export function parsePsGroup(out: string, pgid: number): GroupMember[] {
+  const members: GroupMember[] = [];
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(line);
+    if (m && Number(m[2]) === pgid) members.push({ pid: Number(m[1]), zombie: m[3]!.startsWith('Z') });
+  }
+  return members;
+}
+
+/** Fields 3 (state) and 5 (pgrp) of a /proc/<pid>/stat line; comm (field 2) may hold spaces and parens. */
+export function parseProcStat(stat: string): { state: string; pgrp: number } | null {
+  const close = stat.lastIndexOf(')');
+  if (close < 0) return null;
+  const rest = stat.slice(close + 2).split(' ');
+  const state = rest[0];
+  const pgrp = Number(rest[2]);
+  return state && /^[A-Za-z]$/.test(state) && Number.isInteger(pgrp) ? { state, pgrp } : null;
+}
+
+/** The darwin group table (ps forked once, absolute path, bounded); null when ps is missing or fails. */
+function darwinGroupMembers(pgid: number): GroupMember[] | null {
+  const ps = PS_PATHS.find((p) => existsSync(p));
+  if (!ps) return null;
+  const r = spawnSync(ps, ['-A', '-o', 'pid=,pgid=,stat='], { encoding: 'utf8', env: { LC_ALL: 'C', PATH: '/usr/bin:/bin' }, timeout: 5_000, maxBuffer: 8 * 1024 * 1024 });
+  if (r.status !== 0 || typeof r.stdout !== 'string') return null;
+  return parsePsGroup(r.stdout, pgid);
+}
+
+/** Over this many /proc entries the scan gives up (null: keep the signal-0 answer). */
+export const PROC_SCAN_MAX = 65_536;
+
+/** The Linux group table from /proc; null when it cannot be read whole. */
+function linuxGroupMembers(pgid: number): GroupMember[] | null {
+  const read = (pid: string): { state: string; pgrp: number } | null => {
+    try {
+      return parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    } catch {
+      return null; // left the table between the readdir and the read
+    }
+  };
+  // fast path: a running leader still in its own group means the group is alive (one read, the common case)
+  const leader = read(String(pgid));
+  if (leader && leader.pgrp === pgid && leader.state !== 'Z') return [{ pid: pgid, zombie: false }];
+  let names: string[];
+  try {
+    names = readdirSync('/proc');
+  } catch {
+    return null;
+  }
+  if (names.length > PROC_SCAN_MAX) return null;
+  const members: GroupMember[] = [];
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    const st = read(n);
+    if (st && st.pgrp === pgid) members.push({ pid: Number(n), zombie: st.state === 'Z' });
+  }
+  return members;
+}
+
+/**
+ * The POSIX probe: signal 0 to the group, then (T-2026-11-29-003) the process table on the one answer a zombie-only
+ * group gives on this platform (`recheck`), so it reads `zombie`, never `foreign` or `alive`.
+ */
+function posixProbe(recheck: 'EPERM' | 'alive', members: (pgid: number) => GroupMember[] | null) {
+  return (pgid: number): GroupProbe => {
     if (!Number.isInteger(pgid) || pgid <= 1) return 'foreign'; // never pgid 0/1: that is us or init
+    let first: GroupProbe;
     try {
       process.kill(-pgid, 0);
-      return 'alive';
+      first = 'alive';
     } catch (err) {
-      return errno(err) === 'EPERM' ? 'foreign' : 'gone';
+      first = errno(err) === 'EPERM' ? 'foreign' : 'gone';
     }
-  },
+    const ask = recheck === 'EPERM' ? first === 'foreign' : first === 'alive';
+    if (!ask) return first;
+    try {
+      return zombieOnly(members(pgid)) ? 'zombie' : first;
+    } catch {
+      return first; // fail closed: the signal-0 answer stands
+    }
+  };
+}
+
+const POSIX_BASE = {
+  fidelity: 'full' as const,
   signalGroup(pgid: number, signal: 'SIGTERM' | 'SIGKILL'): boolean {
     if (!Number.isInteger(pgid) || pgid <= 1) return false;
     try {
@@ -174,7 +273,7 @@ const POSIX_BASE = {
       return false;
     }
   },
-} satisfies Omit<ProcessControl, 'startTime'>;
+} satisfies Omit<ProcessControl, 'startTime' | 'probeGroup'>;
 
 const PARITY_PHASE: ProcessControl = {
   fidelity: 'partial',
@@ -184,8 +283,8 @@ const PARITY_PHASE: ProcessControl = {
 };
 
 export const PROCESS_CONTROL: Readonly<Record<'darwin' | 'linux' | 'win32', ProcessControl>> = Object.freeze({
-  darwin: { ...POSIX_BASE, startTime: darwinStartTime },
-  linux: { ...POSIX_BASE, startTime: linuxStartTime },
+  darwin: { ...POSIX_BASE, probeGroup: posixProbe('EPERM', darwinGroupMembers), startTime: darwinStartTime },
+  linux: { ...POSIX_BASE, probeGroup: posixProbe('alive', linuxGroupMembers), startTime: linuxStartTime },
   win32: PARITY_PHASE,
 });
 

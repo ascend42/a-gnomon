@@ -10,6 +10,7 @@
  * process groups (job objects are the parity phase, P8-D78).
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonChildren, processControlFor } from '../src/kernel/lifecycle/index.js';
 
@@ -104,14 +105,41 @@ describe('descendant sweep (real processes, POSIX)', () => {
     leader.stdin!.write('go\n');
     const end = Date.now() + 10_000;
     while (!rows.some((r) => r.kind === 'session.exited') && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-    // at the exit row the member is no longer running and the group has nothing signallable left. On darwin a
-    // zombie-only group answers kill(-pgid, 0) with EPERM (probe 'foreign'), so the row-time check is "not alive"
+    // at the exit row the member is no longer running and the group has nothing signallable left (a zombie-only group
+    // probes 'zombie' since T-2026-11-29-003), so the row-time check is "not alive"
     expect(isRunning(gpid)).toBe(false);
     expect(control.probeGroup(leader.pid!)).not.toBe('alive');
     // once init has reaped the zombie, the group is gone outright
     expect(await reapedByInit(gpid)).toBe(true);
     expect(control.probeGroup(leader.pid!)).toBe('gone');
     expect(rows.find((r) => r.kind === 'session.exited')!.payload).toMatchObject({ hsid: 'h-natural', code: 0, tree: 'exited', treeDetail: 'group-reaped-after-exit' });
+  }, 20_000);
+
+  it.skipIf(!existsSync('/usr/bin/perl'))('T-2026-11-29-003: a group whose only member is a zombie probes zombie (never foreign or alive)', async () => {
+    const control = processControlFor();
+    // perl forks a child that leads its own group and exits at once; perl never waits, so the child stays a zombie
+    const parent = spawn('/usr/bin/perl', ['-e', '$|=1; my $p = fork(); if (!$p) { setpgrp(0, 0); exit 0 } print "$p\\n"; sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    leaders.push(parent);
+    const zpid = await new Promise<number>((resolve, reject) => {
+      let buf = '';
+      parent.stdout!.on('data', (d: Buffer) => {
+        buf += d.toString('utf8');
+        if (buf.includes('\n')) resolve(Number(buf.trim()));
+      });
+      parent.once('exit', () => reject(new Error('parent exited early')));
+    });
+    const end = Date.now() + 10_000;
+    const isZombieLeader = (): boolean => {
+      const r = spawnSync('/bin/ps', ['-o', 'pgid=,stat=', '-p', String(zpid)], { encoding: 'utf8', env: { LC_ALL: 'C', PATH: '/usr/bin:/bin' } });
+      const [pg, st] = r.stdout.trim().split(/\s+/);
+      return Number(pg) === zpid && (st ?? '').startsWith('Z');
+    };
+    while (!isZombieLeader() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+    expect(isZombieLeader()).toBe(true);
+    expect(control.probeGroup(zpid)).toBe('zombie');
+    parent.kill('SIGKILL'); // the zombie is reparented to init and reaped
+    expect(await reapedByInit(zpid)).toBe(true);
+    expect(control.probeGroup(zpid)).toBe('gone');
   }, 20_000);
 
   it('the real snapshot lists this process with its ppid and an lstart witness', async () => {

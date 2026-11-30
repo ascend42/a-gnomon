@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { daemonHomeOf } from '../src/cli/daemon-cli.js';
-import { DaemonChildren, descendantsOf, parsePsTable, PROCESS_CONTROL, processControlFor, sweepOrphans, type GroupProbe, type ProcessControl, type ProcRow } from '../src/kernel/lifecycle/index.js';
+import { DaemonChildren, descendantsOf, parseProcStat, parsePsGroup, parsePsTable, PROCESS_CONTROL, zombieOnly, processControlFor, sweepOrphans, type GroupProbe, type ProcessControl, type ProcRow } from '../src/kernel/lifecycle/index.js';
 
 const K = 'p:ab12/kernel';
 const UNPROV = 'p:00000000/kernel';
@@ -329,6 +329,21 @@ describe('G-DMN-04 orphan sweep (fake process control)', () => {
     expect(PROCESS_CONTROL.win32.startTime(1234)).toBeNull();
     expect(processControlFor('aix')).toBe(PROCESS_CONTROL.win32);
     expect(PROCESS_CONTROL.darwin.probeGroup(1)).toBe('foreign'); // never init / ourselves
+  });
+
+  it('T-2026-11-29-003: the zombie table readers; zombie only when every listed member is Z (an empty table is not)', () => {
+    const ps = ['  101   101 Z    ', '  102   101 Z+', '  103   200 S', 'garbage', '  104   101'].join('\n');
+    expect(parsePsGroup(ps, 101)).toEqual([{ pid: 101, zombie: true }, { pid: 102, zombie: true }]);
+    expect(zombieOnly(parsePsGroup(ps, 101))).toBe(true);
+    expect(zombieOnly(parsePsGroup(ps, 200))).toBe(false); // a running member
+    expect(zombieOnly(parsePsGroup(ps, 999))).toBe(false); // nothing listed: fail closed
+    expect(zombieOnly(null)).toBe(false); // no table: fail closed
+    expect(zombieOnly([{ pid: 1, zombie: true }, { pid: 2, zombie: false }])).toBe(false);
+    // comm may hold spaces and parens: fields after the LAST ')'
+    expect(parseProcStat('4242 (we ird) (x)) Z 1 4242 4242 0 -1')).toEqual({ state: 'Z', pgrp: 4242 });
+    expect(parseProcStat('77 (node) S 1 70 70 0')).toEqual({ state: 'S', pgrp: 70 });
+    expect(parseProcStat('no parens here')).toBeNull();
+    expect(parseProcStat('5 (x) ?? 1 x')).toBeNull();
   });
 });
 

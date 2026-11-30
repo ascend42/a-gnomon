@@ -18,6 +18,15 @@ context:
     waits for a session's exit path), both before the log closes.
     DaemonSeams.supervisor.exitHold (TEST RIG ONLY) reaches the supervisor.
   - >-
+    process-control.ts (the $daemon-lifecycle platform registry) probes a
+    group with signal 0; T-2026-11-29-003: on the one answer a zombie-only
+    group gives (darwin EPERM, Linux success) it reads the process table
+    (darwin ps -A -o pid=,pgid=,stat=; Linux the leader's /proc stat, then a
+    /proc scan capped at PROC_SCAN_MAX) and answers 'zombie' only when every
+    listed member is in state Z; any doubt keeps the signal-0 answer (fail
+    closed). children.ts treats 'zombie' as not alive and never signals it.
+    Tests: test/daemon-children.test.ts, test/daemon-children-tree.test.ts.
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
