@@ -66,6 +66,15 @@
  * SUPERVISION: an unexpected exit ⇒ `mod.health{ok:false}` and a restart
  * (cap 3 per 10 min, then the mod stays down until started again); a crash
  * never reaches the kernel (G-MOD-03): every channel error is contained.
+ * T-2026-11-30-004: #restartLoop is the one auto-restart path (an exit, an
+ * unhonoured cancel). Each attempt takes a slot; an attempt that fails in its
+ * start like a crash (CRASHED, init refused, MOD_ERROR or TIMEOUT at init, ABI
+ * without a needs-update pin; one `mod.health{why:'init-failed'}` row each) is
+ * retried; at the cap the mod is DOWN with `mod.health{why:'restart-cap'}`
+ * (inspect `state:'down'`, status().down, the Mods panel DOWN_NOTE). A child
+ * that exits while still in init is its START's failure (Running.inInit):
+ * #onExit counts nothing for it, and the start's awaiter does. Paused, SANDBOX
+ * and needs-update keep their own state and rows and are not retried.
  *
  * FOLDER WATCH (G-MOD-08, slice 2): a RUNNING linked mod's source folder is
  * watched (`fs.watch` recursive — FSEvents on macOS, ReadDirectoryChangesW on
@@ -276,6 +285,12 @@ interface Running {
    * init reaches it once, in order (inside the backlog, never also live before it). True at once without a backlog.
    */
   primed: boolean;
+  /**
+   * T-2026-11-30-004 (Aegis): true from spawn until `init` answers. While it is true the START that spawned this child
+   * owns its failure: an exit in init rejects that start (CRASHED), and whoever awaits it (an operator, a relay admit,
+   * #restartLoop) decides. #onExit then counts no restart slot and launches nothing.
+   */
+  inInit: boolean;
 }
 
 export interface RenderResult {
@@ -304,6 +319,8 @@ export interface CallOptions {
 
 /** Host-composed (never mod text): what a mod refused ABI at init is waiting for. */
 export const NEEDS_UPDATE_NOTE = 'needs an update for this Gnomon';
+/** Host-composed (T-2026-11-30-004): why a mod the auto-restart gave up on is not running (the Mods panel state line). */
+export const DOWN_NOTE = `down after ${RESTART_CAP.n} crashes in ${RESTART_CAP.windowMs / 60_000} minutes. Start brings it back`;
 const needsUpdateText = (name: string): string => `${name} ${NEEDS_UPDATE_NOTE}: it was built for another mod ABI. Update it in the Mods panel, or install its current build`;
 
 export class ModHost {
@@ -397,6 +414,7 @@ export class ModHost {
       modAbiId: MOD_ABI_ID,
       running: [...this.#running.values()].map((r) => ({ name: r.name, packageHash: r.packageHash, dev: r.dev, sandbox: r.sandbox })).sort((a, b) => a.name.localeCompare(b.name)),
       needsUpdate: this.needsUpdate(),
+      down: this.down(),
       paused: this.#pausedView(),
       // Aegis S0b L1: per running mod id, {host, verified}, so GUI panel headers and offer chips show the publisher
       publishers: Object.fromEntries([...this.#running.values()].map((r) => [r.name, r.publisherDisplay]).sort(([a], [b]) => String(a).localeCompare(String(b)))),
@@ -655,7 +673,7 @@ export class ModHost {
         await this.#o.children.stop(child, 'shutdown');
         throw new ModRefusal('NOT_RUNNING', 'the mod host is stopping', { name });
       }
-      running = { name, child, channel, manifest: m, packageHash: loaded.packageHash, publisherDisplay: publisherDisplayOf(m.publisher, loaded.source), dev, effects, proxy, state: new ModState(this.#o.home, name), sandbox: plan.sandbox, profileHash: plan.profileHash, ctx: { kind: 'idle' }, callId: null, stopping: false, primed: !this.#o.feedBacklog };
+      running = { name, child, channel, manifest: m, packageHash: loaded.packageHash, publisherDisplay: publisherDisplayOf(m.publisher, loaded.source), dev, effects, proxy, state: new ModState(this.#o.home, name), sandbox: plan.sandbox, profileHash: plan.profileHash, ctx: { kind: 'idle' }, callId: null, stopping: false, primed: !this.#o.feedBacklog, inInit: true };
       const r = running;
       this.#running.set(name, r);
       child.once('exit', (code, signal) => void this.#onExit(r, code, signal));
@@ -663,9 +681,12 @@ export class ModHost {
       try {
         init = (await this.#withTimeout(r, r.channel.request('init', { abi: MOD_ABI_V1, features: ['cancel'] }), this.#o.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS, null)) as Record<string, unknown>;
       } catch (err) {
+        // T-2026-11-30-004: one row per failed attempt, whichever came first (the exit or this rejection)
+        this.#emit('mod.health', { name, ok: false, why: 'init-failed' });
         await this.stop(name, 'init-failed');
         throw err instanceof ModRefusal ? err : new ModRefusal('ABI', `${name} did not answer init`, { name });
       }
+      r.inInit = false;
       // G-MOD-15: an installed first-party snapshot at an exactly listed superseded pin may answer with the ONE prior
       // id listed for it. Nothing is granted or re-tiered; the grant and the snapshot rehash stood in loadMod above.
       const prior = compatModAbiId(loaded, MOD_ABI_ID);
@@ -697,18 +718,57 @@ export class ModHost {
     await r.proxy?.close();
     if (r.stopping || this.#closed) return;
     this.#emit('mod.health', { name: r.name, ok: false, code, signal });
+    // T-2026-11-30-004 path A: a child that dies in init is its start's failure, never a second restart of its own.
+    // Its start rejects CRASHED and the start's awaiter (an operator, a relay admit, #restartLoop) counts it.
+    if (r.inInit) return;
+    await this.#restartLoop(r.name);
+  }
+
+  /**
+   * T-2026-11-30-004 (Aegis): the ONE auto-restart path (an unexpected exit, an unhonoured cancel). It owns every
+   * attempt: each takes a RESTART_CAP slot first; an attempt that fails as a crash (CRASHED, a failed or refused init
+   * incl. MOD_ERROR / TIMEOUT / ABI without a needs-update pin) is retried; at the cap the mod is DOWN with a
+   * mod.health{why:'restart-cap'} row. A failure with its own state and rows ends the loop untouched: paused (a
+   * resolved start), SANDBOX, ABI needs-update, a refused load, the host stopping. So an auto-restart never leaves a
+   * mod "stopped" without a reason, and a crash-in-init loop is bounded by the cap's window (≤ RESTART_CAP.n
+   * attempts per RESTART_CAP.windowMs), never a spin.
+   */
+  async #restartLoop(name: string): Promise<void> {
+    for (;;) {
+      // a start already in flight (the operator's, or the one that just answered init) settles first: never adopt it
+      const inflight = this.#starting.get(name);
+      if (inflight) await inflight.catch(() => undefined);
+      if (this.#closed || this.#running.has(name) || this.#paused.has(name)) return;
+      if (!this.#takeRestartSlot(name)) return;
+      try {
+        await this.#launch(name);
+        return; // running, or paused with its own row
+      } catch (err) {
+        if (!this.#crashedInStart(name, err)) return; // SANDBOX, needs-update, refused load: already logged with its state
+      }
+    }
+  }
+
+  /** A restart slot in RESTART_CAP's window, or (at the cap) DOWN + its mod.health{why:'restart-cap'} row. */
+  #takeRestartSlot(name: string): boolean {
     const now = this.#now();
-    const recent = (this.#restarts.get(r.name) ?? []).filter((t) => now - t < RESTART_CAP.windowMs);
+    const recent = (this.#restarts.get(name) ?? []).filter((t) => now - t < RESTART_CAP.windowMs);
+    this.#restarts.set(name, recent);
     if (recent.length >= RESTART_CAP.n) {
-      this.#restarts.set(r.name, recent);
-      this.#down.add(r.name);
-      this.#unwatch(r.name);
-      this.#emit('mod.health', { name: r.name, ok: false, why: 'restart-cap' });
-      return; // out of restarts: down until an operator starts it
+      this.#down.add(name);
+      this.#unwatch(name);
+      this.#emit('mod.health', { name, ok: false, why: 'restart-cap' });
+      return false; // out of restarts: down until an operator starts it
     }
     recent.push(now);
-    this.#restarts.set(r.name, recent);
-    await this.#launch(r.name).catch(() => undefined); // a failed restart (paused, sandbox, abi) is already logged
+    return true;
+  }
+
+  /** A start that failed the way a crash does (counted and retried by #restartLoop). */
+  #crashedInStart(name: string, err: unknown): boolean {
+    if (!(err instanceof ModRefusal)) return false;
+    if (err.modCode === 'ABI') return !this.#needsUpdate.has(name); // the needs-update pin keeps its own state
+    return err.modCode === 'CRASHED' || err.modCode === 'TIMEOUT' || err.modCode === 'MOD_ERROR';
   }
 
   /** Restarts recorded in the current window (inspect / tests). */
@@ -721,9 +781,11 @@ export class ModHost {
   inspect(name: string): Record<string, unknown> {
     const r = this.#running.get(name);
     const p = this.#paused.get(name);
+    const down = !r && !p && this.#down.has(name); // T-2026-11-30-004: never "stopped" without a reason after an auto-restart
     return {
       name,
-      state: r ? 'running' : p ? 'paused' : 'stopped',
+      state: r ? 'running' : p ? 'paused' : down ? 'down' : 'stopped',
+      ...(down ? { why: 'restart-cap' } : {}),
       ...(r ? { packageHash: r.packageHash, dev: r.dev, effects: [...r.effects].sort(), sandbox: r.sandbox, profileHash: r.profileHash, egressPort: r.proxy?.port ?? null } : {}),
       ...(p ? { paused: { why: p.why, cardId: p.cardId } } : {}),
       restarts: this.restarts(name),
@@ -809,16 +871,9 @@ export class ModHost {
       await this.#o.children.stop(r.child, 'cancel-timeout');
       r.channel.close(new ModRefusal('TIMEOUT', 'restarted after an unhonoured cancel', { name: r.name }));
       await r.proxy?.close();
-      const now = this.#now();
-      const recent = (this.#restarts.get(r.name) ?? []).filter((t) => now - t < RESTART_CAP.windowMs);
-      if (recent.length < RESTART_CAP.n) {
-        recent.push(now);
-        this.#restarts.set(r.name, recent);
-        await this.#launch(r.name).catch(() => undefined);
-      } else {
-        this.#down.add(r.name);
-        this.#emit('mod.health', { name: r.name, ok: false, why: 'restart-cap' });
-      }
+      // T-2026-11-30-004: the one restart path. An init that hangs is its start's TIMEOUT (counted by the start's
+      // awaiter); restarting from inside that start would await the start itself.
+      if (!r.inInit) await this.#restartLoop(r.name);
     }
     throw new ModRefusal('TIMEOUT', `${r.name} did not answer within ${ms} ms${honoured ? '' : ' (cancel not honoured: restarted)'}`, { name: r.name, honoured });
   }
