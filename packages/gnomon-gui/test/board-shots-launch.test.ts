@@ -41,7 +41,7 @@ describe('the launch retry is bounded and only for a Chrome that did not start',
   });
 });
 
-describe.skipIf(!chrome || process.platform === 'win32' || (!!process.env.CI && process.env.GNOMON_BROWSER_TESTS !== '1'))('the launch retry against a real Chrome behind a stub', () => {
+describe.skipIf(process.env.GNOMON_BROWSER_TESTS !== '1' || process.platform === 'win32')('the launch retry against a real Chrome behind a stub', () => {
   it('a Chrome that exits without a port ONCE is launched exactly once more, and the run then answers', async () => {
     const s = stub('dies-once', 1);
     const r = (await shootLeaf({ chrome: s.file, url: PAGE, width: 400, height: 300, portWaitMs: START_WAIT_MS, ready: "document.getElementById('p') !== null", actions: [{ read: 'document.title', as: 'title' }] })) as { attempts: number; acted: Record<string, unknown> };

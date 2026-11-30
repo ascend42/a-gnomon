@@ -37,7 +37,7 @@
     "release:darwin": "node scripts/release-darwin.mjs",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run && npm run test:perf",
+    "test": "vitest run",
     "test:watch": "vitest",
     "probe": "node probes/run.mjs",
     "test:perf": "node scripts/test-perf.mjs",

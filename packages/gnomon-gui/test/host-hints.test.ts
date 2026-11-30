@@ -162,8 +162,18 @@ describe('#gui-host-hints: the reply is shown verbatim', () => {
     expect(hostHintsOf(it0.text)).toHaveLength(2);
   });
   it('the app draws host slips beside the reply body, from the unchanged text, never in the raw view', () => {
-    expect(APP).toMatch(/const host = it\.role === 'assistant' && !rawMode \? hostHintsFor\(it\.key, it\.text\) : \[\];/);
-    expect(APP).toMatch(/\.\.\.body, \.\.\.renderHostSlips\(doc, it\.key, host, hostCopied\)/);
+    // T-2026-11-30-003: the slip DOM is tested by behaviour below (renderHostSlips); this checks only the wiring that
+    // has no seam: the hints come from the unchanged it.text, for assistant rows outside the raw view, and are drawn.
+    // Whitespace-, quote- and order-tolerant, so a reformat or a renamed local does not redden it.
+    const flat = APP.replace(/\s+/g, ' ');
+    const at = flat.search(/hostHintsFor\( ?it\.key ?, ?it\.text ?\)/);
+    expect(at, 'hostHintsFor(it.key, it.text) in app.ts').toBeGreaterThan(-1);
+    const stmt = flat.slice(flat.lastIndexOf(';', at) + 1, flat.indexOf(';', at) + 1);
+    expect(stmt).toMatch(/it\.role ?=== ?['"`]assistant['"`]/);
+    expect(stmt).toMatch(/!rawMode/);
+    const local = /(?:const|let) (\w+) ?=/.exec(stmt)?.[1];
+    expect(local, 'the hints are held in a local').toBeTruthy();
+    expect(flat).toMatch(new RegExp(`renderHostSlips\\( ?doc ?, ?it\\.key ?, ?${local} ?[,)]`));
   });
 });
 

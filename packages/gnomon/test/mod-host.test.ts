@@ -496,19 +496,30 @@ describe('relay admission (Aegis F1) and in-flight cap (F2), round 2', () => {
 
   it('I1: watching() tells the truth across a crash restart and the restart cap', async () => {
     const { h } = await started({ linked: true });
-    const until = async (f: () => boolean, ms = 20_000) => {
-      for (let t = 0; t < ms && !f(); t += 50) await new Promise((res) => setTimeout(res, 50));
+    // throws on timeout (T-2026-11-30-003): a wait that silently gives up let this test pass without ever seeing the
+    // restart-cap states its title names
+    const until = async (f: () => boolean, what: string, ms = 20_000): Promise<void> => {
+      const end = Date.now() + ms;
+      while (!f()) {
+        if (Date.now() > end) throw new Error(`I1: timed out waiting for ${what}: restarts=${h.restarts('acme.probe')} running=${JSON.stringify(h.running())} watching=${JSON.stringify(h.watching())} down=${JSON.stringify(h.down())}`);
+        await new Promise((res) => setTimeout(res, 50));
+      }
     };
     expect(h.watching()).toEqual(['acme.probe']);
     await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
-    await until(() => h.restarts('acme.probe') === 1 && h.running().length === 1 && h.watching().length === 1);
+    await until(() => h.restarts('acme.probe') === 1 && h.running().length === 1 && h.watching().length === 1, 'restart 1');
     expect(h.running()).toEqual(['acme.probe']);
     expect(h.watching()).toEqual(['acme.probe']); // re-armed by the successful restart
+    // ready = running AND watching: running() lists a child from spawn, before its init answers; the watcher is
+    // re-armed only by a successful start. A crash sent to a child still in init lands inside that start (see the
+    // T-2026-11-30-003 finding), so each crash waits for a started child.
+    const ready = (): boolean => h.running().length === 1 && h.watching().length === 1;
     for (let n = 2; n <= 4; n++) {
-      await until(() => h.running().length === 1);
+      await until(ready, `a started child before crash ${n}`);
       await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
-      await until(() => (n <= 3 ? h.restarts('acme.probe') === n && h.running().length === 1 : h.down().includes('acme.probe')));
+      await until(() => (n <= 3 ? h.restarts('acme.probe') === n && ready() : h.down().includes('acme.probe')), n <= 3 ? `restart ${n}` : 'down after crash 4');
     }
+    expect(h.down()).toEqual(['acme.probe']);
     expect(h.running()).toEqual([]);
     expect(h.watching()).toEqual([]);
   }, 120_000); // four crash/respawn cycles: windows-latest spawns node far slower than macOS

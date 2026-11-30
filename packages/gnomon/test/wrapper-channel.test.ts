@@ -243,9 +243,12 @@ describe('#gnomon-wrapper channel (real process, no token on any argv or env)', 
     expect(await runDevCommand(['init', '--home', w.devHome], quiet(), { userHome: w.userHome, host: 'mac-1' })).toBe(0);
 
     // positive control: the sampler must see a token on argv and one in env
-    const ctlArgv = randomBytes(32).toString('base64url');
+    // T-2026-11-30-003: base64url starts with '-' 1 time in 64, and node then read the control as an option ("bad
+    // option") and exited before the sampler saw it. The control now ALWAYS starts with '-' (so every run proves the
+    // case) and is passed after '--', where node hands it to the script as a plain argument.
+    const ctlArgv = '-' + randomBytes(32).toString('base64url');
     const ctlEnv = randomBytes(32).toString('base64url');
-    const ctl = spawn(process.execPath, ['-e', 'setTimeout(()=>{},20000)', ctlArgv], { env: { ...APP_ENV(w.userHome), GNOMON_CTL: ctlEnv }, stdio: 'ignore' });
+    const ctl = spawn(process.execPath, ['-e', 'setTimeout(()=>{},20000)', '--', ctlArgv], { env: { ...APP_ENV(w.userHome), GNOMON_CTL: ctlEnv }, stdio: 'ignore' });
     cleanups.push(() => ctl.kill('SIGKILL'));
     // T-2026-10-19-012: under full-suite load the control may not be in the process table yet — re-snapshot until
     // it is (bounded ~5 s). Only the control's VISIBILITY is retried; the live-token samples below are not.

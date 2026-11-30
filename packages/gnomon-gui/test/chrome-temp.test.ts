@@ -86,7 +86,7 @@ describe('one launch\'s folders', () => {
 
 const chrome = findChrome() as string | null;
 const ASKED = process.env.GNOMON_BROWSER_TESTS === '1';
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome || process.platform === 'win32')('a real Chrome writes its temp files into the launch\'s own folder, and the folder is gone after', () => {
+describe.skipIf(!ASKED || process.platform === 'win32')('a real Chrome writes its temp files into the launch\'s own folder, and the folder is gone after', () => {
   it('TMPDIR, MAC_CHROMIUM_TMPDIR and the profile are the launch\'s; Chrome wrote there; nothing of the launch is left', async () => {
     const log = path.join(scratch, 'stub.log');
     const stub = path.join(scratch, 'chrome-stub.sh');

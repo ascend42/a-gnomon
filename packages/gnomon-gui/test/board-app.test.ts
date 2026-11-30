@@ -12,7 +12,9 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+// T-2026-11-30-003: GNOMON_BROWSER_SHARD=i/n splits this file's tests across the CI browser jobs (unset: all run)
+import { shardedIt } from './browser-shard.js';
 // @ts-expect-error plain .mjs (the zero-dependency probe harness)
 import { embeddedBundle } from '../../gnomon/probes/p12-excalidraw-csp/harness.mjs';
 // @ts-expect-error plain .mjs dev script (no types)
@@ -21,6 +23,8 @@ import { findChrome, shootLeaf } from '../scripts/board-leaf-shots.mjs';
 import { fixtureUrl, startPreview } from '../scripts/preview.mjs';
 import { KEEP_COPY } from '../src/core/board-leaf.js';
 import { TURN_COPY } from '../src/core/board-turn.js';
+
+const it = shardedIt();
 
 const A = 'globalThis.gnomonPreviewApp';
 const CUR = `${A}.board.dock.current()`;
@@ -135,7 +139,7 @@ describe('the hash-mismatch hook is the PREVIEW mod\'s and is in nothing the ker
 const chrome = findChrome() as string | null;
 /** asked for by name (the CI leg that runs it): then nothing about the host may skip it */
 const ASKED = process.env.GNOMON_BROWSER_TESTS === '1';
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the board in the real app on a real engine: open, draw, fold, reopen, list, link, G-DDL-08', () => {
+describe.skipIf(!ASKED)('the board in the real app on a real engine: open, draw, fold, reopen, list, link, G-DDL-08', () => {
   it('a Chrome is installed where this suite is asked for', () => {
     expect(chrome, 'GNOMON_BROWSER_TESTS=1 and no Chrome on this host (set GNOMON_CHROME to its path)').not.toBeNull();
   });

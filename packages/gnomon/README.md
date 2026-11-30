@@ -145,7 +145,20 @@ the confirmation, and start again.
 
 ## For developers
 
-`npm run build:gnomon && npm run test:gnomon` from the repo root. Package layout,
+From the repo root:
+
+- `npm run test:gnomon` builds the Gnomon packages and runs every Gnomon suite
+  without a real browser. Real-Chrome tests skip here, locally and in CI's
+  `test` job.
+- `npm run test:browser` runs every real-Chrome test: the board, the GUI and
+  the CSP engines (it sets `GNOMON_BROWSER_TESTS=1`, so a missing Chrome fails
+  rather than skips). **Run it before a GUI, board or CSP PR.** CI runs the
+  board files only when those paths change, and on every push to `main`.
+- `npm run test:perf` runs the speed falsifiers (G-LOG-04, the dimension M3
+  bound, the G-ABI-03 status bound) alone and serially. They are on demand
+  only, outside CI and outside `test:gnomon`.
+
+Package layout,
 symbols and tests are described in `packages/gnomon/.purpose` (package-wide
 entries, flows and gates) and in the `.purpose` file next to each area's code
 (`src/kernel/<area>/.purpose`, `src/cli/.purpose`, `src/adapters/.purpose`, and

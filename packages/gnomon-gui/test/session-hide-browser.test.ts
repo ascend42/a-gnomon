@@ -31,7 +31,7 @@ const act = (id: string): string => `#session-options [data-act="${id}"]`;
 const rail = `(() => { const l = document.getElementById('session-list'); return { rows: [...l.querySelectorAll('button.session-row[data-hsid]')].map((b) => b.dataset.hsid), lines: [...l.querySelectorAll('.removed-line')].map((x) => ({ hsid: x.dataset.removed, text: x.textContent })), removed: [...l.querySelectorAll('.is-removed')].map((x) => ({ hsid: x.dataset.removed, note: x.querySelector('.snote').textContent, key: x.querySelector('[data-unhide]').textContent })), toggle: l.querySelector('[data-removed-toggle]') ? [...l.querySelector('[data-removed-toggle]').children].map((c) => c.textContent) : null, dialog: [...document.querySelectorAll('dialog, [role=dialog], [role=alertdialog]')].some((d) => d.getClientRects().length > 0) }; })()`;
 const stackOf = `[...document.querySelectorAll('#stack .card .card-head')].map((c) => c.title)`;
 
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-hide in a real Chrome', () => {
+describe.skipIf(!ASKED)('#gui-session-hide in a real Chrome', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => {
     expect(chrome, 'GNOMON_BROWSER_TESTS=1 and no Chrome on this host (set GNOMON_CHROME to its path)').not.toBeNull();

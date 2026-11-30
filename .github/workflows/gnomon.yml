@@ -30,7 +30,67 @@ concurrency:
   group: gnomon-${{ github.ref }}
   cancel-in-progress: true
 
+# T-2026-11-30-003 (TD-2026-11-30-757): the real-Chrome board jobs and the P09/P12 probes run only when a GUI, board or
+# CSP path changed, and always on a push to main. The native jobs run only when a native source changed (and always on
+# main). There is NO nightly. A path-filtered job is SKIPPED, never left pending: a skipped job reports success, so
+# no check waits forever if one is ever made required. Security, attack, sandbox, pin, contract-id, replay and honesty
+# tests live in `test` and run on all three OSes on every PR this workflow triggers on.
+#
+# macOS concurrency (the free plan runs 5 macOS jobs at once): test, probes, native and up to 3 board shards. The
+# e2e steps run inside the macOS `test` job; the board matrix drops to 2 at a time when native also runs, so a run
+# never holds more than 5 macOS runners.
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      browser: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.browser }}
+      native: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.native }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      # browser: what the board jobs and P12 exercise. The GUI app, the board engine, its build, patches and preview
+      # (packages/gnomon-gui); the dimension mod the board's checks come from and the mod models the app renders; the
+      # four gnomon-contracts files the board chunk carries (board-build.mjs CONTRACTS_ALLOW); the kernel's web
+      # surface, which holds the §11.2 CSP and the pinned GUI bundle (src/kernel/web); the probe harness, P09 and
+      # P12; the lock (it pins the board engine); and this workflow.
+      # native: the helper (Swift, Rust) and the shared decision.sign vectors its swift test reads, the voice I/O
+      # (Swift), the Tauri wrapper, and the kernel code the wrapper's live test drives (the CLI that starts it and the
+      # web surface it re-hashes).
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        id: f
+        with:
+          filters: |
+            browser:
+              - 'packages/gnomon-gui/**'
+              - 'packages/gnomon-mods/dimension/**'
+              - 'packages/gnomon-mods/*/model.mjs'
+              - 'packages/gnomon-contracts/src/content-palette.ts'
+              - 'packages/gnomon-contracts/src/dim.ts'
+              - 'packages/gnomon-contracts/src/internal.ts'
+              - 'packages/gnomon-contracts/src/secret-rules.ts'
+              - 'packages/gnomon/src/kernel/web/**'
+              - 'packages/gnomon/probes/run.mjs'
+              - 'packages/gnomon/probes/_shared/**'
+              - 'packages/gnomon/probes/p-harness/**'
+              - 'packages/gnomon/probes/p09-ed25519-matrix/**'
+              - 'packages/gnomon/probes/p12-excalidraw-csp/**'
+              - 'scripts/test-browser.mjs'
+              - 'package-lock.json'
+              - '.github/workflows/gnomon.yml'
+              - '.github/actions/**'
+            native:
+              - 'packages/gnomon-helper/**'
+              - 'packages/gnomon-contracts/test/fixtures/decision-batch-vectors.json'
+              - 'packages/gnomon-voice/io-darwin/**'
+              - 'packages/gnomon-wrapper/**'
+              - 'packages/gnomon/src/cli/**'
+              - 'packages/gnomon/src/kernel/web/**'
+              - '.github/workflows/gnomon.yml'
+
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
@@ -63,8 +123,8 @@ jobs:
         if: runner.os == 'Windows'
         run: node packages/gnomon-helper/scripts/build-win32.mjs
 
-      # test:gnomon rebuilds first: the G-KRN-02 dist scan fails loudly (never
-      # skips) when dist/ is missing.
+      # Built ONCE here: test:gnomon:ci is test:gnomon without its own rebuild (T-2026-11-30-003). The G-KRN-02 dist
+      # scan fails loudly (never skips) when dist/ is missing.
       - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
         run: npm run build:gnomon
 
@@ -80,8 +140,10 @@ jobs:
           npm run build:core --workspace=@a-company/sentinel
           npm run build:mcp-bundle --workspace=@a-company/paradigm
 
+      # No speed falsifiers here (TD-2026-11-30-757): G-LOG-04, M3 and G-ABI-03's bounds run on demand only,
+      # `npm run test:perf`.
       - name: Test (contracts, kernel fence G-KRN-02, G-SEC-01, G-WIN-05)
-        run: npm run test:gnomon
+        run: npm run test:gnomon:ci
 
       # M1.12 slice 3: the honesty gate on its own line, so a G-HON failure is named in the run (it also
       # runs inside test:gnomon; platform-independent). The client-API doc fixed point (G-HON-04 rule)
@@ -96,104 +158,40 @@ jobs:
           npm run typecheck --workspace=@a-company/gnomon
           npm run typecheck --workspace=@a-company/gnomon-gui
 
-  # The board in the REAL APP, in a real Chrome (T-2026-11-25-001 item 7; boards S1.3 P4b-3). test/board-app.test.ts
-  # drives the dev preview's real ui/app.ts with real pointer and key input over the DevTools protocol; until this job
-  # it ran only on a developer Mac, because it skipped whenever CI was set. It runs ALONE in its own job (the suite
-  # times out on a loaded machine) on macos-15, whose image carries Google Chrome at the path the suite looks for
-  # (the `test` job's gui-browser-darwin suite already uses it). GNOMON_BROWSER_TESTS=1 is the ask: with it a missing
-  # Chrome FAILS the run, it never skips. No retry, no longer timeouts and no assertion differs from a local run.
-  #
-  # NOT here: packages/gnomon/test/dimension-board-browser.test.ts (the same page served by the real kernel with a
-  # real session) needs the darwin session floor, which SIP-off runners fail; it runs in `gnomon-e2e-sip-stubbed`.
-  board-browser:
-    name: board in a real Chrome (macos-15)
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Install dependencies
-        uses: ./.github/actions/install-deps
-
-      - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
-        run: npm run build:gnomon
-
-      - name: The board in the real app (real Chrome, real input; G-DDL-08)
-        working-directory: packages/gnomon-gui
-        env:
-          GNOMON_BROWSER_TESTS: '1'
-        run: npx vitest run test/board-app.test.ts
-
-      # S1.4: the draw keys and the hands foot's +<k> menu (T-2026-11-26-004), and the Dimensions list under the head
-      # key, each alone, with the same ask: a missing Chrome fails, never skips
-      - name: The draw keys and the hands menu (real Chrome, real input)
-        working-directory: packages/gnomon-gui
-        env:
-          GNOMON_BROWSER_TESTS: '1'
-        run: npx vitest run test/board-grant-key.test.ts
-
-      - name: The Dimensions list (real Chrome, real input)
-        working-directory: packages/gnomon-gui
-        env:
-          GNOMON_BROWSER_TESTS: '1'
-        run: npx vitest run test/board-dims-list.test.ts
-
-  # S1.4 P5 (Aegis ruling 1(a), 1(b); T-2026-11-27-001): the real-kernel e2e that gates the board bridge. GitHub's
-  # macOS runners have SIP off, so the kernel refuses every session there (floor sip). This job passes ONE test-only
-  # seam, `DaemonSeams.supervisor.sessionSipStub` (GNOMON_E2E_SIP_STUB=1, read by the tests, never by src): it
-  # answers only the SESSION and MOD floors' SIP probe, only with a claudePath seam (tests pass the fake); the macOS
-  # floor, the sandbox-exec check, the generated profiles and their argv stay real. It exercises the real profiles under
-  # a stubbed SIP answer: it is NOT proof that the sandbox enforces, and NOT the merge gate. GNOMON_E2E_REQUIRED=1 makes a skip FAIL.
-  # The first step proves the unstubbed kernel still refuses sandbox-unavailable{floor:'sip'} here, and that a
-  # stubbed plan is the same launch. The merge gate is the recorded local run on a SIP-on Mac. Required status check for the integration branch and main.
-  gnomon-e2e-sip-stubbed:
-    name: gnomon-e2e-sip-stubbed (macos-15)
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'npm'
-
-      - name: Install dependencies
-        uses: ./.github/actions/install-deps
-
-      - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
-        run: npm run build:gnomon
-
-      - name: The unstubbed kernel refuses floor sip; a stubbed launch is the same launch
+      # S1.4 P5 (Aegis ruling 1(a), 1(b); T-2026-11-27-001): the real-kernel e2e that gates the board bridge, folded
+      # into the macOS test job (T-2026-11-30-003) so a run holds one macOS runner fewer. GitHub's macOS runners have
+      # SIP off, so the kernel refuses every session there (floor sip). These steps pass ONE test-only seam,
+      # `DaemonSeams.supervisor.sessionSipStub` (GNOMON_E2E_SIP_STUB=1, read by the tests, never by src): it answers
+      # only the SESSION and MOD floors' SIP probe, only with a claudePath seam (tests pass the fake); the macOS floor,
+      # the sandbox-exec check, the generated profiles and their argv stay real. It exercises the real profiles under a
+      # stubbed SIP answer: it is NOT proof that the sandbox enforces, and NOT the merge gate. GNOMON_E2E_REQUIRED=1
+      # makes a skip FAIL. The first step proves the unstubbed kernel still refuses sandbox-unavailable{floor:'sip'}
+      # here, and that a stubbed plan is the same launch. The merge gate is the recorded local run on a SIP-on Mac.
+      - name: e2e (SIP stubbed) — the unstubbed kernel refuses floor sip; a stubbed launch is the same launch
+        if: runner.os == 'macOS'
         working-directory: packages/gnomon
         env:
           GNOMON_E2E_REQUIRED: '1'
         run: npx vitest run test/session-sip-stub.test.ts
 
-      - name: The bridge e2e (G-MOD-19..22, G-DDL-03, G-DDL-09, M2, the E-case)
+      - name: e2e (SIP stubbed) — the bridge e2e (G-MOD-19..22, G-DDL-03, G-DDL-09, M2, the E-case)
+        if: runner.os == 'macOS'
         working-directory: packages/gnomon
         env:
           GNOMON_E2E_SIP_STUB: '1'
           GNOMON_E2E_REQUIRED: '1'
         run: npx vitest run test/dimension-bridge-e2e.test.ts
 
-      - name: The dimension dogfood rig
+      - name: e2e (SIP stubbed) — the dimension dogfood rig
+        if: runner.os == 'macOS'
         working-directory: packages/gnomon
         env:
           GNOMON_E2E_SIP_STUB: '1'
           GNOMON_E2E_REQUIRED: '1'
         run: npx vitest run test/dimension-dogfood.test.ts
 
-      - name: The board in a real Chrome on the real kernel
+      - name: e2e (SIP stubbed) — the board in a real Chrome on the real kernel
+        if: runner.os == 'macOS'
         working-directory: packages/gnomon
         env:
           GNOMON_E2E_SIP_STUB: '1'
@@ -201,12 +199,66 @@ jobs:
           GNOMON_BROWSER_TESTS: '1'
         run: npx vitest run test/dimension-board-browser.test.ts
 
+  # The board and the GUI in a REAL Chrome (T-2026-11-25-001 item 7; boards S1.3 P4b-3; split T-2026-11-30-003). The
+  # tests drive the dev preview's real ui/app.ts with real pointer and key input over the DevTools protocol, on
+  # macos-15, whose image carries Google Chrome where the suites look. GNOMON_BROWSER_TESTS=1 is the ask: with it a
+  # missing Chrome FAILS, it never skips. No retry, no longer timeouts, and no assertion differs from a local run.
+  # board-app.test.ts is split into two shards by GNOMON_BROWSER_SHARD (test/browser-shard.ts: every 2nd test, in
+  # source order; the two together run each test once). Only the gnomon-contracts build is needed (the GUI's one
+  # workspace import); the board is built in memory by the tests.
+  # Local: `npm run test:browser` runs these and every other real-Chrome file (goldens, CSP engines).
+  board-browser:
+    name: board in a real Chrome (${{ matrix.part }})
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # 5 macOS runners at once at most: 2 shards at a time when the native macOS job runs too
+      max-parallel: ${{ needs.changes.outputs.native == 'true' && 2 || 3 }}
+      matrix:
+        include:
+          - part: board-app 1 of 2
+            shard: '1/2'
+            files: test/board-app.test.ts
+          - part: board-app 2 of 2
+            shard: '2/2'
+            files: test/board-app.test.ts
+          - part: draw keys, Dimensions list, sessions
+            shard: ''
+            files: test/board-grant-key.test.ts test/board-dims-list.test.ts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-deps
+
+      - name: Build (@a-company/gnomon-contracts)
+        run: npm run build --workspace=@a-company/gnomon-contracts
+
+      - name: Real Chrome, real input (${{ matrix.part }})
+        working-directory: packages/gnomon-gui
+        env:
+          GNOMON_BROWSER_TESTS: '1'
+          GNOMON_BROWSER_SHARD: ${{ matrix.shard }}
+        run: npx vitest run --no-file-parallelism ${{ matrix.files }}
+
   # M1.0 probes runnable on hosted runners. PR-0 runs only the harness
   # self-test; PR-2 adds P03 (win), P08, P09, P11, P12 and the P06 smoke.
   # Results are uploaded as artifacts only — real results are committed from
   # hardware runs (research 29 §3).
   probes-ci:
     name: probes (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -220,6 +272,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: 'npm'
 
       # Zero deps, no build: run.mjs must work on a fresh checkout.
       # CI results go to a runner temp dir (--out-dir), never into
@@ -275,21 +328,10 @@ jobs:
           path: ${{ runner.temp }}/probe-results/*.json
           if-no-files-found: warn
 
-  # Aegis L2 (C6'a2-1): the helper's unit tests, including testSharedBindingVectors over the shared decision.sign
-  # vectors (packages/gnomon-contracts/test/fixtures/decision-batch-vectors.json). Pure logic, unsigned (no Secure
-  # Enclave, no entitlements). macOS 15: the package's deployment floor (TD-2026-10-22-220), so the test bundle loads.
-  helper-swift:
-    name: gnomon-helper swift test (macos-15)
-    runs-on: macos-15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: swift test (gnomon-helper, darwin, unsigned)
-        working-directory: packages/gnomon-helper/darwin
-        run: swift test
-
   native:
     name: native (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -306,6 +348,15 @@ jobs:
         run: |
           swift build
           .build/debug/gnomon-helper --version
+
+      # Aegis L2 (C6'a2-1): the helper's unit tests, including testSharedBindingVectors over the shared decision.sign
+      # vectors (packages/gnomon-contracts/test/fixtures/decision-batch-vectors.json). Pure logic, unsigned (no Secure
+      # Enclave, no entitlements). macOS 15: the package's deployment floor (TD-2026-10-22-220), so the test bundle
+      # loads. Folded in from its own job (T-2026-11-30-003): one macOS runner fewer, on the build above.
+      - name: swift test (gnomon-helper, darwin, unsigned)
+        if: runner.os == 'macOS'
+        working-directory: packages/gnomon-helper/darwin
+        run: swift test
 
       # #gnomon-voice-io (TD-2026-10-19-298, V2b): macOS only (AVAudioEngine, CoreAudio, Carbon). Unsigned; the
       # unit tests need no audio hardware, and nothing here opens the mic (--selftest is founder-run, PROBES.md).

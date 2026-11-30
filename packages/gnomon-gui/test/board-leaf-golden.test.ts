@@ -55,7 +55,8 @@ describe('G-DDL-07 leaf goldens (the committed files, every OS)', () => {
 });
 
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('the board leaf in a real Chrome (dev preview fixture)', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('the board leaf in a real Chrome (dev preview fixture)', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => {
     p = await startPreview({ port: 0 });
