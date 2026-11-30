@@ -160,7 +160,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // review (Aegis A1) re-pins it again: a person's undo of their own act pins nothing. The E-fix (T-2026-11-27-006)
   // re-pins 1.2.0 in place (unreleased): the person's undo row carries `undo.prior`, and dim-shape.mjs is rebuilt;
   // its round 2 packs the undo by mark (Aegis I-1) and re-pins in place again
-  'sha256:eb65fd571ea91ee0e17223c0175008ff010f959d7851e45c8e98961351cda927', // packages/gnomon-mods/dimension 1.2.0 (gnomon.dimension)
+  // T-2026-11-29-001 (8.2.4): 1.2.1 adds dim-view `offset` and `truncated.next`, so marks past the limit or the byte
+  // cut can be read. The released 1.2.0 pin stays (superseded, not retired): an existing install keeps its
+  // first-party tier and loads until the person approves the Update card for 1.2.1
+  'sha256:04b15d8a452b98d75223398c34b464f277e8a5909dc2be2e2ec18b872e936b33', // packages/gnomon-mods/dimension 1.2.1 (gnomon.dimension)
+  'sha256:eb65fd571ea91ee0e17223c0175008ff010f959d7851e45c8e98961351cda927', // packages/gnomon-mods/dimension 1.2.0 (superseded by 1.2.1)
   // superseded format-2 pins: an existing install keeps its first-party tier (it is refused at init for its old
   // modAbiId echo, not re-tiered, until `gnomon mod install` refreshes it)
   ...SUPERSEDED_FIRST_PARTY_PINS.keys(),

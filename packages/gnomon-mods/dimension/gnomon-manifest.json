@@ -3,7 +3,7 @@
   "kind": "mod",
   "publisher": "gnomon",
   "name": "dimension",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "abi": "mod-abi:v1",
   "description": "Dimensions (spec §12.7): the one writer of dimension rows. Every op is checked by dim-shape:v1 before it is appended. A person on the Gnomon window draws and undoes through the commands; an attached session's agent reads with dim-view and, while the person lets it edit, draws and changes any mark with dim-draw, and undoes a change it was shown with dim-undo.",
   "provides": {
@@ -18,7 +18,8 @@
           "properties": {
             "dim": { "type": "string", "pattern": "^dim:[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "The board id. Leave out for the board this session has open." },
             "since": { "type": "integer", "minimum": 0, "description": "A seq from an earlier answer: only what changed after it is listed (changes), with the touched marks." },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most marks to list, in z order. Default 200; truncated says how many there are." }
+            "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most marks to list, in z order. Default 200; truncated says how many there are and next, the offset to read on from." },
+            "offset": { "type": "integer", "minimum": 0, "maximum": 1000000, "description": "Marks to skip first, in z order. Pass truncated.next from the last answer to read the marks it left out." }
           }
         }
       },

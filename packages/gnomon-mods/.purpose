@@ -154,6 +154,12 @@ components:
     oracles: [G-DSK-06, G-DSK-07, G-DSK-08]
   dimension-mod:
     description: >-
+      T-2026-11-29-001 (8.2.4, gnomon.dimension 1.2.1): dim-view takes
+      offset (0 to VIEW_OFFSET_MAX, marks to skip in z order) and, when marks
+      remain after the ones sent (past limit or the byte cut), answers
+      truncated {nodes, next}: next is the offset that reads on. Re-pinned
+      1.2.1 in FIRST_PARTY_PACKAGE_HASHES; the released 1.2.0 pin stays,
+      superseded (existing installs keep their tier until the Update card).
       S1.4 E-fix round 2 (Aegis I-1, Arky R1, Aegis N-3): undoCore packs the
       undo BY MARK (plan.marks; a mark that fits no row alone is
       skipped.refused), and writes prior only on the person's OWN undo.

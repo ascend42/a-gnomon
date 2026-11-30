@@ -612,7 +612,12 @@ describe('#dimension-mod E1 item 6: attr beside hash (Aegis G7); change-set ids 
     const big = m.viewAnswer!(mk(true), o) as Res;
     expect(Buffer.byteLength(JSON.stringify(big))).toBeLessThanOrEqual(241 * 1024);
     expect((big.nodes as unknown[]).length).toBeLessThan(500);
-    expect(big.truncated).toEqual({ nodes: 500 });
+    expect(big.truncated).toEqual({ nodes: 500, next: (big.nodes as unknown[]).length });
+    // T-2026-11-29-001: past the byte cut, offset = truncated.next reads on from the first mark left out
+    const next = (big.truncated as { next: number }).next;
+    const on = m.viewAnswer!(mk(true), { ...o, offset: next }) as Res;
+    expect((on.nodes as Array<{ id: string }>)[0]!.id).toBe(ulid(next));
+    expect(Buffer.byteLength(JSON.stringify(on))).toBeLessThanOrEqual(241 * 1024);
   });
 });
 
@@ -1058,7 +1063,7 @@ describe('E1 review group C: the view bound as the bridge sends it (Judge I-3; A
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(240 * 1024 + 1024);
     expect(m.bridgeBytes!(JSON.stringify(v))).toBe(Buffer.byteLength(json));
     expect(fenceBridgeResult('gnomon.dimension', 'dim-view', v)).not.toBeNull();
-    expect(v.truncated).toEqual({ nodes: 500 });
+    expect(v.truncated).toEqual({ nodes: 500, next: (v.nodes as unknown[]).length });
     expect((v.nodes as unknown[]).length).toBeGreaterThan(0);
   });
 
