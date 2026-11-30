@@ -3,8 +3,9 @@ description: >-
   GitHub Actions workflows for the monorepo. paradigm-ci.yml builds and tests the 7.x
   packages on Node 24 (plus a blocking Warpline job); release.yml runs
   changesets on main; warpline-guard.yml is the advisory Warpline Guard
-  self-test; gnomon.yml is the Paradigm 8.0 Gnomon CI. All of them install
-  through .github/actions/install-deps.
+  self-test; gnomon.yml is the Paradigm 8.0 Gnomon CI; rerun-dropped.yml
+  re-runs, once, jobs GitHub dropped for lack of a runner. All but
+  rerun-dropped.yml install through .github/actions/install-deps.
 
 components:
   ci-workflow:
@@ -63,8 +64,27 @@ components:
       time to green allows: on a macOS arm64 capacity shortage GitHub cancels
       an assigned job it cannot acquire after 15 min ("not acquired by Runner
       of type hosted"), which neither timeout-minutes nor the concurrency
-      group causes; re-run the failed jobs. A skipped job reports success, so
-      none is ever left pending.
+      group causes; #rerun-dropped-workflow re-runs those once. A skipped job
+      reports success, so none is ever left pending.
     path: gnomon.yml
     tags: [ci, gnomon, paradigm-8, windows-parity]
+
+  rerun-dropped-workflow:
+    description: >-
+      rerun-dropped.yml ("Re-run dropped jobs") — workflow_run on completed
+      for Gnomon and CI (the only workflows that could ask for macOS; only
+      Gnomon does today). Acts only on attempt 1 of a failure/cancelled run.
+      A non-success job is DROPPED if its check-run annotations contain "not
+      acquired by Runner" (primary) or, as a backup, it is cancelled with 0
+      steps, no runner_name and >= 10 min queued. Any non-success job that is
+      not dropped and actually ran (a runner or an executed step), or is
+      unrecognised, blocks the retry: a real failure is never retried, a
+      human decides. A run superseded by a newer run of the same workflow,
+      branch and event is not re-run. Otherwise POST rerun-failed-jobs once
+      (attempt 2 is never retried, so no loops). Writes a per-job verdict
+      table and the decision to the job summary. ubuntu-latest, permissions
+      actions:write, checks:read, contents:read; no checkout and no action
+      dependencies — it only reads the API with gh, never the head's code.
+    path: rerun-dropped.yml
+    tags: [ci, gnomon, security]
 

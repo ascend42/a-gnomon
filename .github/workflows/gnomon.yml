@@ -43,7 +43,8 @@ concurrency:
 # cancels it 15 minutes later ("The job was not acquired by Runner of type hosted even after multiple attempts").
 # That is neither timeout-minutes, which does not count queue time, nor this concurrency group. Each macOS job asked
 # for is another chance of that, so the run asks for as few as its time to green allows. A cancelled job of that
-# kind is fixed by re-running the failed jobs.
+# kind is fixed by re-running the failed jobs; rerun-dropped.yml does that automatically, once, and only when no job
+# failed for real (it never retries a run with a real test failure).
 jobs:
   changes:
     name: changes
