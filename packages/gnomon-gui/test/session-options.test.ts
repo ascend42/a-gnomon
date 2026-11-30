@@ -3,7 +3,7 @@
  * focus rules and the placement clamp (core/session-options.ts), and the store's "new" word and fields.
  */
 import { describe, expect, it } from 'vitest';
-import { actionsFor, focusAfter, headState, ORPHAN_SENTENCE, outsidePress, placeSheet, readout, removeActionOf, returnTarget, ROW_KEY, sessionUsageOf, shortHsid, STOP_GUARD_MS, type SheetSession } from '../src/core/session-options.js';
+import { actionsFor, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, outsidePress, sheetClock, placeSheet, readout, removeActionOf, returnTarget, ROW_KEY, sessionUsageOf, shortHsid, STOP_GUARD_MS, type SheetSession } from '../src/core/session-options.js';
 import { GuiStore, sessionNote, stateWord } from '../src/core/store.js';
 
 const HS = 'hsid:v1:01JDX4T9ABCDEFGHJKMNA79FC0';
@@ -60,7 +60,10 @@ describe('every state: head and actions', () => {
   });
   it('orphan: "◆ orphaned" in --warn-ink; its sentence has a next step (Mika fix 11)', () => {
     expect(headState(base({ state: 'orphaned', live: false, hidden: true }))).toEqual({ mark: '◆', word: 'orphaned · removed', tone: 'warn' });
-    expect(ORPHAN_SENTENCE).toMatch(/^May still be running\. Gnomon lost track of it when it restarted, so it couldn’t stop it\. next: nothing here can stop it/);
+    // Mika D: two lines, the next step on its own; never a pid
+    expect(ORPHAN_SENTENCE).toBe('May still be running. Gnomon lost track of it when it restarted, so it couldn’t stop it.');
+    expect(ORPHAN_NEXT).toBe('next: nothing here can stop it. If it’s still working, quit its claude process in Activity Monitor.');
+    expect(`${ORPHAN_SENTENCE}${ORPHAN_NEXT}`).not.toMatch(/\bpid\b|\d{3,}/);
   });
   it('live local: Tools and memory… replaces Open board; endpoint and tier in the readout', () => {
     const s = base({ backend: 'local', tools: true, model: 'qwen2.5-coder:14b', endpoint: 'ollama', tier: 2 });
@@ -83,12 +86,20 @@ describe('the readout', () => {
     expect(g.map((x) => x.map((l) => l.label))).toEqual([['folder', 'worktree', 'branch'], ['model', 'run mode'], ['started', 'last', 'turns', 'tokens']]);
     const flat = g.flat();
     expect(flat.find((l) => l.label === 'model')).toMatchObject({ value: 'opus', quiet: ' · claude' });
-    expect(flat.find((l) => l.label === 'started')).toMatchObject({ value: '14:02', quiet: ' · 1h 12m ago' });
-    expect(flat.find((l) => l.label === 'last')).toMatchObject({ value: '15:11', quiet: ' · 3m ago' });
+    expect(flat.find((l) => l.label === 'started')).toMatchObject({ value: sheetClock('2026-11-29T14:02:00.000Z', NOW), quiet: ' · 1h 12m ago' });
+    expect(flat.find((l) => l.label === 'last')).toMatchObject({ value: sheetClock('2026-11-29T15:11:00.000Z', NOW), quiet: ' · 3m ago' });
     expect(flat.find((l) => l.label === 'tokens')).toMatchObject({ value: '184,210', quiet: ' · in 160,950 + out 23,260' });
     const bare = readout(base({ live: false, state: 'ended', lastAt: '2026-11-29T14:40:00.000Z' }), NOW).flat();
     expect(bare.map((l) => l.label)).toEqual(['folder', 'model', 'started', 'last', 'turns']);
     expect(bare.find((l) => l.label === 'started')!.quiet).toBe(' · ran 38m');
+  });
+  it('Mika C: times are LOCAL: hh:mm today, Mon D hh:mm another day, the year only when not this one', () => {
+    const local = (y: number, mo: number, d: number, h: number, mi: number): string => new Date(y, mo, d, h, mi).toISOString();
+    const now = new Date(2026, 10, 29, 15, 14).getTime();
+    expect(sheetClock(local(2026, 10, 29, 9, 5), now)).toBe('09:05');
+    expect(sheetClock(local(2026, 10, 27, 23, 40), now)).toBe('Nov 27 23:40');
+    expect(sheetClock(local(2025, 0, 3, 7, 0), now)).toBe('Jan 3 2025 07:00');
+    expect(sheetClock('nope', now)).toBe('');
   });
   it('the id: first 8 and last 6 of the ULID', () => {
     expect(shortHsid(HS)).toBe('hsid:v1:01JDX4T9…A79FC0');
@@ -137,6 +148,13 @@ describe('the clamp (Mika fix 1)', () => {
       expect(bottom, `row at ${rowTop}`).toBeLessThanOrEqual(700 - 8);
       expect(o.left + o.width).toBeLessThanOrEqual(centre.right - 10);
       expect(o.top).toBeGreaterThanOrEqual(8);
+    }
+  });
+  it('Mika A: the top never rises above the chat head’s bottom + 8 (its keys end at y≈84 at 1024)', () => {
+    for (const rowTop of [44, 60, 90]) {
+      const o = placeSheet({ desk, rail, centre, composerTop: 700, headBottom: 84, row: { left: 0, top: rowTop, right: 260, bottom: rowTop + 28 }, railView: rail, height: 520 });
+      expect(desk.top + o.top, `row at ${rowTop}`).toBeGreaterThanOrEqual(84 + 8);
+      expect(desk.top + o.top + Math.min(520, o.maxHeight)).toBeLessThanOrEqual(700 - 8);
     }
   });
   it('left = rail + 10, width at most 344; the tab sits on its row, hidden when the row is out of view', () => {

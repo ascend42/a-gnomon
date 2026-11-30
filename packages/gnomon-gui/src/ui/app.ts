@@ -39,7 +39,7 @@ import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
-import { ROW_KEY, sessionUsageOf, type ActionId, type SheetSession } from '../core/session-options.js';
+import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
@@ -398,7 +398,7 @@ function paintChatHead(): void {
   if (s) {
     const g = store.groups().find((x) => x.sessions.some((y) => y.hsid === s.hsid));
     const hue = groupHue(s.repo ?? UNSCOPED, g?.sessions ?? [s]);
-    const started = s.openedAt ? s.openedAt.slice(11, 16) : '';
+    const started = s.openedAt ? sheetClock(s.openedAt, Date.now()) : ''; // Mika C: local time, the sheet's form
     const mins = s.openedAt ? Math.max(0, Math.round((Date.now() - Date.parse(s.openedAt)) / 60_000)) : null;
     const proj = s.repo && s.repo !== UNSCOPED ? s.repo : 'unscoped';
     // Mika (2026-10-23 delta): the project name ellipsizes last and keeps its whole name in the title

@@ -14,7 +14,7 @@
  *   - Stop and Stop and remove take no press in the first STOP_GUARD_MS (Mika Q6).
  */
 import { h, type MiniDoc } from '../core/render.js';
-import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetSession } from '../core/session-options.js';
+import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetSession } from '../core/session-options.js';
 import { trapTab } from './tier-picker.js';
 
 export interface SessionSheetDeps {
@@ -82,7 +82,7 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     sheet.replaceChildren();
     const head = h(doc, 'div', { class: 'sopt-head' },
       h(doc, 'div', { class: 'sopt-hl' },
-        withId(h(doc, 'h2', { class: 'sopt-title', title: m.fullTitle }, m.fullTitle), 'sopt-title'),
+        withId(h(doc, 'h2', { class: 'title sopt-title', title: m.fullTitle }, m.fullTitle), 'sopt-title'),
         withId(h(doc, 'p', { class: 'sopt-state' },
           h(doc, 'span', { class: `pink h${m.hue}`, 'aria-hidden': 'true' }, '■ '),
           `${m.project} · `,
@@ -93,8 +93,8 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const groups = readout(m, d.now());
     const read = h(doc, 'dl', { class: 'sopt-read' },
       ...groups.map((g) => h(doc, 'div', { class: 'rg' }, ...g.flatMap((l) => [h(doc, 'dt', null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.value, l.quiet ? h(doc, 'span', { class: 'q' }, l.quiet) : null)]))),
-      m.orphanMaybeRunning && m.state === 'orphaned' ? h(doc, 'div', { class: 'rg' }, h(doc, 'dt', null, ''), h(doc, 'dd', { class: 'why' }, ORPHAN_SENTENCE)) : null,
-      h(doc, 'div', { class: 'rg' }, h(doc, 'dt', null, 'id'), h(doc, 'dd', { class: 'id' },
+      m.orphanMaybeRunning && m.state === 'orphaned' ? h(doc, 'div', { class: 'rg' }, h(doc, 'dt', null, ''), h(doc, 'dd', { class: 'why' }, h(doc, 'span', { class: 'why-l' }, ORPHAN_SENTENCE), h(doc, 'span', { class: 'why-l why-next' }, ORPHAN_NEXT))) : null,
+      h(doc, 'div', { class: 'rg rg-id' }, h(doc, 'dt', null, 'id'), h(doc, 'dd', { class: 'id' },
         h(doc, 'span', { class: 'idv', title: m.hsid, 'data-idv': '' }, shortHsid(m.hsid)),
         h(doc, 'button', { class: 'key quiet sopt-copy', type: 'button', 'data-sheet-key': 'copy', 'aria-label': COPY_WORDS.aria }, d.now() < copiedUntil ? COPY_WORDS.done : COPY_WORDS.key))),
     );
@@ -111,7 +111,7 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
         ...(a.busy ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}),
       }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note' }, a.note), `sopt-n-${a.id}`)));
     }
-    sheet.append(head as unknown as Node, h(doc, 'div', { class: 'sopt-body' }, read, list) as unknown as Node, h(doc, 'div', { class: 'sopt-tab', 'aria-hidden': 'true' }) as unknown as Node);
+    sheet.append(head as unknown as Node, h(doc, 'div', { class: 'sopt-body' }, read) as unknown as Node, list as unknown as Node, h(doc, 'div', { class: 'sopt-tab', 'aria-hidden': 'true' }) as unknown as Node);
     if (cur) {
       const want = keepFocus === 'close' || keepFocus === 'copy' ? null : focusAfter((keepFocus as ActionId | null) ?? cur.focus, acts);
       cur.focus = want;
@@ -126,7 +126,7 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const key = d.rail.querySelector(optSel(cur.hsid));
     const row = key?.closest('.srow') ?? null;
     // the natural height with its borders, rounded up (a fraction of a pixel must never reach the composer)
-    const out = placeSheet({ desk: box(d.desk), rail: box(d.rail.closest('.pane') ?? d.rail), centre: box(d.centre), composerTop: Math.floor(box(d.composer).top), row: row ? box(row) : null, railView: box(d.rail), height: Math.ceil(sheet.scrollHeight + sheet.offsetHeight - sheet.clientHeight) });
+    const out = placeSheet({ desk: box(d.desk), rail: box(d.rail.closest('.pane') ?? d.rail), centre: box(d.centre), composerTop: Math.floor(box(d.composer).top), headBottom: Math.ceil(box(d.centre.querySelector('.pane-head') ?? d.centre).bottom), row: row ? box(row) : null, railView: box(d.rail), height: Math.ceil(sheet.scrollHeight + sheet.offsetHeight - sheet.clientHeight) });
     sheet.style.left = `${out.left}px`;
     sheet.style.top = `${out.top}px`;
     sheet.style.width = `${out.width}px`;

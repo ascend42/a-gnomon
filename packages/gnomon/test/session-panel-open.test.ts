@@ -5,6 +5,7 @@
  * leaves the field out (never a guess). Never the real claude.
  */
 import { generateKeyPairSync } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -65,6 +66,21 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-panel K1: session.open{branch} at spaw
     expect(row.branch).toBe('fix/session-panel');
     fs.writeFileSync(path.join(w.cwd, '.git', 'HEAD'), `${'c'.repeat(40)}\n`);
     const b = await r.open({});
+    expect('branch' in r.rowsOf('session.open', b.hsid)[0]!.payload).toBe(false);
+  }, 60_000);
+  it('Aegis I-1: an unreadable HEAD, or a FIFO HEAD, never fails or stalls the open: it opens with no branch', async () => {
+    const r = rig();
+    const head = path.join(w.cwd, '.git', 'HEAD');
+    fs.writeFileSync(head, 'ref: refs/heads/main\n');
+    fs.chmodSync(head, 0o000);
+    const a = await r.open({});
+    expect(a.hsid).toMatch(/^hsid:/);
+    expect('branch' in r.rowsOf('session.open', a.hsid)[0]!.payload).toBe(false);
+    fs.rmSync(head, { force: true });
+    execFileSync('mkfifo', [head]);
+    const t0 = Date.now();
+    const b = await r.open({});
+    expect(Date.now() - t0).toBeLessThan(20_000);
     expect('branch' in r.rowsOf('session.open', b.hsid)[0]!.payload).toBe(false);
   }, 60_000);
 });

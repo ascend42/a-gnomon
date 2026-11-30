@@ -55,7 +55,8 @@ describe('K1: gitBranch (session.open{branch} at spawn)', () => {
   });
 });
 
-const POSIX = process.platform !== 'win32';
+// FIFOs, symlinks and modes are POSIX facts; on win32 those cases do not apply (the bound and the null still do)
+const POSIX = path.sep === '/';
 const ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 describe('K1 Aegis I-1: the pointer reads are bounded and can never fail or stall an open', () => {
   it.skipIf(!POSIX)('a FIFO HEAD returns null at once (never blocks the kernel)', () => {

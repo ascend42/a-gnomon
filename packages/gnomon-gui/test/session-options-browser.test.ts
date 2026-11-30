@@ -97,8 +97,8 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
   }, 120_000);
 
   it('the clamp at 1024×768: the sheet never covers the send key, the composer or a stack card, from any row', async () => {
-    const geo = `(() => { const s = document.getElementById('session-options').getBoundingClientRect(); const send = document.getElementById('composer-send').getBoundingClientRect(); const comp = document.getElementById('composer').getBoundingClientRect(); const stack = document.getElementById('pane-stack').getBoundingClientRect(); return { bottom: s.bottom, sendTop: send.top, compTop: comp.top, right: s.right, stackLeft: stack.left, h: s.height }; })()`;
-    const rows = [ATELIER, PAST];
+    const geo = `(() => { const s = document.getElementById('session-options').getBoundingClientRect(); const send = document.getElementById('composer-send').getBoundingClientRect(); const comp = document.getElementById('composer').getBoundingClientRect(); const head = document.querySelector('#pane-transcript .pane-head').getBoundingClientRect(); const acts = document.querySelector('#session-options .sopt-acts'); const body = document.querySelector('#session-options .sopt-body'); const stack = document.getElementById('pane-stack').getBoundingClientRect(); return { top: s.top, headBottom: head.bottom, actsScroll: acts.scrollHeight > acts.clientHeight + 1, actsInBody: body.contains(acts), bottom: s.bottom, sendTop: send.top, compTop: comp.top, right: s.right, stackLeft: stack.left, h: s.height }; })()`;
+    const rows = [hsidOf('active atelier'), WARPLINE, PAST];
     for (const h of rows) {
       const a = await real([
         { press: '#session-list [data-past-toggle]' }, { wait: 150 },
@@ -109,6 +109,9 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
       expect(a.g.bottom, h).toBeLessThan(a.g.sendTop);
       expect(a.g.right, h).toBeLessThanOrEqual(a.g.stackLeft);
       expect(a.g.h, h).toBeGreaterThan(100);
+      expect(a.g.top, h).toBeGreaterThanOrEqual(a.g.headBottom + 8 - 0.5); // Mika A: never over the chat head
+      expect(a.g.actsInBody, h).toBe(false); // the verbs never scroll
+      expect(a.g.actsScroll, h).toBe(false);
     }
   }, 180_000);
 
@@ -152,7 +155,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
     expect(a.ended.acts).toEqual(['open-chat', 'open-board', 'rename', 'remove']);
     expect(a.orphan.head).toMatch(/· ◆ orphaned · removed$/);
     expect(a.orphan.acts).toEqual(['restore', 'open-chat', 'rename']);
-    expect(a.why).toMatch(/^May still be running\..* next: /);
+    expect(a.why).toMatch(/^May still be running\..*it\.next: nothing here can stop it\./); // two block lines (Mika D)
   }, 180_000);
 
   it('screenshots: the sheet day and night at 1280 and 1024', async () => {
@@ -160,6 +163,9 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
       await real([{ move: row(ATELIER) }, { press: opt(ATELIER) }, { wait: 300 }], { theme, width, height: width === 1024 ? 768 : 800, shot: `live-${theme}-${width}` });
       await real([{ press: '#session-list [data-past-toggle]' }, { wait: 150 }, { move: row(PAST) }, { press: opt(PAST) }, { wait: 300 }], { theme, width, height: width === 1024 ? 768 : 800, shot: `ended-${theme}-${width}` });
       await real([{ move: row(WARPLINE) }, { wait: 150 }], { theme, width, height: width === 1024 ? 768 : 800, shot: `rowhover-${theme}-${width}` });
+      // Mika F: the orphaned + removed sheet, and a keyboard-opened sheet with its focus ring
+      await real([{ press: '#session-list [data-removed-toggle]' }, { wait: 150 }, { read: `(document.querySelector('${row(REMOVED_ORPHAN)}').focus(), 1)`, as: 'f' }, { key: 'F10', shift: true }, { wait: 300 }], { theme, width, height: width === 1024 ? 768 : 800, shot: `orphan-removed-${theme}-${width}` });
+      await real([{ read: `(document.querySelector('${row(ATELIER)}').focus(), 1)`, as: 'f' }, { key: 'F10', shift: true }, { wait: 200 }, { key: 'ArrowDown' }, { wait: 150 }], { theme, width, height: width === 1024 ? 768 : 800, shot: `keyboard-${theme}-${width}` });
     }
   }, 300_000);
 });

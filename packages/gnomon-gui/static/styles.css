@@ -2170,7 +2170,7 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-tether { position: absolute; z-index: 31; height: 1px; background: var(--key-edge); pointer-events: none; }
 .sopt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 12px 8px 14px; }
 .sopt-hl { min-width: 0; }
-.sopt-title { margin: 0; font-size: var(--fs-title); font-weight: inherit; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.sopt-title { margin: 0; font-size: var(--fs-title); line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 [data-theme="night"] .sopt-title { font-size: var(--fs-reading); }
 .sopt-state { margin: 2px 0 0; font-size: var(--fs-control); color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sopt-state .st { color: var(--ink); font-weight: 500; }
@@ -2178,7 +2178,8 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-state .st.warn { color: var(--warn-ink); }
 .sopt-close { flex: none; }
 /* the readout: the CLI's instrument voice; aligned lower-case words in a 64px gutter, values in --ink2, groups by space */
-.sopt-body { overflow-y: auto; min-height: 0; }
+.sopt-body { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.sopt-acts { flex: none; } /* Mika A: only the readout scrolls; the verbs never do */
 .sopt-read { margin: 0; padding: 2px 12px 10px 14px; }
 .sopt-read .rg { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; }
 .sopt-read .rg + .rg { margin-top: 8px; }
@@ -2189,6 +2190,8 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-read dd.id .idv { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sopt-read dd.id .key { flex: none; min-height: var(--key-h); height: var(--key-h); padding: 0 6px; font-size: var(--fs-label); }
 .sopt-read dd.why { color: var(--warn-ink); white-space: normal; font-size: var(--fs-control); line-height: 1.45; }
+.sopt-read dd.why .why-l { display: block; } /* Mika D: the sentence, then next: on its own line */
+.sopt-read .rg-id dt { line-height: var(--key-h); } /* Mika E: the label level with its value and copy key */
 /* the verbs: the menu's own rows (name, note, kbd); the danger pair last under the menu rule; ink, never vermilion */
 .sopt-acts { display: flex; flex-direction: column; gap: 0; padding: 4px; border-top: 1px solid var(--rule); }
 .sopt-acts .mode-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; width: 100%; min-height: var(--key-h); align-items: baseline; }

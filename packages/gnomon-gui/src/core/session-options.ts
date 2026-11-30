@@ -36,7 +36,9 @@ export const COPY_WORDS = {
   selected: 'Selected the session id: press ⌘C to copy it',
 } as const;
 /** Mika fix 11: what the person can do about a session the kernel lost track of (no verb here can stop it). */
-export const ORPHAN_SENTENCE = 'May still be running. Gnomon lost track of it when it restarted, so it couldn’t stop it. next: nothing here can stop it; if it is still working, quit its claude process in Activity Monitor.';
+export const ORPHAN_SENTENCE = 'May still be running. Gnomon lost track of it when it restarted, so it couldn’t stop it.';
+/** Mika D: the orphan's next step, on its own line (never a pid). */
+export const ORPHAN_NEXT = 'next: nothing here can stop it. If it’s still working, quit its claude process in Activity Monitor.';
 
 export type ActionId = 'open-chat' | 'open-board' | 'tools' | 'rename' | 'stop' | 'stopping' | 'stop-remove' | 'remove' | 'restore';
 export interface SheetAction {
@@ -138,8 +140,21 @@ export function spanWords(ms: number): string {
   if (h < 24) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
-/** hh:mm of an ISO time, as the chat head's "started" reads it. */
-const clock = (iso: string): string => iso.slice(11, 16);
+/**
+ * Mika C: a time in LOCAL time, in the dimension list's form (board-open listTime): `hh:mm` today, otherwise
+ * `Mon D hh:mm` (and the year when it is not this year). The chat head's "started" uses it too.
+ */
+export function sheetClock(iso: string, now: number): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const d = new Date(t);
+  const n = new Date(now);
+  const two = (v: number): string => String(v).padStart(2, '0');
+  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return hm;
+  const md = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`;
+  return `${md}${d.getFullYear() === n.getFullYear() ? '' : ` ${d.getFullYear()}`} ${hm}`;
+}
 const ago = (iso: string, now: number): string => {
   const ms = now - Date.parse(iso);
   return ms < 60_000 ? 'just now' : `${spanWords(ms)} ago`;
@@ -169,9 +184,9 @@ export function readout(s: SheetSession, now: number): ReadLine[][] {
   const when: ReadLine[] = [];
   if (s.openedAt) {
     const ran = !s.live && s.lastAt ? Date.parse(s.lastAt) - Date.parse(s.openedAt) : NaN;
-    when.push({ label: 'started', value: clock(s.openedAt), quiet: Number.isFinite(ran) ? ` · ran ${spanWords(ran)}` : ` · ${ago(s.openedAt, now)}` });
+    when.push({ label: 'started', value: sheetClock(s.openedAt, now), quiet: Number.isFinite(ran) ? ` · ran ${spanWords(ran)}` : ` · ${ago(s.openedAt, now)}` });
   }
-  if (s.lastAt) when.push({ label: 'last', value: clock(s.lastAt), quiet: ` · ${ago(s.lastAt, now)}` });
+  if (s.lastAt) when.push({ label: 'last', value: sheetClock(s.lastAt, now), quiet: ` · ${ago(s.lastAt, now)}` });
   if (s.turns !== null) when.push({ label: 'turns', value: String(s.turns) });
   if (s.usage) when.push({ label: 'tokens', value: n(s.usage.tokens), quiet: ` · in ${n(s.usage.input)} + out ${n(s.usage.output)}` });
   return [where, how, when].filter((g) => g.length);
@@ -195,18 +210,21 @@ export interface Box {
 }
 /**
  * Placement (Luna; Mika fix 1), in the desk's coordinates: left = the rail's right edge + 10; width at most SHEET_W and
- * never over the stack (centre.right − left − 10); top = row top − 12, kept 8px inside the desk; the bottom clamped
+ * never over the stack (centre.right − left − 10); top = row top − 12, never above the chat head's bottom + 8 (Mika A)
+ * nor 8px inside the desk; the bottom clamped
  * 8px above the composer (the board precedent: the composer is never under a leaf), the body scrolls.
  * `tab`: where the row's 2px tab sits on the sheet's edge (null when the row is out of the sheet's height or unseen).
  */
-export function placeSheet(o: { desk: Box; rail: Box; centre: Box; composerTop: number; row: Box | null; railView: Box; height: number }): { left: number; top: number; width: number; maxHeight: number; tab: { top: number; height: number } | null } {
+export function placeSheet(o: { desk: Box; rail: Box; centre: Box; composerTop: number; headBottom?: number; row: Box | null; railView: Box; height: number }): { left: number; top: number; width: number; maxHeight: number; tab: { top: number; height: number } | null } {
   const left = o.rail.right - o.desk.left + 10;
   const width = Math.max(0, Math.min(SHEET_W, o.centre.right - o.desk.left - left - 10));
   const floor = o.composerTop - o.desk.top - 8;
-  const maxHeight = Math.max(0, floor - 8);
+  // Mika A: never over the chat head's keys (its bottom + 8), nor the desk's top 8px
+  const ceil = Math.max(8, o.headBottom !== undefined ? o.headBottom - o.desk.top + 8 : 8);
+  const maxHeight = Math.max(0, floor - ceil);
   const h = Math.min(o.height, maxHeight);
-  const want = o.row ? o.row.top - o.desk.top - 12 : 8;
-  const top = Math.max(8, Math.min(want, floor - h));
+  const want = o.row ? o.row.top - o.desk.top - 12 : ceil;
+  const top = Math.max(ceil, Math.min(want, floor - h));
   let tab: { top: number; height: number } | null = null;
   if (o.row && o.row.bottom > o.railView.top && o.row.top < o.railView.bottom) {
     const rt = o.row.top - o.desk.top - top;
