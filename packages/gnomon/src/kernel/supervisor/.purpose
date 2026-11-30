@@ -703,7 +703,8 @@ components:
       first-party Paradigm MCP server, SupervisorOptions.firstPartyMcp from
       McpServerCards.firstPartyServed, plus FIRST_PARTY_READ_OPS keyed on tool
       AND op) and mode:ask:outside-read (Read/Glob/Grep realpath'd under
-      another Gnomon repo root, /usr, /opt/homebrew, the global node prefix or
+      another Gnomon repo root, /usr, /opt/homebrew, the global node prefix (POSIX bin/node + lib/node_modules; win32 node.exe with
+      node_modules beside it, nodePrefixDirs) or
       ~/.claude/plans; never a dot-path under $HOME, .env*, a keychain).
       Aegis #158 M2: Glob/Grep only under the system places (/usr,
       /opt/homebrew, the node prefix); another repo root or ~/.claude/plans
