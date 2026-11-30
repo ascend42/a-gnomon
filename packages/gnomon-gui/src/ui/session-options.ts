@@ -45,6 +45,8 @@ const withId = <T>(el: T, id: string): T => {
   (el as unknown as HTMLElement).id = id;
   return el;
 };
+/** a second press this soon on the ⋯ that opened the sheet is a double click's, not a close */
+const DOUBLE_MS = 400;
 const optSel = (hsid: string): string => `.srow-opt[data-opt="${CSS.escape(hsid)}"]`;
 const rowSel = (hsid: string): string => `button.session-row[data-hsid="${CSS.escape(hsid)}"]`;
 
@@ -123,7 +125,8 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const box = (e: Element): { left: number; top: number; right: number; bottom: number } => e.getBoundingClientRect();
     const key = d.rail.querySelector(optSel(cur.hsid));
     const row = key?.closest('.srow') ?? null;
-    const out = placeSheet({ desk: box(d.desk), rail: box(d.rail.closest('.pane') ?? d.rail), centre: box(d.centre), composerTop: box(d.composer).top, row: row ? box(row) : null, railView: box(d.rail), height: sheet.scrollHeight });
+    // the natural height with its borders, rounded up (a fraction of a pixel must never reach the composer)
+    const out = placeSheet({ desk: box(d.desk), rail: box(d.rail.closest('.pane') ?? d.rail), centre: box(d.centre), composerTop: Math.floor(box(d.composer).top), row: row ? box(row) : null, railView: box(d.rail), height: Math.ceil(sheet.scrollHeight + sheet.offsetHeight - sheet.clientHeight) });
     sheet.style.left = `${out.left}px`;
     sheet.style.top = `${out.top}px`;
     sheet.style.width = `${out.width}px`;
@@ -202,8 +205,10 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const present = (x: string): boolean => !!d.rail.querySelector(rowSel(x));
     const t = returnTarget(was.hsid, order, present);
     if (!t) return;
-    const el = t === was.hsid && was.opener === 'opt' ? d.rail.querySelector<HTMLElement>(optSel(t)) : d.rail.querySelector<HTMLElement>(rowSel(t));
-    el?.focus({ preventScroll: true });
+    const key = t === was.hsid && was.opener === 'opt' ? d.rail.querySelector<HTMLElement>(optSel(t)) : null;
+    key?.focus({ preventScroll: true });
+    // the ⋯ shows only on hover or focus: when it could not take focus (the pointer is elsewhere), its row does
+    if (!key || d.doc.activeElement !== key) d.rail.querySelector<HTMLElement>(rowSel(t))?.focus({ preventScroll: true });
   }
 
   const guarded = (id: ActionId): boolean => (id === 'stop' || id === 'stop-remove') && !!cur && d.now() - cur.at < STOP_GUARD_MS;
@@ -283,6 +288,9 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     e.preventDefault();
     e.stopPropagation();
     swallowClick = true;
+    // the second press of a double click on the ⋯ that just opened it keeps it open (Mika fix 3: detail > 1 is ignored)
+    const own = (e.target as HTMLElement | null)?.closest?.('[data-opt]') as HTMLElement | null;
+    if (own?.dataset.opt === cur.hsid && d.now() - cur.at < DOUBLE_MS) return;
     close(true);
   }, true);
   d.doc.addEventListener('mousedown', (e) => {

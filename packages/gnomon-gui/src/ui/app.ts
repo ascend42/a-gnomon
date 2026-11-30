@@ -4885,7 +4885,7 @@ function wire(): void {
   // #gui-session-options: right-click (Control-click on the Mac) on a row opens its sheet, never the browser's menu
   $('session-list').addEventListener('contextmenu', (e) => {
     const w = (e.target as HTMLElement).closest('.srow') as HTMLElement | null;
-    const hsid = w?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt;
+    const hsid = w?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt ?? (w?.classList.contains('is-removed') ? w.querySelector<HTMLElement>('button[data-hsid]')?.dataset.hsid : undefined);
     if (!hsid || !e.isTrusted) return;
     e.preventDefault();
     sessionSheet?.open(hsid, 'row', 'first');
@@ -4924,7 +4924,8 @@ function wire(): void {
     // #gui-session-options: ⇧F10 and the ContextMenu key on a row or its ⋯ open the sheet on its first verb
     const k = e as KeyboardEvent;
     const t0 = e.target as HTMLElement;
-    const optHsid = t0.dataset?.opt ?? (t0.closest('.srow')?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt);
+    // (a removed row has Restore, not ⋯: its row button opens the sheet too, Restore first)
+    const optHsid = t0.dataset?.opt ?? t0.closest('.srow')?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt ?? t0.closest('.srow.is-removed')?.querySelector<HTMLElement>('button[data-hsid]')?.dataset.hsid;
     if (!renaming && optHsid && t0.tagName === 'BUTTON' && ((k.key === 'F10' && k.shiftKey && !k.metaKey && !k.ctrlKey && !k.altKey) || k.key === 'ContextMenu')) {
       e.preventDefault();
       return sessionSheet?.open(optHsid, t0.dataset.opt ? 'opt' : 'row', 'first');

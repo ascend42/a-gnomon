@@ -344,7 +344,7 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extr
   // today's boot
   c.add(T('13:00'), 'daemon.start', { version: '8.0.0', pid: 4242 });
   c.add(T('13:00:01'), 'socket.web.listen', { port: 7311 });
-  for (const a of ACTIVE) c.add(a.key === 'atelier' ? T('13:30') : a.key === 'warpline' ? T('13:40') : a.key === 'billing' ? T('13:58') : a.key === 'ledgerette' ? T('14:02') : T('14:03'), 'session.open', { hsid: a.hsid, backend: 'claude', model: o.model && a.key === 'billing' ? 'haiku' : 'claude', cwd: a.cwd }, { session: a.hsid, repo: a.repo });
+  for (const a of ACTIVE) c.add(a.key === 'atelier' ? T('13:30') : a.key === 'warpline' ? T('13:40') : a.key === 'billing' ? T('13:58') : a.key === 'ledgerette' ? T('14:02') : T('14:03'), 'session.open', { hsid: a.hsid, backend: 'claude', model: o.model && a.key === 'billing' ? 'haiku' : 'claude', cwd: a.cwd, ...(a.key === 'atelier' ? { branch: 'fix/gnomon-session-panel' } : {}) }, { session: a.hsid, repo: a.repo });
   const on = (key: string, at: string, kind: string, payload: Record<string, unknown>, principal?: string): void => {
     const a = A(key);
     c.add(at, kind, { hsid: a.hsid, ...payload }, { session: a.hsid, repo: a.repo, ...(principal ? { principal } : {}) });
@@ -961,7 +961,7 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'reply-show-only': talkFixture('reply-show-only', 'Table talk in Show only: the spoken part is shown, not played (voice input stays on)', 'spoken', 'show'),
   'reply-show-ladder': talkFixture('reply-show-ladder', 'The voice pill open in Show only: the replies row in the ladder', 'spoken', 'show', 'voice-ladder'),
   // #gui-session-hide (8.2:session-hide): three sessions removed; "Show removed (3)" at the foot; ledgerette's card stays
-  'sessions-removed': fixture('sessions-removed', 'Sessions removed from the sidebar: "Show removed (3)" at the foot (an orphan that may still be running, a failed session whose card still waits, a past one); the stack is unchanged', deskChain({ removed: true }), { ...statusOf(VOICE_RUNNING), sessionsHidden: REMOVED_LIST() }, BILLING),
+  'sessions-removed': fixture('sessions-removed', 'Sessions removed from the sidebar: "Show removed (3)" at the foot (an orphan that may still be running, a failed session whose card still waits, a past one); the stack is unchanged', deskChain({ removed: true }), { ...statusOf(VOICE_RUNNING), sessionsHidden: REMOVED_LIST(), sessions: { n: 0, list: [{ hsid: hsidOf('active atelier'), usage: { tokens: 184210, input: 160950, output: 23260 } }] } }, BILLING),
   'offer-slip': fixture('offer-slip', 'The Desk: a margin slip from mod:constellation under the billing reply', deskChain({ offer: 'slip' }), statusOf(VOICE_RUNNING), BILLING),
   'offer-armed': fixture('offer-armed', 'The slip armed by a first press: "takes: … · ↵ to open"', deskChain({ offer: 'slip' }), statusOf(VOICE_RUNNING), BILLING, false, { open: 'offer-armed' }),
   'offer-muted': fixture('offer-muted', '"not now" on mod:neurons: a trace, and its next offer stays quiet (L4)', deskChain({ offer: 'muted' }), statusOf(VOICE_RUNNING), BILLING),

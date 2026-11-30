@@ -2163,7 +2163,7 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
    focus, no scrim. The open row keeps its own fill: the open state is the pressed ⋯ and the tether (Mika fix 10). ── */
 .srow > .srow-opt[aria-expanded="true"] { background: var(--fold); box-shadow: none; }
 .sessions > .list.sopt-room { padding-bottom: 50vh; } /* Mika fix 1: room to scroll a low row into the sheet's reach */
-.sopt { position: absolute; z-index: 30; width: 344px; display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--key-edge); border-radius: var(--radius); box-shadow: var(--sheet-shadow); font-size: var(--fs-control); line-height: 1.45; }
+.sopt { position: absolute; z-index: 30; box-sizing: border-box; width: 344px; display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--key-edge); border-radius: var(--radius); box-shadow: var(--sheet-shadow); font-size: var(--fs-control); line-height: 1.45; }
 .sopt[hidden] { display: none; }
 /* the device: a 2px ink tab on the sheet's left edge exactly the row's height, and one hairline from the ⋯ key to it */
 .sopt-tab { position: absolute; left: -1px; width: 2px; background: var(--key-edge); pointer-events: none; }
