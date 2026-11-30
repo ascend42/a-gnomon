@@ -24,6 +24,10 @@ import { createModHostForTest, unsandboxedModLauncher } from '../src/kernel/test
 import { ModChannel } from '../src/kernel/modhost/channel.js';
 import { EXAMPLE_MOD, host, install, PROBE_SOURCE, probeManifest, rig, writeModFolder, type Rig } from './mod-helpers.js';
 import { appendGrantRow, effectiveInstall, readGrants } from '../src/kernel/manifest/index.js';
+import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
+import { writePause } from '../src/kernel/modhost/control.js';
+import { DOWN_NOTE } from '../src/kernel/modhost/host.js';
+import { ModsAdmin } from '../src/kernel/modhost/mods-admin.js';
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -524,11 +528,209 @@ describe('relay admission (Aegis F1) and in-flight cap (F2), round 2', () => {
     expect(h.watching()).toEqual([]);
   }, 120_000); // four crash/respawn cycles: windows-latest spawns node far slower than macOS
 
-  // T-2026-11-30-004 (Aegis, medium): a crash of a RESTARTED child while its start is still in init counts a restart in
-  // #onExit, whose #launch then returns that same dying start; the mod is left restarts=3, running=[], down=[] (no
-  // relaunch, no restart-cap row). Never assert that state. Expected once fixed: the mod ends DOWN, with a mod.health
-  // { ok: false, why: 'restart-cap' } row, and a relay admit is refused DOWN.
-  it.todo('T-2026-11-30-004: a restarted child that crashes during init at the cap leaves the mod down with a restart-cap row (never neither running nor down)');
+});
+
+/**
+ * T-2026-11-30-004 (Aegis, medium): a restarted child that failed in init left the mod neither running nor down
+ * (path A: #onExit counted a slot and #launch handed back the dying start, whose rejection was swallowed; path B: an
+ * init rejected before the exit set `stopping`, so nothing counted it). Every wait here is on a logged row (the rig's
+ * emit resolves it), never a sleep; a wait that times out throws.
+ */
+describe('a restart that fails in init (T-2026-11-30-004)', () => {
+  type Row = { kind: string; payload: Record<string, unknown> };
+  const MODE_PREFIX = "import { serveMod } from './gnomon-mod-sdk.mjs';";
+  /** The probe, steered by a mode file read at load: ok | crash-in-init | crash-in-init-once | init-error | init-hang. */
+  const modalSource = (modeFile: string): string =>
+    PROBE_SOURCE.replace(
+      MODE_PREFIX,
+      `${MODE_PREFIX}
+const MODE_FILE = ${JSON.stringify(modeFile)};
+const mode = (() => { try { return fs.readFileSync(MODE_FILE, 'utf8').trim(); } catch { return 'ok'; } })();
+fs.writeFileSync(MODE_FILE + '.pid', String(process.pid));
+if (mode === 'crash-in-init-once') fs.writeFileSync(MODE_FILE, 'ok');
+// the first stdin data is the host's init request: exit before any answer (registered before serveMod's reader)
+if (mode.startsWith('crash-in-init')) process.stdin.once('data', () => process.exit(5));
+if (mode === 'init-error') process.stdin.on('data', (b) => { for (const l of String(b).split('\\n')) { if (!l.trim()) continue; const m = JSON.parse(l); if (m.method === 'init') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'init refused' } }) + '\\n'); } });
+if (mode === 'init-hang') process.stdin.resume();
+const SERVE = mode === 'ok' || mode.startsWith('crash-in-init');`,
+    ).replace('serveMod({\n  views', 'if (SERVE) serveMod({\n  views');
+
+  async function modal(opts: { launcher?: typeof unsandboxedModLauncher; callTimeoutMs?: number; startWith?: string; linked?: boolean } = {}) {
+    const r = rig();
+    cleanups.push(r.cleanup);
+    const modeFile = path.join(r.root, 'mode');
+    const setMode = (m: string): void => fs.writeFileSync(modeFile, m);
+    setMode(opts.startWith ?? 'ok');
+    // no egress grant: no proxy, so a refused start settles without socket I/O
+    const folder = writeModFolder(path.join(r.root, 'src', 'acme.probe'), probeManifest(), modalSource(modeFile));
+    install(r, folder, opts.linked ? { via: 'linked' } : {});
+    const waits: Array<{ f: (e: Row) => boolean; done: () => void }> = [];
+    const emit = (kind: string, payload: Record<string, unknown>): void => {
+      const e = { kind, payload };
+      r.events.push(e);
+      for (const w of [...waits]) if (w.f(e)) w.done();
+    };
+    /** Resolves once `n` rows match (counting rows already logged); throws after `ms`. */
+    const rows = (f: (e: Row) => boolean, n: number, what: string, ms = 30_000): Promise<void> =>
+      new Promise((res, rej) => {
+        let seen = r.events.filter(f).length;
+        if (seen >= n) return res();
+        const t = setTimeout(() => rej(new Error(`T-004: timed out waiting for ${what}: restarts=${h.restarts('acme.probe')} running=${JSON.stringify(h.running())} down=${JSON.stringify(h.down())}`)), ms);
+        const w = {
+          f,
+          done: () => {
+            if (++seen < n) return;
+            clearTimeout(t);
+            waits.splice(waits.indexOf(w), 1);
+            res();
+          },
+        };
+        waits.push(w);
+      });
+    const { h } = host(r, { launcher: opts.launcher ?? unsandboxedModLauncher }, { emit, ...(opts.callTimeoutMs ? { callTimeoutMs: opts.callTimeoutMs } : {}) });
+    cleanups.push(() => h.stopAll());
+    /** The live child's pid, as it wrote it at load. */
+    const pid = (): number => Number(fs.readFileSync(`${modeFile}.pid`, 'utf8'));
+    return { r, h, setMode, rows, pid, folder };
+  }
+  const health = (why?: string) => (e: Row) => e.kind === 'mod.health' && (why === undefined ? e.payload.ok === true && e.payload.why === undefined : e.payload.why === why);
+  /** Drain the microtask queue and one I/O turn (not a timed wait): a loop that ended stays ended. */
+  const settled = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) await new Promise((res) => setImmediate(res));
+  };
+
+  it('path A: a restarted child that crashes in init is counted and retried, and comes back running', async () => {
+    const { r, h, setMode, rows } = await modal();
+    await h.start('acme.probe');
+    setMode('crash-in-init-once');
+    await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
+    await rows(health(), 2, 'the second mod.health{ok:true} (the retried restart)');
+    expect(h.running()).toEqual(['acme.probe']);
+    expect(h.restarts('acme.probe')).toBe(2); // the crash, then the init crash
+    expect(h.down()).toEqual([]);
+    expect(r.events.filter(health('init-failed')).length).toBe(1);
+  }, 60_000);
+
+  it('a mod that crashes in init on every restart ends DOWN with a restart-cap row (never "stopped" without a reason); an operator start lifts it', async () => {
+    const { r, h, setMode, rows } = await modal();
+    await h.start('acme.probe');
+    setMode('crash-in-init');
+    await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
+    await rows(health('restart-cap'), 1, 'mod.health{restart-cap}');
+    expect(h.restarts('acme.probe')).toBe(3);
+    expect(h.running()).toEqual([]);
+    expect(h.down()).toEqual(['acme.probe']);
+    expect(r.events.filter(health('init-failed')).length).toBe(3); // one row per failed attempt
+    expect(h.inspect('acme.probe')).toMatchObject({ state: 'down', why: 'restart-cap' });
+    expect(h.status()).toMatchObject({ down: ['acme.probe'] });
+    // the Mods panel state line: the host-composed reason, never a bare "stopped"
+    const admin = new ModsAdmin({ home: r.home, trust: r.auth, host: h, scan: async () => undefined, scanConfig: async () => undefined, firstPartyRoot: null });
+    expect(admin.status().installed.find((m) => m.name === 'acme.probe')).toMatchObject({ state: 'stopped', note: DOWN_NOTE });
+    expect(DOWN_NOTE).toBe('down after 3 restarts in 10 minutes. Start brings it back');
+    expect((await refused(h.admit('acme.probe'))).modCode).toBe('DOWN');
+    setMode('ok');
+    expect(await h.start('acme.probe')).toMatchObject({ state: 'running' });
+    expect(h.down()).toEqual([]);
+  }, 60_000);
+
+  it('path B: an init answered with an error (rejected before the exit) is counted the same, and ends DOWN', async () => {
+    const { r, h, setMode, rows } = await modal();
+    await h.start('acme.probe');
+    setMode('init-error');
+    await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
+    await rows(health('restart-cap'), 1, 'mod.health{restart-cap}');
+    // path B ordering: the host stopped each live child itself (stopping set before its exit)
+    expect(r.events.filter((e) => e.kind === 'mod.stopped' && e.payload.reason === 'init-failed').length).toBe(3);
+    expect(h.restarts('acme.probe')).toBe(3);
+    expect(h.down()).toEqual(['acme.probe']);
+    expect(h.running()).toEqual([]);
+  }, 60_000);
+
+  it('path B: an init that hangs past its timeout is counted (no restart from inside its own start), and ends DOWN', async () => {
+    const { r, h, setMode, rows } = await modal({ callTimeoutMs: 1_500 });
+    await h.start('acme.probe');
+    setMode('init-hang');
+    await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
+    await rows(health('restart-cap'), 1, 'mod.health{restart-cap}', 45_000);
+    expect(r.events.filter(health('cancel-timeout')).length).toBe(3);
+    expect(h.restarts('acme.probe')).toBe(3);
+    expect(h.down()).toEqual(['acme.probe']);
+    expect(h.running()).toEqual([]);
+  }, 90_000);
+
+  it('the relay admit cap still holds for a mod that crashes in init: 3 relay starts, then DOWN', async () => {
+    const { r, h, rows } = await modal({ startWith: 'crash-in-init' });
+    for (let i = 1; i <= 3; i++) {
+      expect((await refused(h.admit('acme.probe'))).modCode).toBe('CRASHED');
+      expect(h.restarts('acme.probe')).toBe(i); // the admit's slot only: the in-init exit counts nothing more
+    }
+    await rows(health('init-failed'), 3, 'three init-failed rows');
+    await settled();
+    expect(h.restarts('acme.probe')).toBe(3);
+    expect(h.running()).toEqual([]);
+    expect((await refused(h.admit('acme.probe'))).modCode).toBe('DOWN');
+    expect(h.down()).toEqual(['acme.probe']);
+    // Aegis L1: the relay that trips the cap writes the restart-cap row, once (a later DOWN refusal adds none)
+    expect(r.events.filter(health('restart-cap')).length).toBe(1);
+    expect((await refused(h.admit('acme.probe'))).modCode).toBe('DOWN');
+    expect(r.events.filter(health('restart-cap')).length).toBe(1);
+  }, 60_000);
+
+  it('Aegis L2: a linked folder change whose relaunch crashes in init is counted by the same loop and ends DOWN', async () => {
+    const { r, h, setMode, rows, folder } = await modal({ linked: true });
+    await h.start('acme.probe');
+    expect(h.watching()).toEqual(['acme.probe']);
+    setMode('crash-in-init');
+    // a no-op change (same bytes: the tree still hashes to the pin) relaunches from the same snapshot. FSEvents can
+    // coalesce or drop an event on a loaded runner: write again until the changed stop is logged
+    const entry = path.join(folder, 'index.mjs');
+    const same = fs.readFileSync(entry);
+    const changed = (e: Row) => e.kind === 'mod.stopped' && e.payload.reason === 'changed';
+    for (let i = 0; !r.events.some(changed); i++) {
+      if (i === 8) throw new Error('L2: no mod.stopped{changed} after 8 writes');
+      fs.writeFileSync(entry, same);
+      await rows(changed, 1, 'mod.stopped{changed}', 2_000).catch(() => undefined);
+    }
+    await rows(health('restart-cap'), 1, 'mod.health{restart-cap}');
+    expect(r.events.filter(changed).length).toBe(1);
+    expect(r.events.filter(health('init-failed')).length).toBe(4); // the free relaunch, then 3 counted retries
+    expect(h.restarts('acme.probe')).toBe(3);
+    expect(h.down()).toEqual(['acme.probe']);
+    expect(h.running()).toEqual([]);
+    expect(kinds(r)).not.toContain('mod.paused');
+  }, 90_000);
+
+  it('a restart that comes back paused is not counted as a crash: one slot, no retry, no down', async () => {
+    const { r, h, rows, pid } = await modal();
+    await h.start('acme.probe');
+    writePause(r.home, 'acme.probe'); // a paused live child refuses calls, so it is killed from outside
+    process.kill(pid(), 'SIGKILL');
+    await rows((e) => e.kind === 'mod.health' && e.payload.ok === false && (e.payload.code !== null || e.payload.signal !== null) && e.payload.why === undefined, 1, 'the exit row');
+    await settled();
+    expect(h.restarts('acme.probe')).toBe(1);
+    expect(h.running()).toEqual([]);
+    expect(h.down()).toEqual([]);
+    expect(h.inspect('acme.probe')).toMatchObject({ state: 'paused', paused: { why: 'user' } });
+    expect(r.events.filter(health('restart-cap'))).toEqual([]);
+  }, 60_000);
+
+  it('a restart refused SANDBOX is not counted as a crash: one slot, no retry, its own sandbox-unavailable row', async () => {
+    let calls = 0;
+    const launcher: typeof unsandboxedModLauncher = (input) => {
+      if (++calls === 2) throw new LifecycleRefusal('sandbox-unavailable', 'no mod backend here (test)');
+      return unsandboxedModLauncher(input);
+    };
+    const { r, h, rows } = await modal({ launcher });
+    await h.start('acme.probe');
+    await refused(h.callTool('acme.probe', 'probe.read', { op: 'crash' }));
+    await rows(health('sandbox-unavailable'), 1, 'mod.health{sandbox-unavailable}');
+    await settled();
+    expect(calls).toBe(2); // a retry would launch again (and succeed)
+    expect(h.restarts('acme.probe')).toBe(1);
+    expect(h.running()).toEqual([]);
+    expect(h.down()).toEqual([]);
+    expect(r.events.filter(health('restart-cap'))).toEqual([]);
+  }, 60_000);
 });
 
 describe('round 3 (Aegis R2-1, R2-2, low)', () => {

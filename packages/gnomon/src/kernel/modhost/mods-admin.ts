@@ -50,7 +50,7 @@ import { MOD_SETUP_REQUEST, type ModSetup, type RelayFailure, type SetupRow, typ
 import type { DeskTallyView } from '../desk/desk-stats.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { isUserPaused, requestStart, requestUninstall, uninstallRequested, writePause } from './control.js';
-import { NEEDS_UPDATE_NOTE } from './host.js';
+import { DOWN_NOTE, NEEDS_UPDATE_NOTE } from './host.js';
 
 export const MOD_INSTALL_REQUEST = 'request.mod.install' as const;
 export const MOD_LINK_REQUEST = 'request.mod.link' as const;
@@ -273,8 +273,9 @@ export class ModsAdmin {
   status(): { installed: InstalledModView[]; available: CatalogEntry[]; catalog: { root: string | null } } {
     const { home, trust } = this.#o;
     const grants = readGrants(home, trust);
-    const host = this.#o.host.status() as { running?: Array<{ name?: unknown; dev?: unknown }>; paused?: Array<{ name?: unknown; why?: unknown }>; needsUpdate?: unknown };
+    const host = this.#o.host.status() as { running?: Array<{ name?: unknown; dev?: unknown }>; paused?: Array<{ name?: unknown; why?: unknown }>; needsUpdate?: unknown; down?: unknown };
     const needsUpdate = new Set(Array.isArray(host.needsUpdate) ? host.needsUpdate.filter((n): n is string => typeof n === 'string') : []);
+    const down = new Set(Array.isArray(host.down) ? host.down.filter((n): n is string => typeof n === 'string') : []);
     const running = new Set((host.running ?? []).map((r) => r.name).filter((n): n is string => typeof n === 'string'));
     const paused = new Map((host.paused ?? []).filter((p) => typeof p.name === 'string').map((p) => [p.name as string, typeof p.why === 'string' ? p.why : 'user']));
     const overrides = readMcpOverrides(home);
@@ -311,7 +312,7 @@ export class ModsAdmin {
         dev: row.dev !== undefined,
         state,
         pausedWhy: state === 'paused' ? (userPaused ? 'user' : (paused.get(name) ?? null)) : null,
-        note: state === 'stopped' && needsUpdate.has(name) ? NEEDS_UPDATE_NOTE : null,
+        note: state === 'stopped' && needsUpdate.has(name) ? NEEDS_UPDATE_NOTE : state === 'stopped' && down.has(name) ? DOWN_NOTE : null,
         uninstallRequested: uninstallRequested(home, name) !== null,
         mcp: entry
           ? {
