@@ -459,7 +459,12 @@
       "resume": "8.0:P8-D98",
       "principalClass": "8.0:P8-D98",
       "origin": "8.0:loops",
-      "loopRun": "8.0:loops"
+      "loopRun": "8.0:loops",
+      "branch": "8.2:session-panel"
+    },
+    "budget.usage": {
+      "input": "8.2:session-panel",
+      "output": "8.2:session-panel"
     },
     "session.sandbox": {
       "resumedFrom": "8.0:P8-D98",

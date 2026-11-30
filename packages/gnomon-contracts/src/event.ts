@@ -51,7 +51,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -94,6 +94,9 @@ const SESSION_RENAME = '8.0:session-rename' as const;
 const SESSION_HIDE = '8.2:session-hide' as const;
 /** macOS click approvals (TD-2026-11-29-496 (3)): presence 'click', request.presence.mode and the click-key rows, ONE clientApiId move. */
 const CLICK = '8.2:click' as const;
+/** The session options panel (T-2026-11-29-005, 8.2.3; folded into the unreleased 8.2.3 clientApiId move): session.open{branch}
+ * (K1) and budget.usage{input, output} (K2, the fuse's per-session totals behind status.sessions.list[].usage). */
+const SESSION_PANEL = '8.2:session-panel' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
 const CLICK_KEY_ID = /^click:[0-9a-f]{32}$/;
 const X963_B64 = /^B[A-Za-z0-9+/]{86}=$/;
@@ -427,7 +430,12 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // P8-D98 (§2.4 rule 11, B2): a resumed open carries resume{drainedEventId, outcome} (DRAIN_OUTCOMES) and every
   // open carries the opener's principalClass (a resume carries it over instead of assuming 'human').
   // 8.0:loops: a loop session opens with origin:'loop' (the origin clamp, gnomon-loops.md §3.4) and names its run
-  'session.open': Object.freeze({ runMode: D86, resume: D98, principalClass: D98, origin: LOOPS, loopRun: LOOPS }),
+  // 8.2:session-panel (K1): the git branch the session's folder (its worktree, else its cwd) was on at spawn; left out
+  // when it is not a branch (detached, no repo) or not a plain ref name (display text, never a capability)
+  'session.open': Object.freeze({ runMode: D86, resume: D98, principalClass: D98, origin: LOOPS, loopRun: LOOPS, branch: SESSION_PANEL }),
+  // 8.2:session-panel (K2): a usage row splits its tokens into input (input + cache read + cache creation) and output
+  // when the backend reported the split (a claude turn.result, a local agent end); the fuse sums them per session
+  'budget.usage': Object.freeze({ input: SESSION_PANEL, output: SESSION_PANEL }),
   // P8-D98 (§2.4 rule 11, B2): a resumed session's sandbox row names resumedFrom (the session.drained ev: id) and
   // drainOutcome (DRAIN_OUTCOMES); a drain-interrupted resume adds a row with phase:'resume-note' (SANDBOX_D98_PHASES),
   // note (RESUME_NOTES) and drainedEventId.

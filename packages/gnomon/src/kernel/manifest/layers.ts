@@ -226,6 +226,26 @@ export function gitHash(repo: string): string {
   return digestInputs(GIT_HASH_SCHEMA, collectGitInputs(repo));
 }
 
+/** A branch name as the session panel may show it: a plain ref name (no control, space or `..`), at most 200 characters. */
+const BRANCH_NAME = /^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9._/+-]{1,200}$/;
+/**
+ * 8.2:session-panel (K1): the branch `<repo>` (a worktree, else the cwd) is on, from its own git dir's HEAD (a `.git`
+ * file is followed, like gitHash); null when HEAD is detached, unreadable, not a branch or not a plain ref name. Display
+ * text for session.open{branch}, never a capability: nothing routes, grants or checks out by it.
+ */
+export function gitBranch(repo: string): string | null {
+  const dirs = resolveGitDirs(repo);
+  if (!dirs) return null;
+  let head: string;
+  try {
+    head = fs.readFileSync(path.join(dirs.gitDir, 'HEAD'), 'utf8');
+  } catch {
+    return null;
+  }
+  const m = /^ref: refs\/heads\/(\S+)\s*$/.exec(head);
+  return m && BRANCH_NAME.test(m[1]!) ? m[1]! : null;
+}
+
 /**
  * §15.7 gate-class, as a PATH test (P8-D87 run mode `auto-edits`): the hashes above detect a gate-class change
  * after the fact; an edit the kernel is asked to pass with no card is tested BEFORE it runs, on its path relative
