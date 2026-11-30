@@ -22,6 +22,22 @@ description: >-
   red and marks Deny as the default (focused) key.
 
 components:
+  gui-browser-tests:
+    description: >-
+      The real-Chrome test harness (T-2026-11-30-003, TD-2026-11-30-757). Every
+      real-Chrome file runs only when asked: GNOMON_BROWSER_TESTS=1 (`npm run
+      test:browser` at the repo root, the CI board jobs and the e2e steps); a
+      plain local or CI run skips them. Asked, a missing Chrome fails. The CI
+      board jobs (gnomon.yml, path-filtered to GUI, board and CSP paths, always
+      on main) run board-app.test.ts in two shards and board-grant-key plus
+      board-dims-list in a third; test/browser-shard.ts splits a file by
+      GNOMON_BROWSER_SHARD=i/n (every n-th test in source order, disjoint,
+      together complete; tested in test/browser-shard.test.ts). The goldens
+      (board-leaf-golden, the e3 and P4a goldens), board-csp (real engines;
+      P12 covers it on CI) and the other real-Chrome files run in
+      `test:browser` only.
+    path: test/browser-shard.ts
+    tags: [testing, ci]
   gui-click-approvals:
     description: >-
       #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts

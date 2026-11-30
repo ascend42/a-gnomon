@@ -29,7 +29,7 @@ const bright = (png: Png, x0: number, y0: number, x1: number, y1: number): numbe
   return n;
 };
 
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the folded Stack pile at night', () => {
+describe.skipIf(!ASKED)('the folded Stack pile at night', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
   afterAll(() => p.close());

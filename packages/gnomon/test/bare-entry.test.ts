@@ -69,9 +69,13 @@ function bareDeps(fake: FakeHelper, uh: string, cwd: string, extra: Partial<Bare
   const deps: BareDeps = { userHome: uh, cwd, runtime: CLEAN, verifier: DEV, startHelper: () => (n.helper++, fake.revive(), view(fake)), start: async (o: DaemonOptions) => (n.kernel++, startDaemon(o)), ...extra };
   return { deps, n };
 }
+// throws on timeout (T-2026-11-30-003): a wait that gives up silently hides the state it was waiting for
 async function until(p: () => boolean, ms = 20_000): Promise<void> {
   const end = Date.now() + ms;
-  while (!p() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+  while (!p()) {
+    if (Date.now() > end) throw new Error(`until: timed out after ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
 }
 
 describe('#bare-entry: the folder hint (pure)', () => {

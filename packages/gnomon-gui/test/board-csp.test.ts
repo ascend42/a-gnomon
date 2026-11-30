@@ -72,7 +72,9 @@ describe('G-DDL-06 predicate: what counts as a refusal-free run (every OS)', () 
 
 // Real engines (G-DDL-06, and the live half of G-DDL-07 on the same run). Skipped on CI (the probes job runs them there); on darwin WKWebView is REQUIRED, and a Chromium
 // family browser is required wherever one is installed.
-describe.skipIf(!!process.env.CI)('G-DDL-06 the shipped board under the unchanged CSP in real engines', () => {
+// asked only (npm run test:browser; T-2026-11-30-003); on CI the probes job's P12 runs the same engines
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1';
+describe.skipIf(!ASKED)('G-DDL-06 the shipped board under the unchanged CSP in real engines', () => {
   const { pick } = pickEngines() as { pick: Array<{ name: string; family: string }> };
   const wanted = pick.filter((e) => e.family === 'chromium' || e.family === 'wkwebview');
 

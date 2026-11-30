@@ -86,7 +86,8 @@ const EMPTY: [number, number] = [640, 420];
 
 const YOU = { cls: 'human', principal: 'p:preview/matt' } as never;
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('C8: paste, copy, cut, drop and duplicate are contained before the engine (real Chrome, real input)', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('C8: paste, copy, cut, drop and duplicate are contained before the engine (real Chrome, real input)', () => {
   let p: { url: string; close: () => Promise<void> };
   let dir = '';
   beforeAll(async () => {

@@ -1,6 +1,8 @@
 {
   "$comment": "P8-D81 symbol drift allowlist (test/symbols-drift.test.ts). A symbol declared in a packages/gnomon*/.purpose file that is NOT a spec Appendix A node (docs/specs/gnomon.md) must be listed here with a reason. Spec ids are never listed (the test refuses redundant entries), and an entry whose symbol is no longer declared anywhere fails as stale.",
   "entries": [
+    { "symbol": "#test-perf", "reason": "T-2026-11-30-003 (TD-2026-11-30-757): the on-demand speed-falsifier runner (scripts/test-perf.mjs: G-LOG-04, M3, G-ABI-03); test tooling, not a product node, so Appendix A has none" },
+    { "symbol": "#gui-browser-tests", "reason": "T-2026-11-30-003 (TD-2026-11-30-757): the opt-in real-Chrome test harness and its CI shard split (gnomon-gui test/browser-shard.ts); test tooling, not a product node, so Appendix A has none" },
     { "symbol": "#mod-mcp-relay", "reason": "T-2026-11-28-004: the SDK relay for mod MCP servers, specified in docs/specs/gnomon.md \u00a73.8.2; Appendix A row with the next compile71 regeneration" },
     { "symbol": "#mod-mcp-sandbox", "reason": "T-2026-11-28-004: the mod-mcp profile v1, specified in docs/specs/gnomon.md \u00a73.8.2; Appendix A row with the next compile71 regeneration" },
     { "symbol": "#mcp-write-roots", "reason": "T-2026-11-28-004: write-root placement and pins, specified in docs/specs/gnomon.md \u00a73.8.2; sub-component of #mcp-passthrough" },

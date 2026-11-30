@@ -22,7 +22,7 @@ const HEAD = `(() => { const q = (s) => document.querySelector(s); const t = q('
 type Key = { text: string; whole: boolean; name: string } | null;
 type Head = { lead: string; title: number; titleText: string; model: Key; mode: Key; proj: { text: string; shown: boolean; swatchTitle: string | null } | null };
 
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the chat head gives the session title priority', () => {
+describe.skipIf(!ASKED)('the chat head gives the session title priority', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
   afterAll(() => p.close());

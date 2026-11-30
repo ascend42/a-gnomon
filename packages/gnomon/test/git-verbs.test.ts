@@ -644,8 +644,13 @@ describe('slice C1 (#local-tool-broker, Aegis H1/M2): a local session\'s brokere
     });
     return { verbs, raised, expired, rows, decide };
   }
-  const until = async (f: () => boolean): Promise<void> => {
-    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+  // throws on timeout (T-2026-11-30-003): a wait that gives up silently hides the state it was waiting for
+  const until = async (f: () => boolean, ms = 2_000): Promise<void> => {
+    const end = Date.now() + ms;
+    while (!f()) {
+      if (Date.now() > end) throw new Error(`until: timed out after ${ms} ms`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
   };
 
   it('an abort while the verb card is open expires the card and runs nothing', async () => {

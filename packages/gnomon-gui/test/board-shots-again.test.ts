@@ -16,7 +16,7 @@ globalThis.__md = []; document.addEventListener('mousedown', (e) => __md.push([e
 document.getElementById('k').addEventListener('mousedown', (e) => (e.currentTarget.hidden = true));
 </script></body>`)}`;
 
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('the harness double press', () => {
+describe.skipIf(!ASKED)('the harness double press', () => {
   it('{again} presses the first press\'s point once more, after the element it was aimed at has gone', async () => {
     const r = (await shootLeaf({ chrome, url: PAGE, width: 640, height: 400, ready: 'Array.isArray(globalThis.__md)', actions: [{ press: '#k', settle: 0 }, { again: true }, { read: 'globalThis.__md', as: 'md' }] })) as { acted: { md: Array<[number, number, string]> } };
     const md = r.acted.md;

@@ -137,9 +137,13 @@ describe('T-2026-11-28-007: a leader that exits on its own has its group reaped 
     return c;
   };
   const exitedRow = (rows: Array<{ kind: string; payload: Record<string, unknown> }>, hsid: string) => rows.find((r) => r.kind === 'session.exited' && r.payload.hsid === hsid)?.payload;
+  // throws on timeout (T-2026-11-30-003): a wait that gives up silently hides the state it was waiting for
   const until = async (f: () => unknown, ms = 5_000): Promise<void> => {
     const end = Date.now() + ms;
-    while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    while (!f()) {
+      if (Date.now() > end) throw new Error(`until: timed out after ${ms} ms`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
   };
 
   it('a member left in the group gets SIGTERM, then SIGKILL; the row says exited, group-reaped-after-exit; idle is held until then', async () => {
