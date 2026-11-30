@@ -161,9 +161,11 @@ export function standingTupleOf(card: Pick<CardV1, 'kind' | 'flags'>, decision: 
   if (NEVER_STANDING_KINDS.has(kind) || flags.includes('peer') || flags.includes('irreversible')) return null;
   if (kind === 'permission' && decision === 'always') return ruleRepo ? { tuple: 'permission:always', repo: ruleRepo } : null;
   if (kind === 'strictness' && decision === 'allow') {
-    if (detail.op === 'mode.loosen' && detail.to === 'auto-edits') {
+    // 8.2.4 F2: loosening to auto-work is its own repo-scoped tuple (fresh presence unless a grant names it)
+    if (detail.op === 'mode.loosen' && (detail.to === 'auto-edits' || detail.to === 'auto-work')) {
       const sc = obj(detail.scope);
-      return sc && typeof sc.repo === 'string' ? { tuple: 'mode.loosen:auto-edits', repo: sc.repo } : null;
+      const tuple = detail.to === 'auto-work' ? 'mode.loosen:auto-work' : 'mode.loosen:auto-edits';
+      return sc && typeof sc.repo === 'string' ? { tuple, repo: sc.repo } : null;
     }
     if (detail.op === 'voice.widen') return { tuple: 'voice.widen', repo: null };
     return null;
@@ -205,7 +207,7 @@ const TUPLE_TEXT: Readonly<Record<StandingTuple, string>> = Object.freeze({
   'voice.widen': 'widen voice to ambient listening',
   'voice-arm:allow': 'arm voice approvals',
   'daemon-stop:restart': 'restart Gnomon when its binary did not change',
-  // 8.2.4:approvals (F2): a contract value until B3 maps a card to it (tupleOf covers auto-edits only today)
+  // 8.2.4:approvals (F2): standingTupleOf maps a mode.loosen card to auto-work onto it
   'mode.loosen:auto-work': 'loosen a folder or session to auto-work',
 });
 

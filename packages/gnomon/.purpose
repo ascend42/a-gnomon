@@ -114,6 +114,17 @@ components:
     oracles: [G-KRN-02, G-SEC-01, G-WIN-05, G-DMN-01, G-DMN-02]
 
 flows:
+  auto-work-check:
+    description: >-
+      $auto-work-check (8.2.4 B3, TD-2026-11-30-560): a session in auto-work
+      calls gnomon_check -> #kernel-mcp routes it to the #auto-work verb ->
+      ^auto-work-gate (mode, loop, taint, suspension, classifier, offered
+      family, profile available) -> approval.auto{modeRef:
+      'mode:auto-work:check'} BEFORE the spawn (else a permission card) ->
+      #work-check runs it under the darwin work-check profile -> the capped,
+      redacted result goes back to the agent as tool output (work.check
+      requested then ran | refused | failed, hash-only).
+    steps: ['#supervisor', '#kernel-mcp', '#auto-work', '#approval-broker', '#work-check']
   local-brokered-call:
     description: >-
       $local-brokered-call (TD-2026-10-27-833 slice C1): the model calls an

@@ -90,8 +90,9 @@ components:
       so later uses can be signed by the helper. While it stands, a human
       GUI decision on the same device that a tuple covers
       (STANDING_TUPLES: mode.loosen:auto-edits, permission:always,
-      voice.widen, voice-arm:allow, mode.loosen:auto-work (8.2.4 contract value,
-      F2 fresh presence; no card maps to it until B3), daemon-stop:restart with
+      voice.widen, voice-arm:allow, mode.loosen:auto-work (8.2.4 B3: a
+      mode.loosen card to auto-work maps onto it, repo-scoped; F2 fresh
+      presence otherwise), daemon-stop:restart with
       detail.binaryUnchanged and no update; NOT reconsider:extend, Aegis M2; repo-scoped
       ones only with a non-null granted repo) takes no prompt: approval.decide
       {presence:'standing:<grantId>'} then the notify row
@@ -371,14 +372,21 @@ components:
       ask, fail safe); the ceiling still applies; status.runModes
       .configDefault (test/run-mode-default.test.ts).
       RUN MODES (P8-D86/D87, src/kernel/broker/run-mode.ts + supervisor/
-      auto-edits.ts): manual | ask (default) | auto-edits (| auto-work: the
-      8.2.4:approvals contract value, MODE_RANK 3; no ceiling reaches it and the
-      config default refuses it until B3 wires it), per repo and per
+      auto-edits.ts): manual | ask (default) | auto-edits | auto-work (8.2.4
+      B3, MODE_RANK 3: everything auto-edits passes plus contained
+      gnomon_check runs with no card, ^auto-work-gate in
+      supervisor/work-check-verb.ts; ceilingOf L0 only (null/unbuilt never
+      reaches it); refused at or above $HOME and where the work-check profile
+      is unavailable (RunModeDeps.autoWorkAvailable, absent ⇒ refused);
+      entered from auto-edits only (autoWorkStepRefusal) by a FRESH
+      strictness card a standing grant on mode.loosen:auto-work may cover;
+      never the config default; tests test/auto-work-session.test.ts
+      G-AWK-11), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its
       repo's mode unless set for it. Effective = stricter(chosen, ceiling);
-      ceiling L0/L1 auto-edits, L2 ask, L3 manual; strictness levels are NOT
+      ceiling L0 auto-work, L1 auto-edits, L2 ask, L3 manual; strictness levels are NOT
       built (no level source ⇒ ceiling auto-edits; status.runModes.strictness
       .built false). RunModeControl.request serves log.append request.mode.set
       from a human on a gui or device credential only (dispatch.ts

@@ -797,6 +797,39 @@ components:
     tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
     tests:
       - test/auto-work-classifier.test.ts
+  work-check-verb:
+    description: >-
+      #auto-work kernel verb gnomon_check and ^auto-work-gate (8.2.4 B3,
+      TD-2026-11-30-560 F1/F2/F3; spec §3.4 auto-work, §3.4.1 G-AWK-06..11;
+      flow $auto-work-check) in src/kernel/supervisor/work-check-verb.ts.
+      WorkCheckVerb is served on the kernel SDK server beside #git-verbs
+      (kernel-mcp.ts kernelVerbs). Every call writes work.check requested,
+      then refused | ran | failed (hash-only: family, argvHash, closureHash,
+      profileHash; never argv text, paths or output). ^auto-work-gate: no
+      card only in auto-work, not a loop, not tainted, not local, not
+      suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js and
+      npx tsc, measured in the profile; npx vitest, eslint, cargo and go not
+      offered), profile available, and approval.auto{modeRef:
+      'mode:auto-work:check'} written before the spawn; else a cached-class
+      allow/deny permission card, no Always. ALWAYS contained (runWorkCheck);
+      the classification is re-run and compared before the spawn.
+      Suspension: closureOfRoots snapshot at the first check, recomputed
+      before each; a change writes auto-work.suspended{gate-class-changed}
+      and raises ONE Resume card (allow re-snapshots, writes
+      auto-work.resumed); the supervisor calls suspendForGateClass when it
+      raises a card for an edit or command on a gate-class path
+      (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
+      (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
+      offered family ⇒ deny naming gnomon_check, why auto-work-steer).
+      status.autoWork{available, families, npx, modeRefs}. Wording of the
+      tool description, steer line and cards is a PLACEHOLDER (Luna).
+    path: src/kernel/supervisor/work-check-verb.ts
+    type: module
+    gates: ['^auto-work-gate']
+    signals: ['!work.check', '!auto-work.suspended', '!auto-work.resumed']
+    tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
+    tests:
+      - test/auto-work-session.test.ts
   prefix-policy:
     description: >-
       #prefix-policy (TD-2026-10-20-294, Aegis H1/M1/M3) in

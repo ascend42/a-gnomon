@@ -209,7 +209,7 @@ export const RULE_KINDS = Object.freeze(['approval.request', 'approval.decide', 
 export const RULE_ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 const STANDING_PREFIX = 'standing:';
 const GRANT_ID = /^card:[0-9A-HJKMNP-TV-Z]{26}$/;
-const RULE_MODE_RANK: Readonly<Record<string, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2 });
+const RULE_MODE_RANK: Readonly<Record<string, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
 
 export interface RuleRow {
   seq?: number;

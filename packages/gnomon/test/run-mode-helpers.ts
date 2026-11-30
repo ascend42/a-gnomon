@@ -27,7 +27,7 @@ export const errOf = async (p: Promise<unknown>): Promise<RefusedError> => {
 };
 
 /** A broker + run-mode control rig with no session (pure half). */
-export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | 'L3' | null; sessions?: Array<{ hsid: string; repoKey: string; cwd: string }>; userHome?: string; configDefault?: () => 'manual' | 'ask' | 'auto-edits' | null } = {}) {
+export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | 'L3' | null; sessions?: Array<{ hsid: string; repoKey: string; cwd: string }>; userHome?: string; configDefault?: () => 'manual' | 'ask' | 'auto-edits' | null; autoWorkAvailable?: () => boolean } = {}) {
   const rows: Array<{ kind: string; payload: Record<string, unknown>; ids?: Record<string, unknown> }> = [];
   const book = new RunModeBook({ principal: KP, isKernelKey: (k) => k === 'kernel-key' });
   const log = async (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<void> => {
@@ -59,6 +59,7 @@ export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | '
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     userHome: o.userHome ?? '/nonexistent-home-for-tests',
     ...(o.configDefault ? { configDefault: o.configDefault } : {}),
+    ...(o.autoWorkAvailable ? { autoWorkAvailable: o.autoWorkAvailable } : {}),
     onChange: () => {
       changes.n++;
     },

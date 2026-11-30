@@ -481,7 +481,7 @@ export class GitVerbs {
     let cardId: string | undefined;
     let ran = false;
     const b = this.#o.broker;
-    if (s.mode === 'auto-edits' && !s.local && b && typeof b.auto === 'function') {
+    if ((s.mode === 'auto-edits' || s.mode === 'auto-work') && !s.local && b && typeof b.auto === 'function') {
       try {
         // log before effect: no approval.auto row, no auto-run (the card is raised instead)
         await b.auto({ hsid: s.hsid, tool: 'gnomon_git_init', path: root, inputHash: hash, modeRef: 'mode:auto-edits' });
@@ -776,7 +776,7 @@ export class GitVerbs {
    */
   async #editGate(s: VerbSession, verb: GitVerb, hash: string, card: VerbCard, tool: string, toolInput: Record<string, unknown>, at: string, forceCard: boolean): Promise<{ cardId?: string } | VerbResult> {
     const b = this.#o.broker;
-    if (!forceCard && s.mode === 'auto-edits' && !s.local && b && typeof b.auto === 'function') {
+    if (!forceCard && (s.mode === 'auto-edits' || s.mode === 'auto-work') && !s.local && b && typeof b.auto === 'function') {
       try {
         await b.auto({ hsid: s.hsid, tool, path: at, inputHash: hash, modeRef: 'mode:auto-edits' });
         return {};

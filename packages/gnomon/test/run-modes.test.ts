@@ -146,6 +146,24 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
   });
 });
 
+describe('run modes: 8.2.4 auto-work ordering and the loosen class (pure, every OS)', () => {
+  it('auto-work ranks above auto-edits; only auto-edits steps into it; a loosen card to it is a fresh strictness allow', async () => {
+    const { MODE_RANK, autoWorkStepRefusal, stricterMode } = await import('../src/kernel/broker/run-mode.js');
+    const { baseClass } = await import('../src/kernel/broker/classes.js');
+    const { standingTupleOf } = await import('../src/kernel/broker/standing-grant.js');
+    expect(MODE_RANK['auto-work']).toBeGreaterThan(MODE_RANK['auto-edits']);
+    expect(stricterMode('auto-work', 'auto-edits')).toBe('auto-edits');
+    expect(autoWorkStepRefusal('auto-edits', 'auto-work')).toBeNull();
+    expect(autoWorkStepRefusal('ask', 'auto-work')).toMatch(/auto-edits first/);
+    expect(autoWorkStepRefusal('manual', 'auto-work')).toMatch(/auto-edits first/);
+    expect(autoWorkStepRefusal('ask', 'auto-edits')).toBeNull();
+    expect(baseClass('strictness', 'allow')).toBe('fresh'); // F2: no cached override for auto-edits → auto-work
+    const scope = { repo: 'sha256:' + 'b'.repeat(64), hsid: null };
+    expect(standingTupleOf({ kind: 'strictness', flags: [] } as never, 'allow', { op: 'mode.loosen', scope, to: 'auto-work' }, null)).toEqual({ tuple: 'mode.loosen:auto-work', repo: scope.repo });
+    expect(standingTupleOf({ kind: 'strictness', flags: [] } as never, 'allow', { op: 'mode.loosen', scope, to: 'auto-edits' }, null)).toEqual({ tuple: 'mode.loosen:auto-edits', repo: scope.repo });
+  });
+});
+
 describe('run modes: the control (request.mode.set, the book, the ceiling) — every OS', () => {
   const REPO = repoKeyOf(['/work/repo-a']);
   const sess = [{ hsid: HSID_A, repoKey: REPO, cwd: '/work/repo-a' }];

@@ -78,7 +78,7 @@ import type { RuleRow, RuleSource } from '../supervisor/rules.js';
 import { fail, type ApprovalBroker } from './broker.js';
 
 /** Stricter first: a lower rank takes more away from the agents. */
-/** 8.2.4:approvals: auto-work ranks above auto-edits. Until B3 wires it, ceilingOf never returns it, so every ask for it is over the ceiling. */
+/** 8.2.4:approvals: auto-work ranks above auto-edits (L0 ceiling only, opt-in per repo or session; never the config default). */
 export const MODE_RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
 /** The repo default when no mode was ever set (Move 1's behaviour). */
 export const DEFAULT_RUN_MODE: RunMode = 'ask';
@@ -92,11 +92,24 @@ export function isRunMode(v: unknown): v is RunMode {
 export function stricterMode(a: RunMode, b: RunMode): RunMode {
   return MODE_RANK[a] <= MODE_RANK[b] ? a : b;
 }
-/** The loosest mode a strictness level allows (§3.4 table). null = strictness not built: every mode. */
+/**
+ * The loosest mode a strictness level allows (§3.4 table): L0 auto-work, L1 auto-edits, L2 ask, L3 manual. null =
+ * strictness not built: every mode but auto-work (8.2.4 F2: auto-work needs a known L0; fail safe).
+ */
 export function ceilingOf(level: StrictnessLevel | null): RunMode {
   if (level === 'L3') return 'manual';
   if (level === 'L2') return 'ask';
+  if (level === 'L0') return 'auto-work';
   return 'auto-edits';
+}
+
+/**
+ * 8.2.4 F2: the one loosening step into auto-work is from auto-edits (a FRESH strictness card; a standing grant on
+ * mode.loosen:auto-work may cover it). Any other jump into auto-work goes through auto-edits first.
+ */
+export function autoWorkStepRefusal(from: RunMode, to: RunMode): string | null {
+  if (to !== 'auto-work' || from === 'auto-work' || from === 'auto-edits') return null;
+  return `auto-work is entered from auto-edits only: loosen to auto-edits first (now ${from})`;
 }
 
 /** File-editing tools auto-edits may pass (with the path key their input names it under). */
@@ -263,6 +276,8 @@ export interface RunModeDeps {
    * In ask mode status.runModes.sessions[] then carries editsByRule (its rule id) and the loosen card's ask line says it.
    */
   editRule?: (repoKey: string) => string | null;
+  /** 8.2.4 #auto-work: is the work-check profile available here? Absent or false ⇒ auto-work is refused (FORBIDDEN). */
+  autoWorkAvailable?: () => boolean;
   /** M2.11-lite: a REPO was tightened (the emergency brake): the daemon pauses its running loops; a throw never undoes it */
   onRepoTighten?: (repo: string, to: RunMode) => Promise<unknown> | unknown;
 }
@@ -347,17 +362,31 @@ export class RunModeControl {
   admitOpen(cwd: string, runMode: unknown): { direct: RunMode | null; loosen: RunMode | null } {
     if (runMode === undefined) return { direct: null, loosen: null };
     if (!isRunMode(runMode)) throw fail('BAD_REQUEST', 'bad-params', `runMode is one of ${RUN_MODES.join(', ')}`);
-    if (runMode === 'auto-edits') this.#refuseHomeRoot(cwd);
+    if (MODE_RANK[runMode] >= MODE_RANK['auto-edits']) this.#refuseHomeRoot(cwd, runMode);
+    if (runMode === 'auto-work') this.#refuseUnavailable();
     const r = this.repoView(this.#d.repoKeyOfPath(cwd), cwd);
     if (MODE_RANK[runMode] > MODE_RANK[r.ceiling]) throw this.#overCeiling(runMode, r.ceiling, r.level);
+    const step = autoWorkStepRefusal(r.mode, runMode);
+    if (step) throw fail('FORBIDDEN', 'strictness-mode', step, { gate: 'strictness', from: r.mode, to: runMode });
     return MODE_RANK[runMode] <= MODE_RANK[r.mode] ? { direct: runMode, loosen: null } : { direct: null, loosen: runMode };
   }
 
-  /** Aegis M3: auto-edits never roots at the user's home, an ancestor of it, or `/` (FORBIDDEN{strictness, strictness-mode}). */
-  #refuseHomeRoot(dir: string): void {
+  /** Aegis M3: auto-edits (and auto-work) never roots at the user's home, an ancestor of it, or `/` (FORBIDDEN{strictness, strictness-mode}). */
+  #refuseHomeRoot(dir: string, mode: RunMode = 'auto-edits'): void {
     if (isHomeOrAbove(dir, this.#d.userHome ?? os.homedir())) {
-      throw fail('FORBIDDEN', 'strictness-mode', `auto-edits is not available for ${dir}: it is your home folder, above it, or the filesystem root — open the session in a project folder`, { gate: 'strictness', ceiling: 'ask', home: true });
+      throw fail('FORBIDDEN', 'strictness-mode', `${mode} is not available for ${dir}: it is your home folder, above it, or the filesystem root — open the session in a project folder`, { gate: 'strictness', ceiling: 'ask', home: true });
     }
+  }
+
+  /** 8.2.4 #auto-work: no work-check profile here (linux, win32, below the darwin floor) ⇒ the mode is not offered. */
+  #refuseUnavailable(): void {
+    let ok = false;
+    try {
+      ok = this.#d.autoWorkAvailable?.() === true;
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw fail('FORBIDDEN', 'strictness-mode', 'auto-work is not available on this machine (contained checks need the macOS work-check sandbox)', { gate: 'strictness', unavailable: true });
   }
 
   /** The applied change reaches the live sessions now (Aegis L2); a throwing listener never undoes the change. */
@@ -408,10 +437,16 @@ export class RunModeControl {
     const from = hsid ? this.view(hsid, repo).chosen : this.#repoMode(repo, typeof p.repo === 'string' && path.isAbsolute(p.repo) ? p.repo : null).mode;
     const scope = { repo, hsid };
     if (MODE_RANK[to] > MODE_RANK[ceiling]) throw this.#overCeiling(to, ceiling, level);
-    if (to === 'auto-edits') {
-      // M3: a session in its home folder, or a repo named by a home-ish path, never loosens to auto-edits
-      if (hsid) this.#refuseHomeRoot(this.#d.sessions.scope(hsid)!.cwd);
-      else if (typeof p.repo === 'string' && path.isAbsolute(p.repo)) this.#refuseHomeRoot(p.repo);
+    if (MODE_RANK[to] >= MODE_RANK['auto-edits']) {
+      // M3: a session in its home folder, or a repo named by a home-ish path, never loosens to auto-edits or auto-work
+      if (hsid) this.#refuseHomeRoot(this.#d.sessions.scope(hsid)!.cwd, to);
+      else if (typeof p.repo === 'string' && path.isAbsolute(p.repo)) this.#refuseHomeRoot(p.repo, to);
+    }
+    if (to === 'auto-work') {
+      this.#refuseUnavailable();
+      // 8.2.4 F2: opt-in per repo or session, never the config default; entered from auto-edits only
+      const step = autoWorkStepRefusal(from, to);
+      if (step) throw fail('FORBIDDEN', 'strictness-mode', step, { gate: 'strictness', from, to });
     }
     if (to === from) return { changed: false, scope, mode: to, effective: stricterMode(to, ceiling) };
 
@@ -473,7 +508,9 @@ export class RunModeControl {
     const sc = scope.hsid ? this.#d.sessions.scope(scope.hsid) : null;
     const where = scope.hsid ? `session ${SHORT(scope.hsid)}${sc ? ` (${sc.cwd})` : ''}` : `repo ${SHORT(scope.repo)}`;
     const what =
-      to === 'auto-edits'
+      to === 'auto-work'
+        ? 'auto-work: everything auto-edits passes, plus contained checks (gnomon_check: tests, builds, lint, typecheck) run with no card inside a sandbox with no network and no secrets; each logged approval.auto. Bash still asks'
+        : to === 'auto-edits'
         ? 'auto-edits: Edit / Write / MultiEdit / NotebookEdit inside the session\'s own folder pass with no card (each logged approval.auto); Bash, network, edits outside it and gate-class paths (.claude, CLAUDE*.md, .git, package.json, …) still ask'
         : `ask: write and exec tools raise a permission card each time${this.#editRuleOf(scope.repo) ? ' (edits allowed by rule: an "edits in this repo" Always rule stands; revoke it in Rules)' : ''}`;
     return this.#d.broker.raise({
