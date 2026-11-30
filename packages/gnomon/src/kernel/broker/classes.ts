@@ -152,6 +152,15 @@ export function alwaysClassOf(base: DecisionClass, decision: string, o: { scopeK
   return 'cached';
 }
 
+/**
+ * #session-taint (8.2.4, ^session-taint-clamp; plan A, G-TNT-05): may a live standing grant stand in for presence on
+ * this decision? Never for an `always` on an alwaysFresh card (a tainted, peer or loop session): that Always takes a
+ * fresh prompt every time, and neither a click nor a standing grant replaces it. One-off decisions are unchanged.
+ */
+export function standingMayCover(decision: string, o: { alwaysFresh?: boolean }): boolean {
+  return !(decision === 'always' && o.alwaysFresh === true);
+}
+
 export function validDecisions(kind: string): string[] {
   const t = (KIND_DECISIONS as Record<string, Record<string, DecisionClass>>)[kind];
   return t ? Object.keys(t) : [];

@@ -3,7 +3,12 @@
  * kernel's OWN rows show that grant live at the decide row (minted with permission:always, not revoked before it, not
  * expired at the row's time, the rule's repo among its repos). Plus the Aegis H1 brake fold. Pure RuleBook folds.
  */
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { RefusedError } from '@a-company/gnomon-contracts';
+import { ApprovalBroker, approvalsKeyFrom, PresenceDenied, type PresenceProvider, type StandingSeam } from '../src/kernel/broker/index.js';
+import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
+import { mintTestPresence } from '../src/kernel/testing.js';
 import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { RuleBook, type RuleRow } from '../src/kernel/supervisor/rules.js';
 
@@ -89,5 +94,39 @@ describe('Aegis H1: the emergency brake fold', () => {
     expect(book([...repoEdits(), modeSet('ask', 'auto-edits')]).list()).toHaveLength(1);
     expect(book([...repoEdits(), modeSet('auto-edits', 'ask', 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA')]).list()).toHaveLength(1);
     expect(book([...repoEdits(OTHER), modeSet('auto-edits', 'ask')]).list()).toHaveLength(1);
+  });
+});
+
+describe('#session-taint (^session-taint-clamp, G-TNT-05): an alwaysFresh card\'s Always is never covered by a standing grant', () => {
+  const HUMAN = 'p:abcdefgh/founder';
+  const GUI = { connId: 'conn:01HZZZZZZZZZZZZZZZZZZZZZZA', principal: HUMAN, principalClass: 'human', surface: 'browser', credential: 'gui' };
+  function rig() {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const ring = new KeyRing();
+    const keyId = ring.addP256(publicKey);
+    // presence always declines: only a standing grant (or a cached unlock) could decide without it
+    const presence: PresenceProvider = { prove: async () => Promise.reject(new PresenceDenied('declined')) };
+    const broker = new ApprovalBroker({ kernel: SoftwareEd25519Signer.generate('kernel'), kernelPrincipal: K, log: async (kind, payload) => void rows.push({ kind, payload }), approvals: approvalsKeyFrom(ring, (p) => (p === HUMAN ? keyId : undefined)), presence, guiSessions: () => 1 });
+    const used: string[] = [];
+    // a grant that would cover every (card, decision) it is asked about
+    const seam: StandingSeam = { match: () => ({ grantId: G, tuple: 'permission:always', repo: REPO }), used: async (m, d) => void used.push(d.cardId) };
+    broker.setStanding(seam);
+    const sig = (cardId: string, decision: string, contentHash: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+    const raise = (alwaysFresh: boolean) => broker.raise({ kind: 'permission', requestedBy: 'p:abcdefgh/s-01hzzzzz', attended: true, detail: { tool: 'Bash', input: 'make lint' }, lines: ['Bash: make lint'], tool: 'Bash', toolInput: { command: 'make lint' }, ruleScope: { repoKey: REPO }, ...(alwaysFresh ? { alwaysFresh: true } : {}) });
+    return { broker, sig, raise, used, rows };
+  }
+
+  it('the grant decides a plain card\'s Always; on an alwaysFresh (tainted, peer or loop) card it is not asked and presence refuses', async () => {
+    const r = rig();
+    const plain = await r.raise(false);
+    expect(await r.broker.approve(GUI as never, { cardId: plain.cardId, decision: 'always', decisionSig: r.sig(plain.cardId, 'always', plain.contentHash) })).toMatchObject({ presence: `standing:${G}` });
+    expect(r.used).toEqual([plain.cardId]);
+    const fresh = await r.raise(true);
+    const e = await r.broker.approve(GUI as never, { cardId: fresh.cardId, decision: 'always', decisionSig: r.sig(fresh.cardId, 'always', fresh.contentHash) }).then(() => null, (x: unknown) => x);
+    expect(e).toBeInstanceOf(RefusedError);
+    expect((e as RefusedError).refusal.data?.reason).toBe('presence');
+    expect(r.used).toEqual([plain.cardId]);
+    expect(r.rows.some((x) => x.kind === 'approval.decide' && x.payload.cardId === fresh.cardId)).toBe(false);
   });
 });

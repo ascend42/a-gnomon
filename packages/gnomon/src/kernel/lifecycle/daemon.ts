@@ -170,6 +170,7 @@ import { McpListCache } from '../local/mcp-client.js';
 import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.js';
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
+import { taintedUuidsOf } from '../supervisor/taint.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
 import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
@@ -1321,6 +1322,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => rekeyRuleOnLegacyMatch(syncRuleBook(), rulesRekeying, (kind, payload) => appendRow(kind, payload), repoKey, tool, hash, input, ctx),
     // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
     firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
+    // #session-taint (8.2.4): a resume of a conversation that already carries a session.tainted row inherits the taint
+    priorTaint: (uuid) => taintedUuidsOf(log).has(uuid),
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,

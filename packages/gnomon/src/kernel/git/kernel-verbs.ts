@@ -60,6 +60,11 @@ export interface VerbSession {
   planApproved: boolean;
   /** a loop session (^loop-origin-clamp): never runs a verb */
   loop: boolean;
+  /**
+   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (web result, loop origin, peer send,
+   * inherited). Absent ⇒ clean. gnomon_check refuses its auto pass on a tainted session.
+   */
+  tainted?: boolean;
   /** Aegis M2: this session's profile carries the kernel-worktree denies (darwin kernelWorktrees); else no worktree verb */
   worktreesGuarded: boolean;
   /** slice C1 (Aegis H1): a local-model session's brokered call: no Always rule, no auto pass, always the verb's card */

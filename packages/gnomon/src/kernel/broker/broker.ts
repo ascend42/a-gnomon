@@ -87,7 +87,7 @@ import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, ty
 import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
 import { isAppBound, type ClickMode } from './click-mode.js';
 import { versionAtLeast } from '../identity/helper.js';
-import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, validDecisions, type DecisionClass } from './classes.js';
+import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, standingMayCover, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
 import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from './unlock.js';
 import { SESSION_DISARM_REASON } from './arm-custody.js';
@@ -1006,7 +1006,8 @@ export class ApprovalBroker {
         }
       }
     }
-    if (!click && this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly) {
+    // #session-taint (^session-taint-clamp): an alwaysFresh card's Always is never covered by a standing grant
+    if (!click && this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly && standingMayCover(decision, { alwaysFresh: r.alwaysFresh === true })) {
       const m = this.#standing.match(ctx, card, decision, r.detail, r.ruleScope?.repoKey ?? null);
       if (m && !helperSigns) standing = m; // a client-supplied decisionSig was verified above
       else if (m && (await this.#useUnlock(uk, ctx.connId)) === 'ok') {

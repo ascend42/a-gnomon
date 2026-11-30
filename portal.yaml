@@ -63,6 +63,12 @@ gates:
     location: packages/gnomon/src/kernel/supervisor/loop-clamp.ts (#loop-clamp), packages/gnomon/src/kernel/supervisor/supervisor.ts (mayAuto)
     check: loopClampAllows(origin, pass) is true for the loop's trusted definition
     prizes: []
+  session-taint-clamp:
+    description: 'Gnomon 8.2.4 (#session-taint, T-2026-11-29-011, TD-2026-11-30-560 F5-F7): a session that took in outside text is TAINTED for its life (no clear). Causes: a WebFetch/WebSearch tool_result not rejected (a subagent''s included), a loop origin, a peer send, a resume of a tainted conversation (inherited), and the local lane''s sent tool result or skill template. The flag is set synchronously before its session.tainted row (one per cause, names and ids only). While tainted: the first-party Paradigm MCP read and outside-read passes are skipped, every Always offer is alwaysFresh (never cached, never a click, never covered by a standing grant) and verbSession.tainted is set. Unchanged (F6): read-only Bash, one-off cards, auto-edits, learned-rule matches; the cached unlock stays live.'
+    type: capability
+    location: packages/gnomon/src/kernel/supervisor/taint.ts (#session-taint), packages/gnomon/src/kernel/supervisor/supervisor.ts (#onLine user case, #onPermission, send, #spawnClaudeAt), packages/gnomon/src/kernel/broker/classes.ts (standingMayCover)
+    check: s.taint !== null skips the first-party/outside read passes and sets alwaysFresh; standingMayCover(decision, {alwaysFresh}) is false for always
+    prizes: []
   mcp-server-enable:
     description: 'Gnomon turns on one of the human''s own MCP servers for sessions only by the human''s decision (T-2026-10-23-003, #mcp-servers). request.mcp.enable / request.mcp.disable are served from a human-class gui or device connection only (never voice, an agent, a mod or a session; dispatcher-only, never a row). Enable raises ONE grant card (detail.action mcp.enable): root class (presence AND the root key), hand-only, never standing, re-checked against the server''s launch hash inside the touch; a server from a repo''s own .mcp.json (or a per-folder ~/.claude.json entry) is turned on for that one repo only, never for all; a changed declaration is not launched until turned on again. Disable and the first-party Paradigm MCP on/off narrow or restore the default and take no card. Rows and cards carry env and header NAMES only; values reach only the session''s own 0600 mcp.json.'
     type: capability
