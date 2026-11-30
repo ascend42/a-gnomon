@@ -130,6 +130,24 @@ prompt-free half and records `partial`.
   emits a tool_result. Also: the Agent call returned at once (a background subagent) BEFORE its subagent's WebFetch
   result, and the web tools were loaded through ToolSearch first. So taint must key on the subagent's own result
   lines; the "taint on the parent Agent result" fallback would fire before the fetch.
+- **P-C1 `p16-wrapper-peertoken`** (blocks C1-C3, wrapper code identity). FOUNDER-RUN for `pass`; ad-hoc gives
+  `partial`. Builds three parts into a private tmp dir: `wrapper-probe.rs` (std-only `rustc`, the Gnomon.app stand-in,
+  identifier `gnomon.wrapper.probe`, hardened runtime; it makes the channel with `UnixStream::pair()`), the probe SEA
+  (`scripts/build-sea.mjs` pipeline, `gnomon.kernel.probe`, main `probe-main.cjs`) and `WrapperProbe.swift` (the
+  helper 1.12.0 `WrapperIdentity` stand-in, spawned with fd 3 = the channel). Negatives: a python3 parent with its own
+  socketpair, an ad-hoc copy of the app, and the app exiting first (orphan). Ad-hoc finding (macOS 15.7): a, b, e and
+  the mechanism of c/d hold. The token pid on fd 3 is the app; the SEA's ppid matches and stays stable; fd 3 is
+  closed after the one read. After the app exits, `LOCAL_PEERTOKEN` itself fails with ENOTCONN, before the ppid check.
+  The signed run (founder, in a terminal, on the Mac with the Developer ID in the login keychain):
+
+      node packages/gnomon/probes/run.mjs p16-wrapper-peertoken --timeout 900000
+
+  No env var is needed. The identity is `Developer ID Application: Matthew Canoy (SW4BMQ8PNL)`, found by
+  `security find-identity` (`_shared/signing.mjs`). The SEA is signed by `build-sea.mjs`'s `resolveSigning('auto')`,
+  which refuses when there is more than one such identity. Leave `GNOMON_PROBE_ADHOC` UNSET (`=1` forces the ad-hoc
+  half). `rustc` comes from `$RUSTC`, `~/.cargo/bin` or Homebrew. A signed `pass` also requires `c_positiveAccepted`:
+  the helper's full verdict (hardened runtime, not ad-hoc, no bad entitlements) accepts the probe app. Commit the
+  result file it writes.
 
 ## P09: Safari by hand
 
