@@ -60,6 +60,18 @@ components:
       contract, verify against TS-generated vectors, bundle, kernel env/argv),
       tests/live_kernel.rs (preflight vs a live dev kernel; a foreign key and
       another pin refused), tests/no_page_ipc.rs (config falsifiers).
+      8.2.4 C step 1 (#wrapper-identity, spec §11.1): the channel is a
+      socketpair. kernel::spawn_on_channel makes UnixStream::pair(), gives one
+      end to the child as fd 0 AND fd 1 (stderr stays the log pipe), consumes
+      the Command so no copy of the child's end stays in the app (its exit is
+      EOF), and returns the app's end (reader + try_clone writer);
+      kernel::close_channel is the app's EOF (shutdown Write: dropping a clone
+      closes nothing), used by stop_kernel and RunEvent::Exit. Framing,
+      shutdown and no-restart are unchanged; the kernel needed no change
+      (channelKind accepts socket). Tests: kernel.rs wrapper_identity_* (one
+      socket on fd 0/1, round trip, half-close EOF, exit is EOF),
+      tests/live_kernel.rs (up/launch/quit/down over the socket, exit 0),
+      packages/gnomon/test/wrapper-channel.test.ts (#wrapper-identity block).
       Round 2: the child is `node --disable-sigusr1 …` (NODE_FLAGS, first and
       only); the channel is #wrapper-channel; lines are capped at 64 KiB at
       read time; at stdout EOF the phase returns to Status and an EOF without

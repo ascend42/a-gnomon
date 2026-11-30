@@ -21,14 +21,15 @@
 use std::fs;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Stdio};
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gnomon_wrapper::bundle::PIN;
 use gnomon_wrapper::contract::{parse_line, read_line_capped, ChannelLine, LineRead, MAX_LINE};
-use gnomon_wrapper::kernel::{check_trust_root, child_command, cli_command, parse_cli, sea_child_command, sea_cli_command, BUILD_MODE};
+use gnomon_wrapper::kernel::{check_trust_root, child_command, cli_command, close_channel, parse_cli, sea_child_command, sea_cli_command, spawn_on_channel, BUILD_MODE};
 use gnomon_wrapper::loopback::{preflight, setup_preflight};
 use gnomon_wrapper::nav::{navigation_allowed, Phase, APP_ORIGIN};
 use gnomon_wrapper::surface::{IPC_DISABLED_SCRIPT, SURFACE_SCRIPT};
@@ -39,7 +40,8 @@ use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
 struct Shared {
     phase: Mutex<Phase>,
     status: Mutex<serde_json::Value>,
-    stdin: Mutex<Option<ChildStdin>>,
+    /// the wrapper's write clone of the socketpair channel (#wrapper-identity, spec §11.1)
+    stdin: Mutex<Option<UnixStream>>,
     child: Mutex<Option<Child>>,
     quitting: AtomicBool,
     /// the kernel was stopped and the app may exit now
@@ -86,6 +88,14 @@ fn send(sh: &Shared, cmd: &str) {
     }
 }
 
+/// EOF on the kernel's stdin: a socket clone closes nothing while the reader's clone is open, so shut down the
+/// write half (the kernel's EOF stop), then drop the writer.
+fn close_stdin(sh: &Shared) {
+    if let Some(s) = sh.stdin.lock().unwrap().take() {
+        close_channel(&s);
+    }
+}
+
 fn refusal_text(code: &str, reason: &str, message: &str, next: &[String]) -> (String, String) {
     // #setup-endpoint: a setup refusal is about setup, and the fix is the app's (never a terminal command)
     if code == "setup" {
@@ -126,16 +136,17 @@ fn start_kernel(app: AppHandle, sh: Arc<Shared>) {
     let env: Vec<(String, String)> = std::env::vars().collect();
     let stderr = sh.log.lock().unwrap().as_ref().and_then(|f| f.try_clone().ok()).map(Stdio::from).unwrap_or_else(Stdio::null);
     // #kernel-sea (TD-2026-10-29-746): the signed gnomon.kernel when the build pinned one, else node + script
-    let (mut cmd, program) = match &t.kernel {
+    let (cmd, program) = match &t.kernel {
         Some(k) => (sea_child_command(k, &node, None, &env, stderr), k.clone()),
         None => (child_command(&node, &js, None, &env, stderr), node.clone()),
     };
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    // #wrapper-identity (spec §11.1): the channel is a socketpair; the kernel's fd 0 and fd 1 are its one end
+    let spawned = spawn_on_channel(cmd).and_then(|(c, s)| s.try_clone().map(|w| (c, s, w)));
+    let (child, out, writer) = match spawned {
+        Ok(x) => x,
         Err(e) => return show_status(&app, &sh, "the kernel did not start", &format!("{}: {e}", program.display()), true),
     };
-    let out = child.stdout.take().expect("piped stdout");
-    *sh.stdin.lock().unwrap() = child.stdin.take();
+    *sh.stdin.lock().unwrap() = Some(writer);
     *sh.child.lock().unwrap() = Some(child);
     let mut reader = BufReader::new(out);
     let mut buf = Vec::new();
@@ -208,7 +219,7 @@ fn start_kernel(app: AppHandle, sh: Arc<Shared>) {
 /// poll try_wait for up to 10 s, then kill. The Child is taken out of the mutex first.
 fn stop_kernel(sh: &Shared) {
     send(sh, "quit");
-    drop(sh.stdin.lock().unwrap().take());
+    close_stdin(sh);
     let child = sh.child.lock().unwrap().take();
     let Some(mut c) = child else {
         sh.log("kernel already gone");
@@ -339,7 +350,7 @@ fn main() {
         // an exit that skipped ExitRequested: never leave the child behind (EOF on its stdin also stops it)
         RunEvent::Exit => {
             if !run_sh.stopped.load(Ordering::SeqCst) {
-                drop(run_sh.stdin.lock().unwrap().take());
+                close_stdin(&run_sh);
                 if let Some(mut c) = run_sh.child.lock().unwrap().take() {
                     let _ = c.kill();
                 }
