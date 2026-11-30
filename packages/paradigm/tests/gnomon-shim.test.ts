@@ -55,7 +55,8 @@ describe('#gnomon-shim resolveGnomon', () => {
   it('on macOS without the platform package (npm skipped it): the same line', () => {
     const { root } = installTree();
     const from = path.join(root, 'lib', 'node_modules', '@a-company', 'paradigm', 'bin', 'gnomon.js');
-    expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', from })).toEqual({ ok: false, message: UNSUPPORTED });
+    // nodeArch pinned (T-2026-11-30-003): on an x64 host (CI's ubuntu) the default Node arch is x64 and the Rosetta line wins
+    expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'arm64', from })).toEqual({ ok: false, message: UNSUPPORTED });
   });
 
   it('on macOS with the platform package: both packages and their (matching) version', () => {
