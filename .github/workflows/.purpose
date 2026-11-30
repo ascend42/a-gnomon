@@ -1,18 +1,26 @@
 version: "2.0"
 description: >-
-  GitHub Actions workflows for the monorepo. ci.yml builds and tests the 7.x
+  GitHub Actions workflows for the monorepo. paradigm-ci.yml builds and tests the 7.x
   packages on Node 24 (plus a blocking Warpline job); release.yml runs
   changesets on main; warpline-guard.yml is the advisory Warpline Guard
-  self-test; gnomon.yml is the Paradigm 8.0 Gnomon CI. All of them install
-  through .github/actions/install-deps.
+  self-test; gnomon.yml is the Paradigm 8.0 Gnomon CI; rerun-dropped.yml
+  re-runs, once, jobs GitHub dropped for lack of a runner. All but
+  rerun-dropped.yml install through .github/actions/install-deps.
 
 components:
   ci-workflow:
     description: >-
-      ci.yml: root build + test + typecheck on Node 24 (ubuntu), a blocking
-      Warpline test job, and a publish dry run on PRs. Root `npm test` runs the
-      Gnomon suites too (8.0 M3); Node 24 is the floor for every package.
-    path: ci.yml
+      paradigm-ci.yml ("CI"; was ci.yml, disabled by hand 2026-02-04 when
+      every push failed on pre-v2 debt; re-enabled under a new file name by
+      T-2026-11-30-003, TD-2026-11-30-757). A `changes` job (dorny/paths-
+      filter) maps each suite to its package and workspace dependency
+      closure; a suite with nothing changed is skipped (reports success,
+      never pending); a push to main runs all. Job `build` (ubuntu, Node 24):
+      npm run build, then paradigm (test:cli), paradigm-mcp and sentinel
+      tests, the root typecheck, and a publish dry run on PRs, each on its
+      own filter. Job `warpline`: the blocking Warpline suite. Gnomon runs in
+      gnomon.yml.
+    path: paradigm-ci.yml
     tags: [ci]
 
   release-workflow:
@@ -29,28 +37,54 @@ components:
 
   gnomon-ci:
     description: >-
-      gnomon.yml (research 29 §3) — path-filtered on packages/gnomon*/** and
-      .github/**. Job `test`: macos-15 / windows-latest / ubuntu-latest on Node
-      24, fail-fast off, runs build:gnomon, test:gnomon (contracts, G-KRN-02,
-      G-SEC-01, G-WIN-05) and typecheck. Job `probes-ci`: macos-15 /
-      windows-latest, runs the probe harness self-test (p-harness), P09, and
-      P12 in its own step with its own 30 min budget (T-2026-11-25-002: it
-      took 11 to 14 min of the 15 it shared with P09 on macos-15), and
-      uploads the results as artifacts. Job `native`: on macos-15 the
-      unsigned swift build of gnomon-helper, the gnomon-voice-io swift build
-      and tests and the gnomon-wrapper cargo test against the built kernel
-      dist; on windows-latest the Rust gnomon-helper cargo test and release
-      build. macos-14 is retired (T-2026-10-31-001): the macOS floor
-      refusal (need 15) is covered on every host by an injected version
-      (test/session-sandbox.test.ts) and the parseSwVersMajor table
-      (test/macos-version.test.ts), so no 14.x runner is needed. Intended to
-      become a required check once green.
-      Job board-browser (boards S1.3 P4b-3): packages/gnomon-gui test/board-
-      app.test.ts (the real app in a real Chrome, real input) alone on
-      macos-15 with GNOMON_BROWSER_TESTS=1, under which a missing Chrome fails
-      and never skips; no retry. packages/gnomon test/dimension-board-
-      browser.test.ts stays off CI: it needs the darwin session sandbox floor
-      (SIP on), and GitHub's macOS runners have SIP off.
+      gnomon.yml (research 29 §3; reshaped T-2026-11-30-003, TD-2026-11-30-757)
+      — triggered on packages/gnomon*/** and .github/**. A `changes` job
+      (dorny/paths-filter) sets `browser` (GUI, board, CSP and probe paths:
+      packages/gnomon-gui, the dimension mod and mod models, the four
+      gnomon-contracts files the board chunk carries, src/kernel/web, the
+      probe harness, P09, P12, the lock, this workflow) and `native` (helper,
+      voice I/O, wrapper, the kernel CLI and web surface the wrapper test
+      drives); both are forced on for a push to main. No nightly. Job `test`:
+      macos-15 / windows-latest / ubuntu-latest on Node 24, fail-fast off,
+      build:gnomon once then test:gnomon:ci (no rebuild, no speed falsifiers;
+      contracts, G-KRN-02, G-SEC-01, G-WIN-05, every security, sandbox, pin,
+      contract-id, replay and honesty test) and typecheck; on macOS it also
+      runs the SIP-stubbed e2e steps (formerly gnomon-e2e-sip-stubbed) and,
+      when native is on, the native macOS steps (swift build + swift test of
+      gnomon-helper, gnomon-voice-io, the gnomon-wrapper cargo test against
+      the kernel dist it built); test needs `changes` for that and has a 30
+      min timeout. Job `board-browser` (if browser): two macos-15 jobs, each a
+      GNOMON_BROWSER_SHARD half of board-app.test.ts plus one whole file
+      (board-dims-list, board-grant-key), GNOMON_BROWSER_TESTS=1 (a missing
+      Chrome fails), contracts build only. Job `probes-ci` (if browser):
+      macos-15 / windows-latest, p-harness, P09, P12 (3 runs), artifacts,
+      45 min timeout. Job `native` (if native): windows-latest only, the Rust
+      helper. A run asks for at most 4 macOS jobs at once (test, probes, 2
+      board), one under the free plan's account-wide 5, and as few as its
+      time to green allows: on a macOS arm64 capacity shortage GitHub cancels
+      an assigned job it cannot acquire after 15 min ("not acquired by Runner
+      of type hosted"), which neither timeout-minutes nor the concurrency
+      group causes; #rerun-dropped-workflow re-runs those once. A skipped job
+      reports success, so none is ever left pending.
     path: gnomon.yml
     tags: [ci, gnomon, paradigm-8, windows-parity]
+
+  rerun-dropped-workflow:
+    description: >-
+      rerun-dropped.yml ("Re-run dropped jobs") — workflow_run on completed
+      for Gnomon and CI (the only workflows that could ask for macOS; only
+      Gnomon does today). Acts only on attempt 1 of a failure/cancelled run.
+      A non-success job is DROPPED if its check-run annotations contain "not
+      acquired by Runner" (primary) or, as a backup, it is cancelled with 0
+      steps, no runner_name and >= 10 min queued. Any non-success job that is
+      not dropped and actually ran (a runner or an executed step), or is
+      unrecognised, blocks the retry: a real failure is never retried, a
+      human decides. A run superseded by a newer run of the same workflow,
+      branch and event is not re-run. Otherwise POST rerun-failed-jobs once
+      (attempt 2 is never retried, so no loops). Writes a per-job verdict
+      table and the decision to the job summary. ubuntu-latest, permissions
+      actions:write, checks:read, contents:read; no checkout and no action
+      dependencies — it only reads the API with gh, never the head's code.
+    path: rerun-dropped.yml
+    tags: [ci, gnomon, security]
 

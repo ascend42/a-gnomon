@@ -31,7 +31,7 @@ const act = (id: string): string => `#session-options [data-act="${id}"]`;
 const sheet = `(() => { const s = document.getElementById('session-options'); const a = document.activeElement; return { open: !s.hidden, head: s.querySelector('.sopt-state')?.textContent ?? null, title: s.querySelector('.sopt-title')?.textContent ?? null, acts: [...s.querySelectorAll('[data-act]')].map((b) => b.dataset.act), labels: [...s.querySelectorAll('.sopt-read dt')].map((x) => x.textContent), focus: a?.dataset?.act ?? a?.dataset?.opt ?? a?.dataset?.hsid ?? null, focusKind: a?.dataset?.act ? 'act' : a?.dataset?.opt ? 'opt' : a?.dataset?.hsid ? 'row' : 'other', expanded: [...document.querySelectorAll('#session-list .srow-opt[aria-expanded="true"]')].map((k) => k.dataset.opt) }; })()`;
 const focusedSession = `document.querySelector('#session-list .session-row.active')?.dataset.hsid ?? null`;
 
-describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-options in a real Chrome', () => {
+describe.skipIf(!ASKED)('#gui-session-options in a real Chrome', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => {
     expect(chrome, 'GNOMON_BROWSER_TESTS=1 and no Chrome on this host (set GNOMON_CHROME to its path)').not.toBeNull();

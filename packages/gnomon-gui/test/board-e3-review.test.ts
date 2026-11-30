@@ -74,7 +74,8 @@ const FOCUS = (q: string) => ({ read: `(document.querySelector(${JSON.stringify(
 const ACTIVE = (as: string) => ({ read: `({ key: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.undoKey || null : null, tag: document.activeElement ? document.activeElement.tagName : null, menu: !!document.querySelector('#board-turn .bd-undo-menu'), frozen: ${CUR}.session.noticeView ? null : null })`, as });
 
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('S1.4 E3 review fixes in the real app (Mika B1 to C5)', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('S1.4 E3 review fixes in the real app (Mika B1 to C5)', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
   afterAll(() => p.close());

@@ -73,8 +73,9 @@ async function transport(port: number): Promise<Transport & { drop(): void }> {
 
 
 // the CI e2e job (GNOMON_E2E_REQUIRED=1) runs it on CI with the SIP stub; elsewhere on CI it still skips
-requireE2e(!!CHROME, 'dimension-board-browser: Chrome');
-describe.skipIf(!SANDBOX_OK || !CHROME || (!!process.env.CI && !E2E_REQUIRED))('#gui-board-dock in a real browser ⇄ the real kernel and the real gnomon.dimension mod', () => {
+requireE2e(!!CHROME && process.env.GNOMON_BROWSER_TESTS === '1', 'dimension-board-browser: Chrome, asked (GNOMON_BROWSER_TESTS=1)');
+// T-2026-11-30-003: real Chrome runs only when asked (GNOMON_BROWSER_TESTS=1: `npm run test:browser`, the e2e job)
+describe.skipIf(!SANDBOX_OK || !CHROME || process.env.GNOMON_BROWSER_TESTS !== '1' || (!!process.env.CI && !E2E_REQUIRED))('#gui-board-dock in a real browser ⇄ the real kernel and the real gnomon.dimension mod', () => {
   it('the kernel-served app opens /board, a real drag draws one mark, and its row comes back through the followed log', async () => {
     const w = sessionWorld();
     cleanups.push(() => w.cleanup());

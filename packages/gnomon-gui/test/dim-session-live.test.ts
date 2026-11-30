@@ -33,7 +33,8 @@ const keep = (name: string, png: Buffer): void => {
 type Facts = { keep: string; link: string; pending: number; canUndo: boolean; nodes: number; rows: number; lastOps: string[] | null; sameAsMod: boolean; stored: boolean | null; drift: number | null; marks: number | null; selected: number | null; notices: string[]; line: string };
 
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('the live loop on a real engine: draw, confirm, refuse, undo, paste, link', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('the live loop on a real engine: draw, confirm, refuse, undo, paste, link', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => {
     p = await startPreview({ port: 0 });

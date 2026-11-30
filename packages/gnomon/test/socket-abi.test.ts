@@ -83,6 +83,7 @@ async function untilClosed(c: { readonly closed: boolean }): Promise<void> {
   expect(c.closed).toBe(true);
 }
 
+const PERF = process.env.GNOMON_PERF === '1' || process.env.npm_lifecycle_event === 'test:perf';
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
@@ -245,7 +246,9 @@ describe('read tokens (§4.9 auth {token}, §5 read-token column, §9.3 read-tok
       times.push(Number(process.hrtime.bigint() - t0) / 1e6);
     }
     const measured = times.slice(5).sort((a, b) => a - b);
-    expect(measured[Math.floor(0.99 * measured.length)]!).toBeLessThan(50); // G-ABI-03 for the read-token class
+    process.stdout.write(`G-ABI-03 read-token status p99 ms ${measured[Math.floor(0.99 * measured.length)]!.toFixed(3)}\n`);
+    // T-2026-11-30-003: asserted only in the isolated perf pass (`npm run test:perf`), as socket-auth's G-ABI-03
+    if (PERF) expect(measured[Math.floor(0.99 * measured.length)]!).toBeLessThan(50); // G-ABI-03 for the read-token class
     await settle();
     const authOk = rows(r.home).filter((x) => x.kind === 'socket.auth.ok');
     expect(authOk.at(-1)!.env).toMatchObject({ connId: s.connId, payload: { principal: m.principalId, principalKind: null, credential: 'read-token', tokenId: m.tokenId, expiresAt: m.expiresAt } });

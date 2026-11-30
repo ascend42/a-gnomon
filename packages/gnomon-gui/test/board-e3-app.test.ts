@@ -60,7 +60,8 @@ const KEY = (word: string, scope = '#board-turn .bd-turn-notice') => `${scope} [
 
 const SHOTS = path.resolve('../../.e3-logs/shots');
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('S1.4 E3 in the real app: the notices\' keys in the turn strip', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('S1.4 E3 in the real app: the notices\' keys in the turn strip', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
   afterAll(() => p.close());

@@ -29,7 +29,8 @@ const REACH = `(() => { const tray = document.querySelector('#preview-board .bd-
 type Acted = Record<string, unknown>;
 
 const chrome = findChrome() as string | null;
-describe.skipIf(!!process.env.CI || !chrome)('#gui-board the tray and the contrast rule, in a real Chrome', () => {
+const ASKED = process.env.GNOMON_BROWSER_TESTS === '1'; // real Chrome runs only when asked (npm run test:browser, the CI browser jobs; T-2026-11-30-003)
+describe.skipIf(!ASKED)('#gui-board the tray and the contrast rule, in a real Chrome', () => {
   let p: { url: string; close: () => Promise<void> };
   beforeAll(async () => {
     p = await startPreview({ port: 0 });

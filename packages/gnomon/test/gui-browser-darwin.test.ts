@@ -25,6 +25,9 @@ import { PKG_ROOT } from './helpers.js';
 
 const CHROME = process.env.GNOMON_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const HAVE_CHROME = fs.existsSync(CHROME);
+// T-2026-11-30-003: real Chrome runs on CI (the macOS test job keeps this smoke on every kernel PR) or when asked
+// (GNOMON_BROWSER_TESTS=1, `npm run test:browser`); a plain local run skips it
+const RUN_CHROME = HAVE_CHROME && (!!process.env.CI || process.env.GNOMON_BROWSER_TESTS === '1');
 const CHILD = path.join(PKG_ROOT, 'dist', 'transport', 'gnomon-web.js');
 const DEV = acceptUnsignedHelperForTests(DEV_TEST_HELPER_ACK);
 /** How long a page may take to render (a bound, G-HON-07): at most this many ms of polling. */
@@ -117,7 +120,7 @@ async function render(cdp: Cdp, url: string, expr: string, ok: (v: string) => bo
   return last;
 }
 
-describe.skipIf(!HAVE_CHROME)('#gui in headless Chrome (darwin smoke)', () => {
+describe.skipIf(!RUN_CHROME)('#gui in headless Chrome (darwin smoke)', () => {
   it('the setup page renders past connecting: hello + auth over the WebSocket reach the welcome screen', async () => {
     const u = tmp('gcs-');
     const helperDir = tmp('gch-h-');
@@ -187,6 +190,6 @@ describe.skipIf(!HAVE_CHROME)('#gui in headless Chrome (darwin smoke)', () => {
   });
 });
 
-describe.runIf(!HAVE_CHROME)('#gui in headless Chrome (darwin smoke)', () => {
-  it.skip(`skipped: Google Chrome is not installed at ${CHROME} (set GNOMON_TEST_CHROME to a Chrome binary)`, () => undefined);
+describe.runIf(!RUN_CHROME)('#gui in headless Chrome (darwin smoke)', () => {
+  it.skip(HAVE_CHROME ? 'skipped: real Chrome runs on CI or when asked (GNOMON_BROWSER_TESTS=1, npm run test:browser)' : `skipped: Google Chrome is not installed at ${CHROME} (set GNOMON_TEST_CHROME to a Chrome binary)`, () => undefined);
 });

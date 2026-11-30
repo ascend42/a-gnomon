@@ -50,6 +50,7 @@ async function untilClosed(c: { readonly closed: boolean }): Promise<void> {
   expect(c.closed).toBe(true);
 }
 
+const PERF = process.env.GNOMON_PERF === '1' || process.env.npm_lifecycle_event === 'test:perf';
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
@@ -251,8 +252,13 @@ describe('device-key auth (§4.9 S-H4, §3.1)', () => {
     const pct = (p: number): number => measured[Math.min(measured.length - 1, Math.floor((p / 100) * measured.length))]!;
     const report = { n: measured.length, p50: pct(50).toFixed(3), p95: pct(95).toFixed(3), p99: pct(99).toFixed(3), max: measured[measured.length - 1]!.toFixed(3) };
     process.stdout.write(`G-ABI-03 status round-trip ms ${JSON.stringify(report)}\n`);
-    expect(pct(99)).toBeLessThan(50); // G-ABI-03
-    expect(measured[measured.length - 1]!).toBeLessThan(250); // generous hard ceiling against a scheduler hiccup
+    // T-2026-11-30-003: the < 50 ms bound is a perf falsifier; inside the parallel suite it measures the machine, so it
+    // is ASSERTED only in the isolated perf pass (`npm run test:perf`, GNOMON_PERF=1), as G-LOG-04 and M3. Every run
+    // still serves 205 real status calls above and records the figures.
+    if (PERF) {
+      expect(pct(99)).toBeLessThan(50); // G-ABI-03
+      expect(measured[measured.length - 1]!).toBeLessThan(250); // generous hard ceiling against a scheduler hiccup
+    }
   });
 
   it('an unknown device key is refused AUTH, logged socket.auth.fail, and the connection closes', async () => {
