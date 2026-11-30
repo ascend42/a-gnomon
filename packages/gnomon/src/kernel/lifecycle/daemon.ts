@@ -989,6 +989,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   }
   // §3.1 failure modes: a helper exit drops every cached unlock; the next decision on each connection prompts again
   opts.approvalsKey?.onHelperExit?.(() => void broker.helperExited());
+  // #wrapper-identity (8.2.4): the helper's verdict on Gnomon.app dies with it; the respawned helper is asked again
+  opts.approvalsKey?.onHelperExit?.(() => clickMode.helperExited());
   // helper 1.6.0 (§14.7, S29-K5): voice-arm references. A helper exit or a session push (lock, sleep, user
   // switch) disarms every arm (approval.voice.disarm); a push also drops every cached-unlock reference.
   const ak = opts.approvalsKey;

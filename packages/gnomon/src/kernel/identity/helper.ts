@@ -39,6 +39,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { WRAPPER_CDHASH_PATTERN, WRAPPER_IDENTIFIER_PATTERN, WRAPPER_IDENTITY_REASONS, WRAPPER_TEAM_ID_PATTERN, type WrapperIdentityReason } from '@a-company/gnomon-contracts';
 import { helperVerifierFor } from '../../platform/helper-verifier.js';
 import { artifactPin, loadedReleasePins, type ReleasePins } from '../lifecycle/release-pins.js';
 import { runningAsSea, seaGuard } from '../lifecycle/sea.js';
@@ -73,6 +74,8 @@ export const HELPER_OP_MIN: Readonly<Record<string, string>> = Object.freeze({
   // Aegis S2 M-2: anchor.write with a genesis row only to a helper that checks the genesis signature (1.11.1). With a
   // 1.11.0 helper the kernel never sends a genesis: a new log goes through the log.quarantine card instead.
   'anchor.genesis': '1.11.1',
+  // 8.2.4 (TD-2026-11-30-560, #wrapper-identity): the helper checks the code identity of the wrapper over fd 3
+  'wrapper.identity': '1.12.0',
 });
 export const MIN_HELPER_VERSION = '1.6.0'; // 1.6.0: protocol v2, voice arms (own store), approve-voice under an arm only, lock/sleep observer push; 1.5.0: root fresh signs return `shown` (setup's helper-line check), decisionSig v2 prompt line; 1.4.0: presence.available
 // was 1.3.0: // 1.3.0: T-2026-10-18-028 M2 (absolute unlock TTL + signature cap in the helper)
@@ -350,6 +353,70 @@ export function versionAtLeast(v: unknown, min: string): boolean {
   return true;
 }
 
+/* ── #wrapper-identity (8.2.4, TD-2026-11-30-560): the wrapper channel handed to the helper as fd 3 ─────────────── */
+
+/** The release wrapper (Gnomon.app) and the dev wrapper identifiers (F9: dev only with a dev helper AND a dev kernel). */
+export const WRAPPER_IDENTIFIER = 'gnomon.wrapper';
+export const WRAPPER_DEV_IDENTIFIER = 'gnomon.wrapper.dev';
+
+let wrapperChannelMarked = false;
+
+/**
+ * `gnomon up --wrapper` (cli/up-cli.ts runUp) marks this process once its channel checked out: fd 0 is the socketpair
+ * end Gnomon.app holds the other end of (#gnomon-wrapper, 8.2.4 C2). Nothing else marks it, and nothing unmarks it.
+ */
+export function markWrapperChannel(): void {
+  wrapperChannelMarked = true;
+}
+
+/** Test seam: forget the mark (never called by the kernel). */
+export function resetWrapperChannelMarkForTests(): void {
+  wrapperChannelMarked = false;
+}
+
+/** Is fd 0 a socket right now? (false on win32 and on any fstat error: fail closed, no fd 3) */
+export function fd0IsSocket(): boolean {
+  if (process.platform === 'win32') return false;
+  try {
+    return fs.fstatSync(0).isSocket();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The `serve` helper's stdio. ONLY a wrapper launch whose fd 0 is still a socket hands fd 0 to the helper as its fd 3,
+ * so the helper can take the channel's LOCAL_PEERTOKEN (then it closes it and never reads it). Everything else gets
+ * three pipes and no fd 3. Every other child the kernel spawns passes explicit pipes too (no 'inherit' anywhere in
+ * src/), so the channel never reaches any other process.
+ */
+export function helperSpawnStdio(f: { wrapper: boolean; fd0IsSocket: () => boolean } = { wrapper: wrapperChannelMarked, fd0IsSocket }): ['pipe', 'pipe', 'pipe'] | ['pipe', 'pipe', 'pipe', 0] {
+  return f.wrapper && f.fd0IsSocket() ? ['pipe', 'pipe', 'pipe', 0] : ['pipe', 'pipe', 'pipe'];
+}
+
+/** What the kernel takes from `wrapper.identity`: a verified wrapper, or why not (WRAPPER_IDENTITY_REASONS). */
+export type WrapperIdentityAnswer = { ok: true; identifier: string; teamId: string; cdhash: string; pid: number } | { ok: false; why: WrapperIdentityReason };
+
+/**
+ * Read a `wrapper.identity` reply (`{identity:{ok:true, identifier, teamId, cdhash, pid}}` or `{identity:{ok:false, why}}`)
+ * and hold it to this kernel's pairing on top of the helper's own check: the team must be HELPER_TEAM, and the identifier
+ * must be the one this kernel's profile pairs with: a release kernel only gnomon.wrapper; a dev SEA kernel only
+ * gnomon.wrapper.dev (F9; the dev helper alone would accept both). Anything malformed is helper-error. Fail closed.
+ */
+export function readWrapperIdentity(reply: HelperReply, profile: 'dev' | null = kernelHelperProfile()): WrapperIdentityAnswer {
+  const id = reply.identity;
+  if (id === null || typeof id !== 'object' || Array.isArray(id)) return { ok: false, why: 'helper-error' };
+  const v = id as Record<string, unknown>;
+  if (v.ok === false) return { ok: false, why: (WRAPPER_IDENTITY_REASONS as readonly unknown[]).includes(v.why) && v.why !== 'helper-old' ? (v.why as WrapperIdentityReason) : 'helper-error' };
+  if (v.ok !== true) return { ok: false, why: 'helper-error' };
+  const { identifier, teamId, cdhash, pid } = v;
+  if (typeof identifier !== 'string' || !WRAPPER_IDENTIFIER_PATTERN.test(identifier) || typeof teamId !== 'string' || !WRAPPER_TEAM_ID_PATTERN.test(teamId) || typeof cdhash !== 'string' || !WRAPPER_CDHASH_PATTERN.test(cdhash) || typeof pid !== 'number' || !Number.isInteger(pid) || pid < 2) return { ok: false, why: 'helper-error' };
+  if (teamId !== HELPER_TEAM) return { ok: false, why: 'requirement-failed' };
+  const want = profile === 'dev' ? WRAPPER_DEV_IDENTIFIER : WRAPPER_IDENTIFIER;
+  if (identifier !== want) return { ok: false, why: identifier === WRAPPER_DEV_IDENTIFIER ? 'dev-identifier' : 'requirement-failed' };
+  return { ok: true, identifier, teamId, cdhash, pid };
+}
+
 /** Check an `info` reply (H1 c): protocol, version floor, signing identity as the helper reports it. Returns the version. */
 export function checkHelperInfo(info: HelperReply): string {
   if (info.protocol !== HELPER_PROTOCOL) throw new HelperUnavailableError('version', `the helper speaks ${String(info.protocol)}, not ${HELPER_PROTOCOL}`);
@@ -406,7 +473,8 @@ export class HelperProcess implements HelperTransport {
    */
   static start(pin: PinnedHelper, o: { env?: NodeJS.ProcessEnv; checkInfo?: (info: HelperReply) => string } = {}): HelperProcess {
     pin.recheck();
-    const child = spawn(pin.exe, ['serve'], { stdio: ['pipe', 'pipe', 'pipe'], env: o.env ?? helperEnv(), windowsHide: true });
+    // #wrapper-identity: fd 3 = the wrapper channel only in a wrapper launch whose fd 0 is a socket (helperSpawnStdio)
+    const child = spawn(pin.exe, ['serve'], { stdio: helperSpawnStdio(), env: o.env ?? helperEnv(), windowsHide: true });
     const p = new HelperProcess(child);
     try {
       if (typeof child.pid !== 'number') throw new HelperUnavailableError('spawn', 'the helper did not start');

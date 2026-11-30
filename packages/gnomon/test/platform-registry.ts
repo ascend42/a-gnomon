@@ -110,6 +110,8 @@ export const PLATFORM_REGISTRY: PlatformRow[] = [
   { test: 'test/voice-v2e-daemon.test.ts', platforms: ['darwin', 'linux'], na: 'boots a dev-home daemon over a unix socket and hands a child an inherited socketpair fd; the voice client itself runs on macOS only (voice-v2e.test.ts covers the supervisor, the adopted principal and request.voice.client on every OS)' },
   { test: 'test/voice-enrolment.test.ts', platforms: ['darwin', 'linux'], na: 'writes 0600 voice device keys with POSIX modes; on Windows key files are an ACL via the helper (P8-D78)' },
   { test: 'test/device-key-links.test.ts', platforms: ['darwin', 'linux'], na: 'the POSIX mode + nlink case of the strict device-key check; on win32 the key is owner-only by DACL read-back through the helper and nlink is checked there too (test/win32-helper.test.ts)' },
+  // #wrapper-identity (8.2.4): the helper gets the wrapper's socketpair end as fd 3 only in a --wrapper launch (POSIX fds).
+  { test: 'test/helper-spawn-fd.test.ts', platforms: ['darwin', 'linux'], na: 'the wrapper channel is a unix socketpair handed down as fd 3 (POSIX fd inheritance, /dev/fd); on win32 fd 0 is never a socket, so helperSpawnStdio never passes fd 3 there and there is nothing to spawn-check' },
   { test: 'test/device-key-fifo.test.ts', platforms: ['darwin', 'linux'], na:'Windows has no FIFO in the filesystem namespace and no O_NONBLOCK flag (named pipes live under \\\\.\\pipe); device-key modes are an ACL via the helper there (P8-D78)' },
   // T-2026-10-18-028 M5: the helper exec/read denies enforced by sandbox-exec (the darwin session backend).
   // TD-2026-10-19-063: the claude publisher check is codesign on a private copy (the re-pin card logic runs everywhere in the sibling).

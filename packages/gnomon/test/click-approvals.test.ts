@@ -24,6 +24,8 @@ import { GuiAccess } from '../src/kernel/web/launch.js';
 import { contentSecurityPolicy } from '../src/kernel/web/rules.js';
 import { serveWrapperChannel, type InProcessKernel } from '../src/cli/launch-tty.js';
 import { FakeHelper } from './helper-fake.js';
+import { readWrapperIdentity, WRAPPER_DEV_IDENTIFIER, WRAPPER_IDENTIFIER, type WrapperIdentityAnswer } from '../src/kernel/identity/helper.js';
+import { validateKindPayload } from '@a-company/gnomon-contracts';
 
 const GEN = 'test0001';
 const HUMAN = 'p:abcdefgh/matt';
@@ -47,11 +49,19 @@ afterEach(() => {
 
 type Row = { seq: number; kind: string; payload: Record<string, unknown> };
 
-function rig(o: { mode?: ConstructorParameters<typeof FakeHelper>[1]['mode']; rows?: Row[]; version?: string } = {}) {
+function rig(o: { mode?: ConstructorParameters<typeof FakeHelper>[1]['mode']; rows?: Row[]; version?: string; helper?: FakeHelper; identity?: WrapperIdentityAnswer } = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-click-')));
   tmps.push(home);
-  const helper = new FakeHelper(GEN, { version: o.version ?? '1.11.1', ...(o.mode ? { mode: o.mode } : {}) });
+  const helper = o.helper ?? new FakeHelper(GEN, { version: o.version ?? '1.11.1', ...(o.mode ? { mode: o.mode } : {}) });
   const approvals = new HelperApprovalsKey({ gen: GEN, approvalsPublicKeyPem: helper.publicPem('approvals') }, HUMAN, helper);
+  /** #wrapper-identity: the fake port's answer (counted); absent = the real HelperApprovalsKey path over the fake helper */
+  const asked = { identity: 0, presence: 0 };
+  if (o.identity) {
+    const answer = o.identity;
+    approvals.wrapperIdentity = async () => (asked.identity++, answer);
+  }
+  const prove = approvals.provePresence.bind(approvals);
+  approvals.provePresence = (...a: Parameters<typeof prove>) => (asked.presence++, prove(...a));
   const root = new HardwareRootAuthority({ gen: GEN, rootPublicKeyPem: helper.publicPem('root') }, { helper, once: () => { throw new Error('no once'); } });
   const rows: Row[] = o.rows ? [...o.rows] : [];
   const log = async (kind: string, payload: Record<string, unknown>) => void rows.push({ seq: rows.length + 1, kind, payload: structuredClone(payload) });
@@ -85,7 +95,7 @@ function rig(o: { mode?: ConstructorParameters<typeof FakeHelper>[1]['mode']; ro
     const ak = ring.addP256(helper.publicPem('approvals'));
     return checkDecisionSigs(rs.map((r, i) => ({ seq: i + 1, kind: r.kind, envelope: JSON.stringify({ payload: r.payload }), hash: `h${i}` })), ring, { keyIdsFor: (p) => (p === HUMAN ? [ak] : []) }).divergences.map((d) => d.reason);
   };
-  return { helper, approvals, click, broker, requests, rows, ask, switchOff, bash, of, decide, replay, home };
+  return { helper, approvals, click, broker, requests, rows, ask, switchOff, bash, of, decide, replay, home, asked };
 }
 
 async function refusal(p: Promise<unknown>): Promise<unknown> {
@@ -479,5 +489,143 @@ describe('RefusedError shape', () => {
     const r = rig();
     await r.click.start();
     expect(await refusal(r.broker.approve(app(), { cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ', decision: 'allow' }))).toBeInstanceOf(RefusedError);
+  });
+});
+
+/* ── #wrapper-identity (8.2.4, TD-2026-11-30-560): a verified Gnomon.app arms the launch with no password ─────────── */
+
+const CDHASH = 'ab'.repeat(20);
+const VERIFIED: WrapperIdentityAnswer = { ok: true, identifier: WRAPPER_IDENTIFIER, teamId: 'SW4BMQ8PNL', cdhash: CDHASH, pid: 4242 };
+
+/** Touch ID turned off from a tab (no off-card arm), then the kernel restarts over the same log and helper. */
+async function offThenRestart(o: { identity?: WrapperIdentityAnswer; version?: string } = {}) {
+  const first = rig(o.version ? { version: o.version } : {});
+  await first.click.start();
+  await first.switchOff(tab());
+  const r = rig({ helper: first.helper, rows: first.rows, ...(o.identity ? { identity: o.identity } : {}) });
+  await r.click.start();
+  expect(r.click.off).toBe(true);
+  return r;
+}
+
+describe('wrapper identity (#wrapper-identity): the signed helper vouches for Gnomon.app, no password', () => {
+  it('FALSIFIER: identity ok arms via app-identity and never calls provePresence; the first click is a click', async () => {
+    const r = await offThenRestart({ identity: VERIFIED });
+    expect(r.asked.identity).toBe(1);
+    const id = r.of('wrapper.identity');
+    expect(id.map((x) => x.payload)).toEqual([{ ok: true, identifier: WRAPPER_IDENTIFIER, teamId: 'SW4BMQ8PNL', cdhash: CDHASH, pid: 4242 }]);
+    // the app's status reads armed (no password prompt in the GUI); a tab does not
+    expect(r.requests.status(app())).toMatchObject({ armed: true, armedVia: 'app-identity' });
+    expect(r.requests.status(tab())).toMatchObject({ armed: false, armedVia: null });
+    const before = r.helper.evaluations;
+    const card = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
+    expect(r.decide(card.cardId)).toMatchObject({ presence: 'click' });
+    expect(r.helper.evaluations).toBe(before);
+    expect(r.asked.presence).toBe(0);
+    const armed = r.of('approval.click.armed');
+    expect(armed.map((x) => x.payload)).toEqual([{ connId: A, modeRowHash: r.helper.mode.rowHash, via: 'app-identity', wrapperCdhash: CDHASH }]);
+    // the armed row lands before the click key opens, and every row is a valid closed payload
+    expect(r.rows.findIndex((x) => x.kind === 'approval.click.armed')).toBeLessThan(r.rows.findIndex((x) => x.kind === 'approval.click.opened'));
+    for (const x of [...id, ...armed]) expect(validateKindPayload(x.kind, x.payload)).toEqual([]);
+    expect(r.click.status()).toMatchObject({ armed: true, armedVia: 'app-identity' });
+    // an explicit arm from the app takes no password either
+    expect(await r.ask(app(), 'arm')).toEqual({ armed: true });
+    expect(r.asked.presence).toBe(0);
+    expect(r.replay()).toEqual([]);
+  });
+  it('identity ok never arms a tab, gui.open or the CLI', async () => {
+    const r = await offThenRestart({ identity: VERIFIED });
+    expect(await refusal(r.ask(tab(), 'arm'))).toBeInstanceOf(ClickModeRefusal);
+    expect(await refusal(r.ask(cli(), 'arm'))).toBeInstanceOf(ClickModeRefusal);
+    const card = await r.bash('ls');
+    await r.broker.approve(tab(), { cardId: card.cardId, decision: 'allow' });
+    expect(r.decide(card.cardId).presence).not.toBe('click');
+    expect(r.of('approval.click.armed')).toEqual([]);
+  });
+  it('a failed check logs wrapper.identity{ok:false, why} and arm() is the password, exactly as before', async () => {
+    const r = await offThenRestart({ identity: { ok: false, why: 'requirement-failed' } });
+    expect(r.of('wrapper.identity').map((x) => x.payload)).toEqual([{ ok: false, why: 'requirement-failed' }]);
+    expect(r.requests.status(app())).toMatchObject({ armed: false, armedVia: null });
+    const card = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
+    expect(r.decide(card.cardId).presence).not.toBe('click');
+    const before = r.helper.evaluations;
+    await r.ask(app(), 'arm');
+    expect(r.helper.evaluations - before).toBe(1);
+    expect(r.asked.presence).toBe(1);
+    expect(r.of('approval.click.armed').map((x) => x.payload.via)).toEqual(['arm']);
+    expect(r.asked.identity).toBe(1); // asked once per helper life, never again on arm
+  });
+  it('a helper older than 1.12.0 is never asked the op: helper-old, then the password', async () => {
+    const r = await offThenRestart({ version: '1.11.1' }); // the real HelperApprovalsKey path over the fake helper
+    expect(r.of('wrapper.identity').map((x) => x.payload)).toEqual([{ ok: false, why: 'helper-old' }]);
+    // the op itself never goes to an old helper
+    const old = new FakeHelper(GEN, { version: '1.11.1' });
+    const sent: string[] = [];
+    const req = old.request.bind(old);
+    old.request = (q: Record<string, unknown>, t?: number) => (sent.push(String(q.op)), req(q, t));
+    const ak = new HelperApprovalsKey({ gen: GEN, approvalsPublicKeyPem: old.publicPem('approvals') }, HUMAN, old);
+    expect(await ak.wrapperIdentity()).toEqual({ ok: false, why: 'helper-old' });
+    expect(sent).not.toContain('wrapper.identity');
+    const before = r.helper.evaluations;
+    await r.ask(app(), 'arm');
+    expect(r.helper.evaluations - before).toBe(1);
+    expect(r.of('approval.click.armed').map((x) => x.payload.via)).toEqual(['arm']);
+  });
+  it('a 1.12.0 helper that refuses the op (caller-refused, or unknown) is helper-error, never a verified wrapper', async () => {
+    const helper = new FakeHelper(GEN, { version: '1.12.0' });
+    const ak = new HelperApprovalsKey({ gen: GEN, approvalsPublicKeyPem: helper.publicPem('approvals') }, HUMAN, helper);
+    expect(await ak.wrapperIdentity()).toEqual({ ok: false, why: 'helper-error' });
+  });
+  it('Touch ID on: the kernel never asks for the wrapper identity', async () => {
+    const r = rig({ identity: VERIFIED });
+    await r.click.start();
+    expect(r.click.off).toBe(false);
+    const card = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: card.cardId, decision: 'allow' });
+    expect(r.asked.identity).toBe(0);
+    expect(r.of('wrapper.identity')).toEqual([]);
+    expect(r.requests.status(app())).toMatchObject({ mode: 'on', armed: false, armedVia: null });
+  });
+  it('a helper exit disarms an identity arm; the respawned helper is asked again before the next click', async () => {
+    const r = await offThenRestart({ identity: VERIFIED });
+    const c1 = await r.bash('ls');
+    await r.broker.approve(app(), { cardId: c1.cardId, decision: 'allow' });
+    expect(r.click.armed).toBe(true);
+    r.click.helperExited();
+    expect(r.click.armed).toBe(false);
+    expect(r.click.wrapperCdhash).toBeNull();
+    const c2 = await r.bash('pwd');
+    await r.broker.approve(app(), { cardId: c2.cardId, decision: 'allow' });
+    expect(r.asked.identity).toBe(2);
+    expect(r.decide(c2.cardId).presence).toBe('click');
+    expect(r.asked.presence).toBe(0);
+  });
+  it('a password arm survives a helper exit (only the identity verdict dies with the helper)', async () => {
+    const r = await offThenRestart({ identity: { ok: false, why: 'no-channel' } });
+    await r.ask(app(), 'arm');
+    r.click.helperExited();
+    expect(r.click.status()).toMatchObject({ armed: true, armedVia: 'arm' });
+  });
+});
+
+describe('readWrapperIdentity: the kernel holds the helper answer to its own pairing (F9)', () => {
+  const ok = (identifier: string, teamId = 'SW4BMQ8PNL') => ({ identity: { ok: true, identifier, teamId, cdhash: CDHASH, pid: 77 } });
+  it('a release kernel takes only gnomon.wrapper; a dev SEA kernel only gnomon.wrapper.dev', () => {
+    expect(readWrapperIdentity(ok(WRAPPER_IDENTIFIER), null)).toMatchObject({ ok: true, identifier: WRAPPER_IDENTIFIER });
+    expect(readWrapperIdentity(ok(WRAPPER_DEV_IDENTIFIER), null)).toEqual({ ok: false, why: 'dev-identifier' });
+    expect(readWrapperIdentity(ok(WRAPPER_DEV_IDENTIFIER), 'dev')).toMatchObject({ ok: true, identifier: WRAPPER_DEV_IDENTIFIER });
+    expect(readWrapperIdentity(ok(WRAPPER_IDENTIFIER), 'dev')).toEqual({ ok: false, why: 'requirement-failed' });
+    expect(readWrapperIdentity(ok('gnomon.wrapper.probe'), null)).toEqual({ ok: false, why: 'requirement-failed' });
+  });
+  it('another team, a malformed answer or a helper-claimed helper-old fail closed', () => {
+    expect(readWrapperIdentity(ok(WRAPPER_IDENTIFIER, 'ABCDE12345'), null)).toEqual({ ok: false, why: 'requirement-failed' });
+    expect(readWrapperIdentity({ identity: { ok: true, identifier: WRAPPER_IDENTIFIER, teamId: 'SW4BMQ8PNL', cdhash: 'XYZ', pid: 77 } }, null)).toEqual({ ok: false, why: 'helper-error' });
+    expect(readWrapperIdentity({ identity: { ok: true, identifier: WRAPPER_IDENTIFIER, teamId: 'SW4BMQ8PNL', cdhash: CDHASH, pid: 1 } }, null)).toEqual({ ok: false, why: 'helper-error' });
+    expect(readWrapperIdentity({}, null)).toEqual({ ok: false, why: 'helper-error' });
+    expect(readWrapperIdentity({ identity: { ok: false, why: 'pid-mismatch' } }, null)).toEqual({ ok: false, why: 'pid-mismatch' });
+    expect(readWrapperIdentity({ identity: { ok: false, why: 'helper-old' } }, null)).toEqual({ ok: false, why: 'helper-error' });
+    expect(readWrapperIdentity({ identity: { ok: false, why: 'made-up' } }, null)).toEqual({ ok: false, why: 'helper-error' });
   });
 });

@@ -32,7 +32,7 @@ import { canonicalJson, nsFromRootPublicKey } from '@a-company/gnomon-contracts'
 import { clickKeyId, KeyRing, p256KeyId, signaturePreimage, type SignatureDomain } from '../log/signer.js';
 import { beginHardwarePresence, completeHardwarePresence, PresenceToken, type PresenceBinding, type PresencePurpose } from './presence.js';
 import { RootUnavailableError, RootVerifier, rowMessage, type RootAuthority } from './root-authority.js';
-import { HELPER_OP_TIMEOUT_MS, HELPER_SIGN_TIMEOUT_MS, HelperRefusal, HelperUnavailableError, versionAtLeast, type HelperOnceSync, type HelperPush, type HelperReply, type HelperTransport } from './helper.js';
+import { HELPER_OP_MIN, HELPER_OP_TIMEOUT_MS, HELPER_SIGN_TIMEOUT_MS, HelperRefusal, HelperUnavailableError, readWrapperIdentity, versionAtLeast, type HelperOnceSync, type WrapperIdentityAnswer, type HelperPush, type HelperReply, type HelperTransport } from './helper.js';
 import { BatchRefusal, checkDecisionBatch, DECISION_HELPER_VERSION, intentBytes } from './decision-batch.js';
 
 /** The helper's prompt text is bounded (the helper refuses > 512 chars). */
@@ -641,6 +641,22 @@ export class HelperApprovalsKey {
     const sigs = r.sigs;
     if (!Array.isArray(sigs) || sigs.length !== 1 || typeof sigs[0] !== 'string') throw new HelperUnavailableError('protocol', 'the helper returned the wrong number of click signatures');
     return sigs[0];
+  }
+
+  /**
+   * #wrapper-identity (8.2.4, helper 1.12.0): did the signed helper verify the code identity of the process at the
+   * other end of the wrapper channel (Gnomon.app)? No presence. A helper older than HELPER_OP_MIN['wrapper.identity']
+   * is never asked (helper-old, kernel-only); a refusal (caller-refused) or any transport failure is helper-error;
+   * readWrapperIdentity holds the answer to this kernel's pairing (F9). Never throws: every failure is a why.
+   */
+  async wrapperIdentity(): Promise<WrapperIdentityAnswer> {
+    if (this.clickClass) return { ok: false, why: 'helper-error' };
+    if (!versionAtLeast(await this.helperVersion(), HELPER_OP_MIN['wrapper.identity']!)) return { ok: false, why: 'helper-old' };
+    try {
+      return readWrapperIdentity(await this.#helper.request({ op: 'wrapper.identity' }, HELPER_OP_TIMEOUT_MS));
+    } catch {
+      return { ok: false, why: 'helper-error' };
+    }
   }
 
   /** Fresh presence for a non-decision purpose (challenge only). */

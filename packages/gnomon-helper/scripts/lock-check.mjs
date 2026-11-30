@@ -35,6 +35,22 @@ const ROUNDS = [
 const say = (s = '') => process.stdout.write(s + '\n');
 const dim = (s) => (process.stdout.isTTY ? `\x1b[2m${s}\x1b[0m` : s);
 
+/** The first helper with voice arms and the session push this check exercises. */
+const LOCK_CHECK_MIN_VERSION = '1.6.0';
+
+/** Dotted numeric versions, compared part by part (a missing part is 0; anything else is not a version). */
+function versionAtLeast(v, min) {
+  if (typeof v !== 'string' || !/^\d+(\.\d+)*$/.test(v)) return false;
+  const a = v.split('.').map(Number);
+  const b = min.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
+
 function fail(msg) {
   say(`\n${msg}`);
   process.exit(1);
@@ -284,8 +300,9 @@ async function main() {
 
   const info = await call('info');
   result.info = info;
-  if (!info.ok || info.protocol !== 'gnomon-helper:v2' || !['1.6.0', '1.7.0'].includes(info.version)) {
-    fail(`The helper is not 1.6.0 / v2 (it reports ${info.version} / ${info.protocol}). Rebuild it: node packages/gnomon-helper/scripts/build-darwin.mjs`);
+  // voice arms and the lock/sleep push came in 1.6.0 (protocol v2); every later helper keeps them (1.12.0 included)
+  if (!info.ok || info.protocol !== 'gnomon-helper:v2' || !versionAtLeast(info.version, LOCK_CHECK_MIN_VERSION)) {
+    fail(`The helper is older than ${LOCK_CHECK_MIN_VERSION} / v2 (it reports ${info.version} / ${info.protocol}). Rebuild it: node packages/gnomon-helper/scripts/build-darwin.mjs`);
   }
   const signed = info.signing?.identifier === 'gnomon.helper' && info.signing?.team;
   say(`Helper ${info.version} (${info.protocol})${signed ? `, signed ${info.signing.identifier} / ${info.signing.team}` : ', NOT signed (no Secure Enclave keys)'}.`);
