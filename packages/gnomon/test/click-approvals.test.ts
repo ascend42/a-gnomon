@@ -20,6 +20,7 @@ import { checkDecisionSigs } from '../src/kernel/log/replay.js';
 import { beginRootDecision } from '../src/kernel/manifest/grant-lock.js';
 import { RuleBook, RULE_LEARN_PRESENCE, type RuleRow } from '../src/kernel/supervisor/rules.js';
 import { GuiAccess } from '../src/kernel/web/launch.js';
+import { contentSecurityPolicy } from '../src/kernel/web/rules.js';
 import { serveWrapperChannel, type InProcessKernel } from '../src/cli/launch-tty.js';
 import { FakeHelper } from './helper-fake.js';
 
@@ -256,6 +257,10 @@ describe('clicks: what is a click, and what never is', () => {
     const c1 = await r.bash('ls');
     await r.broker.approve(cli(), { cardId: c1.cardId, decision: 'allow' });
     expect(r.decide(c1.cardId).presence).toBe('cli');
+    // defence in depth: a CLI connection that somehow carried appBound still never clicks (the credential decides)
+    const c1b = await r.bash('id');
+    await r.broker.approve({ ...cli(), appBound: true }, { cardId: c1b.cardId, decision: 'allow' });
+    expect(r.decide(c1b.cardId).presence).toBe('cli');
     const c2 = await r.bash('pwd');
     await r.broker.approve(tab(), { cardId: c2.cardId, decision: 'allow' });
     expect(r.decide(c2.cardId).presence).not.toBe('click');
@@ -401,6 +406,14 @@ describe('the rule fold (B5): click learns only with its clickKeyId', () => {
     expect(book(stripped).list()).toEqual([]);
     const other = r.rows.map((x) => (x.kind === 'approval.rule.learned' ? { ...x, payload: { ...x.payload, clickKeyId: `click:${'f'.repeat(32)}` } } : x));
     expect(book(other).list()).toEqual([]);
+  });
+});
+
+describe('defence in depth (Aegis §7 medium): in click mode a GUI XSS is approval authority, so the CSP forbids inline and eval', () => {
+  it('script-src is self only: no unsafe-inline, no unsafe-eval, no wasm eval, no nonce or hash escape', () => {
+    const csp = contentSecurityPolicy(4321);
+    expect(csp).toContain("script-src 'self'");
+    for (const loose of ["'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", "'unsafe-hashes'", 'nonce-', 'sha256-']) expect(csp).not.toContain(loose);
   });
 });
 

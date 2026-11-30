@@ -187,7 +187,8 @@ export class ClaudeRepinCards {
     if (typeof this.#o.broker.auto !== 'function') throw new RepinRevertRefused('no approval surface');
     await this.#o.broker.auto({ hsid: null, tool: 'claude-binary', path: prev.source, inputHash: `sha256:${prev.sha256}`, modeRef: REPIN_REVERT_MODE_REF });
     const st = fs.statSync(prev.copy.path);
-    repinClaudeBinary(this.#o.home, prev.sha256, prev.source, { copy: { path: prev.copy.path, size: st.size, mtimeMs: st.mtimeMs }, ...(prev.signer ? { signer: prev.signer } : {}) });
+    // the reverted sha is persisted in the pin (revertedFrom): after a restart the poll raises its card, never auto-passes it
+    repinClaudeBinary(this.#o.home, prev.sha256, prev.source, { copy: { path: prev.copy.path, size: st.size, mtimeMs: st.mtimeMs }, ...(prev.signer ? { signer: prev.signer } : {}), revertedFrom: p.to });
     this.#suppressed.add(p.to); // not offered (nor auto-passed) again until the kernel restarts
     return { reverted: true, to: prev.sha256, from: p.to };
   }
@@ -228,7 +229,8 @@ export class ClaudeRepinCards {
     const version = VERSION_IN_PATH.exec(sourceReal)?.[1] ?? null;
     // TD-2026-11-29-483: a same-team, strictly newer, same-channel update re-pins with a notify row and no card
     const previousVersion = VERSION_IN_PATH.exec(pin.source ?? '')?.[1] ?? null;
-    if (!mismatch && sig.verified && previous !== null && sig.team === previous && sig.team === CLAUDE_EXPECTED_TEAM && versionGreater(version, previousVersion) && sameChannel(sourceReal, pin.source) && typeof this.#o.broker.auto === 'function') {
+    // Aegis #158 follow-up: a binary the human reverted away from (pin.revertedFrom, persisted) is never auto-passed again
+    if (pin.revertedFrom !== to && !mismatch && sig.verified && previous !== null && sig.team === previous && sig.team === CLAUDE_EXPECTED_TEAM && versionGreater(version, previousVersion) && sameChannel(sourceReal, pin.source) && typeof this.#o.broker.auto === 'function') {
       let logged = false;
       try {
         await this.#o.broker.auto({ hsid: null, tool: 'claude-binary', path: sourceReal, inputHash: `sha256:${to}`, modeRef: REPIN_AUTO_MODE_REF });

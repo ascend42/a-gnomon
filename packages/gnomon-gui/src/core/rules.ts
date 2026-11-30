@@ -77,10 +77,11 @@ export interface RuleItem {
 }
 
 /** TD-2026-11-29-483 (closed): with your password, under the device's unlock (no password), under today's grant, from the CLI. */
-export type RuleMade = 'password' | 'unlock' | 'standing' | 'cli';
-const MADE: readonly string[] = ['password', 'unlock', 'standing', 'cli'];
+// S4 (TD-2026-11-29-496): 'click' = made with a click while Touch ID was off (the click-made mark)
+export type RuleMade = 'password' | 'unlock' | 'standing' | 'cli' | 'click';
+const MADE: readonly string[] = ['password', 'unlock', 'standing', 'cli', 'click'];
 /** The Rules view's words for how a rule was made. */
-export const MADE_TEXT: Readonly<Record<RuleMade, string>> = Object.freeze({ password: 'made with your password', unlock: 'made while unlocked, no password', standing: "made under today's standing grant", cli: 'made from the terminal' });
+export const MADE_TEXT: Readonly<Record<RuleMade, string>> = Object.freeze({ password: 'made with your password', unlock: 'made while unlocked, no password', standing: "made under today's standing grant", cli: 'made from the terminal', click: 'made with a click, Touch ID off' });
 
 /** C5'b: status.rules[].paused (closed): the server is not trusted now, the tool changed, the server is off. */
 export type RulePause = 'untrusted' | 'changed' | 'server-off';

@@ -96,6 +96,10 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   // V2e (T-2026-10-19-026): the voice app's lifecycle and enrolment, no terminal step
   { id: 'voice.client.start', title: 'Voice: start the voice app' },
   { id: 'voice.client.stop', title: 'Voice: stop the voice app' },
+  // S4 (#gui-click-approvals, TD-2026-11-29-496): the Touch ID switch and the per-launch arming (Settings › Permissions)
+  { id: 'approvals.touchid.off', title: 'Approvals: turn off Touch ID / password (one click per card)' },
+  { id: 'approvals.touchid.on', title: 'Approvals: turn Touch ID / password back on' },
+  { id: 'approvals.click.arm', title: 'Approvals: unlock click approvals for this launch' },
   { id: 'voice.enrol', title: 'Voice: teach Gnomon your voice' },
   // dictation (TD-2026-10-20-262): the Talk rung's (push-to-talk) auto-send delay after silence, per machine.
   // TD-2026-10-20-125: open-mic (ambient) speech never auto-sends; it waits in the composer for Enter / Send

@@ -102,10 +102,10 @@ describe('item 1: Always becomes cached class (G-BRK-05 rebaselined: destructive
     expect(alwaysClassOf('cached', 'allow', { alwaysFresh: true })).toBe('cached');
   });
 
-  it('the fold\'s presence allowlist is a closed set (click is not in it)', () => {
-    expect([...RULE_LEARN_PRESENCE].sort()).toEqual(['cached', 'cli', 'fresh', 'standing']);
+  it('the fold\'s presence allowlist is a closed set (slice B adds click, checked with its clickKeyId)', () => {
+    expect([...RULE_LEARN_PRESENCE].sort()).toEqual(['cached', 'cli', 'click', 'fresh', 'standing']);
     expect(presenceKindOf('standing:card:01HZZZZZZZZZZZZZZZZZZZZZZC')).toBe('standing');
-    expect(RULE_LEARN_PRESENCE.has(presenceKindOf('click'))).toBe(false);
+    expect(RULE_LEARN_PRESENCE.has(presenceKindOf('voice-armed'))).toBe(false);
   });
 
   it('a cached Always learns a rule (presence cached) and the next match auto-passes; revert: no unlock ⇒ a prompt', async () => {
@@ -484,6 +484,23 @@ describe('item 5: the claude-binary repin auto-passes only for a same-team, stri
     expect(readClaudePin(w.home)!.sha256).toBe(w.before);
     // a second revert has nothing to revert
     await expect(w.repin.revertAuto({ to: auto.sha256 })).rejects.toThrow(/not that automatic re-pin/);
+  });
+
+  it('Aegis #158 follow-up: the revert is PERSISTED (pin.revertedFrom); after a kernel restart the poll raises the card for that sha, never auto-passes it', async () => {
+    const w = await world('2.1.305');
+    await w.repin.poll();
+    const auto = readClaudePin(w.home)!;
+    await w.repin.revertAuto({ to: auto.sha256 });
+    expect(readClaudePin(w.home)!.revertedFrom).toBe(auto.sha256);
+    // a NEW kernel: a fresh ClaudeRepinCards (its in-memory suppression is empty), the same home and the same binary
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const broker = new ApprovalBroker({ kernel: SoftwareEd25519Signer.generate('kernel'), kernelPrincipal: KERNEL, log: async (kind, payload) => void rows.push({ kind, payload }), approvals: approvalsKeyFrom(new KeyRing(), () => undefined), guiSessions: () => 1 });
+    const again = new ClaudeRepinCards({ home: w.home, broker, requestedBy: KERNEL, verifier: signed, source: () => w.next });
+    const card = await again.poll();
+    expect(card).not.toBeNull();
+    expect(readClaudePin(w.home)!.sha256).toBe(w.before);
+    expect(rows.map((r) => r.kind)).toEqual(['approval.request']);
+    expect(rows.some((r) => r.payload.modeRef === REPIN_AUTO_MODE_REF)).toBe(false);
   });
 
   it('Aegis #158: the revert refuses when the previous copy no longer hashes to its pin', async () => {

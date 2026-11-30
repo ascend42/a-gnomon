@@ -82,6 +82,7 @@ import { mountBoardDock } from './board-dock.js';
 import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
+import { ARM_LABEL, armNeeded, CLICK_RUNS, clickApprovalsOf, MARK_TEXT, MARK_TITLE, presenceModeRequest } from '../core/click-approvals.js';
 import { hhmm, loopsOff, cardLoopOf, choicePath, loopCardTitle, leafMeta, loopAlerts, loopRowToast, loopsOf, loopsWord, pauseAllText, PAUSE_ALL_REQUEST, trustSlip } from '../core/loops.js';
 import { canAttach, cardNoticeStep, escStopsSpeaking, isVoiceWidenCard, SPEAK_POLL_MS, SPEAK_WATCH_MS, speakPollWanted, stopSpeakingShown, planVoice, sessionName, voiceRefusalNote, voiceRequest, voiceStatusOf, type VoiceState } from '../core/voice.js';
 
@@ -2475,6 +2476,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   } catch {
     status = null;
   }
+  paintClickApprovals();
   modPanelRow = mountModPanels({ client: c, status, focused: () => focused, workshop: { openMods: () => modsPanel.open(), refreshStatus: () => refreshStatus() } }); // K0 mod panels (ui/mod-panels-mount.ts)
   voicePresenceDone = false; // ambient's Touch ID is once per GUI login (V2d)
   paintMode();
@@ -3510,6 +3512,7 @@ async function refreshStatus(): Promise<void> {
   paintMode();
   paintVoice();
   paintSessions();
+  paintClickApprovals();
   if (teach) teach = reduceTeach(teach, { type: 'status', status }); // the kernel's one take counter
   voiceSheet.repaint();
   standingFeed.repaint(); // F6: today's grant (status.standing)
@@ -4125,6 +4128,38 @@ function voiceAct(a: string, trusted: boolean): void {
   if (a === 'enrol') return openEnrol(trusted);
   if (a === 'start' || a === 'restart') void voiceClientOp('start', trusted);
 }
+/**
+ * S4 (#gui-click-approvals): the Touch ID switch and the per-launch arming. The kernel decides who may (off and arm:
+ * the app only); the page sends the human's own press and repaints from status. Off raises one root card (the stack).
+ */
+async function presenceModeOp(op: 'off' | 'on' | 'arm', trusted: boolean): Promise<void> {
+  if (!trusted) return; // G-GUI-04: a script-made press changes nothing
+  if (!client) return notice('not connected: Touch ID was not changed', 'fail', { source: 'touchid' });
+  try {
+    await client.call('log.append', presenceModeRequest(op));
+    notice(op === 'off' ? 'Approve the card in the stack with your password to turn Touch ID off' : op === 'on' ? 'Touch ID and password are back on for approvals' : 'Click approvals are unlocked until you quit Gnomon', 'info', { source: 'touchid' });
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'Touch ID was not changed', 'fail', { source: 'touchid' });
+  } finally {
+    await refreshStatus();
+  }
+}
+
+/** S4: the persistent "Touch ID off" mark, and the once-per-launch arming ask (a held toast; its key is the press). */
+let armAsked = false;
+function paintClickApprovals(): void {
+  const v = clickApprovalsOf(status);
+  const mark = $('touchid-off');
+  mark.hidden = !v.off || link.state !== 'connected';
+  put(mark, MARK_TEXT);
+  mark.title = MARK_TITLE;
+  if (armNeeded(v) && !armAsked) {
+    armAsked = true;
+    notice('Touch ID is off for approvals. Unlock clicks for this launch with your password once.', 'warn', { held: true, source: 'touchid', key: { label: ARM_LABEL, ariaLabel: `${ARM_LABEL} (asks for your password once)`, onPress: (e) => void presenceModeOp('arm', e.isTrusted) } });
+  }
+  if (!v.off) armAsked = false;
+}
+
 async function voiceClientOp(op: 'start' | 'stop', trusted: boolean): Promise<void> {
   if (!trusted) return;
   closeVoiceMenu();
@@ -4439,6 +4474,9 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id.startsWith('mode.') && (RUN_MODES as readonly string[]).includes(id.slice(5))) void setMode(id.slice(5) as RunMode, 'session', trusted);
   else if (id === 'voice.client.start') void voiceClientOp('start', trusted);
   else if (id === 'voice.client.stop') void voiceClientOp('stop', trusted);
+  else if (id === CLICK_RUNS.off) void presenceModeOp('off', trusted);
+  else if (id === CLICK_RUNS.on) void presenceModeOp('on', trusted);
+  else if (id === CLICK_RUNS.arm) void presenceModeOp('arm', trusted);
   else if (id === 'voice.enrol') openEnrol(trusted); // the Voice settings sheet, at "your voice" (it closes Settings first)
   else if (id.startsWith('voice.delay.')) setDictationDelay(parseDelay(id.slice(12)));
   else if (id === 'voice.dictation.hold') {
