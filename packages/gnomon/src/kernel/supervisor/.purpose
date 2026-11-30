@@ -595,7 +595,8 @@ components:
       repoKey}. RuleBook folds KERNEL-signed rows only (kernel principal +
       kernel key): approval.request (permission card, tool, tool_input) +
       approval.decide{always} + approval.rule.learned (presence in
-      RULE_LEARN_PRESENCE {fresh, cli, standing, cached}, each checked by
+      RULE_LEARN_PRESENCE {fresh, cli, standing, cached, click} (click: S4 B5, only
+      with the decide row's own clickKeyId, never repo-edits; it lapses like cached), each checked by
       RuleBook#presenceLearns; cached needs a cached decide row and no
       repo-edits scope; same tool) => a rule keyed (repoKey, tool, inputHash of the canonical
       tool_input); forged rows of any kind are ignored. The supervisor answers

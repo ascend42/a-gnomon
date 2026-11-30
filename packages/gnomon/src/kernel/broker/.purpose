@@ -13,6 +13,34 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  click-approvals:
+    description: >-
+      #click-approvals (S4 on macOS, T-2026-11-29-010; TD-2026-11-29-496 amends
+      TD-2026-10-29-894; Aegis click ruling B1-B5). src/kernel/broker/click-mode.ts
+      ClickMode: the helper's stored presence mode is the switch; at kernel start
+      it is read and checked against the root-decided presence.mode card in this
+      log (PresenceModeFold), and an unproved or unreadable off goes back on
+      (approval.presence.mode{mode:'on', cause}). Click mode is ARMED by one
+      ordinary presence (purpose click.arm) on an app-bound connection per kernel
+      start (B1 interim): a GUI connection whose launch token was minted on the
+      wrapper channel (cli/launch-tty.ts launchAppBound) and loaded with surface
+      wrapper. gui.open refuses while Touch ID is off. One helper click key per
+      app-bound connId (never udev:), opened on the next decision only and logged
+      approval.click.opened; dropped on conn.close, a session event, mode on or a
+      failed sign (approval.click.revoked). The broker picks the click path
+      (#clickRefusal): never the CLI, a root or withdraw decision, a hand-only or
+      standing card, a decision outside classes.ts MAC_CLICK_DECISIONS (inside the
+      helper allowlist; the founder's wider list: strictness mode.loosen allow,
+      fallback-cloud, voice-share allow, handoff accept, declassify accept), or an
+      always alwaysClassOf keeps fresh. A click Always binds its scope digest in
+      field 7 of approve:v2 (B2). A failed click falls back to presence.
+      PresenceModeRequests serves request.presence.mode{op: off | on | arm}: off is
+      ONE root grant card {action:'presence.mode'} (clickKindOf maps it, B4), on
+      is a narrowing from any human principal. Tests: test/click-approvals.test.ts.
+    path: src/kernel/broker/click-mode.ts
+    type: module
+    signals: ['!approval.presence.mode', '!approval.click.opened', '!approval.click.revoked']
+    tags: [gnomon, kernel, broker, approvals, click, macos, '8.2.3']
   batch-card:
     description: >-
       #batch-card (founder 2026-10-23: "grouped cards of related things, one
@@ -132,7 +160,7 @@ components:
       Hello prompt): the approvals key signs the decision, the Hello key the
       presence challenge (verified against presenceKeyId, never the click key);
       no unlock is ever kept. A click never learns a rule (rules.ts takes
-      fresh/cli only); click-beyond-class is a suspicion. The GUI's approve calls
+      fresh/cli only); click-beyond-table (S4 rename) is a suspicion. The GUI's approve calls
       wait 150 s (a PIN prompt), above the kernel's 120 s helper sign timeout.
       Tests: test/identity-hardware.test.ts, test/win32-approvals.test.ts.
       Voice (TD-2026-10-19-194): whether voice may take a decision is

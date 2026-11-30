@@ -22,6 +22,22 @@ description: >-
   red and marks Deny as the default (focused) key.
 
 components:
+  gui-click-approvals:
+    description: >-
+      #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts
+      (pure) + ui/app.ts presenceModeOp / paintClickApprovals: Settings > Permissions
+      "Use Touch ID / password for approvals" (a toggle: off sends
+      request.presence.mode{op:'off'}, the kernel raises ONE root card; on is a
+      narrowing, no password; a browser tab reads it and can only turn it on), this
+      launch's click unlock row, the once-per-launch arming ask (a held toast whose
+      key "Unlock click approvals for this launch" is the human's trusted press,
+      op 'arm', the app only), the persistent "Touch ID off" mark in the header's
+      quiet kernel status (the risk-chip component), and the Rules view's click-made
+      mark (made 'click'). Reads status.clickApprovals only; never asks for a click.
+      Tests: test/click-approvals.test.ts.
+    path: src/core/click-approvals.ts
+    type: module
+    tags: [gnomon, gui, approvals, click, '8.2.3']
   gui-board:
     description: >-
       S1.4 E-fix (T-2026-11-27-006): after the person's undo of an agent's

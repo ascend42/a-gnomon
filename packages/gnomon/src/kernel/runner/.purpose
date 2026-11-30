@@ -21,7 +21,9 @@ components:
       card), the pin records `auto`, the GUI shows a toast (repinNoticeOf).
       Otherwise the gate-class card as before. Aegis #158: the toast's one
       key, request.repin.revert{to} (dispatch.ts, dispatcher-only, human on
-      gui/device), runs ClaudeRepinCards.revertAuto: back to auto.previous's
+      gui/device), runs ClaudeRepinCards.revertAuto (8.2.3 slice B: the reverted sha
+      is persisted as pin.revertedFrom, so after a restart the poll raises the card
+      for it and never auto-passes it again): back to auto.previous's
       copy (still on disk, re-hashed), row approval.auto{modeRef:
       'repin:claude-binary:revert'} first, `to` suppressed. Test:
       test/approvals-friction-a.test.ts.
