@@ -77,14 +77,20 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
     expect(a.otherKey.open).toBe(false); // another row's ⋯ closes this one only
   }, 120_000);
 
-  it('a rail repaint keeps the sheet open with its focus; Stop is ignored in the first 0.5 s', async () => {
+  it('a rail repaint keeps the sheet open with its focus; Stop is ignored in the first 0.5 s; then Stop keeps it open, stopping, and Remove takes its slot', async () => {
     const a = await real([
       { move: row(ATELIER) }, { press: opt(ATELIER) }, { wait: 50 },
       { press: act('stop') }, { wait: 100 }, { read: sheet, as: 'early' },
       { read: `(document.querySelector('${act('rename')}').focus(), 1)`, as: 'f' },
       { read: `(() => { const i = document.getElementById('session-search'); i.dispatchEvent(new Event('input')); return document.querySelectorAll('#session-list .srow').length; })()`, as: 'repainted' },
       { wait: 100 }, { read: sheet, as: 'after' },
+      { wait: 500 }, { press: act('stop') },
+      { until: `!!document.querySelector('${act('remove')}')`, as: 'the session ended' }, { read: sheet, as: 'ended' },
     ]);
+    // Stop keeps the sheet open; once it ends, Remove takes the slot and the focus (Mika fix 4). (The preview kernel
+    // ends it at once, so the "◐ stopping" head between is checked in test/session-options.test.ts.)
+    expect(a.ended).toMatchObject({ open: true, focus: 'remove' });
+    expect(a.ended.head).toMatch(/· ○ ended$/);
     expect(a.early.acts).toContain('stop'); // not "stopping": the early press did nothing
     expect(a.repainted).toBeGreaterThan(0);
     expect(a.after).toMatchObject({ open: true, focus: 'rename', expanded: [ATELIER] });
