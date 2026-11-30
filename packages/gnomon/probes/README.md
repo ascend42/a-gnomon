@@ -122,6 +122,14 @@ prompt-free half and records `partial`.
   `sessionProfileSbpl` via tsx; dist bundles but does not export it). `pass` = measured; the finding is
   `evidence.nestingWorks`. Finding (macOS 15.x): REFUSED both times, rc 71, `sandbox_apply: Operation not
   permitted`; each outer profile alone runs (controls). A Bash-transparent rewrite in 8.3 is not available.
+- **P-A1 `p-taint-stream`** (blocks A1, session taint; agent-runnable, one short haiku turn on the subscription):
+  `node packages/gnomon/probes/run.mjs p-taint-stream --timeout 600000`. Real pinned `claude` with the adapter's
+  stream flags; the model runs one WebSearch and one Agent whose subagent runs one WebFetch. Records tool names, ids,
+  parent ids and line order only. Finding (2.1.33x): (a) subagent tool_use lines carry `parent_tool_use_id` = the
+  Agent call's id; (b) their tool_result lines carry the matching `tool_use_id` and the same parent; (c) WebSearch
+  emits a tool_result. Also: the Agent call returned at once (a background subagent) BEFORE its subagent's WebFetch
+  result, and the web tools were loaded through ToolSearch first. So taint must key on the subagent's own result
+  lines; the "taint on the parent Agent result" fallback would fire before the fetch.
 
 ## P09: Safari by hand
 

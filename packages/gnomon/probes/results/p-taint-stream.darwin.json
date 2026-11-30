@@ -1,0 +1,134 @@
+{
+  "probe": "p-taint-stream",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.332 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "P-A1 PASS: a_subagentToolUseHasParent=true b_subagentToolResultHasToolUseId=true c_webSearchEmitsToolResult=true",
+    "model": "haiku",
+    "claude": "claude-5b8214f8f082f3187420b27b4063b9b4",
+    "exitCode": 0,
+    "claims": {
+      "a_subagentToolUseHasParent": true,
+      "b_subagentToolResultHasToolUseId": true,
+      "c_webSearchEmitsToolResult": true
+    },
+    "ordering": [
+      {
+        "webFetchResultAt": 6322,
+        "agentResultAt": 2727,
+        "agentReturnedBeforeSubagentFetch": true
+      }
+    ],
+    "subResultsBeforeFinalResult": true,
+    "counts": {
+      "toolUses": 5,
+      "subagentToolUses": 2,
+      "toolResults": 5
+    },
+    "lines": [
+      {
+        "t": 237,
+        "kind": "init",
+        "tools": [
+          "Task",
+          "WebSearch"
+        ]
+      },
+      {
+        "t": 2277,
+        "kind": "tool_use",
+        "name": "ToolSearch",
+        "id": "toolu_013y7sD9vpU8UhDsovuFzGV8",
+        "parent": null
+      },
+      {
+        "t": 2290,
+        "kind": "tool_result",
+        "tool_use_id": "toolu_013y7sD9vpU8UhDsovuFzGV8",
+        "parent": null,
+        "is_error": false,
+        "hasToolUseResult": true
+      },
+      {
+        "t": 2669,
+        "kind": "tool_use",
+        "name": "Agent",
+        "id": "toolu_01Tyj6ZhRX86f6uXTXKjit9A",
+        "parent": null
+      },
+      {
+        "t": 2727,
+        "kind": "tool_result",
+        "tool_use_id": "toolu_01Tyj6ZhRX86f6uXTXKjit9A",
+        "parent": null,
+        "is_error": false,
+        "hasToolUseResult": true
+      },
+      {
+        "t": 4050,
+        "kind": "tool_use",
+        "name": "ToolSearch",
+        "id": "toolu_013BnHddg9r4Xiy8BhRwFAv4",
+        "parent": "toolu_01Tyj6ZhRX86f6uXTXKjit9A"
+      },
+      {
+        "t": 4059,
+        "kind": "tool_result",
+        "tool_use_id": "toolu_013BnHddg9r4Xiy8BhRwFAv4",
+        "parent": "toolu_01Tyj6ZhRX86f6uXTXKjit9A",
+        "is_error": false,
+        "hasToolUseResult": false
+      },
+      {
+        "t": 4975,
+        "kind": "tool_use",
+        "name": "WebSearch",
+        "id": "toolu_01ByKGG6vch57TkiNz9xJ6Ci",
+        "parent": null
+      },
+      {
+        "t": 5468,
+        "kind": "tool_use",
+        "name": "WebFetch",
+        "id": "toolu_01BQe3apNufz3RJ4vdX4sHA1",
+        "parent": "toolu_01Tyj6ZhRX86f6uXTXKjit9A"
+      },
+      {
+        "t": 6322,
+        "kind": "tool_result",
+        "tool_use_id": "toolu_01BQe3apNufz3RJ4vdX4sHA1",
+        "parent": "toolu_01Tyj6ZhRX86f6uXTXKjit9A",
+        "is_error": false,
+        "hasToolUseResult": false
+      },
+      {
+        "t": 9264,
+        "kind": "tool_result",
+        "tool_use_id": "toolu_01ByKGG6vch57TkiNz9xJ6Ci",
+        "parent": null,
+        "is_error": false,
+        "hasToolUseResult": true
+      },
+      {
+        "t": 10388,
+        "kind": "result",
+        "subtype": "success",
+        "is_error": false,
+        "num_turns": 4
+      }
+    ]
+  },
+  "specRefs": [
+    "arky-8.2.4-plan P-A1",
+    "T-2026-11-29 taint (A1)",
+    "§3.3 stream-json",
+    "G-TNT-01..03"
+  ],
+  "at": "2026-11-30T23:27:37.423Z"
+}
