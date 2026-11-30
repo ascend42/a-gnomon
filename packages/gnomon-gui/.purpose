@@ -1293,7 +1293,12 @@ components:
       remove, Remove, Restore), ⇧F10 / ContextMenu / right-click open it,
       Delete on a live row opens it on Stop and remove. Store: stateWord
       ('open' → 'new' in the rail note and the sheet), worktree, branch,
-      lastAt, turns. Tests: test/session-options.test.ts,
+      lastAt, turns. core/clock.ts (PURE leaf, T-2026-11-30-002): the sheet's
+      LOCAL clock, sheetClock and localHm; a card's "raised" (render.ts
+      raisedLine) and the chat's activity line (store.ts activitySummary) use
+      it too, never iso.slice(11, 16) (the UTC clock). The rate-limit line's
+      "resets hh:mm UTC" stays UTC on purpose, pending a founder decision.
+      Tests: test/session-options.test.ts, test/desk.test.ts,
       test/session-options-browser.test.ts, test/session-hide-browser.test.ts.
     path: src/core/session-options.ts
     tags: [gui, sessions, design-system]

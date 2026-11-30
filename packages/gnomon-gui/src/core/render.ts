@@ -25,6 +25,7 @@
  */
 import { BIDI_GLYPHS, canonicalJson, checkCap, hex, PRINCIPAL_ID_PATTERN, sanitizeDisplayText, sha256, type Cap } from '@a-company/gnomon-contracts';
 import { BLOCK_SAFE_COMMANDS } from './commands.js';
+import { sheetClock } from './clock.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
@@ -599,14 +600,14 @@ export function cardVoiceOf(card: Record<string, unknown>): CardView['voice'] {
   return { eligible: v.eligible, label: typeof v.label === 'string' ? v.label : '' };
 }
 
-/** S3: "raised 14:06 · waiting 3m" (minutes; under a minute reads "just now"). */
+/** S3: "raised 14:06 · waiting 3m" (minutes; under a minute reads "just now"). The time is LOCAL, the sheet's form. */
 export function raisedLine(raisedAt: string | null | undefined, now: number): string | null {
   if (!raisedAt) return null;
   const t = Date.parse(raisedAt);
   if (!Number.isFinite(t)) return null;
   const m = Math.max(0, Math.floor((now - t) / 60_000));
   const waiting = m < 1 ? 'just now' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
-  return `raised ${raisedAt.slice(11, 16)} · waiting ${waiting}`;
+  return `raised ${sheetClock(raisedAt, now)} · waiting ${waiting}`;
 }
 
 /**

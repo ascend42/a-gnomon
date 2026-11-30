@@ -27,6 +27,7 @@
  *     re-reads from the start.
  */
 import { isLoopCardKind } from './loops.js';
+import { localHm } from './clock.js';
 import { sentLabel } from './voice-presets.js';
 import { StepTracker, type StepNow, type TurnStep } from './turn-steps.js';
 import { HSID_PATTERN, projectHue, sha256Tagged, validateKindPayload } from '@a-company/gnomon-contracts';
@@ -1756,9 +1757,8 @@ export function activitySummary(children: readonly ChatItem[], from?: string, to
     else other++;
   }
   const auto = children.filter((c) => c.role === 'auto').length;
-  const hm = (at?: string): string => (at ? at.slice(11, 16) : '');
-  const start = hm(from ?? children[0]?.at);
-  const end = hm(to ?? children[children.length - 1]?.at);
+  const start = localHm(from ?? children[0]?.at);
+  const end = localHm(to ?? children[children.length - 1]?.at);
   const parts = [start && end && start !== end ? `${start}–${end}` : start || end];
   if (read) parts.push(`read ${read} file${read === 1 ? '' : 's'}`);
   if (edited) parts.push(`edited ${edited} file${edited === 1 ? '' : 's'}`);

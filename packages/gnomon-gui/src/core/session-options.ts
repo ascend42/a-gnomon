@@ -14,6 +14,7 @@
  * Display only: nothing here is a capability; the kernel refuses what a caller may not do.
  */
 import { stateWord } from './store.js';
+import { sheetClock } from './clock.js';
 
 /** Mika Q6: Stop and Stop and remove ignore a press this soon after the sheet opened. */
 export const STOP_GUARD_MS = 500;
@@ -140,21 +141,8 @@ export function spanWords(ms: number): string {
   if (h < 24) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
-/**
- * Mika C: a time in LOCAL time, in the dimension list's form (board-open listTime): `hh:mm` today, otherwise
- * `Mon D hh:mm` (and the year when it is not this year). The chat head's "started" uses it too.
- */
-export function sheetClock(iso: string, now: number): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
-  const d = new Date(t);
-  const n = new Date(now);
-  const two = (v: number): string => String(v).padStart(2, '0');
-  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return hm;
-  const md = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`;
-  return `${md}${d.getFullYear() === n.getFullYear() ? '' : ` ${d.getFullYear()}`} ${hm}`;
-}
+/** Mika C: the sheet's LOCAL clock lives in the leaf clock.ts (render.ts and store.ts use it too). */
+export { sheetClock } from './clock.js';
 const ago = (iso: string, now: number): string => {
   const ms = now - Date.parse(iso);
   return ms < 60_000 ? 'just now' : `${spanWords(ms)} ago`;
