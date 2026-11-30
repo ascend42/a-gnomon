@@ -2246,7 +2246,8 @@ function checkPayload(kind: string, payload: unknown): void {
   // 8.0:session-rename: request.session.rename and session.renamed carry a normalised display name (isSessionName)
   // 8.2:session-hide: request.session.hide and session.hidden are closed {hsid, hidden:boolean}
   // 8.0:rules-view: approval.rule.disabled / approval.rule.enabled are closed (ids, an ISO time, a closed cause)
-  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled') {
+  // 8.2:rule-rekey: approval.rule.rekeyed is closed (a rule id and two repo keys)
+  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled' || kind === 'approval.rule.rekeyed') {
     const errors = validateKindPayload(kind, payload);
     if (errors.length) throw logRefusal('BAD_REQUEST', 'bad-payload', `${kind} payload: ${errors.slice(0, 4).join('; ')}`, { kind });
   }

@@ -266,7 +266,7 @@ const COVERAGE: Record<string, Entry> = {
 // Moved again by 8.0:local-lane (TD-2026-10-27-833 slice C6'a1: session.mcp, descriptor sessionMcp): was sha256:f2b45e1b…156a.
 // Moved again by 8.0:local-lane (Aegis C6'a1 L1: session.mcp fit disabled): was sha256:58e12025…e405.
 // Moved again by 8.0:local-lane (TD-2026-10-28-956 / -969 slice C6'a2-3: tool.result.sent policy once, descriptor toolResult.sentPolicies): was sha256:ef710386…e6c3.
-const PINNED_CLIENT_API_ID = 'sha256:61119c09c6495a86c81ce04f1962800ce879830e40c59231ec1a76b74a1ec4f3';
+const PINNED_CLIENT_API_ID = 'sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003';
 
 const EXPECTED_GAPS = ['permit.log', 'brief:v1', 'cowork.msg:v1', 'gnomon-link:v1', 'linkApiId'];
 

@@ -19,6 +19,7 @@
     "approval.rule.disabled",
     "approval.rule.enabled",
     "approval.rule.learned",
+    "approval.rule.rekeyed",
     "approval.rule.revoked",
     "approval.strictness.held",
     "approval.strictness.lowered",
@@ -312,6 +313,7 @@
     "approval.presence.mode": "8.2:click",
     "approval.rule.disabled": "8.0:rules-view",
     "approval.rule.enabled": "8.0:rules-view",
+    "approval.rule.rekeyed": "8.2:rule-rekey",
     "approval.rule.revoked": "8.0:P8-D98",
     "approval.strictness.held": "M1.1:P8-D86-D88",
     "approval.strictness.lowered": "M1.1:P8-D86-D88",
@@ -870,6 +872,11 @@
       "connId",
       "cardId",
       "until"
+    ],
+    "approval.rule.rekeyed": [
+      "ruleId",
+      "from",
+      "to"
     ],
     "approval.effect.failed": [
       "cardId",

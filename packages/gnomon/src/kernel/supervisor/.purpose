@@ -689,9 +689,19 @@ components:
       legacy repoKeyOf(roots). Aegis #158 H1: the gitdir must sit in
       <common>/worktrees/ and the common dir must not lie inside the session's
       roots unless it is a root's own .git (sessions can write .git in their
-      roots). ruleRepoKeysOf = [new, legacy]: cards'
-      ruleScope uses the first, matching tries both (migration: match either
-      key). Run modes and strictness keep repoKeyOf.
+      roots). 8.2.4 (T-2026-11-29-011): the key is
+      sha256("gitdir\0" + common dir + "\0" + dev:ino:birthtimeNs of the
+      common dir) (domain-separated; a re-clone at the same path gets a new
+      .git, so a new key; chosen over the root commit: one kernel stat, no git
+      spawn, tells forks apart, works in an empty repo; residual: no birth time
+      on some Linux file systems leaves dev:ino). ruleRepoKeysOf = [new, 8.2.3
+      bare-path key (repoKeyV823Of), root-set key]: cards' ruleScope uses the
+      first; a match through a legacy key writes approval.rule.rekeyed{ruleId,
+      from, to} once (rules.ts rekeyRuleOnLegacyMatch, wired in daemon.ts) and
+      the RuleBook then holds the rule under the new key only. Run modes and
+      strictness keep repoKeyOf. A standing grant made under the 8.2.3 key
+      stops covering after the upgrade (grants are daily; the next one uses
+      the new key).
     path: src/kernel/supervisor/repo-identity.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8]
@@ -717,6 +727,11 @@ components:
       per-tool Always offer on a first-party Claude Code MCP card
       (detail.ccTool + toolScopes + a tool-scope node) from the closed
       FIRST_PARTY_ALWAYS_OPS (tool, op) allowlist (Aegis #158 M1).
+      NOTE (T-2026-11-29-011 item 4): with a LINKED Paradigm MCP install (npm
+      link, a dev checkout) the server's code may lie in a folder a session
+      can write, so the agent may edit the very server whose "read" ops
+      auto-pass here; firstPartyServed vouches for the server's identity at
+      spawn, not for code changed under it later.
     path: src/kernel/supervisor/first-party-reads.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8]

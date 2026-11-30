@@ -11,6 +11,7 @@ import { ADDITIVE_ENUMS, CLIENT_API_DESCRIPTOR, CLIENT_API_ID, computeClientApiI
 
 import { CLIENT_API_ID_8_2_2, withoutClickDelta } from './click-delta.js';
 import { CLIENT_API_ID_8_2_CLICK, withoutSessionPanelDelta } from './session-panel-delta.js';
+import { withoutRuleRekeyDelta } from './rule-rekey-delta.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const copy = (): any => JSON.parse(JSON.stringify(CLIENT_API_DESCRIPTOR));
@@ -67,18 +68,18 @@ describe('8.2:click: the one clientApiId move', () => {
     expect([d.modeRow, d.opened, d.revoked]).toEqual(['approval.presence.mode', 'approval.click.opened', 'approval.click.revoked']);
   });
   it('pins: the click part of the 8.2.3 move is sha256:b9d4e4ba… (the session panel folded on top); kitId did not move; the ids file agrees', () => {
-    expect(computeClientApiId(withoutSessionPanelDelta(copy()))).toBe(CLIENT_API_ID_8_2_CLICK);
+    expect(computeClientApiId(withoutSessionPanelDelta(withoutRuleRekeyDelta(copy())))).toBe(CLIENT_API_ID_8_2_CLICK);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
   });
   it('INVERSE: removing exactly the click delta gives back the 8.2.2 clientApiId', () => {
-    expect(computeClientApiId(withoutClickDelta(withoutSessionPanelDelta(copy())))).toBe(CLIENT_API_ID_8_2_2);
+    expect(computeClientApiId(withoutClickDelta(withoutSessionPanelDelta(withoutRuleRekeyDelta(copy()))))).toBe(CLIENT_API_ID_8_2_2);
   });
   it("INVERSE: removing 'click' from the presence enum, or the descriptor entry, moves the id away from the pin", () => {
     const noEntry = copy();
     delete noEntry.clickApprovals;
     expect(computeClientApiId(noEntry)).not.toBe(CLIENT_API_ID);
-    expect(computeClientApiId(withoutSessionPanelDelta(JSON.parse(JSON.stringify(noEntry))))).not.toBe(CLIENT_API_ID_8_2_CLICK);
+    expect(computeClientApiId(withoutSessionPanelDelta(withoutRuleRekeyDelta(JSON.parse(JSON.stringify(noEntry)))))).not.toBe(CLIENT_API_ID_8_2_CLICK);
     const ops = copy();
     ops.clickApprovals.ops = ['off', 'on'];
     expect(computeClientApiId(ops)).not.toBe(CLIENT_API_ID);

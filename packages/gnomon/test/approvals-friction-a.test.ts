@@ -21,9 +21,10 @@ import { alwaysClassOf, baseClass } from '../src/kernel/broker/classes.js';
 import { approveMessage, decisionMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { scopeDigest } from '@a-company/gnomon-contracts';
-import { CACHED_RULE_LAPSE_MS, presenceKindOf, RULE_LEARN_PRESENCE, RuleBook, ruleWords, type RuleRow } from '../src/kernel/supervisor/rules.js';
+import { CACHED_RULE_LAPSE_MS, presenceKindOf, rekeyRuleOnLegacyMatch, RULE_LEARN_PRESENCE, RuleBook, ruleWords, type RuleRow } from '../src/kernel/supervisor/rules.js';
+import { createHash } from 'node:crypto';
 import { inputHash } from '../src/kernel/supervisor/permission.js';
-import { gitCommonDirOf, legacyRepoKeyOf, ruleRepoKeyOf, ruleRepoKeysOf } from '../src/kernel/supervisor/repo-identity.js';
+import { gitCommonDirOf, legacyRepoKeyOf, repoKeyV823Of, ruleRepoKeyOf, ruleRepoKeysOf } from '../src/kernel/supervisor/repo-identity.js';
 import { ccToolAlwaysOffer, firstPartyReadPass, nodePrefixDirs, outsideReadPass } from '../src/kernel/supervisor/first-party-reads.js';
 import { commitPin, prepareClaude, readClaudePin } from '../src/kernel/runner/binary.js';
 import { ClaudeRepinCards, REPIN_AUTO_MODE_REF, REPIN_REVERT_MODE_REF, sameChannel, versionGreater } from '../src/kernel/runner/repin-card.js';
@@ -303,8 +304,9 @@ describe('item 3: rules key on the git common dir', () => {
   it('old-key rules still match (match either key: the session\'s legacy root-set key)', () => {
     const { wt } = repoWithWorktree();
     const keys = ruleRepoKeysOf([wt]);
-    expect(keys).toHaveLength(2);
-    expect(keys[1]).toBe(legacyRepoKeyOf([wt]));
+    expect(keys).toHaveLength(3); // T-2026-11-29-011: the repo key, the 8.2.3 bare-path key, the root-set key
+    expect(keys[1]).toBe(repoKeyV823Of([wt]));
+    expect(keys[2]).toBe(legacyRepoKeyOf([wt]));
     const by = { principal: KERNEL, keyId: 'k' };
     const C = 'card:01HZZZZZZZZZZZZZZZZZZZZZZC';
     const b = new RuleBook({ principal: KERNEL, isKernelKey: () => true });
@@ -314,6 +316,52 @@ describe('item 3: rules key on the git common dir', () => {
       { ...by, kind: 'approval.rule.learned', payload: { cardId: C, tool: 'Bash', matchExact: true, presence: 'fresh', repoKey: legacyRepoKeyOf([wt]) } },
     ] as RuleRow[]) b.fold(x);
     expect(b.match(keys, 'Bash', inputHash({ command: 'make' }), { command: 'make' })?.ruleId).toBe(C);
+  });
+
+  it('T-2026-11-29-011 items 2-3: the key is domain-separated and changes when the repo is deleted and re-cloned at the same path', () => {
+    const { main } = repoWithWorktree();
+    const common = fs.realpathSync.native(path.join(main, '.git'));
+    const before = ruleRepoKeyOf([main]);
+    expect(before).not.toBe(`sha256:${createHash('sha256').update(common, 'utf8').digest('hex')}`); // not the bare-path hash
+    expect(before).toBe(ruleRepoKeyOf([main])); // stable
+    fs.renameSync(path.join(main, '.git'), path.join(path.dirname(main), 'old-git')); // keep the old inode alive
+    git(main, 'init', '-q');
+    expect(gitCommonDirOf(main)).toBe(common); // same path
+    expect(ruleRepoKeyOf([main])).not.toBe(before); // another repo: new key, the old rules do not carry over
+  });
+
+  it('T-2026-11-29-011 item 1: a legacy-key match writes approval.rule.rekeyed once; folded, the rule matches through the new key only', async () => {
+    const { main, other } = repoWithWorktree();
+    const keys = ruleRepoKeysOf([main]);
+    const by = { principal: KERNEL, keyId: 'k' };
+    const C = 'card:01HZZZZZZZZZZZZZZZZZZZZZZC';
+    const b = new RuleBook({ principal: KERNEL, isKernelKey: () => true });
+    for (const x of [
+      { ...by, kind: 'approval.request', payload: { card: { cardId: C, kind: 'permission' }, tool: 'Bash', tool_input: { command: 'make' } } },
+      { ...by, kind: 'approval.decide', payload: { cardId: C, decision: 'always', presence: 'fresh' } },
+      { ...by, kind: 'approval.rule.learned', payload: { cardId: C, tool: 'Bash', matchExact: true, presence: 'fresh', repoKey: repoKeyV823Of([main]) } },
+    ] as RuleRow[]) b.fold(x);
+    const h = inputHash({ command: 'make' });
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    let release!: () => void;
+    const landed = new Promise<void>((r) => (release = r));
+    const inFlight = new Set<string>();
+    const append = (kind: string, payload: Record<string, unknown>) => (rows.push({ kind, payload }), landed);
+    expect(rekeyRuleOnLegacyMatch(b, inFlight, append, keys, 'Bash', h, { command: 'make' })?.ruleId).toBe(C);
+    expect(rekeyRuleOnLegacyMatch(b, inFlight, append, keys, 'Bash', h, { command: 'make' })?.ruleId).toBe(C); // in flight: no second row
+    expect(rows).toEqual([{ kind: 'approval.rule.rekeyed', payload: { ruleId: C, from: repoKeyV823Of([main]), to: keys[0] } }]);
+    release();
+    await landed;
+    // an untrusted row moves nothing; the kernel row moves it
+    new RuleBook({ principal: KERNEL, isKernelKey: () => false }).fold({ ...by, kind: 'approval.rule.rekeyed', payload: rows[0]!.payload });
+    b.fold({ ...by, kind: 'approval.rule.rekeyed', payload: rows[0]!.payload });
+    expect(b.get(C)?.repoKey).toBe(keys[0]);
+    expect(b.match([repoKeyV823Of([main])!], 'Bash', h, { command: 'make' })).toBeNull(); // the legacy key no longer matches
+    expect(b.matchKeyed(keys, 'Bash', h, { command: 'make' })?.key).toBe(keys[0]);
+    expect(b.match(ruleRepoKeysOf([other]), 'Bash', h, { command: 'make' })).toBeNull();
+    // a stale replay (from no longer the rule's key) moves nothing
+    b.fold({ ...by, kind: 'approval.rule.rekeyed', payload: { ruleId: C, from: repoKeyV823Of([main]), to: legacyRepoKeyOf([other]) } });
+    expect(b.get(C)?.repoKey).toBe(keys[0]);
   });
 
   it('Aegis #158 H1: a forged worktree link (gitdir in the tree, back link, commondir at a real repo) gets its own key', () => {

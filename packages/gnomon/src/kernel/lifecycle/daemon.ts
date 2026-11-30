@@ -132,7 +132,7 @@ import { osUserHome, sessionNodeDir, sessionPathFor } from '../runner/env.js';
 import { claudeVerifierFor } from '../../platform/claude-verifier.js';
 import { claudeCodePlatform } from '../../platform/claude-code.js';
 import { repoHookDecisionsFrom } from '../supervisor/repo-hooks.js';
-import { catchUp, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
+import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
 import { GitVerbs } from '../git/kernel-verbs.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
 import { createRulesApply, createRulesLock, rulesStatus } from '../socket/rules-apply.js';
@@ -1095,6 +1095,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const ruleBook = new RuleBook({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq) });
   // S-L1: fold the KERNEL-signed approval.* rows appended since the last catch-up (rules.ts); shared by the
   // supervisor's exact-match check and the rules.revoke handler, so both read one book
+  /** T-2026-11-29-011: ruleIds whose approval.rule.rekeyed row is in flight (bounded by MAX_RULES in rules.ts) */
+  const rulesRekeying = new Set<string>();
   const syncRuleBook = (): RuleBook => {
     // Aegis H1: catch up to the RELEASED head only (ruleSourceOf) — the committed tip would skip rows hidden behind a pending critical row
     catchUp(ruleBook, ruleSourceOf(log));
@@ -1314,8 +1316,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         repoKey,
         setHash,
       ),
-    // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts)
-    alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
+    // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts);
+    // T-2026-11-29-011 item 1: a match through a legacy repo key writes approval.rule.rekeyed once (then the new key only)
+    alwaysRule: (repoKey, tool, hash, input, ctx) => rekeyRuleOnLegacyMatch(syncRuleBook(), rulesRekeying, (kind, payload) => appendRow(kind, payload), repoKey, tool, hash, input, ctx),
     // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
     firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
     // P8-D87: the effective run mode at each permission request

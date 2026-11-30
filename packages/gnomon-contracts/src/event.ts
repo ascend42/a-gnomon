@@ -51,7 +51,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -97,6 +97,8 @@ const CLICK = '8.2:click' as const;
 /** The session options panel (T-2026-11-29-005, 8.2.3; folded into the unreleased 8.2.3 clientApiId move): session.open{branch}
  * (K1) and budget.usage{input, output} (K2, the fuse's per-session totals behind status.sessions.list[].usage). */
 const SESSION_PANEL = '8.2:session-panel' as const;
+/** T-2026-11-29-011 item 1 (8.2.4, Aegis lows on #158): approval.rule.rekeyed, ONE clientApiId move. */
+const RULE_REKEY = '8.2:rule-rekey' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
 const CLICK_KEY_ID = /^click:[0-9a-f]{32}$/;
 const X963_B64 = /^B[A-Za-z0-9+/]{86}=$/;
@@ -158,6 +160,10 @@ const TABLE: Row[] = [
   // cause 'expired': the kernel's sweep saw the off time pass (the feed shows it). Enabled only clears a disabled flag
   // on a STANDING rule: it never creates a rule and never undoes a revoke.
   ['approval', 'kernel', 'rule.disabled rule.enabled', RULES_VIEW],
+  // 8.2:rule-rekey (T-2026-11-29-011 item 1): approval.rule.rekeyed{ruleId, from, to} — a standing always rule matched
+  // through a legacy repo key (the 8.2.3 bare-path key or the pre-8.2.3 root-set key) and now stands under the
+  // session's repo key `to` only. Kernel-signed only; it moves a rule that still stands under `from`, nothing else.
+  ['approval', 'kernel', 'rule.rekeyed', RULE_REKEY],
   // TD-2026-10-20-086 F6: grant.standing{grantId, cardId, tuples, repos, device, expiresAt, by} — minted by ONE root-class
   // `grant` card; grant.standing.used{grantId, cardId, tuple, decision, repo, hsid} — the notify row of each use
   // (beside approval.decide{presence:'standing:<grantId>'}); grant.standing.revoked{grantId, by, reason} — a tighten,
@@ -577,6 +583,8 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // 8.0:rules-view: the off / back-on rows of a standing always rule (validateKindPayload)
   'approval.rule.disabled': Object.freeze(['ruleId', 'repoKey', 'tool', 'until', 'batch', 'connId']),
   'approval.rule.enabled': Object.freeze(['ruleId', 'repoKey', 'tool', 'cause', 'batch', 'connId', 'cardId', 'until']),
+  // 8.2:rule-rekey: closed, the rule and its two repo keys
+  'approval.rule.rekeyed': Object.freeze(['ruleId', 'from', 'to']),
   'approval.effect.failed': Object.freeze(['cardId', 'decision', 'effect', 'reason']),
   // model switch (8.0:model-switch): the human's ask and its closing row (validateKindPayload)
   'request.session.model': Object.freeze(['hsid', 'model']),
@@ -1130,6 +1138,12 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('until' in v && v.until !== null) c.str('until', v.until, ISO_DATE_TIME, 'an ISO date-time or null (until turned back on)');
       if ('batch' in v) c.str('batch', v.batch, RULES_BATCH_PATTERN, 'batch:<ULID>');
       if ('connId' in v) c.str('connId', v.connId, ID_PATTERNS.conn, 'conn:<ULID>');
+      break;
+    case 'approval.rule.rekeyed':
+      if ('ruleId' in v) c.str('ruleId', v.ruleId, RULE_ID_PATTERN, 'card:<ULID> (the learning card)');
+      if ('from' in v) c.str('from', v.from, SHA256_TAGGED, 'sha256:<hex> (the legacy repo key the rule stood under)');
+      if ('to' in v) c.str('to', v.to, SHA256_TAGGED, 'sha256:<hex> (the repo key of #always-rules)');
+      if ('from' in v && 'to' in v && v.from === v.to) c.fail('to', 'must differ from from');
       break;
     case 'approval.rule.enabled':
       if ('ruleId' in v) c.str('ruleId', v.ruleId, RULE_ID_PATTERN, 'card:<ULID> (the learning card)');
