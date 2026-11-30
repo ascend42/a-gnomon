@@ -973,7 +973,7 @@ export class LocalToolBroker {
       // the broker's own timeout falls after the deadline, so the kernel's deadline (expired) always wins the race
       // slice C6'a2-1 (TD-2026-10-28-969): EVERY destructive brokered card is irreversible (allow takes fresh presence,
       // never a cached unlock or a standing grant), and its Always is root class (rootRows [], the `permission` table)
-      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass ? { flags: ['irreversible'] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
+      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass ? { flags: ['irreversible'] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), ...(always && o.tainted?.() === true ? { alwaysFresh: true } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
       cardId = c.cardId;
       try {
         ctx.onRaised?.(cardId);

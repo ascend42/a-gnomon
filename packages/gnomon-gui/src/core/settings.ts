@@ -17,6 +17,7 @@
  *   - The cached unlock has no status field today, so its state is folded from the kernel-signed rows the page
  *     already reads (`approval.unlock`, `approval.unlock.dropped`, `daemon.start`), read-only.
  */
+import { clickApprovalRows, clickApprovalsOf } from './click-approvals.js';
 import type { FolderFieldView } from './folder-field.js';
 import { CLIENT_API_ID, type VoicePreset } from '@a-company/gnomon-contracts';
 import { GUI_COMMANDS, PRESETS, WORKSHOP_PLACES, resolveMotion, resolveTheme, type Layout, type ThemeChoice } from './commands.js';
@@ -162,7 +163,8 @@ export const SETTINGS_RUNS: ReadonlySet<string> = new Set(
       id.startsWith('mode.repo.') ||
       id === 'voice.client.start' ||
       id === 'voice.client.stop' ||
-      id === 'voice.settings.open',
+      id === 'voice.settings.open' ||
+      id.startsWith('approvals.'),
   ),
 );
 
@@ -343,6 +345,8 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
       note: `covers: ${g.tuples.map((t) => (STANDING_TUPLE_TEXT as Record<string, string>)[t] ?? t).join('; ')}${g.repos.length ? ` · in ${g.repos.map((r) => short(r, 16)).join(', ')}` : ''}`,
     });
   else permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: st.pendingCardId ? 'waiting on its card in the stack' : 'off', how: st.pendingCardId ? 'Decide its grant card in the stack.' : 'Offered as “Let Gnomon handle these today” at the first card of the day that needs your password.' });
+  // S4 (#gui-click-approvals): the Touch ID switch and this launch's click unlock (status.clickApprovals only)
+  permissions.push(...clickApprovalRows(clickApprovalsOf(s)));
   const u = i.unlock;
   permissions.push({
     kind: 'readonly',

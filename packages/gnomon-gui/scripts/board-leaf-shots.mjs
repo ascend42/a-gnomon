@@ -28,7 +28,7 @@ export function findChrome() {
  * the rects of the leaf, the stack, the pinned zone, the composer and the status strip), read after it is ready.
  */
 /** DevTools key descriptions for the keys the tests press. */
-const KEYS = { Tab: ['Tab', 9], Escape: ['Escape', 27], Enter: ['Enter', 13], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowLeft: ['ArrowLeft', 37], Delete: ['Delete', 46], Backspace: ['Backspace', 8] };
+const KEYS = { Tab: ['Tab', 9], Escape: ['Escape', 27], Enter: ['Enter', 13], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowLeft: ['ArrowLeft', 37], Delete: ['Delete', 46], Backspace: ['Backspace', 8], F2: ['F2', 113], F10: ['F10', 121], ContextMenu: ['ContextMenu', 93] };
 
 /**
  * `actions` are REAL input, sent through the DevTools Input domain (trusted pointer and key events, the kind a person

@@ -103,7 +103,7 @@ import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
 import { buildSessionPolicy, policyHash, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
-import { defaultClaudeJson } from '../manifest/layers.js';
+import { branchFolder, defaultClaudeJson, gitBranch } from '../manifest/layers.js';
 import { sessionLaunchPlan, type SessionLaunchInput, type SessionLaunchPlan } from '../sandbox/session.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { applyLoopEnv, buildSessionEnv, loopEnvHazard, win32SessionTempDir, DARWIN_SCREEN_TMP_FALLBACK, sessionIdentity, type SessionIdentity } from '../runner/env.js';
@@ -1365,7 +1365,11 @@ export class LocalLane {
     const repo = repoIdOf(loop?.act ? loop.act.scratch.repo : cwdReal);
     const userHome = this.#userHome();
     const loopRun = loop ? { loopId: loop.info.loopId, runId: loop.info.runId, nodeId: loop.info.nodeId, scope: loop.info.scope, repoKey: loop.info.repoKey } : null;
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, roots: rootsReal, backend: 'local', model, declaredModel: declared, endpoint: ep.id, attended: !loop, ...(loopRun ? { principalClass: req.principalClass, origin: LOOP_ORIGIN, loopRun } : { principalClass: req.principalClass }) }, { session: hsid }); // Aegis L2 (#folder-picker): every row names its opener's class
+    // 8.2:session-panel (K1): the branch of an attended session's folder at spawn (a loop step's scratch has none to show)
+    // Aegis I-1: the worktree is validated above; bounded reads, and any error is no branch (never a failed open)
+    const folder = loop ? null : branchFolder(req);
+    const branch = folder ? gitBranch(folder) : null;
+    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), roots: rootsReal, backend: 'local', model, declaredModel: declared, endpoint: ep.id, attended: !loop, ...(loopRun ? { principalClass: req.principalClass, origin: LOOP_ORIGIN, loopRun } : { principalClass: req.principalClass }) }, { session: hsid }); // Aegis L2 (#folder-picker): every row names its opener's class
     await this.#o.log('session.routed', { hsid, declared, chosen: 'local', reason, tools: loop && !loop.act ? 'none' : tools, ...(loop?.act ? { allowTools: loop.act.tools } : {}) }, { session: hsid });
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
     const built = buildSessionEnv({ from: { ...(this.#o.env?.() ?? process.env), HOME: userHome }, hsid, sock: this.#o.sock, sessionKeyPath: path.join(dir, 'session.key'), identity: this.#identity, path: this.#sessionPath, ...(this.#platform === 'win32' ? { tempDir: win32SessionTempDir(hsid) } : {}) });
@@ -2948,11 +2952,11 @@ export class LocalLane {
       const hit = protectedHitOf(line);
       if (hit !== null && s.loop.act.hits.length < 64) s.loop.act.hits.push(hit);
     }
-    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}): Promise<void> => {
+    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}, split?: { input: number; output: number }): Promise<void> => {
       if (source === 'turn.usage' && tokens <= 0) return;
       if (s.loop) s.loop.tokens += Math.max(0, tokens);
       await this.#o.log(source, { hsid: s.hsid, usage: { tokens }, backend: 'local', ...extra }, { session: s.hsid });
-      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens });
+      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens, ...(split ?? {}) });
     };
     switch (ev.kind) {
       case 'capabilities':
@@ -2988,7 +2992,9 @@ export class LocalLane {
         const runUsage = { tokens: ev.tokens, input: ev.input, output: ev.output };
         const replyBytes = s.replyBytes ?? 0;
         s.replyBytes = null;
-        await usage('turn.result', s.meter.charge(ev), { stopReason: ev.stopReason, isError: ev.stopReason === 'error', runUsage, replyBytes, maxSteps: s.maxSteps, ...(ev.error ? { error: ev.error } : {}), ...(closing > 0 ? { turn: turnId(s.hsid, closing) } : {}) });
+        // 8.2:session-panel (K2): the run's input/output split (agent_end) goes to the fuse beside the remainder
+        const split = Number.isSafeInteger(ev.input) && Number.isSafeInteger(ev.output) && ev.input! >= 0 && ev.output! >= 0 ? { input: ev.input!, output: ev.output! } : undefined;
+        await usage('turn.result', s.meter.charge(ev), { stopReason: ev.stopReason, isError: ev.stopReason === 'error', runUsage, replyBytes, maxSteps: s.maxSteps, ...(ev.error ? { error: ev.error } : {}), ...(closing > 0 ? { turn: turnId(s.hsid, closing) } : {}) }, split);
         const head = s.turnPermits.shift();
         s.lastTurnEndAt = Date.now();
         if (head) await this.#o.fuse.release(head, s.owner).catch(() => undefined);

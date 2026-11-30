@@ -22,6 +22,23 @@ description: >-
   red and marks Deny as the default (focused) key.
 
 components:
+  gui-click-approvals:
+    description: >-
+      #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts
+      (pure) + ui/app.ts presenceModeOp / paintClickApprovals: Settings > Permissions
+      "Use Touch ID / password for approvals" (a toggle: off sends
+      request.presence.mode{op:'off'}, the kernel raises ONE root card; on is a
+      narrowing, no password; a browser tab reads it and can only turn it on), this
+      launch's one-click row, the once-per-launch arming toast (ui/click-arm.ts:
+      PERSISTENT, so no notice replaces it; key "Unlock with password", full words in
+      aria-label; busy with aria-disabled / aria-busy "Waiting for your password…"
+      while asked, restored on a failed password; op 'arm', the app only), the persistent "Touch ID off" mark in the header's
+      quiet kernel status (the risk-chip component), and the Rules view's click-made
+      mark (made 'click'). Reads status.clickApprovals only; never asks for a click.
+      Tests: test/click-approvals.test.ts.
+    path: src/core/click-approvals.ts
+    type: module
+    tags: [gnomon, gui, approvals, click, '8.2.3']
   gui-board:
     description: >-
       S1.4 E-fix (T-2026-11-27-006): after the person's undo of an agent's
@@ -1151,6 +1168,24 @@ components:
     tags: [gnomon, gui, dimension, clipboard, pure]
     tests:
       - test/dim-clipboard.test.ts
+  gui-rule-learned-toast:
+    description: >-
+      TD-2026-11-29-483 (8.2.3 slice A; Aegis floor §3): an Always decision
+      raises "Rule learned: … · Revoke" (core/rules.ts ruleLearnedText: what
+      passes next time and what still asks; replaces the false "Always rule
+      saved: no card next time"); Revoke files request.rules.revoke with no
+      presence. The Rules view's meta line says how a rule was made
+      (status.rules[].made, MADE_TEXT). An approval.auto{modeRef:
+      'repin:claude-binary'} row is an info toast (repinNoticeOf) whose one key
+      reverts to the previous copy (repinRevertRequestOf, REPIN_TOAST). Both
+      keys copy the rule-ran Revoke: once per press, busy text, the result
+      text with dropKey, fail words (RULE_LEARNED_TOAST).
+      toolScopesOf also verifies a Claude Code MCP card's ccTool offer.
+    path: src/ui/app.ts
+    type: module
+    tags: [gnomon, gui, approvals]
+    tests:
+      - test/rule-learned-toast.test.ts
   gui-rules-view:
     description: >-
       8.0:rules-view (founder: see the list of rules, revert a bad call,
@@ -1220,6 +1255,32 @@ components:
       session.rename "Rename session" (not in BLOCK_SAFE_COMMANDS). Trusted
       gestures only. The title tooltip shows the full title and the hsid.
       Test: test/rename.test.ts.
+  gui-session-options:
+    description: >-
+      T-2026-11-29-005 (8.2.3; Luna option A, Mika's 12 fixes, founder
+      2026-11-29). The session sheet: everything about one session and every
+      verb on it, hung from its rail row over the centre column (role dialog,
+      aria-modal, no scrim). core/session-options.ts (PURE): ROW_KEY (⋯,
+      "Options for <title>", "Session options (Control-click)"), headState
+      (● idle/streaming, ◐ new, ◐ stopping, ○ ended, ✕ failed, ◆ orphaned,
+      " · removed"), actionsFor (live, local, new, stopping, ended, removed),
+      readout (folder, worktree, branch K1, model · backend, endpoint, tools,
+      run mode, started, last, turns, tokens K2, id), sessionUsageOf
+      (status.sessions.list, the kernel's fuse totals; never summed in the
+      page), placeSheet (left rail+10, width min(344, centre-10), bottom 8px
+      above the composer), focusAfter, returnTarget (by hsid, else next, else
+      previous), STOP_GUARD_MS 500, ORPHAN_SENTENCE. ui/session-options.ts
+      mounts it: trapTab, Esc, a press outside closes and does nothing else
+      (capture pointerdown, swallowed click), survives a rail repaint, the
+      2px tab and the ⋯→sheet tether. ui/app.ts: sheetModel, sessionSheetAct
+      (Open chat, Open board, Tools and memory…, Rename, Stop, Stop and
+      remove, Remove, Restore), ⇧F10 / ContextMenu / right-click open it,
+      Delete on a live row opens it on Stop and remove. Store: stateWord
+      ('open' → 'new' in the rail note and the sheet), worktree, branch,
+      lastAt, turns. Tests: test/session-options.test.ts,
+      test/session-options-browser.test.ts, test/session-hide-browser.test.ts.
+    path: src/core/session-options.ts
+    tags: [gui, sessions, design-system]
   gui-session-hide:
     description: >-
       8.2:session-hide (T-2026-11-28-002; TD-2026-11-28-518 one press,
@@ -2492,7 +2553,23 @@ components:
       env; the setup key comes first and Configure steps aside. T-2026-11-28-006:
       quoteArgs and splitArgs are shell-style (adjacent quoted pieces join, an
       unclosed quote is plain), so an arg holding both ' and " round-trips and
-      an untouched args field sends nothing. core/mods.ts (PURE):
+      an untouched args field sends nothing. T-2026-11-29-008: a row whose
+      server NEEDS APPROVAL (status mcp.needsApproval{folders, signIn}) reads
+      "needs your approval: its vault folder and git sign-in" with Approve…
+      (request.mod.setup{approve}; none while its card waits), and a row
+      shows "last start: <cause>" from mcp.relayFailed. The session line now
+      carries the KERNEL's reason per failed server: needs your approval for
+      its vault folder · Approve in Mods / waits on its approval card / can't
+      write its vault folder / exited (code N); see Mods / wasn't started: the
+      kernel refused it; "Gnomon can't see why" only with no reason.
+      Review: busy keys never double the "…"; "an approval card waits";
+      "stopped as it started (exit code N)" / row "stopped (exit code N)";
+      "wasn't started; see Mods for why"; blocked (no Approve…, "isn't a
+      folder Gnomon can grant") and declined ("approval declined" + Approve…).
+      T-2026-11-29-006: a failure from an init older than mcp.approvedAt (and
+      no newer reason) reads "approved: starts in new sessions". Kernel words
+      are re-checked (folder words lower-case only; a malformed cause is
+      dropped). core/mods.ts (PURE):
       modsViewOf(status, stack cards) gives installed / available / pending;
       request builders for request.mod.install|link|pause|start|uninstall|
       config; folderPathError; configRequest (only manifest-declared fields,

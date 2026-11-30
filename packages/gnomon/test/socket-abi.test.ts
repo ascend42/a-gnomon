@@ -811,7 +811,8 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide')) {
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.presence.mode')) {
+          // 8.2:click (#click-approvals): request.presence.mode is served for the human too
           // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
@@ -917,6 +918,30 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
     // '' resets to the derived title, and that survives too
     expect(ok(await h2.conn.call('log.append', { kind: 'request.session.rename', payload: { hsid: mine, name: '   ' } }))).toEqual({ hsid: mine, name: null, changed: true });
     expect((ok(await h2.conn.call('status')) as { sessionNames?: unknown }).sessionNames).toEqual([]);
+  }, 60_000);
+
+  it('8.2:session-panel K2: status.sessions.list is the human\'s own sessions with the fuse\'s token totals, rebuilt from the kernel\'s budget.usage rows at boot; another user\'s session never shows; other classes get no list; sessions.n unchanged', async () => {
+    const r = await rig();
+    const K = r.d.kernelPrincipal;
+    const human = r.creds.get('human')!.principalId;
+    const mine = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ1';
+    const theirs = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ2';
+    const permit = (permitId: string, hsid: string, user: string) => ({ permitId, hsid, scope: { org: null, team: null, user, repo: null, loop: null, session: hsid, machine: null }, backend: 'claude-code', model: 'opus', kind: 'session.spawn' });
+    const usage = (permitId: string, hsid: string, user: string, tokens: number, split?: { input: number; output: number }) => ({ permitId, hsid, source: 'turn.result', tokens, usd: 0, user, repo: null, model: 'opus', backend: 'claude-code', ...(split ?? {}) });
+    await r.d.log.append({ kind: 'permit.grant', principal: K, session: mine, payload: { permit: permit('permit:1', mine, human) } });
+    await r.d.log.append({ kind: 'budget.usage', principal: K, session: mine, payload: usage('permit:1', mine, human, 1200, { input: 1100, output: 100 }) });
+    await r.d.log.append({ kind: 'budget.usage', principal: K, session: mine, payload: usage('permit:1', mine, human, 30) });
+    await r.d.log.append({ kind: 'permit.grant', principal: K, session: theirs, payload: { permit: permit('permit:2', theirs, 'p:zzzzzzzz/other') } });
+    await r.d.log.append({ kind: 'budget.usage', principal: K, session: theirs, payload: usage('permit:2', theirs, 'p:zzzzzzzz/other', 9) });
+    await r.d.shutdown('signal');
+    const d2 = await startDaemon({ home: r.home, idleMs: 60_000, kernelSigner: r.kernel, rootAuthority: r.root, clock: () => r.now.t });
+    cleanups.push(() => d2.shutdown('signal'));
+    const h2 = await connectGnomon({ socketPath: d2.pidfile.socketPath, client: CLIENT, serverKey: r.pin, device: r.creds.get('human')! });
+    cleanups.push(() => h2.conn.close());
+    expect((ok(await h2.conn.call('status')) as { sessions?: unknown }).sessions).toEqual({ n: 0, list: [{ hsid: mine, usage: { tokens: 1230, input: 1100, output: 100 } }] });
+    const a = await connectGnomon({ socketPath: d2.pidfile.socketPath, client: CLIENT, serverKey: r.pin, device: r.creds.get('agent')! });
+    cleanups.push(() => a.conn.close());
+    expect((ok(await a.conn.call('status')) as { sessions?: unknown }).sessions).toEqual({ n: 0 }); // the human class only
   }, 60_000);
 
   it('8.2:session-hide request.session.hide: the human device removes its own ended session (request row, then session.hidden), status.sessionsHidden shows only its own, a repeat writes nothing, the state survives a kernel restart, a later session.open clears it; another principal NOT_FOUND; agent, mod and voice FORBIDDEN{kernel-owned}; session and read token by the matrix', async () => {

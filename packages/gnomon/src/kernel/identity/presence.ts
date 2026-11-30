@@ -38,7 +38,7 @@ import type { KeyRing } from '../log/signer.js';
  * `approval.decide` (M1.6, #approval-broker) = one broker decision, bound to
  * the card it decides (see PresenceBinding).
  */
-export const PRESENCE_PURPOSES = ['log.gap.acknowledge', 'mod.install', 'mod.rollback', 'approval.decide'] as const;
+export const PRESENCE_PURPOSES = ['log.gap.acknowledge', 'mod.install', 'mod.rollback', 'approval.decide', 'click.arm'] as const;
 export type PresencePurpose = (typeof PRESENCE_PURPOSES)[number];
 
 /**

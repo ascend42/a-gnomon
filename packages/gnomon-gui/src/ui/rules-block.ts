@@ -24,7 +24,7 @@ export function ruleRowEl(doc: MiniDoc, r: RuleRowView): MiniEl {
   // C6'b2-2: a rule for a tool that can't be undone says so in a word (a chip is never a key)
   if (r.chip) li.appendChild(h(doc, 'span', { class: 'chip rule-chip' }, r.chip));
   // the group heading names the repo: the meta line doesn't repeat it (it stays in the title and the group's label)
-  li.appendChild(h(doc, 'span', { class: 'rule-meta' }, `${r.since} · `, h(doc, 'span', { class: 'rule-state' }, r.state)));
+  li.appendChild(h(doc, 'span', { class: 'rule-meta' }, `${r.since} · ${r.made ? `${r.made} · ` : ''}`, h(doc, 'span', { class: 'rule-state' }, r.state)));
   if (r.staged) li.appendChild(h(doc, 'span', { class: 'rule-staged' }, r.staged));
   li.appendChild(h(doc, 'span', { class: 'rule-keys' }, ...r.keys.map((k) => keyEl(doc, k, r.ruleId))));
   // C2: Turn off ▾ opens inline, under the row (like the card's Always ▾), never a popover

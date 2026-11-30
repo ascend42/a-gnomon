@@ -109,7 +109,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_SESSION_ENV_REL, CLAUDE_TRANSCRIPTS_REL, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
-import { layersHash, gitHash, defaultClaudeJson } from '../manifest/layers.js';
+import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
 import { sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
@@ -137,6 +137,8 @@ import type { LocalLaneConfig } from '../local/config.js';
 import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRefused, type TraceOpenOptions, type TraceStream } from '../trace/capture.js';
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
+import { ruleRepoKeysOf } from './repo-identity.js';
+import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { manualHolds } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
 import type { RunMode, VoiceSentBy } from '@a-company/gnomon-contracts';
@@ -315,7 +317,14 @@ export interface SupervisorOptions {
   /** P8-D94: the human's per-hook decisions for (repoKey, setHash), read back from KERNEL-signed gate-class.decided rows; absent ⇒ none (no repo hook runs) */
   repoHookDecisions?: (repoKey: string, setHash: string) => ReadonlyMap<string, 'allow' | 'deny'>;
   /** S-L1: the standing `always` rule an exact (repoKey, tool, inputHash) matches, DERIVED from kernel-signed rows only (rules.ts RuleBook); absent ⇒ none */
-  alwaysRule?: (repoKey: string, tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive' }) => { ruleId: string } | null;
+  alwaysRule?: (repoKey: string | readonly string[], tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive'; ccMcpTrusted?: boolean }) => { ruleId: string } | null;
+  /**
+   * TD-2026-11-29-483 (#first-party-reads): is THIS session's `paradigm` MCP server the kernel's own first-party entry
+   * (#mcp-servers)? Absent or false ⇒ no first-party read passes and no per-tool Always is offered (a lookalike).
+   */
+  firstPartyMcp?: (hsid: string) => boolean;
+  /** TD-2026-11-29-483 (#first-party-reads): other Gnomon repo roots an outside Read/Glob/Grep may pass under (absent ⇒ the live sessions' roots) */
+  repoRoots?: () => readonly string[];
   /**
    * P8-D87 run modes (broker/run-mode.ts RunModeControl.view): the session's EFFECTIVE mode (stricter of the chosen
    * mode and the strictness ceiling), read at every permission request. Absent ⇒ `ask` (Move 1's behaviour).
@@ -383,7 +392,7 @@ export interface SupervisorOptions {
   modRelay?: {
     specs(hsid: string): readonly RelaySpec[];
     event(name: string, data: Record<string, unknown>): void;
-    reapprove?(spec: RelaySpec, why: string): void;
+    reapprove?(spec: RelaySpec, why: string, cause?: 'needs-approval'): void;
     /** TEST RIG ONLY: the spawn seam (default prepareRelaySpawn's own node spawn) */
     spawn?: Parameters<typeof prepareRelaySpawn>[1]['spawn'];
   };
@@ -415,6 +424,8 @@ export interface OpenRequest {
 
 interface Session {
   hsid: string;
+  /** TD-2026-11-29-483: the repo keys a rule for this session is stored and matched under (repo-identity.ts), read once */
+  ruleKeys?: string[];
   /** the backend session uuid (`--session-id`; session.drained{uuid} for `--resume`) */
   uuid: string;
   principalId: string;
@@ -1081,7 +1092,11 @@ export class SessionSupervisor {
     const principalId = this.#principalFor(hsid);
     const uuid = r?.uuid ?? randomUUID();
     const userHome = this.#userHome();
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
+    // 8.2:session-panel (K1): the branch its folder is on at spawn (read from the same git dir gitHash reads); left out when none
+    // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
+    const folder = branchFolder(req);
+    const branch = folder ? gitBranch(folder) : null;
+    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
@@ -1339,7 +1354,7 @@ export class SessionSupervisor {
           event: (name, data) => port.event(name, { hsid, ...data }),
           // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
           stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
-          ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string) => port.reapprove!(spec, why) } : {}),
+          ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string, cause?: 'needs-approval') => port.reapprove!(spec, why, cause) } : {}),
         });
         s.relay = { r: relay, dirs };
       }
@@ -1542,10 +1557,10 @@ export class SessionSupervisor {
       ...(synthetic ? { synthetic: true } : {}),
       ...(ev.kind === 'init' ? { apiKeySource: ev.apiKeySource ?? 'absent' } : {}),
     }, { session: s.hsid });
-    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}): Promise<void> => {
+    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}, split?: { input: number; output: number }): Promise<void> => {
       if (source === 'turn.usage' && tokens <= 0) return;
       await this.#o.log(source, { hsid: s.hsid, usage: { tokens }, ...extra }, { session: s.hsid });
-      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens });
+      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens, ...(split ?? {}) });
     };
     switch (ev.kind) {
       case 'init':
@@ -1606,7 +1621,8 @@ export class SessionSupervisor {
         const closedPermits = s.turnPermits.splice(0, k);
         s.consumedTurns = Math.max(0, s.consumedTurns - k);
         const turn = closedIds[closedIds.length - 1];
-        await usage('turn.result', s.meter.charge(ev), { cost: ev.costUsd, permission_denials: ev.permissionDenials, subtype: ev.subtype, isError: ev.isError, ...(ev.split ? { split: ev.split } : {}), ...(turn !== undefined ? { turn } : {}) });
+        // 8.2:session-panel (K2): the result's split goes to the fuse with the remainder (input counts the cache reads and writes)
+        await usage('turn.result', s.meter.charge(ev), { cost: ev.costUsd, permission_denials: ev.permissionDenials, subtype: ev.subtype, isError: ev.isError, ...(ev.split ? { split: ev.split } : {}), ...(turn !== undefined ? { turn } : {}) }, ev.split ? { input: ev.split.in + ev.split.cacheRead + ev.split.cacheWrite, output: ev.split.out } : undefined);
         // voice busy guard: the reply's end is its message_stop when it was seen (the result may be ~30 s late);
         // the result is the fallback end. A turn still outstanding after this result streams next (re-armed).
         if (!s.replyDone) s.lastTurnEndAt = Date.now();
@@ -1936,12 +1952,50 @@ export class SessionSupervisor {
         }
       }
     }
+    // TD-2026-11-29-483 (#first-party-reads): first-party Paradigm MCP reads and allowlisted outside reads pass with an
+    // approval.auto row first; never in manual mode, never on a loop session (Claude Code sessions carry no taint yet)
+    const firstParty = (): boolean => {
+      try {
+        return this.#o.firstPartyMcp?.(s.hsid) === true;
+      } catch {
+        return false;
+      }
+    };
+    let ref: string | null = null;
+    if (mode !== 'manual' && loopBy === null && plan.cardKind === 'permission') {
+      if (firstPartyReadPass(ev.toolName, ev.input, firstParty())) ref = FIRST_PARTY_READ_MODE_REF;
+      else if (['Read', 'Glob', 'Grep'].includes(ev.toolName)) {
+        let roots: readonly string[] = [];
+        try {
+          roots = this.#o.repoRoots?.() ?? this.liveScopes().map((x) => x.cwd);
+        } catch {
+          roots = [];
+        }
+        if (outsideReadPass(ev.toolName, ev.input, { home: this.#userHome(), repoRoots: roots, ...(s.env.PATH !== undefined ? { pathEnv: s.env.PATH } : {}) })) ref = OUTSIDE_READ_MODE_REF;
+      }
+    }
+    // ^loop-origin-clamp: behind mayAuto like every other pass (loopBy is already null here; the clamp stays the gate)
+    if (ref !== null && mayAuto(ref) && b && typeof b.auto === 'function') {
+      let logged = false;
+      try {
+        await b.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: plan.inputHash, modeRef: ref });
+        logged = true;
+      } catch {
+        logged = false;
+      }
+      if (logged) {
+        await this.#write(s, drv.allowLine(requestId, structuredClone(ev.input)), { answer: 'allow', requestId, why: 'mode', modeRef: ref });
+        return;
+      }
+    }
+    // TD-2026-11-29-483: rules key on the repo (git common dir), and pre-8.2.3 rules on the root set still match
+    const ruleKeys = (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]));
     if (plan.cardKind === 'permission' && mayAuto('rule:') && b && typeof b.auto === 'function') {
       // S-L1: an exact (repo, tool, inputHash) match of a kernel-derived `always` rule ⇒ allow with no card, approval.auto first
       let rule: { ruleId: string } | null = null;
       try {
         // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots
-        rule = this.#o.alwaysRule?.(repoKey, ev.toolName, plan.inputHash, ev.input, { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits }) ?? null;
+        rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty() } : {}) }) ?? null;
       } catch {
         rule = null; // an unreadable rule source never allows
       }
@@ -1969,7 +2023,14 @@ export class SessionSupervisor {
     // "Always: edits in this repo" (detail.editScopes + editPath inside contentHash); never in a loop session or manual mode
     const offered = editPass?.ok && loopBy === null ? withEditScopes(plan, editPass.path, repoEdits ? EDIT_SCOPE_KINDS : EDIT_SCOPE_KINDS.filter((k) => k !== 'repo-edits')) : plan;
     // ^loop-origin-clamp: a loop session's card carries detail.origin 'loop' and "Raised by loop X (authored by Y)"
+    // TD-2026-11-29-483 (Aegis floor §3/§6): a verified first-party Paradigm MCP call with a non-destructive op offers a
+    // per-tool Always (detail.ccTool + toolScopes inside contentHash); never in a loop session or manual mode
+    const cc = plan.cardKind === 'permission' && loopBy === null && mode !== 'manual' ? ccToolAlwaysOffer(ev.toolName, ev.input, firstParty()) : null;
     const shown = loopBy !== null ? withLoopOrigin(offered, loopBy) : offered;
+    // cc is null on a loop session, so the tool offer is added after the loop origin and never meets it;
+    // like the brokered card: a {type:'tool-scope', detail} node carries the FULL detail so the GUI can verify the offer
+    const ccDetail = cc ? { ...shown.detail, ccTool: cc, toolScopes: ['tool'] } : null;
+    const raised = ccDetail ? { ...shown, detail: ccDetail, block: { ...shown.block, children: [...((shown.block.children as unknown[]) ?? []), { type: 'tool-scope', detail: structuredClone(ccDetail) }] } } : shown;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -1989,7 +2050,7 @@ export class SessionSupervisor {
         }
       : {};
     try {
-      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: shown.detail, lines: shown.lines, block: shown.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey } } : {}) });
+      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: raised.detail, lines: raised.lines, block: raised.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && loopBy !== null ? { alwaysFresh: true } : {}) });
       cardId = card.cardId;
     } catch {
       await this.#respond(s, requestId, 'deny'); // a raise that throws ⇒ deny

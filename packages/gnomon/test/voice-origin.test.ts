@@ -187,9 +187,10 @@ describe('G-VOX-18: no voice override is left in the supervisor; the origin is s
   it('every b.auto call in the supervisor still sits behind a mayAuto gate (the loop clamp needs it)', () => {
     const autos = src.split('await b.auto(').length - 1;
     const gates = [...src.matchAll(/^\s+if \(.*mayAuto\(/gm)].length;
-    // mode, read-only, rule, #kernel-mcp's kernel-verb pass (T-2026-10-23-002) and #mod-tool-bridge's mod-tool pass (S1.4-P2)
-    expect(autos).toBe(5);
-    expect(gates).toBe(5);
+    // mode, read-only, rule, #kernel-mcp's kernel-verb pass (T-2026-10-23-002), #mod-tool-bridge's mod-tool pass (S1.4-P2)
+    // and #first-party-reads' first-party-read / outside-read pass (TD-2026-11-29-483)
+    expect(autos).toBe(6);
+    expect(gates).toBe(6);
   });
 });
 

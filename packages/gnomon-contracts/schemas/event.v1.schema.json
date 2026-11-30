@@ -6,11 +6,15 @@
   "x-gnomon-kinds": [
     "approval.auto",
     "approval.auto.miss",
+    "approval.click.armed",
+    "approval.click.opened",
+    "approval.click.revoked",
     "approval.decide",
     "approval.effect.failed",
     "approval.expire",
     "approval.mode.set",
     "approval.presence.denied",
+    "approval.presence.mode",
     "approval.request",
     "approval.rule.disabled",
     "approval.rule.enabled",
@@ -201,6 +205,7 @@
     "request.mode.set",
     "request.offer.decide",
     "request.offer.mute",
+    "request.presence.mode",
     "request.session.hide",
     "request.session.model",
     "request.session.rename",
@@ -299,8 +304,12 @@
   "x-gnomon-reserved-kinds": {
     "approval.auto": "M1.1:P8-D86-D88",
     "approval.auto.miss": "8.0:TD-2026-10-20-086",
+    "approval.click.armed": "8.2:click",
+    "approval.click.opened": "8.2:click",
+    "approval.click.revoked": "8.2:click",
     "approval.effect.failed": "8.0:P8-D98",
     "approval.mode.set": "M1.1:P8-D86-D88",
+    "approval.presence.mode": "8.2:click",
     "approval.rule.disabled": "8.0:rules-view",
     "approval.rule.enabled": "8.0:rules-view",
     "approval.rule.revoked": "8.0:P8-D98",
@@ -394,6 +403,7 @@
     "request.mode.set": "M1.1:P8-D86-D88",
     "request.offer.decide": "8.0:TD-2026-10-20-812",
     "request.offer.mute": "8.0:TD-2026-10-20-812",
+    "request.presence.mode": "8.2:click",
     "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
     "request.session.rename": "8.0:session-rename",
@@ -449,7 +459,12 @@
       "resume": "8.0:P8-D98",
       "principalClass": "8.0:P8-D98",
       "origin": "8.0:loops",
-      "loopRun": "8.0:loops"
+      "loopRun": "8.0:loops",
+      "branch": "8.2:session-panel"
+    },
+    "budget.usage": {
+      "input": "8.2:session-panel",
+      "output": "8.2:session-panel"
     },
     "session.sandbox": {
       "resumedFrom": "8.0:P8-D98",
@@ -469,11 +484,18 @@
       "match": "8.0:P8-D98",
       "prefix": "8.0:TD-2026-10-20-294",
       "path": "8.0:TD-2026-10-23-939",
-      "bindHash": "8.0:local-lane"
+      "bindHash": "8.0:local-lane",
+      "clickKeyId": "8.2:click"
+    },
+    "approval.request": {
+      "op": "8.2:click"
     },
     "approval.decide": {
       "scope": "8.0:TD-2026-10-20-294",
-      "device": "8.0:TD-2026-10-23-939"
+      "device": "8.0:TD-2026-10-23-939",
+      "clickKeyId": "8.2:click",
+      "cardKind": "8.2:click",
+      "cardClass": "8.2:click"
     },
     "approval.auto": {
       "anchoredInputHash": "8.0:TD-2026-10-20-086"
@@ -945,6 +967,33 @@
     "session.hidden": [
       "hsid",
       "hidden"
+    ],
+    "request.presence.mode": [
+      "op"
+    ],
+    "approval.presence.mode": [
+      "mode",
+      "cause",
+      "cardId",
+      "rowHash",
+      "connId"
+    ],
+    "approval.click.opened": [
+      "connId",
+      "deviceId",
+      "keyId",
+      "publicKey",
+      "modeRowHash",
+      "bounds"
+    ],
+    "approval.click.revoked": [
+      "keyId",
+      "cause"
+    ],
+    "approval.click.armed": [
+      "connId",
+      "modeRowHash",
+      "via"
     ],
     "session.context.threshold": [
       "hsid",

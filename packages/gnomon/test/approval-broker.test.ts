@@ -280,12 +280,12 @@ describe('G-BRK-05 presence classes and the per-connection cached unlock', () =>
     expect(await r.broker.approve(H(A), { cardId: c2.cardId, decision: 'deny', decisionSig: r.sig(c2.cardId, 'deny', c2.contentHash) })).toMatchObject({ presence: 'cached' });
     const c3 = await permission(r.broker);
     expect(await refusal(r.broker.approve(H(B), { cardId: c3.cardId, decision: 'allow', decisionSig: r.sig(c3.cardId, 'allow', c3.contentHash) }))).toMatchObject({ code: 'FORBIDDEN', reason: 'presence' });
-    expect(await refusal(r.broker.approve(H(A), { cardId: c3.cardId, decision: 'always', decisionSig: r.sig(c3.cardId, 'always', c3.contentHash) }))).toMatchObject({ code: 'FORBIDDEN', reason: 'presence' });
-    expect(r.kinds()).not.toContain('approval.rule.learned');
-    touch = true;
-    r.now.t += PROMPT_COOLDOWN_MS; // L2 (T-2026-10-18-028): a declined prompt cools the connection down
-    expect(await r.broker.approve(H(A), { cardId: c3.cardId, decision: 'always', decisionSig: r.sig(c3.cardId, 'always', c3.contentHash) })).toMatchObject({ presence: 'fresh' });
-    expect(r.rows.find((x) => x.kind === 'approval.rule.learned')!.payload).toMatchObject({ tool: 'Bash', matchExact: true, presence: 'fresh' });
+    // TD-2026-11-29-483 (G-BRK-05 rebaselined): an exact always is CACHED class: it rides A's unlock with no prompt
+    expect(await r.broker.approve(H(A), { cardId: c3.cardId, decision: 'always', decisionSig: r.sig(c3.cardId, 'always', c3.contentHash) })).toMatchObject({ presence: 'cached' });
+    expect(r.rows.find((x) => x.kind === 'approval.rule.learned')!.payload).toMatchObject({ tool: 'Bash', matchExact: true, presence: 'cached' });
+    // … and never from B (no unlock there)
+    const c4 = await permission(r.broker);
+    expect(await refusal(r.broker.approve(H(B), { cardId: c4.cardId, decision: 'always', decisionSig: r.sig(c4.cardId, 'always', c4.contentHash) }))).toMatchObject({ code: 'FORBIDDEN', reason: 'presence' });
   });
 
   it('a per-connection unlock (no deviceId) drops on connection close and at the 12 h cap (F4); a CLI connection never holds one', async () => {

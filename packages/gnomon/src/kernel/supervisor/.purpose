@@ -587,13 +587,18 @@ components:
       a rule only when the fold's own grant.standing rows show that grant
       live at the decide row (permission:always, not revoked before it, not
       expired at its kernel time, the repo among its repos). Permission cards offer allow | deny |
-      always; `always` is fresh presence EVERY time (classes.ts, G-BRK-05)
-      and needs the card's ruleScope {repoKey} (else bad-params). The broker
+      always; `always` was fresh presence every time until 8.2.3
+      (TD-2026-11-29-483: now cached class on exact, prefix, file and
+      non-destructive tool scopes, fresh on repo-edits, tainted, peer or loop;
+      classes.ts alwaysClassOf, G-BRK-05 rebaselined) and needs the card's ruleScope {repoKey} (else bad-params). The broker
       logs approval.rule.learned{cardId, tool, matchExact, presence,
       repoKey}. RuleBook folds KERNEL-signed rows only (kernel principal +
       kernel key): approval.request (permission card, tool, tool_input) +
-      approval.decide{always} + approval.rule.learned (presence != cached,
-      same tool) => a rule keyed (repoKey, tool, inputHash of the canonical
+      approval.decide{always} + approval.rule.learned (presence in
+      RULE_LEARN_PRESENCE {fresh, cli, standing, cached, click} (click: S4 B5, only
+      with the decide row's own clickKeyId, never repo-edits; it lapses like cached), each checked by
+      RuleBook#presenceLearns; cached needs a cached decide row and no
+      repo-edits scope; same tool) => a rule keyed (repoKey, tool, inputHash of the canonical
       tool_input); forged rows of any kind are ignored. The supervisor answers
       an EXACT match allow with no card after broker.auto =>
       approval.auto{hsid, tool, inputHash, modeRef:'rule:<cardId>'}; a
@@ -648,6 +653,15 @@ components:
       sanitizeDisplayText); status.rules[].paused (untrusted | changed |
       server-off, #local-tool-broker toolRulePaused) is display only, omitted
       when unknown, and match() never reads it.
+      TD-2026-11-29-483 (8.2.3 slice A): a cached-made rule lapses after
+      CACHED_RULE_LAPSE_MS (30 days) with no approval.auto{modeRef:'rule:<id>'}
+      use (approval.auto joins RULE_KINDS); a Claude Code MCP tool rule
+      (match 'tool', no bindHash, mcp__<server>__<tool>) carries the request's
+      op and matches the same tool + op only while ctx.ccMcpTrusted; match()
+      takes the session's repo keys (repo-identity.ts ruleRepoKeysOf: the git
+      common dir key, then the legacy root-set key, so old rules still match);
+      status.rules[].made says how a rule was made (password | unlock |
+      standing | cli).
     path: src/kernel/supervisor/rules.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8, move-1]
@@ -659,7 +673,51 @@ components:
       - test/rules-bash-hash.test.ts
       - test/permission-session.test.ts
       - test/local-tool-rules.test.ts
+      - test/approvals-friction-a.test.ts
     oracles: [G-BRK-05, G-LCL-22]
+  repo-identity:
+    description: >-
+      #always-rules repo identity (TD-2026-11-29-483 item 2) in
+      src/kernel/supervisor/repo-identity.ts. ruleRepoKeyOf(roots) =
+      sha256(realpath(git common dir)) when every root resolves to the same
+      common dir (a .git dir, or a linked worktree's .git file whose gitdir
+      holds commondir AND a gitdir back link to this .git file), else the
+      legacy repoKeyOf(roots). Aegis #158 H1: the gitdir must sit in
+      <common>/worktrees/ and the common dir must not lie inside the session's
+      roots unless it is a root's own .git (sessions can write .git in their
+      roots). ruleRepoKeysOf = [new, legacy]: cards'
+      ruleScope uses the first, matching tries both (migration: match either
+      key). Run modes and strictness keep repoKeyOf.
+    path: src/kernel/supervisor/repo-identity.ts
+    type: module
+    tags: [gnomon, kernel, approvals, paradigm-8]
+    tests:
+      - test/approvals-friction-a.test.ts
+    oracles: [G-BRK-05]
+  first-party-reads:
+    description: >-
+      #first-party-reads (TD-2026-11-29-483 item 4; Aegis floor §6) in
+      src/kernel/supervisor/first-party-reads.ts. Two closed auto-passes the
+      supervisor writes as approval.auto{modeRef} before the allow, never in
+      manual mode or a loop session: mode:ask:first-party-read (the verified
+      first-party Paradigm MCP server, SupervisorOptions.firstPartyMcp from
+      McpServerCards.firstPartyServed, plus FIRST_PARTY_READ_OPS keyed on tool
+      AND op) and mode:ask:outside-read (Read/Glob/Grep realpath'd under
+      another Gnomon repo root, /usr, /opt/homebrew, the global node prefix (POSIX bin/node + lib/node_modules; win32 node.exe with
+      node_modules beside it, nodePrefixDirs) or
+      ~/.claude/plans; never a dot-path under $HOME, .env*, a keychain).
+      Aegis #158 M2: Glob/Grep only under the system places (/usr,
+      /opt/homebrew, the node prefix); another repo root or ~/.claude/plans
+      gets Read of one file; a dot component below any place and var/ or etc/
+      under a toolchain prefix are refused. ccToolAlwaysOffer decides the
+      per-tool Always offer on a first-party Claude Code MCP card
+      (detail.ccTool + toolScopes + a tool-scope node) from the closed
+      FIRST_PARTY_ALWAYS_OPS (tool, op) allowlist (Aegis #158 M1).
+    path: src/kernel/supervisor/first-party-reads.ts
+    type: module
+    tags: [gnomon, kernel, approvals, paradigm-8]
+    tests:
+      - test/approvals-friction-a.test.ts
   prefix-policy:
     description: >-
       #prefix-policy (TD-2026-10-20-294, Aegis H1/M1/M3) in

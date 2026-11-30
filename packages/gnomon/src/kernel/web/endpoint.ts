@@ -321,19 +321,21 @@ export class WebEndpoint {
    * `gnomon open`: mint a launch token for an authenticated HUMAN device
    * connection on the unix socket. The token goes back to that caller only.
    */
-  async requestLaunch(asker: Pick<ConnAuthState, 'connId' | 'phase' | 'credential' | 'principalKind' | 'principal' | 'deviceId'>, via: LaunchAsker = 'in-process'): Promise<LaunchGrant> {
+  async requestLaunch(asker: Pick<ConnAuthState, 'connId' | 'phase' | 'credential' | 'principalKind' | 'principal' | 'deviceId'>, via: LaunchAsker = 'in-process', o: { appBound?: boolean } = {}): Promise<LaunchGrant> {
     if (asker.phase !== 'authenticated' || asker.credential !== 'device' || asker.principalKind !== 'human' || !asker.deviceId || !asker.principal) {
       throw new LifecycleRefusal('web-launch-refused', 'a launch token is minted only for an authenticated human device connection (§11.2 rule 2)', { connId: asker.connId });
     }
     // the shared cap (busy | rate) is checked synchronously, before the endpoint starts or a token exists;
     // `via` is the asker class (socket gui.open draws only its own share — launch-cap.ts, Aegis M2)
-    return this.launchCap.run(() => this.#mintLaunch(asker as Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>), via);
+    // S4 B1: only the in-process wrapper channel mints an app-bound token (gui.open is via 'socket' and never does)
+    const appBound = o.appBound === true && via === 'in-process';
+    return this.launchCap.run(() => this.#mintLaunch(asker as Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound), via);
   }
 
-  async #mintLaunch(asker: Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>): Promise<LaunchGrant> {
+  async #mintLaunch(asker: Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound = false): Promise<LaunchGrant> {
     await this.ensureListening();
     if (!this.listening) throw new LifecycleRefusal('web-transport-failed', 'the web endpoint stopped while it was starting');
-    const binding: LaunchBinding = { deviceId: asker.deviceId, principal: asker.principal, askedBy: asker.connId };
+    const binding: LaunchBinding = { deviceId: asker.deviceId, principal: asker.principal, askedBy: asker.connId, ...(appBound ? { appBound: true as const } : {}) };
     // everything that can throw comes BEFORE the token exists: the cap refunds the slot of a mint that throws
     const kernelPublicKey = spkiBase64Url(this.#o.kernelPublicKeyPem);
     const { launchToken, expiresAt } = this.access.mint(binding);
@@ -1097,6 +1099,8 @@ export class WebEndpoint {
         conn.principalKind = 'human';
         conn.deviceId = x.binding.deviceId;
         conn.via = 'launch';
+        // S4 B1: app-bound = a wrapper-channel token loaded by the wrapper surface (a browser tab with it is not)
+        if (x.binding.appBound === true && surface === 'wrapper') conn.appBound = true;
         return {
           ok: true,
           credential: 'gui',

@@ -64,6 +64,24 @@ components:
       (config and setup refuse each other card-pending); relay prep runsIn
       'session' | 'mod-mcp' (RUNS_IN_TEXT) for TD-2026-11-28-361. The CLI
       --from-claude takes only a one-press candidate unless one is named.
+      T-2026-11-29-008: request.mod.setup{approve: <mod>} (the Mods row's
+      Approve…) raises the same one-press approval card the relay's
+      needs-approval refusal raises (reapprove with cause 'needs-approval':
+      detail.mods[0].approval, its own first and requested-by lines); the
+      waiting card is returned, never a second; refused not-needed when no
+      declared write root is unpinned. needsApprovalOf / relayFailedOf /
+      approvedAtOf feed status; noteRelay (the daemon's relay event port)
+      records a failed start's cause and clears it on a start. Refusal,
+      failure and approval stamps live only while the mod's override and
+      grant stay as recorded (T-2026-11-29-006). mcp-passthrough adds
+      NeedsApproval, needsApprovalOf (darwin only: win32 unchanged),
+      folderWordOf (env NAME → "vault folder") and RelaySpec.approval.
+      Review (Aegis L1-L3, N2): needsApprovalOf adds blocked{env, folder}
+      (planGrant refuses the place: no card, no Approve…) and declined (a
+      denied card, remembered while the override and grant stand: a spawn
+      never re-raises it, the human Approve… does); reapprove applies the
+      batchCardBlock / maxCardChars check (TOO_LARGE); approve refuses a
+      paused mod.
     path: src/kernel/desk/
     type: module
     tags: [gnomon, kernel, desk, mcp, paradigm-8]

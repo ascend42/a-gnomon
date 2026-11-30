@@ -2,7 +2,7 @@
  * #gui-session-hide (8.2:session-hide; TD-2026-11-28-518 seamless) in a REAL Chrome over the preview kernel (skipped on
  * CI unless GNOMON_BROWSER_TESTS=1; run locally, alone). Real (trusted) pointer and key input: the remove control on
  * hover, one press with no dialog, "Removed · Undo" in place, Undo, "Show removed (N)" with Restore, "Stop and remove"
- * on a live row, Delete on a focused row (never in the rename input), the header line on a removed session, and the
+ * in a live row's session sheet (T-2026-11-29-005), Delete on a focused row (never in the rename input), the header line on a removed session, and the
  * stack unchanged. With GNOMON_SHOTS_DIR set it saves the states day and night at 1280 and 1024, for Mika.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,8 @@ const PAST = hsidOf('past neurons tend');
 const ATELIER = hsidOf('active atelier');
 const LEDGERETTE = hsidOf('active ledgerette');
 const row = (h: string): string => `#session-list button[data-hsid="${h}"]`;
-const rm = (h: string): string => `#session-list [data-remove="${h}"]`;
+const opt = (h: string): string => `#session-list [data-opt="${h}"]`;
+const act = (id: string): string => `#session-options [data-act="${id}"]`;
 const rail = `(() => { const l = document.getElementById('session-list'); return { rows: [...l.querySelectorAll('button.session-row[data-hsid]')].map((b) => b.dataset.hsid), lines: [...l.querySelectorAll('.removed-line')].map((x) => ({ hsid: x.dataset.removed, text: x.textContent })), removed: [...l.querySelectorAll('.is-removed')].map((x) => ({ hsid: x.dataset.removed, note: x.querySelector('.snote').textContent, key: x.querySelector('[data-unhide]').textContent })), toggle: l.querySelector('[data-removed-toggle]') ? [...l.querySelector('[data-removed-toggle]').children].map((c) => c.textContent) : null, dialog: [...document.querySelectorAll('dialog, [role=dialog], [role=alertdialog]')].some((d) => d.getClientRects().length > 0) }; })()`;
 const stackOf = `[...document.querySelectorAll('#stack .card .card-head')].map((c) => c.title)`;
 
@@ -64,91 +65,87 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-hide 
     }
   }, 240_000);
 
-  it('one press on an ended row removes it with no dialog; the row reads "Removed · Undo" in place; Undo puts it back', async () => {
+  it('T-2026-11-29-005: an ended row’s ⋯ opens the sheet; Remove there removes it with no confirm; the row reads "Removed · Undo" in place; Undo puts it back', async () => {
     const a = await real('sessions-removed', [
       { press: '#session-list [data-past-toggle]' }, { wait: 150 },
       { move: row(PAST) }, { wait: 100 },
-      { read: `getComputedStyle(document.querySelector('${rm(PAST)}')).visibility`, as: 'shown' },
-      { read: `document.querySelector('${rm(PAST)}').title`, as: 'title' },
-      { press: rm(PAST) }, { wait: 300 },
+      { read: `getComputedStyle(document.querySelector('${opt(PAST)}')).visibility`, as: 'shown' },
+      { read: `document.querySelector('${opt(PAST)}').title`, as: 'title' },
+      { press: opt(PAST) }, { wait: 200 },
+      { press: act('remove') }, { wait: 300 },
       { read: rail, as: 'after' },
+      { read: `document.activeElement?.dataset?.unhide ?? null`, as: 'focus' },
       { press: `#session-list [data-unhide="${PAST}"]` }, { wait: 300 },
       { read: rail, as: 'back' },
     ]);
     expect(a.shown).toBe('visible');
-    expect(a.after.dialog).toBe(false);
+    expect(a.title).toBe('Session options (Control-click)'); // Mika fix 6
     expect(a.after.lines).toEqual([{ hsid: PAST, text: expect.stringMatching(/^Removed · .*Undo$/) }]);
-    expect(a.title).toMatch(/ from the sidebar \(Delete\)$/); // Mika B8
+    expect(a.focus).toBe(PAST); // the sheet closes into the undo line, focus on Undo
     expect(a.after.rows).not.toContain(PAST);
     expect(a.back.lines).toEqual([]);
     expect(a.back.rows).toContain(PAST);
-    for (const theme of ['day', 'night'] as const) for (const width of [1280, 1024]) {
-      await real('sessions-removed', [{ press: '#session-list [data-past-toggle]' }, { wait: 150 }, { move: row(PAST) }, { wait: 100 }], { theme, width, shot: `hover-remove-${theme}-${width}` });
-      await real('sessions-removed', [{ press: '#session-list [data-past-toggle]' }, { wait: 150 }, { move: row(PAST) }, { press: rm(PAST) }, { wait: 300 }, { move: '#transcript-title' }], { theme, width, shot: `removed-undo-${theme}-${width}` });
-    }
   }, 300_000);
 
-  it('a live row offers "Stop and remove": session.stop, then the hide once it ends; the line reads "Stopped and removed · … Show again" (Mika B3)', async () => {
+  it('a live row: Stop and remove in its sheet stops it, then hides it once it ends; the line reads "Stopped and removed · … Show again" (Mika B3)', async () => {
     const a = await real('sessions-removed', [
       { move: row(ATELIER) }, { wait: 100 },
-      { read: `document.querySelector('${rm(ATELIER)}').textContent`, as: 'word' },
-      { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left > r.left + r.width / 2; })()`, as: 'clearOfCentre' },
-      { press: rm(ATELIER) },
+      { read: `(() => { const k = document.querySelector('${opt(ATELIER)}').getBoundingClientRect(); const t = document.querySelector('${row(ATELIER)} .sname').getBoundingClientRect(); return { w: k.width, h: k.height, clear: k.left >= t.right - 1 || k.left > document.querySelector('${row(ATELIER)}').getBoundingClientRect().left + document.querySelector('${row(ATELIER)}').getBoundingClientRect().width / 2 }; })()`, as: 'key' },
+      { press: opt(ATELIER) }, { wait: 650 },
+      { read: `document.querySelector('${act('stop-remove')}')?.textContent ?? null`, as: 'word' },
+      { press: act('stop-remove') },
       { until: `!!document.querySelector('#session-list [data-removed="${ATELIER}"].removed-line')`, as: 'the undo line' },
       { read: rail, as: 'after' },
-    ], { shot: 'stop-and-remove-day-1280' });
-    expect(a.word).toBe('Stop and remove');
+    ]);
+    expect(a.key).toMatchObject({ w: 28, h: 28 }); // Mika fix 7: 28 × 28
+    expect(a.word).toMatch(/^Stop and removeDelete/);
     expect(a.after.lines[0].text).toMatch(/^Stopped and removed · .*Show again$/);
-    expect(a.clearOfCentre).toBe(true); // a press on the row's centre opens it, never stops it
     expect(a.after.lines.map((x: { hsid: string }) => x.hsid)).toEqual([ATELIER]);
-    for (const theme of ['day', 'night'] as const) for (const width of [1280, 1024]) {
-      const b = await real('sessions-removed', [{ move: row(ATELIER) }, { wait: 100 }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}').getBoundingClientRect(); const r = document.querySelector('${row(ATELIER)}').getBoundingClientRect(); return k.left >= r.left + r.width / 2; })()`, as: 'clear' }, { read: `(() => { const k = document.querySelector('${rm(ATELIER)}'); return k.scrollWidth > k.clientWidth; })()`, as: 'cut' }], { theme, width, shot: `live-hover-${theme}-${width}` });
-      expect(b.clear, `${theme} ${width}`).toBe(true); // never past the row's centre
-      expect(b.cut, `${theme} ${width}: "Stop and remove" whole (Mika F1)`).toBe(false);
-    }
   }, 240_000);
 
-  it('Delete on a focused row removes it and focuses Undo (Enter undoes)', async () => {
+  it('Delete on a focused ENDED row removes it at once and focuses Undo (Enter undoes)', async () => {
     const a = await real('sessions-removed', [
       { press: '#session-list [data-past-toggle]' }, { wait: 150 },
       { read: `(document.querySelector('${row(PAST)}').focus(), 1)`, as: 'f' },
       { key: 'Delete' }, { wait: 300 },
       { read: rail, as: 'after' }, { read: `document.activeElement?.dataset?.unhide ?? null`, as: 'focus' },
+      { read: `document.getElementById('session-options').hidden`, as: 'noSheet' },
       { key: 'Enter', text: '\r' }, { wait: 300 },
       { read: rail, as: 'back' },
     ]);
     expect(a.after.lines.map((x: { hsid: string }) => x.hsid)).toEqual([PAST]);
     expect(a.focus).toBe(PAST);
+    expect(a.noSheet).toBe(true);
     expect(a.back.rows).toContain(PAST);
   }, 180_000);
 
-  it('Mika B1 (Aegis N-3): Delete on a focused LIVE row only moves focus to its "Stop and remove" key; a second Delete stops it', async () => {
+  it('Mika B1 (Aegis N-3), kept: Delete on a focused LIVE row opens its sheet on "Stop and remove"; a second Delete stops it', async () => {
     const a = await real('sessions-removed', [
       { read: `(document.querySelector('${row(ATELIER)}').focus(), 1)`, as: 'f' },
-      { key: 'Delete' }, { wait: 300 },
-      { read: `({ focus: document.activeElement?.dataset?.remove ?? null, name: document.activeElement?.getAttribute('aria-label') ?? null })`, as: 'first' },
+      { key: 'Delete' }, { wait: 650 },
+      { read: `({ act: document.activeElement?.dataset?.act ?? null, name: document.activeElement?.getAttribute('aria-label') ?? null, keys: document.activeElement?.getAttribute('aria-keyshortcuts') ?? null, desc: document.getElementById(document.activeElement?.getAttribute('aria-describedby') ?? 'x')?.textContent ?? null })`, as: 'first' },
       { read: rail, as: 'still' },
       { key: 'Delete' },
       { until: `!!document.querySelector('#session-list [data-removed="${ATELIER}"].removed-line')`, as: 'the undo line' },
     ]);
-    expect(a.first.focus).toBe(ATELIER);
-    expect(a.first.name).toMatch(/^Stop .* and remove it from the sidebar$/);
+    // Mika fix 5: the name alone, the note described, the key a shortcut
+    expect(a.first).toEqual({ act: 'stop-remove', name: 'Stop and remove', keys: 'Delete', desc: 'ends the run, then takes it out of the sidebar · you can show it again' });
     expect(a.still.rows).toContain(ATELIER);
     expect(a.still.lines).toEqual([]);
   }, 120_000);
 
-  it('Aegis P-1: a real double click on a row opens the rename; a double click on the remove key removes once and never undoes', async () => {
+  it('Aegis P-1: a real double click on a row opens the rename; a double click on ⋯ opens the sheet once and never closes it again', async () => {
     const a = await real('sessions-removed', [
       { press: '#session-list [data-past-toggle]' }, { wait: 150 },
       { dbl: row(PAST) }, { wait: 300 },
       { read: `!!document.querySelector('#session-list .renaming input')`, as: 'renaming' },
       { key: 'Escape' }, { wait: 200 },
       { move: row(PAST) }, { wait: 100 },
-      { dbl: rm(PAST) }, { wait: 400 },
-      { read: rail, as: 'after' },
+      { dbl: opt(PAST) }, { wait: 300 },
+      { read: `document.getElementById('session-options').hidden`, as: 'hidden' },
     ]);
     expect(a.renaming).toBe(true);
-    expect(a.after.lines.map((x: { hsid: string }) => x.hsid)).toEqual([PAST]); // removed, and the second click did not undo
+    expect(a.hidden).toBe(false);
   }, 120_000);
 
   it('Mika B4: the line holds while hovered; when it runs out, focus goes to the next row and #toast-say says it once', async () => {

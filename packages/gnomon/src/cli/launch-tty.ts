@@ -76,6 +76,8 @@ export interface InProcessKernel {
   readonly client: GnomonClient;
   /** The §11.2 `gnomon open` path, in-process: start the web endpoint if needed and mint a single-use, 60 s launch token for this device connection. */
   launch(): Promise<LaunchGrant>;
+  /** S4 B1: the wrapper channel's launch, minted app-bound (only serveWrapperChannel calls it). Absent = launch. */
+  launchAppBound?(): Promise<LaunchGrant>;
   stop(): Promise<void>;
 }
 
@@ -94,6 +96,7 @@ export async function attachInProcess(handle: DaemonHandle, o: { home: string; c
       handle,
       client,
       launch: () => handle.requestWebLaunch(client.connId!),
+      launchAppBound: () => handle.requestWebLaunch(client.connId!, 'in-process', { appBound: true }),
       stop: async () => {
         await client.close().catch(() => undefined);
         await handle.shutdown('signal');
@@ -323,7 +326,8 @@ export async function serveWrapperChannel(k: InProcessKernel, io: LaunchTtyIo, o
   const mint = async (): Promise<void> => {
     if (stopping) return;
     try {
-      const g = await k.launch();
+      // S4 B1: the wrapper channel's tokens are app-bound (the app loads them; nothing else reads this pipe)
+      const g = await (k.launchAppBound ? k.launchAppBound() : k.launch());
       // the kernel may have begun stopping while the token was minted: never hand out a grant then
       if (stopping) return;
       // the grant's own fields only: the url is rebuilt by the wrapper (it never needs a second copy of the token)

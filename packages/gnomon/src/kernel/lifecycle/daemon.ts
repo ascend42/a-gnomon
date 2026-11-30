@@ -75,6 +75,7 @@ import { VOICE_LIABILITY_ACK_HASH, VOICE_LIABILITY_ACK_TEXT } from '@a-company/g
 import { generateKeyPairSync } from 'node:crypto';
 import { ApprovalBroker, type ApprovalsKey } from '../broker/broker.js';
 import type { HelperPush, HelperTransport } from '../identity/helper.js';
+import { versionAtLeast } from '../identity/helper.js';
 import { VoiceArmCustody } from '../broker/arm-custody.js';
 import { readRegistry } from '../identity/registry.js';
 import { ApiTokenBilling } from '../broker/api-token.js';
@@ -83,6 +84,7 @@ import { LOOSEN_TIMEOUT_MS, modeSourceOf, RunModeBook, RunModeControl } from '..
 import { StrictnessBook, StrictnessControl, strictnessSourceOf } from '../broker/strictness.js';
 import { StandingGrantBook, StandingGrants, standingSourceOf } from '../broker/standing-grant.js';
 import { repoKeyOf } from '../supervisor/repo-hooks.js';
+import { ruleRepoKeyOf } from '../supervisor/repo-identity.js';
 import { paradigmCliResolver, wireLoops } from '../loops/wire.js';
 import { resolveLoopsEnabled } from '../loops/gate.js'; // #loops-gate
 import type { CardV1 } from '@a-company/gnomon-contracts';
@@ -182,6 +184,7 @@ import { custodyOf, KERNEL_SEAL_ROW_KIND, KernelPubSealed, migrationCardLines, m
 import { HelperLogAnchor } from '../identity/log-anchor.js';
 import { LOG_QUARANTINE_SCHEMA } from '../identity/decision-batch.js';
 import { beginRootDecision } from '../manifest/grant-lock.js';
+import { ClickMode, PresenceModeFold, PresenceModeRequests, type ClickHelperPort } from '../broker/click-mode.js';
 import { mintId } from '@a-company/gnomon-contracts';
 
 /**
@@ -343,7 +346,7 @@ export interface DaemonHandle {
    */
   requestStop(connId: string, reason?: DaemonStopReason): Promise<CardV1>;
   /** `gnomon open` (kernel side): start the web endpoint if needed and mint a launch token for an authenticated human device connection. */
-  requestWebLaunch(connId: string, via?: LaunchAsker): Promise<LaunchGrant>;
+  requestWebLaunch(connId: string, via?: LaunchAsker, o?: { appBound?: boolean }): Promise<LaunchGrant>;
   /** The web endpoint, once started (null before the first launch). */
   web(): WebEndpoint | null;
   /** Supervised children (sessions, local runners, mods): stopped and awaited before every exit. */
@@ -872,15 +875,37 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // until the signed helper (M1.3), so every presence-taking decision and every api-token activation refuses.
   const brokerLog = (kind: string, payload: Record<string, unknown>, ids: { connId?: string; session?: string } = {}): Promise<void> =>
     log.append({ kind, principal: kernelPrincipal, payload, ...(ids.connId ? { connId: ids.connId } : {}) }).then(() => undefined);
+  // S4 (#click-approvals, TD-2026-11-29-496): Touch ID off on macOS. Only a helper-held approvals key that is NOT the
+  // Windows click-class key and speaks click.open; the helper version gate (click.sign 1.11.1) is checked at start.
+  const ak0 = opts.approvalsKey as (ApprovalsKey & Partial<ClickHelperPort> & { helperVersion?: () => Promise<string | null> }) | undefined;
+  const clickHelper: ClickHelperPort | null = ak0 && ak0.clickClass !== true && typeof ak0.clickOpen === 'function' && typeof ak0.clickSign === 'function' && typeof ak0.presenceMode === 'function' && typeof ak0.presenceModeOn === 'function' && typeof ak0.provePresence === 'function' ? (ak0 as ClickHelperPort) : null;
+  const clickMode = new ClickMode({
+    helper: clickHelper,
+    log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}),
+    minVersionOk: async () => versionAtLeast((await ak0?.helperVersion?.().catch(() => null)) ?? null, '1.11.1'),
+    // the kernel's OWN log: the root-decided off card whose signed row hashes to the helper's rowHash, no mode-on after
+    findOffRow: (rowHash) => {
+      const fold = new PresenceModeFold();
+      for (const v of log.read({ reader: { class: 'human' }, fromSeq: 0, toSeq: log.releasedHead(), kinds: ['approval.request', 'approval.decide', 'approval.presence.mode'] })) {
+        if (v.view === 'full') fold.fold(v.event.kind, v.event.payload, v.event.seq);
+      }
+      const live = fold.live();
+      return live && live.rowHash === rowHash ? { cardId: live.cardId } : null;
+    },
+  });
   const broker = new ApprovalBroker({
     kernel: kernelSigner,
     kernelPrincipal,
     log: brokerLog,
     root: authority,
+    ...(clickHelper ? { click: clickMode } : {}),
     ...(opts.approvalsKey ? { approvals: opts.approvalsKey } : {}),
     guiSessions: () => ((web?.status() as { guiSessions?: { n?: number } } | undefined)?.guiSessions?.n ?? 0),
   });
   void broker.refreshHelperBatch(); // Q2: status.helper.batch from the start (re-probed before every root decision)
+  // S4: read the helper's switch and check its signed row in this log (fail closed: unproved off goes back on)
+  const clickStarted = clickMode.start().catch(() => undefined);
+  const presenceModeRequests = new PresenceModeRequests({ click: clickMode, home, log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}), broker, beginRootDecision, mintCardId: () => mintId('card') });
   /**
    * #kernel-custody + #log-anchor (TD-2026-10-29-746 S2): the two root cards, raised after daemon.start.
    *   - the one-time migration card (grant, action kernel-custody) while this start holds a cert and no seal names its
@@ -1136,7 +1161,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       return standingBook;
     },
     log: brokerLog,
-    repoKeyOfPath: (abs) => repoKeyOf([abs]),
+    // TD-2026-11-29-483 item 2: a grant's repo is the git common dir key (the key permission cards' rules carry) AND the
+    // legacy root-set key (run-mode cards' scope.repo), so both repo-scoped tuples still match
+    repoKeyOfPath: (abs) => ruleRepoKeyOf([abs]),
+    legacyRepoKeyOfPath: (abs) => repoKeyOf([abs]),
   });
   broker.setStanding(standingGrants);
   // TD-2026-10-19-063: the GUI re-pin of the claude binary. A refused open and a poll of the resolved source
@@ -1222,9 +1250,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
       // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
-      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent),
-      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press
-      reapprove: (spec, why) => void modSetup.reapprove(spec.mod, why).catch(() => null),
+      // T-2026-11-29-008: the row and the session bar say the kernel's reason (a start clears it; a failure keeps its cause)
+      event: (name, data) => void (modSetup.noteRelay(name, data), emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent)),
+      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press; a server that
+      // needs approval (a declared write root, no pin: T-2026-11-29-008) raises it the first time
+      reapprove: (spec, why, cause) => void modSetup.reapprove(spec.mod, why, cause ? { cause } : {}).catch(() => null),
     },
     mcpDenyWrite: (ctx) => mcpServers.sessionDenies(ctx),
     // TD-2026-10-27-833 slice C2': local sessions reach the same servers (first-party Paradigm + the enabled ones)
@@ -1255,7 +1285,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: relayedOn(process.platform) });
       if (deskRelayed.size >= 512) deskRelayed.delete(deskRelayed.keys().next().value!);
       deskRelayed.set(ctx.hsid, r.relayed);
-      for (const x of r.relayed) if (x.ungranted.length) emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: x.mod, server: x.server, what: 'writes', why: `approve again to grant writes (${x.ungranted.join(', ')})` } as DaemonEvent);
+      // (a relayed server that needs approval is refused by the relay at its first message, with cause 'needs-approval')
       for (const sk of r.skipped) if (sk.why === 'sandbox-unavailable') emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: sk.mod, server: sk.server ?? null, why: 'sandbox-unavailable' } as DaemonEvent);
       // H1b: the servers actually added to THIS session (offers and kept go only through them)
       if (deskAdded.size >= 512) deskAdded.delete(deskAdded.keys().next().value!);
@@ -1286,6 +1316,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       ),
     // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts)
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
+    // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
+    firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
@@ -1796,6 +1828,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       offer: { decide: (asker: Parameters<OfferRouter['decide']>[0], payload: unknown) => router.decide(asker, payload), mute: (asker: Parameters<OfferRouter['mute']>[0], payload: unknown) => router.mute(asker, payload) },
       mods: { request: (asker: ModAsker, kind: string, payload: unknown) => modsAdmin.request(asker, kind, payload), status: () => modsAdmin.status() as unknown as Record<string, unknown> },
       // TD-2026-10-23-939 follow-up: the GUI's revoke, the SAME handler (and queue) as the unix-only rules.revoke verb
+      // Aegis #158: the auto-passed repin's one-click revert (the notify toast's key)
+      repin: { revert: (payload: unknown) => repin.revertAuto(payload) },
+      // S4 (#click-approvals): request.presence.mode{op: off | on | arm}; status.clickApprovals (human class)
+      presenceMode: { request: async (asker: Parameters<PresenceModeRequests['request']>[0], payload: unknown) => (await clickStarted, presenceModeRequests.request(asker, payload)), status: (c: Parameters<PresenceModeRequests['status']>[0]) => presenceModeRequests.status(c) },
       rules: {
         revoke: (ctx: Parameters<typeof rulesRevoke>[0], payload: unknown) => rulesRevoke(ctx, payload),
         // 8.0:rules-view (#rules-apply): the Rules view's one save, and status.rules (human class only)
@@ -1833,7 +1869,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // One handler module per verb (socket/<verb>.ts; daemon.stop is socket/daemon-stop-verb.ts), one key per verb here.
   const humanVerbs: HumanDeviceVerbPorts = {
     'rules.revoke': rulesRevoke,
-    'gui.open': createGuiOpenHandler({ requestLaunch: (connId: string) => requestWebLaunch(connId, 'socket'), withdrawLaunch: (t: string) => void web?.withdrawLaunch(t) }),
+    // S4 B1 (TD-2026-11-29-496 (1)): while Touch ID is off, gui.open refuses and hands off to the app (a browser tab is
+    // never app-bound, so it could never click; opening one would only look like the app)
+    'gui.open': createGuiOpenHandler({ requestLaunch: (connId: string) => (clickMode.off ? Promise.reject(new LifecycleRefusal('web-launch-refused', 'Touch ID is off for approvals, so Gnomon opens only in the Gnomon app: open Gnomon.app (or turn Touch ID back on there)', { connId })) : requestWebLaunch(connId, 'socket')), withdrawLaunch: (t: string) => void web?.withdrawLaunch(t) }),
     // T-2026-10-19-014 B0 (TD-2026-10-19-339): raises the signed daemon-stop card; stops only on a Touch ID accept
     'daemon.stop': createDaemonStopHandler({ requestStop: (connId, reason) => requestStop(connId, reason) }),
   };
@@ -1843,11 +1881,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     const cls = c?.credential === 'read-token' ? 'readToken' : (c?.principalKind ?? 'none');
     return stopCards.request({ connId, principal: c?.principal, principalClass: cls, credential: c?.credential }, reason);
   };
-  const requestWebLaunch = async (connId: string, via: LaunchAsker = 'in-process'): Promise<LaunchGrant> => {
+  const requestWebLaunch = async (connId: string, via: LaunchAsker = 'in-process', lo: { appBound?: boolean } = {}): Promise<LaunchGrant> => {
     const asker = dispatcher.clients().find((c) => c.connId === connId);
     if (!asker) throw new LifecycleRefusal('web-launch-refused', 'no authenticated unix-socket connection with that connId', { connId });
     if (typeof kernelPem !== 'string') throw new LifecycleRefusal('web-launch-refused', 'the kernel key has no public PEM to hand the page (keystore custody is M1.3)');
-    return ensureWeb(kernelPem).requestLaunch(asker, via);
+    return ensureWeb(kernelPem).requestLaunch(asker, via, lo);
   };
   const ensureWeb = (pem: string): WebEndpoint =>
     (web ??= WebEndpoint.create({

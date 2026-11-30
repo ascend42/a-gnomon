@@ -131,7 +131,7 @@ import { SERVER_FEATURES } from './auth.js';
 import { resolveRef } from '../refs/resolve.js';
 import { refuseAppend, type AppendClass } from './log-append.js';
 import type { SessionPort } from '../supervisor/port.js';
-import { isModId, MOD_ABI_ID } from '@a-company/gnomon-contracts';
+import { isModId, MOD_ABI_ID, RefusedError } from '@a-company/gnomon-contracts';
 import type { VoiceControl } from '../voice/voice-control.js';
 
 const SESSION_METHODS: readonly string[] = ['session.open', 'session.send', 'session.stop'];
@@ -447,6 +447,21 @@ export interface HumanRequestPort {
    * connection: the same handler as the unix-only rules.revoke verb (kernel-signed approval.rule.revoked, one at a
    * time). Revoking only narrows, so no presence; the GUI's "stop allowing edits by rule" and the Rules view use it.
    */
+  /**
+   * Aegis #158 (TD-2026-11-29-483): request.repin.revert{to} from the human on a gui or device connection: revert an
+   * auto-passed claude-binary re-pin to the previous copy (#session-runner ClaudeRepinCards.revertAuto). Dispatcher-only.
+   * A refusal is an Error whose message is the reason (answered BAD_REQUEST bad-params).
+   */
+  repin?: { revert(payload: unknown): Promise<unknown> };
+  /**
+   * S4 (#click-approvals, TD-2026-11-29-496): request.presence.mode{op} from the human on a gui or device connection
+   * (off and arm: the app-bound connection only, checked by the handler; on: any human principal). status() is the
+   * human class's status.clickApprovals for THIS connection (appBound says whether it may arm).
+   */
+  presenceMode?: {
+    request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string; deviceId?: string; appBound?: boolean }, payload: unknown): Promise<unknown>;
+    status(c: { connId: string; principalClass: string; credential: string; deviceId?: string; appBound?: boolean }): Record<string, unknown>;
+  };
   rules?: {
     revoke(ctx: { connId: string; principal: string; surface: string | null; isLive: () => boolean }, payload: unknown): Promise<unknown>;
     /**
@@ -651,7 +666,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       ...(o.mods ? { mods: { ...o.mods.status(cls === 'human'), ...(cls === 'human' && o.requests?.mods ? modsAdminStatus(o.requests.mods) : {}) } } : {}),
       daemon: o.status.daemon(),
       log: o.status.log(),
-      sessions: { n: 0 },
+      // 8.2:session-panel (K2): THIS human's sessions with the fuse's own token totals (never summed from turn rows)
+      sessions: { n: 0, ...(o.approvals?.sessionUsage && cls === 'human' && s.principal ? { list: o.approvals.sessionUsage(s.principal) } : {}) },
       cards: o.approvals?.cards(cls) ?? { n: 0, pendingForYou: 0 },
       ...(o.approvals ? o.approvals.status() : {}),
       ...(o.requests && cls === 'human' ? { runModes: o.requests.status() } : {}),
@@ -662,6 +678,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction
       ...(o.requests?.sessionNames?.hiddenFor && cls === 'human' && s.principal ? { sessionsHidden: o.requests.sessionNames.hiddenFor(s.principal) } : {}),
       ...(o.requests?.loops && cls === 'human' ? { loops: o.requests.loops.status() } : {}),
+      // S4 (#click-approvals): the Touch ID switch, the arming state and whether THIS connection is the app (human only)
+      ...(o.requests?.presenceMode && cls === 'human' ? { clickApprovals: o.requests.presenceMode.status({ connId: s.connId, principalClass: cls, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}) }) } : {}),
       // 8.0:rules-view: status.rules to the human class only (rule words and file paths are project detail)
       ...(o.requests?.rules?.status && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') ? { rules: o.requests.rules.status() } : {}), // Aegis L-3, like status.folders
       // TD-2026-10-23-162 (#folder-picker): whether request.folder.choose is offered (the GUI's no-chooser state); the human's
@@ -889,7 +907,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       if (cls === 'voice') throw asRpcRefusal(voiceApproveRefusal()); // every form, before any port (G-ABI-02 voice row)
       if (cls === 'human' && o.approvals) {
         try {
-          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s }, frame.params);
+          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s }, frame.params);
         } catch (err) {
           throw asRpcRefusal(err);
         }
@@ -1028,6 +1046,29 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         try {
           return await o.requests.rules.revoke({ connId: s.connId, principal: s.principal, surface: s.client?.surface ?? null, isLive: () => !ctx.closed && conns.get(s.connId) === s }, pa.payload);
         } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // S4 (#click-approvals): the Touch ID switch and the per-launch arming (gui/device human only; the asker stamped here)
+      if (pa?.kind === 'request.presence.mode' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.presenceMode) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.presenceMode.request({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}) }, pa.payload);
+        } catch (err) {
+          if (err instanceof Error && err.name === 'ClickModeRefusal') throw new RpcRefusal('BAD_REQUEST', 'bad-params', err.message.slice(0, 200));
+          if (err instanceof Error && err.name === 'HardwarePresenceDenied') throw new RpcRefusal('FORBIDDEN', 'presence', 'presence was not proved (declined at the prompt)');
+          throw asRpcRefusal(err);
+        }
+      }
+      // Aegis #158: the repin notify toast's one-click revert (gui/device human only; narrows back to the previous copy)
+      if (pa?.kind === 'request.repin.revert' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.repin) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.repin.revert(pa.payload);
+        } catch (err) {
+          if (err instanceof Error && !(err instanceof RefusedError)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', err.message.slice(0, 200));
           throw asRpcRefusal(err);
         }
       }

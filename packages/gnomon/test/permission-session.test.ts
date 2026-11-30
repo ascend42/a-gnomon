@@ -411,7 +411,8 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
 
   const wr = (id: string, content: string) => ({ request: { id, tool: 'Write', input: { file_path: marker(), content } } });
 
-  it('9. `always` takes FRESH presence every time, even under this connection\'s cached unlock (G-BRK-05); a declined prompt refuses it while a cached allow still passes', async () => {
+  // TD-2026-11-29-483 (G-BRK-05 rebaselined): an exact always is cached class: it rides the unlock like allow
+  it('9. an exact `always` rides this device\'s cached unlock with no prompt (G-BRK-05 as amended); with no unlock it prompts', async () => {
     const r = rig();
     await r.open([wr('a-1', 'one'), wr('a-2', 'two'), wr('a-3', 'three'), wr('a-4', 'four')], { hold: true });
     expect(await waitFor(() => r.pending().length === 4)).toBe(true);
@@ -419,19 +420,17 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     expect((c1!.actions as Array<{ decision: string }>).map((a) => a.decision)).toContain('always');
     expect((await r.approve(c1!.cardId, 'allow')).presence).toBe('fresh'); // opens the cached unlock
     expect(r.prompts).toHaveLength(1);
-    expect((await r.approve(c2!.cardId, 'always')).presence).toBe('fresh');
-    expect(r.prompts).toHaveLength(2); // a prompt despite the unlock
-    // presence declined: `always` is refused and learns nothing; `allow` rides the cached unlock
+    expect((await r.approve(c2!.cardId, 'always')).presence).toBe('cached');
+    expect(r.prompts).toHaveLength(1); // no prompt: the unlock carries it
+    // presence would be declined: the cached always and allow still ride the unlock
     r.gate.denyPresence = true;
-    const e = (await r.approve(c3!.cardId, 'always').then(() => null, (x: unknown) => x)) as RefusedError;
-    expect(e).toBeInstanceOf(RefusedError);
-    expect(e.refusal.code).toBe('FORBIDDEN');
-    expect(r.prompts).toHaveLength(3);
+    expect((await r.approve(c3!.cardId, 'always')).presence).toBe('cached');
     expect((await r.approve(c4!.cardId, 'allow')).presence).toBe('cached');
-    expect(r.prompts).toHaveLength(3);
+    expect(r.prompts).toHaveLength(1);
+    void RefusedError;
     const learned = r.kinds('approval.rule.learned').map((x) => x.payload);
-    expect(learned).toEqual([expect.objectContaining({ cardId: c2!.cardId, tool: 'Write', matchExact: true, presence: 'fresh', repoKey: expect.stringMatching(/^sha256:/) })]);
-    expect(r.book.list().map((x) => x.ruleId)).toEqual([c2!.cardId]);
+    expect(learned).toEqual([c2!, c3!].map((c) => expect.objectContaining({ cardId: c.cardId, tool: 'Write', matchExact: true, presence: 'cached', repoKey: expect.stringMatching(/^sha256:/) })));
+    expect(r.book.list().map((x) => x.ruleId)).toEqual([c2!.cardId, c3!.cardId]);
   });
 
   it('9b. a learned rule answers an EXACT later match allow with no card (approval.auto modeRef rule:<cardId>); a different input or a different repo raises a card', async () => {
@@ -449,9 +448,10 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     expect(auto).toEqual([{ hsid: expect.any(String), tool: 'Write', inputHash: inputHash({ file_path: marker(), content: 'two' }), modeRef: `rule:${c.cardId}` }]);
     expect(r.idx('approval.auto')).toBeLessThan(r.idx('session.inject', (p) => p.requestId === 'b-2'));
     expect(JSON.stringify(auto)).not.toContain('"two"'); // the input hash, never the input
-    // a different repo (another session root) with the identical input ⇒ a card, never the rule
-    const other = path.join(w.cwd, 'other-repo');
-    fs.mkdirSync(other);
+    // a different repo (another session root, its own .git) with the identical input ⇒ a card, never the rule
+    // (TD-2026-11-29-483: a subdirectory of w.cwd is the SAME repo now: the key is the git common dir)
+    const other = path.join(w.root, 'other-repo');
+    fs.mkdirSync(path.join(other, '.git'), { recursive: true });
     await r.open([wr('b-4', 'two')], { hold: true }, other);
     expect(await waitFor(() => r.pending().length === 2)).toBe(true);
     expect(r.kinds('approval.auto')).toHaveLength(1);

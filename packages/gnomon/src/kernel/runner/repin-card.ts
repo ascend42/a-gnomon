@@ -34,6 +34,27 @@
  *             cardId}` at the next open. Old `claude-<sha>` copies stay: a
  *             live session keeps executing its own (respawns keep their spawn
  *             sha, preflight.ts), so nothing here deletes one.
+ *   AUTO      TD-2026-11-29-483 (8.2.3; supersedes TD-2026-10-19-063's card
+ *             for this one case): NO card when ALL hold — the copy's
+ *             signature verifies, its team is the expected one AND the
+ *             previous pin's (a previous team must be known), no
+ *             claim-mismatch, the version (from the install path) is
+ *             strictly greater than the pinned source's, and the channel is
+ *             the same (the same versions directory, both plain x.y.z, so a
+ *             stable/beta or a moved install keeps its card). The notify row
+ *             `approval.auto{tool:'claude-binary', path, inputHash:'sha256:<to>',
+ *             modeRef:'repin:claude-binary'}` is written BEFORE the pin (no
+ *             row ⇒ the card, as before); the pin records `auto`. A downgrade,
+ *             an equal version, an unknown version, another team or a channel
+ *             change raises the card.
+ *   REVERT    Aegis #158 (the condition of the auto-pass): the notify toast's
+ *             one key reverts to the PREVIOUS copy, which stays on disk (the
+ *             auto pin records it in `auto.previous`). request.repin.revert{to}
+ *             (human, gui/device, dispatcher-only) re-pins it only while the
+ *             current pin is that auto pin (sha `to`) and the previous copy
+ *             re-hashes to its pinned sha; the notify row
+ *             approval.auto{modeRef:'repin:claude-binary:revert'} is written
+ *             first, and `to` is not offered again until the kernel restarts.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -51,7 +72,7 @@ export const REPIN_DENIED_NEXT = 're-pin denied; restart Gnomon to re-offer';
 
 export interface RepinCardOptions {
   home: string;
-  broker: Pick<ApprovalBroker, 'raise' | 'card' | 'decisionOf' | 'expire'>;
+  broker: Pick<ApprovalBroker, 'raise' | 'card' | 'decisionOf' | 'expire'> & Partial<Pick<ApprovalBroker, 'auto'>>;
   /** the kernel principal (the card's requestedBy) */
   requestedBy: string;
   verifier: PlatformClaudeVerifier;
@@ -71,6 +92,28 @@ export interface RepinDetail {
 }
 
 const VERSION_IN_PATH = /(?:^|[/\\])(\d+\.\d+\.\d+)$/;
+export const REPIN_AUTO_MODE_REF = 'repin:claude-binary';
+export const REPIN_REVERT_MODE_REF = 'repin:claude-binary:revert';
+/** request.repin.revert{to}: the GUI's one-click revert of an auto-passed re-pin (dispatcher-only). */
+export const REPIN_REVERT_REQUEST = 'request.repin.revert' as const;
+
+/** a > b for plain x.y.z versions (null: either is not one) */
+export function versionGreater(a: string | null, b: string | null): boolean {
+  if (!a || !b || !/^\d+\.\d+\.\d+$/.test(a) || !/^\d+\.\d+\.\d+$/.test(b)) return false;
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! > y[i]!;
+  return false;
+}
+
+/** TD-2026-11-29-483: the same release channel = the same versions directory (both sources end in a plain x.y.z). */
+export function sameChannel(source: string, pinned: string | undefined): boolean {
+  if (!pinned || !VERSION_IN_PATH.test(source) || !VERSION_IN_PATH.test(pinned)) return false;
+  return path.dirname(source) === path.dirname(pinned);
+}
+
+/** A refused request.repin.revert (the dispatcher answers BAD_REQUEST bad-params). */
+export class RepinRevertRefused extends Error {}
 
 export class ClaudeRepinCards {
   readonly #o: RepinCardOptions;
@@ -123,6 +166,33 @@ export class ClaudeRepinCards {
     });
   }
 
+  /**
+   * Aegis #158: revert an auto-passed re-pin to the previous copy (the notify toast's one key). Refused (an Error the
+   * dispatcher maps to BAD_REQUEST) unless the current pin is the auto pin for `to` and the previous copy still hashes
+   * to its pinned sha. A narrowing back to a binary the human already ran: no presence.
+   */
+  revertAuto(payload: unknown): Promise<{ reverted: true; to: string; from: string }> {
+    const next = this.#queue.then(() => this.#revert(payload));
+    this.#queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async #revert(payload: unknown): Promise<{ reverted: true; to: string; from: string }> {
+    const p = payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : null;
+    if (!p || Object.keys(p).some((k) => k !== 'to') || typeof p.to !== 'string' || !/^[0-9a-f]{64}$/.test(p.to)) throw new RepinRevertRefused('request.repin.revert takes payload {to: <sha256 hex>}');
+    const pin = readClaudePin(this.#o.home);
+    const prev = pin?.auto?.previous;
+    if (!pin || pin.sha256 !== p.to || !prev) throw new RepinRevertRefused('the current claude pin is not that automatic re-pin');
+    if (!prev.copy || !fs.existsSync(prev.copy.path) || (await sha256File(prev.copy.path)) !== prev.sha256) throw new RepinRevertRefused('the previous claude copy is no longer on disk as it was pinned');
+    if (typeof this.#o.broker.auto !== 'function') throw new RepinRevertRefused('no approval surface');
+    await this.#o.broker.auto({ hsid: null, tool: 'claude-binary', path: prev.source, inputHash: `sha256:${prev.sha256}`, modeRef: REPIN_REVERT_MODE_REF });
+    const st = fs.statSync(prev.copy.path);
+    // the reverted sha is persisted in the pin (revertedFrom): after a restart the poll raises its card, never auto-passes it
+    repinClaudeBinary(this.#o.home, prev.sha256, prev.source, { copy: { path: prev.copy.path, size: st.size, mtimeMs: st.mtimeMs }, ...(prev.signer ? { signer: prev.signer } : {}), revertedFrom: p.to });
+    this.#suppressed.add(p.to); // not offered (nor auto-passed) again until the kernel restarts
+    return { reverted: true, to: prev.sha256, from: p.to };
+  }
+
   /** Copy, hash and check the signer of `sourceReal`; raise a re-pin card unless pinned, pending or suppressed. */
   stage(sourceReal: string): Promise<CardV1 | null> {
     const next = this.#queue.then(() => this.#stage(sourceReal));
@@ -157,6 +227,27 @@ export class ClaudeRepinCards {
     const previous = pin.signer?.team ?? (pin.copy && fs.existsSync(pin.copy.path) ? this.#o.verifier.check(pin.copy.path).team : null);
     const mismatch = !sig.verified || sig.team !== CLAUDE_EXPECTED_TEAM || (previous !== null && previous !== sig.team);
     const version = VERSION_IN_PATH.exec(sourceReal)?.[1] ?? null;
+    // TD-2026-11-29-483: a same-team, strictly newer, same-channel update re-pins with a notify row and no card
+    const previousVersion = VERSION_IN_PATH.exec(pin.source ?? '')?.[1] ?? null;
+    // Aegis #158 follow-up: a binary the human reverted away from (pin.revertedFrom, persisted) is never auto-passed again
+    if (pin.revertedFrom !== to && !mismatch && sig.verified && previous !== null && sig.team === previous && sig.team === CLAUDE_EXPECTED_TEAM && versionGreater(version, previousVersion) && sameChannel(sourceReal, pin.source) && typeof this.#o.broker.auto === 'function') {
+      let logged = false;
+      try {
+        await this.#o.broker.auto({ hsid: null, tool: 'claude-binary', path: sourceReal, inputHash: `sha256:${to}`, modeRef: REPIN_AUTO_MODE_REF });
+        logged = true;
+      } catch {
+        logged = false; // no row ⇒ the card below
+      }
+      if (logged && readClaudePin(this.#o.home)?.sha256 === pin.sha256 && (await sha256File(exec)) === to) {
+        const st = fs.statSync(exec);
+        repinClaudeBinary(this.#o.home, to, sourceReal, { copy: { path: exec, size: st.size, mtimeMs: st.mtimeMs }, signer: { team: sig.team, verified: sig.verified }, auto: { modeRef: REPIN_AUTO_MODE_REF, version: version!, previousVersion: previousVersion!, team: sig.team!, previous: { sha256: pin.sha256, source: pin.source, ...(pin.copy ? { copy: pin.copy } : {}), ...(pin.signer ? { signer: pin.signer } : {}) } } });
+        for (const id of this.#pending.values()) {
+          if (this.#o.broker.card(id)?.state !== 'pending') continue;
+          await this.#o.broker.expire(id, 'cancelled').catch(() => undefined);
+        }
+        return null;
+      }
+    }
     const detail: RepinDetail = { target: 'claude-binary', from: pin.sha256, to, version, source: sourceReal, signer: { team: sig.team, verified: sig.verified, previous, expected: CLAUDE_EXPECTED_TEAM } };
     const lines = [
       ...(mismatch ? [`NOT signed by the expected publisher (${CLAUDE_EXPECTED_PUBLISHER}, ${CLAUDE_EXPECTED_TEAM}).`] : []),

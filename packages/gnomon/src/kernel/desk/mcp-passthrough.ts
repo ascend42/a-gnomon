@@ -307,6 +307,60 @@ export interface RelaySpec {
   ungranted: string[];
   /** write roots or credentials: launchCheck, the temp denies, its own TMPDIR, never a stdio fallback */
   extended: boolean;
+  /**
+   * T-2026-11-29-008: set when `ungranted` is not empty (a v2 entry, or a v3 one with no pin for a declared writeEnv):
+   * the server NEEDS APPROVAL. The relay refuses it up front (it would run plain and fail on its first write) and
+   * raises the one-press approval card. Absent on a spec built without it: the words are derived from `ungranted`.
+   */
+  approval?: NeedsApproval;
+}
+
+/** T-2026-11-29-008: what a server that needs approval would be granted at allow (names and words only, no value). */
+export interface NeedsApproval {
+  /** the declared writeEnv names its launch sets that no pin covers */
+  writeEnv: string[];
+  /** the same, in words ("vault folder") */
+  folders: string[];
+  /** a first-party mod that declares the git sign-in */
+  signIn: boolean;
+}
+
+/**
+ * The words for a write root's env name: the mod's own name prefix is dropped, `_` is a space, and a trailing
+ * dir / path / root / folder becomes "folder" (`NEURONS_VAULT` of gnomon.neurons → "vault folder"; `X_DATA_DIR` → "data
+ * folder"). A name, never a value.
+ */
+export function folderWordOf(mod: string, env: string): string {
+  const part = (parseModId(mod)?.name ?? mod).toUpperCase().replace(/[^A-Z0-9]/g, '_');
+  const rest = env.toUpperCase().startsWith(`${part}_`) ? env.slice(part.length + 1) : env;
+  const w = rest.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s*\b(dir|directory|path|root|folder)$/, '').trim().slice(0, 32);
+  return w ? `${w} folder` : 'folder';
+}
+
+const listedWords = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+export function approvalOf(mod: string, entry: ManifestMcp | undefined, tier: TrustTier | string | undefined, ungranted: readonly string[]): NeedsApproval {
+  return { writeEnv: [...ungranted], folders: ungranted.map((n) => folderWordOf(mod, n)), signIn: tier === 'first-party' && (entry?.config?.credentials ?? []).includes('git') };
+}
+
+/** The refusal's words: "needs your approval: its vault folder and git sign-in". */
+export function needsApprovalWhy(a: Pick<NeedsApproval, 'folders' | 'signIn'>): string {
+  return `needs your approval: its ${listedWords([...a.folders, ...(a.signIn ? ['git sign-in'] : [])])}`;
+}
+
+/**
+ * T-2026-11-29-008: whether a mod's server NEEDS APPROVAL now (status and the approval request read it; the relay
+ * refuses on the spec's own `ungranted`, which is the same rule). Only where the relay runs (darwin): on win32 a
+ * server with no grant stays a plain stdio one. A needs-config server (no absolute command) is not in this state.
+ */
+export function needsApprovalOf(m: { name: string; manifest: ManifestV2; tier?: TrustTier | string }, overrides: McpOverrides, grants: McpGrants, platform: string = process.platform): NeedsApproval | null {
+  if (!relayedOn(platform)) return null;
+  const entry = m.manifest.provides?.mcp?.[0];
+  if (!entry) return null;
+  const { launch, overridden } = effectiveLaunch(entry, overrides[m.name], platform);
+  if (!isAbsoluteCommand(launch.command)) return null;
+  const { ungranted } = effectiveGrant(entry, launch, m.tier as TrustTier | undefined, overridden ? grants[m.name] : undefined);
+  return ungranted.length ? approvalOf(m.name, entry, m.tier, ungranted) : null;
 }
 
 /** The grant a relayed server runs with (never more than the manifest declares and the human pinned). */
@@ -367,7 +421,7 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
       if (opts.relay) {
         // TD-2026-11-28-361 (founder call 1): every mod server goes through the SDK relay; env values never reach mcp.json
         servers[server] = { type: 'sdk', name: server };
-        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended });
+        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
       } else if (extended) {
         // Aegis condition 9 / addendum 14: no relay on this platform ⇒ a server with write roots or credentials is refused
         // (never the stdio path: inside the session sandbox it would either fail or need the session to hold its grant)

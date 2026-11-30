@@ -10,6 +10,23 @@ context:
     relative to packages/gnomon, the package root.
 components:
   session-runner:
+    repin-auto: >-
+      TD-2026-11-29-483 item 5 (supersedes TD-2026-10-19-063's card for this
+      case): repin-card.ts re-pins the claude binary with NO card when the
+      copy verifies, its team is the expected one AND the previous pin's, no
+      claim-mismatch, versionGreater(version, pinned version) and sameChannel
+      (same versions directory, plain x.y.z); the notify row
+      approval.auto{tool:'claude-binary', path, inputHash:'sha256:<to>',
+      modeRef:'repin:claude-binary'} is written before the pin (no row: the
+      card), the pin records `auto`, the GUI shows a toast (repinNoticeOf).
+      Otherwise the gate-class card as before. Aegis #158: the toast's one
+      key, request.repin.revert{to} (dispatch.ts, dispatcher-only, human on
+      gui/device), runs ClaudeRepinCards.revertAuto (8.2.3 slice B: the reverted sha
+      is persisted as pin.revertedFrom, so after a restart the poll raises the card
+      for it and never auto-passes it again): back to auto.previous's
+      copy (still on disk, re-hashed), row approval.auto{modeRef:
+      'repin:claude-binary:revert'} first, `to` suppressed. Test:
+      test/approvals-friction-a.test.ts.
     session-identity-env: >-
       Fix 2026-10-20 (not_subscription_auth after a self-upgrade). runner/env.ts
       resolveSessionIdentity / sessionIdentity (once per process; the

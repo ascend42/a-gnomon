@@ -122,6 +122,16 @@ export interface StreamUsage {
   hsid?: string;
   tokens: number;
   usd?: number;
+  /** 8.2:session-panel (K2): the backend's split of the turn, when it gave one (input incl. cache; output) */
+  input?: number;
+  output?: number;
+}
+
+/** 8.2:session-panel (K2): one session's lifetime token totals, as the fuse counted them (status.sessions.list[].usage). */
+export interface SessionUsage {
+  tokens: number;
+  input: number;
+  output: number;
 }
 
 /** A chain row the fuse restores from (#kernel-log full view). */
@@ -141,6 +151,10 @@ export interface FuseRowTrust {
   principals: readonly string[];
   isKernelKey(keyId: string, seq?: number): boolean;
 }
+
+/** Aegis N-2 (#160): the most sessions the fuse keeps totals for, and the most status.sessions.list names per user. */
+export const SESSION_USAGE_MAX = 4096;
+export const SESSION_USAGE_LISTED = 256;
 
 /** A chain time later than the wall clock by more than this is not trusted for the day key (Aegis low). */
 export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
@@ -187,6 +201,8 @@ export class BudgetFuse {
   readonly #announced = new Set<string>();
   /** local-LLM sessions: hsid (or permitId) → model, projects, tokens */
   readonly #local = new Map<string, { model: string; repos: Set<string>; tokens: number }>();
+  /** 8.2:session-panel (K2): hsid → its user and lifetime totals (every trusted budget.usage row, any day; restored at boot) */
+  readonly #sessions = new Map<string, SessionUsage & { user: string }>();
   #quotaErrors = 0;
   readonly #clock: () => number;
 
@@ -225,6 +241,20 @@ export class BudgetFuse {
     if (p.scope.loop) out.push(['loop', p.scope.loop]);
     if (p.scope.session) out.push(['session', p.scope.session]);
     return out;
+  }
+
+  /** K2: add one usage row to its session's totals (the same row restore reads, so a restart counts it once). */
+  #countSession(hsid: string | null, user: string, tokens: number, input: number, output: number): void {
+    if (!hsid) return;
+    const t = this.#sessions.get(hsid) ?? { user, tokens: 0, input: 0, output: 0 };
+    if (t.user !== user) return; // a session belongs to the user of its first permit (never merged across users)
+    t.tokens += tokens;
+    t.input += input;
+    t.output += output;
+    // Aegis N-2: most recently used last; the map holds at most SESSION_USAGE_MAX sessions (the oldest go first)
+    this.#sessions.delete(hsid);
+    this.#sessions.set(hsid, t);
+    if (this.#sessions.size > SESSION_USAGE_MAX) this.#sessions.delete(this.#sessions.keys().next().value!);
   }
 
   #windowUsed(): number {
@@ -378,7 +408,8 @@ export class BudgetFuse {
       typeof ev.tokens === 'number' &&
       Number.isFinite(ev.tokens) &&
       ev.tokens >= 0 &&
-      (ev.usd === undefined || (typeof ev.usd === 'number' && Number.isFinite(ev.usd) && ev.usd >= 0));
+      (ev.usd === undefined || (typeof ev.usd === 'number' && Number.isFinite(ev.usd) && ev.usd >= 0)) &&
+      [ev.input, ev.output].every((v) => v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0));
     const h = ok ? this.#permits.get(ev.permitId) : undefined;
     if (!ok || !h) {
       await this.#o.log('budget.usage', { malformed: true, permitId: typeof ev?.permitId === 'string' ? ev.permitId.slice(0, 80) : null, why: !ok ? 'shape' : 'unknown-permit' }).catch(() => undefined);
@@ -388,13 +419,14 @@ export class BudgetFuse {
     // the row first: the turn counts under the row's own chain time (restore reads the same `at`)
     const wrote = await this.#o.log(
       'budget.usage',
-      { permitId: ev.permitId, hsid: h.permit.hsid, source: ev.source, tokens: ev.tokens, usd, user: h.permit.scope.user, repo: h.permit.scope.repo, model: h.permit.model, backend: h.permit.backend },
+      { permitId: ev.permitId, hsid: h.permit.hsid, source: ev.source, tokens: ev.tokens, usd, user: h.permit.scope.user, repo: h.permit.scope.repo, model: h.permit.model, backend: h.permit.backend, ...(ev.input !== undefined ? { input: ev.input } : {}), ...(ev.output !== undefined ? { output: ev.output } : {}) },
       h.permit.hsid ? { session: h.permit.hsid } : {},
     );
     const rowAt = wrote && typeof wrote.at === 'string' ? Date.parse(wrote.at) : NaN;
     const at = Number.isFinite(rowAt) ? this.#clamp(rowAt) : this.#now();
     h.used.tokens += ev.tokens;
     h.used.usd += usd;
+    this.#countSession(h.permit.hsid, h.permit.scope.user, ev.tokens, ev.input ?? 0, ev.output ?? 0);
     const day = new Date(at).toISOString().slice(0, 10);
     for (const [axis, id] of this.#axes(h.permit)) {
       for (const [dim, amt] of [['tokens', ev.tokens], ['usd', usd]] as const) {
@@ -479,6 +511,9 @@ export class BudgetFuse {
       const permit = typeof p.permitId === 'string' ? grants.get(p.permitId) : undefined;
       if (!permit) continue; // a usage row with no grant on the chain attributes to nothing (never guessed)
       if (p.user !== permit.scope.user) continue; // the row's user must be its grant's user
+      // K2: a session's totals count every day's rows (the row's own split; an older row without one adds tokens only)
+      const split = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+      this.#countSession(permit.hsid, permit.scope.user, tokens, split(p.input), split(p.output));
       const backend = permit.backend;
       if (backend === 'claude-code' && at >= from && at <= now) this.#window.push({ at, tokens });
       if (day !== today) continue;
@@ -499,6 +534,15 @@ export class BudgetFuse {
     }
     this.#window.sort((a, b) => a.at - b.at);
     return { usage, ladder, untrusted };
+  }
+
+  /**
+   * 8.2:session-panel (K2): `user`'s sessions with their lifetime totals (status.sessions.list, the human's own only).
+   * The fuse's own accounting: the GUI never sums per-turn rows itself (a message's usage and its result overlap).
+   */
+  sessionUsage(user: string): Array<{ hsid: string; usage: SessionUsage }> {
+    // Aegis N-2: the user's SESSION_USAGE_LISTED most recently used sessions, newest last (a status read stays small)
+    return [...this.#sessions.entries()].filter(([, t]) => t.user === user).slice(-SESSION_USAGE_LISTED).map(([hsid, t]) => ({ hsid, usage: { tokens: t.tokens, input: t.input, output: t.output } }));
   }
 
   /** Today's spend for one axis value (tests, status). */

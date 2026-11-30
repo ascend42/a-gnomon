@@ -49,7 +49,7 @@ import {
   D98_CLOSED_VALUES,
   VOICE_CLOSED_VALUES,
 } from './rpc.js';
-import { APPROVE_SCOPE_KINDS, APPROVE_SCOPE_PREFIX_MAX_WORDS, APPROVE_SIG_DOMAIN, DECISION_SIG_V2_DECISIONS, DECISION_SIG_V2_MARKER, DECISION_SIG_V2_SCOPED_DECISIONS, decisionMessageV2, scopeDigest } from './card.js';
+import { CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS, APPROVE_SCOPE_KINDS, APPROVE_SCOPE_PREFIX_MAX_WORDS, APPROVE_SIG_DOMAIN, DECISION_SIG_V2_DECISIONS, DECISION_SIG_V2_MARKER, DECISION_SIG_V2_SCOPED_DECISIONS, decisionMessageV2, scopeDigest } from './card.js';
 import { JSON_RPC_CODES, MODEL_SWITCH_REASON_ROUTES } from './refusal.js';
 import { CONTEXT_SOURCES, OFFER_BLOCK_KEYS, OFFER_BLOCK_MAX, OFFER_DECISIONS, OFFER_LIMITS, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_REACHES, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_TEXT_MAX, OFFERS_PER_MOD_MAX } from './offer.js';
 import { CHECKPOINT_REF_PATTERN, KIND_PAYLOAD_OPTIONAL, MOD_INSTALL_LIMITS, MOD_INSTALL_SOURCES, MOD_INSTALL_URL_PATTERN, OFFER_MUTE_SCOPES, MODEL_SWITCH_CONTEXT_GUARD, SESSION_MODEL_OUTCOMES, STANDING_GRANT_MAX_MS, STANDING_PRESENCE_PREFIX, STANDING_REPO_TUPLES, STANDING_REVOKE_REASONS, STANDING_TUPLES, TURN_RESULT_PAIRING, OFFER_RETIRE_REASONS, SESSION_ANOMALY_REASONS, SESSION_NAME_MAX, SESSION_NAME_INPUT_MAX, RULES_APPLY_MAX, RULE_OFF_MAX_MS, RULE_CHANGE_OPS, RULE_ENABLE_CAUSES, RULES_BATCH_PATTERN, GIT_VERBS, GIT_VERB_PHASES, GIT_VERB_REASONS, GIT_VERB_HOST_PATTERN, TOOL_BROKER_CLASSES, TOOL_BROKERED_DECISIONS, TOOL_BROKERED_AUTHORS, APPROVAL_AUTO_AUTHORS, TOOL_CALL_ID_PATTERN, TOOL_RESULT_POLICIES, TOOL_RESULT_SENT_POLICIES, SKILL_NAME_PATTERN, SKILL_RUN_VIAS, SKILL_RUN_DECISIONS, TOOL_BROKER_SERVER_PATTERN, TOOL_BROKER_TOOL_PATTERN, TOOL_SELECTION_TRIGGERS, TOOL_SELECTION_ID_PATTERN, TOOL_SELECTION_MAX_IDS, SESSION_MCP_STATES, SESSION_MCP_FITS, SESSION_MCP_ERROR_MAX, TOOL_TRUST_OPS, TOOL_TRUST_WHYS, TOOL_TRUST_ID_PATTERN, TOOL_TRUST_LAUNCH_PATTERN, SESSION_MEMORY_OPS, SESSION_MEMORY_KINDS, SESSION_MEMORY_REFUSALS, SESSION_MEMORY_SOURCE_PATTERN, SESSION_MEMORY_ID_PATTERN } from './event.js';
@@ -178,6 +178,10 @@ export const CLIENT_API_DESCRIPTOR = deepFreeze({
   // 8.2:session-hide (TD-2026-11-28-897): request.session.hide{hsid, hidden} → session.hidden{hsid, hidden}; owner only,
   // refused while the session is live (UNSUPPORTED, reason and why 'live'; the closed refusal codes have no CONFLICT); display state, never a capability
   sessionHide: { request: 'request.session.hide', row: 'session.hidden', keys: ['hsid', 'hidden'], liveRefusal: { code: 'UNSUPPORTED', reason: 'live', why: 'live' } },
+  // 8.2:click (TD-2026-11-29-496 (3)): macOS click approvals. presence 'click' (PRESENCE_VALUES); request.presence.mode{op}
+  // (off: one root card; on: a narrowing, no presence; arm: one password per kernel start on the app-bound connection);
+  // the kernel's rows approval.presence.mode, approval.click.opened, approval.click.revoked
+  clickApprovals: { presence: 'click', request: 'request.presence.mode', ops: [...PRESENCE_MODE_OPS], modeRow: 'approval.presence.mode', modeCauses: [...PRESENCE_MODE_CAUSES], opened: 'approval.click.opened', revoked: 'approval.click.revoked', armed: 'approval.click.armed', armedVia: ['arm', 'off-card'], revokeCauses: [...CLICK_REVOKE_CAUSES], decideFields: ['clickKeyId', 'cardKind', 'cardClass'] },
   // 8.0:git-verbs (T-2026-10-23-002): git.verb{verb, phase, why}'s closed values and the host rule
   gitVerbs: { verbs: [...GIT_VERBS], phases: [...GIT_VERB_PHASES], reasons: [...GIT_VERB_REASONS], hostPattern: GIT_VERB_HOST_PATTERN.source },
   // 8.0:local-lane (TD-2026-10-27-833 slice C1): tool.brokered{class, decision}'s closed values and the name rules
