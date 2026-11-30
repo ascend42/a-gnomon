@@ -137,6 +137,7 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
     const a = await real([
       { move: row(ATELIER) }, { press: opt(ATELIER) }, { wait: 200 }, { read: sheet, as: 'live' },
       { read: `[...document.querySelectorAll('#session-options .sopt-read dd')].map((d) => d.textContent)`, as: 'values' },
+      { read: `(() => { const t = getComputedStyle(document.querySelector('#session-options .sopt-title')); const h = getComputedStyle(document.getElementById('transcript-title')); const txt = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }; const dt = txt([...document.querySelectorAll('#session-options .sopt-read dt')].find((x) => x.textContent === 'id')); const dd = txt(document.querySelector('#session-options dd.id .idv')); return { face: t.fontFamily === h.fontFamily && t.textTransform === h.textTransform, idOff: Math.abs((dt.top + dt.bottom) / 2 - (dd.top + dd.bottom) / 2) }; })()`, as: 'look' },
       { key: 'Escape' }, { wait: 100 },
       { press: '#session-list [data-past-toggle]' }, { wait: 150 },
       { move: row(PAST) }, { press: opt(PAST) }, { wait: 200 }, { read: sheet, as: 'ended' },
@@ -153,6 +154,8 @@ describe.skipIf(ASKED ? false : !!process.env.CI || !chrome)('#gui-session-optio
     expect(a.values).toEqual(expect.arrayContaining(['fix/gnomon-session-panel', '184,210 · in 160,950 + out 23,260']));
     expect(a.ended.head).toMatch(/· ○ ended$/);
     expect(a.ended.acts).toEqual(['open-chat', 'open-board', 'rename', 'remove']);
+    expect(a.look.face, JSON.stringify(a.look)).toBe(true); // Mika B: the shared title face
+    expect(a.look.idOff, JSON.stringify(a.look)).toBeLessThan(2); // Mika E: the id label level with its value
     expect(a.orphan.head).toMatch(/· ◆ orphaned · removed$/);
     expect(a.orphan.acts).toEqual(['restore', 'open-chat', 'rename']);
     expect(a.why).toMatch(/^May still be running\..*it\.next: nothing here can stop it\./); // two block lines (Mika D)
