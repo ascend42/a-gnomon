@@ -104,6 +104,12 @@ export interface SessionRow {
   endpoint?: string | null;
   /** #gui-tool-tier: the session's tool tier, from its last model.capabilities{hsid, tier, tierSource} */
   tier?: { tier: Tier; source: TierSource; measured: Tier | null; previous?: Tier };
+  /** #gui-session-options: session.open{worktree} (the kernel logs it; null when none) and K1 session.open{branch} */
+  worktree?: string | null;
+  branch?: string | null;
+  /** #gui-session-options: the `at` of the session's last row, and how many turn.result rows it has */
+  lastAt?: string | null;
+  turns?: number;
 }
 
 /** Session states that mean the session is gone (it can only come back through a session.open of a resume). */
@@ -319,6 +325,8 @@ export class GuiStore {
         this.sessions.set(hsid, s);
       }
       s.lastSeq = r.seq;
+      if (typeof r.at === 'string') s.lastAt = r.at;
+      if (r.kind === 'turn.result') s.turns = (s.turns ?? 0) + 1;
       if (repo && !s.repo) s.repo = repo;
       if (r.kind === 'session.open') {
         // a fresh open, or a resume in this boot (§2.4 rule 11): live again whatever the old kernel left
@@ -332,6 +340,9 @@ export class GuiStore {
         s.openSeq = r.seq; // #gui-session-hide (Aegis N-4): which open a "Stop and remove" belongs to
         s.loop = p.attended === false || p.origin === 'loop';
         s.endpoint = typeof p.endpoint === 'string' ? p.endpoint : null;
+        // #gui-session-options: the folder it runs in when that is a worktree, and the branch at spawn (K1; display only)
+        s.worktree = typeof p.worktree === 'string' && p.worktree ? p.worktree : null;
+        s.branch = typeof p.branch === 'string' && BRANCH_SHOWN.test(p.branch) ? p.branch : null;
         delete s.tier;
         delete s.orphanMaybeRunning;
         this.#hiddenRow(hsid, false, r.seq); // Aegis condition 2: a (re)opened session is never hidden
@@ -1694,6 +1705,17 @@ export function sessionTitle(s: TitleOf): string {
   return s.name || s.firstUser ? cutTitle(sessionFullTitle(s)) : derivedTitle(s);
 }
 
+/** #gui-session-options: a branch as the session sheet shows it (the kernel checks it too; display text only). */
+const BRANCH_SHOWN = /^[A-Za-z0-9._/+-]{1,200}$/;
+
+/**
+ * #gui-session-options (founder 2026-11-29): the word for a state, the same in the rail note and the session sheet.
+ * The store's `open` (opened, no turn yet) is "new": the raw `open` collided with the verb "Open chat".
+ */
+export function stateWord(state: string): string {
+  return state === 'open' ? 'new' : state;
+}
+
 export type NoteTone = 'need' | 'fail' | 'plain';
 /** S2.2: the right-aligned state note of a rail row: KNOT (warn ink), failed (vermilion; it outranks its own cards),
  * N card(s) (warn ink), else the state. */
@@ -1701,7 +1723,7 @@ export function sessionNote(s: Pick<SessionRow, 'state'> & { pending: number; kn
   if (s.knot) return { text: 'KNOT', tone: 'need' };
   if (s.state === 'failed') return { text: 'failed', tone: 'fail' };
   if (s.pending) return { text: `${s.pending} card${s.pending === 1 ? '' : 's'}`, tone: 'need' };
-  return { text: s.state, tone: 'plain' };
+  return { text: stateWord(s.state), tone: 'plain' };
 }
 
 /** S2.2: Active (live, and FAILED: a failure still needs the human, so it stays in Active as "failed" until it is

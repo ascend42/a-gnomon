@@ -23,6 +23,8 @@ export interface ApprovalPort {
   /** status.guiSessions[].unlock (F5: the session's device unlock when its deviceId is given) */
   unlockOf(connId: string, deviceId?: string): Record<string, unknown> | null;
   status(): Record<string, unknown>;
+  /** 8.2:session-panel (K2): status.sessions.list, `user`'s sessions with the fuse's lifetime token totals */
+  sessionUsage?(user: string): Array<{ hsid: string; usage: { tokens: number; input: number; output: number } }>;
 }
 
 function asRefused(err: unknown): unknown {
@@ -47,5 +49,6 @@ export function createApprovalPort(p: { broker: ApprovalBroker; fuse: BudgetFuse
     cards: (cls) => p.broker.status(cls === 'human'),
     unlockOf: (connId, deviceId) => p.broker.unlockStateFor(connId, deviceId),
     status: () => ({ budget: p.fuse.status(), ...(p.extraStatus?.() ?? {}) }),
+    sessionUsage: (user) => p.fuse.sessionUsage(user),
   };
 }

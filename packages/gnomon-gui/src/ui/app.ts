@@ -38,7 +38,9 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
-import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, removeLabel, singlePress, STOPPING_WORD, StopThenHide } from '../core/hide.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
+import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
+import { mountSessionSheet, type SessionSheet } from './session-options.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workParts } from '../core/live-turn.js';
@@ -396,7 +398,7 @@ function paintChatHead(): void {
   if (s) {
     const g = store.groups().find((x) => x.sessions.some((y) => y.hsid === s.hsid));
     const hue = groupHue(s.repo ?? UNSCOPED, g?.sessions ?? [s]);
-    const started = s.openedAt ? s.openedAt.slice(11, 16) : '';
+    const started = s.openedAt ? sheetClock(s.openedAt, Date.now()) : ''; // Mika C: local time, the sheet's form
     const mins = s.openedAt ? Math.max(0, Math.round((Date.now() - Date.parse(s.openedAt)) / 60_000)) : null;
     const proj = s.repo && s.repo !== UNSCOPED ? s.repo : 'unscoped';
     // Mika (2026-10-23 delta): the project name ellipsizes last and keeps its whole name in the title
@@ -1087,12 +1089,11 @@ function railRowEl(s: RailRow, hue: number): HTMLElement {
       h(doc, 'button', { class: 'key quiet srow-key', type: 'button', 'data-unhide': s.hsid, 'aria-label': `Restore ${title} to the sidebar` }, 'Restore'),
     ) as unknown as HTMLElement;
   }
-  const live = isLiveState(s.state);
-  const lab = removeLabel(live);
-  const waiting = stopThenHide.has(s.hsid);
-  return h(doc, 'div', { class: `srow${waiting ? ' stopping-remove' : ''}` },
+  // #gui-session-options (T-2026-11-29-005): the row's one key is ⋯; every verb (Stop, Stop and remove, Remove) is in
+  // the session sheet it opens. Shown on hover, focus-within and while its sheet is open; never over the title
+  return h(doc, 'div', { class: 'srow' },
     sessionRowEl(s, hue),
-    h(doc, 'button', { class: 'key quiet srow-key srow-rm', type: 'button', 'data-remove': s.hsid, 'data-live': live ? '1' : '0', 'aria-label': lab.aria(title), title: lab.title(title), ...(waiting ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}) }, waiting ? STOPPING_WORD : lab.text),
+    h(doc, 'button', { class: 'key quiet srow-key srow-opt', type: 'button', 'data-opt': s.hsid, 'aria-label': ROW_KEY.aria(title), 'aria-haspopup': 'dialog', 'aria-expanded': String(sessionSheet?.hsid() === s.hsid), title: ROW_KEY.title }, ROW_KEY.glyph),
   ) as unknown as HTMLElement;
 }
 function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
@@ -1100,7 +1101,9 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
   lastState.set(s.hsid, s.state);
   if (s.state === 'failed' && was !== undefined && was !== 'failed') drooped.add(s.hsid);
   const knot = [...store.cards.values()].some((c) => c.hsid === s.hsid && /knot/.test(c.kind));
-  const note = sessionNote({ ...s, knot });
+  const n0 = sessionNote({ ...s, knot });
+  // #gui-session-options: a session stopped from its sheet (or waiting to be removed) says so until it ends
+  const note = isLiveState(s.state) && isStopping(s.hsid) && n0.tone === 'plain' ? { text: 'stopping', tone: n0.tone } : n0;
   const vv = voiceStatusOf(status);
   const mic = vv.state !== 'off' && vv.hsid === s.hsid ? (vv.state === 'ambient' ? 'voice · ' : 'voice · talk · ') : '';
   return h(
@@ -1167,6 +1170,8 @@ function paintSessions(): void {
       railFocus = null;
     }
   }
+  // #gui-session-options: an open sheet survives the repaint (re-rendered, re-placed, its row's ⋯ pressed again)
+  sessionSheet?.repaint();
   // one timer: the next undo line to go repaints the rail
   if (removedTimer) clearTimeout(removedTimer);
   removedTimer = null;
@@ -1175,6 +1180,81 @@ function paintSessions(): void {
     removedTimer = null;
     paintSessions();
   }, due + 20);
+}
+
+/* ── #gui-session-options: the session sheet (T-2026-11-29-005; core/session-options.ts, ui/session-options.ts) ── */
+/** sessions stopped with the sheet's Stop: hsid → the seq of the open it was stopped in (a resume drops it) */
+const stopping = new Map<string, number | null>();
+function isStopping(hsid: string): boolean {
+  const s = store.sessions.get(hsid);
+  if (stopping.has(hsid) && (!s || !isLiveState(s.state) || (s.openSeq ?? null) !== stopping.get(hsid))) stopping.delete(hsid);
+  return stopping.has(hsid) || stopThenHide.has(hsid);
+}
+let sessionSheet: SessionSheet | null = null;
+/** What the sheet knows of a session, fresh on every paint (display only; the kernel decides every verb). */
+function sheetModel(hsid: string): SheetSession | null {
+  const s = store.sessions.get(hsid);
+  if (!s) return null;
+  const g = store.groups({ includeHidden: true }).find((x) => x.sessions.some((y) => y.hsid === hsid));
+  const live = isLiveState(s.state);
+  const last = dimSessions.store.lastDimOf(hsid);
+  const listing = last ? dimSessions.store.list().find((l) => l.dim === last) : undefined;
+  return {
+    hsid, title: sessionTitle(s), fullTitle: sessionFullTitle(s), project: s.repo && s.repo !== UNSCOPED ? s.repo : 'unscoped', hue: groupHue(s.repo ?? UNSCOPED, (g?.sessions ?? [s]).filter((x) => !store.isHidden(x.hsid))),
+    state: s.state, live, backend: s.backend, hidden: store.isHidden(hsid), orphanMaybeRunning: s.orphanMaybeRunning === true, stopping: live && isStopping(hsid),
+    cwd: s.cwd ?? null, worktree: s.worktree ?? null, branch: s.branch ?? null, model: sessionModelOf(store.transcript(hsid))?.model ?? null, endpoint: s.endpoint ?? null, tier: s.tier?.tier ?? null,
+    runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, openedAt: s.openedAt ?? null, lastAt: s.lastAt ?? null, turns: s.turns ?? 0, usage: sessionUsageOf(status, hsid),
+    boardTitle: listing?.title ?? null, tools: live && s.backend === 'local' && !!toolsSessionOf(hsid),
+  };
+}
+/** The sheet's verbs, on the person's own press or key (G-GUI-04: a request needs a trusted event). */
+function sessionSheetAct(id: ActionId, hsid: string, e: Event): void {
+  const trusted = e.isTrusted;
+  if (!trusted) return;
+  if (id === 'open-chat') {
+    sessionSheet?.close(false);
+    focus(hsid);
+    return void $('composer-text').focus();
+  }
+  if (id === 'open-board') {
+    sessionSheet?.close(false);
+    if (focused !== hsid) focus(hsid);
+    return boardDock.menu(e);
+  }
+  if (id === 'tools') {
+    sessionSheet?.close(false);
+    if (focused !== hsid) focus(hsid);
+    return openTools(trusted, $('session-list').querySelector<HTMLElement>(`.srow-opt[data-opt="${CSS.escape(hsid)}"]`));
+  }
+  if (id === 'rename') {
+    sessionSheet?.close(false);
+    return startRename(hsid, 'list', trusted);
+  }
+  if (id === 'restore') {
+    sessionSheet?.close(false);
+    return void restoreSession(hsid, trusted);
+  }
+  if (id === 'stop') return void stopFromSheet(hsid);
+  if (id === 'remove' || id === 'stop-remove') {
+    // no confirm: the sheet closes into the row's undo line, focus on its Undo / Show again key
+    sessionSheet?.close(false);
+    return void removeSession(hsid, trusted, true);
+  }
+}
+/** Stop: the sheet stays open; the head reads "stopping" and "Stopping…" holds Stop's slot until the session ends. */
+async function stopFromSheet(hsid: string): Promise<void> {
+  const s = store.sessions.get(hsid);
+  if (!s || !isLiveState(s.state) || isStopping(hsid)) return;
+  if (!client) return notice('not connected: the session was not stopped', 'fail', { source: 'hide' });
+  stopping.set(hsid, s.openSeq ?? null);
+  paintSessions();
+  try {
+    await client.call('session.stop', { hsid });
+  } catch (err) {
+    stopping.delete(hsid);
+    paintSessions();
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the session was not stopped', 'fail', { source: 'hide' });
+  }
 }
 
 /* ── #gui-session-hide: remove a session from the sidebar (one press, no confirm; core/hide.ts) ── */
@@ -1202,9 +1282,11 @@ async function removeSession(hsid: string | null, trusted: boolean, refocus: boo
   if (plan.kind === 'none') return;
   if (plan.kind === 'stop-then-hide') {
     if (!client) return notice('not connected: nothing was changed', 'fail', { source: 'hide' });
+    const already = stopping.has(s.hsid) && isStopping(s.hsid); // the sheet's Stop is in flight: follow it through
     stopThenHide.add(s.hsid, s.openSeq ?? null);
     undoInActive.add(s.hsid);
     paintSessions();
+    if (already) return finishStopThenHide();
     try {
       await client.call('session.stop', { hsid: s.hsid });
     } catch (err) {
@@ -4763,6 +4845,17 @@ function wire(): void {
   $('toggle-sessions').addEventListener('click', () => toggleDrawer('sessions'));
   $('toggle-stack').addEventListener('click', () => toggleDrawer('stack'));
   $('scrim').addEventListener('click', closeDrawers);
+  sessionSheet = mountSessionSheet({
+    doc: document,
+    desk: document.querySelector<HTMLElement>('.desk')!,
+    rail: $('session-list'),
+    centre: $('pane-transcript'),
+    composer: $('composer'),
+    model: sheetModel,
+    act: sessionSheetAct,
+    say: (t) => put($('toast-say'), t),
+    now: () => Date.now(),
+  });
   $('session-list').addEventListener('click', (e) => {
     if ((e.target as HTMLElement).closest('[data-past-toggle]')) {
       pastOpen = !pastOpen;
@@ -4774,15 +4867,28 @@ function wire(): void {
       showRemoved = !showRemoved;
       return paintSessions();
     }
+    // #gui-session-options: ⋯ opens (or closes) the row's sheet; a double click never opens then closes (Mika fix 3)
+    const opt = (e.target as HTMLElement).closest('[data-opt]') as HTMLElement | null;
+    if (opt) {
+      if (!e.isTrusted || !singlePress((e as MouseEvent).detail)) return;
+      if (sessionSheet && sessionSheet.hsid() === opt.dataset.opt) return sessionSheet.close(true);
+      return sessionSheet?.open(opt.dataset.opt!, 'opt', 'first');
+    }
     // Aegis P-1: one press only on these keys, so a double click never removes and then undoes
-    const rm = (e.target as HTMLElement).closest('[data-remove]') as HTMLElement | null;
-    if (rm) return void (singlePress((e as MouseEvent).detail) && removeSession(rm.dataset.remove || null, e.isTrusted, (e as MouseEvent).detail === 0));
     const un = (e.target as HTMLElement).closest('[data-unhide]') as HTMLElement | null;
     if (un) return void (singlePress((e as MouseEvent).detail) && restoreSession(un.dataset.unhide || '', e.isTrusted));
     const b = (e.target as HTMLElement).closest('[data-hsid]') as HTMLElement | null;
     // Aegis P-1: the second click of a double click renames in place (the first one's repaint swallows dblclick)
     if (b && (e as MouseEvent).detail === 2 && !b.closest('.is-removed')) return startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     if (b) focus(b.dataset.hsid || null);
+  });
+  // #gui-session-options: right-click (Control-click on the Mac) on a row opens its sheet, never the browser's menu
+  $('session-list').addEventListener('contextmenu', (e) => {
+    const w = (e.target as HTMLElement).closest('.srow') as HTMLElement | null;
+    const hsid = w?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt ?? (w?.classList.contains('is-removed') ? w.querySelector<HTMLElement>('button[data-hsid]')?.dataset.hsid : undefined);
+    if (!hsid || !e.isTrusted) return;
+    e.preventDefault();
+    sessionSheet?.open(hsid, 'row', 'first');
   });
   // Mika B4: an undo line holds still while it is pointed at or focused (resumes when both have left it)
   const lineHeld = new Map<string, { hover: boolean; focus: boolean }>();
@@ -4815,15 +4921,25 @@ function wire(): void {
       e.preventDefault();
       startRename(b.dataset.hsid || null, 'list', e.isTrusted);
     }
+    // #gui-session-options: ⇧F10 and the ContextMenu key on a row or its ⋯ open the sheet on its first verb
+    const k = e as KeyboardEvent;
+    const t0 = e.target as HTMLElement;
+    // (a removed row has Restore, not ⋯: its row button opens the sheet too, Restore first)
+    const optHsid = t0.dataset?.opt ?? t0.closest('.srow')?.querySelector<HTMLElement>('[data-opt]')?.dataset.opt ?? t0.closest('.srow.is-removed')?.querySelector<HTMLElement>('button[data-hsid]')?.dataset.hsid;
+    if (!renaming && optHsid && t0.tagName === 'BUTTON' && ((k.key === 'F10' && k.shiftKey && !k.metaKey && !k.ctrlKey && !k.altKey) || k.key === 'ContextMenu')) {
+      e.preventDefault();
+      return sessionSheet?.open(optHsid, t0.dataset.opt ? 'opt' : 'row', 'first');
+    }
     // #gui-session-hide: Delete or Backspace on the focused row (never while the rename input or a field has focus)
     if (!renaming && isRemoveKey(e as KeyboardEvent, e.target as HTMLElement)) {
       e.preventDefault();
       const t = e.target as HTMLElement;
       if (t.closest('.is-removed')) return;
-      const hsid = t.dataset.remove ?? t.dataset.hsid ?? null;
+      const hsid = t.dataset.opt ?? t.dataset.hsid ?? null;
       const st = hsid ? store.sessions.get(hsid)?.state : undefined;
-      // Mika B1 (Aegis N-3): on a LIVE row the key only moves focus to its "Stop and remove" key, which says its name
-      if (removeKeyPlan(t.dataset.remove ? 'key' : 'row', st !== undefined && isLiveState(st)) === 'focus-key') return void t.closest('.srow')?.querySelector<HTMLElement>('[data-remove]')?.focus();
+      // Mika B1 (Aegis N-3), kept: on a LIVE row the key opens the sheet on "Stop and remove", which says its name;
+      // an ENDED row is removed at once with its undo line (founder 2026-11-29)
+      if (hsid && removeKeyPlan(st !== undefined && isLiveState(st)) === 'sheet') return sessionSheet?.open(hsid, t.dataset.opt ? 'opt' : 'row', 'remove');
       void removeSession(hsid, e.isTrusted, true);
     }
   });
@@ -5153,6 +5269,8 @@ function wire(): void {
       clearCwdHint(hintTarget());
     } else if (e.key === 'Escape' && !$('wordmark-menu').hidden) {
       closeAppMenu(true); // #gui-wordmark-menu: back to the wordmark (a pointer opened it, so focus was not inside)
+    } else if (e.key === 'Escape' && sessionSheet?.isOpen()) {
+      sessionSheet.close(true); // #gui-session-options: focus outside the sheet (its own keydown takes Esc inside it)
     } else if (e.key === 'Escape' && !$('voice-menu').hidden) {
       closeVoiceMenu(true); // #gui-voice-ladder: back to the pill
     } else if (e.key === 'Escape' && voiceSheet.isOpen()) {

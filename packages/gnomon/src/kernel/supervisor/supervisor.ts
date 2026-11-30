@@ -109,7 +109,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_SESSION_ENV_REL, CLAUDE_TRANSCRIPTS_REL, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
-import { layersHash, gitHash, defaultClaudeJson } from '../manifest/layers.js';
+import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
 import { sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
@@ -1092,7 +1092,11 @@ export class SessionSupervisor {
     const principalId = this.#principalFor(hsid);
     const uuid = r?.uuid ?? randomUUID();
     const userHome = this.#userHome();
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
+    // 8.2:session-panel (K1): the branch its folder is on at spawn (read from the same git dir gitHash reads); left out when none
+    // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
+    const folder = branchFolder(req);
+    const branch = folder ? gitBranch(folder) : null;
+    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
@@ -1553,10 +1557,10 @@ export class SessionSupervisor {
       ...(synthetic ? { synthetic: true } : {}),
       ...(ev.kind === 'init' ? { apiKeySource: ev.apiKeySource ?? 'absent' } : {}),
     }, { session: s.hsid });
-    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}): Promise<void> => {
+    const usage = async (source: 'turn.usage' | 'turn.result', tokens: number, extra: Record<string, unknown> = {}, split?: { input: number; output: number }): Promise<void> => {
       if (source === 'turn.usage' && tokens <= 0) return;
       await this.#o.log(source, { hsid: s.hsid, usage: { tokens }, ...extra }, { session: s.hsid });
-      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens });
+      await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens, ...(split ?? {}) });
     };
     switch (ev.kind) {
       case 'init':
@@ -1617,7 +1621,8 @@ export class SessionSupervisor {
         const closedPermits = s.turnPermits.splice(0, k);
         s.consumedTurns = Math.max(0, s.consumedTurns - k);
         const turn = closedIds[closedIds.length - 1];
-        await usage('turn.result', s.meter.charge(ev), { cost: ev.costUsd, permission_denials: ev.permissionDenials, subtype: ev.subtype, isError: ev.isError, ...(ev.split ? { split: ev.split } : {}), ...(turn !== undefined ? { turn } : {}) });
+        // 8.2:session-panel (K2): the result's split goes to the fuse with the remainder (input counts the cache reads and writes)
+        await usage('turn.result', s.meter.charge(ev), { cost: ev.costUsd, permission_denials: ev.permissionDenials, subtype: ev.subtype, isError: ev.isError, ...(ev.split ? { split: ev.split } : {}), ...(turn !== undefined ? { turn } : {}) }, ev.split ? { input: ev.split.in + ev.split.cacheRead + ev.split.cacheWrite, output: ev.split.out } : undefined);
         // voice busy guard: the reply's end is its message_stop when it was seen (the result may be ~30 s late);
         // the result is the fallback end. A turn still outstanding after this result streams next (re-armed).
         if (!s.replyDone) s.lastTurnEndAt = Date.now();

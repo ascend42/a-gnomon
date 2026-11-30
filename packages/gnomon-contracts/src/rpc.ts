@@ -183,6 +183,9 @@ export const STATUS_RESERVED_FIELDS = deepFreeze({
   // TD-2026-10-19-194 (voice V0, founder ruling): the live voice arms (empty after a drain) and the arm custody.
   arms: { reserved: '8.0:TD-2026-10-19-194', section: '§14.7' },
   armCustody: { reserved: '8.0:TD-2026-10-19-194', section: '§14.7' },
+  // 8.2:session-panel (K2, T-2026-11-29-005): status.sessions.list[] = {hsid, usage: {tokens, input, output}}, THIS human's
+  // sessions only, from the fuse's own accounting (budget.usage rows, restored from the chain); status.sessions.n unchanged
+  'sessions.list': { reserved: '8.2:session-panel', section: '§5' },
 });
 
 /** The client-callable surface: 12 kernel verbs + 3 human-device verbs + 2 relays (§5, P8-D98). */

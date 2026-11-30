@@ -666,7 +666,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       ...(o.mods ? { mods: { ...o.mods.status(cls === 'human'), ...(cls === 'human' && o.requests?.mods ? modsAdminStatus(o.requests.mods) : {}) } } : {}),
       daemon: o.status.daemon(),
       log: o.status.log(),
-      sessions: { n: 0 },
+      // 8.2:session-panel (K2): THIS human's sessions with the fuse's own token totals (never summed from turn rows)
+      sessions: { n: 0, ...(o.approvals?.sessionUsage && cls === 'human' && s.principal ? { list: o.approvals.sessionUsage(s.principal) } : {}) },
       cards: o.approvals?.cards(cls) ?? { n: 0, pendingForYou: 0 },
       ...(o.approvals ? o.approvals.status() : {}),
       ...(o.requests && cls === 'human' ? { runModes: o.requests.status() } : {}),

@@ -106,6 +106,7 @@ components:
       need a PresenceToken (mod.install / mod.rollback) and a signing root.
       layers.ts — layersHash (managed, user settings*.json + CLAUDE.md +
       skills/plugins/agents/commands listings, project and worktree .claude/**
+      gitBranch (8.2:session-panel K1: the branch from the folder's own git HEAD, a worktree's .git file followed; null when detached or not a plain ref name; display only, written as session.open{branch} at spawn by #supervisor and the local lane) and
       + CLAUDE.md + CLAUDE.local.md) and gitHash (.git/config, hooks/**,
       info/** in the common dir, a worktree's .git file followed,
       .gitattributes), CRLF→LF and case-folded NFC path keys on every platform

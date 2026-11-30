@@ -7,12 +7,15 @@
  *
  *   - The request: log.append{kind:'request.session.hide', payload:{hsid, hidden}} on a trusted gesture (the kernel
  *     refuses anyone but the session's owner, NOT_FOUND, and a live session, why 'live').
- *   - A press on an ended, failed or orphaned row hides at once; on a LIVE row it is "Stop and remove": session.stop,
- *     then the hide once the store sees the session end (StopThenHide). The GUI never hides a live session itself.
+ *   - Remove on an ended, failed or orphaned row hides at once; on a LIVE row it is "Stop and remove" (in the session
+ *     sheet, #gui-session-options): session.stop, then the hide once the store sees the session end (StopThenHide).
+ *     The GUI never hides a live session itself. (T-2026-11-29-005: the row's wide remove key and its words left the
+ *     row for the sheet; the row's one key is ⋯.)
  *   - The row collapses in place to "Removed · Undo" for UNDO_MS (RemovedLines, an injected clock); Undo sends
  *     hidden:false. "Show removed (N)" lists removed rows dimmed, each with Restore.
  *   - Search and the palette leave hidden sessions out unless "Show removed" is on (matchesSearch).
- *   - Delete or Backspace removes the FOCUSED row, never while a text field (the rename input, search) has focus.
+ *   - Delete or Backspace removes the FOCUSED ended row; on a live row it opens the sheet on "Stop and remove"; never
+ *     while a text field (the rename input, search) has focus.
  *   A hidden flag is display state, never a capability: cards and attention counts are never filtered by it.
  */
 
@@ -30,15 +33,6 @@ export function planRemove(row: { state: string; hidden?: boolean }, isLive: (st
   if (row.hidden) return { kind: 'none' };
   return isLive(row.state) ? { kind: 'stop-then-hide' } : { kind: 'hide' };
 }
-
-/** The words of the remove control on a row (a live session says what the press does first). Sentence case. */
-export function removeLabel(live: boolean): { text: string; aria: (title: string) => string; title: (title: string) => string } {
-  return live
-    ? { text: 'Stop and remove', aria: (t) => `Stop ${t} and remove it from the sidebar`, title: (t) => `Stop ${t} and remove it from the sidebar (Delete)` }
-    : { text: 'Remove', aria: (t) => `Remove ${t} from the sidebar`, title: (t) => `Remove ${t} from the sidebar (Delete)` };
-}
-/** The key's words while "Stop and remove" waits for the session to end. */
-export const STOPPING_WORD = 'Stopping…';
 
 /** The in-place line's words: a plain remove, or one that stopped the session first (Mika B3). */
 export function removedLineWords(kind: 'removed' | 'stopped'): { lead: string; key: string } {
@@ -139,7 +133,7 @@ export function matchesSearch(s: { hsid: string; hidden?: boolean }, repo: strin
 }
 
 /**
- * Delete or Backspace on a focused row (or on its remove key); never with a modifier, a held key, or while typing in a
+ * Delete or Backspace on a focused row (or on its ⋯ options key); never with a modifier, a held key, or while typing in a
  * field. What it does is removeKeyPlan's.
  */
 export function isRemoveKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; repeat?: boolean; isComposing?: boolean }, target: { tagName?: string; isContentEditable?: boolean; dataset?: Record<string, string | undefined> } | null): boolean {
@@ -148,15 +142,16 @@ export function isRemoveKey(e: { key: string; metaKey?: boolean; ctrlKey?: boole
   if (!target || target.isContentEditable) return false;
   // a row button only: an input (the rename field, search), a textarea or anything else is never a row
   const tag = (target.tagName ?? '').toUpperCase();
-  return tag === 'BUTTON' && ((typeof target.dataset?.hsid === 'string' && target.dataset.hsid !== '') || (typeof target.dataset?.remove === 'string' && target.dataset.remove !== ''));
+  return tag === 'BUTTON' && ['hsid', 'opt'].some((k) => typeof target.dataset?.[k] === 'string' && target.dataset[k] !== '');
 }
 
 /**
- * Mika B1 (Aegis N-3): the key on a LIVE row never stops it from the row: it moves focus to the row's "Stop and remove"
- * key, which says its name; a second Delete (or Enter) there stops it. An ended row is removed at once.
+ * Mika B1 (Aegis N-3), kept by T-2026-11-29-005: Delete on a LIVE row never stops it from the row: it opens the session
+ * sheet with focus on "Stop and remove", which says its name; a second Delete (or Enter) there stops it. An ended row
+ * is removed at once (shipped B1, founder 2026-11-29), with its undo line.
  */
-export function removeKeyPlan(on: 'row' | 'key', live: boolean): 'remove' | 'focus-key' {
-  return on === 'row' && live ? 'focus-key' : 'remove';
+export function removeKeyPlan(live: boolean): 'remove' | 'sheet' {
+  return live ? 'sheet' : 'remove';
 }
 
 /** Aegis P-1 / U1: only a single press acts on a remove, Undo or Restore key (a double click never removes then undoes). */

@@ -7,7 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BLOCK_SAFE_COMMANDS, BLOCK_UNSAFE_COMMANDS, GUI_COMMANDS } from '../src/core/commands.js';
-import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, removeLabel, singlePress, STOPPING_WORD, StopThenHide, UNDO_MS } from '../src/core/hide.js';
+import * as hideMod from '../src/core/hide.js';
+import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide, UNDO_MS } from '../src/core/hide.js';
 import { GuiStore, isLiveState, type Row } from '../src/core/store.js';
 
 const H1 = 'hsid:v1:01J00000000000000000000001';
@@ -36,13 +37,9 @@ describe('core/hide.ts', () => {
     for (const st of ['ended', 'failed', 'orphaned', 'refused']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'hide' });
     for (const st of ['open', 'idle', 'streaming']) expect(planRemove({ state: st }, isLiveState)).toEqual({ kind: 'stop-then-hide' });
     expect(planRemove({ state: 'ended', hidden: true }, isLiveState)).toEqual({ kind: 'none' });
-    // the founder's words, sentence case; Mika B8: the title names the key
-    expect(removeLabel(true).text).toBe('Stop and remove');
-    expect(removeLabel(false).text).toBe('Remove');
-    expect(STOPPING_WORD).toBe('Stopping…');
-    expect(removeLabel(false).aria('Fix it')).toBe('Remove Fix it from the sidebar');
-    expect(removeLabel(false).title('Fix it')).toBe('Remove Fix it from the sidebar (Delete)');
-    expect(removeLabel(true).title('Fix it')).toBe('Stop Fix it and remove it from the sidebar (Delete)');
+    // T-2026-11-29-005: the row-key words, their aria and title, and STOPPING_WORD left the row for the session sheet
+    expect('removeLabel' in hideMod).toBe(false);
+    expect('STOPPING_WORD' in hideMod).toBe(false);
     expect(removedLineWords('removed')).toEqual({ lead: 'Removed', key: 'Undo' });
     expect(removedLineWords('stopped')).toEqual({ lead: 'Stopped and removed', key: 'Show again' }); // Mika B3
   });
@@ -105,11 +102,11 @@ describe('core/hide.ts', () => {
     w.add(H2, 7);
     expect(w.ended(() => 'ended', isLiveState, () => 7)).toEqual([H2]);
   });
-  it('Mika B1 (Aegis N-3): Delete on a LIVE row only moves focus to its key; on the key, or on an ended row, it removes', () => {
-    expect(removeKeyPlan('row', true)).toBe('focus-key');
-    expect(removeKeyPlan('key', true)).toBe('remove');
-    expect(removeKeyPlan('row', false)).toBe('remove');
-    expect(isRemoveKey({ key: 'Delete' }, { tagName: 'BUTTON', dataset: { remove: H1 } })).toBe(true);
+  it('Mika B1 (Aegis N-3), kept by T-2026-11-29-005: Delete on a LIVE row opens the sheet (on Stop and remove); on an ended row it removes', () => {
+    expect(removeKeyPlan(true)).toBe('sheet');
+    expect(removeKeyPlan(false)).toBe('remove');
+    expect(isRemoveKey({ key: 'Delete' }, { tagName: 'BUTTON', dataset: { opt: H1 } })).toBe(true);
+    expect(isRemoveKey({ key: 'Delete' }, { tagName: 'BUTTON', dataset: { remove: H1 } })).toBe(false); // the old key is gone
   });
   it('Aegis P-1: only a single press acts on remove, Undo and Restore', () => {
     expect(singlePress(1)).toBe(true);

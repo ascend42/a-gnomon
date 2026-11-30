@@ -12,6 +12,11 @@ context:
 components:
   budget-fuse:
     description: >-
+      8.2:session-panel (K2, T-2026-11-29-005): sessionUsage(user), each
+      session's lifetime {tokens, input, output} from every trusted
+      budget.usage row (any day; restored at boot, counted once); the row
+      carries input/output when the backend split the turn. Served as
+      status.sessions.list to the human class only (dispatch, broker port).
       #budget-fuse as a METER (spec §3.4, §4.8, §10 laws 1/7; §19.1 M1.6;
       founder ruling P8-D92 "track everything, enforce nothing"). Only law 7
       is enforced: permit.reserve of every kind but tool.permission (Aegis L1) on claude-code runs the

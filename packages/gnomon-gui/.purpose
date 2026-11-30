@@ -1255,6 +1255,32 @@ components:
       session.rename "Rename session" (not in BLOCK_SAFE_COMMANDS). Trusted
       gestures only. The title tooltip shows the full title and the hsid.
       Test: test/rename.test.ts.
+  gui-session-options:
+    description: >-
+      T-2026-11-29-005 (8.2.3; Luna option A, Mika's 12 fixes, founder
+      2026-11-29). The session sheet: everything about one session and every
+      verb on it, hung from its rail row over the centre column (role dialog,
+      aria-modal, no scrim). core/session-options.ts (PURE): ROW_KEY (⋯,
+      "Options for <title>", "Session options (Control-click)"), headState
+      (● idle/streaming, ◐ new, ◐ stopping, ○ ended, ✕ failed, ◆ orphaned,
+      " · removed"), actionsFor (live, local, new, stopping, ended, removed),
+      readout (folder, worktree, branch K1, model · backend, endpoint, tools,
+      run mode, started, last, turns, tokens K2, id), sessionUsageOf
+      (status.sessions.list, the kernel's fuse totals; never summed in the
+      page), placeSheet (left rail+10, width min(344, centre-10), bottom 8px
+      above the composer), focusAfter, returnTarget (by hsid, else next, else
+      previous), STOP_GUARD_MS 500, ORPHAN_SENTENCE. ui/session-options.ts
+      mounts it: trapTab, Esc, a press outside closes and does nothing else
+      (capture pointerdown, swallowed click), survives a rail repaint, the
+      2px tab and the ⋯→sheet tether. ui/app.ts: sheetModel, sessionSheetAct
+      (Open chat, Open board, Tools and memory…, Rename, Stop, Stop and
+      remove, Remove, Restore), ⇧F10 / ContextMenu / right-click open it,
+      Delete on a live row opens it on Stop and remove. Store: stateWord
+      ('open' → 'new' in the rail note and the sheet), worktree, branch,
+      lastAt, turns. Tests: test/session-options.test.ts,
+      test/session-options-browser.test.ts, test/session-hide-browser.test.ts.
+    path: src/core/session-options.ts
+    tags: [gui, sessions, design-system]
   gui-session-hide:
     description: >-
       8.2:session-hide (T-2026-11-28-002; TD-2026-11-28-518 one press,
