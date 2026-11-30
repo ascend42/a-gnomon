@@ -23,7 +23,7 @@ import { scopeDigest } from '@a-company/gnomon-contracts';
 import { CACHED_RULE_LAPSE_MS, presenceKindOf, RULE_LEARN_PRESENCE, RuleBook, ruleWords, type RuleRow } from '../src/kernel/supervisor/rules.js';
 import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { gitCommonDirOf, legacyRepoKeyOf, ruleRepoKeyOf, ruleRepoKeysOf } from '../src/kernel/supervisor/repo-identity.js';
-import { ccToolAlwaysOffer, firstPartyReadPass, outsideReadPass } from '../src/kernel/supervisor/first-party-reads.js';
+import { ccToolAlwaysOffer, firstPartyReadPass, nodePrefixDirs, outsideReadPass } from '../src/kernel/supervisor/first-party-reads.js';
 import { commitPin, prepareClaude, readClaudePin } from '../src/kernel/runner/binary.js';
 import { ClaudeRepinCards, REPIN_AUTO_MODE_REF, REPIN_REVERT_MODE_REF, sameChannel, versionGreater } from '../src/kernel/runner/repin-card.js';
 import { CLAUDE_EXPECTED_TEAM, type PlatformClaudeVerifier } from '../src/platform/claude-verifier.js';
@@ -38,7 +38,8 @@ const H = (connId = A) => ({ connId, principal: HUMAN, principalClass: 'human', 
 
 const tmps: string[] = [];
 const tmp = (p = 'gnomon-fa-'): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
+  // win32: .native expands 8.3 short names (RUNNER~1), as the code under test does
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), p)));
   tmps.push(d);
   return d;
 };
@@ -281,7 +282,7 @@ describe('item 3: rules key on the git common dir', () => {
 
   it('a rule learned in a worktree matches in the main checkout of the same repo, and not in another repo', () => {
     const { main, wt, other } = repoWithWorktree();
-    expect(gitCommonDirOf(wt)).toBe(fs.realpathSync(path.join(main, '.git')));
+    expect(gitCommonDirOf(wt)).toBe(fs.realpathSync.native(path.join(main, '.git')));
     expect(ruleRepoKeyOf([wt])).toBe(ruleRepoKeyOf([main]));
     expect(ruleRepoKeyOf([path.join(main)])).toBe(ruleRepoKeyOf([main, wt])); // cwd + worktree of one repo: one key
     expect(ruleRepoKeyOf([other])).not.toBe(ruleRepoKeyOf([main]));
@@ -338,7 +339,7 @@ describe('item 3: rules key on the git common dir', () => {
     fs.writeFileSync(path.join(evil, 'gitdir'), `${path.join(y, '.git')}\n`);
     fs.writeFileSync(path.join(evil, 'commondir'), '../..\n');
     // seen from a session rooted at Y alone, the link is git's own shape: it resolves (the link files lie outside Y)
-    expect(gitCommonDirOf(y)).toBe(fs.realpathSync(path.join(main, '.git')));
+    expect(gitCommonDirOf(y)).toBe(fs.realpathSync.native(path.join(main, '.git')));
     // a session whose roots include the parent (so it could have written the link) gets its own key
     expect(gitCommonDirOf(y, [y, parent])).toBeNull();
     expect(ruleRepoKeyOf([y, parent])).toBe(legacyRepoKeyOf([y, parent]));
@@ -376,6 +377,30 @@ describe('item 4: auto-pass allowlists', () => {
     expect(firstPartyReadPass('mcp__plugin_paradigm_paradigm__paradigm_status', {}, true)).toBe(false);
   });
 
+  // the toolchain place: the node prefix found on PATH, per platform layout (POSIX bin/node + lib/node_modules; win32
+  // node.exe with node_modules beside it). Each runs on its own platform, never weakening the other.
+  it.runIf(process.platform !== 'win32')('outside reads (darwin, linux): the node prefix found on PATH is a system place', () => {
+    const pre = tmp('gnomon-fa-node-');
+    fs.mkdirSync(path.join(pre, 'bin'));
+    fs.writeFileSync(path.join(pre, 'bin', 'node'), 'n');
+    fs.mkdirSync(path.join(pre, 'lib', 'node_modules', 'pkg'), { recursive: true });
+    fs.writeFileSync(path.join(pre, 'lib', 'node_modules', 'pkg', 'index.js'), 'x');
+    expect(nodePrefixDirs(path.join(pre, 'bin'))).toEqual([path.join(pre, 'lib', 'node_modules')]);
+    const home = tmp('gnomon-fa-home-');
+    expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(pre, 'lib', 'node_modules', 'pkg') }, { home, repoRoots: [], pathEnv: path.join(pre, 'bin') })).toBe(true);
+  });
+  it.runIf(process.platform === 'win32')('outside reads (win32): the node prefix (node.exe, node_modules beside it) is a system place; /usr is not a place', () => {
+    const pre = tmp('gnomon-fa-node-');
+    fs.writeFileSync(path.join(pre, 'node.exe'), 'n');
+    fs.mkdirSync(path.join(pre, 'node_modules', 'pkg'), { recursive: true });
+    fs.writeFileSync(path.join(pre, 'node_modules', 'pkg', 'index.js'), 'x');
+    expect(nodePrefixDirs(pre)).toEqual([path.join(pre, 'node_modules')]);
+    const home = tmp('gnomon-fa-home-');
+    expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(pre, 'node_modules', 'pkg') }, { home, repoRoots: [], pathEnv: pre })).toBe(true);
+    expect(outsideReadPass('Read', { file_path: path.join(pre, 'node_modules', 'pkg', 'index.js') }, { home, repoRoots: [], pathEnv: pre })).toBe(true);
+    expect(outsideReadPass('Read', { file_path: path.join(home, '.ssh') }, { home, repoRoots: [], pathEnv: pre })).toBe(false);
+  });
+
   it('outside reads: an allowlisted place passes; ~/.ssh, dotfiles, .env and absolute globs get a card', () => {
     const home = tmp('gnomon-fa-home-');
     fs.mkdirSync(path.join(home, '.ssh'));
@@ -389,7 +414,8 @@ describe('item 4: auto-pass allowlists', () => {
     const ctx = { home, repoRoots: [repo] };
     expect(outsideReadPass('Read', { file_path: path.join(repo, 'src', 'a.ts') }, ctx)).toBe(true);
     expect(outsideReadPass('Read', { file_path: path.join(home, '.claude', 'plans', 'p.md') }, ctx)).toBe(true);
-    expect(outsideReadPass('Read', { file_path: '/usr/bin' }, ctx)).toBe(true);
+    // the POSIX system dirs exist on darwin and linux only (win32: its sibling test below)
+    if (process.platform !== 'win32') expect(outsideReadPass('Read', { file_path: '/usr/bin' }, ctx)).toBe(true);
     expect(outsideReadPass('Read', { file_path: path.join(home, '.ssh', 'id_ed25519') }, ctx)).toBe(false);
     expect(outsideReadPass('Read', { file_path: path.join(repo, '.env') }, ctx)).toBe(false);
     expect(outsideReadPass('Grep', { pattern: 'x', path: path.join(home, '.ssh') }, ctx)).toBe(false);

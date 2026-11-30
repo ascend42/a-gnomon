@@ -122,14 +122,18 @@ const real = (p: string): string | null => {
 const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
 /** The global node prefix's shared dirs (lib/node_modules, include/node), from the first `node` on PATH. */
-export function nodePrefixDirs(pathEnv: string | undefined): string[] {
+export function nodePrefixDirs(pathEnv: string | undefined, platform: NodeJS.Platform = process.platform): string[] {
   if (!pathEnv) return [];
-  for (const d of pathEnv.split(path.delimiter)) {
-    if (!d || !path.isAbsolute(d)) continue;
-    const node = real(path.join(d, 'node'));
+  const win = platform === 'win32';
+  const P = win ? path.win32 : path.posix;
+  for (const d of pathEnv.split(win ? ';' : ':')) {
+    if (!d || !P.isAbsolute(d)) continue;
+    // win32: the installer puts node.exe in the prefix itself, with node_modules beside it (no bin/, no lib/)
+    const node = real(P.join(d, win ? 'node.exe' : 'node'));
     if (!node) continue;
-    const prefix = path.dirname(path.dirname(node));
-    return [path.join(prefix, 'lib', 'node_modules'), path.join(prefix, 'include', 'node')].map((x) => real(x)).filter((x): x is string => x !== null);
+    const prefix = win ? P.dirname(node) : P.dirname(P.dirname(node));
+    const dirs = win ? [P.join(prefix, 'node_modules'), P.join(prefix, 'include', 'node')] : [P.join(prefix, 'lib', 'node_modules'), P.join(prefix, 'include', 'node')];
+    return dirs.map((x) => real(x)).filter((x): x is string => x !== null);
   }
   return [];
 }
