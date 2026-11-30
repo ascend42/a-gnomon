@@ -48,7 +48,10 @@ import Foundation
 /// (Anchor.swift genesisSigRefusal), and the click rule is an allowlist of click-approvable card kinds
 /// (ClickKey.swift clickApprovableKinds). Same protocol; the kernel sends a genesis and click.sign only to 1.11.1
 /// (HELPER_OP_MIN `anchor.genesis`, `click.sign`), so a 1.11.0 helper keeps every other 1.11.0 op.
-let gnomonHelperVersion = "1.11.2"
+/// 1.12.0 (TD-2026-11-30-560, G-HLP-05, G-HLP-06): `wrapper.identity` (WrapperIdentity.swift) — in `serve`, the peer token
+/// of the wrapper channel inherited as fd 3, read once at startup and fd 3 closed; answered to the verified kernel only.
+/// Same protocol, additive; the kernel asks only a helper >= 1.12.0 (HELPER_OP_MIN `wrapper.identity`).
+let gnomonHelperVersion = "1.12.0"
 let helperProtocol = "gnomon-helper:v2"
 
 /// Bounds (attacker-growable inputs are capped before use).
