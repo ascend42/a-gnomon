@@ -11,9 +11,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BudgetFuse, type FuseRow, type ReserveRequest } from '../src/kernel/budget/index.js';
+import { execFileSync } from 'node:child_process';
+import { BudgetFuse, SESSION_USAGE_LISTED, SESSION_USAGE_MAX, type FuseRow, type ReserveRequest } from '../src/kernel/budget/index.js';
 import { SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
-import { gitBranch } from '../src/kernel/manifest/layers.js';
+import { branchFolder, gitBranch, gitHash, GIT_POINTER_MAX, readGitPointer } from '../src/kernel/manifest/layers.js';
 
 const tmps: string[] = [];
 const tmp = (): string => {
@@ -49,8 +50,59 @@ describe('K1: gitBranch (session.open{branch} at spawn)', () => {
   it('null when detached, not a branch ref, not a plain name, or no repo', () => {
     expect(gitBranch(repoOn(`${'a'.repeat(40)}\n`))).toBeNull();
     expect(gitBranch(repoOn('ref: refs/tags/v1\n'))).toBeNull();
-    for (const bad of ['a..b', 'x y', 'x\u0007y', '/lead', 'trail/', `${'b'.repeat(201)}`]) expect(gitBranch(repoOn(`ref: refs/heads/${bad}\n`)), bad).toBeNull();
+    for (const bad of ['a..b', 'x y', 'x\u0007y', '/lead', 'trail/', '-rf', 'main.lock', `${'b'.repeat(201)}`]) expect(gitBranch(repoOn(`ref: refs/heads/${bad}\n`)), bad).toBeNull();
     expect(gitBranch(tmp())).toBeNull();
+  });
+});
+
+const POSIX = process.platform !== 'win32';
+const ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
+describe('K1 Aegis I-1: the pointer reads are bounded and can never fail or stall an open', () => {
+  it.skipIf(!POSIX)('a FIFO HEAD returns null at once (never blocks the kernel)', () => {
+    const r = repoOn('');
+    fs.rmSync(path.join(r, '.git', 'HEAD'));
+    execFileSync('mkfifo', [path.join(r, '.git', 'HEAD')]);
+    const t0 = Date.now();
+    expect(gitBranch(r)).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(() => readGitPointer(path.join(r, '.git', 'HEAD'))).toThrow(/not a regular file/);
+  }, 5_000);
+  it('a HEAD over the bound is refused, never read to its end (padding that would still match)', () => {
+    expect(gitBranch(repoOn(`ref: refs/heads/main${' '.repeat(GIT_POINTER_MAX)}\n`))).toBeNull();
+    expect(gitBranch(repoOn(`ref: refs/heads/main${' '.repeat(GIT_POINTER_MAX - 40)}\n`))).toBe('main');
+  });
+  it.skipIf(!POSIX)('a HEAD that is a symlink (to /dev/zero, or to a good file) is refused', () => {
+    for (const target of ['/dev/zero', path.join(repoOn('ref: refs/heads/main\n'), '.git', 'HEAD')]) {
+      const r = repoOn('');
+      fs.rmSync(path.join(r, '.git', 'HEAD'));
+      fs.symlinkSync(target, path.join(r, '.git', 'HEAD'));
+      expect(gitBranch(r), target).toBeNull();
+    }
+  });
+  it.skipIf(!POSIX || ROOT)('an unreadable .git file or HEAD is null, never a throw', () => {
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, '.git'), 'gitdir: /nowhere\n');
+    fs.chmodSync(path.join(wt, '.git'), 0o000);
+    expect(gitBranch(wt)).toBeNull();
+    const r = repoOn('ref: refs/heads/main\n');
+    fs.chmodSync(path.join(r, '.git', 'HEAD'), 0o000);
+    expect(gitBranch(r)).toBeNull();
+  });
+  it.skipIf(!POSIX)('Aegis P-1: a FIFO commondir never blocks gitHash (it falls back to the git dir)', () => {
+    const r = repoOn('ref: refs/heads/main\n');
+    execFileSync('mkfifo', [path.join(r, '.git', 'commondir')]);
+    const t0 = Date.now();
+    expect(gitHash(r)).toMatch(/^sha256:/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+  }, 5_000);
+  it('branchFolder: a worktree only when it is an existing absolute directory; never falls back to cwd for a bad one', () => {
+    const cwd = tmp();
+    const wt = tmp();
+    expect(branchFolder({ cwd })).toBe(cwd);
+    expect(branchFolder({ cwd, worktree: wt })).toBe(wt);
+    expect(branchFolder({ cwd, worktree: 'relative/wt' })).toBeNull();
+    expect(branchFolder({ cwd, worktree: path.join(wt, 'gone') })).toBeNull();
+    expect(branchFolder({ cwd: 'rel' })).toBeNull();
   });
 });
 
@@ -117,5 +169,27 @@ describe('K2: the fuse’s per-session token totals (status.sessions.list[].usag
     const c = fuseRig();
     c.fuse.restore([...a.rows, { ...a.rows.find((x) => x.kind === 'budget.usage')!, keyId: 'ed25519:someone' }], TRUST);
     expect(c.fuse.sessionUsage(HUMAN)[0]!.usage.tokens).toBe(540);
+  });
+
+  it('Aegis N-2: the map is bounded (oldest go first) and a status read lists at most SESSION_USAGE_LISTED, newest last', () => {
+    const hs = (i: number): string => `hsid:v1:01H${String(i).padStart(23, '0')}`;
+    const at = new Date(t.now).toISOString();
+    // the other user's one session is the oldest: the bound evicts it
+    const rows: FuseRow[] = [
+      { kind: 'permit.grant', at, principal: KP, keyId: KEY, payload: { permit: { permitId: 'permit:o', hsid: HS2, scope: { user: OTHER, repo: null, loop: null, session: HS2 }, backend: 'claude-code', model: 'opus' } } },
+      { kind: 'budget.usage', at, principal: KP, keyId: KEY, payload: { permitId: 'permit:o', hsid: HS2, source: 'turn.result', tokens: 3, usd: 0, user: OTHER } },
+    ];
+    for (let i = 0; i < SESSION_USAGE_MAX + 5; i++) {
+      const id = `permit:${i}`;
+      rows.push({ kind: 'permit.grant', at: new Date(t.now).toISOString(), principal: KP, keyId: KEY, payload: { permit: { permitId: id, hsid: hs(i), scope: { user: HUMAN, repo: null, loop: null, session: hs(i) }, backend: 'claude-code', model: 'opus' } } });
+      rows.push({ kind: 'budget.usage', at: new Date(t.now).toISOString(), principal: KP, keyId: KEY, payload: { permitId: id, hsid: hs(i), source: 'turn.result', tokens: 2, usd: 0, user: HUMAN } });
+    }
+    const b = fuseRig();
+    b.fuse.restore(rows, TRUST);
+    const listed = b.fuse.sessionUsage(HUMAN);
+    expect(listed).toHaveLength(SESSION_USAGE_LISTED);
+    expect(listed[listed.length - 1]!.hsid).toBe(hs(SESSION_USAGE_MAX + 4));
+    expect(listed.some((x) => x.hsid === hs(0))).toBe(false);
+    expect(b.fuse.sessionUsage(OTHER)).toEqual([]); // evicted by the bound
   });
 });

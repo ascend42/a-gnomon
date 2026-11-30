@@ -109,7 +109,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_SESSION_ENV_REL, CLAUDE_TRANSCRIPTS_REL, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
-import { layersHash, gitHash, gitBranch, defaultClaudeJson } from '../manifest/layers.js';
+import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
 import { sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
@@ -1093,7 +1093,9 @@ export class SessionSupervisor {
     const uuid = r?.uuid ?? randomUUID();
     const userHome = this.#userHome();
     // 8.2:session-panel (K1): the branch its folder is on at spawn (read from the same git dir gitHash reads); left out when none
-    const branch = gitBranch(req.worktree ?? req.cwd);
+    // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
+    const folder = branchFolder(req);
+    const branch = folder ? gitBranch(folder) : null;
     await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);

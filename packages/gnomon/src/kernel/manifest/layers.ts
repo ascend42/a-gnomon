@@ -188,6 +188,29 @@ export function layersHash(inp: LayersInput): string {
   return digestInputs(LAYERS_HASH_SCHEMA, collectLayerInputs(inp));
 }
 
+/** The most a git pointer file (`.git`, `commondir`, `HEAD`) may hold; git writes well under 200 bytes. */
+export const GIT_POINTER_MAX = 4096;
+/**
+ * Aegis I-1 / P-1 (#160): read a small git pointer file without trusting it. Opened O_RDONLY|O_NOFOLLOW|O_NONBLOCK
+ * (a symlink is refused, a FIFO never blocks the kernel), then fstat'd: only a regular file is read, and only up to
+ * `max` bytes; a longer one is refused (never read to its end: /dev/zero, a huge file). Throws on any refusal, as
+ * readFileSync did, so each caller keeps its own error behaviour.
+ */
+export function readGitPointer(file: string, max = GIT_POINTER_MAX): string {
+  const c = fs.constants;
+  const fd = fs.openSync(file, c.O_RDONLY | (c.O_NOFOLLOW ?? 0) | (c.O_NONBLOCK ?? 0));
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`);
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buf.length; n += r) r = fs.readSync(fd, buf, n, buf.length - n, null);
+    if (n > max) throw new Error(`${file} is over ${max} bytes`);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Resolve `<repo>/.git` to {gitDir, commonDir}; a `.git` file (`gitdir: …`) is followed. */
 export function resolveGitDirs(repo: string): { gitDir: string; commonDir: string } | null {
   const dotgit = path.join(repo, '.git');
@@ -199,13 +222,13 @@ export function resolveGitDirs(repo: string): { gitDir: string; commonDir: strin
   }
   let gitDir = dotgit;
   if (st.isFile()) {
-    const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotgit, 'utf8'));
+    const m = /^gitdir:\s*(.+?)\s*$/m.exec(readGitPointer(dotgit));
     if (!m) return null;
     gitDir = path.resolve(repo, m[1]!);
   } else if (!st.isDirectory()) return null;
   let commonDir = gitDir;
   try {
-    commonDir = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
+    commonDir = path.resolve(gitDir, readGitPointer(path.join(gitDir, 'commondir')).trim());
   } catch {
     commonDir = gitDir;
   }
@@ -226,24 +249,38 @@ export function gitHash(repo: string): string {
   return digestInputs(GIT_HASH_SCHEMA, collectGitInputs(repo));
 }
 
-/** A branch name as the session panel may show it: a plain ref name (no control, space or `..`), at most 200 characters. */
-const BRANCH_NAME = /^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9._/+-]{1,200}$/;
+/**
+ * A branch name as the session panel may show it: a plain ref name of at most 200 characters; no control, space or
+ * `..`, no leading `/` or `-` (never read as an option), no trailing `/` and no `.lock` suffix (Aegis N-1).
+ */
+const BRANCH_NAME = /^(?![-/])(?!.*\.\.)(?!.*\/$)(?!.*\.lock$)[A-Za-z0-9._/+-]{1,200}$/;
 /**
  * 8.2:session-panel (K1): the branch `<repo>` (a worktree, else the cwd) is on, from its own git dir's HEAD (a `.git`
  * file is followed, like gitHash); null when HEAD is detached, unreadable, not a branch or not a plain ref name. Display
- * text for session.open{branch}, never a capability: nothing routes, grants or checks out by it.
+ * text for session.open{branch}, never a capability: nothing routes, grants or checks out by it. Aegis I-1: every
+ * pointer is read bounded (readGitPointer) and ANY error is null: it can never fail or stall an open.
  */
 export function gitBranch(repo: string): string | null {
-  const dirs = resolveGitDirs(repo);
-  if (!dirs) return null;
-  let head: string;
   try {
-    head = fs.readFileSync(path.join(dirs.gitDir, 'HEAD'), 'utf8');
+    const dirs = resolveGitDirs(repo);
+    if (!dirs) return null;
+    const m = /^ref: refs\/heads\/(\S+)\s*$/.exec(readGitPointer(path.join(dirs.gitDir, 'HEAD')));
+    return m && BRANCH_NAME.test(m[1]!) ? m[1]! : null;
   } catch {
     return null;
   }
-  const m = /^ref: refs\/heads\/(\S+)\s*$/.exec(head);
-  return m && BRANCH_NAME.test(m[1]!) ? m[1]! : null;
+}
+/** The folder whose branch an open records: a worktree only when it is an existing absolute directory, else the (validated) cwd. */
+export function branchFolder(req: { cwd: string; worktree?: string | null }): string | null {
+  const dir = (p: unknown): p is string => {
+    try {
+      return typeof p === 'string' && path.isAbsolute(p) && fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (req.worktree !== undefined && req.worktree !== null) return dir(req.worktree) ? req.worktree : null;
+  return dir(req.cwd) ? req.cwd : null;
 }
 
 /**

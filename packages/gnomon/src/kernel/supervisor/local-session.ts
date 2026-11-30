@@ -103,7 +103,7 @@ import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
 import { buildSessionPolicy, policyHash, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
-import { defaultClaudeJson, gitBranch } from '../manifest/layers.js';
+import { branchFolder, defaultClaudeJson, gitBranch } from '../manifest/layers.js';
 import { sessionLaunchPlan, type SessionLaunchInput, type SessionLaunchPlan } from '../sandbox/session.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { applyLoopEnv, buildSessionEnv, loopEnvHazard, win32SessionTempDir, DARWIN_SCREEN_TMP_FALLBACK, sessionIdentity, type SessionIdentity } from '../runner/env.js';
@@ -1366,7 +1366,9 @@ export class LocalLane {
     const userHome = this.#userHome();
     const loopRun = loop ? { loopId: loop.info.loopId, runId: loop.info.runId, nodeId: loop.info.nodeId, scope: loop.info.scope, repoKey: loop.info.repoKey } : null;
     // 8.2:session-panel (K1): the branch of an attended session's folder at spawn (a loop step's scratch has none to show)
-    const branch = loop ? null : gitBranch(req.worktree ?? req.cwd);
+    // Aegis I-1: the worktree is validated above; bounded reads, and any error is no branch (never a failed open)
+    const folder = loop ? null : branchFolder(req);
+    const branch = folder ? gitBranch(folder) : null;
     await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), roots: rootsReal, backend: 'local', model, declaredModel: declared, endpoint: ep.id, attended: !loop, ...(loopRun ? { principalClass: req.principalClass, origin: LOOP_ORIGIN, loopRun } : { principalClass: req.principalClass }) }, { session: hsid }); // Aegis L2 (#folder-picker): every row names its opener's class
     await this.#o.log('session.routed', { hsid, declared, chosen: 'local', reason, tools: loop && !loop.act ? 'none' : tools, ...(loop?.act ? { allowTools: loop.act.tools } : {}) }, { session: hsid });
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));

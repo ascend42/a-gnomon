@@ -152,6 +152,10 @@ export interface FuseRowTrust {
   isKernelKey(keyId: string, seq?: number): boolean;
 }
 
+/** Aegis N-2 (#160): the most sessions the fuse keeps totals for, and the most status.sessions.list names per user. */
+export const SESSION_USAGE_MAX = 4096;
+export const SESSION_USAGE_LISTED = 256;
+
 /** A chain time later than the wall clock by more than this is not trusted for the day key (Aegis low). */
 export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
@@ -247,7 +251,10 @@ export class BudgetFuse {
     t.tokens += tokens;
     t.input += input;
     t.output += output;
+    // Aegis N-2: most recently used last; the map holds at most SESSION_USAGE_MAX sessions (the oldest go first)
+    this.#sessions.delete(hsid);
     this.#sessions.set(hsid, t);
+    if (this.#sessions.size > SESSION_USAGE_MAX) this.#sessions.delete(this.#sessions.keys().next().value!);
   }
 
   #windowUsed(): number {
@@ -534,7 +541,8 @@ export class BudgetFuse {
    * The fuse's own accounting: the GUI never sums per-turn rows itself (a message's usage and its result overlap).
    */
   sessionUsage(user: string): Array<{ hsid: string; usage: SessionUsage }> {
-    return [...this.#sessions.entries()].filter(([, t]) => t.user === user).map(([hsid, t]) => ({ hsid, usage: { tokens: t.tokens, input: t.input, output: t.output } }));
+    // Aegis N-2: the user's SESSION_USAGE_LISTED most recently used sessions, newest last (a status read stays small)
+    return [...this.#sessions.entries()].filter(([, t]) => t.user === user).slice(-SESSION_USAGE_LISTED).map(([hsid, t]) => ({ hsid, usage: { tokens: t.tokens, input: t.input, output: t.output } }));
   }
 
   /** Today's spend for one axis value (tests, status). */
