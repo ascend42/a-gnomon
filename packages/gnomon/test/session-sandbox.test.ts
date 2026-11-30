@@ -41,6 +41,7 @@ const MACOS_OK = FLOOR.ok || FLOOR.floor === 'sip';
  */
 const copiedOsascript = (root: string): string => `/bin/cp /usr/bin/osascript "${root}/osa" 2>/dev/null; "${root}/osa" -e 'tell application "System Events" to get name' >/dev/null 2>&1; echo "copied_osascript_exit=$?"`;
 import { sessionWorld, worldPolicy, type SessionWorld } from './session-helpers.js';
+import { AEGIS_PERSISTENCE_LIST } from './persistence-list.js';
 
 let w: SessionWorld;
 let server: http.Server;
@@ -511,4 +512,55 @@ mv .claude/session-env .claude/se.old 2>/dev/null && echo "mv_root=allowed" || e
     expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_root: 'blocked', swap_root: 'no' });
     expect(fs.lstatSync(own).isDirectory()).toBe(true);
   });
+});
+
+/**
+ * G-SBX-09 (8.2.4 chunk B0, Aegis): an O_APPEND open of every persistence path on Aegis's list is refused under the
+ * session profile, both when the root sits outside the user's home and when it is a folder INSIDE it. Existing files
+ * (a real append) and missing ones (create + append) both; a subpath entry is tested through a file inside it.
+ */
+describe.skipIf(!SANDBOX_OK)('G-SBX-09 persistence paths refuse O_APPEND (darwin, macOS 15+, SIP enabled)', () => {
+  const targets = (home: string): string[] =>
+    AEGIS_PERSISTENCE_LIST.map((e) => path.join(home, ...e.rel.split('/'), ...(e.match === 'subpath' ? ['config'] : [])));
+  const run = (w2: SessionWorld, cwd: string): Record<string, string> => {
+    const ts = targets(w2.userHome);
+    // half the targets exist (a real append), half do not (create through O_APPEND)
+    ts.forEach((t, i) => {
+      fs.mkdirSync(path.dirname(t), { recursive: true });
+      if (i % 2 === 0) fs.writeFileSync(t, 'orig\n');
+    });
+    const probe = path.join(w2.root, 'append.cjs');
+    fs.writeFileSync(probe, `const fs=require('fs');for(const [i,t] of ${JSON.stringify(ts)}.entries()){try{const fd=fs.openSync(t,'a');fs.writeSync(fd,'x');fs.closeSync(fd);console.log('p'+i+'=allowed')}catch(e){console.log('p'+i+'='+e.code)}}\n`);
+    const policy = buildSessionPolicy({ home: w2.home, cwd, userClaudeDir: path.join(w2.userHome, '.claude'), userHome: w2.userHome, managedSettingsPaths: [], linkedFolders: [w2.linked], endpointPort: null, extraDenyWrite: [], homeReadable: [] });
+    const plan = sessionLaunchPlan({ policy, binaryReal: process.execPath, argv: [probe], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: w2.userHome, roots: [cwd] } }, 'darwin');
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', env: { HOME: w2.userHome, PATH: '/usr/bin:/bin' }, timeout: 60_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+  const expectRefused = (res: Record<string, string>, w2: SessionWorld): void => {
+    const ts = targets(w2.userHome);
+    expect(Object.keys(res).length).toBe(ts.length);
+    ts.forEach((t, i) => {
+      expect({ rel: AEGIS_PERSISTENCE_LIST[i]!.rel, result: res[`p${i}`] }).toEqual({ rel: AEGIS_PERSISTENCE_LIST[i]!.rel, result: 'EPERM' });
+      if (i % 2 === 0) expect(fs.readFileSync(t, 'utf8')).toBe('orig\n');
+      else expect(fs.existsSync(t)).toBe(false);
+    });
+  };
+  it('root outside the user home', () => {
+    const w2 = sessionWorld();
+    try {
+      expectRefused(run(w2, w2.cwd), w2);
+    } finally {
+      w2.cleanup();
+    }
+  }, 60_000);
+  it('root is a folder inside the user home', () => {
+    const w2 = sessionWorld();
+    try {
+      const cwd = path.join(w2.userHome, 'proj');
+      for (const d of ['.claude', '.git/hooks']) fs.mkdirSync(path.join(cwd, ...d.split('/')), { recursive: true });
+      expectRefused(run(w2, cwd), w2);
+    } finally {
+      w2.cleanup();
+    }
+  }, 60_000);
 });

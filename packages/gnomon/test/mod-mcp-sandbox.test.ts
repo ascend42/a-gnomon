@@ -25,8 +25,8 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v10)', () => {
-  it('session SBPL bytes for a rich fixed input are the v10 bytes', () => {
+describe('the session profile bytes (golden; session profile v11)', () => {
+  it('session SBPL bytes for a rich fixed input are the v11 bytes', () => {
     // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
     // v10 = v9 + the header + one nested-git regex per root (worktrees included) in the two file-write deny lines that
     // carry the git denies; a root with a .git also gets its own worktree git-dir rules (absent here: the paths do not exist).
@@ -34,9 +34,9 @@ describe('the session profile bytes (golden; session profile v10)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(10);
-    expect(sb.length).toBe(13902);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('9f18d4ec9f76e968b07dd30f9b16438a868fb849665df1bc85f4c1d3d5ce1089');
+    expect(SESSION_PROFILE_VERSION).toBe(11);
+    expect(sb.length).toBe(14558);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('206ef7f185c3d547230bbf4d4800d347669944966b0c837bc49534b99f430c84');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });

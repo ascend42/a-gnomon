@@ -405,6 +405,20 @@ export const PERSISTENCE_PATHS: ReadonlyArray<{ rel: string; match: PathMatch }>
   // Aegis M (TD-2026-10-21-077): ~/.local/bin is on every session's PATH ahead of /usr/bin — a planted `ls`/`git`
   // there would run in a later session's auto-passed read-only command with no card
   { rel: '.local/bin', match: 'subpath' },
+  // 8.2.4 chunk B0 (Aegis, T-2026-11-29-009): package-manager and fetch-tool configs a later command reads with the
+  // human's trust (a registry, a proxy, a script hook, a credential helper, an env loader): never session-writable
+  { rel: '.npmrc', match: 'literal' },
+  { rel: '.yarnrc', match: 'literal' },
+  { rel: '.yarnrc.yml', match: 'literal' },
+  { rel: '.bunfig.toml', match: 'literal' },
+  { rel: '.cargo/config', match: 'literal' },
+  { rel: '.cargo/config.toml', match: 'literal' },
+  { rel: '.config/pip', match: 'subpath' },
+  { rel: '.pip', match: 'subpath' },
+  { rel: '.gemrc', match: 'literal' },
+  { rel: '.curlrc', match: 'literal' },
+  { rel: '.wgetrc', match: 'literal' },
+  { rel: '.config/direnv', match: 'subpath' },
 ]);
 
 /** Realpath the longest existing prefix of `p` and append the rest. */

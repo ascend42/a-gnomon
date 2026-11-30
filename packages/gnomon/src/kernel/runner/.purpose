@@ -148,6 +148,8 @@ components:
       binary realpath, its versions dir and every known-location link
       (supervisor binaryDenies) and the user persistence paths
       (policy.ts PERSISTENCE_PATHS: LaunchAgents, shell rc files, git config,
+      8.2.4 B0 (session profile v11, G-SBX-09): ~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml,
+      ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv,
       ~/.ssh); shortcuts/automator join the launcher exec denies; copied
       Apple launchers die by launch constraints (137, spec §A.2(iv)). Law 7
       also flags ~/.claude.json primaryApiKey / customApiKeyResponses.approved
