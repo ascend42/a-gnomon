@@ -80,6 +80,15 @@ export interface ModMcp {
   setupSkipped: { cardId: string; why: string } | null;
   /** #mod-mcp-relay: the kernel's readable refusal of this server at spawn ("drive not connected", "drive remounted: approve again") */
   relayRefused: string | null;
+  /**
+   * T-2026-11-29-008: NEEDS APPROVAL (a declared write root its launch sets, with no pin: the kernel refuses to start
+   * it). folders are kernel words for env NAMES ("vault folder"), never a value. Approve… raises the one-press card.
+   */
+  needsApproval: { folders: string[]; signIn: boolean; blocked: { env: string; folder: string } | null; declined: boolean } | null;
+  /** T-2026-11-29-008: the cause of its last failed start (kernel-classified; names only) */
+  relayFailed: { cause: 'write-denied' | 'exited'; code: number | null; folder: string | null } | null;
+  /** T-2026-11-29-006: when a card last approved this launch (ISO): a session opened before it says "approved" */
+  approvedAt: string | null;
 }
 
 export interface InstalledMod {
@@ -197,7 +206,7 @@ export function modsViewOf(status: unknown, cards: Iterable<StackCard> = []): Mo
       pausedWhy: str(m.pausedWhy),
       note: noteOf(m.note),
       uninstallRequested: m.uninstallRequested === true,
-      mcp: mcp && str(mcp.server) ? { server: str(mcp.server)!, overridden: mcp.overridden === true, configRequested: mcp.configRequested === true, configurable: { command: cfg?.command === true, args: cfg?.args === true, env: strs(cfg?.env), secret: strs(cfg?.secret) }, command: str(mcp.command) ?? '', args: strs(mcp.args), launch: mcp.launch === 'needs-config' ? 'needs-config' : 'ok', setup: setupOffersOf(mcp.setup), setupPending: str(mcp.setupPending), setupSkipped: skippedOf(mcp.setupSkipped), relayRefused: str(mcp.relayRefused) ?? null } : null,
+      mcp: mcp && str(mcp.server) ? { server: str(mcp.server)!, overridden: mcp.overridden === true, configRequested: mcp.configRequested === true, configurable: { command: cfg?.command === true, args: cfg?.args === true, env: strs(cfg?.env), secret: strs(cfg?.secret) }, command: str(mcp.command) ?? '', args: strs(mcp.args), launch: mcp.launch === 'needs-config' ? 'needs-config' : 'ok', setup: setupOffersOf(mcp.setup), setupPending: str(mcp.setupPending), setupSkipped: skippedOf(mcp.setupSkipped), relayRefused: str(mcp.relayRefused) ?? null, needsApproval: approvalOf(mcp.needsApproval), relayFailed: failureOf(mcp.relayFailed), approvedAt: isoOf(mcp.approvedAt) } : null,
       offers: (Array.isArray(m.offers) ? m.offers : []).map(obj).filter((o): o is Record<string, unknown> => !!o).map((o) => ({ kind: str(o.kind) ?? '', title: str(o.title) ?? '' })).slice(0, 16),
       desk: { shown: num(desk?.shown), suppressed: num(desk?.suppressed), kept: num(desk?.kept) },
       update: upd && str(upd.path) && str(upd.version) ? { version: str(upd.version)!, path: str(upd.path)! } : null,
@@ -251,6 +260,26 @@ function setupOffersOf(v: unknown): SetupOffer[] {
 
 /* ── #gui-mod-setup ─────────────────────────────────────────────────────── */
 
+/** A kernel folder word ("vault folder"): lower-case words only, else dropped. */
+const FOLDER_WORD = /^[a-z0-9]+( [a-z0-9]+){0,5}$/;
+const folderOf = (v: unknown): string | null => (typeof v === 'string' && v.length <= 40 && FOLDER_WORD.test(v) ? v : null);
+function approvalOf(v: unknown): ModMcp['needsApproval'] {
+  const o = obj(v);
+  if (!o) return null;
+  const folders = (Array.isArray(o.folders) ? o.folders : []).slice(0, 8).map(folderOf).filter((f): f is string => f !== null);
+  const b = obj(o.blocked);
+  // Aegis L1: the env NAME is shown as is, so only a plain upper-case name passes
+  const env = typeof b?.env === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(b.env) ? b.env : null;
+  return { folders: folders.length ? folders : ['write folder'], signIn: o.signIn === true, blocked: b && env ? { env, folder: folderOf(b.folder) ?? 'write folder' } : null, declined: o.declined === true };
+}
+function failureOf(v: unknown): ModMcp['relayFailed'] {
+  const o = obj(v);
+  if (!o || (o.cause !== 'write-denied' && o.cause !== 'exited')) return null;
+  const code = typeof o.code === 'number' && Number.isInteger(o.code) ? o.code : null;
+  return { cause: o.cause, code, folder: folderOf(o.folder) };
+}
+const isoOf = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v) ? v : null);
+
 function skippedOf(v: unknown): { cardId: string; why: string } | null {
   const o = obj(v);
   return o && str(o.cardId) && str(o.why) ? { cardId: str(o.cardId)!, why: str(o.why)! } : null;
@@ -267,6 +296,8 @@ export const SETUP_COPY = Object.freeze({
   openMods: 'Open Mods',
   reviewRest: 'Review the rest in Mods',
   showCard: 'Show the card',
+  approve: 'Approve…',
+  approveInMods: 'Approve in Mods',
 });
 
 /** A mod's short name for words (Mika A8: never a gm_ id): `gnomon.neurons` / `gm_gnomon_neurons` → `neurons`. */
@@ -367,6 +398,8 @@ export interface ModServerNotice {
   mod: string | null;
   state: 'unset' | 'failed' | 'pending';
   cardId?: string;
+  /** T-2026-11-29-006: when the init that reported the failure was logged (a failure from before an approval is stale) */
+  at?: string;
 }
 const GM = /^g[mx]_[A-Za-z0-9_.-]{1,80}$/;
 
@@ -375,12 +408,17 @@ const GM = /^g[mx]_[A-Za-z0-9_.-]{1,80}$/;
  * `pending` (Mika A2); a gm_ server failed in the NEWEST init of this session (Aegis N2), or a local-lane
  * session.mcp{state:'failed'}, is `failed`. Only the server NAME is read from a row, never its error or detail.
  */
-export function modServerNotices(v: Pick<ModsView, 'installed'>, rows: Iterable<{ kind: string; payload?: unknown }>): ModServerNotice[] {
+export function modServerNotices(v: Pick<ModsView, 'installed'>, rows: Iterable<{ kind: string; payload?: unknown; at?: string }>): ModServerNotice[] {
   let initFailed = new Set<string>();
+  let initAt: string | undefined;
+  const laneAt = new Map<string, string | undefined>();
   const laneFailed = new Set<string>();
   for (const r of rows) {
     const p = obj(r.payload);
-    if (r.kind === 'session.mcp' && p?.state === 'failed' && typeof p.server === 'string' && GM.test(p.server)) laneFailed.add(p.server);
+    if (r.kind === 'session.mcp' && p?.state === 'failed' && typeof p.server === 'string' && GM.test(p.server)) {
+      laneFailed.add(p.server);
+      laneAt.set(p.server, r.at);
+    }
     if (r.kind === 'turn.event' && typeof p?.line === 'string' && p.line.length < 262144 && p.line.includes('"init"')) {
       let m: unknown;
       try {
@@ -391,6 +429,7 @@ export function modServerNotices(v: Pick<ModsView, 'installed'>, rows: Iterable<
       const o = obj(m);
       if (o?.type !== 'system' || o.subtype !== 'init' || !Array.isArray(o.mcp_servers)) continue;
       initFailed = new Set();
+      initAt = r.at;
       for (const s of o.mcp_servers.slice(0, 64)) {
         const x = obj(s);
         if (typeof x?.name === 'string' && GM.test(x.name) && x.status === 'failed') initFailed.add(x.name);
@@ -406,7 +445,10 @@ export function modServerNotices(v: Pick<ModsView, 'installed'>, rows: Iterable<
     if (card) out.push({ server: m.mcp.server, mod: m.name, state: 'pending', cardId: card });
     else if (!failed.has(m.mcp.server)) out.push({ server: m.mcp.server, mod: m.name, state: 'unset' });
   }
-  for (const server of [...failed].sort()) out.push({ server, mod: byServer.get(server)?.name ?? null, state: 'failed' });
+  for (const server of [...failed].sort()) {
+    const at = initFailed.has(server) ? initAt : laneAt.get(server);
+    out.push({ server, mod: byServer.get(server)?.name ?? null, state: 'failed', ...(at ? { at } : {}) });
+  }
   return out;
 }
 
@@ -419,7 +461,8 @@ export interface NoticeKey {
   cardId?: string;
 }
 export interface NoticeLine {
-  state: ModServerNotice['state'];
+  /** 'approved': a failure from before the mod's launch was approved (T-2026-11-29-006) */
+  state: ModServerNotice['state'] | 'approved';
   /** ends with " ·" (Mika A8: the separator is part of the words, the keys follow) */
   text: string;
   keys: NoticeKey[];
@@ -431,8 +474,15 @@ export interface NoticeLine {
  *            all one press: "Set up from your Claude Code config"; some: "Set up <ready>" + quiet "Review the rest in
  *            Mods"; none: "Open Mods"
  *   pending  one line per card: "<a> waits on its card in the stack ·" "Show the card"
- *   failed   "<a> failed to start in this session · Gnomon can't see why from here ·" "Open Mods" (never a cause: the
- *            kernel cannot tell a sandbox refusal from a bad launch)
+ *   failed   T-2026-11-29-008: the KERNEL's reason, one line per server (status.mods.installed[].mcp, names only):
+ *              approved since   "<a> approved: starts in new sessions" (T-2026-11-29-006: this session began before)
+ *              needs approval   "<a> needs your approval for its vault folder ·" "Approve in Mods"
+ *              write denied     "<a> can't write its vault folder ·" "Open Mods"
+ *              exited           "<a> stopped as it started (exit code N); see Mods ·" "Open Mods"
+ *              refused          "<a> wasn't started; see Mods for why ·" "Open Mods" (the row says why)
+ *              blocked (L1)     "<a>: its vault folder (NEURONS_VAULT) isn't a folder Gnomon can grant: choose another in Mods ·"
+ *              declined (L2)    "<a> wasn't started: you declined its approval ·" "Approve in Mods"
+ *            and only with no reason at all: "<a> failed to start in this session · Gnomon can't see why from here ·"
  */
 export function noticeLines(ns: readonly ModServerNotice[], v: Pick<ModsView, 'installed'>): NoticeLine[] {
   const out: NoticeLine[] = [];
@@ -449,10 +499,52 @@ export function noticeLines(ns: readonly ModServerNotice[], v: Pick<ModsView, 'i
     out.push({ state: 'unset', text: `${listed(names)} ${names.length === 1 ? "isn't" : "aren't"} set up, so this session doesn't have ${names.length === 1 ? 'it' : 'them'} ·`, keys });
   }
   for (const n of ns.filter((x) => x.state === 'pending')) out.push({ state: 'pending', text: `${shortName(n.mod ?? n.server)} waits on its card in the stack ·`, keys: [{ label: SETUP_COPY.showCard, act: 'card', cardId: n.cardId! }] });
-  const failed = ns.filter((n) => n.state === 'failed');
-  if (failed.length) out.push({ state: 'failed', text: `${listed(failed.map((n) => shortName(n.mod ?? n.server)))} failed to start in this session · Gnomon can't see why from here ·`, keys: [{ label: SETUP_COPY.openMods, act: 'mods', mod: failed[0]!.mod }] });
+  const unknown: ModServerNotice[] = [];
+  for (const n of ns.filter((x) => x.state === 'failed')) {
+    const m = v.installed.find((x) => x.name === n.mod);
+    const l = m ? failedLine(n, m) : null;
+    if (l) out.push(l);
+    else unknown.push(n);
+  }
+  if (unknown.length) out.push({ state: 'failed', text: `${listed(unknown.map((n) => shortName(n.mod ?? n.server)))} failed to start in this session · Gnomon can't see why from here ·`, keys: [{ label: SETUP_COPY.openMods, act: 'mods', mod: unknown[0]!.mod }] });
   return out;
 }
+
+/** "its vault folder and git sign-in" (the row) / "its vault folder" (the bar). */
+export function approvalWords(a: NonNullable<ModMcp['needsApproval']>, signIn = true): string {
+  return `its ${listed([...a.folders, ...(signIn && a.signIn ? ['git sign-in'] : [])])}`;
+}
+
+/** The cause of a last failed start in words: the bar ("stopped as it started (exit code N)") or the row ("stopped (exit code N)"). */
+export function failureWords(f: NonNullable<ModMcp['relayFailed']>, on: 'bar' | 'row' = 'row'): string {
+  if (f.cause === 'write-denied') return `can't write its ${f.folder ?? 'write folder'}`;
+  const code = f.code !== null ? ` (exit code ${f.code})` : '';
+  return on === 'bar' ? `stopped as it started${code}` : `stopped${code}`;
+}
+
+/** Aegis L1: "its vault folder (NEURONS_VAULT) isn't a folder Gnomon can grant: choose another in Mods". */
+export const blockedWords = (b: { env: string; folder: string }): string => `its ${b.folder} (${b.env}) isn't a folder Gnomon can grant: choose another in Mods`;
+
+/** T-2026-11-29-008: one failed server's line in the kernel's words, or null when the kernel has no reason. */
+function failedLine(n: ModServerNotice, m: InstalledMod): NoticeLine | null {
+  const mcp = m.mcp;
+  if (!mcp) return null;
+  const name = shortName(m.name);
+  const open: NoticeKey = { label: SETUP_COPY.openMods, act: 'mods', mod: m.name };
+  // T-2026-11-29-006: approved since this session's failure (and no newer failure): the failure is stale
+  if (mcp.approvedAt && !mcp.needsApproval && !mcp.relayFailed && !mcp.relayRefused && (!n.at || n.at < mcp.approvedAt)) return { state: 'approved', text: `${name} approved: starts in new sessions`, keys: [] };
+  const card = mcp.setupPending ?? m.pending.find((p) => p.what === 'configure')?.cardId ?? null;
+  if (mcp.needsApproval && card) return { state: 'pending', text: `${name} waits on its approval card in the stack ·`, keys: [{ label: SETUP_COPY.showCard, act: 'card', cardId: card }] };
+  if (mcp.needsApproval?.blocked) return { state: 'failed', text: `${name}: ${blockedWords(mcp.needsApproval.blocked)} ·`, keys: [open] };
+  if (mcp.needsApproval?.declined) return { state: 'failed', text: `${name} wasn't started: you declined its approval ·`, keys: [{ label: SETUP_COPY.approveInMods, act: 'mods', mod: m.name }] };
+  if (mcp.needsApproval) return { state: 'failed', text: `${name} needs your approval for ${approvalWords(mcp.needsApproval, false)} ·`, keys: [{ label: SETUP_COPY.approveInMods, act: 'mods', mod: m.name }] };
+  if (mcp.relayFailed) return { state: 'failed', text: mcp.relayFailed.cause === 'write-denied' ? `${name} ${failureWords(mcp.relayFailed, 'bar')} ·` : `${name} ${failureWords(mcp.relayFailed, 'bar')}; see Mods ·`, keys: [open] };
+  if (mcp.relayRefused) return { state: 'failed', text: `${name} wasn't started; see Mods for why ·`, keys: [open] };
+  return null;
+}
+
+/** T-2026-11-29-008: the Mods row's Approve… (the kernel raises the one-press approval card). */
+export const approveRequest = (name: string): ModRequest => ({ kind: 'request.mod.setup', payload: { approve: name } });
 
 /** An absolute folder path the kernel will accept (POSIX `/…`, Windows `X:\…` / `X:/…`); the error, else null. */
 export function folderPathError(raw: string): string | null {
@@ -534,6 +626,13 @@ export function stateText(m: Pick<InstalledMod, 'state' | 'pausedWhy' | 'uninsta
 export function mcpText(m: Pick<InstalledMod, 'mcp' | 'state'>): string {
   if (!m.mcp) return 'no MCP server';
   if (m.mcp.launch === 'needs-config' && m.state !== 'paused') return `${m.mcp.server} · isn't set up, so sessions don't get it${m.mcp.setupPending ? ' · a setup card waits' : ''}`;
+  // T-2026-11-29-008: a server that needs approval is refused at start until its card is allowed (Approve… raises it)
+  if (m.mcp.needsApproval && m.state !== 'paused') {
+    const a = m.mcp.needsApproval;
+    // Aegis L1: a folder the card cannot grant (no Approve…); L2: a denied card (Approve… raises it again); Mika: a waiting card
+    const what = a.blocked ? blockedWords(a.blocked) : a.declined && !m.mcp.setupPending ? `approval declined: ${approvalWords(a)}` : `needs your approval: ${approvalWords(a)}${m.mcp.setupPending ? ' · an approval card waits' : ''}`;
+    return `${m.mcp.server} · ${what}${m.mcp.overridden ? ' · your launch override' : ''}`;
+  }
   // Mika (item-4): a server the kernel refused to start is not passed on; the line below the row says why
   const on = m.state === 'paused' ? 'off while paused' : m.mcp.relayRefused ? 'not passed to new sessions (see below)' : 'passed to new sessions';
   return `${m.mcp.server} · ${on}${m.mcp.overridden ? ' · your launch override' : ''}${m.mcp.configRequested ? ' · a change waits on its card' : ''}`;

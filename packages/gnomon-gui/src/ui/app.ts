@@ -2297,6 +2297,8 @@ store.onChange(() => {
  * server it does not have: "gm_x isn't set up, so this session doesn't have it · Set up from your Claude Code config"
  * (one press when the kernel marks a one-press candidate, else Mods opens at the row) or "gm_x failed to start · Review
  * its setup". GUI constant words and the server name only: a failed row's detail (it may echo env values) is never shown.
+ * T-2026-11-29-008: a failed server's line gives the KERNEL's reason from status (needs approval, can't write its vault
+ * folder, exited (code N)), and a failure from before an approval reads "approved: starts in new sessions".
  */
 const modNotice = document.createElement('div');
 modNotice.id = 'mod-notice';

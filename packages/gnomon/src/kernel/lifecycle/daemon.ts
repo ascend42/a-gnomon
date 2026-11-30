@@ -1250,9 +1250,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
       // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
-      event: (name, data) => emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent),
-      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press
-      reapprove: (spec, why) => void modSetup.reapprove(spec.mod, why).catch(() => null),
+      // T-2026-11-29-008: the row and the session bar say the kernel's reason (a start clears it; a failure keeps its cause)
+      event: (name, data) => void (modSetup.noteRelay(name, data), emit({ kind: 'daemon.desk', event: name, ...keepRelayEvent(home, data) } as DaemonEvent)),
+      // a refused pin (remount, a swapped root) re-raises the same mod.mcp.setup card, prefilled, one press; a server that
+      // needs approval (a declared write root, no pin: T-2026-11-29-008) raises it the first time
+      reapprove: (spec, why, cause) => void modSetup.reapprove(spec.mod, why, cause ? { cause } : {}).catch(() => null),
     },
     mcpDenyWrite: (ctx) => mcpServers.sessionDenies(ctx),
     // TD-2026-10-27-833 slice C2': local sessions reach the same servers (first-party Paradigm + the enabled ones)
@@ -1283,7 +1285,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       const r = mergeDeskMcp(mine.servers, deskMods.list(), { distro: distroServers, overrides: readMcpOverrides(home), grants: readMcpGrants(home), repoMuted: (mod) => router.repoMuted(repo, mod), launchKey: deskLaunchKey(home), relay: relayedOn(process.platform) });
       if (deskRelayed.size >= 512) deskRelayed.delete(deskRelayed.keys().next().value!);
       deskRelayed.set(ctx.hsid, r.relayed);
-      for (const x of r.relayed) if (x.ungranted.length) emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: x.mod, server: x.server, what: 'writes', why: `approve again to grant writes (${x.ungranted.join(', ')})` } as DaemonEvent);
+      // (a relayed server that needs approval is refused by the relay at its first message, with cause 'needs-approval')
       for (const sk of r.skipped) if (sk.why === 'sandbox-unavailable') emit({ kind: 'daemon.desk', event: 'mcp.relay.refused', hsid: ctx.hsid, name: sk.mod, server: sk.server ?? null, why: 'sandbox-unavailable' } as DaemonEvent);
       // H1b: the servers actually added to THIS session (offers and kept go only through them)
       if (deskAdded.size >= 512) deskAdded.delete(deskAdded.keys().next().value!);
