@@ -415,6 +415,8 @@ export interface HumanRequestPort {
     set(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     status(): Record<string, unknown>;
   };
+  /** 8.2.4 (#auto-work): status.autoWork{available, families, npx, modeRefs} (human class) */
+  autoWork?: () => Record<string, unknown>;
   /** TD-2026-10-20-086 F6 (#standing-grant): request.grant.standing / .revoke from the human; status.standing */
   standing?: {
     request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; deviceId?: string }, payload: unknown): Promise<unknown>;
@@ -673,6 +675,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       ...(o.requests && cls === 'human' ? { runModes: o.requests.status() } : {}),
       ...(o.requests?.strictness && cls === 'human' ? { strictness: o.requests.strictness.status() } : {}),
       ...(o.requests?.standing && cls === 'human' ? { standing: o.requests.standing.status() } : {}),
+      ...(o.requests?.autoWork && cls === 'human' ? { autoWork: o.requests.autoWork() } : {}),
       // 8.0:session-rename: the names of THIS human's sessions (display text; the GUI folds session.renamed rows too)
       ...(o.requests?.sessionNames && cls === 'human' && s.principal ? { sessionNames: o.requests.sessionNames.namesFor(s.principal) } : {}),
       // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction

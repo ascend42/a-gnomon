@@ -134,6 +134,7 @@ import { claudeCodePlatform } from '../../platform/claude-code.js';
 import { repoHookDecisionsFrom } from '../supervisor/repo-hooks.js';
 import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
 import { GitVerbs } from '../git/kernel-verbs.js';
+import { WorkCheckVerb, workCheckToolchain } from '../supervisor/work-check-verb.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
 import { createRulesApply, createRulesLock, rulesStatus } from '../socket/rules-apply.js';
 import { loadLocalConfig, localChainHighWater, localChainRemoved, type LoadedLocalConfig } from '../local/config.js';
@@ -1153,6 +1154,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     onChange: () => supervisor.noteModeChange(),
     // TD-2026-10-20-086 F3: the root-signed config's runModes.default (null on any fallback: fail closed)
     configDefault: () => fuseCfg.runModes.default,
+    // 8.2.4 #auto-work: the mode is offered only where the work-check profile runs
+    autoWorkAvailable: () => workCheck.available(),
     // TD-2026-10-23-939 follow-up: "ask · edits allowed by rule" while an "edits in this repo" always rule stands
     editRule: (repoKey) => syncRuleBook().repoEditsRule(repoKey)?.ruleId ?? null,
   });
@@ -1204,6 +1207,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
     gnomonHome: home,
     userHome: () => supSeams.userHome ?? osUserHome(),
+  });
+  // 8.2.4 #auto-work (^auto-work-gate): the kernel verb gnomon_check, runs contained under the work-check profile
+  const workCheck = new WorkCheckVerb({
+    log: (kind, payload, ids = {}) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
+    broker,
+    home,
+    userHome: () => supSeams.userHome ?? osUserHome(),
+    toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
   });
   // Aegis H1: the push config snapshot (the human's credential helper and ssh settings only), taken at daemon start
   void gitVerbs.refreshPushConfig().catch(() => undefined);
@@ -1329,6 +1340,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
+    workCheck,
     modBridge,
     ...(() => {
       // the CI SIP stub reaches the supervisor only with a `claudePath` seam (tests pass the fake); sessionSipProbe checks it again
@@ -1831,6 +1843,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     requests: {
       modeSet: (asker: Parameters<RunModeControl['request']>[0], payload: unknown) => runModes.request(asker, payload),
       status: () => runModes.status(),
+      autoWork: () => workCheck.status(),
       strictness: { set: (asker: Parameters<StrictnessControl['request']>[0], payload: unknown) => strictness.request(asker, payload), status: () => strictness.status() },
       standing: { request: (asker: Parameters<StandingGrants['request']>[0], payload: unknown) => standingGrants.request(asker, payload), revoke: (asker: Parameters<StandingGrants['revoke']>[0], payload: unknown) => standingGrants.revoke(asker, payload), status: () => standingGrants.status() },
       offer: { decide: (asker: Parameters<OfferRouter['decide']>[0], payload: unknown) => router.decide(asker, payload), mute: (asker: Parameters<OfferRouter['mute']>[0], payload: unknown) => router.mute(asker, payload) },

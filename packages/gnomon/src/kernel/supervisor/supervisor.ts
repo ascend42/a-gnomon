@@ -140,17 +140,18 @@ import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_
 import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCauseOf, type SessionTaint } from './taint.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
-import { manualHolds } from '../broker/run-mode.js';
+import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
 import type { PrincipalKind, RunMode, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
 import { guidanceHashOf } from '../voice/table-talk.js';
-import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
+import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
-import { KERNEL_MCP_ENTRY, kernelMcpAnswer } from './kernel-mcp.js';
+import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs } from './kernel-mcp.js';
+import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
 import { relayStderrDir } from '../modhost/mcp-relay-stderr.js';
@@ -384,6 +385,12 @@ export interface SupervisorOptions {
    */
   gitVerbs?: GitVerbs;
   /**
+   * #auto-work (8.2.4, ^auto-work-gate): the kernel verb gnomon_check. Present ⇒ the kernel SDK server `gnomon` also
+   * lists gnomon_check (when the work-check profile is available), the Bash steer applies in auto-work, and a card for
+   * an edit or command on a gate-class path suspends auto-work for the session.
+   */
+  workCheck?: WorkCheckVerb;
+  /**
    * #mod-tool-bridge (S1.4-P2): the mod tool bridge's ports. Present AND listing at least one tool at spawn ⇒ the
    * Claude session's mcp.json gets the SDK server `gnomon-mods`, written last. Its mcp_message control requests are
    * answered here whether or not the git verbs exist (win32 has none). The production allowlist is empty until P5,
@@ -501,6 +508,8 @@ interface Session {
   /** #mod-mcp-relay: this session's relayed mod servers and the per-session dirs their spawns made */
   relay?: { r: ModMcpRelay; dirs: string[] };
   policy: SessionPolicy;
+  /** #auto-work: the session's Gnomon-made tool cache (darwin), for gnomon_check */
+  sessionCache?: string;
   /** §2.4 rule 11: set when the drain wrote this session's session.drained row */
   drained?: DrainOutcome;
   /** #trace-capture: the raw stream tee when the cwd is traced */
@@ -851,6 +860,7 @@ export class SessionSupervisor {
   readonly #sessionSip: (() => boolean | null) | undefined;
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
+  readonly #workCheck: WorkCheckVerb | undefined;
   readonly #identity: SessionIdentity | null;
   readonly #sessionPath: string | null;
   /** Aegis M: the in-home node dir on the session PATH is write-denied in every session profile */
@@ -893,6 +903,7 @@ export class SessionSupervisor {
     this.#platform = o.platform ?? process.platform;
     this.#sessionSip = sessionSipProbe(o);
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
+    this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
     // TD-2026-10-21-077: the session PATH, once: config, else the per-platform default (the running node's dir, an OS fact)
@@ -1236,7 +1247,7 @@ export class SessionSupervisor {
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name
-      const withKernel = this.#gitVerbs ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      const withKernel = this.#gitVerbs || this.#workCheck ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1342,7 +1353,7 @@ export class SessionSupervisor {
       tracked = true;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
       };
@@ -1761,7 +1772,7 @@ export class SessionSupervisor {
       s.relay.r.onMessage(ev.serverName, ev.requestId, ev.message);
       return;
     }
-    const verbs = this.#gitVerbs;
+    const verbs = kernelVerbs(this.#gitVerbs, this.#workCheck);
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
@@ -1885,9 +1896,11 @@ export class SessionSupervisor {
     }
   }
 
-  #verbSession(s: Session): VerbSession {
+  #verbSession(s: Session): WorkSession {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, worktreesGuarded: this.#platform === 'darwin' };
+    // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
+    const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -1954,7 +1967,8 @@ export class SessionSupervisor {
     }
     // #kernel-mcp: the kernel's own verb tools carry their own gate (^git-init-gate / ^git-push-gate: run mode, card,
     // Always rules), so their tool permission passes with an approval.auto row (log before effect) and never a second card
-    const kernelTool = this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined;
+    // #auto-work: gnomon_check carries its own gate (^auto-work-gate), like the git verbs
+    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined);
     if (kernelTool !== undefined) {
       let logged = false;
       if (mayAuto('kernel-verb') && b && typeof b.auto === 'function') {
@@ -1974,7 +1988,23 @@ export class SessionSupervisor {
     // strictness ceiling allows auto-edits (never at L2/L3) and never in manual mode; file rules need only mode ≠ manual
     const repoEdits = mode !== 'manual' && this.#ceilingAllowsAutoEdits(s, repoKey);
     const editPass = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
-    if (mode === 'auto-edits' && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
+    // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)
+    const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
+    // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
+    // kernel line naming gnomon_check (the check then runs contained, with no card)
+    if (mode === 'auto-work' && loopBy === null && s.taint === null && ev.toolName === 'Bash' && this.#workCheck) {
+      let line: string | null = null;
+      try {
+        line = this.#workCheck.steerLine(ev.input.command, this.#verbSession(s));
+      } catch {
+        line = null;
+      }
+      if (line !== null) {
+        await this.#write(s, drv.denyLine(requestId, line), { answer: 'deny', requestId, why: AUTO_WORK_STEER_WHY });
+        return;
+      }
+    }
+    if (autoEdits && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
       const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome());
       if (pass.ok) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
@@ -1991,7 +2021,7 @@ export class SessionSupervisor {
         }
       }
     }
-    if ((mode === 'auto-edits' || mode === 'ask') && mayAuto(mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF) && plan.cardKind === 'permission' && ev.toolName === 'Bash' && b && typeof b.auto === 'function') {
+    if ((autoEdits || mode === 'ask') && mayAuto(mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF) && plan.cardKind === 'permission' && ev.toolName === 'Bash' && b && typeof b.auto === 'function') {
       // TD-2026-10-20-294 part 1: a PROVABLY read-only command (#shell-readonly; fails closed) passes with no card.
       // F1 (TD-2026-10-20-086): in `ask` too (modeRef mode:ask:read-only); never in `manual`
       const roRef = mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF;
@@ -2094,6 +2124,16 @@ export class SessionSupervisor {
     // like the brokered card: a {type:'tool-scope', detail} node carries the FULL detail so the GUI can verify the offer
     const ccDetail = cc ? { ...shown.detail, ccTool: cc, toolScopes: ['tool'] } : null;
     const raised = ccDetail ? { ...shown, detail: ccDetail, block: { ...shown.block, children: [...((shown.block.children as unknown[]) ?? []), { type: 'tool-scope', detail: structuredClone(ccDetail) }] } } : shown;
+    // #auto-work suspension (8.2.4 plan §B): a card for an edit or command on a gate-class path suspends auto-work at
+    // once (where auto-edits refuses gate-class paths); the Resume card re-snapshots
+    if (mode === 'auto-work' && plan.cardKind === 'permission' && this.#workCheck) {
+      try {
+        const targets = gateClassTargets(ev.toolName, ev.input, [s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+        if (targets.length) await this.#workCheck.suspendForGateClass(this.#verbSession(s), targets);
+      } catch {
+        /* a failed suspension never blocks the card */
+      }
+    }
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -2171,6 +2211,7 @@ export class SessionSupervisor {
   /** Session exit or stop: every pending card expires into deny; nothing is written. */
   async #expirePending(s: Session, why: string): Promise<void> {
     await this.#gitVerbs?.closeSession(s.hsid).catch(() => undefined);
+    await this.#workCheck?.closeSession(s.hsid).catch(() => undefined);
     const all = [...s.pending.values()];
     s.pending.clear();
     for (const e of all) e.closedWhy = why;
@@ -2708,7 +2749,8 @@ export class SessionSupervisor {
   /** Aegis H1: does the strictness ceiling allow auto-edits for this session? An unreadable view never does. */
   #ceilingAllowsAutoEdits(s: Session, repoKey: string): boolean {
     try {
-      return this.#o.runMode?.(s.hsid, repoKey)?.ceiling === 'auto-edits';
+      const c = this.#o.runMode?.(s.hsid, repoKey)?.ceiling;
+      return c !== undefined && MODE_RANK[c] >= MODE_RANK['auto-edits'];
     } catch {
       return false;
     }

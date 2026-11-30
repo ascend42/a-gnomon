@@ -142,7 +142,7 @@ describe('G-AWK-14: argv0 is resolved on the session PATH to a realpath outside 
     const link = path.join(base, `linkbin${n++}`);
     fs.mkdirSync(link);
     try {
-      fs.symlinkSync(path.join(r, 'evil', 'npm'), path.join(link, process.platform === 'win32' ? 'npm.exe' : 'npm'));
+      fs.symlinkSync(path.join(r, 'evil', 'npm'), path.join(link, 'npm') /* the classifier also tries a bare npm on win32 */);
     } catch {
       return; // no symlink privilege (win32 without developer mode)
     }
