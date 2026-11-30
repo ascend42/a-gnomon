@@ -125,7 +125,10 @@ describe('#gui-board isolation: core/ and ui/ never import React or board code',
     // 8.2 fixes: measured with this build against 9a668cb7 (1,476,461), #148 mod setup (0e3209e8, 1,495,589, +19,128)
     // and #gui-session-hide (1,494,926, +18,465) merge to 1,514,054: both are page code, neither the engine. The cap goes
     // to 1_550_000, still far under the engine
-    expect(app.length).toBeLessThan(1_550_000);
+    // 8.2.3: #gui-click-approvals and #gui-session-options (T-2026-11-29-005, the session sheet: core/session-options.ts
+    // and ui/session-options.ts, page code) measured 1,555,613 with this build; the cap goes to 1_600_000, still far
+    // under the engine
+    expect(app.length).toBeLessThan(1_600_000);
     expect(app).not.toMatch(/\bplanDimUndo\b/);
   });
 
