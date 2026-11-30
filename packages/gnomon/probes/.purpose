@@ -159,7 +159,18 @@ components:
       sent by the server makes claude ask tools/list again and the next turn
       lists the new tool; a sub-agent's mcp_message carries nothing that names
       it, its can_use_tool carries agent_id, and both carry the same tool use
-      id (params._meta 'claudecode/toolUseId'). probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
+      id (params._meta 'claudecode/toolUseId'). 8.2.4 security-build probes
+      (arky-8.2.4-plan.md): p-work-check (P-B2, #work-check) carries a first-cut
+      default-deny work-check SBPL and measures npm test, node --test and npx
+      --no-install tsc --noEmit with no mach-lookup and no extra read (pass),
+      plus every plan refusal; p-nested-sbx (P-B1) records sandbox nesting
+      refused (rc 71, sandbox_apply EPERM); p-taint-stream (P-A1, real claude,
+      haiku) finds subagent tool_use/tool_result lines carry
+      parent_tool_use_id and tool_use_id and WebSearch emits a tool_result, with
+      the Agent call returning before its subagent's fetch result;
+      p16-wrapper-peertoken (P-C1, #wrapper-identity) runs a Rust probe app ->
+      socketpair -> probe SEA -> Swift tool on fd 3 (ad-hoc partial; the signed
+      run is founder-run). probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
       cleanups on SIGINT/SIGTERM/ctx.signal for founder-run probes, ask()
       rejects on abort — wkwebview-load.swift, helper/) is shared code, not a
       probe id. p12 pins its whole tree with a committed package-lock.json
