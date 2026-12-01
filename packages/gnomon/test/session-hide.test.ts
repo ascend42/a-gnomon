@@ -7,6 +7,8 @@
  */
 import { withoutClickDelta } from '../../gnomon-contracts/test/click-delta.js';
 import { withoutSessionPanelDelta } from '../../gnomon-contracts/test/session-panel-delta.js';
+import { withoutRuleRekeyDelta } from '../../gnomon-contracts/test/rule-rekey-delta.js';
+import { withoutApprovals824Delta } from '../../gnomon-contracts/test/approvals-824-delta.js';
 import * as fs from 'node:fs';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -296,6 +298,8 @@ describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
     const { ABI_ID } = await import('../src/kernel/socket/dispatch.js');
     const d = JSON.parse(JSON.stringify(c.CLIENT_API_DESCRIPTOR));
     // the delta: the descriptor key, the two kinds (list, reservation, closed payload), and the reason 'live'
+    withoutApprovals824Delta(d); // 8.2.4:approvals (the 8.2.4 batch's second move) sits on top of everything: strip it first
+    withoutRuleRekeyDelta(d); // 8.2:rule-rekey (the 8.2.4 batch's first move) sits on top of everything: strip it first
     withoutSessionPanelDelta(d); // 8.2:session-panel (folded into the same 8.2.3 move) sits on top: strip it first
     withoutClickDelta(d); // 8.2:click (8.2.3) moved the id once more on top: strip that delta first
     delete d.sessionHide;
@@ -307,7 +311,7 @@ describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
     const en = d.schemas['refusal.v1.schema.json'].properties.data.properties.reason;
     en.enum = drop(en.enum);
     expect(c.computeClientApiId(d)).toBe('sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea');
-    expect(c.CLIENT_API_ID).toBe('sha256:61119c09c6495a86c81ce04f1962800ce879830e40c59231ec1a76b74a1ec4f3');
+    expect(c.CLIENT_API_ID).toBe('sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1');
     expect(c.MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
     expect(ABI_ID).toBe('sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35');
   });

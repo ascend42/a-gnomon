@@ -61,6 +61,23 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   `stop` is deny-direction: the cached unlock carries it (voice-eligible in the spec, deferred to 8.1).
   'loop-trust': { allow: 'root', deny: 'fresh' },
   'loop-choice': { continue: 'fresh', stop: 'cached' },
+  // ── 8.2.4 taint arc ─────────────────────────────────────────────────────────────────────────────────────────────
+  // outside-text (#outside-text-choice, C5): Continue, Rewind to before it came in, Restart from a checkpoint. All three
+  //   ride the cached unlock (TD-2026-12-01-726: a reset costs what Allow on a permission card costs); never standing
+  //   (NEVER_STANDING_KINDS). Voice may take Continue only, through the broker's narrow voice path (contracts
+  //   VOICE_ALLOWLIST); a reset is the human's hand on a gui or device connection.
+  // session-reset (#session-reset, C6; ^session-reset-gate): `allow` is Restart, bound to seedHash in the detail and
+  //   decided in place by request.session.reset with the asker's connection (Luna A4: one press); `deny` is Back on the
+  //   review view's pile card (Luna A1). Both ride the cached unlock (a reset costs what Allow costs, TD-2026-12-01-726);
+  //   never standing (NEVER_STANDING_KINDS), never voice (contracts VOICE_ALLOWLIST: hand-only).
+  'outside-text': { continue: 'cached', rewind: 'cached', checkpoint: 'cached' },
+  'session-reset': { allow: 'cached', deny: 'cached' },
+  // 8.2.4 gaps (#file-review, ^file-review-gate): the review's confirm card, bound to the shownHash; `allow` commits the
+  //   file.reviewed / paradigm.reviewed rows. #net-guard (§2h) netguard-resume: `allow` resumes the failed-guard session
+  //   WITH network. Both ride the cached unlock, hand-only (contracts VOICE_ALLOWLIST), never standing.
+  'file-review': { allow: 'cached', deny: 'cached' },
+  // founder ruling: it also offers Rewind and Restart from a checkpoint (the GUI then runs the reset review)
+  'netguard-resume': { allow: 'cached', rewind: 'cached', checkpoint: 'cached', deny: 'cached' },
 });
 
 /** Kinds the M1.6 broker raises (the rest are classed for their milestones, never raised here). */
@@ -111,6 +128,8 @@ export const CLICK_DENY_DECISIONS: readonly string[] = Object.freeze(['deny', 'r
 const PEER_SHARE_CLICKS: Readonly<Record<string, string>> = Object.freeze({ handoff: 'accept', 'voice-share': 'allow', declassify: 'accept' });
 /** The one strictness op whose allow is a click (run-mode loosening); voice.widen and voice.enrol keep presence. */
 export const CLICK_STRICTNESS_OP = 'mode.loosen';
+/** Aegis 8.2.4 H2 (F2): loosening TO auto-work is never a click; it takes fresh presence or the standing tuple. */
+export const CLICK_REFUSED_LOOSEN_TO: readonly string[] = Object.freeze(['auto-work']);
 
 /**
  * The (kind, decision) rule of the macOS click table, shared by the broker (decide) and replay (Aegis §5): null = the
@@ -118,11 +137,13 @@ export const CLICK_STRICTNESS_OP = 'mode.loosen';
  * card is `voice.enrol` and never in the table). `outer` is the helper allowlist. The broker adds what replay cannot
  * see: the connection (app-bound, never the CLI), the class (never root) and alwaysClassOf (repo-edits, tainted, loop).
  */
-export function macClickRefusal(o: { kind: string; decision: string; flags?: readonly string[]; op?: string | null; scopeKind?: string | null; outer: readonly string[] }): string | null {
+export function macClickRefusal(o: { kind: string; decision: string; flags?: readonly string[]; op?: string | null; to?: string | null; scopeKind?: string | null; outer: readonly string[] }): string | null {
   if (!o.outer.includes(o.kind)) return 'outside the helper click allowlist';
   const allowed = MAC_CLICK_DECISIONS[o.kind];
   if (!allowed || !allowed.includes(o.decision)) return 'click-beyond-table';
   if (o.kind === 'strictness' && o.decision === 'allow' && o.op !== CLICK_STRICTNESS_OP) return 'a strictness allow is a click only for run-mode loosening';
+  // Aegis 8.2.4 H2: entering auto-work takes FRESH presence (F2); an unknown target fails closed the same way
+  if (o.kind === 'strictness' && o.decision === 'allow' && o.op === CLICK_STRICTNESS_OP && (typeof o.to !== 'string' || CLICK_REFUSED_LOOSEN_TO.includes(o.to))) return 'loosening to auto-work is never a click';
   const flags = o.flags ?? [];
   const deny = CLICK_DENY_DECISIONS.includes(o.decision);
   if (!deny && flags.includes('irreversible')) return 'a non-deny decision on an irreversible card is never a click';
@@ -150,6 +171,15 @@ export function alwaysClassOf(base: DecisionClass, decision: string, o: { scopeK
   if (decision !== 'always' || base !== 'cached') return base;
   if (o.alwaysFresh === true || o.scopeKind === 'repo-edits') return 'fresh';
   return 'cached';
+}
+
+/**
+ * #session-taint (8.2.4, ^session-taint-clamp; plan A, G-TNT-05): may a live standing grant stand in for presence on
+ * this decision? Never for an `always` on an alwaysFresh card (a tainted, peer or loop session): that Always takes a
+ * fresh prompt every time, and neither a click nor a standing grant replaces it. One-off decisions are unchanged.
+ */
+export function standingMayCover(decision: string, o: { alwaysFresh?: boolean }): boolean {
+  return !(decision === 'always' && o.alwaysFresh === true);
 }
 
 export function validDecisions(kind: string): string[] {

@@ -27,6 +27,7 @@
  *     re-reads from the start.
  */
 import { isLoopCardKind } from './loops.js';
+import { localHm } from './clock.js';
 import { sentLabel } from './voice-presets.js';
 import { StepTracker, type StepNow, type TurnStep } from './turn-steps.js';
 import { HSID_PATTERN, projectHue, sha256Tagged, validateKindPayload } from '@a-company/gnomon-contracts';
@@ -37,7 +38,9 @@ import { isClientRow, type EnrolState } from './voice-client.js';
 import { refusalPhrase } from './capture.js';
 import { foldOffers, OFFER_ROW_KINDS, stripOfferBlocks, type OfferBook } from './offers.js';
 import { tierOfCapabilities, type Tier, type TierSource } from './tool-tier.js';
-import { runRowOf, skillReplayName, TAINT_LINE, taintsSession, type RunWords } from './slash-runs.js';
+import { runRowOf, skillReplayName, taintsSession, type RunWords } from './slash-runs.js';
+import { pausedNote, pausedRowOf, RESUMED_NOTE, taintNote, taintRowOf } from './session-flags.js';
+import { choiceRowOf, continuedNote, sinceFlaggedLine, sinceNoteOf, type LinkNote, type SinceLine } from './outside.js';
 import { SKILL_COPY } from './slash-menu.js';
 
 export interface Row {
@@ -192,6 +195,8 @@ export class GuiStore {
   readonly #voiceTexts = new Map<number, string>();
   /** Rows with no session, kept for the kernel feed. */
   readonly kernelFeed: Row[] = [];
+  /** #gui-outside-ledger (Mika 824 M2): every session.reset row and every session.open{resetFrom} row, from ANY scope (the kernel writes them on the NEW session's scope, so the old session finds its link here). */
+  readonly resetFeed: Row[] = [];
   readonly cards = new Map<string, StackCard>();
   /** TD-2026-10-24-447: true while loops are off in this build; loop-trust / loop-choice cards held from an 8.0.0 install are then not shown or counted. The page sets it from status.loops. */
   loopCardsHidden: () => boolean = () => false;
@@ -277,6 +282,7 @@ export class GuiStore {
     this.sessions.clear();
     this.#transcripts.clear();
     this.kernelFeed.length = 0;
+    this.resetFeed.length = 0;
     this.cards.clear();
     this.#hiddenRows.clear(); // #gui-session-hide: the next status read gives the authority again
     this.#hiddenAuthority = { set: new Set(), asOf: -1 };
@@ -312,6 +318,10 @@ export class GuiStore {
       this.loopCards.set(p.cardId, { loopId: p.loopId, ...(typeof p.runId === 'string' ? { runId: p.runId } : {}), ...(typeof p.nodeId === 'string' ? { nodeId: p.nodeId } : {}), ...(typeof p.text === 'string' ? { text: p.text } : {}) });
       if (this.loopCards.size > 256) this.loopCards.delete(this.loopCards.keys().next().value!);
       what.add('cards');
+    }
+    if (r.kind === 'session.reset' || (r.kind === 'session.open' && p.resetFrom && typeof p.resetFrom === 'object')) {
+      this.resetFeed.push(r);
+      what.add('sessions');
     }
     const repo = typeof r.scope?.repo === 'string' ? r.scope.repo : null;
     if (hsid) {
@@ -590,9 +600,10 @@ const scalars = (o: Record<string, unknown>, max = 4): string[] => {
   }
   return out;
 };
-const hhmmUtc = (epochSec: number): string | null => {
+/** founder 8.2.4: the rate-limit reset in LOCAL time (core/clock.ts localHm), no " UTC" */
+const resetHm = (epochSec: number): string | null => {
   const d = new Date(epochSec * 1000);
-  return Number.isNaN(d.getTime()) ? null : `${d.toISOString().slice(11, 16)} UTC`;
+  return Number.isNaN(d.getTime()) ? null : localHm(d.toISOString()) || null;
 };
 
 /** a claude-code `system` line: its subtype and the fields that say which one it is */
@@ -724,7 +735,7 @@ export function turnEventSummary(line: string, type: string | null): string {
   if (m && t === 'rate_limit_event') {
     const i = objOf(m.rate_limit_info) ?? {};
     const at = num(i.resetsAt);
-    return join('rate limit', field(i.status, 30), field(i.rateLimitType, 30), at !== null && hhmmUtc(at) && `resets ${hhmmUtc(at)}`, i.isUsingOverage === true && 'using overage');
+    return join('rate limit', field(i.status, 30), field(i.rateLimitType, 30), at !== null && resetHm(at) && `resets ${resetHm(at)}`, i.isUsingOverage === true && 'using overage');
   }
   if (m && t === 'stream_event') {
     const s = streamSummary(m);
@@ -829,6 +840,18 @@ export interface ChatItem {
   runRow?: RunWords;
   /** #gui-board-turn: a refused send's line as the turn strip says it (this page's send.refused row only) */
   brief?: string;
+  /** #gui-outside-ledger (Luna 824 §3): on the working row while the session waits on the outside-text choice: the hold's start */
+  held?: string;
+  /** #gui-net-guard (Luna D9 §1a): the hold is the restart without network; the working key's words (with its phase) */
+  heldNet?: string;
+  /** #gui-net-guard (Luna D9 §8): the spawn banner (a session that started with files written after outside text) */
+  banner?: { text: string; title: string; key: boolean };
+  /** #gui-outside-ledger (Luna 824 §7a): the rewind divider (a role-system row with a 1px rule above it) */
+  divider?: true;
+  /** #gui-outside-ledger (Luna 824 §7a): the since note after a rewind, drawn as a `dl` (flagged items carry corner ticks) */
+  sinceNote?: { head: string; lines: SinceLine[]; flagged: string | null; tail: string };
+  /** #gui-outside-ledger (Luna 824 §7b): a link note (`Continues <name> …` / `Restarted … as <name>`): the name is a key */
+  linkNote?: LinkNote;
 }
 
 const CHAT_TEXT_MAX = 20_000;
@@ -839,7 +862,26 @@ const objOf = (v: unknown): Record<string, unknown> | null => (v && typeof v ===
 
 /** The input field that says what a tool call does (Bash command, a file path, a pattern, a URL, …). */
 const TOOL_KEYS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt', 'skill', 'subject'];
+/**
+ * Mika M4 (card.approvals_824 contained_check_run): Gnomon's contained check (the kernel verb gnomon_check, seen by
+ * Claude as `mcp__gnomon__gnomon_check`) is its own step, never "other tool": `contained check · <its words>`.
+ */
+export const CONTAINED_CHECK = 'contained check';
+export function isContainedCheck(name: string): boolean {
+  return name === 'gnomon_check' || /^mcp__gnomon(?:-[a-z0-9-]+)?__gnomon_check$/.test(name);
+}
+/** The check's words from its input: `test`, `run lint`, `run tsc --noEmit` (the kernel resolves the program). */
+export function containedCheckWords(input: unknown): string {
+  const o = objOf(input);
+  const w = (v: unknown): string => (typeof v === 'string' ? oneLine(v) : '');
+  const args = Array.isArray(o?.args) ? (o!.args as unknown[]).map(w).filter(Boolean) : [];
+  return [w(o?.command), w(o?.script), ...args].filter(Boolean).join(' ');
+}
 export function toolSummary(name: string, input: unknown): string {
+  if (isContainedCheck(name)) {
+    const words = containedCheckWords(input);
+    return words ? `${CONTAINED_CHECK} · ${cap(words, TOOL_SUMMARY_MAX)}` : CONTAINED_CHECK;
+  }
   const o = objOf(input);
   let what = '';
   if (o) for (const k of TOOL_KEYS) if (typeof o[k] === 'string' && (o[k] as string).trim()) {
@@ -1240,6 +1282,10 @@ function spokenFold(r: Row, p: Record<string, unknown> | null, open: SpokenGroup
 }
 
 /** A kernel row's chat item, or null when it is noise in the chat view. */
+/** Mika 824 M6: the chat line's word for a card kind (the rest show their kind, which reads as words already). */
+export const CARD_KIND_WORDS: Readonly<Record<string, string>> = Object.freeze({ 'outside-text': 'outside text', 'netguard-resume': 'restart', 'session-reset': 'restart', 'file-review': 'review', 'paradigm-review': 'review' });
+/** Mika 824 M6: kernel cards raised for this session that the chat pins right under their line. */
+const PINNED_BELOW: ReadonlySet<string> = new Set(['outside-text', 'netguard-resume']);
 function kernelItem(r: Row): (Pick<ChatItem, 'role' | 'text'> & { cardId?: string; tone?: ChatItem['tone'] }) | null {
   if (r.view === 'stub' || r.view === 'oversize' || r.payload === undefined) return null;
   const p = objOf(r.payload) ?? {};
@@ -1264,8 +1310,14 @@ function kernelItem(r: Row): (Pick<ChatItem, 'role' | 'text'> & { cardId?: strin
     }
     case 'approval.request': {
       const card = objOf(p.card) ?? {};
-      return { role: 'card', text: `needs you · ${typeof card.kind === 'string' ? card.kind : 'card'} (decide it in the stack)` };
+      const kind = typeof card.kind === 'string' ? card.kind : 'card';
+      // Mika 824 M6: a readable word per kind (never a kind id); the session's own kernel cards are pinned under the line
+      return { role: 'card', text: `needs you · ${CARD_KIND_WORDS[kind] ?? kind} (${PINNED_BELOW.has(kind) ? 'decide it below' : 'decide it in the stack'})` };
     }
+    // Mika 824 M5: protection working, never a raw red row: the ledger's refused line and the card highlight carry it
+    case 'net.refused':
+    case 'session.netguard':
+      return null;
     case 'approval.decide':
       return { role: 'card', text: `decided · ${typeof p.decision === 'string' ? p.decision : '?'}`, ...(typeof p.cardId === 'string' ? { cardId: p.cardId } : {}) };
     case 'approval.expire':
@@ -1418,6 +1470,7 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
   const unclaimedRuns: Array<{ server: string; tool: string }> = [];
   // C6'b2-2: the injection pause is said ONCE, where the session first took in a sent result or skill text
   let taintNoted = false;
+  const hasTaintRow = rows.some((r) => taintRowOf(r) !== null);
   for (const r of rows) {
     const p = objOf(r.payload);
     if (r.kind === 'voice.turn.agent' && p?.source === 'kernel-speakable' && typeof r.principal === 'string' && /^p:[0-9a-z]{8}\/kernel$/.test(r.principal) && typeof p.turnSeq === 'number' && Array.isArray(p.items)) {
@@ -1540,6 +1593,12 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       }
       continue;
     }
+    // #gui-outside-ledger (Luna 824 §3, A5): a held request denied for a reset reads `not run: restarting` in the steps,
+    // from the kernel's reason (session.inject{why:'held-reset'}), never from the deny text
+    // 8.2.4 gaps: the row names its step's tool_use id, so the step is matched exactly (no oldest-step approximation);
+    // #gui-net-guard (Luna D9 §1a): a request denied at the restart without network (why netguard-respawn) reads
+    // `not run: restarted without network`
+    if (r.kind === 'session.inject' && (p?.why === 'held-reset' || p?.why === 'netguard-respawn') && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) steps.heldReset(r.seq, r.at, typeof p.toolUseId === 'string' ? p.toolUseId : null, p.why === 'netguard-respawn' ? 'net' : 'reset');
     if (r.kind === 'turn.event' && r.view === 'full' && p) {
       // the running step's clock: a tool_progress heartbeat (its elapsed seconds) or a task start; a new message ends it
       if (p.type === 'tool_progress' || p.type === 'system.task_started') progress = progressOf(p.line, r.at, p.type === 'system.task_started') ?? progress;
@@ -1638,9 +1697,38 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       }
       continue;
     }
-    if (!taintNoted && taintsSession(r)) {
+    // Luna 8.2.4 §1d: ONE taint note, where the session first took in outside text (the kernel's session.tainted row,
+    // both lanes); a log from before that row still notes the local injection pause at its first sent result or skill
+    const tainted = taintRowOf(r) ?? (!hasTaintRow && taintsSession(r) ? { cause: r.kind === 'skill.run' ? 'skill-template' : 'local-tool-result', at: r.at ?? null } : null);
+    if (tainted && !taintNoted) {
       taintNoted = true;
-      push(r, 0, { role: 'system', text: TAINT_LINE });
+      push(r, 0, { role: 'system', text: taintNote(tainted) });
+      continue;
+    }
+    if (taintRowOf(r)) continue; // a later cause: the session already has its note
+    // #gui-outside-ledger (Luna 824 §7a): the rewind divider, then the since note (role-system, lines left out when empty)
+    const since = sinceNoteOf(r);
+    if (since) {
+      push(r, 0, { role: 'system', text: since.divider }).divider = true;
+      const flaggedLine = sinceFlaggedLine(since.flagged);
+      const note = push(r, 1, { role: 'system', text: [since.head, ...since.lines.map((l) => `${l.label.padEnd(9)} ${l.value}`), ...(flaggedLine ? [flaggedLine] : []), since.tail].join('\n') });
+      note.sinceNote = { head: since.head, lines: since.lines, flagged: flaggedLine, tail: since.tail };
+      continue;
+    }
+    // Mika 824 S5 (Luna W§3): after Continue, one note saying the stricter rules stay
+    const choice = choiceRowOf(r);
+    if (choice?.choice === 'continue') {
+      push(r, 0, { role: 'system', text: continuedNote(choice.at, !!choice.voice) });
+      continue;
+    }
+    // Luna 8.2.4 §4: one note per auto-work pause and one per resume
+    const paused = pausedRowOf(r);
+    if (paused) {
+      push(r, 0, { role: 'system', text: pausedNote(paused) });
+      continue;
+    }
+    if (r.kind === 'auto-work.resumed' && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) {
+      push(r, 0, { role: 'system', text: RESUMED_NOTE });
       continue;
     }
     if (r.kind === 'tool.brokered') {
@@ -1747,22 +1835,26 @@ export function activitySummary(children: readonly ChatItem[], from?: string, to
   let ran = 0;
   let edited = 0;
   let other = 0;
+  const checks: string[] = [];
   for (const c of children) {
     if (c.role !== 'tool') continue;
     const name = c.text.split(' · ')[0] ?? '';
-    if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) read++;
+    // Mika M4: a contained check names itself (in auto-work this line is the only place one that ran with no card shows)
+    if (name === CONTAINED_CHECK) checks.push(c.text);
+    else if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) read++;
     else if (/^(Bash|BashOutput)$/.test(name)) ran++;
     else if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) edited++;
     else other++;
   }
   const auto = children.filter((c) => c.role === 'auto').length;
-  const hm = (at?: string): string => (at ? at.slice(11, 16) : '');
-  const start = hm(from ?? children[0]?.at);
-  const end = hm(to ?? children[children.length - 1]?.at);
+  const start = localHm(from ?? children[0]?.at);
+  const end = localHm(to ?? children[children.length - 1]?.at);
   const parts = [start && end && start !== end ? `${start}–${end}` : start || end];
   if (read) parts.push(`read ${read} file${read === 1 ? '' : 's'}`);
   if (edited) parts.push(`edited ${edited} file${edited === 1 ? '' : 's'}`);
   if (ran) parts.push(`ran ${ran} command${ran === 1 ? '' : 's'}`);
+  if (checks.length === 1) parts.push(checks[0]!);
+  else if (checks.length) parts.push(`${checks.length} contained checks`);
   if (other) parts.push(`${other} other tool${other === 1 ? '' : 's'}`);
   if (auto) parts.push(`${auto} auto-approved`);
   const work = secsBetween(from, to);

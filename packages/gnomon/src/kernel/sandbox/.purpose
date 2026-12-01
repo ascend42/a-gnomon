@@ -3,7 +3,8 @@ name: gnomon-kernel-sandbox
 description: >-
   The kernel sandbox profiles (darwin sandbox-exec) for what it spawns: the
   gnomon-web transport (transport.ts), sessions, mods, loop checks and loop acts
-  (session.ts, mod.ts, loop-check.ts, loop-act.ts).
+  (session.ts, mod.ts, loop-check.ts, loop-act.ts) and contained work checks
+  (work-check.ts, 8.2.4).
 context:
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
@@ -28,8 +29,21 @@ components:
   mod-mcp-sandbox:
     description: >-
       #mod-mcp-sandbox (T-2026-11-28-004, Aegis option (b) condition 4,
-      addendum 4/5/14): the `mod-mcp` profile, v1, its own header line
-      `;; gnomon mod-mcp profile v1`. ONE builder (sandbox/mod-mcp.ts
+      addendum 4/5/14): the `mod-mcp` profile, v4 (founder TD:
+      ModMcpNetwork.loopbackFile adds localhost:<port> per port the kernel
+      read from a declared loopback file, 1024..65535
+      (LOOPBACK_FILE_PORT_MIN/MAX), never the server's own proxy port or a
+      repeat; v3, founder TD after M1:
+      ModMcpNetwork.loopback adds localhost:<port> per declared
+      requires.loopback port, 1024..49151 only (LOOPBACK_PORT_MIN/MAX), with
+      either form; sshProxyOption(port) is the ssh -o ProxyCommand through the
+      server's EgressProxy, /usr/bin/nc -X connect; v2, Aegis 824 M1: the server's
+      network is ModMcpNetwork, required: `none` = deny network-outbound, every
+      IP bind and the fetch couriers, only the credential agent sockets
+      re-allowed; `proxy` = the same plus localhost:<port> of the server's own
+      mod EgressProxy, and modMcpEnv sets HTTPS_PROXY/HTTP_PROXY to it, a
+      launch env proxy name never passes; MOD_MCP_PROXY_ENV), its own header
+      line `;; gnomon mod-mcp profile v3`. ONE builder (sandbox/mod-mcp.ts
       modMcpPolicyInput) for a kernel-spawned MCP server in Claude sessions
       (a mod server behind #mod-mcp-relay) and local sessions (#local-session
       mcpPolicy): derived from the session's OWN policy input, so roots stay
@@ -68,6 +82,91 @@ components:
     tags: [gnomon, kernel, sandbox, mcp, paradigm-8]
     tests:
       - test/mod-mcp-sandbox.test.ts
+  work-check:
+    description: >-
+      #work-check (8.2.4 auto-work Tier A, TD-2026-11-30-560, B1): the
+      `work-check` profile, v1, its header line `;; gnomon work-check profile
+      v1`. Kernel side sandbox/work-check.ts, darwin generator
+      platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,
+      no looser than probe P-B2 measured (no mach-lookup, no extra reads).
+      Rule order (last match wins): allows (exec: /bin, /usr/bin, /usr/sbin,
+      /usr/libexec, toolchain dirs, roots; read: the Node runtime, /usr/lib,
+      /System/Library, /bin, /usr/bin, toolchain, roots, the checks' own
+      cache, private dir; write: roots, private dir, the checks' own cache)
+      -> write
+      re-denies inside the roots (the session policy's denyWrite there, every
+      gateClassPathRule name in any case at any depth, rendered from
+      layers.ts GATE_CLASS_NAMES, plus node_modules) -> exec denies
+      (DARWIN_LAUNCHERS, /usr/bin/security, the helper, any
+      git-credential-osxkeychain) -> the Gnomon home denied, then only the
+      private dir and the checks' cache re-allowed -> last, the keys dir, LOOP_CHECK_CREDENTIAL_STORES
+      and PERSISTENCE_PATHS read+write denied. F4: no network-* rule at all,
+      loopback included. Per run the kernel makes a fresh 0700 private dir
+      `<home>/sessions/<x>-wc<n>` (home/ and tmp/ inside, HOME and TMPDIR
+      point there, NODE_OPTIONS dropped) and removes it after. Aegis H1: the
+      session's contained checks get their own tool cache
+      `<home>/sessions/<x>-wccache` (makeWorkCheckCache: 0700, re-checked
+      before every run, a link or loose mode at its name is replaced;
+      workCheckCachePath; removed at closeSession); SESSION_CACHE_ENV is
+      forced to it in the run's env, and the session's cache is in no rule. Every input is
+      realpath'd once into the plan and re-checked before the spawn (a moved
+      path refuses). assertNoProtectedGrant covers roots, the private dir, the checks' cache and toolchain;
+      a root at or above $HOME, an argv0 inside a root and a cwd outside the
+      roots are refused. Output is capped (EXEC_OUTPUT_CAP) and redacted
+      (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry
+      WORK_CHECK_BACKENDS: darwin only, under darwinFloor; workCheckAvailable
+      feeds status.autoWork.available (false on linux and win32). API for the
+      #auto-work verb (B3): runWorkCheck(input, {exec?, onSpawn?}) ->
+      {exitCode, timedOut, ms, stdout, stderr, profileHash}. Aegis M1: the
+      default runner execContained spawns detached (own process group),
+      resolves on the leader's exit plus WORK_CHECK_EXIT_GRACE_MS (or on
+      close), SIGKILLs the group at exit and at the timeout and destroys the
+      pipes, so a grandchild holding stdout neither holds the run nor
+      outlives it; onSpawn hands the leader to DaemonChildren (kind
+      work-check). Residual: a setsid'd process outlives the run, contained. Aegis 8.2.4
+      L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
+      lib, Cellar, opt, share), never var/etc. Residual (§A.2):
+      contained runs execute repo code as the user, inside the profile.
+    path: src/kernel/sandbox/work-check.ts
+    type: module
+    tags: [gnomon, kernel, sandbox, auto-work, paradigm-8, 8.2.4]
+    tests:
+      - test/work-check-sbpl.test.ts
+      - test/work-check-sandbox.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05]
+  session-egress:
+    description: >-
+      #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;
+      spec §3.4.6): SessionEgressProxy, one per guarded session on
+      127.0.0.1:<ephemeral>, built on the modhost ConnectProxy core (CONNECT
+      only, head timeout, resolve-then-check, tunnels closed with it).
+      Policy sessionEgressDecide (pure), in order: Proxy-Authorization
+      Basic gnomon:<nonce> (407 auth), port 443 only, a plain host name;
+      then every peer pid must be the claude pid (setClaudePid) and the host
+      in GUARD_API_HOSTS (api), an http/sse MCP host of the composed
+      mcp.json (mcp, decision F4), or a live WebFetch window (window;
+      openWindow(toolUseId, host) / closeWindow(toolUseId), 120 s at most,
+      closing destroys the window's tunnels); everything else 403 with
+      NET_GUARD_DENY_BODY. Peer pids through a PeerPidSource seam
+      (platform/darwin/peer-pid.ts: lsof -Fp minus the kernel pid, fail
+      closed; the libproc seam for Addendum 6). net.refused{hsid, host, by,
+      why, count, windowMs} aggregated per (host, by) per minute through an
+      injected append (first at once, repeats at the window end or close).
+      claudeConnectSeen feeds the respawn's verification (§2c step 7).
+      guardedProxyEnv gives the spawn env (proxy URL with the nonce, empty
+      NO_PROXY, the Artifact tool and claude.ai connectors off);
+      GUARD_PROXY_ENV_NAMES is what gnomon_run strips. Limits: 64
+      connections, 60 s idle.
+    path: src/kernel/sandbox/session-egress.ts
+    type: module
+    tags: [gnomon, kernel, sandbox, net-guard, taint, 8.2.4]
+    aspects: ["~no-egress-when-tainted"]
+    signals: ['!net.refused']
+    tests:
+      - test/session-egress.test.ts
+      - test/peer-pid.test.ts
+      - test/session-guard-sandbox.test.ts
+    oracles: [G-TNT-43]
   oracle-sandbox:
     description: >-
       #oracle-sandbox (spec §15.5) — the kernel's sandbox profiles. M1.4
@@ -110,3 +209,26 @@ components:
       - test/web-sandbox.test.ts
       - test/web-units.test.ts
     oracles: [G-WEB-07]
+aspects:
+  ~no-egress-when-tainted:
+    description: >-
+      ~no-egress-when-tainted (8.2.4 D4, arky-d4-plan §2; spec §3.4.6): once
+      outside text has come in, no process of the session reaches the
+      network except the claude process itself to GUARD_API_HOSTS, the
+      composed http/sse MCP hosts and an approved WebFetch window, through
+      the session egress proxy, under the OS-enforced guarded profile
+      (outbound only to the proxy port and the kernel socket, every IP bind
+      denied, nsurlsessiond denied). Anything else needs the human: the
+      gnomon_run card (D4). Applied by #session-egress (the proxy policy) and
+      #net-guard (the guarded profile and the respawn sweep); #net-run-verb
+      joins in D4.
+    category: security
+    severity: high
+    tags: [gnomon, sandbox, net-guard, taint, 8.2.4]
+    anchors:
+      - src/kernel/sandbox/session-egress.ts
+      - src/platform/darwin/session-sbpl.ts
+      - src/platform/darwin/spawn-sweep.ts
+    applies-to:
+      - "#session-egress"
+      - "#net-guard"

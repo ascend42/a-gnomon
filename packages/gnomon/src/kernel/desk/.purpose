@@ -325,7 +325,10 @@ components:
       TD-2026-10-23-361 (Aegis review, founder rulings): H1 the human's own
       ~/.claude/settings*.json allow rules for a server's mcp__ tools are
       honoured and NAMED (autoAllowRules) on the card, the row and the
-      Paradigm row; Gnomon adds none. M3 the first party runs live from its
+      Paradigm row; Gnomon adds none (Aegis 8.2.4 B1: on a TAINTED spawn the
+      kernel's policy.json asks for every non-kernel server, taintedAskRules,
+      which beats those allow rules; serversWithoutUserAllow gives the proxy's
+      rule-2 server set). M3 the first party runs live from its
       resolved path, unpinned, linked shown (accepted residual: a session in
       a linked checkout can change the next session's Paradigm MCP, which
       runs under the same profile); every enabled `all` server's command and
@@ -408,3 +411,78 @@ components:
       - test/mcp-trust-request.test.ts
       - test/local-trust.test.ts
     oracles: [G-MCP-01, G-MCP-02, G-MCP-03, G-MCP-04, G-MCP-05, G-MCP-06, G-MCP-07, G-LCL-22, G-LCL-23]
+  mcp-outside:
+    description: >-
+      #mcp-outside (8.2.4 taint arc §1b, cause mcp-outside) in
+      src/kernel/desk/mcp-outside.ts. One mark per server, yes | no | unknown,
+      folded from KERNEL-signed mcp.outside.mark rows like TrustBook
+      (OutsideBook; a forged row widens nothing, a row back to unknown from any
+      kernel-principal key narrows). Unknown by default; unknown and yes taint.
+      status.mcp server rows carry outside{mark, why?, at?, listed} from the book
+      (McpServers #outsideRow via McpOutside.statusOf; the GUI's mark row reads
+      it): why human on a live mark, or the kernel's drop why (launch-changed |
+      plugin-changed | text-changed); at = that row's time (8.2.4 gaps).
+      A no (local-only) mark is the human's, from request.mcp.outside{id,
+      op:'mark'}: ONE grant card (root key and FRESH presence, hand-only,
+      attended, never standing; one open card per server), and binds {id,
+      launchHash, pluginVersion, textHash}. A launch, plugin-version or text
+      mismatch drops it: hidden at once, then one kernel row {outside:'unknown',
+      why}. With no kernel listing the text can't be checked, so the answer is
+      unknown and nothing is dropped. http and sse servers are refused (remote)
+      and never answer no. op:'clear' takes no presence. Exempt: first-party
+      Paradigm, the kernel verbs (gnomon) and the mod bridge (gnomon-mods); a mod
+      server answers by ModNetwork as launched for THAT session (Aegis 824 M1,
+      deps.modNetwork(hsid, name)): `none` (relayed, no egress grant, no
+      network) is no, `egress` (its EgressProxy to granted hosts) is yes,
+      `open` (unrelayed, the session's network) is unknown; a mod with network
+      is never no. Founder TD: a relayed server with a git credential grant
+      and a write root is `egress` (yes: a pull brings outside text in); one
+      with declared loopback ports or loopback files and no egress is `open`
+      (unknown).
+      modEgressHosts(m) (mcp-passthrough) gives a desk mod's
+      checked egress hosts, carried on RelaySpec.egressHosts; modLoopbackPorts(m)
+      its requires.loopback ports, carried on RelaySpec.loopback;
+      modLoopbackFiles(m) its {fromFile, key} entries, carried on
+      RelaySpec.loopbackFiles (read at spawn). Daemon port
+      mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
+      firstPartyServed) is on the DaemonHandle and wired into
+      SupervisorOptions.mcpOutsideOf (#intake-sources taints mcp-outside on a
+      yes or unknown server's tool result). Mark needs a listing (G-TNT-27):
+      with no kernel listing at the server's launch, request.mcp.outside mark
+      lists a user or plugin stdio server itself (McpServers.markListServer,
+      then McpServersOptions.listForMark = Supervisor.listForMark =
+      LocalLane.listForMark: the kernel mcp-client under the local lane's
+      server profile, a fresh neutral cwd, the session env minus kernel
+      credentials), pins that listing (a differing pin refuses changed) and
+      raises the card; project/local servers, a failed or empty listing stay
+      not-listed (fail closed).
+    path: src/kernel/desk/mcp-outside.ts
+    type: module
+    tags: [gnomon, kernel, desk, mcp, security, taint]
+    signals: []
+    gates: ['^mcp-outside-mark']
+    tests:
+      - test/mcp-outside.test.ts
+      - test/mcp-outside-desk.test.ts
+    oracles: [G-TNT-11]
+  mcp-instructions-pin:
+    description: >-
+      #mcp-instructions-pin (8.2.4 taint arc §1d) in desk/mcp-server-cards.ts and
+      desk/mcp-servers.ts, with textHashOf in local/trust-book.ts.
+      textHash = sha256(canonical({instructions, tools:[{name, description}]
+      sorted})) sits beside toolsHash in the kernel listing cache (McpListCache;
+      McpStdioClient keeps the initialize instructions) and in the enable card
+      detail and the trust preview. The kernel pins the first listing it sees of
+      an enabled server (mcp-servers.json pins). At compose, a third-party server
+      whose newest listing at its current launch has a different textHash is left
+      out (skipped why text-changed); the kernel writes mcp.pin.changed{serverId,
+      was, now} once and raises one re-pin grant card that shows the new
+      instructions and tool descriptions; allowing it re-pins. A server with no
+      listing is not held (#mcp-outside treats it as unknown).
+    path: src/kernel/desk/mcp-server-cards.ts
+    type: module
+    tags: [gnomon, kernel, desk, mcp, security, taint]
+    signals: []
+    tests:
+      - test/mcp-outside-desk.test.ts
+    oracles: [G-TNT-13]

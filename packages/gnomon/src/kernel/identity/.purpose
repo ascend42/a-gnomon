@@ -161,10 +161,25 @@ components:
       registry.ts gains deviceRowFor + appendSignedRegistryRow.
       `gnomon identity status`. Founder hardware test:
       GNOMON_HW_TESTS=1 test/identity-hw.test.ts (it.todo in CI).
+      8.2.4 (#wrapper-identity, TD-2026-11-30-560 F8/F9): HELPER_OP_MIN gains
+      wrapper.identity 1.12.0. HelperProcess.start spawns `serve` with
+      helperSpawnStdio(): ['pipe','pipe','pipe',0] (fd 3 = the wrapper
+      channel) ONLY when `gnomon up --wrapper` called markWrapperChannel() and
+      fd 0 is a socket at spawn time; otherwise three pipes, no fd 3 (no kernel
+      source spawns with inherited stdio, test/helper-spawn-fd.test.ts checks
+      both). readWrapperIdentity holds the helper's answer to this kernel's
+      pairing: team SW4BMQ8PNL, identifier gnomon.wrapper for a release kernel
+      and gnomon.wrapper.dev only for a dev SEA kernel (dev-identifier /
+      requirement-failed otherwise); malformed is helper-error.
+      hardware.ts HelperApprovalsKey.wrapperIdentity(): helper < 1.12.0 is never
+      asked (helper-old), caller-refused or any failure is helper-error; never
+      throws. Consumed by #click-approvals (broker/click-mode.ts).
     path: src/kernel/identity/
     type: module
-    tags: [gnomon, kernel, identity, paradigm-8, m1.4, m1.3]
+    gates: ['^click-armed']
+    tags: [gnomon, kernel, identity, paradigm-8, m1.4, m1.3, '8.2.4']
     tests:
+      - test/helper-spawn-fd.test.ts
       - test/socket-auth.test.ts
       - test/presence.test.ts
       - test/socket-abi.test.ts

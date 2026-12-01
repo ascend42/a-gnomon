@@ -2229,6 +2229,21 @@ function truncatedRefusal(t: TruncationReport, tipSeq: number) {
 
 /* ── payload checks (G-LOG-03: an inject row must say what was injected) ─── */
 
+/** 8.2.4:approvals: the move's kinds whose closed payload is checked at append (contracts validateKindPayload). */
+const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set([
+  'session.tainted', 'auto-work.suspended', 'auto-work.resumed', 'work.check', 'wrapper.identity',
+  // 8.2.4 taint arc (TD-2026-12-01-726): intake, choice, rewind, reset, checkpoint (hash-only), provenance, MCP mark and pin,
+  // and the human's request rows; no row carries a full URL or page text (contracts validateKindPayload)
+  'session.intake', 'taint.choice', 'rewind.anchor', 'rewind.refused', 'session.reset', 'checkpoint.written', 'checkpoint.reviewed',
+  'file.written', 'paradigm.written', 'mcp.outside.mark', 'mcp.pin.changed', 'request.session.outside', 'request.session.reset', 'request.mcp.outside',
+  // 8.2.4 D4 (arky-d4-plan §7): the net guard, its refusals, windows and gnomon_run (hash-only), mark review and retirement,
+  // and the human's mark and review requests (hashes, closed values, DNS names and repo-relative paths only)
+  'session.netguard', 'net.refused', 'net.window', 'net.run', 'file.reviewed', 'paradigm.reviewed', 'file.mark.retired',
+  'request.file.marks', 'request.file.review', 'request.paradigm.review',
+  // 8.2.4 C7 (rewind): the new session's since list and the human's Back
+  'rewind.since', 'request.session.back',
+]);
+
 function checkPayload(kind: string, payload: unknown): void {
   if (kind === 'session.inject') {
     if (!isPlainObject(payload)) throw logRefusal('BAD_REQUEST', 'bad-payload', 'session.inject needs {origin, hash, bytes}', { kind });
@@ -2246,7 +2261,10 @@ function checkPayload(kind: string, payload: unknown): void {
   // 8.0:session-rename: request.session.rename and session.renamed carry a normalised display name (isSessionName)
   // 8.2:session-hide: request.session.hide and session.hidden are closed {hsid, hidden:boolean}
   // 8.0:rules-view: approval.rule.disabled / approval.rule.enabled are closed (ids, an ISO time, a closed cause)
-  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled') {
+  // 8.2:rule-rekey: approval.rule.rekeyed is closed (a rule id and two repo keys)
+  // 8.2.4:approvals: session.tainted (tool name and id only), auto-work.suspended / auto-work.resumed, work.check
+  // (hash-only) and wrapper.identity are closed
+  if (kind === 'offer.suppressed' || kind === 'offer.retired' || kind === 'session.anomaly' || kind === 'request.session.rename' || kind === 'session.renamed' || kind === 'request.session.hide' || kind === 'session.hidden' || kind === 'approval.rule.disabled' || kind === 'approval.rule.enabled' || kind === 'approval.rule.rekeyed' || APPROVALS_824_CLOSED.has(kind)) {
     const errors = validateKindPayload(kind, payload);
     if (errors.length) throw logRefusal('BAD_REQUEST', 'bad-payload', `${kind} payload: ${errors.slice(0, 4).join('; ')}`, { kind });
   }

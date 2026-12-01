@@ -301,6 +301,9 @@ const GATE_DIRS: ReadonlySet<string> = new Set([
   '.claude', '.gnomon', '.git', '.github', '.gitlab', '.circleci', '.husky', '.buildkite',
   // Aegis H2: editor/devcontainer/toolchain dirs that run code or steer an agent (tasks.json, launch configs, plugins, hooks)
   '.vscode', '.idea', '.cursor', '.devcontainer', '.yarn', '.cargo', '.paradigm', '.lefthook',
+  // Aegis 8.2.4 M3: installed deps run on the human's next `npm test` / `yarn` in their own terminal (node_modules/.bin,
+  // a package's code); the work-check profile already write-denied it, auto-edits now cards on it too
+  'node_modules',
 ]);
 const GATE_FILES: ReadonlySet<string> = new Set([
   // loops step 11 (Aegis L8): portal.yaml is the repo's gate and route authority (Paradigm portal protocol)
@@ -310,6 +313,8 @@ const GATE_FILES: ReadonlySet<string> = new Set([
   '.npmrc', '.yarnrc', '.yarnrc.yml', '.mcp.json', 'pytest.ini', 'tox.ini', 'conftest.py', 'noxfile.py',
   // Aegis H2: hook runners, build/task runners, package build scripts, env loaders and other agents' steering files
   '.pnpmfile.cjs', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml',
+  // Aegis 8.2.4 M3: Yarn Plug'n'Play's resolver and loader, run by every `yarn` / `node` the repo starts
+  '.pnp.cjs', '.pnp.loader.mjs', '.pnp.data.json',
   'makefile', 'gnumakefile', 'justfile', 'taskfile.yml', 'taskfile.yaml',
   'setup.py', 'setup.cfg', 'pyproject.toml', 'build.rs', 'cargo.toml', 'mise.toml', '.mise.toml', '.tool-versions', '.envrc',
   'agents.md', 'gemini.md', '.cursorrules', '.windsurfrules',
@@ -329,6 +334,12 @@ const GATE_TEST_CONFIG = /^(vitest|vite|jest|playwright|cypress|karma|mocha|ava|
 /** Aegis H2: config files that load and run code (lint/format plugins, staged-file hooks), any extension. */
 const GATE_CODE_CONFIG = /^(eslint\.config\..+|\.eslintrc.*|prettier\.config\..+|\.prettierrc.*|\.lintstagedrc.*|lint-staged\.config\..+|\.lefthook.*)$/;
 const GATE_MEMORY_NAME = /^claude[^/\\]*\.md$/;
+/**
+ * #work-check (8.2.4 B1): the gate-class name lists as data, so the darwin `work-check` profile renders the SAME list as
+ * SBPL write denies (platform/darwin/work-check-sbpl.ts; test/work-check-sbpl.test.ts proves the rendered regexes agree
+ * with gateClassPathRule name by name). Lower-case; the profile matches them in any case.
+ */
+export const GATE_CLASS_NAMES: Readonly<{ dirs: readonly string[]; files: readonly string[] }> = Object.freeze({ dirs: Object.freeze([...GATE_DIRS]), files: Object.freeze([...GATE_FILES]) });
 // eslint-disable-next-line no-control-regex
 const NON_ASCII = /[^\x00-\x7f]/;
 

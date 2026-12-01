@@ -6,6 +6,16 @@ description: >-
   when the binary changes (repin-card.ts).
 context:
   - >-
+    G-TNT-41 (8.2.4 D4, #session-runner / #net-guard): settings-guard.ts.
+    Gnomon never writes sandbox.enabled into Claude settings, and law7Scan
+    (preflight.ts) also returns a `sandbox.enabled` hit for any settings
+    layer that turns Claude Code's own sandbox on (any value but absent or
+    false; a non-object sandbox too), so the spawn and the mid-session watch
+    refuse it where they refuse a law-7 hit (today under the
+    api_billing_refused code; a dedicated code needs the supervisor).
+    Claude Code's sandbox cannot nest under the session profile and falls
+    back to running commands unsandboxed (p-cc-sandbox).
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
@@ -148,6 +158,8 @@ components:
       binary realpath, its versions dir and every known-location link
       (supervisor binaryDenies) and the user persistence paths
       (policy.ts PERSISTENCE_PATHS: LaunchAgents, shell rc files, git config,
+      8.2.4 B0 (session profile v11, G-SBX-09): ~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml,
+      ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv,
       ~/.ssh); shortcuts/automator join the launcher exec denies; copied
       Apple launchers die by launch constraints (137, spec §A.2(iv)). Law 7
       also flags ~/.claude.json primaryApiKey / customApiKeyResponses.approved
@@ -217,6 +229,29 @@ components:
       loads; (c) the readers include the user's own unsandboxed Claude Code;
       (d) a link planted inside projects (e.g. MEMORY.md -> ~/.zshrc) can
       redirect a later write by the host's Claude Code outside projects.
+      NARROWED (T-2026-10-21-013, profile v13, probe p-projects-writes;
+      spec §16 "Session denies v13"; test G-SBX-10): on darwin the
+      supervisor passes claudeTranscriptScope{uuid, cwds:[cwd, realpath]}
+      and the carve is ONLY, per projects/<enc> the cwds encode to,
+      <enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** (subagents,
+      tool-results) and <enc>/memory/** (auto-memory); projects, <enc>,
+      <enc>/<uuid> and memory are literal re-denied, pre-created 0700 by
+      supervisor/transcript-dir.ts ensureTranscriptScope (lstat: link,
+      non-dir, foreign uid, group/world-writable, or an own .jsonl that is
+      a link / not a file / hard-linked refuses). A fork carves its new
+      uuid N only. Any refusal withholds the WHOLE carve
+      (transcripts-withheld; a resume is refused). A sibling session's
+      transcript, a new file in <enc> and another <enc> are write-denied.
+      Stated residual: <enc>/memory is shared by every session of that cwd
+      (a tainted session can plant auto-memory a sibling loads; the taint
+      arc's file.written memory rows cover it later). win32 keeps the
+      whole-projects carve (no scope).
+      TASKS (profile v14, probe p-tasks-writes; spec §16 "Session denies
+      v14"; test G-SBX-11): darwin carves ONLY ~/.claude/tasks/<uuid>/**
+      (class tasks, input claudeTasks), where Claude Code 2.1.333's
+      TaskCreate/TaskUpdate/TaskList keep the session's list; tasks and
+      tasks/<uuid> literal re-denied and pre-created 0700; a sibling's list
+      is write-denied (still readable, stated residual).
       SESSION-ENV (hooks fix 2026-10-21; Aegis H1/M1 rework, profile v8): a
       second carve-back scoped to THIS session only, ~/.claude/session-env/<uuid>
       (subpath, class session-env), supervisor input claudeSessionEnv: <uuid>

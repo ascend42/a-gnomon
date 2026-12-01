@@ -17,11 +17,18 @@
  *     process's argv AND env (`ps -E` on macOS, `ps e` on Linux) and never sees
  *     it. Positive control first: a process holding a control token on argv
  *     and another in env MUST be seen, or the run proves nothing.
+ *   - #wrapper-identity (8.2.4 C, spec §11.1): Gnomon.app's channel is ONE
+ *     socketpair end on fd 0 AND fd 1 (gnomon-wrapper src/kernel.rs
+ *     spawn_on_channel). Spawned that way the kernel reads its commands and
+ *     writes its lines over the one socket: up → (launch) → quit → down, exit
+ *     0; a write-half shutdown from the app (its EOF) stops it, and its `down`
+ *     still arrives on the same socket.
  * POSIX only: fd kinds, `ps`, the unix-socket kernel (G-WIN-05 row).
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -311,4 +318,99 @@ describe('#gnomon-wrapper channel (real process, no token on any argv or env)', 
     expect(out).not.toContain('launchToken');
     expect(fs.existsSync(path.join(w.devHome, 'gnomond.pid'))).toBe(false);
   }, 30_000);
+});
+
+/** The app's channel (gnomon-wrapper spawn_on_channel): one connected unix stream socket, the child's end on fd 0 AND
+ *  fd 1, the test holding the peer. Node cannot make a socketpair, so a private listener accepts one connection and
+ *  the accepted end is handed to the child as both stdin and stdout (the same socket, as dup2 of one socketpair end). */
+async function socketChannel(dir: string): Promise<{ app: net.Socket; childEnd: net.Socket }> {
+  const sockPath = path.join(dir, 'ch.sock');
+  const srv = net.createServer({ allowHalfOpen: true });
+  await new Promise<void>((res) => srv.listen(sockPath, res));
+  const accepted = new Promise<net.Socket>((res) => srv.once('connection', res));
+  const app = net.connect({ path: sockPath, allowHalfOpen: true });
+  await new Promise<void>((res) => app.once('connect', () => res()));
+  const childEnd = await accepted;
+  srv.close();
+  cleanups.push(() => (app.destroy(), childEnd.destroy()));
+  return { app, childEnd };
+}
+
+/** readLines over the app's end of the socket channel. */
+function socketLines(app: net.Socket): { lines: Record<string, unknown>[]; next(t: string, ms?: number): Promise<Record<string, unknown>> } {
+  const lines: Record<string, unknown>[] = [];
+  let buf = '';
+  app.setEncoding('utf8').on('data', (s: string) => {
+    buf += s;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      lines.push(JSON.parse(buf.slice(0, i)) as Record<string, unknown>);
+      buf = buf.slice(i + 1);
+    }
+  });
+  return {
+    lines,
+    async next(t, ms = 20_000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        const hit = lines.find((l) => l.t === t);
+        if (hit) return hit;
+        if (Date.now() > end) throw new Error(`no ${t} line (got ${JSON.stringify(lines.map((l) => l.t))})`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    },
+  };
+}
+
+describe('#wrapper-identity: the wrapper channel over ONE socket on fd 0 and fd 1 (spec §11.1)', () => {
+  it('the child sees one unix stream socket on fd 0 and fd 1, and channelKind calls it a socket', async () => {
+    const { app, childEnd } = await socketChannel(world().userHome);
+    const probe = `const fs=require('fs');const a=fs.fstatSync(0),b=fs.fstatSync(1);process.stdout.write(JSON.stringify({s0:a.isSocket(),s1:b.isSocket(),same:a.ino===b.ino&&a.dev===b.dev})+'\\n')`;
+    const child = spawn(process.execPath, ['-e', probe], { stdio: [childEnd, childEnd, 'pipe'] });
+    childEnd.destroy(); // the parent keeps no copy of the child's end (spawn_on_channel drops its Command)
+    const ch = socketLines(app);
+    await new Promise((r) => child.on('exit', r));
+    for (let i = 0; i < 40 && ch.lines.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(ch.lines[0]).toEqual({ s0: true, s1: true, same: true });
+    expect(channelKind({ fd: (app as unknown as { _handle: { fd: number } })._handle.fd })).toBe('socket');
+  });
+
+  it.skipIf(NO_TRANSPORT)('spawned as the app spawns it: up → launch → quit → down over the socket, exit 0', async () => {
+    expect(fs.existsSync(CLI)).toBe(true);
+    const w = world();
+    expect(await runDevCommand(['init', '--home', w.devHome], quiet(), { userHome: w.userHome, host: 'mac-1' })).toBe(0);
+    const { app, childEnd } = await socketChannel(w.userHome);
+    const child = spawn(process.execPath, [...APP_NODE_FLAGS, CLI, 'dev', 'up', '--home', w.devHome, '--wrapper'], { env: APP_ENV(w.userHome), stdio: [childEnd, childEnd, 'pipe'] });
+    childEnd.destroy();
+    const exited = new Promise<number | null>((r) => child.on('exit', (c) => r(c)));
+    cleanups.push(() => child.kill('SIGKILL'));
+    let err = '';
+    child.stderr!.setEncoding('utf8').on('data', (s: string) => (err += s));
+    const ch = socketLines(app);
+    await ch.next('up', 45_000);
+    app.write('launch\n');
+    const g = await ch.next('launch');
+    expect(String(g.launchToken)).toMatch(TOKEN_RE);
+    expect(err).not.toContain(String(g.launchToken));
+    app.write('quit\n');
+    await ch.next('down');
+    expect(await exited).toBe(0);
+  }, 90_000);
+
+  it("the app's EOF (a write-half shutdown, the socket stays open) stops the kernel; its down line still arrives", async () => {
+    expect(fs.existsSync(CLI)).toBe(true);
+    const w = world();
+    expect(await runDevCommand(['init', '--home', w.devHome], quiet(), { userHome: w.userHome, host: 'mac-1' })).toBe(0);
+    const { app, childEnd } = await socketChannel(w.userHome);
+    const child = spawn(process.execPath, [...APP_NODE_FLAGS, CLI, 'dev', 'up', '--home', w.devHome, '--wrapper'], { env: APP_ENV(w.userHome), stdio: [childEnd, childEnd, 'pipe'] });
+    childEnd.destroy();
+    const exited = new Promise<number | null>((r) => child.on('exit', (c) => r(c)));
+    cleanups.push(() => child.kill('SIGKILL'));
+    child.stderr!.resume();
+    const ch = socketLines(app);
+    await ch.next('up', 45_000);
+    app.end(); // shutdown(SHUT_WR): gnomon-wrapper close_channel
+    expect(await exited).toBe(0);
+    await ch.next('down');
+  }, 90_000);
 });

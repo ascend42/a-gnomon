@@ -92,7 +92,7 @@
  * estimator yet), the darwin sandboxed e2e rig (G-LCL-06, G-LAW-01c with 6
  * children), `gnomon probe local` as a CLI verb.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -121,7 +121,7 @@ import { modMcpPolicyInput } from '../sandbox/mod-mcp.js';
 import { launchCheck, serverLabel, LocalMcpPool, McpError, McpListCache, serverEnv, type LaunchCheckInput, type LocalMcpServer, type ServerFit } from '../local/mcp-client.js';
 import type { PoolTrust } from '../local/trust-book.js';
 import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
-import type { RunMode } from '@a-company/gnomon-contracts';
+import type { RunMode, TaintCause } from '@a-company/gnomon-contracts';
 import { KERNEL_MCP_SERVER } from '../git/verbs.js';
 import { repoKeyOf } from './repo-hooks.js';
 import { inputHash } from './permission.js';
@@ -373,6 +373,10 @@ interface LocalSession {
    * session — through compaction — and ends only with the session (a new session starts clean).
    */
   tainted?: boolean;
+  /** #session-taint (8.2.4 A3 parity): the causes that already have their one session.tainted row */
+  taintRows?: Set<TaintCause>;
+  /** #session-taint: the row's uuid (a local session has no backend conversation id; minted once at the first taint) */
+  taintUuid?: string;
   /** slice C6'a2-2: the repo skills the kernel staged (sanitized) for this attended session at open (a loop session: none) */
   skills?: StagedSkills;
 }
@@ -2366,7 +2370,7 @@ export class LocalLane {
     if (h.sent || !ran) throw refused('BAD_REQUEST', `${kind}: this result was already sent`, { reason: 'already-sent' });
     if (!key || key.bindHash !== h.bindHash) throw refused('FORBIDDEN', `${kind}: the tool or its server's trust changed since it ran, so this result is not sent`, { reason: 'changed' });
     // tainted FIRST (as a skill run): the result is sent data from here on
-    s.tainted = true;
+    void this.#taintLocal(s, 'local-tool-result');
     const item = this.#queueSend(s, ran, true);
     if (!item) throw refused('FORBIDDEN', `${kind}: the tool or its server's trust changed since it ran, so this result is not sent`, { reason: 'changed' });
     return { hsid: s.hsid, runId, tool: key.tool, policy: 'once', queued: true, bytes: item.row.bytes, cut: item.row.cut, tainted: true };
@@ -2412,6 +2416,19 @@ export class LocalLane {
   }
 
   /** Slice C6'a2-1 (INJECTION PAUSE, founder: whole session): this session ever took in sent tool results or skill text. */
+  /**
+   * #session-taint (8.2.4 A3, parity with the Claude lane): taint `s` NOW (synchronously), then write the cause's one
+   * session.tainted row; a row that fails to append keeps the flag. Never throws.
+   */
+  #taintLocal(s: LocalSession, cause: TaintCause): Promise<void> {
+    s.tainted = true;
+    const rows = (s.taintRows ??= new Set());
+    if (rows.has(cause)) return Promise.resolve();
+    rows.add(cause);
+    const uuid = (s.taintUuid ??= randomUUID());
+    return this.#o.log('session.tainted', { hsid: s.hsid, uuid, cause }, { session: s.hsid }).then(() => undefined, () => undefined);
+  }
+
   #taintedNow(s: LocalSession): boolean {
     return s.tainted === true;
   }
@@ -2470,8 +2487,8 @@ export class LocalLane {
       await row('over-budget', tokens);
       return { hsid: s.hsid, status: 'refused' satisfies SkillRunStatus, why: 'over-budget', via: 'template', tokens, limit, content: `${name} is about ${tokens} tokens, over this session's skill limit of ${limit}.` };
     }
-    // Aegis N1: tainted FIRST, before any await on the send path
-    s.tainted = true;
+    // Aegis N1: tainted FIRST, before any await on the send path (#taintLocal sets the flag synchronously)
+    await this.#taintLocal(s, 'skill-template');
     const sent = await this.#sendTurn(principal, { hsid: s.hsid, text: template, origin: 'kernel' }, { skill: true });
     await row('ran', tokens);
     return { hsid: s.hsid, status: 'ran' satisfies SkillRunStatus, via: 'template', turn: sent.turn, tokens, limit, skillHash };
@@ -2550,6 +2567,59 @@ export class LocalLane {
   }
 
   /** Slice C2': one MCP server of a local session, spawned under the SESSION's own launch plan (its files, its network). */
+  /**
+   * #mcp-outside (mark needs a listing, taint arc §1b): list ONE third-party stdio server for the human's
+   * "This server only reads my machine" mark, through the kernel mcp-client under the SAME server profile a local
+   * session's servers get (modMcpPolicyInput over the session policy, a kernel-made neutral cwd that is its only
+   * readable home path, the session env minus every kernel credential). The listing lands in the daemon's list cache
+   * (#mcp-instructions-pin reads its textHash). Any failure throws: the caller refuses the mark (fail closed).
+   */
+  async listForMark(srv: LocalMcpServer): Promise<void> {
+    if (this.#platform === 'win32') throw new Error('unsupported');
+    if (srv.transport !== 'stdio' || !srv.command || srv.trust === 'first-party' || !srv.launchHash) throw new Error('not a listable server');
+    const hsid = mintHsid();
+    const neutral = path.join(this.#o.home, 'sessions', `${hsidShort(hsid)}-mark-mcp`);
+    fs.mkdirSync(path.dirname(neutral), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(neutral, { mode: 0o700 }); // non-recursive: an existing (planted) dir fails the listing
+    let pool: LocalMcpPool | null = null;
+    try {
+      fs.chmodSync(neutral, 0o500);
+      const neutralReal = fs.realpathSync(neutral);
+      const userHome = this.#userHome();
+      const built = buildSessionEnv({ from: { ...(this.#o.env?.() ?? process.env), HOME: userHome }, hsid, sock: this.#o.sock, sessionKeyPath: path.join(neutral, 'none.key'), identity: this.#identity, path: this.#sessionPath });
+      const check: LaunchCheckInput = { roots: [], cwd: neutral, sessionPath: built.env.PATH, home: userHome };
+      const closure = launchCheck([srv], check);
+      if (closure.servers.length !== 1) throw new Error(closure.refused[0]?.why ?? 'refused');
+      const row = claudeCodePlatform(this.#platform);
+      const userClaudeDir = path.join(userHome, row?.userClaudeDir ?? '.claude');
+      const policy = buildSessionPolicy(modMcpPolicyInput({
+        home: this.#o.home, cwd: neutralReal, userClaudeDir, userClaudeJson: defaultClaudeJson(userClaudeDir), userHome, managedSettingsPaths: row ? managedFiles(row) : [],
+        linkedFolders: this.#o.linkedFolders?.() ?? [], endpointPort: this.#o.endpointPort?.() ?? null, extraDenyWrite: [...this.#o.pathDenies], homeReadable: [], tmpdir: os.tmpdir(),
+      }, { neutralCwd: neutralReal }));
+      const extras: DarwinSessionExtras = { uid: process.getuid?.() ?? 0, tmpdir: built.env.TMPDIR ?? DARWIN_SCREEN_TMP_FALLBACK, home: userHome, roots: [neutralReal], ...(path.isAbsolute(this.#o.sock) ? { agentSockets: [this.#o.sock] } : {}) };
+      const env = serverEnv(built.env, srv.env, LOOP_SESSION_ENV_DROPPED);
+      pool = new LocalMcpPool({
+        servers: closure.servers, repo: neutralReal, cache: this.#mcpCache,
+        spawn: (x) => {
+          const input: SessionLaunchInput = { policy, binaryReal: x.command!, argv: [...(x.args ?? [])], extras, hsid };
+          const plan = this.#o.launchPlan ? this.#o.launchPlan(input) : sessionLaunchPlan(input, this.#platform, this.#o.macosMajor, this.#o.sipEnabled);
+          return spawn(plan.command, plan.args, { cwd: neutral, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+        },
+        track: (child, label) => void this.#o.children.track({ kind: 'mcp-server', child, hsid, name: `mcp:${label}` }).catch(() => undefined),
+      });
+      const ix = await pool.index();
+      if (ix.failed.length) throw new Error(ix.failed[0]!.error);
+    } finally {
+      await pool?.closeAll().catch(() => undefined);
+      try {
+        fs.chmodSync(neutral, 0o700);
+        fs.rmSync(neutral, { recursive: true, force: true });
+      } catch {
+        /* a leftover empty dir is harmless (never reused: the name carries a fresh hsid) */
+      }
+    }
+  }
+
   #spawnMcp(s: LocalSession, srv: LocalMcpServer): ChildProcess {
     const m = s.mcpLaunch;
     if (!m || !srv.command || s.state !== 'running') throw new Error('the session is not running');
@@ -3090,7 +3160,7 @@ export class LocalLane {
   async #sendTurn(principal: string, p: { hsid: string; text: string; permitId?: string; steer?: boolean; source?: 'voice'; voice?: VoiceTurnLink; voiceAttribution?: VoiceAttribution; origin?: 'kernel'; voiceOrigin?: { sentBy: VoiceSentBy } }, o: { skill?: boolean } = {}): Promise<{ turn: string; steered?: boolean }> {
     const s = this.#get(principal, p.hsid);
     // slice C6'a2-2 (founder; Aegis N1): a skill template taints the session before ANY await of the send path
-    if (o.skill) s.tainted = true;
+    if (o.skill) void this.#taintLocal(s, 'skill-template');
     if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) throw refused('NOT_FOUND', 'the session is not running', { reason: 'not-found' });
     if (typeof p.text !== 'string' || p.text.length === 0) throw refused('BAD_REQUEST', 'send takes non-empty text', { reason: 'bad-params' });
     // session.send{steer} (slice 2, §11.5): mid-turn text the child reads at its next step. It joins the IN-FLIGHT
@@ -3163,7 +3233,7 @@ export class LocalLane {
     const note = label({ overCap: fit.dropped, changed: still.dropped });
     s.pendingSend = [];
     if ((sendNow.length || note) && !s.loop) {
-      if (sendNow.length) s.tainted = true;
+      if (sendNow.length) await this.#taintLocal(s, 'local-tool-result');
       for (const x of sendNow) await this.#o.log('tool.result.sent', x.row, { session: s.hsid }).catch(() => undefined);
       data = [...(note ? [note] : []), ...sendNow.map((x) => x.frame)];
     }

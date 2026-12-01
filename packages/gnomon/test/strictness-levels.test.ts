@@ -239,6 +239,14 @@ describe('#strictness-levels: the run-mode seam', () => {
     await r.modes.request(ASK_GUI, { repo: dir, to: 'manual' });
     expect(r.brakes.filter((b) => b.via === 'mode')).toEqual([{ repo: key, to: 'manual', via: 'mode' }]);
   });
+  it('8.2.4 B3: the ceiling is auto-work at L0 only; L1 makes it auto-edits and a repo already in auto-work drops to it', async () => {
+    const r = rig();
+    const key = repoKeyOf([path.resolve('/tmp', 'proj-aw')]);
+    expect(r.modes.repoView(key)).toMatchObject({ level: 'L0', ceiling: 'auto-work' });
+    await r.control.request(ASK_GUI, { repo: key, to: 'L1' });
+    expect(r.modes.repoView(key)).toMatchObject({ level: 'L1', ceiling: 'auto-edits' });
+    expect((await errOf(r.modes.request(ASK_GUI, { repo: key, to: 'auto-work' }))).refusal).toMatchObject({ code: 'FORBIDDEN', data: { reason: 'strictness-mode' } });
+  });
 });
 
 describe('#strictness-cli: local usage checks (nothing is sent)', () => {

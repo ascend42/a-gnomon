@@ -289,7 +289,14 @@ describe('#dimension-mod dim-view (S1.4 §2; G-DDL-03 view row; Aegis A3)', () =
     const second = await w.run('dim.op', { dim, ops: [{ type: 'move', ids: [ulid(1)], dx: 1, dy: 1 }, { type: 'delete', id: ulid(2) }, rectOp(4)] });
     const lim = await w.tool('dim-view', { dim, limit: 2 });
     expect((lim.nodes as unknown[]).length).toBe(2);
-    expect(lim.truncated).toEqual({ nodes: 3 });
+    expect(lim.truncated).toEqual({ nodes: 3, next: 2 });
+    // T-2026-11-29-001: offset reads on from truncated.next; the last page has no truncated
+    const rest = await w.tool('dim-view', { dim, limit: 2, offset: 2 });
+    expect((rest.nodes as Array<{ id: string }>).map((n) => n.id)).toEqual([ulid(4)]);
+    expect(rest.truncated).toBeUndefined();
+    expect([...(lim.nodes as Array<{ id: string }>), ...(rest.nodes as Array<{ id: string }>)].map((n) => n.id)).toEqual(((await w.tool('dim-view', { dim })).nodes as Array<{ id: string }>).map((n) => n.id));
+    expect(((await w.tool('dim-view', { dim, offset: 99 })).nodes as unknown[]).length).toBe(0);
+    for (const offset of [-1, 1.5, '2', 1_000_001]) expect(await w.tool('dim-view', { dim, offset })).toMatchObject({ code: 'args-bad' });
     const ch = await w.tool('dim-view', { dim, since: first.seq });
     expect(ch.changes).toEqual([{ seq: second.seq, by: { cls: 'human', principal: HUMAN }, added: [ulid(4)], updated: [], moved: [ulid(1)], deleted: [ulid(2)] }]);
     expect((ch.nodes as Array<{ id: string }>).map((n) => n.id).sort()).toEqual([ulid(1), ulid(4)].sort());

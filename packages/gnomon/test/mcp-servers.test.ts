@@ -619,6 +619,7 @@ describe('G-MCP-07 #batch-card: several MCP servers on ONE card (founder 2026-10
     // L3
     await m.request(human, MCP_ENABLE_REQUEST, { id: id('keyed'), scope: 'all' });
     expect(raised[1]!.lines[0]).toBe('Turn on MCP server keyed for all your repos');
+    expect(raised[1]!.lines.join('\n')).not.toContain('Use the new words'); // Aegis 824 L6: an enable card's keys are Allow · Deny
     expect(raised[1]!.block?.children.map((c) => c.text)).toEqual(raised[1]!.lines);
   });
 });

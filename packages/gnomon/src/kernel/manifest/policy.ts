@@ -42,7 +42,13 @@
  *     Claude Code saves transcripts and `--resume` works; the rest of
  *     `~/.claude` and `~/.claude.json` stay denied, any other deny inside the
  *     carve-back is re-denied after it (`denyWriteAlways`), and the allow is
- *     withheld (`allowWriteRefused`) if the dir links elsewhere;
+ *     withheld (`allowWriteRefused`) if the dir links elsewhere. With
+ *     `claudeTranscriptScope` (darwin, profile v13, T-2026-10-21-013, probe
+ *     p-projects-writes) the carve is ONLY this session's paths under each
+ *     `projects/<enc>` its cwd encodes to: `<uuid>.jsonl` (literal),
+ *     `<uuid>/**` (subagents, tool-results) and the shared `memory/**`;
+ *     `projects`, `projects/<enc>`, `<uuid>` and `memory` are literal
+ *     re-denied, and a sibling session's transcript stays write-denied;
  *   - session-env (write ALLOW, same pattern, Aegis H1/M1): ONLY this
  *     session's `<userClaudeDir>/session-env/<uuid>/**` (`claudeSessionEnv` =
  *     the backend session uuid, strict format). Claude Code mkdirs
@@ -53,6 +59,10 @@
  *     `session-env` and `session-env/<uuid>` are literal re-denied (neither can
  *     be removed or swapped for a link); siblings stay under the `~/.claude`
  *     deny; withheld (`sessionEnvRefused`) if either links elsewhere;
+ *   - tasks (write ALLOW, the session-env pattern, darwin, profile v14, probe
+ *     p-tasks-writes): ONLY `<userClaudeDir>/tasks/<uuid>/**` (`claudeTasks`),
+ *     the task list TaskCreate / TaskUpdate / TaskList keep per session id;
+ *     `tasks` and `tasks/<uuid>` literal re-denied; withheld (`tasksRefused`);
  *   - git (write, Aegis F9; a spec amendment to §15.5): `.git/hooks/**`,
  *     `.git/config`, `.git/info/**` of the cwd and worktree (and the common
  *     git dir of a linked worktree) — the gitHash inputs;
@@ -112,7 +122,7 @@ export interface PolicyPath {
   path: string;
   match: PathMatch;
   /** why the deny exists (the §15.5 class) */
-  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'worktrees' | 'root' | 'temp' | 'cache' | 'mod-state';
+  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'tasks' | 'worktrees' | 'root' | 'temp' | 'cache' | 'mod-state';
 }
 
 export interface SessionPolicy {
@@ -133,7 +143,9 @@ export interface SessionPolicy {
   denyWrite: PolicyPath[];
   /**
    * TD-2026-10-19-814 item 1 (probe p-resume, darwin): writes carved back out of denyWrite, rendered AFTER it (last
-   * match wins). Only ever `<userClaudeDir>/projects` (subpath) — Claude Code's transcripts, so `--resume` works —
+   * match wins). Only ever `<userClaudeDir>/projects` (subpath) — Claude Code's transcripts, so `--resume` works; with
+   * `claudeTranscriptScope` (T-2026-10-21-013) instead only `projects/<enc>/<uuid>.jsonl` (literal), `projects/<enc>/<uuid>`
+   * and `projects/<enc>/memory` (subpath) —
    * and `<userClaudeDir>/session-env/<uuid>` (subpath) — THIS session's dir Claude Code creates before any command
    * hook runs (never the whole session-env, Aegis H1) — and only for a Claude session (`claudeTranscripts` / `claudeSessionEnv`). Never an input path: no
    * manifest or caller can name one.
@@ -149,15 +161,18 @@ export interface SessionPolicy {
    */
   writeAllow?: PolicyPath[];
   /**
-   * re-denied AFTER allowWrite so the carve-back reopens nothing else: each allowWrite root itself (literal — it can
-   * be neither removed, renamed nor replaced; Aegis M1), the denyWrite entries inside it, and the steering regexes
-   * re-rooted at it (Aegis L3)
+   * re-denied AFTER allowWrite so the carve-back reopens nothing else: each subpath allowWrite root itself (literal — it
+   * can be neither removed, renamed nor replaced; Aegis M1; a literal allow, the transcript file, is not re-denied), the
+   * transcript scope's `projects` and `projects/<enc>` dirs (literal, T-2026-10-21-013), the denyWrite entries inside
+   * it, and the steering regexes re-rooted at it (Aegis L3)
    */
   denyWriteAlways: PolicyPath[];
   /** why the transcript carve-back was withheld (fail closed: no allow), when `claudeTranscripts` asked for it */
   allowWriteRefused?: string;
   /** why the session-env carve-back was withheld (fail closed: no allow), when `claudeSessionEnv` asked for it */
   sessionEnvRefused?: string;
+  /** v14: why the task-list carve-back was withheld (fail closed: no allow), when `claudeTasks` asked for it */
+  tasksRefused?: string;
   /** TD-2026-10-27-833: why the mcpStateDir carve-back was withheld */
   mcpStateRefused?: string;
   /** T-2026-11-28-004 (#mod-mcp-relay): why the modTmpDir carve-back was withheld (absent from every session policy) */
@@ -236,6 +251,20 @@ export interface SessionPolicyInput {
    */
   claudeTranscripts?: boolean;
   /**
+   * T-2026-10-21-013 (profile v13, probe p-projects-writes): narrow the transcript carve to THIS session. With it,
+   * `claudeTranscripts` carves only, for each distinct `projects/<enc>` the `cwds` encode to (Claude Code's encoding:
+   * every non-alphanumeric → `-`): `<enc>/<uuid>.jsonl` (literal: the transcript, appended), `<enc>/<uuid>` (subpath:
+   * subagent transcripts, large tool results) and `<enc>/memory` (subpath: auto-memory, shared by every session of
+   * that cwd — a stated residual). A sibling session's transcript, and any new file in `<enc>`, stay write-denied.
+   * `projects`, `projects/<enc>`, `<enc>/<uuid>` and `<enc>/memory` are literal re-denied (none can be removed,
+   * renamed or swapped for a link); the supervisor pre-creates them (ensureTranscriptScope). A fork carves its NEW
+   * uuid only: the old transcript is read, never written. Withheld (allowWriteRefused), all or nothing, on a
+   * malformed uuid, no cwd, a relative cwd, an encoding over CLAUDE_PROJECT_ENC_MAX (Claude Code is believed to shorten longer names; unmeasured), any
+   * path resolving anywhere but its own place under `realpath(userClaudeDir)/projects`, or another deny covering it.
+   * Absent (win32; a caller with no uuid): the whole `projects` carve as before.
+   */
+  claudeTranscriptScope?: { uuid: string; cwds: readonly string[] };
+  /**
    * T-2026-10-21 (hooks fix; Aegis H1/M1 rework): the backend session uuid (`--session-id` / `--resume`) of a Claude
    * Code session — carve ONLY `<userClaudeDir>/session-env/<uuid>` back out of the `~/.claude` write deny. Claude Code
    * creates `session-env/<session-id>/` before it runs ANY command hook; with it denied, every hook fails with
@@ -247,6 +276,16 @@ export interface SessionPolicyInput {
    * realpath is not exactly `realpath(userClaudeDir)/session-env/<uuid>`, or another write deny covers it.
    */
   claudeSessionEnv?: string;
+  /**
+   * Session profile v14 (probe p-tasks-writes, Claude Code 2.1.333): the backend session uuid of a darwin Claude
+   * session — carve ONLY `<userClaudeDir>/tasks/<uuid>` back out of the `~/.claude` write deny. TaskCreate /
+   * TaskUpdate / TaskList (TodoWrite's replacement) keep the session's task list in `tasks/<session-id>/` (`.lock`,
+   * `.highwatermark`, `<n>.json`); denied, every task call failed with ENOENT on `.lock`. Same shape and rules as
+   * `claudeSessionEnv`: a strict uuid, `tasks` and `tasks/<uuid>` literal re-denied, siblings stay denied, withheld
+   * (tasksRefused) on a malformed uuid, a realpath anywhere but `realpath(userClaudeDir)/tasks/<uuid>`, or another
+   * deny covering it. The supervisor passes it only after `claudeTasksInput` pre-created both dirs (transcript-dir.ts).
+   */
+  claudeTasks?: string;
   /**
    * #git-verbs (T-2026-10-23-002): the session may work in kernel-made worktrees under `<root>/.gnomon/worktrees/<name>`
    * (git.worktree.add runs outside the sandbox). Ordinary files there stay writable (they are under the root); what
@@ -326,8 +365,18 @@ export function userTempRoot(tmpdir: string): string {
 
 /** The one write carve-back (TD-2026-10-19-814): Claude Code's transcript dir, relative to the user Claude dir. */
 export const CLAUDE_TRANSCRIPTS_REL = 'projects';
+/** T-2026-10-21-013: the auto-memory dir inside a `projects/<enc>` dir (probe p-projects-writes: mkdir'd at session start). */
+export const CLAUDE_MEMORY_REL = 'memory';
+/** T-2026-10-21-013: the longest `projects/<enc>` name the scoped carve accepts (Claude Code is believed to shorten longer ones; unmeasured). */
+export const CLAUDE_PROJECT_ENC_MAX = 200;
+/** Claude Code's `projects/<enc>` name for a cwd: every character but A-Z, a-z, 0-9 becomes `-` (probe p-projects-writes). */
+export function claudeProjectEnc(cwd: string): string {
+  return cwd.replace(/[^A-Za-z0-9]/g, '-');
+}
 /** The second write carve-back: Claude Code's per-session hook environment dir, relative to the user Claude dir. */
 export const CLAUDE_SESSION_ENV_REL = 'session-env';
+/** v14 (probe p-tasks-writes): Claude Code's per-session task-list dir (`tasks/<session-id>/`), relative to the user Claude dir. */
+export const CLAUDE_TASKS_REL = 'tasks';
 /** The only session id shape the session-env carve-back accepts (lowercase RFC 4122, as `randomUUID()` mints). */
 export const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -405,6 +454,20 @@ export const PERSISTENCE_PATHS: ReadonlyArray<{ rel: string; match: PathMatch }>
   // Aegis M (TD-2026-10-21-077): ~/.local/bin is on every session's PATH ahead of /usr/bin — a planted `ls`/`git`
   // there would run in a later session's auto-passed read-only command with no card
   { rel: '.local/bin', match: 'subpath' },
+  // 8.2.4 chunk B0 (Aegis, T-2026-11-29-009): package-manager and fetch-tool configs a later command reads with the
+  // human's trust (a registry, a proxy, a script hook, a credential helper, an env loader): never session-writable
+  { rel: '.npmrc', match: 'literal' },
+  { rel: '.yarnrc', match: 'literal' },
+  { rel: '.yarnrc.yml', match: 'literal' },
+  { rel: '.bunfig.toml', match: 'literal' },
+  { rel: '.cargo/config', match: 'literal' },
+  { rel: '.cargo/config.toml', match: 'literal' },
+  { rel: '.config/pip', match: 'subpath' },
+  { rel: '.pip', match: 'subpath' },
+  { rel: '.gemrc', match: 'literal' },
+  { rel: '.curlrc', match: 'literal' },
+  { rel: '.wgetrc', match: 'literal' },
+  { rel: '.config/direnv', match: 'subpath' },
 ]);
 
 /** Realpath the longest existing prefix of `p` and append the rest. */
@@ -599,7 +662,40 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     allowWrite.push({ path: real, match: 'subpath', class: cls });
     return undefined;
   };
-  const allowWriteRefused = inp.claudeTranscripts ? carve(CLAUDE_TRANSCRIPTS_REL, 'transcripts', 'transcript') : undefined;
+  // T-2026-10-21-013: the scoped transcript carve (all or nothing) and the dirs it literal-denies after the allow
+  const transcriptGuards: PolicyPath[] = [];
+  const carveTranscriptScope = (scope: { uuid: string; cwds: readonly string[] }): string | undefined => {
+    if (!SESSION_UUID_RE.test(scope.uuid)) return `transcript uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(scope.uuid).slice(0, 60)})`;
+    if (!scope.cwds.length || scope.cwds.some((c) => typeof c !== 'string' || !path.isAbsolute(c))) return 'transcript scope needs at least one absolute cwd';
+    const encs = [...new Set(scope.cwds.map(claudeProjectEnc))];
+    const long = encs.find((e) => e.length > CLAUDE_PROJECT_ENC_MAX);
+    if (long) return `the cwd encodes to a projects dir name over ${CLAUDE_PROJECT_ENC_MAX} characters (${long.length})`;
+    const projectsWant = path.join(claudeReal, CLAUDE_TRANSCRIPTS_REL);
+    if (realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL)) !== projectsWant) return `transcript dir resolves outside the user Claude dir (${realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL))})`;
+    const allows: PolicyPath[] = [];
+    const guards: PolicyPath[] = [{ path: projectsWant, match: 'literal', class: 'transcripts' }];
+    for (const enc of encs) {
+      const parts: Array<{ rel: string[]; match: PathMatch }> = [
+        { rel: [enc], match: 'literal' },
+        { rel: [enc, `${scope.uuid}.jsonl`], match: 'literal' },
+        { rel: [enc, scope.uuid], match: 'subpath' },
+        { rel: [enc, CLAUDE_MEMORY_REL], match: 'subpath' },
+      ];
+      for (const x of parts) {
+        const want = path.join(projectsWant, ...x.rel);
+        const real = realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL, ...x.rel));
+        if (real !== want) return `transcript path ${x.rel.join('/')} resolves outside its place under the user Claude dir (${real})`;
+        const other = denyWrite.filter((d) => d.match !== 'steering' && d.match !== 'dep-steering' && !(d.match === 'subpath' && d.path === claudeReal) && covers(d, real));
+        if (other.length) return `transcript path ${x.rel.join('/')} is covered by another write deny (${other.map((d) => `${d.class}:${d.match}:${d.path}`).join(', ')})`;
+        if (x.rel.length === 1) guards.push({ path: want, match: 'literal', class: 'transcripts' });
+        else allows.push({ path: want, match: x.match, class: 'transcripts' });
+      }
+    }
+    allowWrite.push(...allows);
+    transcriptGuards.push(...guards);
+    return undefined;
+  };
+  const allowWriteRefused = !inp.claudeTranscripts ? undefined : inp.claudeTranscriptScope ? carveTranscriptScope(inp.claudeTranscriptScope) : carve(CLAUDE_TRANSCRIPTS_REL, 'transcripts', 'transcript');
   // TD-2026-10-27-833: the staged Paradigm server's per-session global dir (strict shape; realpath must be exactly it)
   let mcpStateRefused: string | undefined;
   if (inp.mcpStateDir !== undefined) {
@@ -630,18 +726,29 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     : !SESSION_UUID_RE.test(sessionEnvUuid) ? `session-env uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(sessionEnvUuid).slice(0, 60)})`
     : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_SESSION_ENV_REL)) !== path.join(claudeReal, CLAUDE_SESSION_ENV_REL) ? 'session-env dir resolves outside the user Claude dir'
     : carve(path.join(CLAUDE_SESSION_ENV_REL, sessionEnvUuid), 'session-env', 'session-env');
+  // v14: the task-list carve-back, the session-env rules (this session's tasks/<uuid> only; tasks itself re-denied below)
+  const tasksUuid = inp.claudeTasks;
+  const tasksRefused =
+    tasksUuid === undefined ? undefined
+    : !SESSION_UUID_RE.test(tasksUuid) ? `tasks uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(tasksUuid).slice(0, 60)})`
+    : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TASKS_REL)) !== path.join(claudeReal, CLAUDE_TASKS_REL) ? 'tasks dir resolves outside the user Claude dir'
+    : carve(path.join(CLAUDE_TASKS_REL, tasksUuid), 'tasks', 'tasks');
   // Aegis M1: the carve-back root itself is re-denied (literal): its children match on their own paths, so transcripts
   // are still written, but `projects` cannot be removed, renamed or swapped for a link (a link there would redirect
   // the user's own unsandboxed Claude Code). Aegis L3: a steering regex whose root holds the carve-back is re-rooted
   // AT it (the original regex would also match `~/.claude` itself and re-close the whole allow); one rooted inside it
   // is re-denied as is. The supervisor creates `projects` before the spawn, so the literal never names a missing dir.
   const steeringAgain = denyWrite.flatMap((d) =>
-    d.match !== 'steering' ? [] : allowWrite.flatMap((a): PolicyPath[] => (within(a.path, d.path) ? [{ path: a.path, match: 'steering', class: d.class }] : within(d.path, a.path) ? [d] : [])),
+    d.match !== 'steering' ? [] : allowWrite.filter((a) => a.match === 'subpath').flatMap((a): PolicyPath[] => (within(a.path, d.path) ? [{ path: a.path, match: 'steering', class: d.class }] : within(d.path, a.path) ? [d] : [])),
   );
   const denyWriteAlways = uniq([
-    ...allowWrite.map((a): PolicyPath => ({ path: a.path, match: 'literal', class: a.class })),
+    ...allowWrite.filter((a) => a.match === 'subpath').map((a): PolicyPath => ({ path: a.path, match: 'literal', class: a.class })),
+    // T-2026-10-21-013: the scoped transcript carve's `projects` and `projects/<enc>` dirs (never removed, renamed or swapped)
+    ...transcriptGuards,
     // Aegis M1: the session-env dir itself stays a literal deny too (it cannot be removed, renamed or swapped)
     ...(allowWrite.some((a) => a.class === 'session-env') ? [{ path: path.join(claudeReal, CLAUDE_SESSION_ENV_REL), match: 'literal' as const, class: 'session-env' as const }] : []),
+    // v14: and the tasks dir (a sibling session's task list can be neither written, removed nor swapped)
+    ...(allowWrite.some((a) => a.class === 'tasks') ? [{ path: path.join(claudeReal, CLAUDE_TASKS_REL), match: 'literal' as const, class: 'tasks' as const }] : []),
     ...denyWrite.filter((d) => d.match !== 'steering' && allowWrite.some((a) => d.path !== a.path && within(d.path, a.path))),
     ...steeringAgain,
   ]);
@@ -661,6 +768,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     writeAllow,
     ...(allowWriteRefused ? { allowWriteRefused } : {}),
     ...(sessionEnvRefused ? { sessionEnvRefused } : {}),
+    ...(tasksRefused ? { tasksRefused } : {}),
     ...(mcpStateRefused ? { mcpStateRefused } : {}),
     ...(modTmpRefused ? { modTmpRefused } : {}),
     denyLoopbackPorts: inp.endpointPort === null ? [] : [inp.endpointPort],

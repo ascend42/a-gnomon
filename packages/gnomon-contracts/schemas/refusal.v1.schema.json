@@ -337,7 +337,10 @@
             "too-large",
             "card-pending",
             "partial",
-            "live"
+            "live",
+            "changed-since-shown",
+            "seed-changed",
+            "unavailable"
           ],
           "x-gnomon-additive": true
         },

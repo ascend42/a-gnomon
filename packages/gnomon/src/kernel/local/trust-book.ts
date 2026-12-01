@@ -61,6 +61,24 @@ export function toolsHashOf(tools: ReadonlyArray<Record<string, unknown>>): stri
   }
 }
 
+/**
+ * #mcp-instructions-pin (taint arc §1d): textHash = sha256(canonical({instructions, tools: [{name, description}] sorted
+ * by name})): the words a server puts in front of the agent (its initialize instructions and its tool descriptions),
+ * which toolsHash leaves out. A changed textHash holds a third-party server back from the session until re-pinned.
+ */
+export const TEXT_INSTRUCTIONS_MAX = 64 * 1024;
+export function textHashOf(instructions: unknown, tools: ReadonlyArray<Record<string, unknown>>): string {
+  const rows = tools
+    .filter((t) => typeof t.name === 'string')
+    .map((t) => ({ name: t.name as string, description: typeof t.description === 'string' ? t.description : null }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  try {
+    return sha256Tagged(canonicalJson({ instructions: typeof instructions === 'string' ? instructions : null, tools: rows }));
+  } catch {
+    return sha256Tagged(`unhashable:${randomBytes(16).toString('hex')}`);
+  }
+}
+
 /** The trust binding of one listed server. */
 export function bindingOf(b: { id: string; launchHash: string; pluginVersion: string | null; toolsHash: string }): string {
   return sha256Tagged(canonicalJson({ id: b.id, launchHash: b.launchHash, pluginVersion: b.pluginVersion, toolsHash: b.toolsHash }));

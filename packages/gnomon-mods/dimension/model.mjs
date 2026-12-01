@@ -64,6 +64,8 @@ export const COUNT_PAIRS = 32;
 /** `dim-view`: nodes listed by default and at most; change entries a `since` answer lists. */
 export const VIEW_LIMIT = 200;
 export const VIEW_LIMIT_MAX = 500;
+/** T-2026-11-29-001: the most a `dim-view` offset may be (a board holds far fewer marks; bounded so input stays closed). */
+export const VIEW_OFFSET_MAX = 1_000_000;
 export const CHANGES_MAX = 64;
 
 /** Dimensions one home may hold (the index lives in mod state, 1 MiB in all). */
@@ -615,7 +617,7 @@ export function toolActorOf(relayedFor) {
 }
 
 export const TOOL_INPUT = Object.freeze({
-  'dim-view': Object.freeze(['dim', 'since', 'limit']),
+  'dim-view': Object.freeze(['dim', 'since', 'limit', 'offset']),
   'dim-draw': Object.freeze(['dim', 'ops', 'opId', 'base']),
   // S1.4 E2: the agent's undo of one change-set it was shown (`of`, as a dim-view changes entry's `set` names it)
   'dim-undo': Object.freeze(['dim', 'of', 'ids', 'opId']),
@@ -643,8 +645,12 @@ export function readToolInput(tool, input) {
     if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { code: 'args-bad' };
     const limit = own(a, 'limit');
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > VIEW_LIMIT_MAX)) return { code: 'args-bad' };
+    // T-2026-11-29-001: offset = how many marks (in z order) to skip, so marks past a limit or a byte cut can be read
+    const offset = own(a, 'offset');
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > VIEW_OFFSET_MAX)) return { code: 'args-bad' };
     if (since !== undefined) out.since = since;
     out.limit = limit ?? VIEW_LIMIT;
+    out.offset = offset ?? 0;
     return { args: out };
   }
   const opId = own(a, 'opId');
@@ -823,7 +829,9 @@ function strokeView(n) {
 /**
  * The `dim-view` answer from a fold: `dimViewOf` (bounded `by`, carried-through fields left out, stored values
  * re-checked), strokes as a count and a box, at most `limit` nodes in z order (`truncated` says how many there
- * are), or only the `touched` ids when a change list is answered. Appends nothing.
+ * are), or only the `touched` ids when a change list is answered. Appends nothing. T-2026-11-29-001: `offset` skips
+ * that many marks first; when marks remain after the ones sent (past `limit` or the byte cut), `truncated` is
+ * `{nodes: <all>, next}` and `next` is the offset that reads on from there.
  */
 export function viewAnswer(state, o) {
   const v = dimViewOf(state);
@@ -859,7 +867,8 @@ export function viewAnswer(state, o) {
   const hands = [];
   const keys = new Map();
   const nodes = [];
-  for (const n of pick.slice(0, o.limit)) {
+  const from = Math.min(o.offset ?? 0, pick.length);
+  for (const n of pick.slice(from, from + o.limit)) {
     const added = [];
     const ix = (by) => {
       const k = JSON.stringify([by.cls, by.principal, by.agent ?? null]);
@@ -892,7 +901,7 @@ export function viewAnswer(state, o) {
     legend: v.legend,
     selection: o.selection,
     ...(changes !== undefined ? { changes } : {}),
-    ...(pick.length > nodes.length ? { truncated: { nodes: pick.length } } : {}),
+    ...(from + nodes.length < pick.length ? { truncated: { nodes: pick.length, next: from + nodes.length } } : {}),
   };
 }
 

@@ -76,6 +76,8 @@ components:
       override is in the closed row and an override is marked on the line;
       loop.trusted by ('root' or a principal) and requestedBy are principal
       ids of at most 128 chars;
+      Helper 1.12.0 (TD-2026-11-30-560, G-HLP-05, G-HLP-06): the op
+      wrapper.identity (#wrapper-identity, WrapperIdentity.swift), caller-checked;
       Helper 1.11.0 (TD-2026-10-29-746/-894/-340, G-HLP-03, G-HLP-04): the
       caller check (Caller.swift: LOCAL_PEERTOKEN on stdin, the unchanged
       parent, the hardcoded gnomon.kernel requirement with kSecCSStrictValidate,
@@ -115,6 +117,36 @@ components:
     path: darwin/Sources/gnomon-helper/
     type: module
     tags: [gnomon, helper, native, swift, paradigm-8, secure-enclave, m1.3]
+  wrapper-identity:
+    description: >-
+      Helper 1.12.0 (TD-2026-11-30-560 F8/F9, arky-8.2.4-plan.md §C step 3,
+      G-HLP-05, G-HLP-06; mechanics proven by probe P-C1 p16-wrapper-peertoken).
+      Is the verified kernel the child of the signed Gnomon.app? In `serve`
+      only, main.swift takes fd 3 first thing: if it is a socket (the kernel's
+      wrapper channel, a socketpair, passed down in --wrapper mode) it reads
+      LOCAL_PEERTOKEN once, records the kernel's e_ppid, and closes fd 3; it
+      never reads the channel. The op `wrapper.identity` answers only after
+      caller.require() with {identity: {ok:true, identifier, teamId, cdhash,
+      pid} | {ok:false, why}} (nested: the reply envelope owns `ok`). The rule
+      (wrapperVerdict, pure, driven by facts in WrapperIdentityTests): token pid
+      == the verified kernel's e_ppid, never 1 (orphaned), unchanged from
+      startup through after the check (ppid-changed); not ad-hoc; strict
+      SecCodeCheckValidity by audit token (pidversion-bound) against
+      kernelRequirementBase and identifier "gnomon.wrapper" ("gnomon.wrapper.dev"
+      only in a -DGNOMON_HELPER_DEV helper, else dev-identifier); hardened
+      runtime and no get-task-allow (runtime-flags); no
+      disable-library-validation or allow-dyld-environment-variables
+      (entitlements). `why` is WRAPPER_IDENTITY_REASONS (gnomon-contracts
+      event.ts) minus helper-old, which only the kernel says. The kernel
+      (C3) asks it from HELPER_OP_MIN `wrapper.identity` = 1.12.0.
+    path: darwin/Sources/gnomon-helper/WrapperIdentity.swift
+    type: feature
+    tags: [gnomon, helper, swift, security, code-signing, wrapper, 8.2.4]
+    signals: ["!wrapper.identity"]
+    flows: ["$wrapper-identity-arm"]
+    oracles: [G-HLP-05, G-HLP-06]
+    tests:
+      - darwin/Tests/gnomon-helper-tests/WrapperIdentityTests.swift
   gnomon-helper-win32:
     description: >-
       The Windows platform helper (Rust, windows-sys, P8-D71; W2). gnomon-helper.exe

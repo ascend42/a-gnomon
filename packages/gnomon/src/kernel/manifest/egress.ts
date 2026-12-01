@@ -84,3 +84,12 @@ export function checkEgressHost(raw: unknown): EgressVerdict {
   if (PRIVATE_NAME_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`))) return { ok: false, host: h, why: 'private-name' };
   return { ok: true, host: h };
 }
+
+/**
+ * #session-egress (8.2.4 D4, arky-d4-plan §2e + Addendum 4): the only hosts the claude process itself may reach through
+ * a guarded session's egress proxy (policy rule 1). Exact names, no wildcards. `api.anthropic.com` is the API (and the
+ * WebFetch domain check, flags and telemetry); `platform.claude.com` is the OAuth refresh. `claude.ai` is NOT here: the
+ * p-netguard probe never saw it contacted (haiku), so it stays out until a probe shows it is needed. Data, not code: a
+ * new host is added here only when it is Anthropic-owned and not model-writable.
+ */
+export const GUARD_API_HOSTS: readonly string[] = Object.freeze(['api.anthropic.com', 'platform.claude.com']);

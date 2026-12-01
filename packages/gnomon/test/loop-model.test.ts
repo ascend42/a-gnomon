@@ -223,7 +223,11 @@ describe('the loop-origin clamp', () => {
     // is a production loop origin, which owes its own test through that path (Aegis ruling 2).
     const seam = 'if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };';
     expect(src.split(seam).length - 1).toBe(1);
-    expect(src.replace(seam, '')).not.toMatch(/loopOrigin\s*[:=][^?]/);
+    // 8.2.4 #net-guard: the guarded respawn (carryGuarded) carries the SAME session's origin to its new process (same
+    // hsid and uuid); it mints none, so it is not a production loop origin
+    const carry = 'if (from.loopOrigin !== undefined) to.loopOrigin = from.loopOrigin;';
+    expect(src.split(carry).length - 1).toBe(1);
+    expect(src.replace(seam, '').replace(carry, '')).not.toMatch(/loopOrigin\s*[:=][^?]/);
     for (const m of ['mode:auto-edits', 'mode:read-only', 'mode:ask:read-only', 'rule:']) expect(loopClampAllows(m, undefined)).toBe(false);
   });
 

@@ -29,7 +29,12 @@ import { RUN_MODES, type RunMode } from '@a-company/gnomon-contracts';
 
 export { RUN_MODES, type RunMode };
 
-const RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2 });
+const RANK: Readonly<Record<RunMode, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
+/**
+ * 8.2.4 GUI chunk (Luna §2): auto-work is the menu's fourth entry, after auto-edits, only when the kernel offers it
+ * (`autoWorkOffer`); it is never in the ⇧Tab cycle (nextRunMode), so a keystroke never lands on it.
+ */
+const MENU_MODES: readonly RunMode[] = RUN_MODES;
 
 export function isRunMode(v: unknown): v is RunMode {
   return (RUN_MODES as readonly unknown[]).includes(v);
@@ -53,6 +58,8 @@ export interface SessionModeView {
   pendingCardId: string | null;
   /** TD-2026-10-23-939 follow-up: in ask, the id of the repo's standing "edits in this repo" always rule (revocable), else null */
   editsByRule?: string | null;
+  /** the session's folder (status.runModes.sessions[].cwd), when the kernel says it */
+  cwd?: string | null;
 }
 
 /** The focused session's mode from `status.runModes.sessions[]`, or null (unknown session, older kernel, no status). */
@@ -79,6 +86,7 @@ export function sessionModeOf(status: unknown, hsid: string | null): SessionMode
       level: typeof o.level === 'string' ? o.level : null,
       pendingCardId: typeof o.pendingCardId === 'string' ? o.pendingCardId : null,
       ...(typeof o.editsByRule === 'string' ? { editsByRule: o.editsByRule } : {}),
+      ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}),
     };
   }
   return null;
@@ -138,17 +146,78 @@ export const MODE_HELP: Readonly<Record<RunMode, string>> = Object.freeze({
   manual: 'writes and commands wait on an approved plan',
   ask: 'every write and command raises a card',
   'auto-edits': 'file edits in this folder pass with no card; commands, network and protected files still ask',
+  // Luna 8.2.4 §2
+  'auto-work': 'as auto-edits, and tests, builds, lint and type checks run with no card · contained: no network, can’t change package.json or other protected files',
 });
 
-export function menuEntries(v: SessionModeView, scope: ModeScope = defaultScope(v)): Array<{ mode: RunMode; current: boolean; disabled: boolean; note: string }> {
-  return RUN_MODES.map((mode) => {
+/** status.autoWork as the menu reads it (fail safe: anything unreadable is "not available"). */
+export function autoWorkAvailable(status: unknown): boolean {
+  if (!status || typeof status !== 'object') return false;
+  const a = (status as { autoWork?: unknown }).autoWork;
+  return !!a && typeof a === 'object' && (a as { available?: unknown }).available === true;
+}
+
+/**
+ * Is a folder path the user's home, a folder above it, or `/` (the kernel refuses auto-edits and auto-work there, Aegis
+ * M3)? The page has no home path, so this reads the path's shape: `/`, `/Users`, `/Users/<name>`, `/home/<name>`. The
+ * kernel's refusal stays the boundary; this only picks the menu's words.
+ */
+export function homeShaped(dir: string | null): boolean {
+  if (!dir) return false;
+  const d = dir.replace(/\/+$/, '') || '/';
+  return d === '/' || /^\/(Users|home)(\/[^/]+)?$/.test(d);
+}
+
+export type AutoWorkOffer = { kind: 'hidden' } | { kind: 'shown' } | { kind: 'disabled'; note: string };
+
+/**
+ * T3 (still open with the founder; built Luna's recommended way). ONE isolated branch, so it is easy to flip: hidden
+ * where the kernel does not offer auto-work (off macOS, or no contained sandbox); on macOS, in the home folder or a
+ * folder above strictness L0, shown DISABLED with its reason. Flip T3_DISABLED_WITH_REASON to false to hide it there too.
+ */
+export const T3_DISABLED_WITH_REASON = true;
+export const AUTO_WORK_OFF_HOME = 'off in your home folder';
+export const autoWorkOffL0 = (level: string | null): string => `only at strictness L0 · this folder is at ${level ?? 'no level yet'}`;
+export function autoWorkOffer(v: Pick<SessionModeView, 'cwd' | 'level'>, available: boolean): AutoWorkOffer {
+  if (!available) return { kind: 'hidden' };
+  const why = homeShaped(v.cwd ?? null) ? AUTO_WORK_OFF_HOME : v.level !== 'L0' ? autoWorkOffL0(v.level) : null;
+  if (why === null) return { kind: 'shown' };
+  return T3_DISABLED_WITH_REASON ? { kind: 'disabled', note: why } : { kind: 'hidden' };
+}
+
+/**
+ * Mika M5 (menu.run_mode_824 auto_work_disabled): the kernel enters auto-work from auto-edits only (run-mode.ts
+ * autoWorkStepRefusal, measured from the scope's own chosen mode), so from manual or ask the row is disabled and says
+ * why; it is never offered as a loosen the kernel always refuses. The T3 reasons (home, level) come first.
+ */
+export const AUTO_WORK_FROM_AUTO_EDITS = 'from auto-edits only · choose auto-edits first';
+export function autoWorkStepOff(from: RunMode): string | null {
+  return from === 'manual' || from === 'ask' ? AUTO_WORK_FROM_AUTO_EDITS : null;
+}
+
+/** Luna §2: a loosen note when today's standing grant already covers the step. */
+export const GRANT_COVERS = 'today’s grant covers it';
+
+export interface MenuOpts {
+  /** autoWorkOffer for this session (absent ⇒ hidden) */
+  autoWork?: AutoWorkOffer;
+  /** the loosening steps a live standing grant covers for this folder (e.g. `mode.loosen:auto-work`) */
+  grantCovers?: ReadonlySet<string>;
+}
+
+export function menuEntries(v: SessionModeView, scope: ModeScope = defaultScope(v), o: MenuOpts = {}): Array<{ mode: RunMode; current: boolean; disabled: boolean; note: string }> {
+  const aw = o.autoWork ?? { kind: 'hidden' };
+  return MENU_MODES.filter((m) => m !== 'auto-work' || aw.kind !== 'hidden' || v.chosen === 'auto-work').map((mode) => {
     const c = planFor(v, mode, scope);
+    // T3: the folder rules auto-work out (home, above L0): its own reason, not the ceiling's
+    const off = mode === 'auto-work' && c.kind !== 'same' ? (aw.kind === 'disabled' ? aw.note : autoWorkStepOff(scope === 'repo' ? v.repoMode : v.chosen)) : null;
+    const covered = c.kind === 'loosen' && o.grantCovers?.has(`mode.loosen:${mode}`) === true;
     return {
       mode,
       current: c.kind === 'same',
-      disabled: c.kind === 'blocked',
+      disabled: off !== null || c.kind === 'blocked',
       // Mika 2026-10-23: while an "edits in this repo" rule stands, ask's line says so (else it claims every write asks)
-      note: c.kind === 'blocked' ? c.reason : c.kind === 'loosen' ? `${MODE_HELP[mode]} · needs Touch ID` : mode === 'ask' && v.effective === 'ask' && v.editsByRule ? ASK_WITH_EDIT_RULE_HELP : MODE_HELP[mode],
+      note: off ?? (c.kind === 'blocked' ? c.reason : c.kind === 'loosen' ? `${MODE_HELP[mode]} · ${covered ? GRANT_COVERS : 'needs Touch ID'}` : mode === 'ask' && v.effective === 'ask' && v.editsByRule ? ASK_WITH_EDIT_RULE_HELP : MODE_HELP[mode]),
     };
   });
 }
@@ -186,4 +255,5 @@ export function scopeEntries(v: SessionModeView): { heading: string; other: { sc
 }
 
 /** Rows whose arrival changes what status.runModes says (the page re-reads status on them). */
-export const MODE_ROW_KINDS: ReadonlySet<string> = new Set(['approval.mode.set', 'request.mode.set', 'session.open', 'session.exited']);
+// 8.2.4: a pause, a resume and a taint change the run mode key and the `outside text` chip
+export const MODE_ROW_KINDS: ReadonlySet<string> = new Set(['approval.mode.set', 'request.mode.set', 'session.open', 'session.exited', 'auto-work.suspended', 'auto-work.resumed', 'session.tainted']);

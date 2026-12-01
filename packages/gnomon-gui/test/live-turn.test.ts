@@ -11,7 +11,13 @@ import { HeightIndex } from '../src/core/virtual.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const H = 'hsid:v1:01M5E2G1TRBTMST63ZAY9V0W7D';
-const at = (hms: string): string => `2026-10-21T${hms}Z`;
+// Mika 8.2.4: the instants are built from LOCAL parts, so '01:57' reads 01:57 in every zone (the activity line shows
+// local time); TZ is never pinned, so a regression back to the UTC slice fails here
+const at = (hms: string): string => {
+  const [h, m, sec] = hms.split(':');
+  const secs = Number(sec);
+  return new Date(2026, 9, 21, Number(h), Number(m), Math.floor(secs), Math.round((secs % 1) * 1000)).toISOString();
+};
 const ev = (seq: number, hms: string, line: Record<string, unknown>, type: string): Row => ({ seq, kind: 'turn.event', view: 'full', at: at(hms), session: H, payload: { hsid: H, type, seq, line: JSON.stringify(line) } });
 const row = (seq: number, kind: string, hms: string, payload: Record<string, unknown> = {}): Row => ({ seq, kind, view: 'full', at: at(hms), session: H, payload: { hsid: H, ...payload } });
 const echo = (seq: number, hms: string, text: string): Row => ({ seq, kind: 'composer', connId: 'local', session: H, payload: text, at: at(hms) });
@@ -369,10 +375,10 @@ describe('review a11y: the working row', () => {
     const html = readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');
     expect(html).toMatch(/<span id="turn-say" class="sr-only" role="status" aria-live="polite"><\/span>/);
     expect(app).toMatch(/return h\(doc, 'div', \{ class: `trow role-working\$\{open \? ' open' : ''\}` \}, key, list\)/);
-    expect(app).toMatch(/const who = agentLabel\(\) === 'local model' \? 'The local model is' : 'Claude is';\s*const text = `\$\{who\} \$\{workParts\(w\.live, now\)\.aria\}`;/);
+    expect(app).toMatch(/const who = agentLabel\(\) === 'local model' \? 'The local model is' : 'Claude is';\s*const ws = workShown\(w, now\);\s*const text = ws\.say \?\? `\$\{who\} \$\{ws\.aria\}`;/);
     expect(app).toMatch(/const SAY_HOLD_MS = 2000;/);
     // the key: a button with aria-expanded, its words in title; the list is a plain labelled list, step clocks aria-hidden
-    expect(app).toMatch(/class: 'work-key', role: 'button', tabindex: '0', 'aria-expanded': String\(open\), 'data-act': k, 'data-item': it\.key, title: w\.label/);
+    expect(app).toMatch(/class: `work-key\$\{it\.held \? ' held' : ''\}`, role: 'button', tabindex: '0', 'aria-expanded': String\(open\), 'data-act': k, 'data-item': it\.key, title: w\.title/);
     expect(app).toMatch(/h\(doc, 'ol', \{ class: 'steps', 'data-item': it\.key, 'aria-label': "This turn's steps" \}/);
     expect(app).not.toMatch(/role: 'log'/);
     expect(app).toMatch(/class: 'step-clock', 'data-since': st\.since, 'aria-hidden': 'true'/);

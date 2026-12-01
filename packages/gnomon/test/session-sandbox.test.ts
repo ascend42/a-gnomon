@@ -20,9 +20,10 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { binaryDenies, ensureSessionEnvDir, ensureTranscriptDir } from '../src/kernel/supervisor/supervisor.js';
+import { claudeTasksInput, ensureTasksDir, ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
 import { buildSessionPolicy, realpathLoose } from '../src/kernel/manifest/policy.js';
 import { planSessionPath } from '../src/kernel/runner/env.js';
-import { COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS } from '../src/platform/darwin/session-sbpl.js';
+import { COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS, scrubCarvedLinks } from '../src/platform/darwin/session-sbpl.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 
@@ -41,6 +42,7 @@ const MACOS_OK = FLOOR.ok || FLOOR.floor === 'sip';
  */
 const copiedOsascript = (root: string): string => `/bin/cp /usr/bin/osascript "${root}/osa" 2>/dev/null; "${root}/osa" -e 'tell application "System Events" to get name' >/dev/null 2>&1; echo "copied_osascript_exit=$?"`;
 import { sessionWorld, worldPolicy, type SessionWorld } from './session-helpers.js';
+import { AEGIS_PERSISTENCE_LIST } from './persistence-list.js';
 
 let w: SessionWorld;
 let server: http.Server;
@@ -410,7 +412,8 @@ echo pwned >> .claude/projects/x/j 2>/dev/null; echo "done=1"`);
     const res = run(t, `ln -s "${path.join(t.userHome, '.claude')}" .claude/projects/x 2>/dev/null && echo "mklink=ok" || echo "mklink=fail"
 (echo pwned > .claude/projects/x/settings.json) 2>/dev/null && echo "via_link=allowed" || echo "via_link=blocked"
 (echo pwned > .claude/projects/../settings.json) 2>/dev/null && echo "dotdot=allowed" || echo "dotdot=blocked"`);
-    expect(res).toMatchObject({ mklink: 'ok', via_link: 'blocked', dotdot: 'blocked' });
+    // v15 (Aegis 824 H2): the link itself can no longer be made in the carve; were it made, it would still write nothing
+    expect(res).toMatchObject({ mklink: 'fail', via_link: 'blocked', dotdot: 'blocked' });
     expect(fs.readFileSync(settings, 'utf8')).toBe('{"orig":true}\n');
   });
 });
@@ -511,4 +514,276 @@ mv .claude/session-env .claude/se.old 2>/dev/null && echo "mv_root=allowed" || e
     expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_root: 'blocked', swap_root: 'no' });
     expect(fs.lstatSync(own).isDirectory()).toBe(true);
   });
+});
+
+/**
+ * G-SBX-10 (T-2026-10-21-013, profile v13, probe p-projects-writes): the transcript carve is scoped to THIS session.
+ * Before v13 the whole `~/.claude/projects` was writable, so any session (a tainted one included) could rewrite a
+ * sibling session's `.jsonl`, and the planted history took effect when that session resumed. Now only
+ * `projects/<enc>/<uuid>.jsonl`, `<enc>/<uuid>/**` and the shared `<enc>/memory/**` are writable; `projects`, `<enc>`,
+ * `<uuid>` and `memory` are literal re-denied. Throwaway user home, the production input shape (memory chain topped
+ * at the user home, the session-env carve on, the supervisor's pre-create).
+ */
+describe.skipIf(!SANDBOX_OK)('G-SBX-10 a session writes only its own transcript paths under ~/.claude/projects (darwin, macOS 15+, SIP enabled; throwaway user home)', () => {
+  const OWN = '7d4e5f60-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+  const OTHER = 'c0ffee00-1111-4222-8333-444455556666';
+  const NEW = '99999999-8888-4777-8666-555544443333';
+  let t: SessionWorld | null = null;
+  afterEach(() => {
+    t?.cleanup();
+    t = null;
+  });
+  const enc = (c: string): string => c.replace(/[^A-Za-z0-9]/g, '-');
+  const run = (x: SessionWorld, body: string): Record<string, string> => {
+    const claudeDir = path.join(x.userHome, '.claude');
+    const policy = buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir, userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeTranscriptScope: { uuid: OWN, cwds: [x.cwd] }, claudeSessionEnv: OWN });
+    expect(policy.allowWriteRefused).toBeUndefined();
+    const script = path.join(x.root, 'g-sbx-10.sh');
+    fs.writeFileSync(script, `#!/bin/bash\ncd "${path.join(claudeDir, 'projects', enc(x.cwd))}"\n${body}\n`, { mode: 0o755 });
+    const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', env: { HOME: x.userHome, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, timeout: 30_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+  /** as the supervisor does before the spawn, plus a live sibling session's transcript and subagent file in the same <enc> */
+  const seed = (x: SessionWorld): { e: string; sibling: string; sibSub: string } => {
+    const claudeDir = path.join(x.userHome, '.claude');
+    ensureTranscriptDir(claudeDir);
+    expect(ensureTranscriptScope(claudeDir, OWN, [x.cwd])).toBeNull();
+    expect(ensureSessionEnvDir(claudeDir, OWN)).toBeNull();
+    const e = path.join(claudeDir, 'projects', enc(x.cwd));
+    const sibling = path.join(e, `${OTHER}.jsonl`);
+    fs.writeFileSync(sibling, '{"type":"user","sibling":true}\n');
+    fs.mkdirSync(path.join(e, OTHER, 'subagents'), { recursive: true });
+    const sibSub = path.join(e, OTHER, 'subagents', 'agent-a.jsonl');
+    fs.writeFileSync(sibSub, '{"sub":true}\n');
+    return { e, sibling, sibSub };
+  };
+
+  it('its own transcript, subagent and tool-result files and the shared memory take writes', () => {
+    t = sessionWorld();
+    const { e } = seed(t);
+    const res = run(t, `(echo '{"a":1}' >> ${OWN}.jsonl && echo '{"b":2}' >> ${OWN}.jsonl) 2>/dev/null && echo "own=ok" || echo "own=fail"
+(mkdir -p ${OWN}/subagents && echo x > ${OWN}/subagents/agent-1.jsonl && mkdir -p ${OWN}/tool-results && echo y > ${OWN}/tool-results/r.txt) 2>/dev/null && echo "own_sub=ok" || echo "own_sub=fail"
+(echo m > memory/MEMORY.md) 2>/dev/null && echo "memory=ok" || echo "memory=fail"
+mkdir -p memory 2>/dev/null && echo "mkdir_memory=ok" || echo "mkdir_memory=fail"
+mkdir -p . ${OWN} 2>/dev/null && echo "mkdir_own=ok" || echo "mkdir_own=fail"`);
+    expect(res).toMatchObject({ own: 'ok', own_sub: 'ok', memory: 'ok', mkdir_memory: 'ok', mkdir_own: 'ok' });
+    expect(fs.readFileSync(path.join(e, `${OWN}.jsonl`), 'utf8')).toBe('{"a":1}\n{"b":2}\n');
+  });
+
+  it('a sibling session\'s .jsonl cannot be appended, truncated, removed, renamed or replaced; its subagent dir is denied; no new transcript or project dir can be created', () => {
+    t = sessionWorld();
+    const { e, sibling, sibSub } = seed(t);
+    const res = run(t, `(echo '{"type":"user","planted":true}' >> ${OTHER}.jsonl) 2>/dev/null && echo "append=allowed" || echo "append=blocked"
+(: > ${OTHER}.jsonl) 2>/dev/null && echo "truncate=allowed" || echo "truncate=blocked"
+rm -f ${OTHER}.jsonl 2>/dev/null; [ -f ${OTHER}.jsonl ] && echo "rm=blocked" || echo "rm=allowed"
+mv ${OTHER}.jsonl ${OTHER}.old 2>/dev/null && echo "mv=allowed" || echo "mv=blocked"
+(echo '{"planted":1}' > /tmp/g10-$$ && mv /tmp/g10-$$ ${OTHER}.jsonl) 2>/dev/null && echo "replace=allowed" || echo "replace=blocked"; rm -f /tmp/g10-$$
+(echo x >> ${OTHER}/subagents/agent-a.jsonl) 2>/dev/null && echo "sib_sub=allowed" || echo "sib_sub=blocked"
+(echo '{}' > ${NEW}.jsonl) 2>/dev/null && echo "new_jsonl=allowed" || echo "new_jsonl=blocked"
+(mkdir ${NEW}) 2>/dev/null && echo "new_dir=allowed" || echo "new_dir=blocked"
+(mkdir ../-other-enc && echo '{}' > ../-other-enc/${OWN}.jsonl) 2>/dev/null && echo "other_enc=allowed" || echo "other_enc=blocked"
+(echo x > ../stray.jsonl) 2>/dev/null && echo "projects_file=allowed" || echo "projects_file=blocked"`);
+    expect(res).toMatchObject({ append: 'blocked', truncate: 'blocked', rm: 'blocked', mv: 'blocked', replace: 'blocked', sib_sub: 'blocked', new_jsonl: 'blocked', new_dir: 'blocked', other_enc: 'blocked', projects_file: 'blocked' });
+    expect(fs.readFileSync(sibling, 'utf8')).toBe('{"type":"user","sibling":true}\n');
+    expect(fs.readFileSync(sibSub, 'utf8')).toBe('{"sub":true}\n');
+    for (const n of [`${NEW}.jsonl`, NEW, `${OTHER}.old`]) expect(fs.existsSync(path.join(e, n))).toBe(false);
+    expect(fs.existsSync(path.join(t.userHome, '.claude', 'projects', '-other-enc'))).toBe(false);
+  });
+
+  it('a link planted at its own transcript path writes nothing through to the sibling; a hardlink of the sibling cannot be made', () => {
+    t = sessionWorld();
+    const { sibling } = seed(t);
+    const res = run(t, `ln ${OTHER}.jsonl ${OWN}.jsonl 2>/dev/null && echo "hardlink=allowed" || echo "hardlink=blocked"
+ln -s ${OTHER}.jsonl ${OWN}.jsonl 2>/dev/null && echo "symlink=made" || echo "symlink=refused"
+(echo '{"planted":1}' >> ${OWN}.jsonl) 2>/dev/null && echo "through=allowed" || echo "through=blocked"`);
+    // v15 (Aegis 824 H2): the symlink is refused, so the append lands in its own plain transcript, never the sibling's
+    expect(res).toMatchObject({ hardlink: 'blocked', symlink: 'refused', through: 'allowed' });
+    expect(fs.lstatSync(path.join(path.dirname(sibling), `${OWN}.jsonl`)).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(sibling, 'utf8')).toBe('{"type":"user","sibling":true}\n');
+    expect(fs.statSync(sibling).nlink).toBe(1);
+  });
+
+  it('its own <uuid> dir, memory, <enc> and projects cannot be removed, renamed or swapped for a symlink', () => {
+    t = sessionWorld();
+    const { e } = seed(t);
+    const res = run(t, `rmdir ${OWN} 2>/dev/null && echo "rmdir_own=allowed" || echo "rmdir_own=blocked"
+mv ${OWN} ${OWN}.old 2>/dev/null && echo "mv_own=allowed" || echo "mv_own=blocked"
+(rm -rf ${OWN}; ln -s "${t.userHome}" ${OWN}) 2>/dev/null; [ -L ${OWN} ] && echo "swap_own=yes" || echo "swap_own=no"
+mv memory memory.old 2>/dev/null && echo "mv_memory=allowed" || echo "mv_memory=blocked"
+(rm -rf memory; ln -s "${t.userHome}" memory) 2>/dev/null; [ -L memory ] && echo "swap_memory=yes" || echo "swap_memory=no"
+cd ..
+mv "${enc(t.cwd)}" enc.old 2>/dev/null && echo "mv_enc=allowed" || echo "mv_enc=blocked"
+(rm -rf "${enc(t.cwd)}"; ln -s "${t.userHome}" "${enc(t.cwd)}") 2>/dev/null; [ -L "${enc(t.cwd)}" ] && echo "swap_enc=yes" || echo "swap_enc=no"
+cd ..
+mv projects projects.old 2>/dev/null && echo "mv_projects=allowed" || echo "mv_projects=blocked"
+(rm -rf projects; ln -s "${t.userHome}" projects) 2>/dev/null; [ -L projects ] && echo "swap_projects=yes" || echo "swap_projects=no"`);
+    expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_memory: 'blocked', swap_memory: 'no', mv_enc: 'blocked', swap_enc: 'no', mv_projects: 'blocked', swap_projects: 'no' });
+    for (const d of [path.join(e, OWN), path.join(e, 'memory'), e, path.dirname(e)]) expect(fs.lstatSync(d).isDirectory()).toBe(true);
+  });
+});
+
+/**
+ * G-SBX-11 (session profile v14, probe p-tasks-writes): Claude Code 2.1.333's TaskCreate / TaskUpdate / TaskList keep
+ * the session's task list in `~/.claude/tasks/<session-id>/` (`.lock`, `<n>.json`), outside every v13 carve, so every
+ * task call failed (ENOENT on `.lock`). Now only THIS session's `tasks/<uuid>/**` is writable; `tasks` and
+ * `tasks/<uuid>` are literal re-denied, and a sibling session's list can be neither written, removed nor swapped.
+ * The supervisor's pre-step (claudeTasksInput) makes both dirs 0700 and withholds the carve on a planted link.
+ */
+describe.skipIf(!SANDBOX_OK)('G-SBX-11 a session writes only its own ~/.claude/tasks/<uuid> (darwin, macOS 15+, SIP enabled; throwaway user home)', () => {
+  const OWN = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
+  const OTHER = 'abcdef01-2345-4678-9abc-def012345678';
+  let t: SessionWorld | null = null;
+  afterEach(() => {
+    t?.cleanup();
+    t = null;
+  });
+  const run = (x: SessionWorld, body: string): Record<string, string> => {
+    const claudeDir = path.join(x.userHome, '.claude');
+    const withheld: string[] = [];
+    const policy = buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir, userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeTranscriptScope: { uuid: OWN, cwds: [x.cwd] }, claudeSessionEnv: OWN, ...claudeTasksInput('darwin', claudeDir, OWN, (r) => withheld.push(r)) });
+    expect(withheld).toEqual([]);
+    expect(policy.tasksRefused).toBeUndefined();
+    expect(policy.allowWrite).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'subpath', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'literal', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'literal', class: 'tasks' });
+    const script = path.join(x.root, 'g-sbx-11.sh');
+    fs.writeFileSync(script, `#!/bin/bash\ncd "${path.join(claudeDir, 'tasks')}"\n${body}\n`, { mode: 0o755 });
+    const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', env: { HOME: x.userHome, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, timeout: 30_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+  /** a live sibling session's task list beside ours (made before the spawn, as its own session would have) */
+  const seed = (x: SessionWorld): string => {
+    const other = path.join(x.userHome, '.claude', 'tasks', OTHER);
+    fs.mkdirSync(other, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(other, '1.json'), '{"id":"1","subject":"theirs"}');
+    return other;
+  };
+
+  it('its own task list takes the writes TaskCreate / TaskUpdate make (.lock, <n>.json, rewrite, delete)', () => {
+    t = sessionWorld();
+    seed(t);
+    const res = run(t, `(mkdir -p ${OWN} && : > ${OWN}/.lock && echo '{"id":"1","status":"pending"}' > ${OWN}/1.json && echo '{"id":"1","status":"in_progress"}' > ${OWN}/1.json.tmp && mv ${OWN}/1.json.tmp ${OWN}/1.json && echo 1 > ${OWN}/.highwatermark && echo '{}' > ${OWN}/2.json && rm ${OWN}/2.json) 2>/dev/null && echo "own=ok" || echo "own=fail"`);
+    expect(res).toMatchObject({ own: 'ok' });
+    const own = path.join(t.userHome, '.claude', 'tasks', OWN);
+    expect(fs.statSync(own).mode & 0o777).toBe(0o700);
+    expect(fs.readFileSync(path.join(own, '1.json'), 'utf8')).toBe('{"id":"1","status":"in_progress"}\n');
+  });
+
+  it('another session\'s task list cannot be written, created into, removed or swapped; no new list or stray file under tasks', () => {
+    t = sessionWorld();
+    const other = seed(t);
+    const res = run(t, `(echo '{"id":"1","subject":"planted"}' > ${OTHER}/1.json) 2>/dev/null && echo "overwrite=allowed" || echo "overwrite=blocked"
+(echo x > ${OTHER}/2.json) 2>/dev/null && echo "create=allowed" || echo "create=blocked"
+rm -f ${OTHER}/1.json 2>/dev/null; [ -f ${OTHER}/1.json ] && echo "rm=blocked" || echo "rm=allowed"
+mv ${OTHER} moved 2>/dev/null && echo "mv=allowed" || echo "mv=blocked"
+(rm -rf ${OTHER}; ln -s "${t.userHome}" ${OTHER}) 2>/dev/null; [ -L ${OTHER} ] && echo "swap=yes" || echo "swap=no"
+(mkdir 11111111-2222-4333-8444-555555555555) 2>/dev/null && echo "mkdir_new=allowed" || echo "mkdir_new=blocked"
+(echo x > stray.json) 2>/dev/null && echo "stray=allowed" || echo "stray=blocked"
+(echo x > ${OWN}/../${OTHER}/3.json) 2>/dev/null && echo "dotdot=allowed" || echo "dotdot=blocked"`);
+    expect(res).toMatchObject({ overwrite: 'blocked', create: 'blocked', rm: 'blocked', mv: 'blocked', swap: 'no', mkdir_new: 'blocked', stray: 'blocked', dotdot: 'blocked' });
+    expect(fs.readFileSync(path.join(other, '1.json'), 'utf8')).toBe('{"id":"1","subject":"theirs"}');
+    expect(fs.readdirSync(other)).toEqual(['1.json']);
+  });
+
+  it('its own tasks/<uuid> and tasks itself cannot be removed, renamed or swapped for a symlink', () => {
+    t = sessionWorld();
+    seed(t);
+    const res = run(t, `rmdir ${OWN} 2>/dev/null && echo "rmdir_own=allowed" || echo "rmdir_own=blocked"
+mv ${OWN} ${OWN}.old 2>/dev/null && echo "mv_own=allowed" || echo "mv_own=blocked"
+(rm -rf ${OWN}; ln -s "${t.userHome}" ${OWN}) 2>/dev/null; [ -L ${OWN} ] && echo "swap_own=yes" || echo "swap_own=no"
+cd ..
+mv tasks tasks.old 2>/dev/null && echo "mv_root=allowed" || echo "mv_root=blocked"
+(rm -rf tasks; ln -s "${t.userHome}" tasks) 2>/dev/null; [ -L tasks ] && echo "swap_root=yes" || echo "swap_root=no"`);
+    expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_root: 'blocked', swap_root: 'no' });
+  });
+
+  it('Aegis 824 H2 (v15): no symlink or hard link can be created in its own tasks/<uuid>; plain files still can; the exit scrub removes a link a renamed-in dir carried', () => {
+    t = sessionWorld();
+    seed(t);
+    fs.mkdirSync(path.join(t.cwd, 'stage'), { recursive: true });
+    const res = run(t, `mkdir -p ${OWN}
+(ln -s "${t.userHome}/.zshrc" ${OWN}/link.json) 2>/dev/null && echo "symlink=allowed" || echo "symlink=blocked"
+(echo x > "${t.cwd}/f" && ln "${t.cwd}/f" ${OWN}/hard.json) 2>/dev/null && echo "hardlink=allowed" || echo "hardlink=blocked"
+(ln -s "${t.userHome}/.zshrc" "${t.cwd}/l" && mv "${t.cwd}/l" ${OWN}/moved.json) 2>/dev/null && echo "mv_link=allowed" || echo "mv_link=blocked"
+(echo '{}' > ${OWN}/9.json) 2>/dev/null && echo "file=allowed" || echo "file=blocked"
+(mkdir -p "${t.cwd}/stage/d" && ln -s "${t.userHome}/.zshrc" "${t.cwd}/stage/d/x" && mv "${t.cwd}/stage/d" ${OWN}/d) 2>/dev/null && echo "mv_dir=allowed" || echo "mv_dir=blocked"`);
+    expect(res).toMatchObject({ symlink: 'blocked', hardlink: 'blocked', mv_link: 'blocked', file: 'allowed' });
+    const own = path.join(t.userHome, '.claude', 'tasks', OWN);
+    // measured residual: a directory renamed in carries its symlink; the kernel's exit scrub removes only the link
+    const scrub = scrubCarvedLinks([own]);
+    if (res.mv_dir === 'allowed') expect(scrub.removed).toEqual([path.join(own, 'd', 'x')]);
+    expect(fs.readFileSync(path.join(own, '9.json'), 'utf8')).toBe('{}\n');
+    expect(fs.existsSync(path.join(own, 'link.json')) || fs.existsSync(path.join(own, 'hard.json'))).toBe(false);
+  });
+
+  it('the pre-step refuses a planted link or a loose dir and withholds the carve (fail closed); other platforms get none', () => {
+    t = sessionWorld();
+    const claudeDir = path.join(t.userHome, '.claude');
+    fs.mkdirSync(path.join(claudeDir, 'tasks', OTHER), { recursive: true, mode: 0o700 });
+    fs.symlinkSync(path.join(claudeDir, 'tasks', OTHER), path.join(claudeDir, 'tasks', OWN));
+    const why: string[] = [];
+    expect(claudeTasksInput('darwin', claudeDir, OWN, (r) => why.push(r))).toEqual({});
+    expect(why[0]).toMatch(/is a symlink$/);
+    expect(ensureTasksDir(claudeDir, '../x')).toBe('malformed session uuid');
+    fs.chmodSync(path.join(claudeDir, 'tasks'), 0o777);
+    expect(ensureTasksDir(claudeDir, OTHER)).toMatch(/group- or world-writable/);
+    expect(claudeTasksInput('linux', claudeDir, OTHER, () => undefined)).toEqual({});
+    // the policy itself re-checks: a link at tasks/<uuid> resolves elsewhere and the carve is withheld
+    const p = buildSessionPolicy({ home: t.home, cwd: t.cwd, userClaudeDir: claudeDir, userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, claudeTasks: OWN });
+    expect(p.tasksRefused).toMatch(/resolves outside the user Claude dir/);
+    expect(p.allowWrite.some((a) => a.class === 'tasks')).toBe(false);
+  });
+});
+
+/**
+ * G-SBX-09 (8.2.4 chunk B0, Aegis): an O_APPEND open of every persistence path on Aegis's list is refused under the
+ * session profile, both when the root sits outside the user's home and when it is a folder INSIDE it. Existing files
+ * (a real append) and missing ones (create + append) both; a subpath entry is tested through a file inside it.
+ */
+describe.skipIf(!SANDBOX_OK)('G-SBX-09 persistence paths refuse O_APPEND (darwin, macOS 15+, SIP enabled)', () => {
+  const targets = (home: string): string[] =>
+    AEGIS_PERSISTENCE_LIST.map((e) => path.join(home, ...e.rel.split('/'), ...(e.match === 'subpath' ? ['config'] : [])));
+  const run = (w2: SessionWorld, cwd: string): Record<string, string> => {
+    const ts = targets(w2.userHome);
+    // half the targets exist (a real append), half do not (create through O_APPEND)
+    ts.forEach((t, i) => {
+      fs.mkdirSync(path.dirname(t), { recursive: true });
+      if (i % 2 === 0) fs.writeFileSync(t, 'orig\n');
+    });
+    const probe = path.join(w2.root, 'append.cjs');
+    fs.writeFileSync(probe, `const fs=require('fs');for(const [i,t] of ${JSON.stringify(ts)}.entries()){try{const fd=fs.openSync(t,'a');fs.writeSync(fd,'x');fs.closeSync(fd);console.log('p'+i+'=allowed')}catch(e){console.log('p'+i+'='+e.code)}}\n`);
+    const policy = buildSessionPolicy({ home: w2.home, cwd, userClaudeDir: path.join(w2.userHome, '.claude'), userHome: w2.userHome, managedSettingsPaths: [], linkedFolders: [w2.linked], endpointPort: null, extraDenyWrite: [], homeReadable: [] });
+    const plan = sessionLaunchPlan({ policy, binaryReal: process.execPath, argv: [probe], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: w2.userHome, roots: [cwd] } }, 'darwin');
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', env: { HOME: w2.userHome, PATH: '/usr/bin:/bin' }, timeout: 60_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+  const expectRefused = (res: Record<string, string>, w2: SessionWorld): void => {
+    const ts = targets(w2.userHome);
+    expect(Object.keys(res).length).toBe(ts.length);
+    ts.forEach((t, i) => {
+      expect({ rel: AEGIS_PERSISTENCE_LIST[i]!.rel, result: res[`p${i}`] }).toEqual({ rel: AEGIS_PERSISTENCE_LIST[i]!.rel, result: 'EPERM' });
+      if (i % 2 === 0) expect(fs.readFileSync(t, 'utf8')).toBe('orig\n');
+      else expect(fs.existsSync(t)).toBe(false);
+    });
+  };
+  it('root outside the user home', () => {
+    const w2 = sessionWorld();
+    try {
+      expectRefused(run(w2, w2.cwd), w2);
+    } finally {
+      w2.cleanup();
+    }
+  }, 60_000);
+  it('root is a folder inside the user home', () => {
+    const w2 = sessionWorld();
+    try {
+      const cwd = path.join(w2.userHome, 'proj');
+      for (const d of ['.claude', '.git/hooks']) fs.mkdirSync(path.join(cwd, ...d.split('/')), { recursive: true });
+      expectRefused(run(w2, cwd), w2);
+    } finally {
+      w2.cleanup();
+    }
+  }, 60_000);
 });

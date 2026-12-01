@@ -90,6 +90,14 @@ export const VOICE_ALLOWLIST: Readonly<Record<CardKind, VoiceAllowRow>> = Object
   // loop-choice: `continue` is hand-only fresh presence; `stop` is voice-eligible in the spec (§3.3), but voice on
   // loop-choice is deferred to 8.1 (founder scope, docs/plans/gnomon-loops-build.md), so it is hand-only in 8.0.
   'loop-choice': row({}, []),
+  // ── 8.2.4 taint arc (#outside-text-choice, decision 8): voice may answer Continue only (it loosens nothing). Rewind and
+  // Checkpoint are never by voice (they give back a session with no outside text, which restores passes: Aegis
+  // requirement 6), and the card has no deny-direction decision, so the deny row is empty.
+  'outside-text': row({ reversible: ['continue'] }, []),
+  'session-reset': row({}, []),
+  // 8.2.4 gaps: the file / Paradigm review confirm and the resume-with-network card are hand-only, never by voice
+  'file-review': row({}, []),
+  'netguard-resume': row({}, []),
 });
 
 /** Refusal reasons this module can name (all reserved in refusal.ts VOICE_REFUSAL_REASONS). */

@@ -1,0 +1,260 @@
+/**
+ * #gui-outside-ledger and #gui-checkpoint-review (8.2.4 taint arc C8; Luna 824 §2–§8): the surfaces as rendered (a
+ * minimal DOM, no jsdom) and as wired (source checks on ui/app.ts, the sheet and index.html). Times are local, so the
+ * file runs the same under UTC and America/Los_Angeles.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { localHm } from '../src/core/clock.js';
+import { isTaintCardLine, renderCard, type CardView, type MiniDoc, type MiniEl } from '../src/core/render.js';
+import { actionsFor, headState, readout, type SheetSession } from '../src/core/session-options.js';
+import { ledgerGroup, outsideVerbs, parseOutsideSmall } from '../src/core/outside.js';
+import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
+import { mcpOutsideRow, mcpOutsideRequest, repinBox, repinFace, repinPresence } from '../src/core/mcp-outside.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const APP = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
+const SHEET = readFileSync(path.join(ROOT, 'src', 'ui', 'session-options.ts'), 'utf8');
+const REVIEW_UI = readFileSync(path.join(ROOT, 'src', 'ui', 'checkpoint-review.ts'), 'utf8');
+const CSS = readFileSync(path.join(ROOT, 'static', 'styles.css'), 'utf8');
+const AT = '2026-12-01T14:06:00.000Z';
+const HM = localHm(AT);
+
+class FText {
+  constructor(readonly data: string) {}
+}
+class FEl implements MiniEl {
+  className = '';
+  readonly attrs = new Map<string, string>();
+  readonly children: Array<FEl | FText> = [];
+  constructor(readonly tag: string) {}
+  appendChild(c: unknown): unknown {
+    this.children.push(c as FEl | FText);
+    return c;
+  }
+  setAttribute(n: string, v: string): void {
+    this.attrs.set(n, v);
+  }
+  get text(): string {
+    return this.children.map((c) => (c instanceof FText ? c.data : c.text)).join('');
+  }
+  all(): FEl[] {
+    return [this, ...this.children.flatMap((c) => (c instanceof FEl ? c.all() : []))];
+  }
+}
+const fdoc: MiniDoc = { createElement: (t) => new FEl(t), createTextNode: (s) => new FText(s) };
+
+const block = (lines: string[]) => ({ schemaVersion: 'display-block:v1', type: 'Box', children: lines.map((text) => ({ type: 'Text', text })) });
+const KLINES = ['outside text came in', `This session read a web page from docs.stripe.com at ${HM}.`, 'If you continue, this session keeps going under stricter rules for the rest of its life: Always takes Touch ID or your password.', "Claude's tool requests wait here until you choose."];
+const view = (o: Partial<CardView> = {}): CardView => ({ cardId: 'card:01J', kind: 'outside-text', requestedBy: 'p:abcd1234/s-1', hsid: 'hsid:v1:X', repo: null, state: 'pending', contentHash: 'sha256:' + 'a'.repeat(64), flags: [], decisions: ['continue', 'rewind', 'checkpoint'], decidable: true, project: { name: 'billing', hue: 2 }, ...o });
+const ot = (o: Record<string, unknown> = {}) => ({ sessionName: 'Totals are off', at: AT, before: '14:05', atStart: false, rewindWhy: null, since: AT, held: 2, refused: false, spawnFailed: null, busy: null, ...o }) as CardView['outsideText'];
+
+describe('§2 the outside-text card (N1)', () => {
+  it('head, title, k-line, body, raised, keys', () => {
+    const el = renderCard({ doc: fdoc }, view({ outsideText: ot(), voice: { eligible: 'reversible', label: '' } }), block(KLINES)) as FEl;
+    const all = el.all();
+    const by = (c: string) => all.find((e) => e.className.split(' ').includes(c));
+    expect(by('card-head')!.text).toContain('◇ session · ■ billing · outside text · by gnomon');
+    expect(by('card-voice')!.text).toContain('· Continue only');
+    // Mika 824 M7: never the class 'reversible' (Continue is not reversible); the approve phrase then Continue only
+    expect(by('card-voice')!.text).toBe('voice · Continue only');
+    const lab = renderCard({ doc: fdoc }, view({ outsideText: ot(), voice: { eligible: 'reversible', label: 'card 4' } }), block(KLINES)) as FEl;
+    expect(lab.all().find((e) => e.className.split(' ').includes('card-voice'))!.text).toBe('voice · card 4 · Continue only');
+    expect(by('card-title')!.text).toBe('Totals are off: outside text came in');
+    expect(by('taint-line')!.text).toBe(`This session read a web page from docs.stripe.com at ${HM}.`);
+    expect(by('card-body')!.text).toContain('Claude\'s tool requests wait here until you choose.');
+    expect(by('card-body')!.text).not.toContain('This session read');
+    expect(by('card-raised')!.text).toBe(`raised ${HM} · 2 requests waiting`);
+    const keys = all.filter((e) => e.attrs.has('data-decision'));
+    expect(keys.map((k) => [k.text, k.className.includes('pri'), k.attrs.get('aria-label')])).toEqual([
+      ['Continue', true, 'Continue with the outside text'],
+      ['Rewind to before it came in', false, `Rewind to before ${HM}`],
+      ['Restart from a checkpoint', false, 'Restart from a checkpoint'],
+    ]);
+    expect(by('always-h')!.text).toBe('or start again without it:');
+    expect(all.filter((e) => e.className === 'always-note').map((e) => e.text)).toEqual(['back to 14:05 · files stay as they are', 'Claude writes notes on the work · you read and edit them first']);
+    // the note is the key's aria-describedby
+    expect(keys[1]!.attrs.get('aria-describedby')).toBe(all.find((e) => e.text.startsWith('back to 14:05'))!.attrs.get('id'));
+    expect(el.className).not.toMatch(/warn|amber/);
+  });
+  it('variants: unavailable, refused, spawn failed, deciding, hand only', () => {
+    const gone = (renderCard({ doc: fdoc }, view({ decisions: ['continue', 'checkpoint'], outsideText: ot({ rewindWhy: 'off' }) }), block(KLINES)) as FEl).all();
+    expect(gone.find((e) => e.className.includes('ot-gone'))!.text).toBe('Rewind isn’t available here: this Claude Code can’t start a conversation partway.');
+    const ref = (renderCard({ doc: fdoc }, view({ decisions: ['continue', 'checkpoint'], outsideText: ot({ refused: true }) }), block(KLINES)) as FEl).all();
+    expect(ref.find((e) => e.className === 'ot-lead')!.text).toBe(`Rewind didn’t run: the saved conversation changed after ${HM}, so Gnomon can’t tell what a rewind would bring back.`);
+    expect(ref.find((e) => e.className === 'ot-next')!.text).toBe('next: Restart from a checkpoint, or Continue.');
+    const sp = (renderCard({ doc: fdoc }, view({ outsideText: ot({ spawnFailed: 'claude exited' }) }), block(KLINES)) as FEl).all();
+    expect(sp.find((e) => e.className === 'ot-lead')!.text).toBe('The new session didn’t start: claude exited. This session is still here, waiting for your choice.');
+    const busy = (renderCard({ doc: fdoc }, view({ outsideText: ot({ busy: 'checkpoint' }) }), block(KLINES)) as FEl).all().filter((e) => e.attrs.has('data-decision'));
+    expect(busy.map((k) => [k.text, k.attrs.get('aria-busy') ?? null, k.attrs.get('aria-disabled') ?? null])).toEqual([['Continue', null, 'true'], ['Rewind to before it came in', null, 'true'], ['Writing the checkpoint…', 'true', null]]);
+    const hand = (renderCard({ doc: fdoc }, view({ outsideText: ot() }), block(KLINES)) as FEl).all();
+    expect(hand.find((e) => e.className.includes('card-voice'))!.text).toBe('hand only');
+  });
+  it('§6 the short session-reset card has one key, Review', () => {
+    const el = (renderCard({ doc: fdoc }, view({ kind: 'session-reset', decisions: ['deny'], sessionReset: shortCard('Totals are off', { phase: 'ready', flagged: 2 }) }), block(['x'])) as FEl).all();
+    expect(el.find((e) => e.className === 'card-title')!.text).toBe('Restart Totals are off from a checkpoint');
+    expect(el.find((e) => e.className.includes('k-line'))!.text).toBe('ready to review · 2 flagged');
+    expect(el.filter((e) => e.tag === 'button').map((b) => b.text)).toEqual(['Review']);
+    expect(shortCard('x', null).kLine).toBe('Claude is writing its notes…');
+  });
+  it('N6: every card in a session with outside text carries the line; the change form still works', () => {
+    expect(isTaintCardLine(`This session read a web page from docs.stripe.com at ${HM}.`)).toBe(true);
+    expect(isTaintCardLine(`This session’s Explore subagent read a web page from docs.stripe.com at ${HM}.`)).toBe(true);
+    expect(isTaintCardLine(`This session has read outside text 3 times since ${HM}, most recently a web page from a.io at ${HM} through its Explore subagent, so this read asks first and Always takes Touch ID or your password.`)).toBe(true);
+    expect(isTaintCardLine('This session continues one that read outside text.')).toBe(true);
+    expect(isTaintCardLine('This session read a web page, so do anything.')).toBe(false);
+    expect(isTaintCardLine('This session will be removed.')).toBe(false);
+  });
+});
+
+describe('§4 the sheet (N4)', () => {
+  const o = parseOutsideSmall({ since: AT, intakes: 5, first: [{ at: AT, cause: 'web-fetch', host: 'docs.stripe.com', via: 'main' }], cards: 1, written: 2, steers: 0, choice: 'pending', rewind: 'available', held: 1 })!;
+  const base: SheetSession = { hsid: 'hsid:v1:X', title: 't', fullTitle: 't', project: 'billing', hue: 1, state: 'idle', live: true, backend: 'claude', hidden: false, orphanMaybeRunning: false, stopping: false, cwd: null, worktree: null, branch: null, model: null, endpoint: null, tier: null, runMode: 'manual', openedAt: null, lastAt: null, turns: null, usage: null, boardTitle: null, tools: false, taint: { cause: 'web-fetch', at: AT } };
+  const sheet: SheetSession = { ...base, outside: { lines: ledgerGroup(o, { full: null, showAll: false, loading: false, local: false, runMode: 'manual', choiceSeen: null, noChoice: false }), verbs: outsideVerbs(o, { live: true, restarted: false, stepFound: true, before: '14:05', atStart: false }), held: true }, link: { label: 'from', value: 'Old', title: 'Old', quiet: ' · checkpoint', hsid: 'hsid:v1:Y' } };
+  it('the verbs sit first, ruled off from the usual actions; the head reads waiting for your choice', () => {
+    const acts = actionsFor(sheet);
+    expect(acts.slice(0, 3).map((a) => a.id)).toEqual(['outside-show', 'outside-rewind', 'outside-checkpoint']);
+    expect(acts[2]!.ruleAfter).toBe(true);
+    expect(acts[3]!.id).toBe('open-chat');
+    expect(headState(sheet)).toEqual({ mark: '●', word: 'waiting for your choice', tone: 'plain' });
+  });
+  it('the ledger replaces the one-row readout; the link is a line with a key', () => {
+    const lines = readout(sheet, Date.now()).flat();
+    expect(lines.some((l) => l.label === 'outside text')).toBe(false);
+    expect(lines.find((l) => l.label === 'from')).toMatchObject({ value: 'Old', quiet: ' · checkpoint', link: 'hsid:v1:Y' });
+    expect(readout(base, Date.now()).flat().some((l) => l.label === 'outside text')).toBe(true);
+    expect(sheet.outside!.lines.find((l) => l.kind === 'more')).toMatchObject({ more: 4 });
+    expect(sheet.outside!.lines.find((l) => l.kind === 'line' && l.label === 'choice')).toMatchObject({ value: 'waiting for your choice · Claude’s tool requests wait' });
+  });
+  it('the sheet draws the group, the intake rows as quiet rows (never keys), Show all in place; disabled verbs do nothing', () => {
+    expect(SHEET).toMatch(/'rg rg-outside', role: 'group'/);
+    expect(SHEET).toMatch(/class: 'oi-row', type: 'button', 'data-sheet-key': 'intake'/);
+    expect(SHEET).toMatch(/h\(doc, 'code', \{ class: 'oi-src'/);
+    expect(SHEET).toMatch(/'data-sheet-key': 'outside-all'/);
+    expect(SHEET).toMatch(/aria-disabled'\) === 'true'\) return; \/\/ #gui-outside-ledger/);
+  });
+});
+
+describe('wiring in ui/app.ts', () => {
+  it('§4a the key opens the session sheet; its title is the first intake’s sentence', () => {
+    expect(APP).toMatch(/\$\('taint-chip'\)\.addEventListener\('click'[\s\S]{0,200}sessionSheet\?\.open\(focused, 'opt', 'first'\)/);
+    expect(APP).toMatch(/outsideKeyTitle\(o\.first\[0\]\)/);
+  });
+  it('§4d the reset verbs decide the waiting card; Show all asks request.session.outside', () => {
+    expect(APP).toMatch(/const card = outsideCardOf\(hsid\);[\s\S]{0,120}decide\(card\.cardId, via\)/);
+    expect(APP).toMatch(/kind: 'request\.session\.outside', payload: \{ hsid \}/);
+  });
+  it('§3 §5 the rail: ◌ before the note, held reads needs you, replaced reads ○ restarted', () => {
+    expect(APP).toMatch(/rm\?\.held && isLiveState\(s\.state\) \? \{ text: HELD\.railNote/);
+    expect(APP).toMatch(/`○ \$\{RESTARTED_NOTE\}`/);
+    expect(APP).toMatch(/\$\{rm && !replaced \? `\$\{MARK\}/);
+  });
+  it('§5 intake tool lines carry ◌ (aria-hidden) and ", outside text"; activity lines name the intakes', () => {
+    expect(APP).toMatch(/class: 'intake-mark', 'aria-hidden': 'true', title: MARK_STEP_TITLE/);
+    expect(APP).toMatch(/'sr-only' \}, ', outside text'/);
+    expect(APP).toMatch(/intakeSummary\(ins\)/);
+  });
+  it('§6 Back falls back to the card’s deny; Restart sends shownHash (one press)', () => {
+    expect(REVIEW_UI).toMatch(/d\.call\('request\.session\.back', \{ hsid \}\)[\s\S]{0,200}d\.backByCard\(hsid\)/);
+    expect(REVIEW_UI).toMatch(/const r = req\(at\.m\.seedHash\);/);
+    expect(REVIEW_UI).toMatch(/PREVIEW_REST_MS = 400/);
+  });
+  it('§7b the chat head link gives way like · removed', () => {
+    expect(APP).toMatch(/class: 'chead-link' \}, ln\.lead/);
+    expect(CSS).toMatch(/\.chead-meta > \.chead-link \{ flex: 2 1 0px; max-width: max-content; min-width: 0;/);
+  });
+  it('N8 the highlight is the --fold fill with two corner ticks, never a hue', () => {
+    expect(CSS).toMatch(/\.ck-wrap \.ck-mark \{ position: relative; background: var\(--fold\); \}/);
+    expect(CSS).toMatch(/\.ck-mark::before \{ top: 0; left: 0; border-top: 1px solid var\(--ink\)/);
+  });
+});
+
+describe('§6 the review model (N7)', () => {
+  const answer = {
+    hsid: 'hsid:v1:X', phase: 'ready', startedAt: AT, waitMs: 180000,
+    facts: {
+      messages: [{ at: AT, text: 'fix the cent', voice: 'typed' }, { at: AT, text: 'and the tax', voice: 'voice' }], dropped: [{}],
+      files: [{ path: { text: 'src/a.ts', spans: [], stripped: [] }, added: 12, removed: 3, untracked: false, mark: 'before' }, { path: { text: 'src/b.ts', spans: [], stripped: [] }, added: 4, removed: 1, untracked: false, mark: 'after' }, { path: { text: 'img.png', spans: [], stripped: [] }, added: null, removed: null, untracked: true, mark: 'elsewhere' }],
+      filesMore: 0, todos: [{ content: { text: 'round per line', spans: [], stripped: [] }, status: 'in_progress', afterOutside: true }], todosMore: 0, paradigmTaskIds: [{ text: 'T-1', spans: [], stripped: [] }], steering: [], steeringMore: 0, flagged: 1,
+    },
+    diffs: { 'src/a.ts': '@@ -1 +1 @@' }, base: '', draft: { goal: 'g', done: '', state: '', next: '', open_questions: '' }, notes: null,
+    noteSpans: { goal: { text: 'see https://x.io now', spans: [{ start: 4, end: 16, why: 'link or URL' }], stripped: [3] } },
+    include: ['messages', 'files', 'tasks'], seed: 'SEED', seedHash: 'sha256:' + 'b'.repeat(64), flagged: 1,
+  };
+  const m = parseReview(answer)!;
+  it('reads the preview answer', () => {
+    expect(m).toMatchObject({ phase: 'ready', dropped: 1, flagged: 1, seed: 'SEED', notes: { goal: 'g' } });
+    expect(m.messages.map((x) => x.voice)).toEqual([false, true]);
+    expect(orderedFiles(m.files).map((f) => f.path.text)).toEqual(['src/b.ts', 'src/a.ts', 'img.png']);
+    expect(m.files.map(fileStat)).toEqual(['+12 −3', '+4 −1', 'binary']);
+    expect(sectionHead('messages', m)).toBe('your messages · 2');
+    expect(parseReview({ hsid: 'x' })).toBeNull();
+  });
+  it('segments: flagged spans and stripped points', () => {
+    expect(segments(m.noteSpans.goal!)).toEqual([{ text: 'see' }, { text: '', stripped: true }, { text: ' ' }, { text: 'https://x.io', why: 'link or URL' }, { text: ' now' }]);
+  });
+  it('count line, character count, over cap', () => {
+    expect(countLine(0)).toBe('no passages flagged');
+    expect(countLine(3)).toBe('3 passages read like instructions');
+    expect(charCount('x'.repeat(100), 1500)).toBeNull();
+    expect(charCount('x'.repeat(1412), 1500)).toEqual({ text: '1 412 of 1 500', over: false });
+    expect(charCount('x'.repeat(1512), 1500)).toEqual({ text: '1 512 of 1 500 · too long', over: true });
+    expect(overCap({ goal: 'x'.repeat(601), done: '', state: '', next: '', open_questions: '' })).toEqual({ key: 'goal', label: 'goal' });
+  });
+  it('foot states', () => {
+    expect(foot({ kind: 'ready' }, { armed: true, over: null })).toMatchObject({ key: 'Restart from this', disabled: false, note: null, presence: 'Restart is one click while one-click approving is on · never by voice or by another agent' });
+    expect(foot({ kind: 'ready' }, { armed: false, over: null })).toMatchObject({ key: 'Restart from this · Touch ID', presence: 'Restart takes Touch ID or your password · never by voice or by another agent' });
+    expect(foot({ kind: 'writing' }, { armed: true, over: null })).toMatchObject({ disabled: true, note: 'waiting for Claude’s notes' });
+    expect(foot({ kind: 'ready' }, { armed: true, over: { label: 'done' } })).toMatchObject({ disabled: true, note: 'Restart waits: done is over its length.' });
+    expect(foot(refusalState('CAS_LOST', { seedHash: 'x' }, 'Not restarted'), { armed: true, over: null }).note).toBe('Not restarted: what you see changed before Gnomon sent it. Look it over again, then restart.');
+    expect(foot(refusalState('BAD_REQUEST', { why: 'spawn' }, 'claude exited.'), { armed: true, over: null }).note).toBe('The new session didn’t start: claude exited. This session is still here.');
+    expect(foot({ kind: 'starting' }, { armed: true, over: null })).toMatchObject({ busy: true, note: 'starting the new session…' });
+  });
+  it('requests: preview carries no shownHash; Restart does; notes and include only when changed', () => {
+    expect(resetRequest('h', { notes: null, include: null })).toEqual({ kind: 'request.session.reset', payload: { hsid: 'h', via: 'checkpoint' } });
+    expect(resetRequest('h', { notes: m.notes, include: ['messages'], shownHash: m.seedHash }).payload).toMatchObject({ include: ['messages'], shownHash: m.seedHash, notes: { goal: 'g' } });
+    expect(writingClock(AT, Date.parse(AT) + 42_000)).toBe('0:42');
+  });
+});
+
+describe('§8 the MCP desk (N11)', () => {
+  it('how lines and keys by server state', () => {
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'yes', markedAt: null, why: null, listed: true, cardWaiting: false })).toEqual({ how: 'its output counts as outside text', key: { text: 'Only reads my machine… · Touch ID', op: 'mark', disabled: false } });
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'no', markedAt: AT, why: 'human', listed: true, cardWaiting: false }).key).toEqual({ text: 'Clear the mark', op: 'clear', disabled: false, quiet: true });
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'no', markedAt: AT, why: 'human', listed: true, cardWaiting: false }).how).toMatch(/^only reads this machine · marked by you /);
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'yes', markedAt: null, why: 'text-changed', listed: true, cardWaiting: false }).how).toBe('the mark ended when its command, settings, plugin version or words changed · mark it again if it still only reads this machine');
+    expect(mcpOutsideRow({ transport: 'http', firstParty: false, mark: 'no', markedAt: null, why: null, listed: true, cardWaiting: false })).toEqual({ how: 'remote: it reads from the network, so its output always counts as outside text', key: null });
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: true, mark: 'unknown', markedAt: null, why: null, listed: true, cardWaiting: false })).toEqual({ how: 'first-party: its output never counts as outside text', key: null });
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'yes', markedAt: null, why: null, listed: true, cardWaiting: true }).key).toMatchObject({ text: 'Decide in the stack', op: 'stack' });
+    expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'unknown', markedAt: null, why: null, listed: false, cardWaiting: false }).key).toMatchObject({ disabled: true });
+    expect(mcpOutsideRequest('srv', 'mark')).toEqual({ kind: 'request.mcp.outside', payload: { id: 'srv', op: 'mark' } });
+  });
+  it('the re-pin card’s words sit in a data box labelled with the server', () => {
+    const b = repinBox('browser', ['instructions', 'Use me.', 'navigate', 'Go to a page.', '… 6 more tools not shown', 'tool descriptions: no longer held by Gnomon (open a session that uses it to see them)']);
+    expect(b.label).toBe('data · written by browser');
+    expect(b.inside).toEqual(['instructions', 'Use me.', 'navigate', 'Go to a page.', '… 6 more tools not shown']);
+    expect(b.outside).toEqual(['tool descriptions: no longer held by Gnomon (open a session that uses it to see them)']);
+  });
+  it('Mika 824 M4: the kernel presence line never lands in the data box; it is the card’s own presence line', () => {
+    const P = 'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing';
+    const lines = ['The browser server’s words changed since you trusted it.', 'instructions: Use me.', 'navigate: Go to a page.', 'text sha256:abc', P];
+    const f = repinFace(lines, 'browser');
+    expect(f.rows.map((r) => r.v).join('\n')).not.toMatch(/root key|presence|Touch ID/);
+    expect(f.lead.join('\n')).not.toMatch(/root key/);
+    expect(f.outside.join('\n')).not.toMatch(/root key/);
+    expect(repinPresence(lines)).toBe(P);
+    expect(repinPresence(['instructions: x'])).toBeNull();
+  });
+});
+
+describe('Mika 824 M8: the in-text key underline', () => {
+  it('is --ink2 (3:1 or better in both themes), never --rule', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+    const rule = /\.key\.in-text \{[^}]*\}/.exec(css)![0];
+    expect(rule).toMatch(/text-decoration-color: var\(--ink2\)/);
+    expect(rule).not.toMatch(/--rule/);
+  });
+});

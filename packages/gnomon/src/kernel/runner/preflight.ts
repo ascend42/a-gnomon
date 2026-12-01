@@ -30,10 +30,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileLayers, scanApiBilling, type BillingHit, type SettingsLayer } from '../budget/billing.js';
 import { registryLayers } from '../../platform/win32/registry.js';
+import { sandboxSettingHits } from './settings-guard.js';
 import { CLAUDE_MIN_VERSION, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 
 /** §3.3 closed refusal codes (flow's, preserved) + law 7. */
-export const SESSION_REFUSAL_CODES = Object.freeze(['claude_version', 'not_subscription_auth', 'spawn_failed', 'claude_binary_changed', 'bad_message', 'session_busy', 'api_billing_refused', 'claude_binary_unsupported'] as const);
+export const SESSION_REFUSAL_CODES = Object.freeze(['claude_version', 'not_subscription_auth', 'spawn_failed', 'claude_binary_changed', 'bad_message', 'session_busy', 'api_billing_refused', 'claude_binary_unsupported', 'cc_sandbox_refused'] as const);
 export type SessionRefusalCode = (typeof SESSION_REFUSAL_CODES)[number];
 
 export class PreflightRefusal extends Error {
@@ -250,7 +251,11 @@ export function law7Layers(i: Law7Input): SettingsLayer[] {
   return [...fileLayers(files), ...claudeJsonLayers(i.userClaudeJson, cwds), ...unscannable];
 }
 
-/** The per-spawn law-7 scan: the child's env + every layer. Empty = subscription-only holds. */
+/**
+ * The per-spawn law-7 scan: the child's env + every layer. Empty = subscription-only holds. G-TNT-41: the same pass
+ * refuses a layer that turns Claude Code's own sandbox on (settings-guard.ts; hit key `sandbox.enabled`), so the spawn
+ * and the mid-session watch refuse it wherever they refuse a law-7 hit.
+ */
 export function law7Scan(env: Readonly<Record<string, string | undefined>>, layers: SettingsLayer[], opts: { ignoreEnv?: readonly string[] } = {}): BillingHit[] {
-  return scanApiBilling({ env: () => env, layers: () => layers }, opts);
+  return [...scanApiBilling({ env: () => env, layers: () => layers }, opts), ...sandboxSettingHits(layers)];
 }

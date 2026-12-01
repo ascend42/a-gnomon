@@ -7,8 +7,9 @@
 //!     NODE_OPTIONS, never any GNOMON_* or DYLD_* (the kernel would refuse
 //!     NODE_OPTIONS anyway, Aegis C1 of M1.3);
 //!   - argv that never carries a secret (no token exists yet when it starts);
-//!   - stdin/stdout as private pipes (the launch channel), stderr to the
-//!     app's log file.
+//!   - stdin AND stdout as ONE end of a private `UnixStream::pair()` (the launch channel, spec §11.1;
+//!     #wrapper-identity: the helper can read the socket's peer token and so name the app that made it),
+//!     the wrapper keeping the other end; stderr to the app's log file. See [`spawn_on_channel`].
 //! TRUST ROOT (Aegis C1, round 2, option a): the node binary and the kernel
 //! are pinned AT BUILD TIME inside the signed binary — the node path as found
 //! plus the sha256 of its realpath target, and the kernel-tree hash of
@@ -26,9 +27,11 @@
 //! is refused. A DEV app (BUILD_MODE "dev", founder dogfooding) keeps the absolute checkout pins exactly as before.
 //! The local lane config's runner node (`local.signed.json`) is NOT a source
 //! (Aegis C2): the wrapper does not verify its root signature yet.
-//! Windows (the parity phase) needs its own pipe + job-object spawn: this is the seam.
+//! Windows (the parity phase) needs its own pipe + job-object spawn: this is the seam (`spawn_on_channel`).
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Command, Stdio};
 
 use crate::codesign::verify_static_code;
 use crate::layout::{bundle_hashes, contents_of, inside, kernel_exe_hash, KERNEL_EXE_REL, KERNEL_REL, NODE_REL};
@@ -191,10 +194,33 @@ pub fn child_args(gnomon_js: &Path, dev_home: Option<&Path>) -> Vec<String> {
     a
 }
 
-/// The child Command, stdio wired: stdin/stdout piped (the channel), stderr to `stderr`.
+/// #wrapper-identity (spec §11.1, 8.2.4 C): spawn the kernel child on a socketpair channel. One end of
+/// `UnixStream::pair()` is the child's stdin AND stdout (fd 0 and fd 1 are the same socket); the returned end is the
+/// wrapper's, for its reader and writer (`try_clone`). `cmd`'s stdin and stdout are overwritten; its stderr is kept.
+/// The Command is consumed so its copies of the child's end close right after the spawn: the wrapper then sees EOF
+/// when the kernel exits, exactly as with the old pipes. Both ends are close-on-exec (std), so only fd 0/1 reach the
+/// child. To stop the kernel by EOF, the wrapper must `shutdown(Write)` its end ([`close_channel`]); dropping one
+/// clone of a socket closes nothing while another clone is open.
+pub fn spawn_on_channel(mut cmd: Command) -> std::io::Result<(Child, UnixStream)> {
+    let (mine, theirs) = UnixStream::pair()?;
+    let theirs_out = theirs.try_clone()?;
+    cmd.stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::from(OwnedFd::from(theirs_out)));
+    let child = cmd.spawn()?;
+    drop(cmd);
+    Ok((child, mine))
+}
+
+/// EOF to the kernel on the socketpair channel (its `stdin` ends: the kernel stops). The wrapper's read half stays
+/// open, so a last `down` line can still be read.
+pub fn close_channel(s: &UnixStream) {
+    let _ = s.shutdown(std::net::Shutdown::Write);
+}
+
+/// The child Command: argv, the clean env, stderr to `stderr`. Its stdin/stdout are the channel: spawn it with
+/// [`spawn_on_channel`] (until then they are null, never inherited).
 pub fn child_command(node: &Path, gnomon_js: &Path, dev_home: Option<&Path>, from_env: &[(String, String)], stderr: Stdio) -> Command {
     let mut c = Command::new(node);
-    c.args(child_args(gnomon_js, dev_home)).env_clear().envs(child_env(from_env, node)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
+    c.args(child_args(gnomon_js, dev_home)).env_clear().envs(child_env(from_env, node)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
     if let Some(home) = from_env.iter().find(|(k, _)| k == "HOME") {
         c.current_dir(&home.1);
     }
@@ -211,11 +237,11 @@ pub fn sea_child_args(dev_home: Option<&Path>) -> Vec<String> {
     }
 }
 
-/// #kernel-sea: the SEA kernel child, stdio wired as [`child_command`]; the same env scrub, PATH headed by the dir of
-/// `node` (gnomon.node, what the kernel's children run), never the kernel's own dir.
+/// #kernel-sea: the SEA kernel child, stdio wired as [`child_command`] (spawn it with [`spawn_on_channel`]); the same
+/// env scrub, PATH headed by the dir of `node` (gnomon.node, what the kernel's children run), never the kernel's own dir.
 pub fn sea_child_command(kernel: &Path, node: &Path, dev_home: Option<&Path>, from_env: &[(String, String)], stderr: Stdio) -> Command {
     let mut c = Command::new(kernel);
-    c.args(sea_child_args(dev_home)).env_clear().envs(child_env(from_env, node)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
+    c.args(sea_child_args(dev_home)).env_clear().envs(child_env(from_env, node)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
     if let Some(home) = from_env.iter().find(|(k, _)| k == "HOME") {
         c.current_dir(&home.1);
     }
@@ -240,7 +266,15 @@ pub fn parse_cli(argv: &[String]) -> Option<Result<Vec<String>, String>> {
     if argv.get(2).map(String::as_str) != Some("--") {
         return Some(Err("usage: gnomon-wrapper --cli -- <gnomon args...>".into()));
     }
-    Some(Ok(argv[3..].to_vec()))
+    let args = &argv[3..];
+    // Aegis L2 (defence in depth): the passthrough never starts a WRAPPER-mode kernel. `--wrapper` would make the signed
+    // app the parent of a kernel whose channel the caller made; the identity check refuses that too (pid-mismatch).
+    // Plain `gnomon up` / `dev up` stay allowed (spec §2.4 rule 7): without `--wrapper` the kernel never marks a wrapper
+    // channel, so no fd 3 reaches the helper and no identity arm is possible.
+    if args.iter().any(|a| a == "--wrapper" || a.starts_with("--wrapper=")) {
+        return Some(Err("gnomon-wrapper --cli refuses `--wrapper`: only the app itself starts a wrapper-mode kernel".into()));
+    }
+    Some(Ok(args.to_vec()))
 }
 
 /// The CLI child's argv after node: `--disable-sigusr1 <gnomon.js> <args...>` (the only node flag, first).
@@ -311,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn falsifier_the_cli_passthrough_refuses_wrapper_mode() {
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "up"])), Some(Ok(argv(&["up"]))));
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "dev", "up", "--home", "/h"])), Some(Ok(argv(&["dev", "up", "--home", "/h"]))));
+        for bad in [&["up", "--wrapper"][..], &["dev", "up", "--home", "/h", "--wrapper"], &["status", "--wrapper"], &["status", "--wrapper=1"]] {
+            let mut a = argv(&["w", "--cli", "--"]);
+            a.extend(argv(bad));
+            assert!(matches!(parse_cli(&a), Some(Err(_))), "{bad:?}");
+        }
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "dev", "status"])), Some(Ok(argv(&["dev", "status"]))));
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "status", "up"])), Some(Ok(argv(&["status", "up"]))));
+    }
+
+    #[test]
     fn falsifier_the_cli_child_never_sees_node_options_gnomon_or_dyld_vars() {
         // a fake "node" that prints its environment and argv: what the kernel CLI would actually receive
         let d = std::env::temp_dir().canonicalize().unwrap().join(format!("gw-cli-{}", std::process::id()));
@@ -329,6 +377,82 @@ mod tests {
         }
         assert!(keys.contains(&"HOME") && keys.contains(&"PATH"), "{text}");
         assert!(text.contains("ARGS --disable-sigusr1 /k/gnomon.js identity status"), "{text}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A fake "node" for the channel tests: reports its fd kinds, echoes one line, then reports EOF on fd 0.
+    fn channel_node(tag: &str) -> (PathBuf, PathBuf) {
+        let d = std::env::temp_dir().canonicalize().unwrap().join(format!("gw-chan-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let node = d.join("node");
+        let script = "#!/bin/sh\n\
+            k() { if [ -S \"$2\" ]; then eval \"$1=socket\"; elif [ -p \"$2\" ]; then eval \"$1=pipe\"; else eval \"$1=other\"; fi; }\n\
+            k a /dev/fd/0; k b /dev/fd/1; k c /dev/fd/2; echo \"fds $a $b $c\"\n\
+            echo \"to-stderr\" >&2\n\
+            IFS= read -r l; echo \"got $l\"\n\
+            while IFS= read -r x; do :; done; echo eof\n";
+        std::fs::write(&node, script).unwrap();
+        std::fs::set_permissions(&node, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        (d, node)
+    }
+
+    /// The env with HOME at the rig dir: HOME is the child's working directory.
+    fn chan_env(d: &Path) -> Vec<(String, String)> {
+        let mut e: Vec<(String, String)> = env().into_iter().filter(|(k, _)| k != "HOME").collect();
+        e.push(("HOME".into(), d.display().to_string()));
+        e
+    }
+
+    #[test]
+    fn wrapper_identity_the_child_gets_one_socket_on_fd_0_and_1_and_the_channel_round_trips() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let (d, node) = channel_node("rt");
+        let cmd = child_command(&node, Path::new("/g.js"), None, &chan_env(&d), Stdio::piped());
+        let (mut child, mine) = spawn_on_channel(cmd).unwrap();
+        let mut w = mine.try_clone().unwrap();
+        let mut r = BufReader::new(mine);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        // fd 0 and fd 1 are the socketpair; stderr stays a pipe (the app's log)
+        assert_eq!(line.trim(), "fds socket socket pipe", "{line}");
+        w.write_all(b"launch\n").unwrap();
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "got launch");
+        // dropping a clone closes nothing; close_channel half-closes, the child sees EOF, the read half still works
+        close_channel(&w);
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "eof");
+        assert!(child.wait().unwrap().success());
+        // the Command was consumed: no copy of the child's end is left in the wrapper, so its exit is EOF here
+        line.clear();
+        assert_eq!(r.read_line(&mut line).unwrap(), 0, "{line}");
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert_eq!(err.trim(), "to-stderr");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn wrapper_identity_the_wrapper_end_is_not_inherited_and_a_killed_child_is_eof() {
+        use std::io::{BufRead, BufReader};
+        let (d, node) = channel_node("kill");
+        // the sea command is wired the same way (null until spawn_on_channel; never inherited)
+        let sea = sea_child_command(&node, &node, None, &chan_env(&d), Stdio::null());
+        let (mut child, mine) = spawn_on_channel(sea).unwrap();
+        let mut r = BufReader::new(mine.try_clone().unwrap());
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "fds socket socket other");
+        // set before the kill: macOS refuses setsockopt (EINVAL) once the peer is gone
+        mine.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // were the child's end left open in the wrapper (an unconsumed Command), this read would time out
+        line.clear();
+        assert_eq!(r.read_line(&mut line).unwrap(), 0, "{line}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -139,6 +139,11 @@ export interface ClaudeArgvInput {
   /** `--session-id` for a new session, `--resume` for a respawn. */
   uuid: string;
   resume?: boolean;
+  /**
+   * #session-rewind (C7): fork the conversation `from` into the new `uuid` (kernel-minted), up to message `at`:
+   * `--resume <from> --fork-session --session-id <uuid> --resume-session-at <at>`. Never with `resume`.
+   */
+  fork?: { from: string; at: string };
   policyPath: string;
   mcpConfigPath: string;
   /** Explicit subset (p01: user, project, local); empty = none. */
@@ -168,7 +173,8 @@ type FlagSpec = { arity: 0 | 1 | '*'; min: number; max: number };
 /**
  * Q6: the whole argv grammar. Every kernel-owned flag appears exactly once (min = max = 1) or at most once; `--agents`
  * and `--tools` are kernel-owned and the kernel never sets them, so they may not appear at all. `--session-id` and
- * `--resume` are exactly one between them. `--add-dir` is ONE variadic flag.
+ * `--resume` are exactly one between them, except in the rewind form (#session-rewind, C7): `--fork-session` makes
+ * both required, and `--resume-session-at` is allowed only with `--fork-session`. `--add-dir` is ONE variadic flag.
  */
 export const ARGV_GRAMMAR: Readonly<Record<string, FlagSpec>> = Object.freeze({
   '-p': { arity: 0, min: 1, max: 1 },
@@ -183,6 +189,9 @@ export const ARGV_GRAMMAR: Readonly<Record<string, FlagSpec>> = Object.freeze({
   '--permission-prompt-tool': { arity: 1, min: 1, max: 1 },
   '--session-id': { arity: 1, min: 0, max: 1 },
   '--resume': { arity: 1, min: 0, max: 1 },
+  // #session-rewind (C7, probe p-rewind-at): the rewind form `--resume <old> --fork-session --session-id <N> --resume-session-at <uuid>`
+  '--fork-session': { arity: 0, min: 0, max: 1 },
+  '--resume-session-at': { arity: 1, min: 0, max: 1 },
   '--settings': { arity: 1, min: 1, max: 1 },
   '--setting-sources': { arity: 1, min: 1, max: 1 },
   '--mcp-config': { arity: 1, min: 1, max: 1 },
@@ -227,7 +236,12 @@ export function assertArgv(argv: readonly string[], grammar: Readonly<Record<str
     const n = counts.get(name) ?? 0;
     if (n > spec.max || (enforceMin && n < spec.min)) throw new TypeError(`#claude-adapter: ${name} must appear ${spec.min === spec.max ? `exactly ${spec.min}` : `at most ${spec.max}`} time(s), got ${n} (Q6)`);
   }
-  if (enforceMin && (counts.get('--session-id') ?? 0) + (counts.get('--resume') ?? 0) !== 1) throw new TypeError('#claude-adapter: exactly one of --session-id / --resume (Q6)');
+  const fork = (counts.get('--fork-session') ?? 0) > 0;
+  if (!fork && (counts.get('--resume-session-at') ?? 0) > 0) throw new TypeError('#claude-adapter: --resume-session-at needs --fork-session (C7)');
+  if (fork) {
+    // #session-rewind: the one form where --resume and --session-id appear together (the kernel mints the fork's id)
+    if (enforceMin && ((counts.get('--session-id') ?? 0) !== 1 || (counts.get('--resume') ?? 0) !== 1)) throw new TypeError('#claude-adapter: --fork-session needs exactly one --resume and one --session-id (C7)');
+  } else if (enforceMin && (counts.get('--session-id') ?? 0) + (counts.get('--resume') ?? 0) !== 1) throw new TypeError('#claude-adapter: exactly one of --session-id / --resume (Q6)');
   return counts;
 }
 
@@ -236,6 +250,10 @@ export function buildClaudeArgv(i: ClaudeArgvInput): string[] {
   assertNoForbiddenFlags(i.extra ?? []);
   assertArgv(i.extra ?? [], Object.fromEntries(Object.entries(EXTRA_FLAGS).map(([k, a]) => [k, { arity: a, min: 0, max: 1 }])), false);
   for (const d of [...(i.pluginDirs ?? []), ...(i.addDirs ?? [])]) if (typeof d !== 'string' || !(d.startsWith('/') || /^[A-Za-z]:[\\/]/.test(d) || d.startsWith('\\\\'))) throw new TypeError(`#claude-adapter: a context dir must be absolute, got ${JSON.stringify(String(d).slice(0, 64))}`);
+  if (i.fork) {
+    const U = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if (i.resume || !U.test(i.fork.from) || !U.test(i.fork.at) || !U.test(i.uuid) || i.fork.from === i.uuid) throw new TypeError('#claude-adapter: a fork names two different conversation uuids and a message uuid, never with resume (C7)');
+  }
   for (const s of i.settingSources) if (!(SETTING_SOURCES as readonly string[]).includes(s)) throw new TypeError(`#claude-adapter: unknown setting source ${String(s)}`);
   // model picker (Aegis): `--model` takes the NEXT token whatever it is, so a value like `--verbose` would be eaten as
   // the model and a flag-looking value could reach claude's parser. Only an allow-listed alias or a strict id passes.
@@ -257,7 +275,7 @@ export function buildClaudeArgv(i: ClaudeArgvInput): string[] {
     '--permission-mode', 'default',
     '--permission-prompts', PERMISSION_PROMPTS,
     '--permission-prompt-tool', PERMISSION_PROMPT_TOOL,
-    i.resume ? '--resume' : '--session-id', i.uuid,
+    ...(i.fork ? ['--resume', i.fork.from, '--fork-session', '--session-id', i.uuid, '--resume-session-at', i.fork.at] : [i.resume ? '--resume' : '--session-id', i.uuid]),
     '--settings', i.policyPath,
     '--setting-sources', i.settingSources.join(','),
     '--mcp-config', i.mcpConfigPath,
@@ -338,8 +356,11 @@ export type AdapterEvent =
    * message_stop after an end_turn delta, TD-2026-10-20 voice drops fix).
    */
   | { kind: 'partial'; type: string; bytes: number; usage?: { messageId: string | null; tokens: number }; parentToolUseId: string | null; stopReason: string | null }
-  | { kind: 'message'; type: string; messageId: string | null; tokens: number | null; toolUses: Array<{ id: string | null; name: string; input: unknown }>; quota: boolean; model: string | null; parentToolUseId: string | null; stopReason: string | null }
-  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[] }
+  // #intake (8.2.4 taint arc §3b): uuid is the line's own uuid (main-chain lines carry it: probe p-taint-sources e) and
+  // content the parsed message.content, for the kernel's anchor chain (never logged from here)
+  | { kind: 'message'; type: string; messageId: string | null; tokens: number | null; toolUses: Array<{ id: string | null; name: string; input: unknown }>; quota: boolean; model: string | null; parentToolUseId: string | null; stopReason: string | null; uuid?: string | null; content?: unknown }
+  // synthetic: Claude's isSynthetic user line (a skill body, probe p-taint-sources a; hook feedback)
+  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[]; uuid?: string | null; parentToolUseId?: string | null; content?: unknown; synthetic?: boolean }
   | { kind: 'result'; type: string; subtype: string | null; isError: boolean; tokens: number | null; split: UsageSplit | null; costUsd: number | null; permissionDenials: number; quota: boolean }
   | { kind: 'control'; type: string; subtype: string | null; requestId: string | null; error: string | null; errorCode: string | null }
   | { kind: 'permission-request'; type: 'control_request.can_use_tool'; requestId: string; toolName: string; toolUseId: string | null; input: Record<string, unknown> }
@@ -355,6 +376,34 @@ export interface ToolResultSeen {
   toolUseId: string;
   isError: boolean;
   decision: string | null;
+  /**
+   * #file-marks (8.2.4 D4 §4b): the result's text (a string content, or its text blocks joined), capped at
+   * TOOL_RESULT_TEXT_CAP code units, for the kernel's synchronous read checks (Grep paths, Paradigm ids). Never logged.
+   */
+  text?: string;
+}
+
+/** #file-marks: the most of a tool_result's text the read checks look at (a longer result is cut; the checks fail closed). */
+export const TOOL_RESULT_TEXT_CAP = 2 * 1024 * 1024;
+
+/** A tool_result block's content as text: a string, or its `text` blocks joined by newlines; capped. */
+export function toolResultText(content: unknown): string {
+  let t = '';
+  if (typeof content === 'string') t = content;
+  else if (Array.isArray(content)) {
+    const parts: string[] = [];
+    let n = 0;
+    for (const b of content) {
+      if (b === null || typeof b !== 'object' || (b as Record<string, unknown>).type !== 'text') continue;
+      const x = (b as Record<string, unknown>).text;
+      if (typeof x !== 'string') continue;
+      parts.push(x);
+      n += x.length + 1;
+      if (n > TOOL_RESULT_TEXT_CAP) break;
+    }
+    t = parts.join('\n');
+  }
+  return t.length > TOOL_RESULT_TEXT_CAP ? t.slice(0, TOOL_RESULT_TEXT_CAP) : t;
 }
 
 /** A control request id we answer: printable, bounded (p01b: Claude sends UUIDs). */
@@ -421,7 +470,7 @@ export function parseStreamLine(line: string): AdapterEvent {
       const content = Array.isArray(m?.content) ? (m!.content as unknown[]) : [];
       const toolUses = content.map(obj).filter((c): c is Record<string, unknown> => c !== null && c.type === 'tool_use').map((c) => ({ id: str(c.id), name: str(c.name) ?? '', input: c.input }));
       const quota = str(o.error) !== null && QUOTA.test(String(o.error));
-      return { kind: 'message', type: 'assistant', messageId: str(m?.id), tokens: usageTokens(m?.usage), toolUses, quota, model: str(m?.model), parentToolUseId: str(o.parent_tool_use_id), stopReason: str(m?.stop_reason) };
+      return { kind: 'message', type: 'assistant', messageId: str(m?.id), tokens: usageTokens(m?.usage), toolUses, quota, model: str(m?.model), parentToolUseId: str(o.parent_tool_use_id), stopReason: str(m?.stop_reason), uuid: str(o.uuid), content: m?.content ?? null };
     }
     case 'user': {
       // Aegis detector (P8-D96): the tool_result ids, with Claude's own permission decision when it reports one
@@ -430,9 +479,9 @@ export function parseStreamLine(line: string): AdapterEvent {
       const metas = Array.isArray(o.tool_result_meta) ? (o.tool_result_meta as unknown[]).map(obj) : [];
       const toolResults = content.map(obj).filter((c): c is Record<string, unknown> => c !== null && c.type === 'tool_result' && typeof c.tool_use_id === 'string').map((c) => {
         const meta = metas.find((x) => x !== null && x.id === c.tool_use_id);
-        return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision) };
+        return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision), text: toolResultText(c.content) };
       });
-      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults };
+      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults, uuid: str(o.uuid), parentToolUseId: str(o.parent_tool_use_id), content: m?.content ?? null, ...(o.isSynthetic === true ? { synthetic: true } : {}) };
     }
     case 'result': {
       const isError = o.is_error === true;

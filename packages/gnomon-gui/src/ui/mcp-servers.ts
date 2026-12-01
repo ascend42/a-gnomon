@@ -22,6 +22,7 @@
  */
 import { RpcError } from '../core/client.js';
 import { clearMcp, emptyMcpUi, markMcp, startMarking, MCP_BATCH, MCP_FIRST_PARTY, mcpBatchRequest, mcpRefusalText, mcpRequestOf, mcpStatusOf, notChangedResult, reconcileMcp, skippedResult, turnedOffResult, turnedOnResult, unmarkMcp, trustClearedResult, trustedResult, trustNotChangedResult, trustPreviewOf, trustRefusedResult, trustRequest, TRUST_COPY, type McpRowView, type McpTrustUi, type McpUi } from '../core/mcp-servers.js';
+import { MCP_OUTSIDE, mcpOutsideRequest } from '../core/mcp-outside.js';
 
 /* ── C5'b: the trust preview flow (no DOM; modelled on ui/tier-picker.ts TierFlow) ─────────────────────────────── */
 
@@ -307,6 +308,14 @@ export class McpServersController {
       if (t && this.#trust.cancel()) this.#d.focus?.(sel('mcp:trust', t.id));
       return;
     }
+    if (act === 'mcp:outside-mark' || act === 'mcp:outside-clear') {
+      // #gui-outside-ledger (Luna 824 §8a): mark raises a card at fresh presence; clear tightens, no card
+      if (this.#ui.busy) return;
+      this.#ui = { ...this.#ui, at: value, busy: `${act}|${value}`, result: null };
+      this.#d.repaint();
+      void this.#outside(value, act === 'mcp:outside-mark' ? 'mark' : 'clear');
+      return;
+    }
     if (act === 'mcp:untrust') {
       if (this.#ui.busy) return;
       const name = this.#row(value)?.name ?? 'the server';
@@ -314,6 +323,19 @@ export class McpServersController {
       this.#d.repaint();
       void this.#clear(value, name);
     }
+  }
+
+  async #outside(id: string, op: 'mark' | 'clear'): Promise<void> {
+    try {
+      await this.#d.call(mcpOutsideRequest(id, op));
+      this.#ui = { ...this.#ui, busy: null, result: op === 'clear' ? { lead: '', text: MCP_OUTSIDE.cleared, fail: false } : { lead: '', text: 'a card is in the stack: Allow takes the root key and your presence (Touch ID or your password)', fail: false } };
+    } catch (err) {
+      const r = err instanceof RpcError ? err.refusal : null;
+      const text = r ? (r.data && (r.data as { why?: unknown }).why === 'platform' ? ` ${MCP_OUTSIDE.platform}` : mcpRefusalText(r as never)) : ' Gnomon did not answer. next: check the connection (⌘K, Reconnect), then press it again.';
+      this.#ui = { ...this.#ui, busy: null, result: { lead: 'Not changed:', text, fail: true } };
+    }
+    await this.#d.refreshStatus().catch(() => undefined);
+    this.#d.repaint();
   }
 
   async #clear(id: string, name: string): Promise<void> {
@@ -351,7 +373,7 @@ export class McpServersController {
     if (!trusted || value === null) return; // G-GUI-04
     if (act === 'mcp:decide') return this.#d.decide(value);
     if (act === 'mcp:mods') return this.#d.openMods?.();
-    if (act.startsWith('mcp:trust') || act === 'mcp:untrust') return this.#trustPress(act, value);
+    if (act.startsWith('mcp:trust') || act === 'mcp:untrust' || act.startsWith('mcp:outside-')) return this.#trustPress(act, value);
     if (this.#ui.busy) return;
     if (act === 'mcp:marking') {
       this.#ui = startMarking(this.#ui);

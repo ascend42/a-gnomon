@@ -4,8 +4,8 @@
  * #first-party-reads (TD-2026-11-29-483 item 4, Aegis floor §6, 8.2.3 slice A): two closed auto-passes for a Claude
  * Code session's permission requests, each written `approval.auto{modeRef}` BEFORE the allow (log before effect) by
  * the supervisor. Pure functions: the supervisor supplies the facts (server identity, roots, home); neither pass
- * applies on a loop session or in manual mode (the supervisor checks), and a Claude Code session has no taint yet
- * (Aegis §7 gap: when it gets one, a tainted session gets neither pass).
+ * applies on a loop session, in manual mode or on a TAINTED session (the supervisor checks; #session-taint, 8.2.4
+ * ^session-taint-clamp: a session that took in a web result, a peer send or a loop origin gets neither pass).
  *
  * (a) FIRST-PARTY PARADIGM MCP READS, modeRef `mode:ask:first-party-read`. A closed allowlist keyed on server
  *     identity, tool AND `op` (the family tools multiplex reads and writes through `op`, so a tool name alone is
@@ -52,6 +52,18 @@ const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof
 /** The op a Claude Code MCP call names (`input.op` when a string), else null. */
 export function mcpOpOf(input: unknown): string | null {
   return isObj(input) && typeof input.op === 'string' ? input.op : null;
+}
+
+/**
+ * Aegis 8.2.4 H3(b): is this first-party call an explicit session-recovery read (paradigm_session recover, or a
+ * handoff op), which brings back what a checkpoint or handoff write left? The caller has already set writes aside.
+ */
+export function recoveryReadOf(tool: string, input: unknown): boolean {
+  if (!tool.startsWith(FIRST_PARTY_TOOL_PREFIX)) return false;
+  const name = tool.slice(FIRST_PARTY_TOOL_PREFIX.length);
+  const op = mcpOpOf(input);
+  if (/^paradigm_handoff([._]|$)/.test(name) || /^paradigm_session[._](recover|handoff)/.test(name)) return true;
+  return name === 'paradigm_session' && op !== null && /^(recover|handoff)/.test(op);
 }
 
 /** (a) Does this call pass as a first-party Paradigm read? `firstParty` = the session's `paradigm` server is the kernel's own. */

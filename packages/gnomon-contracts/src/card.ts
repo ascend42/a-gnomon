@@ -50,6 +50,20 @@ export const CARD_KINDS = [
   // loop-choice: a loop's decide node (`notify as: card`): continue (fresh, hand-only) or stop (deny-direction).
   'loop-trust',
   'loop-choice',
+  // ── 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals) ──────────────────────────────────────────────────
+  // outside-text: the post-intake prompt (Continue, Rewind to before it came in, Restart from a checkpoint); session-bound,
+  //               kernel-owned, never expires.
+  // session-reset: the presence card for a reset; it binds the reviewed seed's seedHash.
+  'outside-text',
+  'session-reset',
+  // ── 8.2.4 gaps (under 8.2.4:approvals) ──────────────────────────────────────────────────────────────────────────────
+  // file-review: the confirm card of a file or Paradigm review (request.file.review / request.paradigm.review; detail.op
+  //              file-review | paradigm-review), bound to the shownHash; cached presence, hand-only, never standing.
+  // netguard-resume: after a failed net guard, the human's resume of the session WITH network (allow | deny); cached
+  //              presence, hand-only, never standing, session-bound, never expires. Its own kind so a client never
+  //              reads it as the session's reset card.
+  'file-review',
+  'netguard-resume',
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 
@@ -78,6 +92,10 @@ export const CARD_DECISIONS = [
   // ── 8.0:loops: the loop-choice card's two decisions (valid only on a loop-choice card) ──
   'continue',
   'stop',
+  // ── 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals; #outside-text-choice): the outside-text card's two reset
+  // decisions (valid only on an outside-text card; `continue` is the loop-choice decision reused)
+  'rewind',
+  'checkpoint',
 ] as const;
 export type CardDecision = (typeof CARD_DECISIONS)[number];
 
@@ -97,6 +115,13 @@ export const PRESENCE_MODE_OPS = ['off', 'on', 'arm'] as const;
 export const PRESENCE_MODE_CAUSES = ['human', 'row-missing', 'helper-unreadable'] as const;
 /** 8.2:click: approval.click.revoked{cause}: why the kernel dropped a click key. */
 export const CLICK_REVOKE_CAUSES = ['closed', 'mode-on', 'screen-lock', 'display-sleep', 'system-sleep', 'user-switch', 'helper-exit', 'sign-failed'] as const;
+/**
+ * approval.click.armed{via} (CLOSED): how click mode was armed for this kernel start. `arm` (the per-launch password),
+ * `off-card` (the off card's own password, app-bound only) and, 8.2.4:approvals (T-2026-11-30-001), `app-identity`:
+ * the signed helper verified the wrapper's code identity (wrapper.identity{ok:true}); that row carries wrapperCdhash.
+ */
+export const CLICK_ARMED_VIAS = ['arm', 'off-card', 'app-identity'] as const;
+export type ClickArmedVia = (typeof CLICK_ARMED_VIAS)[number];
 export const VIA_VALUES = ['gui', 'wrapper', 'cli', 'client', 'voice', 'link'] as const;
 export const VOICE_ELIGIBILITY = ['none', 'reversible', 'gate', 'judgment'] as const;
 export const VOICE_INELIGIBLE_REASONS = ['hand-only', 'class', 'flagged', 'voice-phrase', 'policy'] as const;
@@ -114,7 +139,12 @@ export const APPROVER_POLICY_KINDS = ['self'] as const;
  */
 export const STRICTNESS_LEVELS = ['L0', 'L1', 'L2', 'L3'] as const;
 export type StrictnessLevel = (typeof STRICTNESS_LEVELS)[number];
-export const RUN_MODES = ['manual', 'ask', 'auto-edits'] as const;
+/**
+ * Ordered strictest first: manual < ask < auto-edits < auto-work. `auto-work` (8.2.4:approvals, TD-2026-11-30-560):
+ * contained checks (the kernel verb gnomon_check) pass with no card; L0 ceiling only, opt-in per repo or session,
+ * never the config default, and entering it takes FRESH presence (F2). An unknown value still reads as `manual`.
+ */
+export const RUN_MODES = ['manual', 'ask', 'auto-edits', 'auto-work'] as const;
 export type RunMode = (typeof RUN_MODES)[number];
 export function failSafeStrictnessLevel(l: unknown): StrictnessLevel {
   return (STRICTNESS_LEVELS as readonly unknown[]).includes(l) ? (l as StrictnessLevel) : 'L3';
@@ -372,10 +402,19 @@ export const RECONSIDER_ONLY_DECISIONS: readonly string[] = Object.freeze(['exte
 /** 8.0:loops: `continue` and `stop` are valid only on a `loop-choice` card (gnomon-loops.md §3.3). */
 export const LOOP_CHOICE_ONLY_DECISIONS: readonly string[] = Object.freeze(['continue', 'stop']);
 
-/** The card kind a kind-scoped decision needs, or undefined (any kind). */
-function onlyKindOf(decision: string): string | undefined {
-  if (RECONSIDER_ONLY_DECISIONS.includes(decision)) return 'reconsider';
-  if (LOOP_CHOICE_ONLY_DECISIONS.includes(decision)) return 'loop-choice';
+/** 8.2.4 taint arc (#outside-text-choice): `rewind` and `checkpoint` are valid only on an `outside-text` card (and, 8.2.4 gaps, a `netguard-resume` card). */
+export const OUTSIDE_TEXT_ONLY_DECISIONS: readonly string[] = Object.freeze(['rewind', 'checkpoint']);
+
+/**
+ * The card kinds a kind-scoped decision needs, or undefined (any kind). `continue` is shared: loop-choice (8.0:loops)
+ * and outside-text (#outside-text-choice); `stop` stays loop-choice only.
+ */
+function onlyKindsOf(decision: string): readonly string[] | undefined {
+  if (RECONSIDER_ONLY_DECISIONS.includes(decision)) return ['reconsider'];
+  if (decision === 'continue') return ['loop-choice', 'outside-text'];
+  if (LOOP_CHOICE_ONLY_DECISIONS.includes(decision)) return ['loop-choice'];
+  // 8.2.4 gaps (founder ruling): the failed guard's netguard-resume card also offers Rewind and Restart from a checkpoint
+  if (OUTSIDE_TEXT_ONLY_DECISIONS.includes(decision)) return ['outside-text', 'netguard-resume'];
   return undefined;
 }
 
@@ -391,8 +430,8 @@ export function isCardDecidable(
 ): boolean {
   // extend/restart only on a card KNOWN to be a reconsider card, continue/stop only on a KNOWN loop-choice card
   // (unknown/omitted kind ⇒ no).
-  const only = decision !== undefined ? onlyKindOf(decision) : undefined;
-  if (only !== undefined && card.kind !== only) return false;
+  const only = decision !== undefined ? onlyKindsOf(decision) : undefined;
+  if (only !== undefined && (card.kind === undefined || !only.includes(card.kind))) return false;
   // fail-safe: a value this release does not know in a fail-safe field ⇒ render, never decide.
   if (hasUnknownFailSafeValue(card)) return false;
   if (card.state === 'pending') return decision !== 'withdraw';
@@ -462,9 +501,11 @@ export function validateCardV1(value: unknown, opts: ValidateOptions = {}): stri
     if (typeof v.heldDecision === 'string' && RECONSIDER_ONLY_DECISIONS.includes(v.heldDecision) && v.kind !== 'reconsider') {
       c.fail('heldDecision', `${v.heldDecision} is valid only on a reconsider card`);
     }
-    // 8.0:loops: continue/stop only on loop-choice (also as a held decision).
-    if (typeof v.heldDecision === 'string' && LOOP_CHOICE_ONLY_DECISIONS.includes(v.heldDecision) && v.kind !== 'loop-choice') {
-      c.fail('heldDecision', `${v.heldDecision} is valid only on a loop-choice card`);
+    // 8.0:loops: continue/stop only on loop-choice; 8.2.4 (#outside-text-choice): continue also on outside-text, and
+    // rewind/checkpoint only there (also as a held decision).
+    const heldOnly = typeof v.heldDecision === 'string' && !RECONSIDER_ONLY_DECISIONS.includes(v.heldDecision) ? onlyKindsOf(v.heldDecision) : undefined;
+    if (heldOnly !== undefined && !heldOnly.includes(String(v.kind))) {
+      c.fail('heldDecision', `${String(v.heldDecision)} is valid only on a ${heldOnly.join(' or ')} card`);
     }
     // Producer cross-field checks on the change note (§3.4; G-CHG-01, G-CHG-04).
     const n = v.note as { agentClaims?: any; kernel?: any } | undefined;

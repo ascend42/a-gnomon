@@ -114,6 +114,17 @@ components:
     oracles: [G-KRN-02, G-SEC-01, G-WIN-05, G-DMN-01, G-DMN-02]
 
 flows:
+  auto-work-check:
+    description: >-
+      $auto-work-check (8.2.4 B3, TD-2026-11-30-560): a session in auto-work
+      calls gnomon_check -> #kernel-mcp routes it to the #auto-work verb ->
+      ^auto-work-gate (mode, loop, taint, suspension, classifier, offered
+      family, profile available) -> approval.auto{modeRef:
+      'mode:auto-work:check'} BEFORE the spawn (else a permission card) ->
+      #work-check runs it under the darwin work-check profile -> the capped,
+      redacted result goes back to the agent as tool output (work.check
+      requested then ran | refused | failed, hash-only).
+    steps: ['#supervisor', '#kernel-mcp', '#auto-work', '#approval-broker', '#work-check']
   local-brokered-call:
     description: >-
       $local-brokered-call (TD-2026-10-27-833 slice C1): the model calls an
@@ -542,6 +553,55 @@ flows:
     oracles: [G-DMN-01, G-DMN-02, G-DMN-03, G-DMN-04, G-DMN-05]
 
 gates:
+  outside-text-choice:
+    description: >-
+      ^outside-text-choice (8.2.4 taint arc C5, spec §3.4.3; portal.yaml):
+      while a session's outside-text choice is pending every can_use_tool is
+      held in order; Continue releases them, a reset denies them held-reset.
+      The outside-text card is the human's (cached class, never standing);
+      voice may decide Continue only.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-16, G-TNT-17]
+  checkpoint-verb:
+    description: >-
+      ^checkpoint-verb (8.2.4 taint arc C6, spec §3.4.4; #session-reset;
+      portal.yaml): gnomon_checkpoint is allowed only while the session is in
+      reset:checkpoint and only once; every other tool is denied
+      CHECKPOINT_DENY_LINE meanwhile; outside that state the verb is denied
+      at the permission and refused at the call.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-18]
+  net-run-gate:
+    description: >-
+      ^net-run-gate (8.2.4 D4, founder F3, spec §3.4.6; #net-run-verb;
+      portal.yaml): gnomon_run is served only to a guarded session; every
+      call raises its own card (allow | deny, no Always, hand only, cached
+      presence, human on gui or device only); loop sessions are refused.
+    prizes: []
+    tags: [gnomon, taint, security]
+  file-review-gate:
+    description: >-
+      ^file-review-gate (8.2.4 D6, founder F5/F6, spec §3.4.7; #file-review;
+      portal.yaml): request.file.marks / request.file.review /
+      request.paradigm.review are the human's on gui or device only; a
+      review re-hashes each file (changed-since-shown refused), is bound to
+      shownHash and takes one cached-presence press for the list.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-56]
+  session-reset-gate:
+    description: >-
+      ^session-reset-gate (8.2.4 taint arc C6, spec §3.4.4; #session-reset;
+      portal.yaml): request.session.reset is the owner's, human class, on a
+      gui or device connection; live only in reset:checkpoint, or ended and
+      tainted, never twice; the commit needs shownHash = sha256(seed) and
+      the one press on the session-reset card bound to seedHash (cached
+      class, hand only, never standing).
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-19, G-TNT-20]
   git-init-gate:
     description: >-
       ^git-init-gate (T-2026-10-23-002; #git-verbs): git.init and
@@ -588,6 +648,43 @@ gates:
     prizes: []
     tags: [gnomon, loops, security]
     oracles: [G-LOOP-05, G-LOOP-06]
+  auto-work-gate:
+    description: >-
+      ^auto-work-gate (8.2.4 B3, TD-2026-11-30-560; #auto-work,
+      src/kernel/supervisor/work-check-verb.ts; portal.yaml): a gnomon_check
+      call passes with no card only in auto-work (L0 ceiling, never at or
+      above $HOME), not a loop, not tainted, not local, not suspended, the
+      classifier accepts it in an offered family, the call's own
+      can_use_tool request was allowed (Aegis M4), the work-check profile is
+      available, and approval.auto{modeRef:'mode:auto-work:check'} is
+      written before the spawn. Otherwise a permission card (allow / deny,
+      no Always). Every run is contained by #work-check, in every mode.
+    prizes: []
+    tags: [gnomon, auto-work, security]
+    oracles: [G-AWK-06, G-AWK-07, G-AWK-09, G-AWK-12]
+  session-taint-clamp:
+    description: >-
+      ^session-taint-clamp (8.2.4 A1/A3, TD-2026-11-30-560 F5-F7;
+      #session-taint, src/kernel/supervisor/taint.ts; portal.yaml): a
+      session that took in outside text is tainted for its life. While
+      tainted the first-party and outside read passes are skipped, every
+      Always offer is alwaysFresh (never cached, never a click, never
+      covered by a standing grant), tool-scope rules stop matching (Aegis
+      H3) and auto-work refuses to auto-pass gnomon_check.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-01, G-TNT-05, G-AWK-07]
+  click-armed:
+    description: >-
+      ^click-armed (8.2:click amended by 8.2.4 #wrapper-identity,
+      TD-2026-11-29-496, TD-2026-11-30-560 F8/F9; portal.yaml): a macOS
+      click decision is signed with no presence only when Touch ID is off
+      for approvals, the launch is armed (one presence, or the signed
+      helper's wrapper.identity verification of Gnomon.app) and the deciding
+      connection is app-bound. An identity arm dies with the helper process.
+    prizes: []
+    tags: [gnomon, approvals, security]
+    oracles: [G-HLP-05, G-HLP-06]
   loop-trusted:
     description: >-
       ^loop-trusted (docs/specs/gnomon-loops.md §3.1 Supply chain; build plan

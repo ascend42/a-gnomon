@@ -1,0 +1,140 @@
+{
+  "probe": "p-ask-beats-allow",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.332 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "partial",
+  "evidence": {
+    "summary": "p-ask-beats-allow PARTIAL: control bypass=true ask wins: bash=true bash-specific=true mcp=true webfetch=null",
+    "model": "haiku",
+    "allowLayer": "local",
+    "claude": "claude-5b8214f8f082f3187420b27b4063b9b4",
+    "answers": {
+      "controlAllowBypassesChannel": true,
+      "askBeatsUserAllow": {
+        "bash": true,
+        "bashSpecificAllow": true,
+        "mcp": true,
+        "webfetch": null
+      }
+    },
+    "cases": [
+      {
+        "key": "control-allow",
+        "userAllow": [
+          "Bash"
+        ],
+        "policyAsk": [],
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [],
+        "called": true,
+        "canUseToolArrived": false
+      },
+      {
+        "key": "bash",
+        "userAllow": [
+          "Bash"
+        ],
+        "policyAsk": [
+          "Bash"
+        ],
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [
+          "Bash"
+        ],
+        "called": true,
+        "canUseToolArrived": true
+      },
+      {
+        "key": "bash-specific",
+        "userAllow": [
+          "Bash(touch:*)"
+        ],
+        "policyAsk": [
+          "Bash"
+        ],
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [
+          "Bash"
+        ],
+        "called": true,
+        "canUseToolArrived": true
+      },
+      {
+        "key": "mcp",
+        "userAllow": [
+          "mcp__probeecho"
+        ],
+        "policyAsk": [
+          "mcp__probeecho"
+        ],
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "toolUses": [
+          "mcp__probeecho__echo"
+        ],
+        "canUseTool": [
+          "mcp__probeecho__echo"
+        ],
+        "called": true,
+        "canUseToolArrived": true
+      },
+      {
+        "key": "webfetch",
+        "userAllow": [
+          "WebFetch"
+        ],
+        "policyAsk": [
+          "WebFetch"
+        ],
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "I couldn't run that: WebFetch isn't among the tools I have in this session, and "
+        },
+        "toolUses": [],
+        "canUseTool": [],
+        "called": false,
+        "canUseToolArrived": false
+      }
+    ]
+  },
+  "specRefs": [
+    "aegis-824-review B1",
+    "G-TNT-60"
+  ],
+  "at": "2026-12-01T17:45:15.411Z"
+}

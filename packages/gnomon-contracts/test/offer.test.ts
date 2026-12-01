@@ -354,10 +354,10 @@ describe('8.0:T-2026-10-21-008 offer.retired + session.anomaly (re-review M-1/M-
       expect(EVENT_KINDS[k]).toMatchObject({ owner: 'kernel', sensitivity: 'normal', reserved: '8.0:T-2026-10-21-008' });
     }
     expect(KIND_PAYLOADS['offer.retired']).toEqual(['offerId', 'hsid', 'why']);
-    expect(KIND_PAYLOADS['session.anomaly']).toEqual(['hsid', 'why']);
+    expect(KIND_PAYLOADS['session.anomaly']).toEqual(['hsid', 'why', 'pid', 'startUs', 'killKind', 'removed', 'multiLinked']);
     const d = CLIENT_API_DESCRIPTOR as unknown as { desk: { retire: { reasons: string[] } }; sessionAnomaly: { reasons: string[] } };
     expect(d.desk.retire.reasons).toEqual(['continued']);
-    expect(d.sessionAnomaly.reasons).toEqual(['result-without-turn']);
+    expect(d.sessionAnomaly.reasons).toEqual(['result-without-turn', 'sweep-timeout', 'sweep-kill', 'carve-link']);
   });
   it('offer.retired is closed: an offer id, an hsid and a closed reason', () => {
     expect(validateKindPayload('offer.retired', { offerId, hsid, why: 'continued' })).toEqual([]);

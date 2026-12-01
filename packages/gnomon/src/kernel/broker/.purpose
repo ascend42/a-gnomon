@@ -35,16 +35,34 @@ components:
       (#clickRefusal): never the CLI, a root or withdraw decision, a hand-only or
       standing card, a decision outside classes.ts MAC_CLICK_DECISIONS (inside the
       helper allowlist; the founder's wider list: strictness mode.loosen allow,
-      fallback-cloud, voice-share allow, handoff accept, declassify accept), or an
+      except a loosen TO auto-work, which takes fresh presence or the standing
+      tuple, Aegis 8.2.4 H2 (the request row names `to`, so replay flags such a
+      click click-beyond-table), fallback-cloud, voice-share allow, handoff accept, declassify accept), or an
       always alwaysClassOf keeps fresh. A click Always binds its scope digest in
       field 7 of approve:v2 (B2). A failed click falls back to presence.
       PresenceModeRequests serves request.presence.mode{op: off | on | arm}: off is
       ONE root grant card {action:'presence.mode'} (clickKindOf maps it, B4), on
       is a narrowing from any human principal. Tests: test/click-approvals.test.ts.
+      8.2.4 (#wrapper-identity, TD-2026-11-30-560 F8/F9, ^click-armed): with
+      Touch ID off, ClickMode asks ClickHelperPort.wrapperIdentity() (helper >=
+      1.12.0, no presence) at start() and again after every helper exit
+      (helperExited, wired from onHelperExit in the daemon); Touch ID on never
+      asks. Each answer is logged wrapper.identity{ok:true, identifier, teamId,
+      cdhash, pid} or {ok:false, why}. Verified: the first app-bound connection
+      that clicks (keyFor) or asks to arm is armed with NO presence, logged
+      approval.click.armed{via:'app-identity', connId, modeRowHash,
+      wrapperCdhash} before its first click key opens (the contract requires
+      connId on every armed row, so the arm is written on the first app-bound
+      connection rather than at start). statusFor(conn) reads armed via
+      app-identity for an app-bound connection of a verified launch, so the GUI
+      shows no password prompt. A helper exit disarms an identity arm (a password
+      or off-card arm survives). Not verified or helper < 1.12.0: arm() is the
+      password path unchanged. status.clickApprovals.armedVia names the arm.
     path: src/kernel/broker/click-mode.ts
     type: module
-    signals: ['!approval.presence.mode', '!approval.click.opened', '!approval.click.revoked']
-    tags: [gnomon, kernel, broker, approvals, click, macos, '8.2.3']
+    signals: ['!approval.presence.mode', '!approval.click.opened', '!approval.click.revoked', '!approval.click.armed', '!wrapper.identity']
+    gates: ['^click-armed']
+    tags: [gnomon, kernel, broker, approvals, click, macos, '8.2.3', '8.2.4']
   batch-card:
     description: >-
       #batch-card (founder 2026-10-23: "grouped cards of related things, one
@@ -74,7 +92,9 @@ components:
       so later uses can be signed by the helper. While it stands, a human
       GUI decision on the same device that a tuple covers
       (STANDING_TUPLES: mode.loosen:auto-edits, permission:always,
-      voice.widen, voice-arm:allow, daemon-stop:restart with
+      voice.widen, voice-arm:allow, mode.loosen:auto-work (8.2.4 B3: a
+      mode.loosen card to auto-work maps onto it, repo-scoped; F2 fresh
+      presence otherwise), daemon-stop:restart with
       detail.binaryUnchanged and no update; NOT reconsider:extend, Aegis M2; repo-scoped
       ones only with a non-null granted repo) takes no prompt: approval.decide
       {presence:'standing:<grantId>'} then the notify row
@@ -96,6 +116,10 @@ components:
     tests:
       - test/standing-grant.test.ts
   approval-broker:
+    taint-824-card-kinds: >-
+      8.2.4 taint arc (contract move only, TD-2026-12-01-726): classes.ts KIND_DECISIONS
+      carries the card kinds outside-text and session-reset with no decision classed, so
+      neither is decidable until the choice and checkpoint chunks class them.
     cached-always: >-
       TD-2026-11-29-483 (8.2.3 slice A; amends S25-C2, B8, G-BRK-05): a
       permission `always` is cached class on its base (classes.ts); the one
@@ -250,7 +274,13 @@ components:
       the card exists; permission cards time out into deny, fallback and
       api-token never expire), approve (human only, B4; voice FORBIDDEN gate
       voice `voice-off` for every form, G-ABI-02 voice row; via link refused
-      `peer-via`; held ⇒ withdraw only; peer-flagged always refused
+      `peer-via`; the one voice exception #voiceOutsideText: Continue on an
+      outside-text card, refused voice-hand-only on a handOnly card, recorded
+      presence none (the real presence, never voice-armed; Aegis 824 L1,
+      test/broker-voice-outside-text.test.ts). Residual (Aegis 824 L1,
+      UNVERIFIED): no TTS echo guard, so the session's own spoken reply
+      could in principle be heard back as "continue"; Continue loosens
+      nothing, so the residual is bounded; held ⇒ withdraw only; peer-flagged always refused
       `peer-always`; decisionSig by the approvals key over approveMessage —
       bad ⇒ AUTH bad-signature, no approvals key ⇒ UNSUPPORTED presence
       M1.3; presence per class with a PresenceToken BOUND to {cardId,
@@ -354,12 +384,26 @@ components:
       ask, fail safe); the ceiling still applies; status.runModes
       .configDefault (test/run-mode-default.test.ts).
       RUN MODES (P8-D86/D87, src/kernel/broker/run-mode.ts + supervisor/
-      auto-edits.ts): manual | ask (default) | auto-edits, per repo and per
+      auto-edits.ts): manual | ask (default) | auto-edits | auto-work (8.2.4
+      B3, MODE_RANK 3: everything auto-edits passes plus contained
+      gnomon_check runs with no card, ^auto-work-gate in
+      supervisor/work-check-verb.ts; ceilingOf L0 only (null/unbuilt never
+      reaches it); refused at or above $HOME and where the work-check profile
+      is unavailable (RunModeDeps.autoWorkAvailable, absent ⇒ refused);
+      entered from auto-edits only (autoWorkStepRefusal) by a FRESH
+      strictness card a standing grant on mode.loosen:auto-work may cover;
+      never the config default; the loosen card's lines come from
+      autoWorkLoosenLines(folder, session, from) (Mika M6: title 'Loosen to auto-work:
+      <folder>', verb first so a cut lands on the folder; the GUI shows the
+      scope line as the k-line); tests test/auto-work-session.test.ts
+      G-AWK-11). RunModeDeps.taintOf (Mika S6, optional; the daemon wires
+      supervisor.taintOf) puts tainted{cause, at} on each live session of
+      status.runModes.sessions (absent or throwing ⇒ not reported), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its
       repo's mode unless set for it. Effective = stricter(chosen, ceiling);
-      ceiling L0/L1 auto-edits, L2 ask, L3 manual; strictness levels are NOT
+      ceiling L0 auto-work, L1 auto-edits, L2 ask, L3 manual; strictness levels are NOT
       built (no level source ⇒ ceiling auto-edits; status.runModes.strictness
       .built false). RunModeControl.request serves log.append request.mode.set
       from a human on a gui or device credential only (dispatch.ts

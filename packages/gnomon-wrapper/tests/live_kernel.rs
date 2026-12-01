@@ -1,6 +1,7 @@
 //! #gnomon-wrapper against a LIVE kernel (G-GUI-12 native half, macOS).
 //! Spawns `node gnomon.js dev up --home <tmp> --wrapper` exactly as the app
-//! spawns its kernel child (kernel::child_command: clean env, piped channel),
+//! spawns its kernel child (kernel::child_command: clean env; kernel::spawn_on_channel: the socketpair channel,
+//! #wrapper-identity, spec §11.1),
 //! reads the launch grant off the channel, and runs the native preflight:
 //!   - the genuine kernel key + the compiled pin ⇒ Ok (serverSig verified in
 //!     Rust over the kernel's real hello; the served bundle re-hashes to the pin);
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use gnomon_wrapper::bundle::PIN;
 use gnomon_wrapper::contract::{parse_line, ChannelLine};
-use gnomon_wrapper::kernel::{check_trust_root, child_command, BUILD_KERNEL_TREE, BUILD_MODE, BUILD_NODE};
+use gnomon_wrapper::kernel::{check_trust_root, child_command, close_channel, spawn_on_channel, BUILD_KERNEL_TREE, BUILD_MODE, BUILD_NODE};
 use gnomon_wrapper::loopback::{http_get_with_head, preflight, PreflightError};
 use gnomon_wrapper::verify::SigError;
 
@@ -52,10 +53,10 @@ fn native_preflight_against_a_live_dev_kernel() {
     let init = Command::new(node).arg(js).args(["dev", "init", "--home"]).arg(&dev_home).env_clear().env("HOME", &d).env("PATH", "/usr/bin:/bin").output().unwrap();
     assert!(init.status.success(), "dev init: {}", String::from_utf8_lossy(&init.stderr));
 
-    let mut child = child_command(node, js, Some(&dev_home), &env, Stdio::piped()).spawn().unwrap();
-    let mut stdin = child.stdin.take().unwrap();
+    // the app's spawn: fd 0 and fd 1 are one end of a socketpair, the test holds the other (as main.rs does)
+    let (mut child, out) = spawn_on_channel(child_command(node, js, Some(&dev_home), &env, Stdio::piped())).unwrap();
+    let mut stdin = out.try_clone().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let out = child.stdout.take().unwrap();
     std::thread::spawn(move || {
         for l in BufReader::new(out).lines().map_while(Result::ok) {
             let _ = tx.send(l);
@@ -107,7 +108,12 @@ fn native_preflight_against_a_live_dev_kernel() {
     let other_pin = preflight(g.port, &g.kernel_public_key, &g.bundle_hash, &format!("sha256:{}", "2".repeat(64)));
 
     stdin.write_all(b"quit\n").unwrap();
-    let _ = child.wait();
+    // the kernel answers quit with `down` over the same socket, then exits cleanly
+    let down = next("down");
+    assert!(matches!(down, ChannelLine::Down { .. }), "{down:?}");
+    close_channel(&stdin);
+    let st = child.wait().unwrap();
+    assert!(st.success(), "the kernel exits 0 after quit on the socket channel: {st}");
     let _ = std::fs::remove_dir_all(&d);
 
     assert_eq!(genuine, Ok(()), "the genuine kernel must pass the native preflight");

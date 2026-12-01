@@ -159,7 +159,8 @@ describe.skipIf(!SANDBOX_OK)('Aegis L3: scoped edit rules at match time', () => 
 describe('Aegis L3: a loop session never reaches a scoped edit rule', () => {
   const src = fs.readFileSync(path.join(PKG_ROOT, 'src', 'kernel', 'supervisor', 'supervisor.ts'), 'utf8');
   it('the rule pass sits behind mayAuto (the loop clamp refuses every rule: modeRef), and no scope is offered in a loop session', () => {
-    expect(src).toMatch(/if \(plan\.cardKind === 'permission' && mayAuto\('rule:'\)/);
+    // 8.2.4 (#mod-tool-bridge): a network mod-tool card on a tainted session skips the rule pass too (only narrows)
+    expect(src).toMatch(/if \(plan\.cardKind === 'permission' && !bridgeCard && mayAuto\('rule:'\)/);
     expect(loopClampAllows('rule:', undefined)).toBe(false);
     expect(loopClampAllows('rule:card:01HZZZZZZZZZZZZZZZZZZZZZZZ', 'card:01HZZZZZZZZZZZZZZZZZZZZZZY')).toBe(false);
     expect(src).toMatch(/const offered = editPass\?\.ok && loopBy === null \?/);

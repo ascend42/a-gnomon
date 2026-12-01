@@ -3,7 +3,7 @@
   "kind": "mod",
   "publisher": "gnomon",
   "name": "constellation",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "abi": "mod-abi:v1",
   "description": "Constellation: the idea map as a Desk mod. Offers to map an idea on the board and to summarize the session, through the local Constellation MCP server.",
   "provides": {
@@ -63,6 +63,13 @@
     ]
   },
   "requires": {
-    "egress": "none"
+    "egress": "none",
+    "loopback": [
+      4747,
+      {
+        "fromFile": "Constellation/connection.json",
+        "key": "port"
+      }
+    ]
   }
 }

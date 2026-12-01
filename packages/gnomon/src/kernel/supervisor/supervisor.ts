@@ -98,21 +98,27 @@
  *   slice 2.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { claudeModelProblem, hsidShort, mintHsid, MODEL_SWITCH_CONTEXT_GUARD, MODEL_SWITCH_REASON_ROUTES, refuse, RefusedError, turnId, validateKindPayload, type RefusalCode, type DrainExitReason, type ResumeRefusal, type SessionModelOutcome } from '@a-company/gnomon-contracts';
+import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUARD, MODEL_SWITCH_REASON_ROUTES, refuse, RefusedError, turnId, validateKindPayload, type RefusalCode, type DrainExitReason, type ResumeRefusal, type SessionModelOutcome } from '@a-company/gnomon-contracts';
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_SESSION_ENV_REL, CLAUDE_TRANSCRIPTS_REL, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
-import { sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
+import { CC_SANDBOX_KEY } from '../runner/settings-guard.js';
+import { darwinFloor, sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
+import { SessionEgressProxy, guardedProxyEnv, WEBFETCH_WINDOW_MS } from '../sandbox/session-egress.js';
+import type { EgressDial } from '../modhost/egress-proxy.js';
+import { peerPids, type PeerPidSource } from '../../platform/darwin/peer-pid.js';
+import { prebuiltProcSource, type ProcSource, type SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
+import { makeSpawnMarker, mcpHostsOf, netGuardBackend, netGuardContinueText, netGuardResumeLines, NETGUARD_FAILED_REASON, NETGUARD_RESPAWN_LINE, NETGUARD_RESPAWN_WHY, NETGUARD_VERIFY_MS, sweepSpawn, webFetchHost, withProvenance, type NetGuardFailWhy, type NetGuardState } from './net-guard.js';
 import type { LocalMcpServer, McpListCache } from '../local/mcp-client.js';
 import type { PoolTrust } from '../local/trust-book.js';
 import type { ResultPolicyPort } from '../local/result-policy.js';
@@ -124,32 +130,50 @@ import { claudeCodeAdapter, type ClaudeCodeAdapter, hookFactsOf, hookStoredLine,
 import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
+import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
-import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
+import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
 import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal, skillRunTemplate, SlashSkillsProbe, stagedSkillForRun, type SlashProbeRun, type StagedSkills } from './skill-run.js';
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
 import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_REFUSED_LOGGED, repoHookCard, repoKeyOf, type RepoHook } from './repo-hooks.js';
+import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
+import type { MarkLogRow } from './file-marks.js';
+import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
+import { gitSweepPaths, hashPaths, memoryDirFiles, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
+import { paradigmWriteIdOf } from './paradigm-id-scan.js';
 import { buildRepoContext, memoryChainOf, REPO_CONTEXT_ENV, REPO_CONTEXT_SETTINGS, repoContextLines, repoContextRow, repoSettingsInfo, repoSettingsLines, type RepoContext } from './repo-context.js';
 import type { LocalLaneConfig } from '../local/config.js';
 import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRefused, type TraceOpenOptions, type TraceStream } from '../trace/capture.js';
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
-import { ruleRepoKeysOf } from './repo-identity.js';
-import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
-import { manualHolds } from '../broker/run-mode.js';
+import { ruleRepoKeyOf, ruleRepoKeysOf } from './repo-identity.js';
+import { intakePhrase, markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
+import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
+import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
+import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, tasksOfToolUse, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow, type TaskItem } from './reset-checkpoint.js';
+import { autoAllowRules, FIRST_PARTY_PARADIGM_NAME, serversWithoutUserAllow, taintedAskRules } from '../desk/mcp-servers.js';
+import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type SinceGit } from './rewind.js';
+import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
+import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass, recoveryReadOf } from './first-party-reads.js';
+import { netClassOf, type NetClassContext } from './net-class.js';
+import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
+import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
+import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
-import type { RunMode, VoiceSentBy } from '@a-company/gnomon-contracts';
+import type { PrincipalKind, RunMode, SessionAnomalyReason, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
 import { guidanceHashOf } from '../voice/table-talk.js';
-import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
+import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
-import { KERNEL_MCP_ENTRY, kernelMcpAnswer } from './kernel-mcp.js';
+import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs } from './kernel-mcp.js';
+import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
+import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
 import { relayStderrDir } from '../modhost/mcp-relay-stderr.js';
@@ -168,9 +192,73 @@ export const QUEUE_LOW = 32;
 export const HISTORY_CAP = 32;
 /** the detector's per-session memory of tool_use ids (oldest forgotten first) */
 export const TOOL_ID_CAP = 1024;
+
+/** #git-sweep (8.2.4 gaps): a sweep's git call killed past its bound is session.anomaly{why} (contracts SESSION_ANOMALY_REASONS) */
+const SWEEP_TIMEOUT_WHY: SessionAnomalyReason = 'sweep-timeout';
+/** Aegis 824 Q1 (6): one row per process the guarded respawn's sweep killed. */
+const SWEEP_KILL_WHY: SessionAnomalyReason = 'sweep-kill';
+/** Aegis 824 H2: the exit scrub of the carved dirs removed links or found multi-linked files. */
+const CARVE_LINK_WHY: SessionAnomalyReason = 'carve-link';
+/** #git-sweep (§4a): the kernel verbs whose result runs a sweep in a tainted session (gnomon_check, gnomon_run). */
+function isSweepVerb(tool: string | undefined): boolean {
+  return tool === kernelToolName(WORK_CHECK_TOOL) || tool === kernelToolName(NET_RUN_TOOL);
+}
+
+/** #file-marks (F8): the kernel's line on a Bash or gnomon_check card in a repo with unreviewed code marks. */
+export function unreviewedLine(n: number): string {
+  return n === 1 ? '1 file written after outside text isn\'t reviewed' : `${n} files written after outside text aren't reviewed`;
+}
 function bounded(m: Map<string, string>, k: string, v: string): void {
   m.set(k, v);
   while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value!);
+}
+/**
+ * Aegis 8.2.4 M2: the unresolved WebFetch/WebSearch tool_use ids live in their own map, which the toolNames FIFO never
+ * evicts (web calls are rare). Its own cap is a safety bound only: an id it drops before its result arrived is
+ * returned, and the caller taints the session for it (fail closed).
+ */
+export const WEB_USE_CAP = 256;
+/** #intake: a tool_use's source waits for its result in a map bounded like webUses; the dropped entries are returned */
+function boundedSrc(m: Map<string, IntakeSrc>, k: string, v: IntakeSrc): Array<[string, IntakeSrc]> {
+  m.delete(k);
+  m.set(k, v);
+  const dropped: Array<[string, IntakeSrc]> = [];
+  while (m.size > WEB_USE_CAP) {
+    const first = m.entries().next().value as [string, IntakeSrc];
+    m.delete(first[0]);
+    dropped.push(first);
+  }
+  return dropped;
+}
+/** #intake-sources (bash-network): a root's remotes, name → fetch URL (`git remote -v`, 2 s cap; none or unreadable ⇒ {}) */
+function gitRemotes(cwd: string): Promise<Record<string, string>> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'remote', '-v'], { timeout: 2000, windowsHide: true, maxBuffer: 256 * 1024 }, (err, out) => {
+      if (err) return resolve({});
+      const r: Record<string, string> = {};
+      for (const line of String(out).split('\n')) {
+        const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+        if (m && !Object.hasOwn(r, m[1]!)) r[m[1]!] = m[2]!;
+      }
+      resolve(r);
+    });
+  });
+}
+/** #intake (§3b): `git rev-parse HEAD` in `cwd` (2 s cap; no repo or no commit ⇒ null) */
+function gitHead(cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'rev-parse', '--verify', '-q', 'HEAD'], { timeout: 2000, windowsHide: true }, (err, out) => resolve(err ? null : String(out).trim() || null));
+  });
+}
+function boundedWeb(m: Map<string, string>, k: string, v: string): Array<[string, string]> {
+  m.set(k, v);
+  const dropped: Array<[string, string]> = [];
+  while (m.size > WEB_USE_CAP) {
+    const first = m.entries().next().value!;
+    m.delete(first[0]);
+    dropped.push(first);
+  }
+  return dropped;
 }
 function boundedSet(m: Set<string>, k: string): void {
   m.add(k);
@@ -317,12 +405,60 @@ export interface SupervisorOptions {
   /** P8-D94: the human's per-hook decisions for (repoKey, setHash), read back from KERNEL-signed gate-class.decided rows; absent ⇒ none (no repo hook runs) */
   repoHookDecisions?: (repoKey: string, setHash: string) => ReadonlyMap<string, 'allow' | 'deny'>;
   /** S-L1: the standing `always` rule an exact (repoKey, tool, inputHash) matches, DERIVED from kernel-signed rows only (rules.ts RuleBook); absent ⇒ none */
-  alwaysRule?: (repoKey: string | readonly string[], tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive'; ccMcpTrusted?: boolean }) => { ruleId: string } | null;
+  alwaysRule?: (repoKey: string | readonly string[], tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive'; ccMcpTrusted?: boolean; tainted?: boolean }) => { ruleId: string } | null;
   /**
    * TD-2026-11-29-483 (#first-party-reads): is THIS session's `paradigm` MCP server the kernel's own first-party entry
    * (#mcp-servers)? Absent or false ⇒ no first-party read passes and no per-tool Always is offered (a lookalike).
    */
   firstPartyMcp?: (hsid: string) => boolean;
+  /**
+   * #mcp-outside (taint arc §1b): does THIS session's server `sessionName` bring outside text in (the daemon's
+   * mcpOutsidePort)? yes and unknown taint on a tool result. Absent ⇒ the kernel's own names and a first-party Paradigm
+   * server are 'no', anything else 'unknown'. A throw ⇒ unknown.
+   */
+  mcpOutsideOf?: (hsid: string, sessionName: string) => 'yes' | 'no' | 'unknown';
+  /** #intake-sources (bash-network): `git remote -v` of a session root (test seam; default: git, 2 s cap; unreadable ⇒ {}) */
+  remotesOf?: (cwd: string) => Promise<Record<string, string>>;
+  /**
+   * #session-taint (8.2.4): does this conversation uuid already carry a session.tainted row (the daemon folds the kernel
+   * log)? A resume of it is tainted `inherited`. Absent ⇒ only this process's own taint rows are known. A throw ⇒ tainted.
+   */
+  priorTaint?: (uuid: string) => boolean;
+  /**
+   * #intake (8.2.4 taint arc §5): the intake rows and rewind anchor the log already holds for a resumed conversation uuid
+   * (the daemon folds session.intake / rewind.anchor), so a resumed session's ledger survives a kernel restart. Absent
+   * or a throw ⇒ an empty ledger (the taint itself is priorTaint's).
+   */
+  priorOutside?: (uuid: string) => FoldedOutside | null;
+  /**
+   * #outside-text-choice (C7 fills it from probe p-rewind-at): the rewind mode the kernel can run. Absent, 'off' or a
+   * throw ⇒ rewind is unavailable (rewindWhy 'off') and the outside-text card leaves its Rewind key out.
+   */
+  rewindMode?: () => 'cli' | 'sdk-fork' | 'replay' | 'off';
+  /**
+   * #net-guard (8.2.4 D3, spec §3.4.6): the guard backend. The daemon passes it on darwin; absent (or `available:false`,
+   * or a host below the darwin floor) every tainted session is `unavailable` and keeps the 8.2.4 clamps. The fields are
+   * seams: `procSource` the sweep's native source (default: the PREBUILT helper; none = the guard fails closed), `peer`
+   * the proxy's peer-pid source (default lsof), `dial` the proxy's resolve+connect, `verifyMs` the respawn's verify bound.
+   */
+  netGuard?: { available?: boolean; procSource?: ProcSource | null; peer?: PeerPidSource; dial?: EgressDial; verifyMs?: number; sweepMs?: number; windowMs?: number; /** TEST SEAM: overrides ORPHAN_KILLS_ENABLED */ orphanKills?: boolean };
+  /** #session-rewind (§3d): the kernel rows the since list is built from (REWIND_SINCE_KINDS; kernel-signed only). Absent ⇒ none. */
+  rewindRows?: () => Iterable<ResetLogRow>;
+  /**
+   * #file-marks (8.2.4 D5): the kernel-signed MARK_WATCH_KINDS rows (file.*, paradigm.*, rewind.anchor, session.open),
+   * folded once on the first lookup into the live marks. Absent ⇒ only the rows this process writes.
+   */
+  markRows?: () => Iterable<MarkLogRow>;
+  /** #file-marks: seam for the retirement check's anchor blob (tests); absent ⇒ `git cat-file` (bounded, the kernel's child) */
+  markAnchorBlob?: (root: string, head: string, rel: string) => string | null;
+  /** #session-rewind (§3d): git numstat, untracked and commits since the anchor HEAD. Absent ⇒ rewind.ts rewindGit. */
+  rewindGit?: (root: string, base: string | null) => Promise<SinceGit>;
+  /** #session-rewind / #session-reset (founder ruling): the new session keeps the old one's title. Absent ⇒ nothing carried. */
+  carryName?: (principal: string, fromHsid: string, toHsid: string) => Promise<void>;
+  /** #intake (§3b): the HEAD sha of `cwd`, read once at the first intake for rewind.anchor{head}. Absent ⇒ git rev-parse. */
+  headOf?: (cwd: string) => Promise<string | null>;
+  /** #reset-checkpoint (§4a): how long gnomon_checkpoint is waited for (default CHECKPOINT_WAIT_MS; tests shorten it) */
+  checkpointWaitMs?: number;
   /** TD-2026-11-29-483 (#first-party-reads): other Gnomon repo roots an outside Read/Glob/Grep may pass under (absent ⇒ the live sessions' roots) */
   repoRoots?: () => readonly string[];
   /**
@@ -378,6 +514,14 @@ export interface SupervisorOptions {
    */
   gitVerbs?: GitVerbs;
   /**
+   * #auto-work (8.2.4, ^auto-work-gate): the kernel verb gnomon_check. Present ⇒ the kernel SDK server `gnomon` also
+   * lists gnomon_check (when the work-check profile is available), the Bash steer applies in auto-work, and a card for
+   * an edit or command on a gate-class path suspends auto-work for the session.
+   */
+  workCheck?: WorkCheckVerb;
+  /** TEST SEAM (#net-run-verb): gnomon_run's runner (default execContained under the un-guarded session profile) */
+  netRunExec?: NetRunExec;
+  /**
    * #mod-tool-bridge (S1.4-P2): the mod tool bridge's ports. Present AND listing at least one tool at spawn ⇒ the
    * Claude session's mcp.json gets the SDK server `gnomon-mods`, written last. Its mcp_message control requests are
    * answered here whether or not the git verbs exist (win32 has none). The production allowlist is empty until P5,
@@ -409,6 +553,32 @@ export interface SupervisorLogger {
   component(id: string): { warn(message: string, data?: Record<string, unknown>): void; info?(message: string, data?: Record<string, unknown>): void };
 }
 
+/**
+ * #net-guard: a respawn of a live hsid through #spawnClaudeAt. `from` is the session it replaces (its taint, ledger,
+ * anchor and choice are carried); `open` is the §2h open-profile resume after a failed guard (un-guarded, still
+ * tainted, netGuard stays `failed`: no lifts). `failWhy` is set by the spawn path for the guard's failure row.
+ */
+interface GuardSpawn {
+  from: Session;
+  open?: boolean;
+  failWhy?: NetGuardFailWhy;
+}
+
+/** #net-guard: what a respawned process keeps of the session it replaces (same hsid and uuid: not re-marked inherited). */
+function carryGuarded(from: Session, to: Session): void {
+  to.taint = from.taint;
+  to.outside = from.outside;
+  to.chain = from.chain;
+  to.rewindAnchor = from.rewindAnchor;
+  to.cardsChanged = from.cardsChanged;
+  to.taintChoice = from.taintChoice === 'pending' ? 'continue' : from.taintChoice ?? null;
+  if (from.writtenAfter !== undefined) to.writtenAfter = from.writtenAfter;
+  if (from.steersAfter !== undefined) to.steersAfter = from.steersAfter;
+  if (from.rewindRefused !== undefined) to.rewindRefused = from.rewindRefused;
+  if (from.loopOrigin !== undefined) to.loopOrigin = from.loopOrigin;
+  to.planApproved = from.planApproved;
+}
+
 export interface OpenRequest {
   principal: string;
   principalClass: string;
@@ -420,6 +590,8 @@ export interface OpenRequest {
   systemPrompt?: string;
   /** P8-D86 session.open{runMode}: the mode set for this session at open (written on the session.open row); a looser one is never passed here (it takes a card) */
   runMode?: RunMode;
+  /** #session-reset (§4d): the session this one replaces (session.open{resetFrom}); its Paradigm server gets PARADIGM_AUTO_RECOVERY=0 */
+  resetFrom?: { hsid: string; via: 'rewind' | 'checkpoint' };
 }
 
 interface Session {
@@ -479,22 +651,21 @@ interface Session {
   pending: Map<string, PendingPermission>;
   /** Aegis detector: tool names by tool_use id (assistant messages) and the ids a can_use_tool request named — both bounded */
   toolNames: Map<string, string>;
+  /** Aegis 8.2.4 M2: unresolved web tool_use ids (never evicted by the toolNames FIFO; dropped past WEB_USE_CAP ⇒ taint) */
+  webUses: Map<string, string>;
   requested: Set<string>;
   /** item 3: ExitPlanMode tool_use input.plan by tool_use id (bounded TOOL_ID_CAP) and the last plan-file Write content (display only) */
   planUses: Map<string, string>;
   lastPlanFile: string | null;
   /** slice C6'a2-2: the repo skills staged for this session (its kernel-staged plugin; absent: no repo context) */
   skills?: StagedSkills;
-  /**
-   * slice C6'a2-2 (Aegis, audit parity): set once a repo skill's text was sent to this session. AUDIT ONLY: nothing
-   * gates on it (the local lane's taint gates destructive rules; a Claude session has no such gate).
-   */
-  skillTainted?: boolean;
   /** slice C6'a2-2: the private claude copy this session execs and its sha256 hex (the slash probe's cache key) */
   binary?: { exec: string; sha256: string };
   /** #mod-mcp-relay: this session's relayed mod servers and the per-session dirs their spawns made */
   relay?: { r: ModMcpRelay; dirs: string[] };
   policy: SessionPolicy;
+  /** #auto-work: the session's Gnomon-made tool cache (darwin), for gnomon_check */
+  sessionCache?: string;
   /** §2.4 rule 11: set when the drain wrote this session's session.drained row */
   drained?: DrainOutcome;
   /** #trace-capture: the raw stream tee when the cwd is traced */
@@ -530,6 +701,98 @@ interface Session {
    */
   loopOrigin?: { loopId: string; runId: string; authoredBy: string; trustCard?: string };
   /**
+   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (a web result, a loop origin, a peer
+   * send, an inherited taint). Session-long, never cleared (F7); set synchronously before its row is written.
+   */
+  taint: SessionTaint | null;
+  /** #session-taint: the causes that already have their one session.tainted row */
+  taintRows?: Set<TaintCause>;
+  /** #intake (8.2.4 taint arc §5): every intake of outside text, in order (session.intake rows) and the cards it changed */
+  outside: OutsideLedgerState;
+  /** #intake (§3b): the main chain's uuids and rolling chainDigest; tool_use id → its clean point */
+  chain: ChainTracker;
+  /**
+   * #intake: a tool_use's source held until its result: web (host + url hash, or the query), bash-network (the class, at
+   * can_use_tool) and plugin-skill (at the tool_use). Bounded like webUses; an evicted bash or skill id taints at once.
+   */
+  intakeSrcs: Map<string, IntakeSrc>;
+  /** #intake-sources (bash-network): the repo's origins and remotes, read once per session at its first Bash request */
+  netCtx?: Promise<NetClassContext>;
+  /** #intake-sources (plugin-skill, probe p-taint-sources a): a skill result whose body (the next synthetic user line) is due */
+  skillBody?: { src: IntakeSrc; toolUseId: string } | null;
+  /** #intake-sources (C4): the editing tool_uses (path) and first-party Paradigm write tool_uses waiting on their result (bounded) */
+  writeUses?: Map<string, { tool: string; path?: string; op?: string; id?: string }>;
+  /** #intake-sources (C4): file.written / paradigm.written rows after the first intake, and the steering ones among them */
+  writtenAfter?: number;
+  steersAfter?: number;
+  /** #intake (§3b): the clean point frozen at the first intake (rewind.anchor); null before it */
+  rewindAnchor: RewindAnchor | null;
+  /**
+   * #intake (§5 card counter): the cards the taint line said taint changed (`so this read asks first`). Every card in a
+   * tainted session carries the line (Aegis requirement 2); only a changed one is counted.
+   */
+  cardsChanged: number;
+  /**
+   * #outside-text-choice (C5, arky-plan §2): the session's one choice on outside text. null: never asked; pending: the
+   * outside-text card waits and every can_use_tool is held; continue: the session goes on under the stricter rules;
+   * reset: the human chose Rewind or Checkpoint (C6 / C7 run it; requests are denied held-reset meanwhile).
+   */
+  taintChoice?: 'pending' | 'continue' | 'reset' | null;
+  /** #outside-text-choice (§2c): can_use_tool requests held while the choice is pending, in arrival order */
+  held?: Array<Extract<AdapterEvent, { kind: 'permission-request' }>>;
+  /** #outside-text-choice: set at Continue until the release task runs, so requests queued before it are held too */
+  heldRelease?: boolean;
+  /** #outside-text-choice: the outside-text card (cardId null while its raise is in flight) */
+  taintCard?: { cardId: string | null; at: string; intakeId: string } | null;
+  /** #outside-text-choice (§2a): up-front intake cards the human allowed, tool_use id → card id (the first Allow wins) */
+  upfrontAllowed?: Map<string, string>;
+  /** #outside-text-choice: the reset the human chose (C6 / C7 read it) */
+  resetVia?: 'rewind' | 'checkpoint';
+  /** #session-rewind: the transcript prefix no longer hashed to the anchor; Rewind stays off for this session (rewindWhy) */
+  rewindRefused?: 'transcript-changed';
+  /** #session-rewind (§3d): the since note, sent once as a second text block on the human's next turn */
+  sinceNote?: string;
+  /** #outside-text-choice (A1 Back): the intake row the outside-text card was raised for (re-raised on Back) */
+  choiceRow?: IntakeRow;
+  /** #reset-checkpoint (§4a): the reset:checkpoint progress, the one-shot verb's use, the wait timer and the Back card */
+  ckpt?: { phase: CheckpointPhase; startedAt: string; used: boolean; notes: CheckpointNotes | null; timer: ReturnType<typeof setTimeout> | null; backCardId: string | null };
+  /** #reset-checkpoint (§4b): the latest TodoWrite list the kernel saw (tool_use inputs), each item's changedAt kept */
+  todos?: TodoInput[];
+  /** #reset-checkpoint: the TaskCreate / TaskUpdate list (Claude Code 2.1.333 replaced TodoWrite); it feeds `todos` */
+  tasks?: TaskItem[];
+  /** #file-marks (§4b): read-class tool_uses waiting on their result (Read, Grep, Bash, first-party Paradigm reads; bounded) */
+  readUses?: Map<string, { tool: string; input: unknown }>;
+  /** #file-marks (§4b, F12): the live marks on the staged context this session spawned with (the open's Review banner) */
+  contextMarks?: MarkHit[];
+  /** Aegis 8.2.4 B1 (c): spawned untainted while the human's user layer auto-allows one of its MCP servers */
+  allowBypass?: boolean;
+  /** #wire's stdout queue: a release of held requests runs in line order */
+  enqueue?: (f: () => Promise<void>) => void;
+  /** #net-guard (§2a): off | arming (every can_use_tool held) | on | failed | unavailable */
+  netGuard: NetGuardState;
+  /** #net-guard: this spawn's record for the sweep (darwin: the marker its profile read-denies); null elsewhere */
+  spawnRec: SpawnRecord | null;
+  /** #net-guard: the session egress proxy of a guarded spawn (closed at exit) */
+  proxy: SessionEgressProxy | null;
+  /** #net-guard: the open request this session was spawned from (the respawn re-runs it) and its spawn-time hashes (rule 11) */
+  openReq: OpenRequest;
+  spawnLayersHash: string;
+  spawnGitHash: string | null;
+  /** #net-guard: init arrived from this process (§2c step 7) */
+  initSeen?: boolean;
+  /** #net-guard: the respawn is running (one at a time) */
+  guardTask?: Promise<void>;
+  /** #net-guard: this process is being replaced by its guarded respawn: #onExit keeps the spawn permit and the hsid */
+  guardRespawn?: boolean;
+  /** #net-guard (§2g): live WebFetch windows, tool_use id → host and the 120 s timer */
+  windows?: Map<string, { host: string; timer: ReturnType<typeof setTimeout> }>;
+  /** #net-guard: the guarded launch's profile hash (session.netguard{on, profileHash}) */
+  guardProfileHash?: string;
+  /** #net-run-verb (§2f): this spawn's un-guarded launch extras (no spawn marker): gnomon_run renders its run with them */
+  launchExtras?: DarwinSessionExtras;
+  /** #net-run-verb (§2f): hosts this spawn's egress proxy refused (net.refused), shown on every gnomon_run card */
+  refusedHosts?: string[];
+  /**
    * #mod-tool-bridge: each outstanding turn's kernel-stamped origin, kept in LOCKSTEP with turnIds (pushed, spliced and
    * cleared with it), so a bridge call is stamped `voice` or `bridge` from the turn it runs in.
    */
@@ -538,6 +801,8 @@ interface Session {
   bridgeRate: BridgeRate;
   /** #mod-tool-bridge detector: tool_use ids of bridge-tool can_use_tool requests the kernel ALLOWED (bounded; matching only) */
   bridgeAllowed: Set<string>;
+  /** Aegis 8.2.4 M4: tool_use ids of gnomon_check permission requests the kernel ALLOWED (bounded; spent on the call) */
+  checkAllowed: Set<string>;
   /** #mod-tool-bridge detector: the fold of this session's suspect rows (one row per window, with a count) */
   bridgeSuspect?: RowFold;
   /** #mod-tool-bridge detector: suspect appends in flight (awaited, bounded, when the fold is closed) */
@@ -668,7 +933,12 @@ interface PendingPermission {
   toolUseId: string | null;
   /** why the entry was closed before its card existed (a cancel / duplicate / exit during the raise): the expire `why` */
   closedWhy?: string;
+  /** #outside-text-choice (§2a): this card carried the up-front line; its Allow is Continue when its result taints */
+  upfront?: true;
 }
+
+/** #outside-text-choice (§2a): the most up-front Allows remembered until one's result taints */
+const UPFRONT_ALLOWED_CAP = 64;
 
 const WIRE: Record<SessionRefusalCode, RefusalCode> = {
   claude_version: 'UNSUPPORTED',
@@ -679,7 +949,27 @@ const WIRE: Record<SessionRefusalCode, RefusalCode> = {
   session_busy: 'UNSUPPORTED',
   api_billing_refused: 'BILLING_REFUSED',
   claude_binary_unsupported: 'UNSUPPORTED',
+  // #net-guard (G-TNT-41, D3): a settings layer turning Claude Code's own sandbox on is its own refusal, not billing
+  cc_sandbox_refused: 'UNSUPPORTED',
 };
+
+/**
+ * #net-guard (G-TNT-41, Addendum 2 ruling): law7Scan's hits split into the API-billing ones (law 7, BILLING_REFUSED) and
+ * the `sandbox.enabled` ones (settings-guard.ts), which get their own refusal code. Billing wins when both are present.
+ */
+function splitScanHits<T extends { key: string }>(hits: readonly T[]): { billing: T[]; sandbox: T[] } {
+  return { billing: hits.filter((h) => h.key !== CC_SANDBOX_KEY), sandbox: hits.filter((h) => h.key === CC_SANDBOX_KEY) };
+}
+const CC_SANDBOX_MESSAGE = "a settings layer this session would read turns on Claude Code's own sandbox (sandbox.enabled), which runs commands unsandboxed under Gnomon";
+
+/** #net-guard: SIGKILL one pid the sweep attributed to this session's spawn (never anything else); gone is fine */
+function killPid(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+}
 
 function refused(code: RefusalCode, message: string, data: Record<string, unknown> = {}): RefusedError {
   return new RefusedError(refuse({ code, data }), `#supervisor: ${message}`);
@@ -818,20 +1108,50 @@ export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourc
   return out;
 }
 
+/**
+ * Aegis 824 H2: the carved dirs of one darwin session (exported for the test): per cwd encoding, the transcript
+ * `<uuid>.jsonl`, `<uuid>/` and the project `memory/`; then `tasks/<uuid>` and `session-env/<uuid>`.
+ */
+export function sessionCarvePaths(userClaudeDir: string, uuid: string, cwds: readonly string[]): string[] {
+  const projects = path.join(userClaudeDir, CLAUDE_TRANSCRIPTS_REL);
+  const encs = [...new Set(cwds.filter((c) => path.isAbsolute(c)).map(claudeProjectEnc))];
+  return [
+    ...encs.flatMap((e) => [path.join(projects, e, `${uuid}.jsonl`), path.join(projects, e, uuid), path.join(projects, e, CLAUDE_MEMORY_REL)]),
+    path.join(userClaudeDir, CLAUDE_TASKS_REL, uuid),
+    path.join(userClaudeDir, CLAUDE_SESSION_ENV_REL, uuid),
+  ];
+}
+
 export class SessionSupervisor {
   readonly #o: SupervisorOptions;
   readonly #sessions = new Map<string, Session>();
-  /** 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal) */
-  readonly #starting = new Set<string>();
+  /**
+   * 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal), each with
+   * the roots it claimed (T-2026-11-29-002: liveRoots counts a starting session's cwd and worktree too). Bounded by the
+   * opens in flight; an entry leaves when its open settles.
+   */
+  readonly #starting = new Map<string, { cwd: string; worktree?: string }>();
   readonly #history: Array<Record<string, unknown>> = [];
+  /** #session-taint: conversation uuids this process wrote a session.tainted row for (a drain → resume inherits it) */
+  readonly #taintedUuids = new Set<string>();
   readonly #usedTurnPermits = new Set<string>();
   /** P8-D94: raised, undecided repo-hook cards by repoKey|setHash|hookId (bounded: MAX_PENDING_HOOK_CARDS) */
   readonly #pendingHookCards = new Map<string, string>();
   readonly #platform: string;
   /** the SESSION profile's SIP probe (sessionSipProbe: the CI stub only with a `claudePath` seam (tests pass the fake); never the local lane's floors) */
   readonly #sessionSip: (() => boolean | null) | undefined;
+  /** #net-guard: the guard backend's floor check, made once */
+  #guardFloor: boolean | undefined;
+  /** #net-guard (§2h): failed-guard sessions the resume-with-network card may resume (bounded) */
+  readonly #guardFailedSessions = new Map<string, Session>();
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
+  readonly #workCheck: WorkCheckVerb | undefined;
+  readonly #netRun: NetRunVerb | undefined;
+  /** #file-marks (8.2.4 D5): the live marks on what tainted sessions wrote, and the read checks */
+  readonly #marks: MarkWatch;
+  /** #git-sweep (§4a): per tainted session, the baseline (root → path → hash) and the sweep chain; kept across a guarded respawn */
+  readonly #sweeps = new Map<string, { base: Map<string, Map<string, string | null>>; mem: Map<string, Map<string, string | null>>; ready: Promise<void>; chain: Promise<void> }>();
   readonly #identity: SessionIdentity | null;
   readonly #sessionPath: string | null;
   /** Aegis M: the in-home node dir on the session PATH is write-denied in every session profile */
@@ -874,6 +1194,10 @@ export class SessionSupervisor {
     this.#platform = o.platform ?? process.platform;
     this.#sessionSip = sessionSipProbe(o);
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
+    this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
+    // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
+    this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
     // TD-2026-10-21-077: the session PATH, once: config, else the per-platform default (the running node's dir, an OS fact)
@@ -912,6 +1236,31 @@ export class SessionSupervisor {
    */
   async emptySessionEnvFor(hsid: string | null, uuid: string): Promise<void> {
     await this.#emptySessionEnv(hsid, uuid);
+  }
+
+  /**
+   * Aegis 824 H2 (the kernel part): the darwin session's carve-backs (its transcript `<uuid>.jsonl` and `<uuid>/`, the
+   * project memory dir, `tasks/<uuid>` and `session-env/<uuid>`), under every cwd encoding the spawn carved. The
+   * profile denies link creation there (v15); this catches what got in anyway, so a later `claude --resume` outside
+   * Gnomon cannot write through a planted link. Symlinks are removed; multi-linked regular files are reported, never
+   * removed. Records session.anomaly{why:'carve-link', removed, multiLinked} (counts) and logs the paths. Never throws.
+   */
+  async #scrubCarves(s: Session): Promise<void> {
+    if (this.#platform !== 'darwin' || !SESSION_UUID_RE.test(s.uuid)) return;
+    const row = claudeCodePlatform(this.#platform);
+    if (!row) return;
+    const claudeDir = path.join(this.#userHome(), row.userClaudeDir);
+    const paths = sessionCarvePaths(claudeDir, s.uuid, [s.cwd, realLoose(s.cwd)]);
+    let r: ReturnType<typeof scrubCarvedLinks>;
+    try {
+      r = scrubCarvedLinks(paths);
+    } catch (err) {
+      this.#o.logger?.component('#session-sbpl').warn('carve link scrub threw', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    if (!r.removed.length && !r.multiLinked.length && !r.errors.length) return;
+    this.#o.logger?.component('#session-sbpl').warn('carve link scrub', { hsid: s.hsid, removed: r.removed, multiLinked: r.multiLinked, errors: r.errors });
+    if (r.removed.length || r.multiLinked.length) await this.#o.log('session.anomaly', { hsid: s.hsid, why: CARVE_LINK_WHY, removed: r.removed.length, multiLinked: r.multiLinked.length }, { session: s.hsid }).catch(() => undefined);
   }
 
   async #emptySessionEnv(hsid: string | null, uuid: string): Promise<void> {
@@ -1067,6 +1416,14 @@ export class SessionSupervisor {
     }
   }
 
+  /**
+   * #mod-mcp-relay (T-2026-11-29-002): every registered AND starting session's roots (cwd, worktree), deduped, after
+   * `own`. A session still in #starting has its roots recorded when its hsid is claimed, so it is never missed.
+   */
+  liveRoots(own: readonly string[] = []): string[] {
+    return liveSessionRoots([...this.#sessions.values(), ...this.#starting.values()], own);
+  }
+
   /** Whether `hsid` is a session this kernel resumed after an upgrade (the `session.resume` hello feature gates it). */
   resumed(hsid: string): boolean {
     return this.#resumed.has(hsid);
@@ -1076,17 +1433,17 @@ export class SessionSupervisor {
    * 8.2:session-hide (Aegis I-1): an hsid is `starting` from before its session.open is logged until it is registered
    * (#sessions.set) or refused, so an open or a resume in preflight is never taken for an ended session.
    */
-  async #spawnClaude(req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
+  async #spawnClaude(req: OpenRequest, r?: ResumeInput, g?: GuardSpawn): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     const hsid = r?.hsid ?? mintHsid();
-    this.#starting.add(hsid);
+    this.#starting.set(hsid, { cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) });
     try {
-      return await this.#spawnClaudeAt(hsid, req, r);
+      return await this.#spawnClaudeAt(hsid, req, r, g);
     } finally {
       this.#starting.delete(hsid);
     }
   }
 
-  async #spawnClaudeAt(hsid: string, req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
+  async #spawnClaudeAt(hsid: string, req: OpenRequest, r?: ResumeInput, g?: GuardSpawn): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     // Aegis N5: a resumed hsid closed earlier in this process (drain → resume) gets its kernel verbs back
     if (r) this.#gitVerbs?.openSession(hsid);
     const principalId = this.#principalFor(hsid);
@@ -1096,7 +1453,8 @@ export class SessionSupervisor {
     // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
     const folder = branchFolder(req);
     const branch = folder ? gitBranch(folder) : null;
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
+    // #net-guard: a respawn of a live hsid (guarded, or the open-profile resume after a failed guard) is not a new open
+    if (!g) await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(req.resetFrom ? { resetFrom: { hsid: req.resetFrom.hsid, via: req.resetFrom.via } } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
@@ -1113,6 +1471,19 @@ export class SessionSupervisor {
       for (const [k, sub] of Object.entries(SESSION_CACHE_ENV)) env[k] = path.join(scratch.cache, sub);
     }
     if (this.#platform !== 'win32') env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+    // #net-guard (§2b): a session tainted AT SPAWN (loop-origin, inherited) spawns guarded directly; a respawn carries
+    // its session's taint (never re-marked inherited: the hsid is the same) and is guarded unless it is the open resume
+    const seamLoop = g ? undefined : this.#o.loopOriginFor?.({ cwd: req.cwd });
+    const inherited = !!r && !g && this.#inheritsTaint(uuid);
+    // #file-marks (§4b, F12): a live mark on the staged context (CLAUDE*.md, .claude/**, the cwd's Claude memory dir)
+    // makes the session spawn guarded and tainted inherited-file (a spawn cause: no prompt; the open shows the banner)
+    const spawnRoots = [req.cwd, ...(req.worktree ? [req.worktree] : [])];
+    const ctxHits = g ? [] : this.#spawnContextHits(spawnRoots, req.cwd, userHome);
+    // §4b auto-recovery: a live tainted checkpoint or handoff write in this repo ⇒ the Paradigm server skips recovery
+    const recoveryOff = !g && this.#recoveryLive(ruleRepoKeyOf(spawnRoots));
+    const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited || ctxHits.length > 0);
+    let proxy: SessionEgressProxy | null = null;
+    const refusedHosts: string[] = [];
     let permit: PermitV1 | null = null;
     let child: ChildProcess | null = null;
     let tracked = false;
@@ -1143,6 +1514,10 @@ export class SessionSupervisor {
       // a link there is the policy's fail-closed case, not ours to repair.
       ensureTranscriptDir(userClaudeDir);
       const sessionEnvPrep = ensureSessionEnvDir(userClaudeDir, uuid);
+      // T-2026-10-21-013 (darwin, profile v13): the transcript carve is THIS spawn's uuid (a fork's N) under the cwd's
+      // projects/<enc> only; its dirs are made here (lstat-checked), and a refusal withholds the whole carve
+      const transcriptCwds = [...new Set([req.cwd, realLoose(req.cwd)])];
+      const transcriptPrep = this.#platform === 'darwin' ? ensureTranscriptScope(userClaudeDir, uuid, transcriptCwds) : null;
       const policyInput: Parameters<typeof buildSessionPolicy>[0] = {
         home: this.#o.home,
         cwd: req.cwd,
@@ -1162,7 +1537,9 @@ export class SessionSupervisor {
         ...(this.#gitVerbs && this.#platform === 'darwin' ? { kernelWorktrees: true } : {}),
         ...((m) => ({ memoryDirs: m.chain, memorySubtree: m.top }))(memoryChainOf(req.cwd, userHome)), // P8-D97 (M1, R1): no session plants steering a later one loads
         memoryImports: repoCtx?.importTargets ?? [], // P8-D97 (F3)
-        claudeTranscripts: true, // TD-2026-10-19-814 item 1: Claude Code saves transcripts under ~/.claude/projects (--resume)
+        claudeTranscripts: transcriptPrep === null, // TD-2026-10-19-814 item 1: Claude Code saves transcripts under ~/.claude/projects (--resume)
+        ...(this.#platform === 'darwin' ? { claudeTranscriptScope: { uuid, cwds: transcriptCwds } } : {}), // T-2026-10-21-013
+        ...claudeTasksInput(this.#platform, userClaudeDir, uuid, (reason) => this.#o.log('session.sandbox', { hsid, phase: 'tasks-withheld', reason }, { session: hsid })), // v14 (p-tasks-writes): only THIS spawn's ~/.claude/tasks/<uuid> (TaskCreate/TaskUpdate/TaskList)
         claudeSessionEnv: uuid, // Aegis H1: only THIS session's ~/.claude/session-env/<uuid> (Claude Code mkdirs it before any command hook)
         // T-2026-10-23-004: deny-by-default writes — the session's own TMPDIR (its per-user /private/var/folders dir) is writable
         ...(this.#platform !== 'win32' && env.TMPDIR ? { tmpdir: env.TMPDIR } : {}),
@@ -1179,10 +1556,11 @@ export class SessionSupervisor {
       };
       const policy: SessionPolicy = buildSessionPolicy(policyInput);
       // fail closed, reported: no transcript carve-back means this session cannot be resumed
-      if (policy.allowWriteRefused) await this.#o.log('session.sandbox', { hsid, phase: 'transcripts-withheld', reason: policy.allowWriteRefused }, { session: hsid });
+      const transcriptsWithheld = transcriptPrep ?? policy.allowWriteRefused;
+      if (transcriptsWithheld) await this.#o.log('session.sandbox', { hsid, phase: 'transcripts-withheld', reason: transcriptsWithheld }, { session: hsid });
       // fail closed, reported: no session-env carve-back means Claude Code's command hooks cannot run in this session
       if (policy.sessionEnvRefused || sessionEnvPrep) await this.#o.log('session.sandbox', { hsid, phase: 'session-env-withheld', reason: policy.sessionEnvRefused ?? sessionEnvPrep }, { session: hsid });
-      if (r && policy.allowWriteRefused) throw new PreflightRefusal('spawn_failed', 'a resume needs its transcript dir writable', { resume: 'transcripts-withheld' });
+      if (r && transcriptsWithheld) throw new PreflightRefusal('spawn_failed', 'a resume needs its transcript dir writable', { resume: 'transcripts-withheld' });
       const parse = (rel: string): Record<string, unknown> => {
         const b = generated?.get(rel);
         if (!b) return {};
@@ -1205,11 +1583,16 @@ export class SessionSupervisor {
       // so a tool sees them even where Claude Code does not pass its own env through (belt and braces; p10m-write-allow)
       const perms = claudePermissions(policy, this.#platform);
       const cacheEnv = scratch ? Object.fromEntries(Object.keys(SESSION_CACHE_ENV).map((k) => [k, env[k]!])) : {};
-      fs.writeFileSync(policyPath, `${JSON.stringify({ ...perms, env: { ...perms.env, ...cacheEnv }, ...(repoCtx ? REPO_CONTEXT_SETTINGS : {}), ...(hooks ? { hooks } : {}) }, null, 2)}\n`, { mode: 0o600 });
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
-      const desk = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
-      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name
-      const withKernel = this.#gitVerbs ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
+      // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
+      const desk1 = req.resetFrom || recoveryOff ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
+      // #net-guard (§2c step 6, D8): a guarded (or open-resumed tainted) session's Paradigm server stamps what it writes
+      const desk = wantGuard || g?.open === true ? withProvenance(desk1, FIRST_PARTY_PARADIGM_NAME) : desk1;
+      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
+      // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
+      // #net-run-verb (§2f): a guarded spawn's kernel server also serves gnomon_run (the tool list is fixed at spawn)
+      const withKernel = this.#gitVerbs || this.#workCheck || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1221,6 +1604,38 @@ export class SessionSupervisor {
       }
       const mcpServers = bridged ? { ...withKernel, [MOD_BRIDGE_SERVER]: { ...MOD_BRIDGE_ENTRY } } : withKernel;
       fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`, { mode: 0o600 });
+      // Aegis 8.2.4 B1 (a): a spawn that is tainted (a guarded respawn, the open resume, or a spawn-time cause) asks
+      // for Bash, WebFetch and every non-kernel MCP server, so the human's user-layer allow rules can't skip the
+      // can_use_tool the hold, the clamp and the per-call MCP card read (p-ask-beats-allow: ask from --settings wins)
+      const taintedSpawn = !!g || !!seamLoop || inherited || ctxHits.length > 0;
+      const ask = taintedSpawn ? [...new Set([...perms.permissions.ask, ...taintedAskRules(mcpServers, [KERNEL_MCP_SERVER])])].sort() : perms.permissions.ask;
+      fs.writeFileSync(policyPath, `${JSON.stringify({ ...perms, permissions: { ...perms.permissions, ask }, env: { ...perms.env, ...cacheEnv }, ...(repoCtx ? REPO_CONTEXT_SETTINGS : {}), ...(hooks ? { hooks } : {}) }, null, 2)}\n`, { mode: 0o600 });
+      // B1 (c): an untainted spawn whose human auto-allows one of its MCP servers (user layer) is interrupted at its
+      // first intake while the choice is pending: an auto-allowed call never reaches the hold
+      const allowBypass = !taintedSpawn && (settingSourcesFor(hooksMode) as readonly string[]).includes('user') && Object.keys(mcpServers).some((n) => n !== KERNEL_MCP_SERVER && autoAllowRules(userHome, n).length > 0);
+      // #net-guard (Addendum 2): every darwin spawn carries a fresh marker in its kernel-owned dir (readable, never
+      // writable by the session); its profile read-denies it so the sweep can name this spawn's processes
+      const marker = this.#platform === 'darwin' ? makeSpawnMarker(dir) : null;
+      if (wantGuard) {
+        // §2c step 5: the session egress proxy, its http/sse MCP hosts (F4) fixed from the composed mcp.json
+        // B1 (b): only servers with no user-layer allow rule (their calls always reach the per-call card)
+        const hosts = mcpHostsOf(serversWithoutUserAllow(mcpServers, userHome));
+        const gp = this.#o.netGuard ?? {};
+        proxy = new SessionEgressProxy({ hsid, append: (k, row) => {
+          // #net-run-verb: every gnomon_run card of this spawn names the hosts its proxy refused
+          if (k === 'net.refused' && !refusedHosts.includes(row.host)) refusedHosts.push(row.host);
+          if (refusedHosts.length > 64) refusedHosts.shift();
+          void this.#o.log(k, row as unknown as Record<string, unknown>, { session: hsid }).catch(() => undefined);
+        }, peer: gp.peer ?? peerPids, mcpHosts: () => hosts, ...(gp.dial ? { dial: gp.dial } : {}), ...(gp.windowMs ? { windowMs: gp.windowMs } : {}) });
+        try {
+          await proxy.listen();
+        } catch (e) {
+          proxy = null;
+          if (g) g.failWhy = 'proxy-failed';
+          throw new PreflightRefusal('spawn_failed', `the session egress proxy did not start: ${(e as Error).message.slice(0, 120)}`);
+        }
+        Object.assign(env, guardedProxyEnv(proxy.proxyUrl));
+      }
       // the screen-socket deny follows the TMPDIR the session actually gets (the OS one), not the daemon's inherited one
       const extras: DarwinSessionExtras = { uid: process.getuid?.() ?? 0, tmpdir: (this.#platform === 'win32' ? env.TEMP : (osTmp ?? env.TMPDIR)) ?? DARWIN_SCREEN_TMP_FALLBACK, home: userHome, roots: [req.cwd, ...(req.worktree ? [req.worktree] : [])], agentSockets: [...new Set([process.env.SSH_AUTH_SOCK, this.#o.env?.().SSH_AUTH_SOCK].filter((x): x is string => typeof x === 'string' && path.isAbsolute(x)))] };
       // Aegis H1: preflight runs the PRIVATE copy under the session profile, never unsandboxed
@@ -1258,19 +1673,25 @@ export class SessionSupervisor {
       const layerInput: Law7Input = { row, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), userClaudeDir, userClaudeJson, policyPath, mcpConfigPath };
       const lHash = layersHash({ cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), userClaudeDir, managedPaths: managed, userClaudeJson });
       const gHash = gitHash(req.worktree ?? req.cwd);
+      // #reset-checkpoint (§4b): the HEAD at spawn, session.sandbox{headAt}: the checkpoint's "files changed" diff base
+      const headAt = await this.#headOf(req.worktree ?? req.cwd);
       // §2.4 rule 11: the resumed session reads exactly the layers and git state it was drained with
       if (r && lHash !== r.layersHash) throw new PreflightRefusal('spawn_failed', 'the settings layers changed since the drain', { resume: 'layers-changed' });
       if (r && gHash !== r.gitHash) throw new PreflightRefusal('spawn_failed', 'the git state changed since the drain', { resume: 'git-changed' });
       let wHash = this.#watchHashOf(layerInput);
       const scan = async (): Promise<void> => {
-        const hits = law7Scan(env, law7Layers(layerInput));
-        if (!hits.length) return;
+        const hits0 = law7Scan(env, law7Layers(layerInput));
+        if (!hits0.length) return;
+        const split = splitScanHits(hits0);
+        if (!split.billing.length) throw new PreflightRefusal('cc_sandbox_refused', CC_SANDBOX_MESSAGE, { hits: split.sandbox.map((h) => ({ where: h.where, key: h.key })) });
+        const hits = split.billing;
         await this.#o.log('billing.api.refused', { hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: hsid }).catch(() => undefined);
         throw new PreflightRefusal('api_billing_refused', 'an API-billing path is set in a layer this session would read (law 7)', { hits: hits.map((h) => ({ where: h.where, key: h.key })) });
       };
       await scan();
       try {
-        permit = r ? await this.#reattribute(r) : await this.#o.fuse.reserve({ principal: req.principal, principalClass: req.principalClass, attended: true, kind: 'session.spawn', backend: 'claude-code', model: req.model ?? 'claude', scope: { user: req.principal, session: hsid }, kernelSpawn: { hsid } });
+        // #net-guard: a respawn keeps its session's live spawn permit (its old process's exit path did not release it)
+        permit = g && g.open !== true ? g.from.spawnPermit : r && !g ? await this.#reattribute(r) : await this.#o.fuse.reserve({ principal: req.principal, principalClass: req.principalClass, attended: true, kind: 'session.spawn', backend: 'claude-code', model: req.model ?? 'claude', scope: { user: req.principal, session: hsid }, kernelSpawn: { hsid } });
       } catch (err) {
         if (err instanceof RefusedError && err.refusal.code === 'BILLING_REFUSED') throw new PreflightRefusal('api_billing_refused', err.message, { where: 'fuse' });
         throw err;
@@ -1278,8 +1699,15 @@ export class SessionSupervisor {
       this.assertClaudePermit(permit, hsid);
       if (permit.billing !== 'subscription') throw new PreflightRefusal('api_billing_refused', 'api-token billing is not wired into the session spawn yet (M1.7 slice 2)', { billing: permit.billing });
       const settingSources = settingSourcesFor(hooksMode);
-      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
-      const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras, hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+      const fork = this.#forkOf.get(req);
+      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
+      const spawnExtras: DarwinSessionExtras = marker ? { ...extras, spawnMarker: marker.markerPath } : extras;
+      const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras: spawnExtras, hsid, ...(proxy && marker ? { guard: { proxyPort: proxy.port, kernelSock: this.#o.sock, markerPath: marker.markerPath } } : {}) }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+      // #net-guard (§2c step 7, first check): a guarded launch must render the guarded profile (network class full)
+      if (proxy && plan.network !== 'full') {
+        if (g) g.failWhy = 'profile-mismatch';
+        throw new PreflightRefusal('spawn_failed', 'the guarded launch did not render the guarded profile');
+      }
       // Aegis L1: anything changed between the scan and now ⇒ scan again (a hit refuses)
       const wNow = this.#watchHashOf(layerInput);
       if (wNow !== wHash || gitHash(req.worktree ?? req.cwd) !== gHash) {
@@ -1298,6 +1726,7 @@ export class SessionSupervisor {
         }
       }
       const intent = await this.#o.children.intend({ kind: 'session', hsid });
+      const startedAtMs = Date.now(); // #net-guard: the sweep's spawn time (taken before spawn(2))
       child = spawn(plan.command, plan.args, { cwd: req.cwd, env, detached: this.#platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // win32: stay in libuv's kill-on-close job (a dead kernel takes the launcher, so the session, with it)
       // the exit/close listeners are attached SYNCHRONOUSLY, before any await. 'exit' only lets paused stdout
       // drain; the release path runs on 'close' (after stdout ended), so a result written just before exit is recorded
@@ -1313,12 +1742,17 @@ export class SessionSupervisor {
       if (spawnError) throw new PreflightRefusal('spawn_failed', `spawn failed: ${spawnError.message}`);
       await this.#o.children.track({ kind: 'session', child: c, hsid, intent });
       tracked = true;
+      // #net-guard (§2c step 6): the proxy admits the claude pid from right after the spawn
+      proxy?.setClaudePid(c.pid ?? null);
+      const spawnRec: SpawnRecord | null = marker && c.pid !== undefined ? { claudePid: c.pid, pgid: c.pid, startedAtMs, markerPath: marker.markerPath, controlPath: marker.controlPath } : null;
       const s: Session = {
-        hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, trace, lastMode: null, planApproved: false, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
+        netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash, launchExtras: extras, refusedHosts } : {}),
       };
+      if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
       // message under its own mod-mcp profile (derived from THIS session's policy input), outside claude's process tree
       const relaySpecs = ((): readonly RelaySpec[] => {
@@ -1337,15 +1771,16 @@ export class SessionSupervisor {
           spawn: async (spec, attempt) => {
             const r = await prepareRelaySpawn(spec, {
               home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
-              liveRoots: liveSessionRoots(this.#sessions.values(), roots), // read at spawn: every live session's roots leave the server's PATH
+              liveRoots: this.liveRoots(roots), // read at spawn: every live (and starting) session's roots leave the server's PATH
               platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#o.sipEnabled ? { sip: this.#o.sipEnabled } : {}), // never the SIP stub (Aegis 1(b)): mod-mcp is not the session floor
-              kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
+              kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}), emit: (kind, data) => port.event(kind, { hsid, ...data }), // the server EgressProxy's refusals (mod.effect.refused)
             }, attempt);
             dirs.push(...r.dirs);
             void this.#o.children.track({ kind: 'mcp-server', child: r.child, hsid, name: `mcp:${spec.server}` }).catch(() => undefined);
             // Aegis condition 8: names only, never env values
             await this.#o.log('session.sandbox', { hsid, phase: 'mod-mcp-profile', server: spec.server, profile: 'mod-mcp', profileHash: r.profileHash, policyHash: policyHash(r.policy), extended: spec.extended, writeRoots: spec.grant.writeRoots.map((w) => w.env), credentials: [...spec.grant.credentials], ...(r.notes.length ? { notes: r.notes } : {}) }, { session: hsid }).catch(() => undefined);
             for (const n of r.notes) port.event('mcp.relay.refused', { hsid, server: spec.server, name: spec.mod, what: 'credentials', why: n });
+            for (const n of r.loopbackRefused ?? []) port.event('mcp.relay.refused', { hsid, server: spec.server, name: spec.mod, what: 'loopback', why: n }); // founder TD: fail closed, said why
             return { child: r.child, profileHash: r.profileHash };
           },
           answer: (controlId, response) => void this.#write(s, drv.mcpResponseLine(controlId, response), { answer: 'mcp', requestId: controlId, channel: 'mod-mcp-relay' }).catch(() => undefined),
@@ -1353,13 +1788,23 @@ export class SessionSupervisor {
           roots: () => roots,
           event: (name, data) => port.event(name, { hsid, ...data }),
           // item 5: the full redacted stderr per server, under the Gnomon home (read-denied to every session)
-          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
+          stderrFile: (server) => path.join(relayStderrDir(this.#o.home, hsidShort(hsid), [...this.#sessions.keys(), ...this.#starting.keys()].map(hsidShort)), `${server.replace(/[^A-Za-z0-9_.-]/g, '_')}.log`),
           ...(port.reapprove ? { reapprove: (spec: RelaySpec, why: string, cause?: 'needs-approval') => port.reapprove!(spec, why, cause) } : {}),
         });
         s.relay = { r: relay, dirs };
       }
-      const seamLoop = this.#o.loopOriginFor?.({ cwd: req.cwd });
+      if (allowBypass) s.allowBypass = true;
       if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };
+      // #session-taint: set synchronously before the session is live (its rows are written below, after session.sandbox)
+      const taintAtSpawn: TaintCause[] = [];
+      if (s.loopOrigin && markTaint(s, 'loop-origin')) taintAtSpawn.push('loop-origin');
+      if (inherited && markTaint(s, 'inherited')) taintAtSpawn.push('inherited');
+      if (ctxHits.length && markTaint(s, 'inherited-file')) {
+        taintAtSpawn.push('inherited-file');
+        s.contextMarks = ctxHits;
+      }
+      // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
+      if (r && !g) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
       live = s;
       this.#wire(s); // round 3: wired BEFORE any further await — a failing row below still cleans up through the exit path
@@ -1367,15 +1812,29 @@ export class SessionSupervisor {
         hsid, sandbox: plan.sandbox, ...(plan.partial?.length ? { partial: [...plan.partial] } : {}), ...(this.#sessionSip !== this.#o.sipEnabled && this.#platform === 'darwin' ? { sipStubbed: true } : {}), profile: 'session', profileHash: plan.profileHash, policyHash: policyHash(policy), layersHash: lHash, gitHash: gHash,
         binarySha256: `sha256:${priv.sha256}`, exec: priv.exec, version, envKeys, hooksMode, settingSources: [...settingSources], repoHooksApproved: approved.map((h) => h.hookId), permitId: permit.permitId, generated: generated ? [...generated.keys()] : [],
         ...(r ? { resumedFrom: r.drainedEventId, drainOutcome: r.outcome } : {}),
+        ...(headAt ? { headAt } : {}),
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
       }, { session: hsid });
-      if (r) {
+      for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
+      // #file-marks: the session's place (its rows and Paradigm writes are placed by it); a spawn-time taint takes the
+      // sweep baseline now, and each marked context file is an intake row (via 'context': the open's Review banner)
+      this.#marks.place(hsid, ruleRepoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
+      if (s.taint !== null) this.#sweepBaseline(s);
+      for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', fileSrcOf(h, 'context'));
+      // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
+      if (proxy) {
+        if (!g) await this.#guardRow(s, 'arming');
+        s.guardTask = this.#verifyGuard(s, g ? 'respawn' : 'spawn').catch(() => undefined);
+      }
+      if (r && !g) {
         this.#resumed.add(hsid);
         // TD-2026-10-19-814 item 2: visible in the transcript; nothing is written to the child (no continue)
         if (r.outcome === 'interrupted') await this.#o.log('session.sandbox', { hsid, phase: 'resume-note', note: INTERRUPTED_NOTE, drainedEventId: r.drainedEventId }, { session: hsid });
       }
       return { hsid, principalId, backend: 'claude-code', state: s.state, ...(priv.pin === 'first-use' ? { binaryPin: `first-use pin ${priv.sha256} from ${priv.source}` } : {}) };
     } catch (err) {
+      if (!live) await proxy?.close().catch(() => undefined);
+      if (g && !g.failWhy && err instanceof PreflightRefusal && (err.data.resume === 'layers-changed' || err.data.resume === 'git-changed')) g.failWhy = 'resume-changed';
       if (trace && !live) {
         trace.ctl({ event: 'open-failed' });
         void trace.close();
@@ -1479,6 +1938,7 @@ export class SessionSupervisor {
           if (pending < QUEUE_LOW && out?.isPaused() && s.state !== 'exited') out.resume();
         });
     };
+    s.enqueue = queue; // #outside-text-choice: a release of held requests runs in line order
     out?.setEncoding('utf8');
     out?.on('data', (chunk: string) => {
       split.push(chunk, (line) => {
@@ -1500,15 +1960,25 @@ export class SessionSupervisor {
     if (s.state === 'exited') return;
     s.state = 'exited';
     if (this.#o.exitHold) await this.#o.exitHold().catch(() => undefined);
-    // Aegis M-B: every exit path (exited, drained, killed) empties this session's session-env/<uuid>, links never followed
+    // Aegis 824 H2: scrub links out of this session's carved dirs first (so the row says what was planted), then empty
+    // session-env (Aegis M-B: every exit path, links never followed)
+    await this.#scrubCarves(s);
     await this.#emptySessionEnv(s.hsid, s.uuid);
     if (this.#platform === 'win32') this.#releaseWin32(s.hsid);
     if (s.watch) clearInterval(s.watch);
     s.watch = null;
     await this.#expirePending(s, 'session-exited');
+    // #git-sweep (§4a): stop, drain and exit sweep synchronously (awaited here); a guarded respawn keeps the baseline
+    if (s.taint !== null || this.#sweeps.has(s.hsid)) await this.#sweep(s).catch(() => undefined);
+    if (!s.guardRespawn) this.#sweeps.delete(s.hsid);
     for (const w of [...s.controlWaiters.values()]) w(null); // a switch in flight learns the session is gone
     s.controlWaiters.clear();
-    for (const p of [s.spawnPermit.permitId, ...s.turnPermits]) await this.#o.fuse.release(p, s.owner).catch(() => undefined);
+    // #net-guard: a process replaced by its guarded respawn keeps the spawn permit (the respawn runs on it)
+    for (const p of [...(s.guardRespawn ? [] : [s.spawnPermit.permitId]), ...s.turnPermits]) await this.#o.fuse.release(p, s.owner).catch(() => undefined);
+    for (const w of s.windows?.values() ?? []) clearTimeout(w.timer);
+    s.windows?.clear();
+    await s.proxy?.close().catch(() => undefined);
+    if (!s.guardRespawn && (s.netGuard === 'arming' || s.netGuard === 'on')) await this.#guardRow(s, 'off');
     s.turnPermits = [];
     s.turnIds = [];
     s.turnOrigins = [];
@@ -1523,12 +1993,12 @@ export class SessionSupervisor {
     }
     await this.#dropUncertain(s, 'session-exited'); // Aegis M1: a timed-out switch's held permit ends with the session
     if (s.stderrBytes > STDERR_CAP) await this.#o.log('turn.event', { hsid: s.hsid, type: 'stderr.capped', bytes: s.stderrBytes, seq: ++s.seq }, { session: s.hsid }).catch(() => undefined);
-    this.#sessions.delete(s.hsid);
+    if (this.#sessions.get(s.hsid) === s) this.#sessions.delete(s.hsid);
     if (s.trace) {
       s.trace.ctl({ event: 'exit', code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}) });
       void s.trace.close(); // never awaited: a hung disk must not hold the exit path
     }
-    this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}) });
+    if (!s.guardRespawn) this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}), ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
     while (this.#history.length > HISTORY_CAP) this.#history.shift();
     this.#wake();
   }
@@ -1562,8 +2032,11 @@ export class SessionSupervisor {
       await this.#o.log(source, { hsid: s.hsid, usage: { tokens }, ...extra }, { session: s.hsid });
       await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens, ...(split ?? {}) });
     };
+    // #intake-sources (plugin-skill): a skill result whose body line did not come next fires on whatever line did
+    if (s.skillBody && !(ev.kind === 'user' && ev.synthetic === true) && ev.kind !== 'init') await this.#skillFire(s);
     switch (ev.kind) {
       case 'init':
+        s.initSeen = true; // #net-guard (§2c step 7)
         s.replayLive = true; // re-review L-2
         // L1: the session-env carve-back covers only the uuid it was spawned with. A different live id (/clear mints one;
         // a forking resume would too) means Claude Code's command hooks are back on fail-closed EPERM — say so.
@@ -1580,8 +2053,47 @@ export class SessionSupervisor {
         await usage('turn.usage', s.meter.charge(ev));
         return;
       case 'message':
+        // #intake (§3b): the anchor chain first, so a tool_use below already knows its clean point
+        s.chain.onLine(ev, s.turns);
         for (const t of ev.toolUses) {
           if (t.id !== null) bounded(s.toolNames, t.id, t.name);
+          // #reset-checkpoint (§4b): the latest TodoWrite list (main thread), each item's changedAt carried
+          if (t.name === 'TodoWrite' && ev.parentToolUseId === null) {
+            const list = todosOfInput(t.input);
+            if (list) s.todos = nextTodos(s.todos ?? [], list, new Date().toISOString());
+          }
+          // Claude Code 2.1.333: TaskCreate / TaskUpdate replaced TodoWrite; the task list feeds the same todos
+          if ((t.name === 'TaskCreate' || t.name === 'TaskUpdate') && ev.parentToolUseId === null) {
+            const tasks = tasksOfToolUse(s.tasks ?? [], t.name, t.input);
+            if (tasks) {
+              s.tasks = tasks;
+              s.todos = nextTodos(s.todos ?? [], tasks.map((x) => ({ content: x.content, status: x.status })), new Date().toISOString());
+            }
+          }
+          // #file-marks (§4b): a read-class tool_use waits on its result (main chain and subagents)
+          if (t.id !== null && this.#readClass(s, t.name)) {
+            const m = (s.readUses ??= new Map());
+            m.set(t.id, { tool: t.name, input: t.input });
+            // Aegis 824 L3: a read id evicted unresolved can no longer be checked; with live marks in the repo it taints
+            while (m.size > TOOL_ID_CAP) {
+              const [lostId, lost] = m.entries().next().value as [string, { tool: string; input: unknown }];
+              m.delete(lostId);
+              await this.#readFailClosed(s, lost.tool, lostId, 'evicted');
+            }
+          }
+          // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
+          if (t.id !== null && taintCauseOf(t.name) !== null) {
+            const src = webToolSrcOf(t.name, t.input);
+            if (src) await this.#holdSrc(s, t.id, src);
+            for (const [id, name] of boundedWeb(s.webUses, t.id, t.name)) await this.#intakeOfTool(s, name, id);
+          }
+          // #intake-sources (plugin-skill, §1c): a third-party plugin's Skill is held until its body arrives
+          if (t.id !== null && t.name === 'Skill') {
+            const src = skillSrcOf(t.input, (plugin, skill) => plugin === REPO_CONTEXT_PLUGIN && !!s.skills?.dir && s.skills.ctx.skills.includes(skill));
+            if (src) await this.#holdSrc(s, t.id, src);
+          }
+          // #intake-sources (C4): an edit's target and a first-party Paradigm write wait on their result (recorded only)
+          if (t.id !== null) this.#noteWrite(s, t.id, t.name, t.input);
           // item 3: plan text for an ExitPlanMode request that arrives with input:{} (2.1.302) — display only, bounded
           const inp = t.input !== null && typeof t.input === 'object' && !Array.isArray(t.input) ? (t.input as Record<string, unknown>) : null;
           if (!inp) continue;
@@ -1642,6 +2154,53 @@ export class SessionSupervisor {
         // re-review L-2: not before the stream is live (a resumed session's history replays)
         if (ev.replay && ev.toolResults.length === 0 && s.replayLive) {
           s.consumedTurns = Math.min(s.consumedTurns + 1, s.turnIds.length);
+        }
+        // #session-taint: a WebFetch/WebSearch result (a subagent's too: no parent filter) taints before the next line is
+        // handled (FIFO), unless Claude reports the call rejected; an error result counts (its body can carry page text)
+        // #intake (§3b): a main-chain user line moves the chain (a subagent's does not)
+        s.chain.onLine({ uuid: ev.uuid ?? null, parentToolUseId: ev.parentToolUseId ?? null, content: ev.content }, s.turns);
+        // #intake-sources (plugin-skill, probe p-taint-sources a): the skill body is the synthetic user line after its result
+        if (ev.synthetic === true && s.skillBody) await this.#skillFire(s);
+        for (const r of ev.toolResults) {
+          await this.#closeWindow(s, r.toolUseId, 'closed'); // #net-guard (§2g): a window closes at its tool_use's result
+          // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
+          const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
+          s.webUses.delete(r.toolUseId);
+          if (resultTaints(tool, r.decision)) {
+            await this.#intakeOfTool(s, tool!, r.toolUseId);
+            continue;
+          }
+          const held = s.intakeSrcs.get(r.toolUseId);
+          s.intakeSrcs.delete(r.toolUseId);
+          // a rejected call carries no content; an error result counts (its body can carry outside text)
+          if (r.decision === 'reject') {
+            s.writeUses?.delete(r.toolUseId);
+            s.readUses?.delete(r.toolUseId);
+            continue;
+          }
+          // #file-marks (§4b): a read of a live mark is an intake, here in the stream reader, before the next can_use_tool
+          const readUse = s.readUses?.get(r.toolUseId);
+          s.readUses?.delete(r.toolUseId);
+          if (readUse) {
+            const hit = this.#readHit(s, readUse.tool, readUse.input, r);
+            if (hit === 'failed') await this.#readFailClosed(s, readUse.tool, r.toolUseId, 'check-failed');
+            else if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
+          }
+          if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
+          else if (held?.kind === 'skill') {
+            // the body is due on the next synthetic line; a second skill result first fires the one still waiting
+            if (s.skillBody) await this.#skillFire(s);
+            s.skillBody = { src: held, toolUseId: r.toolUseId };
+          } else {
+            const parts = mcpToolParts(tool);
+            if (parts && this.#mcpOutside(s, parts.server) !== 'no') await this.#intake(s, 'mcp-outside', mcpSrcOf(parts), { tool: tool!, toolUseId: r.toolUseId });
+          }
+          const pw = s.writeUses?.get(r.toolUseId);
+          if (!r.isError) await this.#recordWrite(s, r.toolUseId, r.text ?? '');
+          else s.writeUses?.delete(r.toolUseId);
+          // #git-sweep (§4a): after each Bash, gnomon_check or gnomon_run result (and a Paradigm `.purpose` write) in a
+          // tainted session, the worktree's new content is recorded as file.written{tool:'sweep'}
+          if (s.taint !== null && (tool === 'Bash' || isSweepVerb(tool) || (pw?.op !== undefined && /^paradigm_purpose([._]|$)/.test(pw.op)))) await this.#sweep(s);
         }
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
@@ -1722,12 +2281,23 @@ export class SessionSupervisor {
       s.relay.r.onMessage(ev.serverName, ev.requestId, ev.message);
       return;
     }
-    const verbs = this.#gitVerbs;
+    // gnomon_checkpoint (#reset-checkpoint) rides the kernel server, which exists where the git verbs or the check verb do
+    // #net-run-verb (§2f): gnomon_run is composed in ONLY for a guarded spawn (its proxy exists); others never list it
+    const netRun = s.proxy !== null ? this.#netRun : undefined;
+    const verbs = this.#gitVerbs || this.#workCheck || netRun ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never) : undefined;
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
     }
-    const answer = await kernelMcpAnswer(ev.message, verbs, () => (s.state === 'running' ? this.#verbSession(s) : null));
+    // Aegis 8.2.4 M4: a gnomon_check call is "permitted" only when its own can_use_tool request was allowed here (its
+    // tool_use id spent from checkAllowed); the verb gives no auto pass otherwise
+    const permitted = this.#checkPermitted(s, ev.message);
+    const answer = await kernelMcpAnswer(ev.message, verbs, () => {
+      if (s.state !== 'running') return null;
+      const vs0 = this.#verbSession(s);
+      const vs = netRun ? { ...vs0, run: this.#netRunExtra(s) } : vs0;
+      return vs.work ? { ...vs, work: { ...vs.work, permitted } } : vs;
+    });
     await this.#write(s, drv.mcpResponseLine(ev.requestId, answer), { answer: 'mcp', requestId: ev.requestId, channel: 'kernel-mcp' });
   }
 
@@ -1822,9 +2392,1030 @@ export class SessionSupervisor {
   }
 
   /** #git-verbs: what a verb needs to know about the session, read now (the effective mode at this call). */
-  #verbSession(s: Session): VerbSession {
+  /** #intake-sources: hold a tool_use's source until its result; an evicted bash or skill id taints at once (fail closed) */
+  async #holdSrc(s: Session, toolUseId: string, src: IntakeSrc): Promise<void> {
+    for (const [id, dropped] of boundedSrc(s.intakeSrcs, toolUseId, src)) {
+      // web ids are covered by the webUses bound (its eviction taints); bash and skill ids have only this map
+      if (dropped.kind === 'bash' || dropped.kind === 'skill') await this.#intake(s, causeOfSrc(dropped), dropped, { tool: toolOfSrc(dropped), toolUseId: id });
+    }
+  }
+
+  /** #intake-sources (plugin-skill): the skill's body arrived (or its line was passed by another): one intake */
+  #skillFire(s: Session): Promise<void> {
+    const b = s.skillBody;
+    s.skillBody = null;
+    return b ? this.#intake(s, 'plugin-skill', b.src, { tool: 'Skill', toolUseId: b.toolUseId }) : Promise.resolve();
+  }
+
+  /** #mcp-outside: the daemon port's answer for this session's server name (absent: the kernel's own and first-party are no) */
+  /** Aegis 8.2.4 M7: does this Claude Code MCP tool's server have egress (outside `yes` or `unknown`; unparseable ⇒ yes)? */
+  #mcpEgress(s: Session, toolName: string): boolean {
+    const m = /^mcp__([A-Za-z0-9][A-Za-z0-9_-]{0,63})__/.exec(toolName);
+    return m ? this.#mcpOutside(s, m[1]!) !== 'no' : true;
+  }
+
+  #mcpOutside(s: Session, server: string): 'yes' | 'no' | 'unknown' {
+    // the kernel's own verb server and the mod bridge are exempt by construction (their names are reserved)
+    if (server === KERNEL_MCP_SERVER || server === MOD_BRIDGE_SERVER) return 'no';
+    try {
+      if (this.#o.mcpOutsideOf) return this.#o.mcpOutsideOf(s.hsid, server);
+      if (server === 'paradigm' && this.#o.firstPartyMcp?.(s.hsid) === true) return 'no';
+      return 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** #intake-sources (bash-network): the repo's origins and remotes, read once per session (the first Bash request) */
+  #netCtx(s: Session): Promise<NetClassContext> {
+    s.netCtx ??= (async () => {
+      let remotes: Record<string, string> = {};
+      try {
+        remotes = await (this.#o.remotesOf ?? gitRemotes)(s.worktree ?? s.cwd);
+      } catch {
+        remotes = {};
+      }
+      const origin = Object.hasOwn(remotes, 'origin') ? remotes.origin : undefined;
+      return { repoOrigins: origin ? [origin] : [], remotes };
+    })();
+    return s.netCtx;
+  }
+
+  /** #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded) */
+  #noteWrite(s: Session, toolUseId: string, tool: string, input: unknown): void {
+    const target = editTargetOf(tool, input);
+    const pw = target === null && this.#o.firstPartyMcp?.(s.hsid) === true ? paradigmWriteOf(tool, input) : null;
+    if (target === null && pw === null) return;
+    const m = (s.writeUses ??= new Map());
+    m.set(toolUseId, target !== null ? { tool, path: target } : { tool, op: pw!.op, ...(pw!.id ? { id: pw!.id } : {}) });
+    while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value as string);
+  }
+
+  /**
+   * #intake-sources (C4, recorded only): an accepted edit result writes file.written{hsid, path (repo-relative), tool,
+   * postHash, tainted} (the kernel hashes the file NOW, after the result line); an accepted first-party Paradigm write
+   * writes paradigm.written{hsid, op, id?, tainted}. A path outside the session roots or unreadable is not recorded.
+   */
+  async #recordWrite(s: Session, toolUseId: string, resultText = ''): Promise<void> {
+    const w = s.writeUses?.get(toolUseId);
+    if (!w) return;
+    s.writeUses!.delete(toolUseId);
+    const tainted = s.taint !== null;
+    if (w.path !== undefined) {
+      // #file-marks (D5): the row names its repo (repoKeyOf) and root (the realpath it was written under); a write into
+      // the cwd's Claude memory dir (outside the roots) is its own repo, memory:<dir>
+      const rel = this.#repoRel(s, w.path);
+      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(path.isAbsolute(w.path) ? memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())) : null);
+      if (place === null) return;
+      let postHash: string;
+      try {
+        postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(place.abs)).digest('hex')}`;
+      } catch {
+        return;
+      }
+      if (tainted) {
+        s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+        if (rel === null || steeringPath(place.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+      }
+      await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
+      return;
+    }
+    if (w.op === undefined) return;
+    if (tainted) {
+      s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+      if (paradigmSteers(w.op)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+    }
+    // #paradigm-id-scan (D5): the id a create minted, parsed from its result; none ⇒ the row has no id (id-unknown for
+    // the content families only; reindex and `.purpose` writes are not: the sweep marks the `.purpose` path)
+    const id = paradigmWriteIdOf(w.op, resultText, w.id);
+    await this.#markLog('paradigm.written', { hsid: s.hsid, op: w.op, ...(id ? { id } : {}), tainted }, { session: s.hsid });
+  }
+
+  /** #file-marks: write a mark row and fold it into the live marks (a row that fails to append is not folded) */
+  async #markLog(kind: string, payload: Record<string, unknown>, ids: { session?: string } = {}): Promise<boolean> {
+    try {
+      await this.#o.log(kind, payload, ids);
+    } catch {
+      return false;
+    }
+    this.#marks.apply(kind, payload);
+    return true;
+  }
+
+  /**
+   * #file-marks: the session's repo key, #always-rules' ruleRepoKeyOf (the git common dir, domain-separated and
+   * re-clone-discriminated; the root-set key when that cannot be resolved), so every worktree of a repo shares its marks.
+   * Cached with the session's rule keys (the first of ruleRepoKeysOf).
+   */
+  #repoKey(s: Session): string {
+    return (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]))[0]!;
+  }
+
+  /** #file-marks (§4b): the live mark store (the daemon's review RPCs read and write through it) */
+  get marks(): MarkWatch {
+    return this.#marks;
+  }
+
+  /** #file-marks (§4b, F12): the live marks on what a new session in these roots stages or loads (never throws) */
+  #spawnContextHits(roots: readonly string[], cwd: string, userHome: string): MarkHit[] {
+    try {
+      return this.#marks.contextHits(roots, claudeMemoryDirs(cwd, userHome));
+    } catch {
+      return [];
+    }
+  }
+
+  /** §4b auto-recovery (never throws: a failed fold leaves recovery on, as today) */
+  #recoveryLive(repo: string): boolean {
+    try {
+      return this.#marks.recoveryLive(repo);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Aegis 824 H7: the gnomon_run argv operands (flags skipped; `--opt=value` checks the value) that carry a live mark:
+   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. Throws
+   * through to NetRunVerb, which logs and names none.
+   */
+  #markedOperands(cwd: string, argv: readonly string[]): string[] {
+    if (!this.#marks.any()) return [];
+    const out: string[] = [];
+    for (const a of argv) {
+      const op = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a;
+      if (!op || op.length > 4096) continue;
+      const abs = path.resolve(cwd, op);
+      let dir = false;
+      try {
+        dir = fs.statSync(abs).isDirectory();
+      } catch {
+        dir = false;
+      }
+      const hit = dir ? this.#marks.scopeHit(abs) : this.#marks.readHit(abs, null);
+      if (!hit) continue;
+      const rel = path.relative(cwd, abs) || '.';
+      if (!out.includes(rel)) out.push(rel);
+      if (out.length >= 16) break;
+    }
+    return out;
+  }
+
+  /** #file-marks (F8): the repo's live marks on non-doc files (never throws) */
+  #unreviewed(s: Session): number {
+    try {
+      return this.#marks.codeMarks(this.#repoKey(s));
+    } catch {
+      return 0;
+    }
+  }
+
+  /** #file-marks (§4b): is this tool_use one whose result may carry a file's text (or a Paradigm entry's)? */
+  #readClass(s: Session, tool: string): boolean {
+    if (tool === 'Read' || tool === 'Grep' || tool === 'Bash') return true;
+    return tool.startsWith(FIRST_PARTY_TOOL_PREFIX) && this.#o.firstPartyMcp?.(s.hsid) === true;
+  }
+
+  /**
+   * Aegis 824 L3: the read check fails closed. A read whose check threw, or whose id was evicted unresolved, taints a
+   * clean session (inherited-file) when its repo has a live mark; that mark is the named source. No live mark in the
+   * repo: nothing the read could have brought back, nothing to do.
+   */
+  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'evicted'): Promise<void> {
+    if (s.taint !== null) return;
+    let hit: MarkHit | ParadigmIdHit | null;
+    try {
+      hit = this.#marks.liveHit(this.#repoKey(s));
+    } catch (err) {
+      this.#o.logger?.component('#file-marks').warn('read fail-closed lookup failed', { tool, why, err: String(err).slice(0, 200) });
+      return;
+    }
+    if (!hit) return;
+    this.#o.logger?.component('#file-marks').warn('read check lost; tainting (fail closed)', { tool, why, toolUseId });
+    const via = tool === 'Read' || tool === 'Grep' || tool === 'Bash' ? tool : 'paradigm';
+    await this.#intake(s, 'inherited-file', fileSrcOf(hit, 'op' in hit ? 'paradigm' : via), { tool, toolUseId });
+  }
+
+  /**
+   * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
+   * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
+   * A check that throws returns 'failed' (Aegis 824 L3: the caller fails closed, #readFailClosed).
+   */
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | null {
+    if (s.taint !== null) return null;
+    try {
+      if (!this.#marks.any()) return null;
+      const inp = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+      const cwd = s.cwd;
+      const repo = this.#repoKey(s);
+      const abs = (p: string, base = cwd): string => path.resolve(base, p);
+      const fileOrScope = (p: string): MarkHit | null => {
+        try {
+          if (fs.statSync(p).isDirectory()) return this.#marks.scopeHit(p);
+        } catch {
+          return this.#marks.scopeHit(p);
+        }
+        return this.#marks.readHit(p, repo);
+      };
+      if (tool === 'Read') {
+        if (r.isError || typeof inp.file_path !== 'string') return null;
+        const h = this.#marks.readHit(abs(inp.file_path), repo);
+        return h ? { ...h, via: 'Read' } : null;
+      }
+      if (tool === 'Grep') {
+        if (r.isError) return null;
+        const g = grepContentPaths(r.text ?? '', input);
+        if (g.kind === 'none') return null;
+        for (const c of g.candidates) {
+          const h = this.#marks.readHit(abs(c), repo);
+          if (h) return { ...h, via: 'Grep' };
+        }
+        if (g.scope !== null) {
+          const h = this.#marks.scopeHit(abs(g.scope || '.'));
+          if (h) return { ...h, via: 'Grep' };
+        }
+        return null;
+      }
+      if (tool === 'Bash') {
+        const command = typeof inp.command === 'string' ? inp.command : '';
+        const home = this.#userHome();
+        const rd = bashReaderOperands(command, { home });
+        for (const p of rd.paths) {
+          const h = fileOrScope(abs(p));
+          if (h) return { ...h, via: 'Bash' };
+        }
+        const gc = gitContentScope(command, {
+          home,
+          isPath: (c, a) => {
+            try {
+              fs.statSync(path.resolve(cwd, c ?? '', a));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        });
+        const roots = [s.cwd, ...(s.worktree ? [s.worktree] : [])];
+        for (const hit of gc.hits) {
+          const scopes = hit.cwd === null || hit.repoWide ? roots : [...hit.paths.map((p) => abs(p, abs(hit.cwd!))), ...hit.topPaths.map((p) => abs(p, s.worktree ?? s.cwd))];
+          for (const sc of scopes) {
+            const h = this.#marks.scopeHit(sc);
+            if (h) return { ...h, via: 'Bash' };
+          }
+        }
+        if (rd.opaque || gc.opaque) {
+          const h = this.#marks.scopeHit(cwd);
+          if (h) return { ...h, via: 'Bash' };
+        }
+        return null;
+      }
+      // a first-party Paradigm read (a write's result is a write, recorded above; never a read check)
+      if (paradigmWriteOf(tool, input)) return null;
+      // Aegis 8.2.4 H3(b): an explicit recover / handoff read with a live tainted recovery write in this repo
+      if (recoveryReadOf(tool, input)) {
+        const rh = this.#marks.recoveryHit(repo);
+        if (rh) return { ...rh, via: 'paradigm' };
+      }
+      const h = this.#marks.paradigmHit(r.text ?? '', repo);
+      return h ? { ...h, via: 'paradigm' } : null;
+    } catch (err) {
+      this.#o.logger?.component('#file-marks').warn('read check failed', { tool, err: String(err).slice(0, 200) });
+      return 'failed';
+    }
+  }
+
+  /** #git-sweep (§4a): take the baseline at first taint (the worktree's dirty files then are pre-taint content) */
+  #sweepBaseline(s: Session): void {
+    if (this.#sweeps.has(s.hsid)) return;
+    const st = { base: new Map<string, Map<string, string | null>>(), mem: new Map<string, Map<string, string | null>>(), ready: Promise.resolve(), chain: Promise.resolve() };
+    this.#sweeps.set(s.hsid, st);
+    const roots = [...new Set([s.cwd, ...(s.worktree ? [s.worktree] : [])].map(realLoose))];
+    st.ready = (async () => {
+      // Aegis 8.2.4 H1: the cwd's Claude memory dirs (shared by every session in this cwd) are hashed too: a Bash write
+      // there leaves a mark like an Edit does (repo memory:<dir>)
+      for (const m of [...new Set(claudeMemoryDirs(s.cwd, this.#userHome()).map(realLoose))]) st.mem.set(m, await hashPaths(m, await memoryDirFiles(m)));
+      for (const root of roots) {
+        const paths = await gitSweepPaths(root, { timeoutMs: SWEEP_GIT_TIMEOUT_MS });
+        if (paths === 'timeout') await this.#o.log('session.anomaly', { hsid: s.hsid, why: SWEEP_TIMEOUT_WHY }, { session: s.hsid }).catch(() => undefined);
+        st.base.set(root, Array.isArray(paths) ? await hashPaths(root, paths) : new Map());
+      }
+    })().catch(() => undefined);
+  }
+
+  /**
+   * #git-sweep (§4a): diff the worktree against the baseline and write file.written{tool:'sweep', tainted:true} for each
+   * file whose content is new. Serialised per session; awaited by the caller (the stream reader, and the exit path).
+   * A git call past SWEEP_GIT_TIMEOUT_MS is killed (the kernel's own git child only): no rows, sweep-timeout recorded.
+   */
+  #sweep(s: Session): Promise<void> {
+    this.#sweepBaseline(s);
+    const st = this.#sweeps.get(s.hsid)!;
+    const head = s.rewindAnchor?.head ?? null;
+    st.chain = st.chain.then(async () => {
+      await st.ready;
+      for (const [root, base] of st.base) {
+        const paths = await gitSweepPaths(root, { anchorHead: head, timeoutMs: SWEEP_GIT_TIMEOUT_MS });
+        if (paths === 'timeout') {
+          await this.#o.log('session.anomaly', { hsid: s.hsid, why: SWEEP_TIMEOUT_WHY }, { session: s.hsid }).catch(() => undefined);
+          continue;
+        }
+        if (paths === null) continue;
+        const { changed, next } = sweepDiff(base, await hashPaths(root, paths));
+        st.base.set(root, next);
+        for (const c of changed) {
+          s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+          if (steeringPath(c.path)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+          await this.#markLog('file.written', { hsid: s.hsid, path: c.path, tool: 'sweep', postHash: c.postHash, tainted: true, repo: this.#repoKey(s), root }, { session: s.hsid });
+        }
+      }
+      // Aegis 8.2.4 H1: a memory dir is its own repo, memory:<dir>; every new file there steers a later session
+      for (const [root, base] of st.mem) {
+        const { changed, next } = sweepDiff(base, await hashPaths(root, await memoryDirFiles(root)));
+        st.mem.set(root, next);
+        for (const c of changed) {
+          s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+          s.steersAfter = (s.steersAfter ?? 0) + 1;
+          await this.#markLog('file.written', { hsid: s.hsid, path: c.path, tool: 'sweep', postHash: c.postHash, tainted: true, repo: `memory:${root}`, root }, { session: s.hsid });
+        }
+      }
+    }).catch(() => undefined);
+    return st.chain;
+  }
+
+  /** #intake-sources (C4): a path relative to the first session root (kernel worktree first) that holds it, '/'-separated */
+  #repoRel(s: Session, p: string): { rel: string; abs: string; root: string } | null {
+    if (!path.isAbsolute(p)) return null;
+    const real = (x: string): string => {
+      try {
+        return fs.realpathSync(x);
+      } catch {
+        return x;
+      }
+    };
+    const abs = real(p);
+    for (const root of this.#editRoots(s).map(real)) {
+      const rel = path.relative(root, abs);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      const out = rel.split(path.sep).join('/');
+      if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+      return { rel: out, abs, root };
+    }
+    return null;
+  }
+
+  /** #intake: a built-in web tool's result (or its evicted id): its source from the tool_use input, else a bare host */
+  #intakeOfTool(s: Session, tool: string, toolUseId: string): Promise<void> {
+    const cause = taintCauseOf(tool)!;
+    const src = s.intakeSrcs.get(toolUseId) ?? webToolSrcOf(tool, null)!;
+    s.intakeSrcs.delete(toolUseId);
+    return this.#intake(s, cause, src, { tool, toolUseId });
+  }
+
+  /**
+   * #intake (8.2.4 taint arc §1, §3b, §5): the ONE entry point every source of outside text calls (web here and in C3's
+   * sources; peer in send()). Its synchronous prefix (run before the caller's first await) marks the taint (markTaint),
+   * notes the intake in the session's ledger, freezes the rewind anchor at the first intake and runs the choice hook
+   * (C5). Then it writes the cause's one session.tainted row, this intake's session.intake row and, at the first intake,
+   * rewind.anchor (with the HEAD sha, read once). A row that fails to append keeps the flag and the ledger entry.
+   *
+   * `src` is closed by kind (never page text, never a full URL); `at` names the tool_use the outside text came back on.
+   * Spawn causes (loop-origin, inherited) are not intakes (no src kind exists for them) and keep markTaint at spawn.
+   */
+  #intake(s: Session, cause: TaintCause, src: IntakeSrc, at?: { tool: string; toolUseId: string }): Promise<void> {
+    const now = new Date().toISOString();
+    const first = markTaint(s, cause, now);
+    if (first) this.#sweepBaseline(s); // #git-sweep (§4a): the baseline is the worktree at first taint
+    const place = s.chain.placeOf(at?.toolUseId);
+    const row: IntakeRow = {
+      hsid: s.hsid, uuid: s.uuid, intakeId: `intake:${ulid()}`, cause, ...(at ? { tool: at.tool, toolUseId: at.toolUseId } : {}), at: now, via: place.via,
+      ...(place.subagentType ? { subagentType: place.subagentType } : {}), src,
+    };
+    ledgerAdd(s.outside, row);
+    const anchor: RewindAnchor | null = s.rewindAnchor === null ? (s.rewindAnchor = { ...place.point, at: now }) : null;
+    // #net-guard (§2b): the first intake arms the guard in this same tick: from here every can_use_tool is held
+    const arm = s.netGuard === 'off' && this.#guardAvailable();
+    if (arm) s.netGuard = 'arming';
+    const ask = this.#intakeChoice(s, row);
+    // Aegis 8.2.4 B1 (c): the human's user layer auto-allows an MCP server of this (untainted-at-spawn) session, so a
+    // call could run without the can_use_tool the hold waits on: stop the turn now, while the choice is pending
+    if (ask && s.allowBypass && s.state === 'running') this.#stdin(s, drv.interruptLine());
+    return (async () => {
+      if (first) await this.#taintRow(s, cause, at);
+      if (arm) await this.#guardRow(s, 'arming');
+      await this.#o.log('session.intake', row as unknown as Record<string, unknown>, { session: s.hsid }).catch(() => undefined);
+      if (anchor) {
+        const head = await this.#headOf(s.worktree ?? s.cwd);
+        if (head) anchor.head = head;
+        await this.#o.log('rewind.anchor', { hsid: s.hsid, uuid: s.uuid, ...(anchor.messageUuid ? { messageUuid: anchor.messageUuid } : {}), chainDigest: anchor.chainDigest, ...(head ? { head } : {}) }, { session: s.hsid }).catch(() => undefined);
+      }
+      // #outside-text-choice: the card follows its intake's rows (the hold began synchronously, above)
+      if (ask) await this.#raiseOutsideText(s, row).catch(() => undefined);
+      // #net-guard (F2): an up-front Allow whose result tainted is Continue: respawn now
+      else if (s.netGuard === 'arming' && s.taintChoice === 'continue') this.#startGuard(s);
+    })();
+  }
+
+  /**
+   * #outside-text-choice (arky-plan §2a, §2b): called SYNCHRONOUSLY inside #intake, in the same tick as the flag, so the
+   * choice state is set before the next queued line. At most once per session:
+   *   - loop sessions and sessions tainted at spawn (loop-origin, inherited) are never asked;
+   *   - an intake whose tool_use came from an up-front card the human allowed is Continue (via card, the first Allow's
+   *     card id): taint.choice{continue, via:'card', cardId}, and no prompt follows (G-TNT-15);
+   *   - otherwise taintChoice = 'pending' NOW (requests from here on are held) and true is returned: #intake raises the
+   *     outside-text card right after this intake's rows.
+   */
+  #intakeChoice(s: Session, row: IntakeRow): boolean {
+    if ((s.taintChoice ?? null) !== null || s.loopOrigin !== undefined) return false;
+    if (s.taint && (s.taint.cause === 'loop-origin' || s.taint.cause === 'inherited')) return false;
+    if (s.contextMarks?.length) return false; // F12: a spawn-time marked context is a spawn cause (guarded, banner, no prompt)
+    const up = s.upfrontAllowed;
+    if (up && row.toolUseId !== undefined && up.has(row.toolUseId)) {
+      const cardId = up.values().next().value as string;
+      s.taintChoice = 'continue';
+      s.upfrontAllowed = undefined;
+      void this.#o.log('taint.choice', { hsid: s.hsid, choice: 'continue', via: 'card', cardId }, { session: s.hsid }).catch(() => undefined);
+      return false;
+    }
+    s.taintChoice = 'pending';
+    s.upfrontAllowed = undefined;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    s.choiceRow = row;
+    return true;
+  }
+
+  /** #outside-text-choice (§2a): the source an intake-class request would bring in, or null (not intake-class) */
+  #upfrontSrc(s: Session, ev: Extract<AdapterEvent, { kind: 'permission-request' }>): { cause: TaintCause; src: IntakeSrc } | null {
+    const web = taintCauseOf(ev.toolName);
+    if (web) {
+      const src = (ev.toolUseId !== null ? s.intakeSrcs.get(ev.toolUseId) : undefined) ?? webToolSrcOf(ev.toolName, ev.input);
+      return src ? { cause: web, src } : null;
+    }
+    const held = ev.toolUseId !== null ? s.intakeSrcs.get(ev.toolUseId) : undefined;
+    if (ev.toolName === 'Bash' && held?.kind === 'bash') return { cause: 'bash-network', src: held };
+    if (held?.kind === 'skill') return { cause: 'plugin-skill', src: held };
+    const parts = mcpToolParts(ev.toolName);
+    if (parts && this.#mcpOutside(s, parts.server) !== 'no') return { cause: 'mcp-outside', src: mcpSrcOf(parts) };
+    return null;
+  }
+
+  /** #outside-text-choice: rewind's state for the card and status (C7 owns the probe; no anchor ⇒ no-anchor, else off) */
+  #rewindState(s: Session): { rewind: 'available' } | { rewind: 'unavailable'; why: RewindWhy } {
+    if (s.rewindAnchor === null) return { rewind: 'unavailable', why: 'no-anchor' };
+    if (s.rewindRefused) return { rewind: 'unavailable', why: s.rewindRefused };
+    let mode: string = 'off';
+    try {
+      mode = this.#o.rewindMode?.() ?? 'off';
+    } catch {
+      mode = 'off';
+    }
+    return mode === 'off' ? { rewind: 'unavailable', why: 'off' } : { rewind: 'available' };
+  }
+
+  /**
+   * #outside-text-choice (§2b, Luna §2): raise the outside-text card. Kernel-owned (requested by the session, detail
+   * by:'gnomon'), session-bound, never expires (broker NEVER_EXPIRE). Rewind is left out when unavailable, with rewindWhy.
+   * A raise that fails (no broker) leaves no prompt: the choice goes back to null and the held requests are released,
+   * so the next intake asks again (the taint clamp stays on either way).
+   */
+  async #raiseOutsideText(s: Session, row: IntakeRow): Promise<void> {
+    const b = this.#o.broker;
+    const rw = this.#rewindState(s);
+    const decisions = rw.rewind === 'available' ? (['continue', 'rewind', 'checkpoint'] as const) : (['continue', 'checkpoint'] as const);
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, worktreesGuarded: this.#platform === 'darwin' };
+    const mode = this.#modeTransition(s, repoKey);
+    const lines = [OUTSIDE_TEXT_TITLE, `${taintCauseSentence(viewOfRow(row))}.`, ...outsideTextBody(taintConsequence({ autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' })), ...(rw.rewind === 'unavailable' ? [`Rewind isn't available here: ${REWIND_WHY_WORDS[rw.why]}.`] : [])];
+    const detail = { op: 'outside-text', hsid: s.hsid, intakeId: row.intakeId, cause: row.cause, at: row.at, by: 'gnomon', rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), voice: 'continue-only' };
+    let cardId: string | null = null;
+    try {
+      if (b && typeof b.decisionOf === 'function') cardId = (await b.raise({ kind: 'outside-text', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, decisions: decisions as never })).cardId;
+    } catch {
+      cardId = null;
+    }
+    if (s.taintChoice !== 'pending' || s.taintCard?.intakeId !== row.intakeId) {
+      if (cardId) await b?.expire?.(cardId, 'answered').catch(() => false);
+      return;
+    }
+    if (!cardId || !b) {
+      s.taintChoice = null;
+      s.taintCard = null;
+      // #net-guard: no prompt could be raised, so nothing waits on a choice: the guard respawns (it denies the held)
+      if (s.netGuard === 'arming') this.#startGuard(s);
+      else this.#releaseHeld(s);
+      return;
+    }
+    s.taintCard.cardId = cardId;
+    const id = cardId;
+    void b.decisionOf!(id).then(
+      (d) => this.#decideOutsideText(s, id, d),
+      () => undefined,
+    ).catch(() => undefined);
+  }
+
+  /**
+   * #outside-text-choice (§2b–2d): the human's (or voice's Continue) decision on the outside-text card. Continue writes
+   * taint.choice{continue, via:'prompt'} and releases the held requests in order through #onPermission. Rewind or
+   * Checkpoint writes taint.choice{rewind|checkpoint, via:'prompt'}, denies the held requests (HELD_RESET_LINE, why
+   * held-reset) and hands the session to the C6 / C7 hooks; the session stays held. Anything else (expired with the
+   * session) changes nothing.
+   */
+  async #decideOutsideText(s: Session, cardId: string, d: string): Promise<void> {
+    if (s.taintChoice !== 'pending' || s.taintCard?.cardId !== cardId) return;
+    if (d === 'continue') {
+      s.taintChoice = 'continue';
+      s.taintCard = null;
+      await this.#o.log('taint.choice', { hsid: s.hsid, choice: 'continue', via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
+      // #net-guard (F2): Continue is the respawn; the held requests are denied there, never released unguarded
+      if (s.netGuard === 'arming') this.#startGuard(s);
+      else this.#releaseHeld(s);
+      return;
+    }
+    if (d === 'rewind' || d === 'checkpoint') {
+      s.taintChoice = 'reset';
+      s.taintCard = null;
+      s.resetVia = d;
+      await this.#o.log('taint.choice', { hsid: s.hsid, choice: d, via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
+      const held = (s.held ?? []).splice(0);
+      for (const ev of held) await this.#write(s, drv.denyLine(ev.requestId, HELD_RESET_LINE), { answer: 'deny', requestId: ev.requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
+      if (d === 'rewind') await this.#resetRewind(s);
+      else await this.#resetCheckpoint(s);
+    }
+  }
+
+  /** #outside-text-choice (§2c): release the held requests in order, through the normal #onPermission, in line order */
+  #releaseHeld(s: Session): void {
+    s.heldRelease = true;
+    const run = async (): Promise<void> => {
+      s.heldRelease = false;
+      const held = (s.held ?? []).splice(0);
+      for (const ev of held) await this.#onPermission(s, ev);
+    };
+    if (s.enqueue) s.enqueue(run);
+    else void run().catch(() => undefined);
+  }
+
+  /**
+   * #session-rewind (arky-plan §3c–3d, C7): the human chose `Rewind to before it came in`. The session stays held while
+   * the kernel reads the old transcript up to the anchor and recomputes chainDigest (a mismatch writes
+   * rewind.refused{transcript-changed}, turns Rewind off for this session and raises the outside-text card again with
+   * Continue and Checkpoint). Then rewindSpawn forks the conversation into a new session; a spawn that fails leaves this
+   * session held and shows the card again.
+   */
+  async #resetRewind(s: Session): Promise<void> {
+    const a = s.rewindAnchor;
+    const root = s.worktree ?? s.cwd;
+    if (a === null) return this.#reoffer(s);
+    if (a.messageUuid) {
+      const v = verifyTranscriptPrefix(findTranscript(this.#claudeProjectsDir(), s.uuid), { messageUuid: a.messageUuid, chainDigest: a.chainDigest });
+      if (!v.ok) {
+        s.rewindRefused = v.why;
+        await this.#o.log('rewind.refused', { hsid: s.hsid, why: v.why }, { session: s.hsid }).catch(() => undefined);
+        return this.#reoffer(s);
+      }
+    }
+    try {
+      await this.rewindSpawn(s.owner, { fromHsid: s.hsid, oldUuid: s.uuid, open: { cwd: s.cwd, worktree: s.worktree ?? null, model: s.model === 'claude' ? null : s.model }, anchor: a, root });
+    } catch (err) {
+      this.#o.logger?.component('#session-rewind').warn('rewind spawn failed; the session stays held', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+      if (this.#sessions.get(s.hsid) === s && s.state === 'running') await this.#reoffer(s);
+    }
+  }
+
+  /** #session-rewind: back to the choice (pending, held) with the outside-text card raised again; Rewind follows #rewindState */
+  async #reoffer(s: Session): Promise<void> {
+    s.taintChoice = 'pending';
+    s.resetVia = undefined;
+    const row = s.choiceRow;
+    if (!row) return;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    await this.#raiseOutsideText(s, row).catch(() => undefined);
+  }
+
+  /** ~/.claude/projects of the user home sessions run under (Claude Code's transcripts) */
+  #claudeProjectsDir(): string {
+    return path.join(this.#userHome(), '.claude', 'projects');
+  }
+
+  /** #session-rewind: which conversation a fork-open forks (private to rewindSpawn; never from a client request) */
+  readonly #forkOf = new WeakMap<OpenRequest, { from: string; at: string }>();
+
+  /**
+   * #session-rewind (§3c, live or ended): build the since list (kernel rows after the anchor, git against the anchor HEAD),
+   * then open the new session: a new hsid, the kernel-minted uuid N, `--resume <old> --fork-session --session-id N
+   * --resume-session-at <anchor>` (no messageUuid: the anchor is the session start, so a plain new session), resetFrom
+   * {via:'rewind'} (PARADIGM_AUTO_RECOVERY=0), no taint and no inherited row (#inheritsTaint is never asked: no resume).
+   * Then rewind.since on the new session, the old session stops (reason reset) if it is live here, session.reset links
+   * the two, and the title is carried. A spawn that fails throws and leaves the old session as it was.
+   */
+  async rewindSpawn(principal: string, r: { fromHsid: string; oldUuid: string; open: { cwd: string; worktree: string | null; model: string | null }; anchor: { messageUuid?: string; chainDigest: string; at: string; head?: string }; root: string; since?: ReturnType<typeof buildSince> }): Promise<{ hsid: string; sinceHash: string }> {
+    const since = r.since ?? (await this.rewindSince(r.fromHsid, r.anchor, r.root));
+    const model = r.open.model && r.open.model !== 'claude' ? r.open.model : undefined;
+    const req: OpenRequest = { principal, principalClass: 'human', attended: true, cwd: r.open.cwd, ...(r.open.worktree ? { worktree: r.open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'rewind' } };
+    if (r.anchor.messageUuid) this.#forkOf.set(req, { from: r.oldUuid, at: r.anchor.messageUuid });
+    const to = await this.open(req);
+    const ns = this.#sessions.get(to.hsid);
+    if (ns) {
+      ns.sinceNote = since.text;
+      if (r.anchor.messageUuid) ns.chain.seed({ messageUuid: r.anchor.messageUuid, chainDigest: r.anchor.chainDigest, turn: 0 });
+    }
+    await this.#o.log('rewind.since', { hsid: to.hsid, fromHsid: r.fromHsid, ...(r.anchor.messageUuid ? { anchor: r.anchor.messageUuid } : {}), anchorAt: r.anchor.at, note: since.note, flagged: since.flagged, sinceHash: since.sinceHash }, { session: to.hsid });
+    const old = this.#sessions.get(r.fromHsid);
+    if (old) await this.#stopSession(old, 'reset').catch(() => undefined);
+    await this.#o.log('session.reset', { fromHsid: r.fromHsid, toHsid: to.hsid, via: 'rewind', ...(r.anchor.messageUuid ? { anchor: r.anchor.messageUuid } : {}) }, { session: to.hsid });
+    await this.#o.carryName?.(principal, r.fromHsid, to.hsid).catch(() => undefined);
+    return { hsid: to.hsid, sinceHash: since.sinceHash };
+  }
+
+  /** #session-rewind (§3d): the since list of `fromHsid` after its anchor (kernel rows and git only) */
+  async rewindSince(fromHsid: string, anchor: { at: string; head?: string }, root: string): Promise<ReturnType<typeof buildSince>> {
+    let rows: Iterable<ResetLogRow> = [];
+    try {
+      rows = this.#o.rewindRows?.() ?? [];
+    } catch {
+      rows = [];
+    }
+    const git = await (this.#o.rewindGit ?? rewindGit)(root, anchor.head ?? null).catch((): SinceGit => ({ facts: { base: 'HEAD', gitDiff: [], untracked: [], diffs: new Map() }, commits: [] }));
+    return buildSince({ fromHsid, anchorAt: anchor.at, rows, git, repoRoot: root });
+  }
+
+  /**
+   * #session-reset (Luna A1, request.session.back): Back from the reset review. A live session in reset:checkpoint goes
+   * back to `pending` (still held) with the outside-text card raised again; the pile card is expired. It narrows only.
+   */
+  async sessionBack(principal: string, hsid: string): Promise<{ hsid: string; choice: 'pending' }> {
+    const s = this.#sessions.get(hsid);
+    if (!s || s.owner !== principal) throw refused('NOT_FOUND', 'no such live session for this principal', { reason: 'not-found' });
+    const ck = s.ckpt;
+    if (!ck || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || s.state !== 'running') throw refused('BAD_REQUEST', 'this session is not restarting from a checkpoint', { reason: 'bad-params', why: 'not-resetting' });
+    const cardId = ck.backCardId;
+    await this.#backToChoice(s, cardId);
+    if (cardId) await this.#o.broker?.expire?.(cardId, 'answered').catch(() => false);
+    return { hsid, choice: 'pending' };
+  }
+
+  /**
+   * #reset-checkpoint (arky-plan §4a; ^checkpoint-verb): the human chose `Restart from a checkpoint`. The session stays
+   * in reset:checkpoint: the kernel sends the kernel-origin CHECKPOINT_PROMPT turn and serves gnomon_checkpoint once;
+   * every other can_use_tool is denied CHECKPOINT_DENY_LINE. The notes arrive (ready), or after the wait (timeout) the
+   * facts go forward with empty notes. The review view's pile card (session-reset, `deny` = Back, Luna A1) is raised
+   * now; Restart itself is request.session.reset (reset-checkpoint.ts sessionResetRequest).
+   */
+  async #resetCheckpoint(s: Session): Promise<void> {
+    const startedAt = new Date().toISOString();
+    const ck: NonNullable<Session['ckpt']> = { phase: 'writing', startedAt, used: false, notes: null, timer: null, backCardId: null };
+    s.ckpt = ck;
+    ck.timer = setTimeout(() => {
+      if (s.ckpt === ck && ck.phase === 'writing') ck.phase = 'timeout';
+    }, this.#o.checkpointWaitMs ?? CHECKPOINT_WAIT_MS);
+    ck.timer.unref?.();
+    // the pile card: Back (deny) returns to the choice; it leaves with the session (never expires on its own)
+    const b = this.#o.broker;
+    if (b && typeof b.decisionOf === 'function') {
+      try {
+        const card = await b.raise({ kind: 'session-reset', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'checkpoint-review', hsid: s.hsid, via: 'checkpoint', by: 'gnomon', startedAt }, lines: ['Restart this session from a checkpoint', 'ready to review once Claude writes its notes'], decisions: ['deny'] as never });
+        if (s.ckpt !== ck) await b.expire?.(card.cardId, 'answered').catch(() => false);
+        else {
+          ck.backCardId = card.cardId;
+          const id = card.cardId;
+          void b.decisionOf(id).then((d) => (d === 'deny' ? this.#backToChoice(s, id) : undefined), () => undefined).catch(() => undefined);
+        }
+      } catch {
+        ck.backCardId = null;
+      }
+    }
+    if (s.state !== 'running') return;
+    try {
+      await this.send(s.owner, { hsid: s.hsid, text: CHECKPOINT_PROMPT, origin: 'kernel' });
+    } catch {
+      // no turn could be sent: the human writes the notes
+      if (s.ckpt === ck && ck.phase === 'writing') ck.phase = 'timeout';
+    }
+  }
+
+  /**
+   * #reset-checkpoint (Luna A1, Back): the session-reset pile card was denied. taintChoice returns to `pending` (the
+   * session stays held), the checkpoint state is dropped and the outside-text card is raised again with its keys.
+   */
+  async #backToChoice(s: Session, cardId: string | null): Promise<void> {
+    const ck = s.ckpt;
+    if (!ck || ck.backCardId !== cardId || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || s.state !== 'running') return;
+    if (ck.timer) clearTimeout(ck.timer);
+    s.ckpt = undefined;
+    s.resetVia = undefined;
+    s.taintChoice = 'pending';
+    const row = s.choiceRow;
+    // no taint.choice row for Back (TAINT_CHOICES is closed): the broker's decide row on the pile card records it, and the
+    // next choice writes its own row
+    if (!row) return;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    await this.#raiseOutsideText(s, row).catch(() => undefined);
+  }
+
+  /** #reset-checkpoint (^checkpoint-verb): one gnomon_checkpoint tools/call. Allowed in reset:checkpoint, once. */
+  async #onCheckpointCall(hsid: string, args: unknown): Promise<{ ok: boolean; text: string }> {
+    const s = this.#sessions.get(hsid);
+    const ck = s?.ckpt;
+    if (!s || !ck || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || ck.phase !== 'writing' || ck.used) return { ok: false, text: CHECKPOINT_NOT_ASKED_LINE };
+    ck.used = true;
+    if (ck.timer) clearTimeout(ck.timer);
+    const v = validateCheckpointNotes(args);
+    if (!v.ok) {
+      ck.phase = 'bad-input';
+      return { ok: false, text: CHECKPOINT_BAD_LINE };
+    }
+    try {
+      const w = writeDraft(path.join(this.#o.home, 'sessions', hsidShort(hsid)), v.notes);
+      await this.#o.log('checkpoint.written', { hsid, hash: w.hash, bytes: w.bytes }, { session: hsid });
+    } catch {
+      ck.phase = 'bad-input';
+      return { ok: false, text: CHECKPOINT_BAD_LINE };
+    }
+    ck.notes = v.notes;
+    ck.phase = 'ready';
+    return { ok: true, text: CHECKPOINT_SAVED_LINE };
+  }
+
+  /** #reset-checkpoint: the gnomon_checkpoint verb set kernel-mcp serves for every session (the gate is in the call) */
+  readonly #checkpointVerb = {
+    tools: () => [CHECKPOINT_TOOL_SPEC] as never,
+    call: async (_name: string, args: unknown, vs: { hsid: string }) => this.#onCheckpointCall(vs.hsid, args),
+  };
+
+  /** #session-reset (request.session.reset): a live session's reset:checkpoint state; undefined when not live here */
+  resetStateOf(hsid: string): LiveResetState | undefined {
+    const s = this.#sessions.get(hsid);
+    if (!s) return undefined;
+    const ck = s.ckpt;
+    return { choice: s.taintChoice ?? null, via: s.resetVia ?? null, phase: ck ? ck.phase : null, startedAt: ck?.startedAt ?? null, draft: ck?.notes ?? null, todos: s.todos ? s.todos.map((t) => ({ ...t })) : null };
+  }
+
+  /**
+   * #session-reset (§4d): start the reset session. A new hsid and a fresh --session-id through the ordinary spawn path
+   * (session.open{resetFrom}, PARADIGM_AUTO_RECOVERY=0 on its Paradigm server); the reviewed seed is its first HUMAN
+   * turn (the human approved it). Then the old session stops (reason `reset`) if it is live here, and session.reset
+   * links the two. A spawn that fails throws and leaves the old session as it was.
+   */
+  async resetSpawn(principal: string, r: { fromHsid: string; fold: ResetFold; seed: string; seedHash: string }): Promise<{ hsid: string }> {
+    const open = r.fold.open;
+    if (!open) throw refused('NOT_FOUND', 'no such session', { reason: 'not-found' });
+    const model = open.model && open.model !== 'claude' ? open.model : undefined;
+    const to = await this.open({ principal, principalClass: 'human', attended: true, cwd: open.cwd, ...(open.worktree ? { worktree: open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'checkpoint' } });
+    await this.send(principal, { hsid: to.hsid, text: r.seed });
+    const old = this.#sessions.get(r.fromHsid);
+    if (old) {
+      if (old.ckpt?.timer) clearTimeout(old.ckpt.timer);
+      if (old.ckpt?.backCardId) await this.#o.broker?.expire?.(old.ckpt.backCardId, 'answered').catch(() => false);
+      await this.#stopSession(old, 'reset').catch(() => undefined);
+    }
+    await this.#o.log('session.reset', { fromHsid: r.fromHsid, toHsid: to.hsid, via: 'checkpoint', seedHash: r.seedHash }, { session: to.hsid });
+    return { hsid: to.hsid };
+  }
+
+  /** #intake (§3b): the HEAD sha, read once per first intake; unreadable ⇒ null (the anchor row leaves head out) */
+  async #headOf(cwd: string): Promise<string | null> {
+    try {
+      const h = this.#o.headOf ? await this.#o.headOf(cwd) : await gitHead(cwd);
+      return h !== null && /^[0-9a-f]{40}$/.test(h) ? h : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── #net-guard (8.2.4 D3; arky-d4-plan §2a–2c, §2g, §2h; spec §3.4.6) ──────────────────────────────────────────────
+
+  /** §2a: whether this kernel has a guard backend (the daemon's port, on darwin at or above the sandbox floor) */
+  #guardAvailable(): boolean {
+    const g = this.#o.netGuard;
+    if (!g || g.available === false) return false;
+    this.#guardFloor ??= netGuardBackend(this.#platform, this.#platform === 'darwin' && darwinFloor(this.#o.macosMajor ?? undefined, this.#sessionSip ?? undefined).ok);
+    return this.#guardFloor;
+  }
+
+  /** session.netguard{hsid, state, …}: off carries why `ended`; failed its why; on its profile hash and proxy port */
+  async #guardRow(s: Session, state: 'arming' | 'on' | 'failed' | 'off', x: { why?: NetGuardFailWhy; profileHash?: string; proxyPort?: number } = {}): Promise<void> {
+    const payload = { hsid: s.hsid, state, ...(state === 'off' ? { why: 'ended' } : x.why ? { why: x.why } : {}), ...(state === 'on' ? { profileHash: x.profileHash, proxyPort: x.proxyPort } : {}) };
+    await this.#o.log('session.netguard', payload, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** §2c: start the guarded respawn once (Continue, an up-front Allow that tainted, or no prompt possible) */
+  #startGuard(s: Session): void {
+    if (s.guardTask || s.netGuard !== 'arming' || s.state !== 'running') return;
+    s.guardTask = this.#guardRespawn(s).catch((err) => {
+      this.#o.logger?.component('#net-guard').warn('guarded respawn threw', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+    });
+  }
+
+  /**
+   * §2c steps 2–6. End the turn (the first held request denied with interrupt, the rest plainly, NETGUARD_RESPAWN_LINE,
+   * why netguard-respawn; none held: the interrupt line), expire the old process's cards, stop it (its group), wait for
+   * its exit path, sweep the spawn (ONLY attributed pids are killed; any unattributed marked process fails the guard
+   * and is left alone), then respawn the same hsid and uuid guarded (`--resume`). Steps 7–8 run in #verifyGuard.
+   */
+  async #guardRespawn(s: Session): Promise<void> {
+    const hsid = s.hsid;
+    const held = (s.held ?? []).splice(0);
+    if (held.length) for (const [i, ev] of held.entries()) await this.#write(s, drv.denyLine(ev.requestId, NETGUARD_RESPAWN_LINE, i === 0), { answer: 'deny', requestId: ev.requestId, why: NETGUARD_RESPAWN_WHY });
+    else await this.#write(s, drv.interruptLine(), { why: NETGUARD_RESPAWN_WHY });
+    s.guardRespawn = true;
+    await this.#stopSession(s, NETGUARD_RESPAWN_WHY);
+    if (!(await this.#until(() => this.#sessions.get(hsid) !== s, 15_000))) return this.#guardFailed(s, null, 'sweep-not-empty');
+    const gp = this.#o.netGuard ?? {};
+    const sw = s.spawnRec
+      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource({ roots: () => this.liveRoots() }), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}), ...(gp.orphanKills !== undefined ? { orphanKills: gp.orphanKills } : {}) })
+      : ({ ok: false, killed: [], kills: [], unattributed: 0, reason: 'no spawn record' } as const);
+    // Aegis 824 Q1 (6): a ledger row per kill, attributed or orphan, ok or not
+    for (const k of 'kills' in sw ? sw.kills : []) await this.#o.log('session.anomaly', { hsid, why: SWEEP_KILL_WHY, pid: k.pid, startUs: k.startUs, killKind: k.kind }, { session: hsid }).catch(() => undefined);
+    if (!sw.ok) {
+      this.#o.logger?.component('#net-guard').warn('sweep not empty: nothing unattributed was signalled', { hsid, unattributed: sw.unattributed, reason: sw.reason, killed: sw.killed.length });
+      return this.#guardFailed(s, null, 'sweep-not-empty');
+    }
+    const req = s.openReq;
+    const r: ResumeInput = { hsid, uuid: s.uuid, drainedEventId: '', drainedAt: '', outcome: 'clean', principal: s.owner, principalClass: req.principalClass, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), ...(req.model ? { model: req.model } : {}), layersHash: s.spawnLayersHash, gitHash: s.spawnGitHash, permit: s.spawnPermit, lastTurn: s.turns };
+    const g: GuardSpawn = { from: s };
+    try {
+      await this.#spawnClaude(req, r, g);
+    } catch {
+      /* session.refused is written; g.failWhy names the step */
+    }
+    const n = this.#sessions.get(hsid);
+    if (!n || n === s) return this.#guardFailed(s, null, g.failWhy ?? 'spawn-failed');
+  }
+
+  /**
+   * §2c steps 7–8 for a guarded process. A respawn sends the kernel-origin continue turn first (Claude Code sends init
+   * and makes its first API call only on a turn); a spawn-time guard waits for the human's first turn. `on` needs init
+   * from this process AND a CONNECT through the proxy whose every peer pid was the claude pid, within the bound; the
+   * launch already rendered the guarded profile (checked at spawn). Until `on` every request stays held; at `on` they
+   * are released in order through the normal path. Otherwise the guard fails (§2h).
+   */
+  async #verifyGuard(n: Session, kind: 'respawn' | 'spawn'): Promise<void> {
+    const pollGap = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    if (kind === 'respawn') {
+      try {
+        await this.send(n.owner, { hsid: n.hsid, text: netGuardContinueText(((v) => (v ? intakePhrase(v) : null))(this.#taintView(n))), origin: 'kernel' });
+      } catch {
+        return this.#guardFailed(n, n, 'no-init');
+      }
+    } else {
+      while (n.state === 'running' && n.turns === 0) await pollGap(50);
+    }
+    const end = Date.now() + (this.#o.netGuard?.verifyMs ?? NETGUARD_VERIFY_MS);
+    while (n.state === 'running' && Date.now() < end && !(n.initSeen === true && n.proxy?.claudeConnectSeen === true)) await pollGap(25);
+    if (n.state !== 'running') return;
+    if (n.initSeen !== true) return this.#guardFailed(n, n, 'no-init');
+    if (n.proxy?.claudeConnectSeen !== true) return this.#guardFailed(n, n, 'no-connect');
+    n.netGuard = 'on';
+    await this.#guardRow(n, 'on', { profileHash: n.guardProfileHash!, proxyPort: n.proxy.port });
+    this.#releaseHeld(n);
+  }
+
+  /**
+   * §2h: the guard failed. The session ends `netguard-failed` (a live guarded process is stopped; its held requests die
+   * with it), no lift ever applies, and the human gets the resume-with-network card (session-reset kind: cached
+   * presence, hand-only, never standing, never voice). Rewind and Checkpoint stay where they are (ended-session rewind).
+   */
+  async #guardFailed(s: Session, live: Session | null, why: NetGuardFailWhy): Promise<void> {
+    s.netGuard = 'failed';
+    await this.#guardRow(s, 'failed', { why });
+    if (live) {
+      live.guardRespawn = false;
+      await this.#stopSession(live, NETGUARD_FAILED_REASON);
+    } else {
+      // the old process's exit path kept the permit and the hsid for the respawn that did not come: give both up now
+      await this.#o.fuse.release(s.spawnPermit.permitId, s.owner).catch(() => undefined);
+      this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
+      while (this.#history.length > HISTORY_CAP) this.#history.shift();
+      this.#wake();
+    }
+    this.#guardFailedSessions.set(s.hsid, s);
+    while (this.#guardFailedSessions.size > 64) this.#guardFailedSessions.delete(this.#guardFailedSessions.keys().next().value!);
+    await this.#raiseGuardResume(s, why).catch(() => undefined);
+  }
+
+  /**
+   * §2h (founder ruling, 8.2.4 gaps): the netguard-resume card for a failed guard's session. `allow` = Resume with network
+   * under the stricter rules (the main key); `rewind` (only when available) and `checkpoint` = the clean ways back (the
+   * GUI then runs the reset review: request.session.reset on the ended session); `deny` = Leave it stopped (quiet).
+   */
+  async #raiseGuardResume(s: Session, why: NetGuardFailWhy): Promise<void> {
+    const b = this.#o.broker;
+    if (!b || typeof b.decisionOf !== 'function') return;
+    const rw = this.#rewindState(s);
+    const decisions = rw.rewind === 'available' ? ['allow', 'rewind', 'checkpoint', 'deny'] : ['allow', 'checkpoint', 'deny'];
+    const card = await b.raise({ kind: 'netguard-resume', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), main: 'allow' }, lines: netGuardResumeLines(why, { at: new Date().toISOString() }), decisions: decisions as never });
+    void b.decisionOf(card.cardId).then(
+      (d) => (d === 'allow' ? this.#resumeOpen(s.hsid) : undefined),
+      () => undefined,
+    ).catch(() => undefined);
+  }
+
+  /**
+   * §2h (decision F9): the human allowed the resume with network. The same hsid and uuid `--resume` under the session's
+   * ORIGINAL un-guarded profile, still tainted (the ledger, anchor and choice carried), netGuard `failed` for good (the
+   * 8.2.4 clamps, no lifts), on a fresh spawn permit. Nothing is sent: the human sends next.
+   */
+  async #resumeOpen(hsid: string): Promise<void> {
+    const s = this.#guardFailedSessions.get(hsid);
+    if (!s || this.#sessions.has(hsid) || this.#starting.has(hsid)) return;
+    this.#guardFailedSessions.delete(hsid);
+    const req = s.openReq;
+    const r: ResumeInput = { hsid, uuid: s.uuid, drainedEventId: '', drainedAt: '', outcome: 'clean', principal: s.owner, principalClass: req.principalClass, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), ...(req.model ? { model: req.model } : {}), layersHash: s.spawnLayersHash, gitHash: s.spawnGitHash, permit: null, lastTurn: s.turns };
+    await this.#spawnClaude(req, r, { from: s, open: true }).catch((err: unknown) => {
+      this.#o.logger?.component('#net-guard').warn('resume with network did not start', { hsid, error: err instanceof Error ? err.message : String(err) });
+    });
+  }
+
+  /** §2g: an allowed WebFetch in a guarded (`on`) session opens a window for its URL's host until its result or the bound */
+  async #openWindow(s: Session, toolUseId: string, input: Record<string, unknown>): Promise<void> {
+    if (s.netGuard !== 'on' || !s.proxy) return;
+    const host = webFetchHost(input);
+    if (!host || !s.proxy.openWindow(toolUseId, host)) return;
+    const timer = setTimeout(() => void this.#closeWindow(s, toolUseId, 'expired'), this.#o.netGuard?.windowMs ?? WEBFETCH_WINDOW_MS);
+    timer.unref();
+    (s.windows ??= new Map()).set(toolUseId, { host, timer });
+    await this.#o.log('net.window', { hsid: s.hsid, toolUseId, host, phase: 'opened' }, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** §2g: close a window (its result: closed; the bound: expired); its tunnels are destroyed */
+  async #closeWindow(s: Session, toolUseId: string, phase: 'closed' | 'expired'): Promise<void> {
+    const w = s.windows?.get(toolUseId);
+    if (!w) return;
+    clearTimeout(w.timer);
+    s.windows!.delete(toolUseId);
+    s.proxy?.closeWindow(toolUseId);
+    await this.#o.log('net.window', { hsid: s.hsid, toolUseId, host: w.host, phase }, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** #intake: a resumed conversation's ledger and anchor, folded from the log (a fold that throws ⇒ nothing carried) */
+  #seedOutside(s: Session): void {
+    let f: FoldedOutside | null = null;
+    try {
+      f = this.#o.priorOutside?.(s.uuid) ?? null;
+    } catch {
+      f = null;
+    }
+    if (!f) return;
+    for (const r of f.ledger.rows) ledgerAdd(s.outside, r);
+    s.outside.count = Math.max(s.outside.count, f.ledger.count);
+    if (f.anchor) s.rewindAnchor = { ...f.anchor };
+  }
+
+  /** #intake: the latest source a card line names (Aegis requirement 2) */
+  #taintView(s: Session): TaintView | null {
+    return latestView(s.outside, s.taint);
+  }
+
+  /** #session-taint: the one row for `cause` (names and ids only, never page text); this process remembers the uuid */
+  async #taintRow(s: Session, cause: TaintCause, at?: { tool: string; toolUseId: string }): Promise<void> {
+    this.#taintedUuids.add(s.uuid);
+    await this.#o.log('session.tainted', { hsid: s.hsid, uuid: s.uuid, cause, ...(at ? { tool: at.tool, toolUseId: at.toolUseId } : {}) }, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** #session-taint (`inherited`): a resumed conversation uuid that already carries a taint row; an unreadable fold taints */
+  #inheritsTaint(uuid: string): boolean {
+    if (this.#taintedUuids.has(uuid)) return true;
+    try {
+      return this.#o.priorTaint?.(uuid) === true;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Aegis 8.2.4 M4: a tools/call of gnomon_check whose _meta tool_use id the kernel allowed (spent here), else false. */
+  #checkPermitted(s: Session, message: unknown): boolean {
+    const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+    if (!obj(message) || message.method !== 'tools/call') return false;
+    const params = Object.hasOwn(message, 'params') && obj(message.params) ? message.params : {};
+    if (params.name !== WORK_CHECK_TOOL) return false;
+    const meta = Object.hasOwn(params, '_meta') && obj(params._meta) ? params._meta : null;
+    const raw: unknown = meta !== null && Object.hasOwn(meta, BRIDGE_TOOL_USE_ID_KEY) ? meta[BRIDGE_TOOL_USE_ID_KEY] : undefined;
+    return typeof raw === 'string' && BRIDGE_TOOL_USE_ID.test(raw) && s.checkAllowed.delete(raw);
+  }
+
+  /**
+   * #net-run-verb (§2f): what gnomon_run needs from this guarded session: its env (the verb drops the proxy vars), the
+   * #net-class hit, the proxy's refused hosts, the un-guarded launch (the SAME SessionPolicy and extras, rendered
+   * without `guard` and without the spawn marker) and the intake its result is.
+   */
+  #netRunExtra(s: Session): NetRunSession['run'] {
+    return {
+      env: s.env,
+      hitOf: async (command) => netClassOf(command, await this.#netCtx(s)),
+      refusedHosts: () => [...(s.refusedHosts ?? [])],
+      ...(s.spawnRec ? { markerDir: path.join(path.dirname(path.dirname(s.spawnRec.markerPath)), 'net-run') } : {}), // Aegis 824 M6: the run's own spawn marker
+      launch: (argv, marker) => {
+        if (!s.launchExtras) throw new Error('no launch extras for this session');
+        const p = sessionLaunchPlan({ policy: s.policy, binaryReal: argv[0]!, argv: argv.slice(1), extras: marker ? { ...s.launchExtras, spawnMarker: marker } : s.launchExtras, hsid: s.hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+        return { command: p.command, args: p.args };
+      },
+      onRan: (hit) => (s.state === 'running' ? this.#intake(s, 'bash-network', hit ? bashSrcOf(hit) : { kind: 'bash', class: 'http-client' }) : Promise.resolve()),
+    };
+  }
+
+  #verbSession(s: Session): WorkSession {
+    const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+    // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
+    const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, unreviewed: this.#unreviewed(s), worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -1839,6 +3430,66 @@ export class SessionSupervisor {
       if (dup.cardId) await this.#o.broker?.expire?.(dup.cardId, 'duplicate-request-id').catch(() => false);
       await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
       return;
+    }
+    // #outside-text-choice (§2c, ^outside-text-choice): while the choice waits, EVERY request is held in order: no pass is
+    // evaluated, no card raised (auto-edits, read-only Bash, rules, kernel verbs and gnomon_check included)
+    const heldIdx = s.held?.findIndex((h) => h.requestId === requestId) ?? -1;
+    if (heldIdx >= 0) {
+      // a requestId reused while held: deny both, never pick one
+      s.held!.splice(heldIdx, 1);
+      await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
+      return;
+    }
+    // #net-guard (§2b): an arming guard holds every request too (whatever the choice), until `on` releases or a failure ends them
+    if (s.taintChoice === 'pending' || s.heldRelease === true || (s.netGuard === 'arming' && s.taintChoice !== 'reset')) {
+      if ((s.held?.length ?? 0) >= MAX_PENDING_PERMISSIONS) {
+        await this.#write(s, drv.denyLine(requestId, 'Denied: no approval surface could take this request.'), { answer: 'deny', requestId, why: 'pending-cap' });
+        return;
+      }
+      (s.held ??= []).push(ev);
+      return;
+    }
+    if (s.taintChoice === 'reset') {
+      // ^checkpoint-verb (§4a): while the session writes its checkpoint, gnomon_checkpoint once, every other tool denied
+      if (s.resetVia === 'checkpoint' && s.ckpt) {
+        const ck = s.ckpt;
+        if (ev.toolName === kernelToolName(CHECKPOINT_TOOL) && ck.phase === 'writing' && !ck.used) {
+          let logged = false;
+          const ab = this.#o.broker;
+          try {
+            if (ab && typeof ab.auto === 'function') {
+              await ab.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: sha(JSON.stringify(ev.input ?? null)), modeRef: 'kernel-verb' });
+              logged = true;
+            }
+          } catch {
+            logged = false;
+          }
+          await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
+          return;
+        }
+        await this.#write(s, drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
+        return;
+      }
+      await this.#write(s, drv.denyLine(requestId, HELD_RESET_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
+      return;
+    }
+    // ^checkpoint-verb: gnomon_checkpoint outside reset:checkpoint is never allowed
+    if (ev.toolName === kernelToolName(CHECKPOINT_TOOL)) {
+      await this.#write(s, drv.denyLine(requestId, CHECKPOINT_NOT_ASKED_LINE), { answer: 'deny', requestId, why: 'kernel-verb' });
+      return;
+    }
+    // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result
+    // #net-run-verb (§2f steer): in a guarded session a network Bash command is denied before any pass, naming gnomon_run
+    if (ev.toolName === 'Bash' && s.netGuard === 'on' && s.proxy !== null && this.#netRun) {
+      const cmd = typeof ev.input.command === 'string' ? ev.input.command : '';
+      if (netClassOf(cmd, await this.#netCtx(s)) !== null) {
+        await this.#write(s, drv.denyLine(requestId, NET_RUN_STEER_LINE(cmd)), { answer: 'deny', requestId, why: NET_RUN_STEER_WHY });
+        return;
+      }
+    }
+    if (ev.toolName === 'Bash' && ev.toolUseId !== null) {
+      const hit = netClassOf(typeof ev.input.command === 'string' ? ev.input.command : '', await this.#netCtx(s));
+      if (hit) await this.#holdSrc(s, ev.toolUseId, bashSrcOf(hit));
     }
     const repo = s.worktree ?? s.cwd;
     const fromUse = ev.toolName === 'ExitPlanMode' && ev.toolUseId !== null ? s.planUses.get(ev.toolUseId) : undefined;
@@ -1866,7 +3517,20 @@ export class SessionSupervisor {
     // allow (no row ⇒ deny), never a card, never an Always rule, never `updatedPermissions` (allowLine carries none).
     // The row is the audit record, NOT the gate: the bridge refuses manual mode and loop sessions itself (Aegis M2).
     // Any other name under the bridge's prefix is denied with no card. Manual mode was already denied above.
-    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX)) {
+    // D7 gap (^session-taint-clamp, arky-d4-plan §5): on a tainted session a listed tool whose MOD holds network (a
+    // tool of it declares `network`, or it requires egress hosts) never auto-passes: it falls through to a card (no rule)
+    // the same derivation the bridge's own gate uses (bridgeHeld): a held session never gets the audit row or the allow
+    const bridgeHeldNow = ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) ? bridgeHeld({ loop: s.loopOrigin !== undefined, mode, planApproved: s.planApproved }) : null;
+    let bridgeCard = false;
+    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) && s.taint !== null && bridgeHeldNow === null) {
+      try {
+        const name = ev.toolName.slice(BRIDGE_TOOL_PREFIX.length);
+        bridgeCard = this.#o.modBridge?.tools().find((x) => x.name === name)?.network === true;
+      } catch {
+        bridgeCard = false; // an unreadable list: the bridge branch below denies
+      }
+    }
+    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) && !bridgeCard) {
       const name = ev.toolName.slice(BRIDGE_TOOL_PREFIX.length);
       let listed = false;
       try {
@@ -1874,8 +3538,7 @@ export class SessionSupervisor {
       } catch {
         listed = false;
       }
-      // the same derivation the bridge's own gate uses (bridgeHeld): a held session never gets the audit row or the allow
-      const held = bridgeHeld({ loop: s.loopOrigin !== undefined, mode, planApproved: s.planApproved });
+      const held = bridgeHeldNow;
       let logged = false;
       if (listed && held === null && mayAuto('mod-tool') && b && typeof b.auto === 'function') {
         try {
@@ -1891,7 +3554,10 @@ export class SessionSupervisor {
     }
     // #kernel-mcp: the kernel's own verb tools carry their own gate (^git-init-gate / ^git-push-gate: run mode, card,
     // Always rules), so their tool permission passes with an approval.auto row (log before effect) and never a second card
-    const kernelTool = this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined;
+    // #auto-work: gnomon_check carries its own gate (^auto-work-gate), like the git verbs
+    // #net-run-verb (^net-run-gate): gnomon_run's permission passes as a kernel verb only in a guarded spawn; the verb then
+    // ALWAYS raises its own card (F3)
+    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined);
     if (kernelTool !== undefined) {
       let logged = false;
       if (mayAuto('kernel-verb') && b && typeof b.auto === 'function') {
@@ -1902,6 +3568,7 @@ export class SessionSupervisor {
           logged = false;
         }
       }
+      if (logged && kernelTool === WORK_CHECK_TOOL && ev.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(ev.toolUseId)) boundedSet(s.checkAllowed, ev.toolUseId);
       await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, loopBy !== null ? 'Denied: loop sessions never run kernel verbs.' : 'Denied: no approval surface could take this request.'), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
       return;
     }
@@ -1910,10 +3577,31 @@ export class SessionSupervisor {
     // Aegis H1: "edits in this repo" is auto-edits by another name, so it is offered and matched only where the
     // strictness ceiling allows auto-edits (never at L2/L3) and never in manual mode; file rules need only mode ≠ manual
     const repoEdits = mode !== 'manual' && this.#ceilingAllowsAutoEdits(s, repoKey);
-    const editPass = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
-    if (mode === 'auto-edits' && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
+    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
+    // Aegis 3g (G-TNT-25): on a tainted session an edit to a path that steers later sessions (.purpose, README*,
+    // docs/**/*.md, skill dirs …) never passes auto-edits or a scoped edit rule: it is a card that says so
+    const steerEdit = (p: { ok: boolean; path?: string; root?: string } | null): boolean => s.taint !== null && p !== null && p.ok && p.path !== undefined && p.root !== undefined && steeringPath(path.relative(p.root, p.path).split(path.sep).join('/'));
+    const steerHeld = steerEdit(editPass0);
+    const editPass = steerHeld ? null : editPass0;
+    // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)
+    const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
+    // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
+    // kernel line naming gnomon_check (the check then runs contained, with no card)
+    if (mode === 'auto-work' && loopBy === null && (s.taint === null || s.netGuard === 'on') && ev.toolName === 'Bash' && this.#workCheck) {
+      let line: string | null = null;
+      try {
+        line = this.#workCheck.steerLine(ev.input.command, this.#verbSession(s));
+      } catch {
+        line = null;
+      }
+      if (line !== null) {
+        await this.#write(s, drv.denyLine(requestId, line), { answer: 'deny', requestId, why: AUTO_WORK_STEER_WHY });
+        return;
+      }
+    }
+    if (autoEdits && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
       const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome());
-      if (pass.ok) {
+      if (pass.ok && !steerHeld && !steerEdit(pass)) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
         let logged = false;
         try {
@@ -1928,7 +3616,7 @@ export class SessionSupervisor {
         }
       }
     }
-    if ((mode === 'auto-edits' || mode === 'ask') && mayAuto(mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF) && plan.cardKind === 'permission' && ev.toolName === 'Bash' && b && typeof b.auto === 'function') {
+    if ((autoEdits || mode === 'ask') && mayAuto(mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF) && plan.cardKind === 'permission' && ev.toolName === 'Bash' && b && typeof b.auto === 'function') {
       // TD-2026-10-20-294 part 1: a PROVABLY read-only command (#shell-readonly; fails closed) passes with no card.
       // F1 (TD-2026-10-20-086): in `ask` too (modeRef mode:ask:read-only); never in `manual`
       const roRef = mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF;
@@ -1953,7 +3641,7 @@ export class SessionSupervisor {
       }
     }
     // TD-2026-11-29-483 (#first-party-reads): first-party Paradigm MCP reads and allowlisted outside reads pass with an
-    // approval.auto row first; never in manual mode, never on a loop session (Claude Code sessions carry no taint yet)
+    // approval.auto row first; never in manual mode, never on a loop session, never on a tainted one (^session-taint-clamp)
     const firstParty = (): boolean => {
       try {
         return this.#o.firstPartyMcp?.(s.hsid) === true;
@@ -1962,6 +3650,7 @@ export class SessionSupervisor {
       }
     };
     let ref: string | null = null;
+    // Luna 1b: on a tainted session the passes are still evaluated, only so the card can say "this read asks first"
     if (mode !== 'manual' && loopBy === null && plan.cardKind === 'permission') {
       if (firstPartyReadPass(ev.toolName, ev.input, firstParty())) ref = FIRST_PARTY_READ_MODE_REF;
       else if (['Read', 'Glob', 'Grep'].includes(ev.toolName)) {
@@ -1974,11 +3663,18 @@ export class SessionSupervisor {
         if (outsideReadPass(ev.toolName, ev.input, { home: this.#userHome(), repoRoots: roots, ...(s.env.PATH !== undefined ? { pathEnv: s.env.PATH } : {}) })) ref = OUTSIDE_READ_MODE_REF;
       }
     }
+    // ^session-taint-clamp: a tainted session gets neither pass; the card says the read asks first (Luna 1b)
+    // D7 (§5.1): the first-party Paradigm read pass comes back ONLY when the net guard is `on` (the Paradigm stdio
+    // server then has no network); outside reads and every other guard state keep the clamp. Its row says
+    // approval.auto{guarded:true} (8.2.4 gaps)
+    const guardedRead = s.taint !== null && ref === FIRST_PARTY_READ_MODE_REF && s.netGuard === 'on';
+    const taintRead = s.taint !== null && ref !== null && !guardedRead;
+    if (s.taint !== null && !guardedRead) ref = null;
     // ^loop-origin-clamp: behind mayAuto like every other pass (loopBy is already null here; the clamp stays the gate)
     if (ref !== null && mayAuto(ref) && b && typeof b.auto === 'function') {
       let logged = false;
       try {
-        await b.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: plan.inputHash, modeRef: ref });
+        await b.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: plan.inputHash, modeRef: ref, ...(guardedRead ? { guarded: true as const } : {}) });
         logged = true;
       } catch {
         logged = false;
@@ -1990,14 +3686,25 @@ export class SessionSupervisor {
     }
     // TD-2026-11-29-483: rules key on the repo (git common dir), and pre-8.2.3 rules on the root set still match
     const ruleKeys = (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]));
-    if (plan.cardKind === 'permission' && mayAuto('rule:') && b && typeof b.auto === 'function') {
+    // Aegis 8.2.4 H3: a tool-scope rule that would have passed this call untainted (only so the card can say so)
+    let taintTool = false;
+    if (plan.cardKind === 'permission' && !bridgeCard && mayAuto('rule:') && b && typeof b.auto === 'function') {
       // S-L1: an exact (repo, tool, inputHash) match of a kernel-derived `always` rule ⇒ allow with no card, approval.auto first
       let rule: { ruleId: string } | null = null;
+      // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots;
+      // Aegis 8.2.4 H3 (F6 carve-out): tool-scope rules never match on a tainted session
+      const ruleCtx = { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, tainted: s.taint !== null, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty(), egressTool: this.#mcpEgress(s, ev.toolName) } : {}) };
       try {
-        // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots
-        rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty() } : {}) }) ?? null;
+        rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, ruleCtx) ?? null;
       } catch {
         rule = null; // an unreadable rule source never allows
+      }
+      if (!rule && s.taint !== null && ev.toolName.startsWith('mcp__')) {
+        try {
+          taintTool = (this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, { ...ruleCtx, tainted: false }) ?? null) !== null;
+        } catch {
+          taintTool = false;
+        }
       }
       if (rule) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
@@ -2031,6 +3738,36 @@ export class SessionSupervisor {
     // like the brokered card: a {type:'tool-scope', detail} node carries the FULL detail so the GUI can verify the offer
     const ccDetail = cc ? { ...shown.detail, ccTool: cc, toolScopes: ['tool'] } : null;
     const raised = ccDetail ? { ...shown, detail: ccDetail, block: { ...shown.block, children: [...((shown.block.children as unknown[]) ?? []), { type: 'tool-scope', detail: structuredClone(ccDetail) }] } } : shown;
+    // #auto-work suspension (8.2.4 plan §B): a card for an edit or command on a gate-class path suspends auto-work at
+    // once (where auto-edits refuses gate-class paths); the Resume card re-snapshots
+    if (mode === 'auto-work' && plan.cardKind === 'permission' && this.#workCheck) {
+      try {
+        const targets = gateClassTargets(ev.toolName, ev.input, [s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+        if (targets.length) await this.#workCheck.suspendForGateClass(this.#verbSession(s), targets);
+      } catch {
+        /* a failed suspension never blocks the card */
+      }
+    }
+    // Luna 1b: the kernel's taint line, only on a card taint changed (an outside or Paradigm read that would have
+    // passed, or an Always offer that is now fresh); a loop session's Always was fresh anyway
+    const taintChanges: TaintCardChange[] = [...(steerHeld && autoEdits ? (['edit'] as const) : []), ...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
+    // Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries the line, naming the latest source;
+    // the "so this read asks first" words stay where taint changed the card, and only those cards are counted
+    const editFile = steerHeld && editPass0?.ok && editPass0.path !== undefined && editPass0.root !== undefined ? path.relative(editPass0.root, editPass0.path).split(path.sep).join('/') : null;
+    const taintLine = taintCardLine(this.#taintView(s), taintChanges, { editFile });
+    if (taintLine && taintChanges.length) {
+      s.cardsChanged++;
+      s.outside.cardsChanged[plan.cardKind] = (s.outside.cardsChanged[plan.cardKind] ?? 0) + 1;
+    }
+    // #outside-text-choice (§2a, Luna §1): an intake-class card on a clean, attended, non-loop session with no choice yet
+    // carries the up-front line; its Allow is Continue (written when its result taints, in #intakeChoice)
+    const upSrc = taintLine === null && loopBy === null && s.taint === null && (s.taintChoice ?? null) === null && plan.cardKind === 'permission' ? this.#upfrontSrc(s, ev) : null;
+    const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), { autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' }) : null);
+    if (upSrc) entry.upfront = true;
+    const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
+    // #file-marks (F8): a Bash card in a repo with unreviewed code marks carries the kernel's line (prefix rules still pass)
+    const unrev = ev.toolName === 'Bash' && plan.cardKind === 'permission' ? this.#unreviewed(s) : 0;
+    const carded = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -2050,7 +3787,7 @@ export class SessionSupervisor {
         }
       : {};
     try {
-      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: raised.detail, lines: raised.lines, block: raised.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && loopBy !== null ? { alwaysFresh: true } : {}) });
+      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: carded.detail, lines: carded.lines, block: carded.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && (loopBy !== null || s.taint !== null) ? { alwaysFresh: true } : {}) });
       cardId = card.cardId;
     } catch {
       await this.#respond(s, requestId, 'deny'); // a raise that throws ⇒ deny
@@ -2086,7 +3823,16 @@ export class SessionSupervisor {
       }
     }
     if (e.cardKind === 'plan' && decision === 'approve-plan') s.planApproved = true; // manual: writes and exec may now raise cards
+    // #outside-text-choice (§2a): an up-front card's Allow is Continue once its result taints (the first Allow wins)
+    if (e.upfront && e.cardId && e.toolUseId !== null && (decision === 'allow' || decision === 'always') && (s.taintChoice ?? null) === null) {
+      const m = (s.upfrontAllowed ??= new Map());
+      if (m.size < UPFRONT_ALLOWED_CAP) m.set(e.toolUseId, e.cardId);
+    }
     const a = e.cardKind ? answerFor(e.cardKind, decision, note) : { behavior: 'deny' as const, message: 'Denied.' };
+    // #net-guard (§2g): an allowed WebFetch in a guarded session opens its window BEFORE the allow is written
+    if (a.behavior === 'allow' && e.toolName === 'WebFetch' && e.toolUseId !== null) await this.#openWindow(s, e.toolUseId, e.input);
+    // D7 gap: a carded mod-bridge call (a network mod on a tainted session) the human allowed is a kernel-allowed call
+    if (a.behavior === 'allow' && e.toolName.startsWith(BRIDGE_TOOL_PREFIX) && e.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(e.toolUseId)) boundedSet(s.bridgeAllowed, e.toolUseId);
     const line = a.behavior === 'allow' ? drv.allowLine(requestId, e.input) : drv.denyLine(requestId, a.message);
     await this.#write(s, line, { answer: a.behavior, requestId, cardId: e.cardId, decision });
   }
@@ -2108,10 +3854,17 @@ export class SessionSupervisor {
   /** Session exit or stop: every pending card expires into deny; nothing is written. */
   async #expirePending(s: Session, why: string): Promise<void> {
     await this.#gitVerbs?.closeSession(s.hsid).catch(() => undefined);
+    await this.#workCheck?.closeSession(s.hsid).catch(() => undefined);
+    this.#netRun?.closeSession(s.hsid);
     const all = [...s.pending.values()];
     s.pending.clear();
     for (const e of all) e.closedWhy = why;
     for (const e of all) if (e.cardId) await this.#o.broker?.expire?.(e.cardId, why).catch(() => false);
+    // #outside-text-choice: the outside-text card is session-bound; held requests die with the session (nothing written)
+    const oc = s.taintCard?.cardId ?? null;
+    s.taintCard = null;
+    s.held = [];
+    if (oc) await this.#o.broker?.expire?.(oc, why).catch(() => false);
   }
 
   async #watch(s: Session): Promise<void> {
@@ -2123,7 +3876,11 @@ export class SessionSupervisor {
     s.watchHash = w;
     s.gitHash = g;
     await this.#o.log('session.layers.changed', { hsid: s.hsid, which }, { session: s.hsid });
-    const hits = law7Scan(s.env, law7Layers(s.layerInput));
+    const { billing: hits, sandbox: sbHits } = splitScanHits(law7Scan(s.env, law7Layers(s.layerInput)));
+    if (!hits.length && sbHits.length) {
+      await this.#stopSession(s, 'cc-sandbox-layer-changed');
+      return;
+    }
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key), midSession: true }, { session: s.hsid });
       await this.#stopSession(s, 'law-7-layer-changed');
@@ -2223,7 +3980,12 @@ export class SessionSupervisor {
       if (errs.length) throw refused('BAD_REQUEST', `request.session.model: ${errs.join('; ')}`, { reason: 'bad-params' });
       await this.#o.log('request.session.model', req, { session: s.hsid });
       // budget re-check: law 7 over the session's layers, then a new spawn permit for the new model (subscription only)
-      const hits = law7Scan(s.env, law7Layers(s.layerInput));
+      const hits0 = law7Scan(s.env, law7Layers(s.layerInput));
+      const { billing: hits, sandbox: sbHits } = splitScanHits(hits0);
+      if (!hits.length && sbHits.length) {
+        await this.#modelRow(s, from, to, null, 'permit-refused');
+        throw refused('UNSUPPORTED', CC_SANDBOX_MESSAGE, { session: 'cc_sandbox_refused' });
+      }
       if (hits.length) {
         await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
         await this.#modelRow(s, from, to, null, 'permit-refused');
@@ -2331,16 +4093,27 @@ export class SessionSupervisor {
     await this.#release(u.permit.permitId, s, `uncertain-${why}`);
   }
 
-  async send(principal: string, p: { hsid: string; text: string; permitId?: string; steer?: boolean; source?: 'voice'; voice?: VoiceTurnLink; voiceAttribution?: VoiceAttribution; origin?: 'kernel'; voiceOrigin?: { sentBy: VoiceSentBy } }): Promise<{ turn: string; steered?: boolean }> {
+  async send(principal: string, p: { hsid: string; text: string; permitId?: string; steer?: boolean; source?: 'voice'; voice?: VoiceTurnLink; voiceAttribution?: VoiceAttribution; origin?: 'kernel' | 'peer'; principalKind?: PrincipalKind; voiceOrigin?: { sentBy: VoiceSentBy } }): Promise<{ turn: string; steered?: boolean }> {
     this.#refuseIfDraining('session.send'); // §2.4 rule 11: no new turn starts once a drain began (Claude and gnomon-local)
-    if (this.#local.has(p.hsid)) return this.#local.send(principal, p);
+    if (this.#local.has(p.hsid)) {
+      // #session-taint: no peer path into a local session exists; one is refused (fail closed) until it carries the taint
+      if (p.origin === 'peer' || p.principalKind === 'peer') throw refused('UNSUPPORTED', 'session.send from a peer is not served for local sessions', { reason: 'unavailable' });
+      const { origin, principalKind: _k, ...rest } = p;
+      return this.#local.send(principal, { ...rest, ...(origin === 'kernel' ? { origin } : {}) });
+    }
     const s = this.#get(principal, p.hsid);
     // M1.8 slice 2 serves steer on local sessions only; Claude's mid-turn steer is not built (refused, never ignored)
     if (p.steer === true) throw refused('BAD_REQUEST', 'session.send{steer} is served for local sessions only', { reason: 'bad-params' });
     if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) throw refused('NOT_FOUND', 'the session is not running', { reason: 'not-found' });
     if (typeof p.text !== 'string' || p.text.length === 0) throw refused('BAD_REQUEST', 'send takes non-empty text', { reason: 'bad-params' });
     if (s.switching) throw this.#switchRefusal('model-switching', 'the session\'s model is switching: send once the switch answers');
-    const hits = law7Scan(s.env, law7Layers(s.layerInput));
+    // #session-taint (local-lane rule N1): a peer's text taints the session BEFORE any await of the send path
+    const peer = p.origin === 'peer' || p.principalKind === 'peer';
+    // #intake: the flag is set in #intake's synchronous prefix (before this line returns); the rows are awaited below
+    const peerIntake = peer ? this.#intake(s, 'peer-handoff', { kind: 'peer', from: principal }) : null;
+    const { billing: hits, sandbox: sbHits } = splitScanHits(law7Scan(s.env, law7Layers(s.layerInput)));
+    if (peerIntake) await peerIntake;
+    if (!hits.length && sbHits.length) throw refused('UNSUPPORTED', CC_SANDBOX_MESSAGE, { session: 'cc_sandbox_refused' });
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
       throw refused('BILLING_REFUSED', 'an API-billing path appeared in a layer this session reads (law 7)', { session: 'api_billing_refused' });
@@ -2375,7 +4148,7 @@ export class SessionSupervisor {
     s.replayLive = true; // re-review L-2: the first turn sent makes the stream live too
     const contentHash = turnContentHash(p.text);
     // origin kernel: a KERNEL-templated turn (#offer-router's open text), never model or client text
-    await this.#o.log('session.inject', { hsid: s.hsid, origin: p.origin === 'kernel' ? 'kernel' : 'client', hash: contentHash, bytes: Buffer.byteLength(p.text, 'utf8'), ...voiceTag(p) }, { session: s.hsid });
+    await this.#o.log('session.inject', { hsid: s.hsid, origin: peer ? 'peer' : p.origin === 'kernel' ? 'kernel' : 'client', hash: contentHash, bytes: Buffer.byteLength(p.text, 'utf8'), ...voiceTag(p) }, { session: s.hsid });
     // table talk: while voice is attached to this session, EVERY turn carries the guidance as a second text block;
     // contentHash stays the human's text alone (replay binds to it), turn.sent names the guidance by an opaque hash
     // #voice-origin: every turn carries a kernel-stamped origin, for the record only (TD-2026-10-23-939: a voice turn's
@@ -2383,7 +4156,11 @@ export class SessionSupervisor {
     // (argv never changes per turn)
     const sentBy = p.voiceOrigin?.sentBy ?? null;
     const book = (s.voicePieces ??= new VoicePieceCounter());
-    const base = this.#turnGuidance(s.hsid);
+    // #session-rewind (§3d): the since note rides once, as the second text block of the human's next turn (never a kernel or peer turn)
+    const since = p.origin !== 'kernel' && !peer && s.sinceNote ? s.sinceNote : null;
+    if (since !== null) s.sinceNote = undefined;
+    const base0 = this.#turnGuidance(s.hsid);
+    const base = since !== null ? [since, base0].filter((x): x is string => x !== null).join('\n\n') : base0;
     const guidance = sentBy === 'piece' ? [base, pieceGuidance(book.nextPiece())].filter((x): x is string => x !== null).join('\n\n') : base;
     await this.#o.log('turn.sent', { hsid: s.hsid, turn: turnId(s.hsid, n), permitId: permit.permitId, contentHash, ...voiceTag(p), origin: sentBy === 'unverified' ? 'voice-unverified' : sentBy !== null ? 'voice' : 'hand', ...(sentBy !== null ? { sentBy } : {}), ...(guidance !== null ? { guidanceHash: guidanceHashOf(guidance) } : {}) }, { session: s.hsid });
     book.sent(sentBy);
@@ -2597,14 +4374,18 @@ export class SessionSupervisor {
     const native = s.binary ? await this.#slash.native(s.binary) : false;
     const text = native ? nativeSkillText(name, args as string) : template;
     const via = native ? 'native' : 'template';
-    // audit parity with the local lane: marked before the send, gating nothing (Claude sessions have no taint gate)
-    s.skillTainted = true;
+    // a repo skill the human runs is not outside text (the repo is the trust root): no intake (#intake-sources)
     const sent = await this.send(asker.principal, { hsid: s.hsid, text, origin: 'kernel' });
     await row(via, 'ran', native ? undefined : tokens);
     return { hsid: s.hsid, status: 'ran' satisfies SkillRunStatus, via, turn: sent.turn, skillHash, tokens, limit };
   }
 
   /** The local lane config new opens use (undefined = none). */
+  /** #mcp-outside (mark needs a listing): list one stdio server under the local lane's server profile (throws on failure) */
+  listForMark(srv: LocalMcpServer): Promise<void> {
+    return this.#local.listForMark(srv);
+  }
+
   localConfig(): LocalLaneConfig | undefined {
     return this.#local.config();
   }
@@ -2623,7 +4404,7 @@ export class SessionSupervisor {
   /** status.sessions: live sessions + a bounded history of exited ones */
   status(): Array<Record<string, unknown>> {
     return [
-      ...[...this.#sessions.values()].map((s) => ({ hsid: s.hsid, principalId: s.principalId, state: s.state, turns: s.turns, permitId: s.spawnPermit.permitId, model: s.model, ...(s.switching ? { modelSwitching: s.switching.to } : {}), ...(s.modelUncertain ? { modelUncertain: true, modelTarget: s.modelUncertain.to } : {}), ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}) })),
+      ...[...this.#sessions.values()].map((s) => ({ hsid: s.hsid, principalId: s.principalId, state: s.state, turns: s.turns, permitId: s.spawnPermit.permitId, model: s.model, ...(s.switching ? { modelSwitching: s.switching.to } : {}), ...(s.modelUncertain ? { modelUncertain: true, modelTarget: s.modelUncertain.to } : {}), ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}), ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) })),
       ...this.#history,
       ...this.#local.status(),
     ];
@@ -2636,7 +4417,8 @@ export class SessionSupervisor {
   /** Aegis H1: does the strictness ceiling allow auto-edits for this session? An unreadable view never does. */
   #ceilingAllowsAutoEdits(s: Session, repoKey: string): boolean {
     try {
-      return this.#o.runMode?.(s.hsid, repoKey)?.ceiling === 'auto-edits';
+      const c = this.#o.runMode?.(s.hsid, repoKey)?.ceiling;
+      return c !== undefined && MODE_RANK[c] >= MODE_RANK['auto-edits'];
     } catch {
       return false;
     }
@@ -2702,6 +4484,30 @@ export class SessionSupervisor {
   /** One session's state (tests, status): running | stopping | exited | null. */
   stateOf(hsid: string): string | null {
     return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid));
+  }
+
+  /** Mika S6 (#session-taint): a live session's taint for status.runModes.sessions[].tainted (the GUI's chip reads it). */
+  /** #intake (8.2.4 taint arc §5): a live session's small ledger for status.runModes.sessions[].outside (null: clean) */
+  outsideOf(hsid: string): Record<string, unknown> | null {
+    const s = this.#sessions.get(hsid);
+    return s ? smallOutside(s.outside, s.taint, this.#outsideExtras(s)) : null;
+  }
+
+  /** #intake: a live session's full ledger (request.session.outside); undefined when the session is not live here */
+  outsideLedgerOf(hsid: string): Record<string, unknown> | undefined {
+    const s = this.#sessions.get(hsid);
+    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, this.#outsideExtras(s)) : undefined;
+  }
+
+  /** #outside-text-choice: the ledger's choice facts (status shows `waiting for your choice` from choice + held) */
+  #outsideExtras(s: Session): OutsideExtras {
+    const rw = this.#rewindState(s);
+    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard, ...(s.contextMarks?.length ? { contextMarks: { n: s.contextMarks.length } } : {}) };
+  }
+
+  taintOf(hsid: string): { cause: string; at: string } | null {
+    const s = this.#sessions.get(hsid);
+    return s?.taint ? { cause: s.taint.cause, at: s.taint.at } : null;
   }
 
   /**

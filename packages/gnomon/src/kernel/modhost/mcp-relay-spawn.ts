@@ -16,7 +16,21 @@
  *      git-credential-osxkeychain;
  *   4. the neutral cwd `<home>/sessions/<hsid>-mcp` (empty, kernel-made, 0500; shared by the session's servers), an
  *      extended server's own TMPDIR `<hsid>-mt<n>`;
- *   5. the `mod-mcp` policy and SBPL (#mod-mcp-sandbox), the allowlisted env, its own process group.
+ *   5. the `mod-mcp` policy and SBPL (#mod-mcp-sandbox), the allowlisted env, its own process group;
+ *   6. Aegis 824 M1, the server's network: with no egress hosts it runs with NO network (`network: none`); with granted
+ *      hosts the kernel starts the server's own mod EgressProxy (CONNECT :443 to those hosts only; refusals are
+ *      `mod.effect.refused` through ctx.emit), the profile allows only that loopback port and the env names it as
+ *      HTTPS_PROXY. The proxy closes when the server exits (or the spawn fails).
+ *      Founder TD (credential hosts): a granted git credential (step 3 passed) adds its write roots' remote targets as
+ *      exact `host:port` pairs (credentialPairsOf: ssh 22 or the URL's port, https 443, the copied ssh config's
+ *      HostName / Port applied), admitted by the same proxy with no egress grant. ssh rides it: the snapshot's
+ *      core.sshCommand gains `-o ProxyCommand=nc -X connect -x 127.0.0.1:<port> %h %p` (sshProxyOption). No other host.
+ *      The manifest's declared loopback ports (requires.loopback, RelaySpec.loopback) are allowed as
+ *      `localhost:<port>` in the profile (Constellation's app); never a port in the ephemeral range.
+ *      Founder TD (Constellation's random port): a `{fromFile, key}` entry (RelaySpec.loopbackFiles) is read now, at
+ *      each spawn, from its fixed path under the app-data dir (loopback-file.ts: no symlink, the uid's, a regular file,
+ *      size cap, port 1024..65535); its port goes on ModMcpNetwork.loopbackFile. A file that fails any check gives no
+ *      allow and a refusal line (RelaySpawned.loopbackRefused, reported as `mcp.relay.refused{what:'loopback'}`).
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -24,13 +38,19 @@ import * as path from 'node:path';
 import { folderWordOf, needsApprovalWhy, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { remoteUserinfo, verifyWriteRootPin, type PlaceInput } from '../desk/mcp-write-roots.js';
 import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot } from '../git/verb-exec.js';
+import { execFileSync } from 'node:child_process';
+import { checkEgressHost } from '../manifest/egress.js';
 import { launchCheck } from '../local/mcp-client.js';
 import { buildSessionPolicy, realpathLoose, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
-import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan } from '../sandbox/mod-mcp.js';
+import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, sshProxyOption } from '../sandbox/mod-mcp.js';
 import { allowedAgentSocket, type ModMcpCredentialAllow } from '../../platform/darwin/mod-mcp-sbpl.js';
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { RelayRefused } from './mcp-relay.js';
+import { EgressProxy } from './egress-proxy.js';
+import { noEvents, type ManifestEventSink } from '../manifest/refusal.js';
+import type { ModMcpNetwork } from '../sandbox/mod-mcp.js';
+import { appDataDirOf, loopbackFilePortsOf } from './loopback-file.js';
 
 export interface RelaySpawnContext {
   /** the Gnomon home */
@@ -59,11 +79,21 @@ export interface RelaySpawnContext {
   liveRoots?: readonly string[];
   /** the index of this server in the session (its temp dir name) */
   index: number;
+  /** Aegis 824 M1: the sink for the server's EgressProxy refusals (`mod.effect.refused`) */
+  emit?: ManifestEventSink;
   /** test seams */
   place?: Partial<PlaceInput>;
+  /** test seam: the EgressProxy's dialer (a local server stands in for the internet) */
+  egressDial?: ConstructorParameters<typeof EgressProxy>[0]['dial'];
   capture?: (dir: string) => Promise<PushConfigSnapshot>;
   spawn?: typeof nodeSpawn;
   remotes?: (root: string) => string[];
+  /** test seam: a write root's remote URLs (default remoteUrlsOf through the snapshot config) */
+  remoteUrls?: (root: string) => string[];
+  /** test seam: the app-data dir loopback files are read under (default appDataDirOf(userHome)) */
+  appDataDir?: string;
+  /** test seam: the uid a loopback file must belong to (default the daemon's) */
+  uid?: number;
 }
 
 export interface RelaySpawned {
@@ -74,6 +104,12 @@ export interface RelaySpawned {
   notes: string[];
   /** dirs to remove at session end */
   dirs: string[];
+  /** Aegis 824 M1: the server's network (none, or its own EgressProxy port) */
+  network: ModMcpNetwork;
+  /** founder TD: the credential host:port pairs its EgressProxy admits (empty without a credential grant) */
+  credentialPairs: Array<{ host: string; port: number }>;
+  /** founder TD: one line per loopback file that gave no port (its card word and why); empty when all were read */
+  loopbackRefused: string[];
 }
 
 const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
@@ -140,6 +176,103 @@ export function identityAgentsOf(sshConfig: string, userHome: string): string[] 
   return out;
 }
 
+/** One remote's network target: ssh (`ssh://`, `git+ssh://`, scp-like `[user@]host:path`) or https. Anything else is null. */
+export function remoteTarget(url: string): { host: string; port: number | null; ssh: boolean } | null {
+  const u = url.trim();
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u)?.[1]?.toLowerCase();
+  if (scheme) {
+    const ssh = scheme === 'ssh' || scheme === 'git+ssh' || scheme === 'ssh+git';
+    if (!ssh && scheme !== 'https') return null;
+    try {
+      const p = new URL(ssh ? `ssh://${u.slice(scheme.length + 3)}` : u);
+      const host = p.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      if (!host) return null;
+      return { host, port: p.port ? Number(p.port) : ssh ? null : 443, ssh };
+    } catch {
+      return null;
+    }
+  }
+  // scp-like: no slash before the first colon (git's rule), host not empty
+  const m = /^(?:[^@/:]+@)?(\[[^\]]+\]|[^:/]+):/.exec(u);
+  if (!m) return null;
+  return { host: m[1]!.replace(/^\[|\]$/g, '').toLowerCase(), port: null, ssh: true };
+}
+
+/** ssh's pattern match (`*`, `?`, comma / space lists, `!` negation) for a Host line. */
+function sshHostMatches(patterns: readonly string[], host: string): boolean {
+  let hit = false;
+  for (const raw of patterns) {
+    const neg = raw.startsWith('!');
+    const pat = (neg ? raw.slice(1) : raw).toLowerCase();
+    const re = new RegExp(`^${pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+    if (re.test(host)) {
+      if (neg) return false;
+      hit = true;
+    }
+  }
+  return hit;
+}
+
+/** HostName / Port for `host` in an ssh config copy (first value wins, in file order; Match blocks are skipped). */
+export function sshResolve(sshConfig: string, host: string): { host: string; port: number | null } {
+  let active = true;
+  let hostName: string | null = null;
+  let port: number | null = null;
+  for (const raw of sshConfig.split('\n')) {
+    const m = /^\s*([A-Za-z]+)\s*(?:=\s*|\s+)(.*?)\s*$/.exec(raw);
+    if (!m) continue;
+    const key = m[1]!.toLowerCase();
+    const val = m[2]!.replace(/^"(.*)"$/, '$1');
+    if (key === 'host') active = sshHostMatches(val.split(/[\s,]+/).filter(Boolean), host);
+    else if (key === 'match') active = false;
+    else if (active && key === 'hostname' && hostName === null) hostName = val.replace(/%h/g, host).toLowerCase();
+    else if (active && key === 'port' && port === null && /^\d+$/.test(val)) port = Number(val);
+  }
+  return { host: hostName ?? host, port };
+}
+
+/**
+ * Founder TD (credential hosts): the exact host:port pairs a credential-granted server may reach, from its write roots'
+ * remote URLs (an ssh URL's own port wins over the ssh config's, as git passes -p). A name that fails the egress name
+ * check (an IP literal, a single label, a private name) is dropped: fail closed.
+ */
+export function credentialPairsOf(urls: readonly string[], sshConfig: string): Array<{ host: string; port: number }> {
+  const out = new Map<string, { host: string; port: number }>();
+  for (const url of urls) {
+    const t = remoteTarget(url);
+    if (!t) continue;
+    const r = t.ssh ? sshResolve(sshConfig, t.host) : { host: t.host, port: null };
+    const port = t.port ?? r.port ?? (t.ssh ? 22 : 443);
+    const v = checkEgressHost(r.host);
+    if (!v.ok || !Number.isInteger(port) || port <= 0 || port > 65535) continue;
+    out.set(`${v.host}:${port}`, { host: v.host, port });
+  }
+  return [...out.values()].sort((a, b) => (a.host === b.host ? a.port - b.port : a.host < b.host ? -1 : 1));
+}
+
+/** A write root's remote URLs (url, pushurl and the insteadOf bases), read under the snapshot config; [] when none or unreadable. */
+export function remoteUrlsOf(root: string, git: string, env: Readonly<Record<string, string>> = {}): string[] {
+  let out = '';
+  try {
+    out = execFileSync(git, ['-C', root, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', 'config', '--includes', '--get-regexp', '^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadof|pushinsteadof))$'], { encoding: 'utf8', timeout: 10_000, env: { PATH: '/usr/bin:/bin', HOME: env.HOME ?? '/nonexistent', GIT_TERMINAL_PROMPT: '0', ...env }, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return [];
+  }
+  const urls: string[] = [];
+  for (const line of out.split('\n')) {
+    const sp = line.indexOf(' ');
+    if (sp < 0) continue;
+    const key = line.slice(0, sp);
+    urls.push(/^url\./i.test(key) ? key.replace(/^url\./i, '').replace(/\.(push)?insteadof$/i, '') : line.slice(sp + 1));
+  }
+  return [...new Set(urls)];
+}
+
+/** The Constellation-style loopback ports a relayed server may reach (`localhost:<port>`): 1024..49151, never ephemeral. */
+export function loopbackPortsOf(ports: readonly number[] | undefined): number[] {
+  return [...new Set((ports ?? []).filter((p) => Number.isInteger(p) && p >= 1024 && p <= 49151))].sort((a, b) => a - b);
+}
+
 export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext, attempt: number): Promise<RelaySpawned> {
   const platform = ctx.platform ?? process.platform;
   if (platform !== 'darwin') throw new RelayRefused('sandbox-unavailable: no mod-mcp sandbox on this platform');
@@ -197,6 +330,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   let creds: ModMcpCredentialAllow | undefined;
   let git: { globalConfig: string; sshAuthSock?: string } | undefined;
   let snapshotDir: string | undefined;
+  let credentialPairs: Array<{ host: string; port: number }> = [];
   // Aegis review N5: the sign-in needs at least one pinned (and just verified) write root
   if (spec.grant.credentials.includes('git') && spec.grant.writeRoots.length > 0) {
     snapshotDir = path.join(ctx.home, 'sessions', `${ctx.hsidShort}-mg${ctx.index}`);
@@ -219,6 +353,8 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
       const helper = snap.programs.find((p) => p.program && path.basename(p.program) === 'git-credential-osxkeychain')?.program ?? null;
       creds = { agentSockets: sockets.map(realpathLoose), keychainHelper: helper };
       git = { globalConfig: snap.path, ...(ctx.sshAuthSock ? { sshAuthSock: ctx.sshAuthSock } : {}) };
+      const urls = spec.grant.writeRoots.flatMap((w) => (ctx.remoteUrls ?? ((root: string) => remoteUrlsOf(root, ctx.git ?? '/usr/bin/git', { HOME: ctx.userHome, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: snap.path })))(w.real));
+      credentialPairs = credentialPairsOf(urls, sshConfig);
     }
   }
   // 4. the server's own TMPDIR
@@ -233,15 +369,50 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   const writeRoots = spec.grant.writeRoots.map((w) => w.real);
   const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathLoose(snapshotDir) } : {}), extended: spec.extended });
   const extras: DarwinSessionExtras = { ...ctx.extras, roots: [...ctx.extras.roots, ...writeRoots], agentSockets: [...new Set([...(ctx.extras.agentSockets ?? []), ...(ctx.kernelSock && path.isAbsolute(ctx.kernelSock) ? [ctx.kernelSock] : [])])] };
-  const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
-  const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
-  void attempt;
-  const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', () => resolve());
-    child.once('error', (e) => reject(e));
-  });
-  return { child, profileHash: plan.profileHash, policy, notes, dirs };
+  // 6. the network: none, or the server's own EgressProxy to its granted hosts
+  const hosts = [...new Set(spec.egressHosts ?? [])];
+  const loopback = loopbackPortsOf(spec.loopback);
+  const files = loopbackFilePortsOf(ctx.appDataDir ?? appDataDirOf(ctx.userHome, platform), spec.loopbackFiles, ctx.uid !== undefined ? { uid: ctx.uid } : {});
+  const loopbackFile = files.ports;
+  const lb = { ...(loopback.length ? { loopback } : {}), ...(loopbackFile.length ? { loopbackFile } : {}) };
+  let proxy: EgressProxy | null = null;
+  let network: ModMcpNetwork = { kind: 'none', ...lb };
+  if (hosts.length || credentialPairs.length) {
+    proxy = new EgressProxy({ name: spec.mod, hosts: new Set(hosts), pairs: credentialPairs, emit: ctx.emit ?? noEvents, ...(ctx.egressDial ? { dial: ctx.egressDial } : {}) });
+    await proxy.listen();
+    network = { kind: 'proxy', port: proxy.port, ...lb };
+  }
+  try {
+    // ssh to a credential host rides the proxy: the snapshot's ssh command gains the ProxyCommand (command-line -o wins
+    // over the copied ssh config's own ProxyCommand / ProxyJump)
+    if (git && proxy && credentialPairs.length) {
+      const g = ctx.git ?? '/usr/bin/git';
+      const genv = { PATH: '/usr/bin:/bin', HOME: ctx.userHome, GIT_CONFIG_NOSYSTEM: '1' };
+      let cmd = 'ssh';
+      try {
+        cmd = execFileSync(g, ['config', '--file', git.globalConfig, '--get', 'core.sshCommand'], { encoding: 'utf8', env: genv, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'ssh';
+      } catch {
+        cmd = 'ssh';
+      }
+      execFileSync(g, ['config', '--file', git.globalConfig, 'core.sshCommand', `${cmd} ${sshProxyOption(proxy.port)}`], { env: genv, stdio: 'ignore' });
+    }
+    const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, network, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
+    const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}), ...(network.kind === 'proxy' ? { egressProxyPort: network.port } : {}) });
+    void attempt;
+    const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', () => resolve());
+      child.once('error', (e) => reject(e));
+    });
+    if (proxy) {
+      const p = proxy;
+      child.once('exit', () => void p.close());
+    }
+    return { child, profileHash: plan.profileHash, policy, notes, dirs, network, credentialPairs, loopbackRefused: files.refused };
+  } catch (err) {
+    if (proxy) await proxy.close();
+    throw err;
+  }
 }
 
 /** Session end: the per-session dirs (the neutral cwd made writable again first). */

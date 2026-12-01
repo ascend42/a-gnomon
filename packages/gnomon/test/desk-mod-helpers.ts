@@ -35,6 +35,8 @@ export interface DeskModSpec {
   writeEnv?: readonly string[];
   credentials?: readonly string[];
   version?: string;
+  /** founder TD: requires.loopback the manifest declares (Constellation's app port) */
+  loopback?: readonly unknown[];
   /** fixtures: offer replies (golden carries a `shown`) and negatives (golden `shown: null`) */
   offerFixtures: readonly string[];
   negativeFixtures: readonly string[];
@@ -69,7 +71,7 @@ export function deskModSuite(spec: DeskModSpec): void {
     });
 
     it('is view-less and effect-less: egress none, no capability, no view, tool, command, hook or keybinding', () => {
-      expect(raw.requires).toEqual({ egress: 'none' });
+      expect(raw.requires).toEqual({ egress: 'none', ...(spec.loopback ? { loopback: [...spec.loopback] } : {}) });
       for (const k of ['views', 'tools', 'commands', 'hooks', 'keybindings', 'events', 'knowledge'] as const) expect(raw.provides?.[k], k).toBeUndefined();
       // no process of its own: the kernel validator needs none, and the MCP server is the only thing that runs
       for (const e of ['index.mjs', 'index.js']) expect(fs.existsSync(path.join(DIR, e))).toBe(false);

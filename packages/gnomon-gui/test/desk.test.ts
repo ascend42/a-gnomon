@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { projectHue } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import { cardContentHash, h, KERNEL_TITLED_KINDS, localNsOf, mdBlocks, mdInline, permissionTitleOf, raisedLine, renderCard, shortRequester, splitCardBlock, stampWord, TITLE_ARG_MAX, toolInputHash, voiceTagOf, type MiniDoc, type MiniEl } from '../src/core/render.js';
+import { localHm } from '../src/core/clock.js';
 import { activitySummary, failedExit, foldActivity, groupHue, GuiStore, isLiveState, sessionNote, sessionTitle, splitActivePast, type ChatItem, type Row } from '../src/core/store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -100,7 +101,7 @@ describe('S2.5 chat: the activity fold and "took Ns"', () => {
     const f = foldActivity(items);
     expect(f.map((x) => x.role)).toEqual(['user', 'activity', 'assistant', 'result']);
     expect(f[1]!.key).toBe('act:2');
-    expect(f[1]!.text).toBe('13:58–14:06 · read 2 files · ran 1 command · 1 auto-approved · 8m 0s of work');
+    expect(f[1]!.text).toBe(`${localHm(at('13:58:00'))}–${localHm(at('14:06:00'))} · read 2 files · ran 1 command · 1 auto-approved · 8m 0s of work`);
     expect(f[1]!.children!.map((c) => c.key)).toEqual(['2', '3', '4', '5']);
     expect(f[2]!.took).toBe(480);
   });
@@ -110,7 +111,7 @@ describe('S2.5 chat: the activity fold and "took Ns"', () => {
   it('a reply with no user message before it has no "took"; a run with no tools folds nothing', () => {
     const f = foldActivity([I('1', 'assistant', 'hi', '14:00:00'), I('2', 'user', 'q', '14:01:00'), I('3', 'assistant', 'a', '14:01:41')]);
     expect(f.map((x) => [x.role, x.took])).toEqual([['assistant', undefined], ['user', undefined], ['assistant', 41]]);
-    expect(activitySummary([I('9', 'tool', 'Edit · a.ts', '10:00:00')])).toBe('10:00 · edited 1 file');
+    expect(activitySummary([I('9', 'tool', 'Edit · a.ts', '10:00:00')])).toBe(`${localHm(at('10:00:00'))} · edited 1 file`);
   });
 });
 
@@ -193,7 +194,7 @@ describe('S3 the card sheet and the stack pile', () => {
     expect(kids[0]!.attrs.get('title')).toBe('requested by p:7k2m9q4x/claude · hsid:v1:A · billing');
     expect(kids[0]!.children.filter((c): c is FEl => c instanceof FEl)[0]!.className).toBe('card-project pink h0');
     expect(kids[1]!.text).toBe('The session asks to run Bash');
-    expect(kids[2]!.text).toBe('raised 14:06 · waiting 3m');
+    expect(kids[2]!.text).toBe(`raised ${localHm('2026-10-20T14:06:00Z')} · waiting 3m`); // T-2026-11-30-002: LOCAL time
     // Aegis: the contentHash line is VISIBLE on the card (outside the disclosure), the full hash in title=
     expect(kids[4]!.text).toMatch(/^contentHash sha256:c{16}/);
     expect(kids[4]!.attrs.get('title')).toBe(`contentHash sha256:${'c'.repeat(64)}`);
@@ -312,7 +313,11 @@ describe('S3 the card sheet and the stack pile', () => {
     expect(voiceTagOf({ eligible: 'gate', label: 'LANTERN' })).toEqual({ text: 'voice · gate', handle: 'LANTERN' });
     expect(voiceTagOf({ eligible: 'none', label: 'KNOT' })).toEqual({ text: 'hand only', handle: null });
     expect(voiceTagOf(null)).toBeNull();
-    expect(raisedLine('2026-10-20T14:06:00Z', Date.parse('2026-10-20T14:06:20Z'))).toBe('raised 14:06 · waiting just now');
+    expect(raisedLine('2026-10-20T14:06:00Z', Date.parse('2026-10-20T14:06:20Z'))).toBe(`raised ${localHm('2026-10-20T14:06:00Z')} · waiting just now`);
+    // T-2026-11-30-002: an instant built in LOCAL time reads back as its local hh:mm in any TZ (never the UTC slice)
+    const nineOhFive = new Date(2026, 9, 20, 9, 5).toISOString();
+    expect(raisedLine(nineOhFive, Date.parse(nineOhFive) + 3 * 60_000)).toBe('raised 09:05 · waiting 3m');
+    expect(activitySummary([{ key: '1', seq: 1, role: 'tool', text: 'Edit · a.ts', at: nineOhFive } as ChatItem])).toBe('09:05 · edited 1 file');
   });
   it('a claim-mismatch card keeps its block whole (the red first line stays the body\'s first) and is titled by its kind', () => {
     expect(splitCardBlock(block, 'gate-class', true)).toEqual({ title: 'gate-class', body: block });

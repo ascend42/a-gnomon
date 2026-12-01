@@ -620,12 +620,17 @@ export interface ComposeInput {
   firstParty?: FirstPartyLaunch | null;
   /** the human's env values for `${NAME}` (read by the kernel from ~/.gnomon/loop-env); never logged */
   envValue: (name: string) => string | undefined;
+  /**
+   * #mcp-instructions-pin: is this enabled server held back because its newest listing's textHash differs from the
+   * pinned one? (absent: never). Asked only for a server that is on, has no problem and would otherwise be added.
+   */
+  textHeld?: (d: McpServerDecl, hash: string) => boolean;
 }
 
 export interface ComposeResult {
   servers: Record<string, unknown>;
   added: Array<{ id: string; server: string; source: McpSource | 'first-party'; launchHash: string | null }>;
-  skipped: Array<{ id: string; server: string; why: 'changed' | 'env-missing' | 'problem' | 'name-taken' | 'remote'; names?: string[] }>;
+  skipped: Array<{ id: string; server: string; why: 'changed' | 'env-missing' | 'problem' | 'name-taken' | 'remote' | 'text-changed'; names?: string[] }>;
 }
 
 /** The session's own servers: the first-party Paradigm MCP, then every enabled server whose launch still matches. */
@@ -673,6 +678,11 @@ export function composeSessionMcp(i: ComposeInput): ComposeResult {
       skipped.push({ id: d.id, server: d.sessionName, why: 'env-missing', names: [...missing].sort() });
       continue;
     }
+    // #mcp-instructions-pin (taint arc §1d): a changed instructions/descriptions text is held back until re-pinned
+    if (i.textHeld?.(d, hash)) {
+      skipped.push({ id: d.id, server: d.sessionName, why: 'text-changed' });
+      continue;
+    }
     servers[d.sessionName] = entry;
     added.push({ id: d.id, server: d.sessionName, source: d.source, launchHash: hash });
   }
@@ -712,6 +722,28 @@ export function autoAllowRules(userHome: string, server: string): string[] {
     }
   }
   return [...out].sort();
+}
+
+/**
+ * Aegis 8.2.4 B1 (a): the `permissions.ask` rules a TAINTED spawn's policy.json carries so the human's own user-layer
+ * allow rules can't skip the stdio permission channel (where the hold, the taint clamp and F4's per-call MCP card
+ * live): Bash, WebFetch and `mcp__<name>` for every server in the composed mcp.json except the kernel's own
+ * (`kernelNames`). Probe p-ask-beats-allow (2026-12-01): an ask rule from `--settings` beats an allow rule from
+ * another settings source for the same tool, a more specific allow (`Bash(touch:*)` vs `Bash`) included. Sorted.
+ */
+export function taintedAskRules(servers: Record<string, unknown>, kernelNames: readonly string[]): string[] {
+  const out = new Set<string>(['Bash', 'WebFetch']);
+  for (const name of Object.keys(servers)) if (!kernelNames.includes(name)) out.add(`mcp__${name}`);
+  return [...out].sort();
+}
+
+/**
+ * Aegis 8.2.4 B1 (b): the composed servers that have NO matching user-layer allow rule (autoAllowRules). Only their
+ * http/sse hosts reach the session egress proxy's rule 2 (mcpHostsOf over this subset): a server the human auto-allows
+ * could be called without a can_use_tool the kernel sees, so its host is not admitted on a guarded session.
+ */
+export function serversWithoutUserAllow(servers: Record<string, unknown>, userHome: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(servers).filter(([name]) => autoAllowRules(userHome, name).length === 0));
 }
 
 /** How the card and the row say one allow rule: `mcp__x__*` (all tools). */

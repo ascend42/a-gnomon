@@ -134,7 +134,7 @@ const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o
 /** One installed, verified, granted, unpaused mod as the list rule reads it (the daemon: DeskMods.list()). */
 export interface BridgeMod {
   name: string;
-  manifest: { publisher?: unknown; provides?: { tools?: ReadonlyArray<{ name: string; schema?: unknown; effects: readonly string[] }> } };
+  manifest: { publisher?: unknown; provides?: { tools?: ReadonlyArray<{ name: string; schema?: unknown; effects: readonly string[] }> }; requires?: { egress?: unknown } };
   /** the installed snapshot's package hash; absent ⇒ never listed */
   packageHash?: string;
   /** the trust tier of the installed manifest; absent ⇒ never listed */
@@ -148,6 +148,11 @@ export interface BridgeTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /**
+   * 8.2.4 D7 (arky-d4-plan §5): the tool's MOD holds network (another of its tools declares `network`, or it requires
+   * egress hosts). Set only when true. The supervisor never auto-passes such a tool on a tainted session (a card).
+   */
+  network?: true;
 }
 
 /** The pin rule's one definition lives beside the private pin tables (manifest/install.ts); the bridge holds no collection. */
@@ -176,7 +181,8 @@ export function modBridgeTools(mods: readonly BridgeMod[], allow: Readonly<Recor
         continue; // a schema that cannot be canonicalised is not listed
       }
       seen.set(name, (seen.get(name) ?? 0) + 1);
-      out.push({ mod: m.name, name, description, inputSchema: schema, packageHash: m.packageHash });
+      const netMod = declared.some((x) => Array.isArray(x.effects) && x.effects.includes('network')) || (Array.isArray(m.manifest.requires?.egress) && m.manifest.requires.egress.length > 0);
+      out.push({ mod: m.name, name, description, inputSchema: schema, packageHash: m.packageHash, ...(netMod ? { network: true as const } : {}) });
     }
   }
   return out.filter((t) => seen.get(t.name) === 1);

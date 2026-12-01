@@ -97,6 +97,14 @@ export function nodeRequirement(signing) {
   if (signing === 'adhoc') return `identifier "${NODE_IDENTIFIER}"`;
   throw new Error(`unknown bundle signing ${signing}`);
 }
+/**
+ * Aegis 824 H6: the requirement the release kernel checks before it runs the sweep helper (spawn-sweep.ts
+ * SWEEP_REQUIREMENT; a test keeps them equal). Ad-hoc helpers have no team: the kernel refuses them and the guard fails closed.
+ */
+export const SWEEP_IDENTIFIER = 'gnomon.sweep';
+export function sweepRequirement() {
+  return `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${TEAM}" and identifier "${SWEEP_IDENTIFIER}"`;
+}
 export const APP_NAME = 'Gnomon.app';
 export const WRAPPER_EXE = 'gnomon-wrapper';
 
@@ -613,6 +621,19 @@ export async function release(argv) {
     plan.push(`codesign ${libs.length} sherpa native libs, then Resources/node/bin/node (identifier ${NODE_IDENTIFIER}, ${o.unsigned ? 'ad-hoc, no runtime' : 'NodeEntitlements.plist'}; verify -R ${signing})`);
     if (!o.dryRun) {
       for (const l of libs) sign(l, identity, { runtime: false });
+      // #net-guard (8.2.4 D3): the prebuilt sweep helper (dist/native/gnomon-sweep-<tag>, tsup.config.ts) is a Mach-O
+      // the kernel execs: signed like every other shipped executable (hardened runtime unless ad-hoc)
+      const nativeDir = path.join(stage, LAYOUT.kernel, 'dist', 'native');
+      if (existsSync(nativeDir))
+        for (const n of readdirSync(nativeDir)) {
+          if (!n.startsWith('gnomon-sweep-')) continue;
+          sign(path.join(nativeDir, n), identity, { identifier: 'gnomon.sweep', runtime: !o.unsigned });
+          // Aegis 824 H6: a Developer ID helper must meet the requirement the release kernel checks before each run
+          if (!o.unsigned) {
+            const sq = capture('/usr/bin/codesign', ['--verify', '--strict', `-R=${sweepRequirement()}`, path.join(nativeDir, n)]);
+            if (sq.status !== 0) throw new Error(`the signed sweep helper does not meet the requirement the kernel will check: ${String(sq.stderr).slice(0, 300)}`);
+          }
+        }
       // ad-hoc (--unsigned): no hardened runtime, since ad-hoc code has no team and library validation would refuse
       // the ad-hoc sherpa addons (measured); a Developer ID node keeps the runtime and NodeEntitlements.plist
       sign(stagedNode, identity, { identifier: NODE_IDENTIFIER, runtime: !o.unsigned, ...(o.unsigned ? {} : { entitlements: path.join(WRAPPER, 'NodeEntitlements.plist') }) });

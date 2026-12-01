@@ -40,7 +40,7 @@ describe("approval.auto author and callId (8.0:local-lane C6'a2-4)", () => {
     expect(RESERVED_KIND_PAYLOADS['approval.auto']).toEqual(['hsid', 'tool', 'path', 'inputHash', 'modeRef', 'author', 'callId']);
     expect([...APPROVAL_AUTO_AUTHORS]).toEqual(['human']);
     const d = CLIENT_API_DESCRIPTOR as unknown as { approvalAuto: { authors: string[] }; toolBrokered: { callIdPattern: string } };
-    expect(d.approvalAuto).toEqual({ authors: ['human'] });
+    expect(d.approvalAuto).toEqual({ authors: ['human'], guarded: { value: true, modeRefs: ['mode:ask:first-party-read', 'mode:auto-work:check'] } });
     expect(d.toolBrokered.callIdPattern).toBe(TOOL_CALL_ID_PATTERN.source);
   });
 });

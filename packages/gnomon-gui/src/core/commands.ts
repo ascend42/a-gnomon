@@ -47,6 +47,8 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   // #gui-mcp-servers (T-2026-10-23-003): Settings at the MCP servers section (section-focused)
   { id: 'mcp.open', title: 'MCP servers…', keys: 'Settings · MCP servers' },
   // #gui-capability-browser (C6'b1): the focused local session's Tools and memory drawer (also ⋯ and the tier key's menu)
+  // #gui-file-review (Luna D9 §6a): the review of files written after outside text, in the focused session's repo
+  { id: 'files.review', title: 'Review files written after outside text' },
   { id: 'tools.open', title: 'Tools and memory… (this local session’s tools, servers, pins and memory)', keys: '⋯ · Tools and memory' },
   // #gui-slash-menu (C6'b2-1): the focused session's "/" menu (skills, Gnomon commands, this local session's tools)
   { id: 'slash.open', title: '/ menu… (skills, Gnomon commands and this session’s tools)', keys: 'type / in the composer' },
@@ -90,9 +92,12 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   { id: 'mode.repo.manual', title: 'Mode: manual (this folder) · writes and commands wait on a plan' },
   { id: 'mode.repo.ask', title: 'Mode: ask (this folder) · every write and command asks' },
   { id: 'mode.repo.auto-edits', title: 'Mode: auto-edits (this folder) · edits in this folder pass', keys: '⇧Tab cycles' },
+  // Luna 8.2.4 §2: auto-work (never in the ⇧Tab cycle; the kernel refuses it where it is not offered)
+  { id: 'mode.repo.auto-work', title: 'Mode: auto-work (this folder) · checks run with no card' },
   { id: 'mode.manual', title: 'Mode: manual (this session only)' },
   { id: 'mode.ask', title: 'Mode: ask (this session only)' },
   { id: 'mode.auto-edits', title: 'Mode: auto-edits (this session only)' },
+  { id: 'mode.auto-work', title: 'Mode: auto-work (this session only)' },
   // V2e (T-2026-10-19-026): the voice app's lifecycle and enrolment, no terminal step
   { id: 'voice.client.start', title: 'Voice: start the voice app' },
   { id: 'voice.client.stop', title: 'Voice: stop the voice app' },
@@ -151,7 +156,7 @@ export const BLOCK_SAFE_COMMANDS: ReadonlySet<string> = new Set([
  * The explicit decision for every command a block may NOT name. With BLOCK_SAFE_COMMANDS it must cover every
  * GUI_COMMANDS id (a prefix ending in `.` covers a family): a command with no decision fails the test.
  */
-export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.']); // S4: a block never flips the Touch ID switch or arms clicks
+export const BLOCK_UNSAFE_COMMANDS: readonly string[] = Object.freeze(['diag.send', 'gui.reconnect', 'session.rename', 'session.remove', 'mode.', 'voice.', 'pane.', 'workshop.', 'settings.', 'mods.', 'menu.', 'loops.', 'local.', 'tools.', 'board.', 'dimensions.', 'approvals.', 'files.']); // S4: a block never flips the Touch ID switch or arms clicks
 
 export type Pane = 'sessions' | 'transcript' | 'stack' | 'workshop';
 export const PANES: readonly Pane[] = Object.freeze(['sessions', 'transcript', 'stack', 'workshop'] as const);

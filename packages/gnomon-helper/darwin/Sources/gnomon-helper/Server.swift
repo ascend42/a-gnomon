@@ -54,6 +54,9 @@ final class Server {
     let modes: ModeStore
     let clock: () -> Date
     let clickFactory: () throws -> ClickSigner
+    /// 1.12.0 (G-HLP-05/06): what startup took from fd 3 (WrapperIdentity.swift); dev wrapper only on a dev helper (F9).
+    let wrapper: WrapperProbe
+    let wrapperAcceptsDev: Bool
 
     init(custody: Custody = Custody(),
          presence: @escaping (String) throws -> LAContext = evaluatePresence,
@@ -64,7 +67,9 @@ final class Server {
          certKey: CertKey = SecureEnclaveCertKey(),
          boot: @escaping () -> String = bootSessionId,
          clock: @escaping () -> Date = Date.init,
-         clickFactory: @escaping () throws -> ClickSigner = { try EphemeralSEClickKey() }) {
+         clickFactory: @escaping () throws -> ClickSigner = { try EphemeralSEClickKey() },
+         wrapper: WrapperProbe = NoWrapperChannel(),
+         wrapperAcceptsDev: Bool = helperAcceptsDevKernel) {
         self.custody = custody
         self.presence = presence
         self.signer = signer
@@ -77,6 +82,8 @@ final class Server {
         self.anchor = Anchor(items: items, clock: clock, certifiedPub: { issuer.certifiedPub })
         self.modes = ModeStore(items: items)
         self.clickFactory = clickFactory
+        self.wrapper = wrapper
+        self.wrapperAcceptsDev = wrapperAcceptsDev
     }
 
     func handle(_ req: Json) throws -> Json {
@@ -369,6 +376,12 @@ final class Server {
             // 1.11.0 (G-HLP-03): no presence; only the signed kernel instance that spawned this helper
             let who = try caller.require()
             return try issuer.issue(try certRequest(req), caller: who)
+
+        case "wrapper.identity":
+            // 1.12.0 (G-HLP-05): no presence; only to the verified kernel. The verdict is the `identity` object (the
+            // envelope's own `ok` stays the transport's): {ok:true, identifier, teamId, cdhash, pid} | {ok:false, why}
+            let who = try caller.require()
+            return ["identity": wrapperIdentityReply(wrapper.facts(kernelPid: who.pid), acceptDev: wrapperAcceptsDev)]
 
         case "anchor.read":
             _ = try caller.require()

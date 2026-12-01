@@ -39,6 +39,7 @@ export const MCP_SECTION = 'mcp-servers' as const;
 export const MCP_ENABLE_REQUEST = 'request.mcp.enable' as const;
 export const MCP_DISABLE_REQUEST = 'request.mcp.disable' as const;
 /** C5'b: request.mcp.trust{id, op: 'preview' | 'commit' | 'clear', token?} (kernel #mcp-servers, slice C5'a1). */
+import { mcpOutsideOf, mcpOutsideRow } from './mcp-outside.js';
 export const MCP_TRUST_REQUEST = 'request.mcp.trust' as const;
 export const MCP_FIRST_PARTY = 'first-party:paradigm';
 /** #batch-card: the kernel's cap of servers on one enable card (kernel MCP_ENABLE_MAX; status.mcp.max wins). */
@@ -124,6 +125,8 @@ export interface McpRowView {
   changed: boolean;
   /** C5'b: status.mcp row trust{level, why} (null: a kernel that does not report trust; no chip, no key) */
   trust: McpTrustView | null;
+  /** #gui-outside-ledger (Luna 824 §8a): status.mcp row outside{mark, at, why, listed} (null: not reported) */
+  outside?: ReturnType<typeof mcpOutsideOf>;
 }
 /** C5'b: a server's trust as the kernel reports it; why: the kernel's closed reason it cannot be trusted now, or null. */
 export interface McpTrustView {
@@ -181,6 +184,7 @@ function rowOf(v: unknown): McpRowView | null {
     on: { all: on.all === true, repos: strs(on.repos) },
     changed: v.changed === true,
     trust: trustOf(v.trust),
+    outside: mcpOutsideOf(v.outside),
   };
 }
 
@@ -574,7 +578,11 @@ export function mcpSection(i: McpSectionInput): SettingsSection {
     const waitsFor = r.trust?.level === 'untrusted' && !r.trust.why && !r.problems.length && !v.windows && trustBlocking(i.ui.trust) && i.ui.trust!.id !== r.id ? trustBlockedWords(i.ui.trust!.name) : '';
     const tw = tw0 || waitsFor;
     const how0 = p0 && p0.code !== 'first-party' ? `${howWords(r, v.envFile)} · ${problemNext(p0.code, r)}` : howWords(r, v.envFile);
-    const how = tw ? `${how0} · ${tw}` : how0;
+    // #gui-outside-ledger (Luna 824 §8a): the local-only mark joins the how line and the key row (when the kernel reports it)
+    const ox = r.outside && !v.windows ? mcpOutsideRow({ transport: r.transport, firstParty: p0?.code === 'first-party', ...r.outside, cardWaiting: shownCards.some((c) => c.line.startsWith('Mark ') && c.ids.includes(r.id)) }) : null;
+    if (ox?.key) keys.push({ act: ox.key.op === 'stack' ? 'mcp:decide' : `mcp:outside-${ox.key.op}`, value: r.id, label: ox.key.text, ...(ox.key.disabled ? { disabled: true } : {}) } as (typeof keys)[number]);
+    const how1 = tw ? `${how0} · ${tw}` : how0;
+    const how = ox ? `${how1} · ${ox.how}` : how1;
     const chip = p0?.code === 'first-party' || NO_TRUST_CHIP.includes(r.trust?.why ?? '') || r.problems.length ? null : trustChipOf(r.trust);
     rows.push({ kind: 'readonly', id: `mcp-${r.source}-${n}`, label, value: st.value, how, ...(st.mark ? { mark: st.mark } : {}), ...(grp ? { grp: true } : {}), ...(keys.length ? { keys } : {}), ...(chip ? { chip } : {}), title: `${r.sessionName} · tools mcp__${r.sessionName}__*` });
     // C5'b: the trust preview opens INLINE under its row (never a modal over the sheet); then its outcome

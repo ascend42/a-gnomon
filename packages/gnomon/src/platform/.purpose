@@ -1,0 +1,82 @@
+version: "2.0"
+name: gnomon-platform
+description: >-
+  Platform backends the kernel calls through registries (G-WIN-05: no platform
+  branch in kernel code): the darwin SBPL generators (darwin/*-sbpl.ts), the
+  win32 helpers and the linux stand-ins.
+components:
+  work-check-sbpl:
+    description: >-
+      #work-check darwin generator (8.2.4 B1, TD-2026-11-30-560):
+      workCheckProfileSbpl renders the default-deny `work-check` profile v1
+      from realpath'd inputs; workCheckGateClassRegexes renders
+      gateClassPathRule's names (layers.ts GATE_CLASS_NAMES) plus
+      node_modules as case-insensitive SBPL write-deny regexes below a root,
+      in chunks of 16 names (sandbox-exec's reader refuses a long string
+      literal, "Error reading string", measured). Re-uses the session
+      generator's PolicyPath rendering (session-sbpl.ts policyPathSbpl),
+      DARWIN_LAUNCHERS and helperDenySbpl. No network rule (F4), no
+      mach-lookup (P-B2). Aegis B1: hard links are named explicitly —
+      file-link denied everywhere, re-allowed only where writes are, and
+      re-denied with every write deny (gate-class, denyWrite, the Gnomon
+      home, the last denies); P-B2 measured that link(2) also needs write
+      on the source, and that renames and symlinks cannot reach a
+      gate-class or protected file. Not rendered, an accepted residual: the
+      rule's non-ascii and win-alias classes (on APFS a lookalike name is a
+      different file no tool loads). Pure: posix strings, no fs.
+    path: src/platform/darwin/work-check-sbpl.ts
+    type: module
+    tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]
+    tests:
+      - test/work-check-sbpl.test.ts
+  net-guard:
+    description: >-
+      #net-guard platform half (8.2.4 D4 chunk D2; arky-d4-plan §2c step 4,
+      §2d and the Addendum; spec §3.4.6, §15.5 row session-guarded).
+      darwin/session-sbpl.ts sessionProfileSbpl(policy, x, guard?) renders
+      the guarded variant (SESSION_PROFILE_VERSION 12, 13 with the T-2026-10-21-013 scoped transcript carve, 14 with the p-tasks-writes tasks/<uuid> carve, now 15 with the Aegis 824 H2 carve link denies: carveLinkDenySbpl renders `(deny file-write-create (require-all (vnode-type SYMLINK) <carve>…))` and `(deny file-link <carve>…)` after the carve allow, and scrubCarvedLinks(paths) is the kernel's exit scrub (lstat first, unlinks only symlinks, reports multi-linked files); guardSbpl): blanket
+      network-outbound deny, allow only localhost:<proxyPort> and the
+      realpath'd kernel socket, a blanket IP-bind deny with NO allow
+      (Addendum 1: SBPL localhost on network-bind admits 0.0.0.0), the
+      courier mach-lookup denies (GUARD_DENIED_MACH_SERVICES = FETCH_COURIER_MACH_SERVICES
+      nsurlsessiond, trustd, trustd.agent, ocspd + URL_OPEN_MACH_SERVICES launchservicesd,
+      lsd.open, lsd.openurl, quarantine-resolver, appleevents; v16, Aegis 824 H5,
+      probe p-guard-sbpl H5) and appleevent-send, and the per-spawn marker read-denied
+      (guard.markerPath, or extras.spawnMarker on an un-guarded spawn).
+      darwin/spawn-sweep.ts sweepCandidates(spawnRecord, {source | helperDir})
+      returns ONLY pids with kernel-spawn ancestry (the claude pid at its
+      recorded start, a descendant through a ppid chain with monotone start
+      times, or the recorded group while its leader is verified or gone)
+      AND marker-denied + control-allowed by sandbox_check; orphans are
+      counted (unattributed), never named; it never signals. The native
+      source is a small libproc + libsandbox C helper built once with xcrun
+      clang into a kernel-owned dir (a GnomonHelper op can replace it). The
+      marker and control files must be readable by the session profile
+      except the marker (the Gnomon home is read-denied: a control there is
+      denied too and nothing is attributed, fail closed).
+      Aegis 824 H6/L5/M5/Q1: the helper has two ops, `list` and `kill`; the
+      kill op re-reads start time and both sandbox_check answers right
+      before kill(2) and kills only on an exact match (KillAnswer per
+      target). verifySweepHelper refuses a helper whose realpath is not a
+      uid-owned regular file, is group/other-writable (or its dir is), or
+      lies inside any live or starting session root (HelperTrust.roots);
+      a release build then checks the code signature against
+      SWEEP_REQUIREMENT (team SW4BMQ8PNL, identifier gnomon.sweep), a dev
+      build the sha256 tsup bakes in (__GNOMON_SWEEP_SHA256__). The
+      execPath/dist fallback applies only in a SEA. attributeSweep also
+      returns start-bounded orphans; orphan kills are on
+      (ORPHAN_KILLS_ENABLED = true): the supervisor writes
+      session.anomaly{why:'sweep-kill', pid, startUs, killKind} per
+      KillRecord; more than ORPHAN_MAX (64) unattributed fails with
+      nothing killed.
+    path: src/platform/darwin/spawn-sweep.ts
+    type: module
+    tags: [gnomon, platform, darwin, sandbox, net-guard, taint, 8.2.4]
+    aspects: ["~no-egress-when-tainted"]
+    tests:
+      - test/session-sbpl-guarded.test.ts
+      - test/spawn-sweep.test.ts
+      - test/spawn-sweep-integrity.test.ts
+      - test/session-guard-sandbox.test.ts
+      - test/settings-guard.test.ts
+    oracles: [G-TNT-41, G-TNT-42, G-TNT-74]

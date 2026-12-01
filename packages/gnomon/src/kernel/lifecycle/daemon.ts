@@ -132,8 +132,9 @@ import { osUserHome, sessionNodeDir, sessionPathFor } from '../runner/env.js';
 import { claudeVerifierFor } from '../../platform/claude-verifier.js';
 import { claudeCodePlatform } from '../../platform/claude-code.js';
 import { repoHookDecisionsFrom } from '../supervisor/repo-hooks.js';
-import { catchUp, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
+import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
 import { GitVerbs } from '../git/kernel-verbs.js';
+import { WorkCheckVerb, workCheckToolchain } from '../supervisor/work-check-verb.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
 import { createRulesApply, createRulesLock, rulesStatus } from '../socket/rules-apply.js';
 import { loadLocalConfig, localChainHighWater, localChainRemoved, type LoadedLocalConfig } from '../local/config.js';
@@ -169,9 +170,18 @@ import { McpServers } from '../desk/mcp-server-cards.js';
 import { McpListCache } from '../local/mcp-client.js';
 import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.js';
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
+import { McpOutside, mcpOutsidePort, outsideSourceOf, type OutsideAnswer, type OutsideFacts } from '../desk/mcp-outside.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
+import { taintedUuidsOf } from '../supervisor/taint.js';
+import { foldOutside } from '../supervisor/intake.js';
+import { sessionOutsideRequest } from '../supervisor/outside-request.js';
+import { MARK_WATCH_KINDS } from '../supervisor/mark-watch.js';
+import { checkpointMarks, fileMarksRequest, fileReviewRequest, paradigmReviewRequest, type FileReviewDeps } from '../supervisor/file-review.js';
+import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionBackRequest, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
+import { REWIND_SINCE_KINDS, sessionRewindRequest } from '../supervisor/rewind.js';
+import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, modEgressHosts, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
@@ -373,6 +383,11 @@ export interface DaemonHandle {
   readonly updateWatch: UpdateWatch | null;
   /** The build stamp this kernel loaded (null: none). */
   readonly buildStamp: BuildStamp | null;
+  /**
+   * #mcp-outside (taint arc §1b): does a result from `mcp__<sessionName>__*` in session `hsid` bring outside text in?
+   * The supervisor's case `user` calls it (wiring: a later chunk); unknown and yes taint `mcp-outside`.
+   */
+  readonly mcpOutsideOf: (hsid: string, sessionName: string) => OutsideAnswer;
 }
 
 /** The kernel principal `p:<root ns>/kernel` (p:00000000/kernel while no root exists) — one source for the daemon and `gnomon log quarantine`. */
@@ -988,6 +1003,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   }
   // §3.1 failure modes: a helper exit drops every cached unlock; the next decision on each connection prompts again
   opts.approvalsKey?.onHelperExit?.(() => void broker.helperExited());
+  // #wrapper-identity (8.2.4): the helper's verdict on Gnomon.app dies with it; the respawned helper is asked again
+  opts.approvalsKey?.onHelperExit?.(() => clickMode.helperExited());
   // helper 1.6.0 (§14.7, S29-K5): voice-arm references. A helper exit or a session push (lock, sleep, user
   // switch) disarms every arm (approval.voice.disarm); a push also drops every cached-unlock reference.
   const ak = opts.approvalsKey;
@@ -1095,6 +1112,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const ruleBook = new RuleBook({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq) });
   // S-L1: fold the KERNEL-signed approval.* rows appended since the last catch-up (rules.ts); shared by the
   // supervisor's exact-match check and the rules.revoke handler, so both read one book
+  /** T-2026-11-29-011: ruleIds whose approval.rule.rekeyed row is in flight (bounded by MAX_RULES in rules.ts) */
+  const rulesRekeying = new Set<string>();
   const syncRuleBook = (): RuleBook => {
     // Aegis H1: catch up to the RELEASED head only (ruleSourceOf) — the committed tip would skip rows hidden behind a pending critical row
     catchUp(ruleBook, ruleSourceOf(log));
@@ -1104,6 +1123,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // before any local session can index or start a pool, and every later read catches up again (a fold re-narrows)
   const mcpTrust = new McpTrust({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: trustSourceOf(log), append: (kind, payload) => appendRow(kind, payload), onError: (op, id) => emit({ kind: 'daemon.desk', event: 'mcp.trust.write-failed', op, id } as DaemonEvent) });
   mcpTrust.sync();
+  // #mcp-outside (taint arc §1b): the per-server outside-text marks, folded from KERNEL-signed mcp.outside.mark rows.
+  // Its facts come from mcpServers (built below; read at call time)
+  const mcpOutside: McpOutside = new McpOutside({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: outsideSourceOf(log), append: (kind, payload) => appendRow(kind, payload), facts: (id): OutsideFacts | null => mcpServers.outsideFacts(id), onError: (op, id) => emit({ kind: 'daemon.desk', event: 'mcp.outside.write-failed', op, id } as DaemonEvent) });
+  mcpOutside.sync();
   // slice C6'a2-1 (#local-result-policy): the human's "/" result policy, folded from KERNEL-signed tool.result.policy rows
   const resultPolicy = new ResultPolicy({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: resultPolicySourceOf(log), append: (kind, payload) => appendRow(kind, payload) });
   resultPolicy.sync();
@@ -1141,6 +1164,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // the run-mode emergency brake on a repo reaches its running loops too (gnomon-loops.md §3.3)
     onRepoTighten: (repo) => loopsBrake(repo),
     sessions: { scope: (hsid) => supervisor.scopeOf(hsid), live: () => supervisor.liveScopes() },
+    // Mika S6: the chip reads a session's taint from status.runModes, not only from its transcript's first rows
+    taintOf: (hsid) => supervisor.taintOf(hsid),
+    // #intake (8.2.4 taint arc §5): status.runModes.sessions[].outside, the small ledger beside tainted
+    outsideOf: (hsid) => supervisor.outsideOf(hsid),
     logRequest: (payload, ids) => log.append({ kind: 'request.mode.set', principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     ...(seams.supervisor?.userHome ? { userHome: seams.supervisor.userHome } : {}),
@@ -1148,6 +1175,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     onChange: () => supervisor.noteModeChange(),
     // TD-2026-10-20-086 F3: the root-signed config's runModes.default (null on any fallback: fail closed)
     configDefault: () => fuseCfg.runModes.default,
+    // 8.2.4 #auto-work: the mode is offered only where the work-check profile runs
+    autoWorkAvailable: () => workCheck.available(),
     // TD-2026-10-23-939 follow-up: "ask · edits allowed by rule" while an "edits in this repo" always rule stands
     editRule: (repoKey) => syncRuleBook().repoEditsRule(repoKey)?.ruleId ?? null,
   });
@@ -1187,6 +1216,24 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   repinTimer.unref();
   // TD-2026-10-20-812 (the Desk): installed, granted, unpaused mods (cached on the grant table); the router is late-bound
   const deskMods = new DeskMods(home, authority);
+  // #mcp-outside: the supervisor's port (a mod server taints when its manifest asks for network egress)
+  const mcpOutsideOf = mcpOutsidePort({
+    outside: mcpOutside,
+    firstPartyServed: (hsid) => mcpServers.firstPartyServed(hsid),
+    servedId: (hsid, name) => mcpServers.servedId(hsid, name),
+    // Aegis 824 M1: `none` only for a server this session RELAYS (mod-mcp profile, no network) whose mod has no egress
+    modNetwork: (hsid, name) => {
+      const m = deskMods.list().find((x) => serverNameOf(x.name) === name);
+      if (!m) return null;
+      if (modEgressHosts(m).length > 0) return 'egress';
+      const r = relayedOn(process.platform) ? (deskRelayed.get(hsid) ?? []).find((x) => x.server === name) : undefined;
+      if (!r) return 'open';
+      // founder TD: a git credential grant reaches its remotes (a pull brings outside text in); a declared loopback port
+      // reaches a local app whose content Gnomon cannot see: unknown, as before M1
+      if (r.grant.credentials.includes('git') && r.grant.writeRoots.length > 0) return 'egress';
+      return r.loopback?.length || r.loopbackFiles?.length ? 'open' : 'none';
+    },
+  });
   let offerRouter: OfferRouter | null = null;
   const deskAdded = new Map<string, Set<string>>();
   /** #mod-mcp-relay: the relayed mod servers fixed for each session (bounded like deskAdded) */
@@ -1199,6 +1246,18 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
     gnomonHome: home,
     userHome: () => supSeams.userHome ?? osUserHome(),
+  });
+  // 8.2.4 #auto-work (^auto-work-gate): the kernel verb gnomon_check, runs contained under the work-check profile
+  const workCheck = new WorkCheckVerb({
+    log: (kind, payload, ids = {}) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
+    broker,
+    home,
+    userHome: () => supSeams.userHome ?? osUserHome(),
+    toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
+    // Aegis M1: each contained run is a tracked child (its group is killed at daemon stop)
+    children,
+    // Mika M2: the Resume card names the session as the rail does (sessionNames is built below; read at card time)
+    sessionName: (hsid) => sessionNames.nameOf(hsid),
   });
   // Aegis H1: the push config snapshot (the human's credential helper and ssh settings only), taken at daemon start
   void gitVerbs.refreshPushConfig().catch(() => undefined);
@@ -1213,6 +1272,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   let mcpFirstParty: { at: number; r: FirstPartyResolution } | null = null;
   const mcpServers = new McpServers({
     home,
+    // #mcp-outside (mark needs a listing): the desk lists a never-listed server itself, under the local lane's server profile
+    listForMark: (srv) => supervisor.listForMark(srv),
     broker,
     userHome: mcpUserHome,
     pathDirs: mcpPathDirs,
@@ -1228,6 +1289,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // slice C5'a1 (Arky 6): request.mcp.trust previews and commits against the lane's newest listing; trust rows
     listedOf: (id) => mcpListCache.newest(id),
     trust: mcpTrust,
+    // #mcp-instructions-pin (taint arc §1d): a held-back server's text change, kernel-signed
+    pinChanged: (row) => appendRow('mcp.pin.changed', row),
+    kernelPrincipal,
+    outside: mcpOutside,
     // #mcp-setup (Aegis items-1-2 Q3): a mod launch override's command and absolute-path args are write-denied too
     modLaunches: () => overrideLaunches(deskMods.list(), readMcpOverrides(home)),
   });
@@ -1245,7 +1310,41 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     append: (row) => log.append({ kind: row.kind, principal: row.principal, payload: row.payload, session: row.session, as: 'userland', ...(row.causes ? { causes: row.causes } : {}) }),
     ...(seams.modBridge?.foldWindowMs !== undefined ? { foldWindowMs: seams.modBridge.foldWindowMs } : {}),
   }, { ...(seams.modBridge?.allow ? { allow: seams.modBridge.allow } : {}), ...(seams.modBridge?.currentPin ? { currentPin: seams.modBridge.currentPin } : {}) });
+  // #intake (8.2.4 taint arc §5): the full views of the rows the outside-text ledger folds (a forged row only adds intakes)
+  const outsideRows = (): Array<{ kind: string; at: string; payload: unknown }> => {
+    const out: Array<{ kind: string; at: string; payload: unknown }> = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: ['session.intake', 'rewind.anchor', 'session.tainted'] })) {
+      if (v.view === 'full') out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload, ...(typeof v.event.session === 'string' ? { session: v.event.session } : {}) });
+    }
+    return out;
+  };
+  // #session-reset (8.2.4 taint arc §4): the kernel-signed full views of `kinds` (a forged row never reaches a reset fold)
+  const kernelRows = (kinds: readonly string[]): ResetLogRow[] => {
+    const out: ResetLogRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds })) {
+      if (v.view === 'full' && kernelPrincipals.includes(v.event.principal)) out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
+    }
+    return out;
+  };
+  /**
+   * Luna A4: one press. The session-reset card bound to the hash the human saw (seedHash for a checkpoint, sinceHash for
+   * a rewind) is raised and decided with the asker's own connection: the cached unlock carries it, else the helper asks
+   * for presence now. A refusal expires the card and refuses the reset.
+   */
+  const resetConfirm = async (decide: Parameters<typeof broker.approve>[0], c: { hsid: string; seedHash: string; lines: string[]; requestedBy: string; via: 'rewind' | 'checkpoint' }): Promise<{ cardId: string }> => {
+    const bound = c.via === 'rewind' ? { sinceHash: c.seedHash } : { seedHash: c.seedHash };
+    const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, hsid: c.hsid, attended: true, handOnly: true, detail: { op: 'session-reset', hsid: c.hsid, via: c.via, ...bound, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+    try {
+      await broker.approve(decide, { cardId: card.cardId, decision: 'allow' });
+    } catch (err) {
+      await broker.expire(card.cardId, 'refused').catch(() => false);
+      throw err;
+    }
+    return { cardId: card.cardId };
+  };
   const supervisor: SessionSupervisor = new SessionSupervisor({
+    // #net-guard (8.2.4 D3): the guard backend; the supervisor checks the darwin floor itself (else `unavailable`)
+    netGuard: {},
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
@@ -1314,13 +1413,31 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         repoKey,
         setHash,
       ),
-    // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts)
-    alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
+    // S-L1: standing `always` rules, folded incrementally from KERNEL-signed approval.* rows only (rules.ts);
+    // T-2026-11-29-011 item 1: a match through a legacy repo key writes approval.rule.rekeyed once (then the new key only)
+    alwaysRule: (repoKey, tool, hash, input, ctx) => rekeyRuleOnLegacyMatch(syncRuleBook(), rulesRekeying, (kind, payload) => appendRow(kind, payload), repoKey, tool, hash, input, ctx),
     // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
     firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
+    // #mcp-outside (taint arc §1b): an MCP tool result of a server marked yes or unknown taints mcp-outside
+    mcpOutsideOf,
+    // #session-taint (8.2.4): a resume of a conversation that already carries a session.tainted row inherits the taint
+    priorTaint: (uuid) => taintedUuidsOf(log).has(uuid),
+    // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart
+    priorOutside: (uuid) => foldOutside(outsideRows(), { uuid }),
+    // #session-rewind (C7): probe p-rewind-at passed on the CLI path (--resume A --fork-session --session-id B --resume-session-at)
+    rewindMode: () => 'cli',
+    rewindRows: () => kernelRows(REWIND_SINCE_KINDS),
+    // #file-marks (8.2.4 D5): the kernel-signed mark rows, folded once on the first read check
+    markRows: () => kernelRows(MARK_WATCH_KINDS),
+    // founder ruling: the new session keeps the old one's title (the human's choice on the outside-text card is the authority)
+    carryName: async (principal, fromHsid, toHsid) => {
+      const name = sessionNames.nameOf(fromHsid);
+      if (name) await sessionNames.rename({ connId: 'kernel:session-reset', principal, principalClass: 'human', credential: 'gui' }, { hsid: toHsid, name });
+    },
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
+    workCheck,
     modBridge,
     ...(() => {
       // the CI SIP stub reaches the supervisor only with a `claudePath` seam (tests pass the fake); sessionSipProbe checks it again
@@ -1823,6 +1940,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     requests: {
       modeSet: (asker: Parameters<RunModeControl['request']>[0], payload: unknown) => runModes.request(asker, payload),
       status: () => runModes.status(),
+      autoWork: () => workCheck.status(),
       strictness: { set: (asker: Parameters<StrictnessControl['request']>[0], payload: unknown) => strictness.request(asker, payload), status: () => strictness.status() },
       standing: { request: (asker: Parameters<StandingGrants['request']>[0], payload: unknown) => standingGrants.request(asker, payload), revoke: (asker: Parameters<StandingGrants['revoke']>[0], payload: unknown) => standingGrants.revoke(asker, payload), status: () => standingGrants.status() },
       offer: { decide: (asker: Parameters<OfferRouter['decide']>[0], payload: unknown) => router.decide(asker, payload), mute: (asker: Parameters<OfferRouter['mute']>[0], payload: unknown) => router.mute(asker, payload) },
@@ -1844,6 +1962,80 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           return rulesStatus(syncRuleBook(), { pendingCardId: rulesApply.pendingCardId(), repoName, skipped: rulesApply.lastSkipped(), paused: (r) => toolRulePaused(r, src) });
         },
       },
+      // 8.2.4 taint arc (#intake): request.session.outside{hsid}, the full ledger (live: the supervisor; else the log fold)
+      sessionOutside: (asker: Parameters<typeof sessionOutsideRequest>[1], payload: unknown) => sessionOutsideRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        live: (hsid) => supervisor.outsideLedgerOf(hsid),
+        fold: (hsid) => foldOutside(outsideRows(), { hsid }),
+        // #session-reset: the ledger's written / steers lists fold from file.written / paradigm.written (live or ended)
+        writes: (hsid) => {
+          const f = foldResetLog(kernelRows(['file.written', 'paradigm.written']), hsid);
+          return { written: f.written, steers: f.steers };
+        },
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+      }, asker, payload),
+      // 8.2.4 taint arc (#session-reset, ^session-reset-gate): restart from a checkpoint, live or ended (TD-2026-12-01-894)
+      sessionReset: (asker: Parameters<typeof sessionResetRequest>[1], payload: unknown) => sessionResetRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        live: (hsid) => supervisor.resetStateOf(hsid),
+        rows: () => kernelRows(RESET_FOLD_KINDS),
+        // #file-review (§4d): the checkpoint review's per-file ticks; Restart writes file.reviewed under the same card
+        marks: {
+          list: (root) => checkpointMarks(supervisor.marks, root),
+          review: async (items, by, cardId, shownHash, connId) => {
+            for (const it of items) {
+              const p = { repo: it.repo, root: it.root, path: it.path, postHash: it.postHash, by, cardId, shownHash };
+              await log.append({ kind: 'file.reviewed', principal: kernelPrincipal, payload: p, connId });
+              supervisor.marks.apply('file.reviewed', p);
+            }
+          },
+        },
+        readDraft: (hsid) => readDraft(path.join(home, 'sessions', hsidShortOf(hsid))),
+        claudeProjectsDir: path.join(seams.supervisor?.userHome ?? osUserHome(), '.claude', 'projects'),
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+        // Luna A4: one press. The card bound to seedHash is raised and decided with the asker's own connection: the cached
+        // unlock carries it, else the helper asks for presence now. A refusal expires the card and refuses the reset.
+        confirm: (decide, c) => resetConfirm(decide, { ...c, via: 'checkpoint' }),
+        spawn: (principal, r) => supervisor.resetSpawn(principal, r),
+        carryName: async (asker, fromHsid, toHsid) => {
+          const name = sessionNames.nameOf(fromHsid);
+          if (name) await sessionNames.rename(asker, { hsid: toHsid, name });
+        },
+        // #session-rewind (C7): an ENDED session rewinds from its log-folded anchor (a live one from its card)
+        rewind: (a, p) => sessionRewindRequest({
+          live: (hsid) => supervisor.resetStateOf(hsid) !== undefined,
+          rows: () => kernelRows(RESET_FOLD_KINDS),
+          projectsDir: path.join(seams.supervisor?.userHome ?? osUserHome(), '.claude', 'projects'),
+          since: (fromHsid, anchor, root) => supervisor.rewindSince(fromHsid, anchor, root),
+          append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+          confirm: (decide, c) => resetConfirm(decide, c),
+          spawn: (principal, r) => supervisor.rewindSpawn(principal, r),
+        }, a, p),
+      }, asker, payload),
+      // 8.2.4 D6 (#file-review, ^file-review-gate): the live marks with diffs, and the human's batch review (one press, F6)
+      fileReview: (kind: 'request.file.marks' | 'request.file.review' | 'request.paradigm.review', asker: Parameters<typeof fileReviewRequest>[1], payload: unknown) => {
+        const deps: FileReviewDeps = {
+          marks: supervisor.marks,
+          append: (k, p, ids) => log.append({ kind: k, principal: kernelPrincipal, payload: { ...p }, ...(ids.session ? { session: ids.session } : {}), connId: ids.connId }).then(() => undefined),
+          confirm: async (decide, c) => {
+            const card = await broker.raise({ kind: 'file-review', requestedBy: c.requestedBy, attended: true, handOnly: true, detail: { op: c.op, shownHash: c.shownHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+            try {
+              await broker.approve(decide as Parameters<typeof broker.approve>[0], { cardId: card.cardId, decision: 'allow' });
+            } catch (err) {
+              await broker.expire(card.cardId, 'refused').catch(() => false);
+              throw err;
+            }
+            return { cardId: card.cardId };
+          },
+        };
+        return kind === 'request.file.marks' ? fileMarksRequest(deps, asker, payload) : kind === 'request.file.review' ? fileReviewRequest(deps, asker, payload) : paradigmReviewRequest(deps, asker, payload);
+      },
+      // #session-reset (Luna A1): Back from the reset review; narrows only, so no presence (request.session.back)
+      sessionBack: (asker: Parameters<typeof sessionBackRequest>[1], payload: unknown) => sessionBackRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        back: (principal, hsid) => supervisor.sessionBack(principal, hsid),
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+      }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
@@ -2066,5 +2258,6 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     upgradeHandoff: () => upgradeHandoff,
     updateWatch,
     buildStamp,
+    mcpOutsideOf,
   };
 }

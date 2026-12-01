@@ -1,0 +1,244 @@
+{
+  "probe": "p-projects-writes",
+  "os": "darwin",
+  "claudeCodeVersion": "2.1.333 (Claude Code)",
+  "sessionProfileVersion": 12,
+  "model": "haiku",
+  "at": "2026-12-01T16:15:15.421Z",
+  "cwdEncoding": {
+    "cwd": "<tmp>/work",
+    "expectedEnc": "-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-31FFee-work",
+    "encDirsSeen": [
+      "<expectedEnc>"
+    ]
+  },
+  "notes": [
+    "otherProjectsTopLevelChanged lists projects/* entries whose mtime moved during a step; on the founder machine other (unsandboxed) Claude Code sessions run at the same time, so an entry there is concurrent activity unless a run shows it repeatably.",
+    "2.1.333 has no TodoWrite (s3); its replacement TaskCreate (s3b) writes ~/.claude/tasks/<id>, OUTSIDE projects, which the session profile write-denies: it fails there with ENOENT on lstat (a separate gap, not this carve).",
+    "Claude Code mkdirs projects/<enc>/ and projects/<enc>/memory/ at session start (s1), appends <uuid>.jsonl (never rewrites or renames it), puts subagent transcripts in <uuid>/subagents/ and large tool results in <uuid>/tool-results/, and writes auto-memory in projects/<enc>/memory/ (shared by every session of that cwd). A fork writes only <N>.jsonl and leaves the old transcript byte-identical."
+  ],
+  "runs": [
+    {
+      "label": "s1 new session A: plain turn",
+      "ms": 3547,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/",
+          "<enc>/<A>.jsonl",
+          "<enc>/memory/"
+        ],
+        "modified": [],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s2 --resume A: subagent turn",
+      "ms": 6741,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "SUB-OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<A>/",
+          "<enc>/<A>/subagents/",
+          "<enc>/<A>/subagents/agent-a4f53d0a065a23118.jsonl",
+          "<enc>/<A>/subagents/agent-a4f53d0a065a23118.meta.json"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (173082→187597, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3 --resume A: TodoWrite",
+      "ms": 4844,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "I couldn't create the todo list. There is no TodoWrite tool in this session: it isn't in my tool list, and a ToolSearch for it returned no match. The closest available tools are TaskCreate, TaskGet, TaskList and TaskUpdate, which I haven't ",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "<enc>/<A>.jsonl (187597→204865, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3b --resume A: TaskCreate (TodoWrite's replacement in 2.1.333)",
+      "ms": 7345,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "The task \"alpha\" was not created. TaskCreate failed twice with the same error: `ENOENT: no such file or directory, lstat '~/.claude/tasks/0aa164a5-1bea-47a1-b63e-01d770187d41/.lock'`. The task store directory for this session appears to be ",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "<enc>/<A>.jsonl (204865→282849, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3c --resume A: a large Bash tool result",
+      "ms": 4275,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "120000",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<A>/tool-results/",
+          "<enc>/<A>/tool-results/br792myru.txt"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (282849→387654, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s4 --resume A: auto-memory",
+      "ms": 9817,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/memory/MEMORY.md",
+          "<enc>/memory/user-favourite-colour.md"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (387654→424068, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s5 --resume A: plain turn (drain/upgrade resume shape)",
+      "ms": 3756,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/0aa164a5-1bea-47a1-b63e-01d770187d41"
+      ],
+      "refused": null,
+      "sessionId": "0aa164a5-1bea-47a1-b63e-01d770187d41",
+      "isError": false,
+      "reply": "OK2",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "<enc>/<A>.jsonl (424068→434827, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s6 --resume A --fork-session --session-id N --resume-session-at <anchor>",
+      "ms": 15757,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": "no ensureTranscriptScope in this tree",
+      "allowWrite": [
+        "subpath:~/.claude/projects",
+        "subpath:~/.claude/session-env/eed281e2-56cd-4602-a965-37db426b14e2"
+      ],
+      "refused": null,
+      "sessionId": "eed281e2-56cd-4602-a965-37db426b14e2",
+      "isError": false,
+      "reply": "FORK-OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<N>.jsonl"
+        ],
+        "modified": [],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      },
+      "aUnchanged": true
+    }
+  ]
+}

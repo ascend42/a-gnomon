@@ -388,6 +388,8 @@ html, body {
 /* fidelity 2: the quiet single-line contentHash under the keys (on every card) and the details disclosure */
 .card-keys { margin-top: 8px; }
 .card-keys .key:not(.key-always) { text-transform: capitalize; }
+.card-keys .key.key-words { text-transform: none; }
+.lt-foot .card-keys .key { text-transform: none; } /* Mika 824 S2 (centre_view_824): keys in .lt-foot keep their written case ('Restart from this · Touch ID') */ /* Mika S2/S3: keys whose words are already cased ('Keep paused', 'Always · Touch ID') */
 .card-details > summary { position: absolute; right: 12px; bottom: 10px; font-size: var(--fs-label); color: var(--sec); cursor: pointer; list-style: none; }
 .card-details > summary::-webkit-details-marker { display: none; }
 .card-details > summary::after { content: " ▸"; }
@@ -1307,6 +1309,12 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 /* (Mika, PR #152 polish) a lone swatch takes no " · " after it: the backend word goes with the name, and so does the
    separator before the key that follows; the swatch's own space sets the key apart */
 @container chead-l (max-width: 359px) { .chead-meta > .chead-backend, .chead-meta > .pink + .chead-backend + .chead-sep { display: none; } }
+/* Mika M1 (chat_head_narrow_824): the outside text chip wraps, it never squeezes. When the row can't hold the keys and
+   the chip (app.ts fitChatHead), the chip takes its own 18px line under the row, right-aligned under run mode ▾ */
+.chead.chip-wrap .head-right { display: grid; grid-template-columns: auto auto; column-gap: 8px; row-gap: 4px; align-items: center; justify-items: end; }
+.chead.chip-wrap .head-right > .mode-wrap { grid-column: 1; grid-row: 1; }
+.chead.chip-wrap .head-right > .more-wrap { grid-column: 2; grid-row: 1; }
+.chead.chip-wrap .head-right > .taint-chip { grid-column: 1; grid-row: 2; }
 .more-wrap { position: relative; display: inline-flex; }
 .more-btn { font-size: var(--fs-reading); line-height: 18px; padding: 0 8px; border-color: transparent; }
 .more-menu { min-width: 200px; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }
@@ -2202,3 +2210,139 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-acts .mode-item[aria-busy="true"] { cursor: progress; }
 .sopt-acts .mode-item[aria-busy="true"] .mode-name { color: var(--sec); }
 .sopt-acts .mode-item[aria-busy="true"]:hover { background: none; }
+
+/* ── #gui-outside-ledger (8.2.4 taint arc C8; Luna luna-824-taint-wording.md §2–§5, §7b; Mika N1, N3–N5, N10) ──────
+   Outside text raises protection: nothing here is amber or a hue. The key is the system's quiet key at the 24px head
+   height (it replaced the 8.2.4 chip; chip-wrap still wraps it under run mode ▾, never squeezes it). */
+.outside-key { flex: none; min-height: var(--key-h); height: var(--key-h); padding: 0 8px; font-size: var(--fs-label); white-space: nowrap; }
+.outside-key.open { background: var(--fold); }
+/* Mika 824 M3 (chat_head_narrow_824_amended): the wrapped key takes its own row across the head, outside the first
+   row's track sizing (in the grid's run-mode column the 204px long face widened row 1 and clipped the model key to one
+   letter at 1024). It sits under run mode ▾, right-aligned; the head grows by the key's height. --more-w is the ⋯ key's
+   width (app.ts fitChatHead). */
+.chead.chip-wrap { padding-bottom: calc(8px + var(--key-h) + 4px); }
+.chead.chip-wrap .head-right > .outside-key { position: absolute; right: calc(20px + var(--more-w, var(--key-h)) + 8px); bottom: 8px; }
+.chead-meta > .chead-link { flex: 2 1 0px; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key.in-text { display: inline; min-height: 0; height: auto; padding: 0 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink2); text-decoration-thickness: 1px; text-underline-offset: 3px; } /* Mika 824 M8: 3:1 or better (--ink2 13.4 day, 12.2 night); --rule was 1.3:1 */
+.key.in-text:hover { background: var(--fold); }
+/* the ledger group: the 64px label gutter holds the time for intake rows; rows are quiet pressable rows, not cards */
+.sopt-read .rg-outside dt.rg-h, .sopt-read .rg-outside dd.rg-h { color: var(--sec); }
+.sopt-read .rg-outside dd.rg-h { min-height: 0; }
+.sopt-read .rg-outside dt.oi-t { font-variant-numeric: tabular-nums; color: var(--ink2); }
+.sopt-read .rg-outside dd.oi { overflow: visible; }
+/* Mika 824 S4 (ledger_824): the heading spans both columns (one line, never wrapped into the 64px gutter); value lines wrap */
+.sopt-read .rg-outside dt.rg-h { grid-column: 1 / -1; }
+.sopt-read .rg-outside dd.rg-h { display: none; }
+.sopt-read .rg-outside dd { white-space: normal; overflow-wrap: anywhere; }
+.sopt-read .rg-outside dd.oi { white-space: nowrap; }
+.sopt-read .oi-row { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: var(--ink2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.sopt-read .oi-row:hover { background: var(--fold); }
+.sopt-read .oi-row:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 1px; }
+.sopt-read .oi-src { font-size: var(--fs-label); color: var(--ink); }
+.sopt-read dd.oi-more { color: var(--sec); }
+.sopt-acts .mode-item[aria-disabled="true"] .mode-name { color: var(--sec); font-weight: 400; }
+/* §5 the ◌ mark: ink at the state note's weight, never a hue */
+.transcript .trow.intake .intake-mark { color: var(--ink); }
+/* §2 the outside-text card: the always-choices layout without its ▾ opener (both reset keys always in view) */
+.card.kind-outside-text .ot-choices { display: grid; }
+.card.kind-outside-text .ot-gone .always-note { color: var(--sec); }
+.card.kind-outside-text .card-body .ot-lead { color: var(--ink); font-weight: 500; }
+.card.kind-outside-text .card-body p { margin: 0 0 4px; }
+
+/* §7a after a rewind: the divider (1px rule above, the full row width) and the since note, a dl in the readout voice */
+.transcript .trow.rewind-divider { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 6px; }
+.transcript .trow.since-note p { margin: 0; }
+.transcript .trow.since-note .since-dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 4px 0; }
+.transcript .trow.since-note .since-dl dt { color: var(--sec); }
+.transcript .trow.since-note .since-dl dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; }
+/* a flagged item: the review's highlight (N8), the --fold fill and two 4px corner ticks, never a hue */
+.transcript .trow.since-note .since-mark { position: relative; background: var(--fold); color: var(--ink); }
+.transcript .trow.since-note .since-mark::before, .transcript .trow.since-note .since-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.transcript .trow.since-note .since-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.transcript .trow.since-note .since-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.transcript .trow.since-note .since-flagged { color: var(--ink2); }
+
+/* §8b the MCP re-pin card: the server's words in a data box (dashed --key-edge edge, label `data · written by <name>`) */
+.card .card-body.repin p { margin: 0 0 4px; }
+.card .data-box { position: relative; margin: 10px 0 4px; padding: 12px 10px 8px; border: 1px dashed var(--key-edge); }
+.card .data-box-l { position: absolute; top: -8px; left: 8px; padding: 0 4px; background: var(--sheet); font-size: var(--fs-label); color: var(--sec); }
+.card .data-rows { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
+.card .data-rows dt { font-size: var(--fs-label); color: var(--sec); overflow-wrap: anywhere; }
+.card .data-rows dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.card .data-rows dd.data-more { grid-column: 1 / -1; color: var(--sec); }
+
+/* ── #gui-checkpoint-review (Luna §6; Mika N7, N8): the session-reset card unfolded over the chat ──────────────────── */
+.ck-wrap .lt-sec > h3 { text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
+.ck-wrap .lt-foot { position: sticky; bottom: -10px; }
+.ck-wrap .ck-count-line { margin: 4px 0 0; font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-msgs { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
+.ck-wrap .ck-msgs dt { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-msgs dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ck-wrap .q { color: var(--sec); }
+.ck-wrap ul { list-style: none; margin: 0; padding: 0; }
+.ck-wrap .ck-file { display: block; width: 100%; padding: 2px 0; border: 0; background: none; font: inherit; color: var(--ink2); text-align: left; cursor: pointer; }
+.ck-wrap .ck-file:hover { background: var(--fold); }
+.ck-wrap .ck-file[aria-disabled="true"] { cursor: default; }
+.ck-wrap .ck-stat { font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-preview { max-height: 40vh; white-space: pre-wrap; }
+/* the data box: model text sits in a box that is never a key (dashed --key-edge edge, label `data`) */
+.ck-wrap .ck-data { position: relative; display: grid; gap: 8px; margin-top: 6px; padding: 12px 10px 8px; border: 1px dashed var(--key-edge); }
+.ck-wrap .ck-data-l { position: absolute; top: -8px; left: 8px; padding: 0 4px; background: var(--sheet); font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.ck-wrap .ck-flabel { font-size: var(--fs-label); color: var(--sec); line-height: 1.6; }
+.ck-wrap .ck-count { grid-column: 2; font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-count.over { color: var(--ink); font-weight: 500; }
+/* the composer's mirror, reused: an aria-hidden copy under a transparent-ground textarea marks the flagged spans */
+.ck-wrap .ck-ta { position: relative; display: block; }
+.ck-wrap .ck-note { position: relative; z-index: 1; display: block; width: 100%; box-sizing: border-box; resize: vertical; background: transparent; font: inherit; line-height: 1.6; }
+.ck-wrap .ck-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; font: inherit; line-height: 1.6; color: var(--ink); padding: inherit; border: 1px solid transparent; box-sizing: border-box; }
+.ck-wrap .ck-note.ghosting { color: transparent; caret-color: var(--ink); }
+.ck-wrap .ck-note.ghosting::selection { background: var(--fold); color: transparent; }
+@media (forced-colors: active) { .ck-wrap .ck-note.ghosting { forced-color-adjust: none; color: transparent; } }
+/* N8 the highlight: the --fold fill and two 4px corner ticks (the board's cut-out sign), never a hue */
+.ck-wrap .ck-mark { position: relative; background: var(--fold); }
+.ck-wrap .ck-mark::before, .ck-wrap .ck-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.ck-wrap .ck-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.ck-wrap .ck-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.ck-wrap .ck-mark.at { outline: 2px solid var(--key-edge); outline-offset: 1px; }
+.ck-wrap .ck-strip { color: var(--sec); font-size: var(--fs-label); padding: 0 2px; }
+.ck-wrap .ck-foot-note { align-self: center; font-size: var(--fs-label); color: var(--ink2); }
+.ck-wrap .ck-writing .live-clock { font-variant-numeric: tabular-nums; }
+/* #gui-net-guard and #gui-file-review (Gnomon 8.2.4 D9; Luna D9; Mika N3-N9). Existing parts only: the k-line, the
+   outside-text card's always-choices rows, .host-cmd, the N8 highlight, loop-diff, the review's data box. */
+/* N8 reused on a card k-line (§11): the --fold fill and two 4px --ink corner ticks; never amber */
+.card .k-line.hl-line { display: block; }
+.card .hl-mark { position: relative; background: var(--fold); color: var(--ink); padding: 0 2px; }
+.card .hl-mark::before, .card .hl-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.card .hl-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.card .hl-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+/* N3 the Run with network card: the command on the face in the .host-cmd look, every line, scrolling in card-body */
+.card.net-run .nr-body { max-height: 40vh; overflow-y: auto; }
+.card.net-run .nr-cmd { margin: 4px 0 6px; white-space: pre-wrap; user-select: text; }
+.card.net-run .nr-hosts { margin: 0 0 2px; color: var(--ink2); }
+/* N9 the F8 line: plain ink, its Review an in-text key that decides nothing */
+.card .k-line.f8-line { color: var(--ink); }
+/* N4 the failed-restart card: the outside-text card's always-choices rows; Leave it stopped quiet, at the right */
+.card.kind-netguard-resume .ot-choices { display: grid; }
+.card.kind-netguard-resume .ot-gone .always-note { color: var(--sec); }
+.card.kind-netguard-resume .card-body p { margin: 0 0 4px; }
+.card.kind-netguard-resume .card-body .ot-lead { color: var(--ink); font-weight: 500; }
+.card.kind-netguard-resume .ng-leave { justify-content: flex-end; }
+/* N7 the spawn banner: the chat's first role-system row, led by ◌, with one quiet key; no band, no amber */
+.transcript .trow.spawn-banner { color: var(--ink2); }
+.transcript .trow.since-note .since-review { margin: 2px 0 0; color: var(--ink2); }
+/* N5 the review view (on loop-trust-unfolded): one row per file, its Reviewed key at the right, the diff unfolded */
+.fr-wrap .fr-row { padding: 6px 0; border-top: 1px solid var(--rule); }
+.fr-wrap .fr-row:first-child { border-top: 0; }
+.fr-wrap .fr-line { display: flex; align-items: baseline; gap: 8px; }
+.fr-wrap .fr-path { overflow-wrap: anywhere; }
+.fr-wrap .fr-one { margin-left: auto; flex: none; }
+.fr-wrap .fr-row > .meta { margin: 2px 0 4px; }
+.fr-wrap .fr-diff .loop-diff { max-height: none; }
+.fr-wrap .fr-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.fr-wrap .fr-note { color: var(--ink); font-weight: 500; }
+/* N6 the checkpoint review's ticks: a checkbox at the files row's right, its note under the mark words */
+.ck-wrap .ck-tickrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.ck-wrap .ck-tick { font-size: var(--fs-label); color: var(--ink2); white-space: nowrap; align-self: center; }
+.ck-wrap .ck-tick-note { grid-column: 1 / -1; margin: 0 0 2px 16px; }
+.ck-wrap .ck-tickrow > .ck-diff { grid-column: 1 / -1; }

@@ -38,7 +38,11 @@
         "incident",
         "daemon-stop",
         "loop-trust",
-        "loop-choice"
+        "loop-choice",
+        "outside-text",
+        "session-reset",
+        "file-review",
+        "netguard-resume"
       ],
       "x-gnomon-additive": true
     },
@@ -148,7 +152,9 @@
         "extend",
         "restart",
         "continue",
-        "stop"
+        "stop",
+        "rewind",
+        "checkpoint"
       ],
       "x-gnomon-additive": true
     },
@@ -521,7 +527,8 @@
           "enum": [
             "manual",
             "ask",
-            "auto-edits"
+            "auto-edits",
+            "auto-work"
           ],
           "x-gnomon-additive": true
         },

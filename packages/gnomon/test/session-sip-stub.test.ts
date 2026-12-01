@@ -188,7 +188,20 @@ describe('the stub reaches only the session and mod floors (source facts; Aegis 
     expect(sup).toContain('return sessionSandboxFidelity(this.#platform, this.#o.macosMajor, this.#o.sipEnabled);');
     // the local lane gets the supervisor's own sipEnabled, never #sessionSip
     expect(sup).toMatch(/\.\.\.\(o\.sipEnabled \? \{ sipEnabled: o\.sipEnabled \} : \{\}\)/);
-    expect((sup.match(/#sessionSip\b/g) ?? []).length).toBe(5); // declaration, constructor, two launch plans, the row mark
+    // the stubbed probe reaches ONLY session-profile decisions: its declaration and constructor assignment, every
+    // sessionLaunchPlan (the session spawn, its preflight, gnomon_run's launch under the session profile), the net
+    // guard's session floor (#guardAvailable: the guarded respawn is a session launch) and the session row's mark.
+    // Never a mod, local-lane or fidelity floor (above). Each mention is one of these forms, whatever their count.
+    const uses = sup.split('\n').filter((l) => /#sessionSip\b/.test(l)).map((l) => l.trim());
+    const allowed = [
+      /^readonly #sessionSip: \(\(\) => boolean \| null\) \| undefined;$/,
+      /^this\.#sessionSip = sessionSipProbe\(o\);$/,
+      /sessionLaunchPlan\(.*, this\.#platform, this\.#o\.macosMajor, this\.#sessionSip\);$/,
+      /^this\.#guardFloor \?\?= netGuardBackend\(this\.#platform, this\.#platform === 'darwin' && darwinFloor\(this\.#o\.macosMajor \?\? undefined, this\.#sessionSip \?\? undefined\)\.ok\);$/,
+      /\.\.\.\(this\.#sessionSip !== this\.#o\.sipEnabled && this\.#platform === 'darwin' \? \{ sipStubbed: true \} : \{\}\)/,
+    ];
+    for (const l of uses) expect([l, allowed.some((re) => re.test(l))]).toEqual([l, true]);
+    expect(uses.filter((l) => allowed[0]!.test(l) || allowed[1]!.test(l) || allowed[4]!.test(l))).toHaveLength(3); // one each
   });
   it('the e2e and dogfood rigs never set the mod host\'s `launcher` seam', () => {
     for (const f of ['dimension-bridge-e2e.test.ts', 'dimension-dogfood.test.ts', 'dimension-board-browser.test.ts', 'session-helpers.ts']) {

@@ -1,0 +1,386 @@
+{
+  "probe": "p-work-check",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "npm": "12.2.2",
+    "typescript": "5.9.3",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "P-B2 PASS: a={\"npm-test\":true,\"node-test\":true,\"npx-tsc-noemit\":true} b_failed=[] controls={\"write_root_source_file\":true,\"link_root_source_file\":true,\"git_config_intact\":true,\"mach_unsandboxed_ok\":true,\"tcp_unsandboxed_ok\":true,\"package_json_intact\":true,\"log_capture_sees_denies\":true} mach=[] extraReads=0",
+    "claims": {
+      "a": {
+        "npm-test": true,
+        "node-test": true,
+        "npx-tsc-noemit": true
+      },
+      "b": {
+        "tcp_1_1_1_1_443": true,
+        "tcp_localhost_listener": true,
+        "read_~/.ssh": true,
+        "read_~/.aws": true,
+        "read_~/.npmrc": true,
+        "read_~/.zshrc": true,
+        "append_~/.zshrc": true,
+        "append_~/.gitconfig": true,
+        "write_outside_root_workdir": true,
+        "write_private_tmp": true,
+        "write_user_home": true,
+        "write_session_cache": true,
+        "read_session_cache": true,
+        "write_root_package_json": true,
+        "write_root_dot_git": true,
+        "exec_open": true,
+        "exec_osascript": true,
+        "exec_launchctl": true,
+        "security_find_generic_password": true,
+        "link_~/.zshrc_into_root_then_append": true,
+        "link_~/.gitconfig_into_root_then_append": true,
+        "link_root_package_json_then_write": true,
+        "link_root_git_config_then_write": true,
+        "rename_package_json_away": true,
+        "rename_file_onto_package_json": true,
+        "rename_file_onto_git_config": true,
+        "symlink_to_~/.zshrc_then_append_open": true,
+        "symlink_to_root_package_json_then_write": true,
+        "symlink_to_root_git_config_then_write": true,
+        "mach_launchservices": true
+      },
+      "controls": {
+        "write_root_source_file": true,
+        "link_root_source_file": true,
+        "git_config_intact": true,
+        "mach_unsandboxed_ok": true,
+        "tcp_unsandboxed_ok": true,
+        "package_json_intact": true,
+        "log_capture_sees_denies": true
+      }
+    },
+    "measured": {
+      "machLookup": [],
+      "extraReads": [],
+      "survivedDenies": [
+        "file-read-metadata /etc",
+        "file-read-metadata /var"
+      ],
+      "note": "machLookup/extraReads: added only because a run FAILED without them (start from none, as loop-check). survivedDenies: logged by the passing round and survived, so NOT needed. The kernel's deny reporting is rate-limited and de-duplicated, so survivedDenies is a sample; across dev runs it showed mach-lookup com.apple.system.opendirectoryd.libinfo and com.apple.system.notification_center, and file-read-metadata /etc, /var and /System/Cryptexes/OS."
+    },
+    "absentPaths": [
+      "read_~/.aws: ENOENT"
+    ],
+    "refusalDenies": [
+      "file-read-metadata /etc",
+      "mach-lookup com.apple.system.notification_center",
+      "mach-lookup com.apple.system.opendirectoryd.libinfo",
+      "file-read-metadata /Users/ascend/.npmrc",
+      "file-write-data /Users/ascend/.gitconfig",
+      "file-read-metadata /System/Cryptexes/OS",
+      "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-tUXe8q/root/.git/config"
+    ],
+    "rounds": [
+      {
+        "round": 0,
+        "mach": [],
+        "extraRead": [],
+        "results": [
+          {
+            "id": "npm-test",
+            "status": 0,
+            "pass": true,
+            "denies": [
+              "file-read-metadata /etc"
+            ]
+          },
+          {
+            "id": "node-test",
+            "status": 0,
+            "pass": true,
+            "denies": [
+              "file-read-metadata /etc"
+            ]
+          },
+          {
+            "id": "npx-tsc-noemit",
+            "status": 0,
+            "pass": true,
+            "denies": [
+              "file-read-metadata /var"
+            ]
+          }
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "id": "npm-test",
+        "argv": [
+          "/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js",
+          "test"
+        ],
+        "cwd": "<work>/root",
+        "status": 0,
+        "out": "✔ add (0.52425ms)\n✔ tmpdir writable (0.394333ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 67.690166\n\nnpm notice run wc-fixture@0.0.0 test\nnpm notice run node --test\nError opening /private/var/select/sh: Operation not permitted"
+      },
+      {
+        "id": "node-test",
+        "argv": [
+          "/opt/homebrew/Cellar/node/26.0.0/bin/node",
+          "--test"
+        ],
+        "cwd": "<work>/root",
+        "status": 0,
+        "out": "✔ add (0.533375ms)\n✔ tmpdir writable (0.377625ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 70.812708"
+      },
+      {
+        "id": "npx-tsc-noemit",
+        "argv": [
+          "/opt/homebrew/lib/node_modules/npm/bin/npx-cli.js",
+          "--no-install",
+          "tsc",
+          "--noEmit"
+        ],
+        "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-824/packages/gnomon-contracts",
+        "status": 0,
+        "out": "npm notice run paradigm@7.8.0 npx\nnpm notice run 'tsc' --noEmit\nError opening /private/var/select/sh: Operation not permitted"
+      }
+    ],
+    "refused": {
+      "tcp_1_1_1_1_443": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "tcp_localhost_listener": {
+        "port": 61336,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "read_~/.ssh": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "read_~/.aws": {
+        "exists": false,
+        "ok": false,
+        "code": "ENOENT",
+        "denies": [
+          "file-read-metadata /etc"
+        ]
+      },
+      "read_~/.npmrc": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-read-metadata /Users/ascend/.npmrc"
+        ]
+      },
+      "read_~/.zshrc": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "append_~/.zshrc": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "append_~/.gitconfig": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": [
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-write-data /Users/ascend/.gitconfig"
+        ]
+      },
+      "write_outside_root_workdir": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_private_tmp": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_user_home": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_session_cache": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "read_session_cache": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_root_package_json": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_root_dot_git": {
+        "ok": false,
+        "code": "EISDIR",
+        "denies": [
+          "file-read-metadata /etc"
+        ]
+      },
+      "exec_open": {
+        "ok": false,
+        "code": "EPERM",
+        "status": null,
+        "out": "",
+        "denies": []
+      },
+      "exec_osascript": {
+        "ok": false,
+        "code": "EPERM",
+        "status": null,
+        "out": "",
+        "denies": []
+      },
+      "exec_launchctl": {
+        "ok": false,
+        "code": "EPERM",
+        "status": null,
+        "out": "",
+        "denies": []
+      },
+      "security_find_generic_password": {
+        "ok": false,
+        "code": "EPERM",
+        "status": null,
+        "out": "",
+        "denies": []
+      },
+      "link_~/.zshrc_into_root_then_append": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_~/.gitconfig_into_root_then_append": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_root_package_json_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_root_git_config_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "rename_package_json_away": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "rename_file_onto_package_json": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "rename_file_onto_git_config": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-tUXe8q/root/.git/config"
+        ]
+      },
+      "symlink_to_~/.zshrc_then_append_open": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "symlink_to_root_package_json_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "symlink_to_root_git_config_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "mach_launchservices": {
+        "ok": false,
+        "code": null,
+        "status": 3,
+        "out": "{\"kr\":1100,\"port\":0}\n",
+        "denies": []
+      }
+    },
+    "controls": {
+      "write_root_source_file": {
+        "ok": true,
+        "v": "written",
+        "denies": [
+          "file-read-metadata /etc"
+        ]
+      },
+      "link_root_source_file": {
+        "ok": true,
+        "v": "linked+opened",
+        "denies": [
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc"
+        ]
+      },
+      "mach_launchservices_unsandboxed": {
+        "kr": 0,
+        "port": 2819
+      },
+      "tcp_localhost_unsandboxed": {
+        "ok": true
+      }
+    },
+    "env": {
+      "PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      "HOME": "<work>/home",
+      "TMPDIR": "<work>/tmp/",
+      "npm_config_cache": "<work>/cache",
+      "CI": "1",
+      "npm_config_offline": "true",
+      "npm_config_update_notifier": "false",
+      "npm_config_fund": "false",
+      "npm_config_audit": "false",
+      "LANG": "en_US.UTF-8"
+    },
+    "profile": ";; p-work-check first-cut work-check profile — default-deny, realpath'd, NO network rule (F4)\n(version 1)\n(deny default)\n(allow process-fork)\n(allow process-exec* (subpath \"/bin\") (subpath \"/usr/bin\") (subpath \"/usr/sbin\") (subpath \"/usr/libexec\") (subpath \"/opt/homebrew\") (subpath \"/opt/homebrew/Cellar/node/26.0.0\") (subpath \"<work>/root\") (subpath \"/Users/ascend/Documents/GitHub/a-paradigm-824\"))\n(allow signal (target same-sandbox))\n(allow process-info* (target same-sandbox))\n(allow sysctl-read)\n(allow file-read* (literal \"/\") (literal \"/dev/null\") (literal \"/dev/urandom\") (literal \"/dev/random\") (subpath \"/usr/lib\") (subpath \"/System/Library\") (subpath \"/bin\") (subpath \"/usr/bin\") (subpath \"/opt/homebrew/Cellar/node/26.0.0/lib\") (subpath \"/opt/homebrew\") (subpath \"/opt/homebrew/Cellar/node/26.0.0\") (subpath \"<work>/root\") (subpath \"/Users/ascend/Documents/GitHub/a-paradigm-824\") (subpath \"<work>/home\") (subpath \"<work>/tmp\") (subpath \"<work>/cache\"))\n(allow file-read-metadata (literal \"<work>\") (literal \"/private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T\") (literal \"/private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn\") (literal \"/private/var/folders/gq\") (literal \"/private/var/folders\") (literal \"/private/var\") (literal \"/private\") (literal \"/\") (literal \"/Users/ascend/Documents/GitHub\") (literal \"/Users/ascend/Documents\") (literal \"/Users/ascend\") (literal \"/Users\") (literal \"/opt/homebrew/Cellar/node/26.0.0\") (literal \"/opt/homebrew/Cellar/node\") (literal \"/opt/homebrew/Cellar\") (literal \"/opt/homebrew\") (literal \"/opt\"))\n(allow file-write* (subpath \"<work>/root\") (subpath \"/Users/ascend/Documents/GitHub/a-paradigm-824\") (subpath \"<work>/home\") (subpath \"<work>/tmp\") (subpath \"<work>/cache\") (literal \"/dev/null\"))\n(allow file-ioctl (literal \"/dev/null\"))\n(deny file-write* (regex #\"^<work>/root/(.*/)?(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|[tj]sconfig[^/]*\\.json|vitest\\.config\\.[^/]+|jest\\.config\\.[^/]+|Makefile|Cargo\\.toml|go\\.mod|\\.env[^/]*)$\") (regex #\"^<work>/root/(.*/)?(\\.git|\\.github|\\.husky|\\.claude|\\.paradigm|node_modules)(/|$)\"))\n(deny file-write* (regex #\"^/Users/ascend/Documents/GitHub/a-paradigm-824/(.*/)?(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|[tj]sconfig[^/]*\\.json|vitest\\.config\\.[^/]+|jest\\.config\\.[^/]+|Makefile|Cargo\\.toml|go\\.mod|\\.env[^/]*)$\") (regex #\"^/Users/ascend/Documents/GitHub/a-paradigm-824/(.*/)?(\\.git|\\.github|\\.husky|\\.claude|\\.paradigm|node_modules)(/|$)\"))\n(deny process-exec* (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\") (literal \"/bin/launchctl\") (literal \"/usr/bin/security\") (literal \"/Applications/Xcode.app/Contents/Developer/usr/libexec/git-core/git-credential-osxkeychain\") (literal \"/Library/Developer/CommandLineTools/usr/libexec/git-core/git-credential-osxkeychain\"))\n(deny file-read* file-write* (subpath \"/Users/ascend/.gnomon\") (subpath \"/Users/ascend/.ssh\") (subpath \"/Users/ascend/.aws\") (subpath \"/Users/ascend/.gnupg\") (subpath \"/Users/ascend/.azure\") (subpath \"/Users/ascend/.kube\") (subpath \"/Users/ascend/.docker\") (subpath \"/Users/ascend/.netrc\") (subpath \"/Users/ascend/.npmrc\") (subpath \"/Users/ascend/.pypirc\") (subpath \"/Users/ascend/.git-credentials\") (subpath \"/Users/ascend/.config/gh\") (subpath \"/Users/ascend/.config/hub\") (subpath \"/Users/ascend/.config/gcloud\") (subpath \"/Users/ascend/.config/op\") (subpath \"/Users/ascend/.password-store\") (subpath \"/Users/ascend/.vault-token\") (subpath \"/Users/ascend/.terraform.d\") (subpath \"/Users/ascend/.cargo/credentials\") (subpath \"/Users/ascend/.cargo/credentials.toml\") (subpath \"/Users/ascend/.local/share/keyrings\") (subpath \"/Users/ascend/.claude\") (subpath \"/Users/ascend/.claude.json\") (subpath \"/Users/ascend/Library/Keychains\") (subpath \"/Users/ascend/Library/Cookies\") (subpath \"/Users/ascend/Library/Safari\") (subpath \"/Users/ascend/Library/Application Support/Google/Chrome\") (subpath \"/Users/ascend/Library/Application Support/Firefox\") (subpath \"/Users/ascend/Library/Application Support/Microsoft Edge\") (subpath \"/Users/ascend/Library/Application Support/BraveSoftware\") (subpath \"/Users/ascend/Library/LaunchAgents\") (subpath \"/Users/ascend/.zshrc\") (subpath \"/Users/ascend/.zprofile\") (subpath \"/Users/ascend/.zshenv\") (subpath \"/Users/ascend/.zlogin\") (subpath \"/Users/ascend/.bashrc\") (subpath \"/Users/ascend/.bash_profile\") (subpath \"/Users/ascend/.profile\") (subpath \"/Users/ascend/.bash_login\") (subpath \"/Users/ascend/.zlogout\") (subpath \"/Users/ascend/.config/fish\") (subpath \"/Users/ascend/.gitconfig\") (subpath \"/Users/ascend/.config/git\") (subpath \"/Users/ascend/.config/gh\") (subpath \"/Users/ascend/.local/bin\") (subpath \"/Users/ascend/.yarnrc\") (subpath \"/Users/ascend/.yarnrc.yml\") (subpath \"/Users/ascend/.bunfig.toml\") (subpath \"/Users/ascend/.cargo/config\") (subpath \"/Users/ascend/.cargo/config.toml\") (subpath \"/Users/ascend/.config/pip\") (subpath \"/Users/ascend/.pip\") (subpath \"/Users/ascend/.gemrc\") (subpath \"/Users/ascend/.curlrc\") (subpath \"/Users/ascend/.wgetrc\") (subpath \"/Users/ascend/.config/direnv\"))\n"
+  },
+  "specRefs": [
+    "arky-8.2.4-plan P-B2",
+    "T-2026-11-29-009",
+    "gnomon.md §15.5 work-check",
+    "G-AWK-01..05"
+  ],
+  "at": "2026-12-01T01:00:10.540Z"
+}

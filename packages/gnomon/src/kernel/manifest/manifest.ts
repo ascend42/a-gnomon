@@ -38,6 +38,12 @@
  *     `modns.<name>` namespace, never `approve` / `band:write`;
  *   - requires.egress: `none` or [{host, purpose}], Anthropic hosts refused
  *     (G-MAN-01), and never together with `provides.knowledge`;
+ *   - requires.loopback (founder TD, Constellation): at most LOOPBACK_PORTS_MAX distinct ports 1024..49151 (never the
+ *     ephemeral range the kernel's proxies use), only with provides.mcp, never with provides.knowledge or the
+ *     summary / usage read capabilities (the egress rules); a new port widens the manifest (surface `egress`);
+ *     an entry may instead be `{fromFile, key}` (founder TD, Constellation's random port): a relative path under the
+ *     OS app-data dir (checkLoopbackFromFile) whose JSON `key` the kernel reads at relay spawn (kernel/modhost/
+ *     loopback-file.ts; 1024..65535, fail closed); its card word is loopbackFileWord, a widening like a port;
  *   - provides.knowledge needs `knowledge:provide`.
  */
 import { createHash } from 'node:crypto';
@@ -108,6 +114,40 @@ export const MANIFEST_FORMAT_CURRENT = MANIFEST_FORMAT.current;
 export const MANIFEST_FORMATS_ACCEPTED: readonly number[] = MANIFEST_FORMAT.accepted;
 /** The version cap (semver, ≤ 64) and the prerelease bound (≤ 4 identifiers of ≤ 16 characters). */
 export const VERSION_MAX = 64;
+/** founder TD: requires.loopback lists at most this many ports */
+export const LOOPBACK_PORTS_MAX = 4;
+/**
+ * Founder TD (Constellation listens on a random port and records it in its connection file): a requires.loopback entry
+ * that names the port by file. `fromFile` is relative to the OS app-data dir (macOS `~/Library/Application Support`);
+ * `key` is the JSON key holding the port.
+ */
+export interface ManifestLoopbackFile {
+  fromFile: string;
+  key: string;
+}
+export type ManifestLoopback = number | ManifestLoopbackFile;
+const LOOPBACK_FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
+const LOOPBACK_FILE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+/** A loopback file path: 1..4 `/`-separated segments, each starting with a letter or digit (no `.`/`..`, no dot file), ≤ 128 characters. */
+export function checkLoopbackFromFile(rel: unknown): string | null {
+  if (typeof rel !== 'string' || rel.length === 0 || rel.length > 128) return 'not a path of 1..128 characters';
+  const segs = rel.split('/');
+  if (segs.length > 4) return 'more than 4 segments';
+  for (const g of segs) if (!LOOPBACK_FILE_SEGMENT.test(g) || g.endsWith('.') || g.endsWith(' ')) return `segment ${JSON.stringify(g)} is not allowed`;
+  return null;
+}
+export function checkLoopbackFileKey(key: unknown): string | null {
+  return typeof key === 'string' && LOOPBACK_FILE_KEY.test(key) ? null : 'key must be a JSON key of 1..32 letters, digits or _';
+}
+/** The words on the install card and the widening surface: "localhost port from Constellation's connection.json". */
+export function loopbackFileWord(f: ManifestLoopbackFile): string {
+  const segs = f.fromFile.split('/');
+  return segs.length >= 2 ? `localhost port from ${segs[0]}'s ${segs[segs.length - 1]}` : `localhost port from ${f.fromFile}`;
+}
+/** The card / surface words of every requires.loopback entry: `localhost:<port>` or the file word. */
+export function loopbackWords(l: readonly ManifestLoopback[] | undefined): string[] {
+  return (l ?? []).map((e) => (typeof e === 'number' ? `localhost:${e}` : loopbackFileWord(e)));
+}
 const PROVIDES_KEYS = ['mcp', 'skills', 'agents', 'hooks', 'bands', 'steps', 'resolvers', 'blocks', 'oracles', 'tools', 'views', 'events', 'commands', 'keybindings', 'knowledge', 'offers'] as const;
 /** Knowledge entry names (not mod names; those are MOD_NAME_PATTERN). */
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -250,7 +290,8 @@ export interface ManifestV2 {
     /** the Desk (TD-2026-10-20-812): playbook offers, offer-spec:v1, at most OFFERS_PER_MOD_MAX */
     offers?: OfferSpecV1[];
   };
-  requires?: { capabilities?: string[]; egress?: 'none' | ManifestEgress[] };
+  /** loopback (founder TD): local ports a relayed MCP server may reach as `localhost:<port>` (1024..49151) */
+  requires?: { capabilities?: string[]; egress?: 'none' | ManifestEgress[]; loopback?: ManifestLoopback[] };
   config_schema?: Record<string, unknown>;
 }
 
@@ -753,7 +794,7 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
   });
 
   const requires = m.requires === undefined ? {} : obj(m.requires, 'requires');
-  closed(requires, ['capabilities', 'egress'], 'requires');
+  closed(requires, ['capabilities', 'egress', 'loopback'], 'requires');
   const caps = arr(requires.capabilities, 'requires.capabilities').map((c, i) => str(c, `requires.capabilities[${i}]`));
   for (const cap of caps) {
     if (NEVER_REQUESTABLE.includes(cap)) fail('CAPABILITY', `a manifest cannot request ${cap}`, { capability: cap });
@@ -782,6 +823,28 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
       str(o.purpose, `requires.egress[${i}].purpose`);
       const v = checkEgressHost(o.host);
       if (!v.ok) fail('EGRESS', v.why === 'anthropic' ? `egress to an Anthropic API host is refused (${v.host})` : `egress host ${v.host} is refused (${v.why})`, { host: v.host, why: v.why });
+    });
+  }
+  if (requires.loopback !== undefined) {
+    const ports = arr(requires.loopback, 'requires.loopback');
+    if (ports.length > LOOPBACK_PORTS_MAX) fail('EGRESS', `requires.loopback lists at most ${LOOPBACK_PORTS_MAX} ports`, { name });
+    if (!(m.provides as { mcp?: unknown[] } | undefined)?.mcp?.length) fail('EGRESS', 'requires.loopback needs provides.mcp (only a relayed MCP server reaches it)', { name });
+    if (knowledge.length > 0 || hasKnowledgeCap || caps.includes('paradigm.read:summary') || caps.includes('log.read:usage')) fail('EGRESS', 'this manifest cannot list loopback ports (the egress rules apply)', { name });
+    const seen = new Set<string>();
+    ports.forEach((p, i) => {
+      let k: string;
+      if (p !== null && typeof p === 'object' && !Array.isArray(p)) {
+        const o = p as Record<string, unknown>;
+        closed(o, ['fromFile', 'key'], `requires.loopback[${i}]`);
+        const why = checkLoopbackFromFile(o.fromFile) ?? checkLoopbackFileKey(o.key);
+        if (why) fail('EGRESS', `requires.loopback[${i}]: ${why}`, { name });
+        k = `file:${String(o.fromFile)}#${String(o.key)}`;
+      } else {
+        if (typeof p !== 'number' || !Number.isInteger(p) || p < 1024 || p > 49151) fail('EGRESS', `requires.loopback[${i}] must be a port 1024..49151 or {fromFile, key}`, { name });
+        k = String(p);
+      }
+      if (seen.has(k)) fail('EGRESS', `requires.loopback[${i}] repeats ${k}`, { name });
+      seen.add(k);
     });
   }
   // Aegis M1 (#ledger-mod): usage numbers (tokens, cache share, cost, compactions) plus a network path is an exfiltration
@@ -883,7 +946,7 @@ function surface(m: ManifestV2 | null): Record<WideningField, Set<string>> {
       ...(p.tools ?? []).flatMap((t) => t.effects.map((e) => `${t.name}:${e}`)),
       ...(p.commands ?? []).flatMap((c) => (Object.hasOwn(c, 'effects') && Array.isArray(c.effects) ? c.effects.map((e) => `cmd:${c.id}:${e}`) : [])),
     ]),
-    egress: new Set(Array.isArray(eg) ? eg.map((e) => checkEgressHost(e.host).host) : []),
+    egress: new Set([...(Array.isArray(eg) ? eg.map((e) => checkEgressHost(e.host).host) : []), ...loopbackWords(m?.requires?.loopback)]),
     capabilities: new Set(m?.requires?.capabilities ?? []),
     events: new Set(p.events ?? []),
     tools: new Set((p.tools ?? []).map((t) => t.name)),

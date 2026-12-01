@@ -15,15 +15,24 @@
  *   keys     one helper click key per app-bound connection (the per-connection connId, never unlockKeyOf's `udev:`),
  *            opened on the next decision only (never in the background) and logged approval.click.opened; dropped
  *            on conn.close, a session event, the mode going on or a failed sign, logged approval.click.revoked.
+ *   identity #wrapper-identity (8.2.4, TD-2026-11-30-560): with Touch ID off, the kernel asks the signed helper
+ *            (>= 1.12.0) whether the process at the other end of the wrapper channel is Gnomon.app by code identity
+ *            (wrapper.identity, no presence), at start() and again after every helper exit (the respawned helper takes
+ *            the channel afresh). Verified: the first app-bound connection that clicks (or asks to arm) arms the launch
+ *            with no password, logged approval.click.armed{via:'app-identity', connId, modeRowHash, wrapperCdhash}
+ *            BEFORE its first click key opens (the row names the connection, as every armed row does). Not verified,
+ *            or an older helper: wrapper.identity{ok:false, why} and arm() is exactly the password path. Touch ID on:
+ *            never asked.
  *   on       turning Touch ID back on is a narrowing: no presence, any human principal (GUI or CLI).
  *
  * The kernel picks the click path (the broker asks macClickRefusal and this module); the GUI never asks for it. A
  * failed click falls back to the normal presence path, never a silent approval.
  */
-import { canonicalJson, CLICK_UNLOCK_LASTS } from '@a-company/gnomon-contracts';
+import { canonicalJson, CLICK_UNLOCK_LASTS, type ClickArmedVia } from '@a-company/gnomon-contracts';
 import { KeyRing, signaturePreimage } from '../log/signer.js';
 import { presenceModeRowHash, PRESENCE_MODE_SCHEMA } from '../identity/decision-batch.js';
 import type { PresenceBinding, PresencePurpose, PresenceToken } from '../identity/presence.js';
+import type { WrapperIdentityAnswer } from '../identity/helper.js';
 
 export type ClickLog = (kind: string, payload: Record<string, unknown>, ids?: { connId?: string }) => Promise<void>;
 
@@ -34,6 +43,8 @@ export interface ClickHelperPort {
   clickOpen(connId: string, modeRowHash: string): Promise<{ keyId: string; publicKey: string; bounds: Record<string, unknown> }>;
   clickSign(connId: string, keyId: string, preimage: Buffer): Promise<string>;
   provePresence(purpose: PresencePurpose, binding: PresenceBinding, connId: string, prompt: string): Promise<PresenceToken>;
+  /** #wrapper-identity (helper 1.12.0): never throws; a port without it is an older helper (helper-old) */
+  wrapperIdentity?(): Promise<WrapperIdentityAnswer>;
 }
 
 /** What click mode reads off a connection. */
@@ -88,6 +99,15 @@ export class ClickMode {
   #rowHash: string | null = null;
   #cardId: string | null = null;
   #armed = false;
+  #armedVia: ClickArmedVia | null = null;
+  /** #wrapper-identity: the verified wrapper for THIS helper life (null = not verified) */
+  #identity: { cdhash: string } | null = null;
+  /** wrapper.identity was asked of this helper life (reset when the helper exits) */
+  #identityAsked = false;
+  #identityAsking: Promise<void> | null = null;
+  #identityArming: Promise<boolean> | null = null;
+  /** bumps on every helper exit: an answer from an earlier helper life is dropped */
+  #helperLife = 0;
   readonly #keys = new Map<string, { keyId: string }>();
   readonly ring = new KeyRing();
   #started = false;
@@ -102,9 +122,24 @@ export class ClickMode {
   }
 
   /** status.clickApprovals: what the GUI's switch, "Touch ID off" mark and arming prompt read. */
-  status(): { available: boolean; mode: 'on' | 'off'; armed: boolean; cardId: string | null } {
+  status(): { available: boolean; mode: 'on' | 'off'; armed: boolean; armedVia: ClickArmedVia | null; cardId: string | null } {
     // G-HON-03: no bare count here (the open keys are rows: approval.click.opened / revoked)
-    return { available: this.#helper !== null, mode: this.#mode, armed: this.#armed, cardId: this.#cardId };
+    return { available: this.#helper !== null, mode: this.#mode, armed: this.#armed, armedVia: this.#armed ? this.#armedVia : null, cardId: this.#cardId };
+  }
+
+  /**
+   * status for ONE connection: an app-bound connection of a launch whose wrapper the helper verified reads armed
+   * (via app-identity) even before its first click writes the armed row, so the GUI never shows the password prompt
+   * there. keyFor / arm write approval.click.armed before any click key opens.
+   */
+  statusFor(c: ClickConn): ReturnType<ClickMode['status']> {
+    const s = this.status();
+    return !s.armed && this.#identityArmable(c) ? { ...s, armed: true, armedVia: 'app-identity' } : s;
+  }
+
+  /** The verified wrapper's cdhash for this helper life (null = not verified). */
+  get wrapperCdhash(): string | null {
+    return this.#identity?.cdhash ?? null;
   }
 
   get off(): boolean {
@@ -137,6 +172,81 @@ export class ClickMode {
     this.#mode = 'off';
     this.#rowHash = m.rowHash;
     this.#cardId = found.cardId;
+    // #wrapper-identity: Touch ID is off, so ask now (the row lands at start, before any connection)
+    await this.#askIdentity();
+  }
+
+  /**
+   * Ask the helper (once per helper life, only while Touch ID is off) whether the wrapper is Gnomon.app by code
+   * identity, and log wrapper.identity. Fail closed: only an ok answer whose row was written counts.
+   */
+  async #askIdentity(): Promise<void> {
+    if (this.#mode !== 'off' || this.#identityAsked) return;
+    const h = this.#helper;
+    if (!h) return;
+    if (this.#identityAsking) return this.#identityAsking;
+    const life = this.#helperLife;
+    this.#identityAsking = (async () => {
+      const a: WrapperIdentityAnswer = typeof h.wrapperIdentity === 'function' ? await h.wrapperIdentity().catch((): WrapperIdentityAnswer => ({ ok: false, why: 'helper-error' })) : { ok: false, why: 'helper-old' };
+      if (life !== this.#helperLife) return; // the helper exited mid-ask: the next life asks again
+      this.#identityAsked = true;
+      if (!a.ok) {
+        await this.#o.log('wrapper.identity', { ok: false, why: a.why }).catch(() => undefined);
+        return;
+      }
+      try {
+        await this.#o.log('wrapper.identity', { ok: true, identifier: a.identifier, teamId: a.teamId, cdhash: a.cdhash, pid: a.pid });
+      } catch {
+        return; // unlogged: not verified
+      }
+      if (life === this.#helperLife) this.#identity = { cdhash: a.cdhash };
+    })().finally(() => {
+      this.#identityAsking = null;
+    });
+    return this.#identityAsking;
+  }
+
+  /** Could this connection be armed by the verified wrapper identity right now (no presence)? */
+  #identityArmable(c: ClickConn): boolean {
+    return this.#started && this.#helper !== null && this.#mode === 'off' && this.#rowHash !== null && this.#identity !== null && isAppBound(c);
+  }
+
+  /** Arm by the verified wrapper (no presence): the armed row is written first, then the launch is armed. */
+  async #armByIdentity(c: ClickConn): Promise<boolean> {
+    if (this.#armed) return true;
+    if (!this.#identityArmable(c)) return false;
+    if (this.#identityArming) return this.#identityArming;
+    const cdhash = this.#identity!.cdhash;
+    const rowHash = this.#rowHash!;
+    this.#identityArming = (async () => {
+      try {
+        await this.#o.log('approval.click.armed', { connId: c.connId, modeRowHash: rowHash, via: 'app-identity', wrapperCdhash: cdhash }, { connId: c.connId });
+      } catch {
+        return false;
+      }
+      // still the same switch and the same verified wrapper (a mode change or a helper exit mid-write disarms nothing it did not arm)
+      if (this.#mode !== 'off' || this.#rowHash !== rowHash || this.#identity?.cdhash !== cdhash) return false;
+      this.#armed = true;
+      this.#armedVia = 'app-identity';
+      return true;
+    })().finally(() => {
+      this.#identityArming = null;
+    });
+    return this.#identityArming;
+  }
+
+  /**
+   * The helper exited (§3.1): its verdict on the wrapper went with it. A launch armed by that verdict is disarmed until
+   * the respawned helper (asked again on the next click or arm) verifies the wrapper afresh; a password arm stays.
+   */
+  helperExited(): void {
+    this.#helperLife++;
+    this.#identity = null;
+    this.#identityAsked = false;
+    if (this.#armedVia === 'app-identity') {
+      this.#armed = false;
+      this.#armedVia = null;
+    }
   }
 
   async #forceOn(cause: 'row-missing' | 'helper-unreadable'): Promise<void> {
@@ -144,6 +254,7 @@ export class ClickMode {
     this.#mode = 'on';
     this.#rowHash = null;
     this.#armed = false;
+    this.#armedVia = null;
     await this.#o.log('approval.presence.mode', { mode: 'on', cause }).catch(() => undefined);
   }
 
@@ -160,6 +271,7 @@ export class ClickMode {
     // Aegis F5: the off card's root password also arms THIS launch, only when it was decided on an app-bound connection
     // (never a browser tab or the CLI, which cannot raise the card anyway)
     this.#armed = appBound;
+    this.#armedVia = appBound ? 'off-card' : null;
     if (appBound) await this.#o.log('approval.click.armed', { connId, modeRowHash: rowHash, via: 'off-card' }, { connId });
   }
 
@@ -172,6 +284,7 @@ export class ClickMode {
     this.#rowHash = null;
     this.#cardId = null;
     this.#armed = false;
+    this.#armedVia = null;
     await this.#o.log('approval.presence.mode', { mode: 'on', cause: 'human', ...(connId ? { connId } : {}) }, connId ? { connId } : {});
     return { mode: 'on' };
   }
@@ -187,20 +300,32 @@ export class ClickMode {
     if (this.#armed) return { armed: true };
     const h = this.#helper;
     if (!h) throw new ClickModeRefusal('no helper');
+    // #wrapper-identity: a verified Gnomon.app arms with no password; anything else is the password, exactly as before
+    await this.#askIdentity();
+    if (await this.#armByIdentity(c)) return { armed: true };
     await h.provePresence('click.arm', { action: 'click.arm', connId: c.connId, modeRowHash: this.#rowHash ?? '' }, c.connId, CLICK_ARM_PROMPT);
     this.#armed = true;
+    this.#armedVia = 'arm';
     await this.#o.log('approval.click.armed', { connId: c.connId, modeRowHash: this.#rowHash!, via: 'arm' }, { connId: c.connId });
     return { armed: true };
   }
 
-  /** Is a click possible on this connection now (mode off, armed, app-bound)? Opens nothing. */
+  /**
+   * Is a click possible on this connection now (mode off, app-bound, and armed, or armable by the wrapper identity:
+   * verified, or not yet asked of this helper life)? Opens nothing; keyFor asks and arms, or returns null.
+   */
   ready(c: ClickConn): boolean {
-    return this.#started && this.#helper !== null && this.#mode === 'off' && this.#armed && this.#rowHash !== null && isAppBound(c);
+    const mayArm = this.#armed || this.#identity !== null || (!this.#identityAsked && typeof this.#helper?.wrapperIdentity === 'function');
+    return this.#started && this.#helper !== null && this.#mode === 'off' && mayArm && this.#rowHash !== null && isAppBound(c);
   }
 
   /** The connection's click key, opened now if it has none (the next decision only). null = no click possible. */
   async keyFor(c: ClickConn): Promise<string | null> {
     if (!this.ready(c)) return null;
+    if (!this.#armed) {
+      await this.#askIdentity();
+      if (!(await this.#armByIdentity(c))) return null; // not verified: the presence path decides
+    }
     const have = this.#keys.get(c.connId);
     if (have) return have.keyId;
     const h = this.#helper!;
@@ -329,7 +454,7 @@ export class PresenceModeRequests {
   }
 
   status(c: ClickConn): Record<string, unknown> {
-    return { ...this.#d.click.status(), appBound: isAppBound(c), pendingCard: this.#open };
+    return { ...this.#d.click.statusFor(c), appBound: isAppBound(c), pendingCard: this.#open };
   }
 
   async request(asker: PresenceModeAsker, payload: unknown): Promise<unknown> {

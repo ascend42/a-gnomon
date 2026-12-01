@@ -23,14 +23,50 @@ export interface ClickApprovalsView {
   /** this page is the Gnomon app (an app-bound connection) */
   appBound: boolean;
   pendingCard: string | null;
+  /** status.clickApprovals.armedVia: `app-identity` (the signed app was checked: no password) or the password path */
+  armedVia?: string | null;
+  /** #wrapper-identity: the latest wrapper.identity{why} (why the app was not checked), or null */
+  identityWhy?: string | null;
 }
 
-const NONE: ClickApprovalsView = Object.freeze({ available: false, off: false, armed: false, appBound: false, pendingCard: null });
+const NONE: ClickApprovalsView = Object.freeze({ available: false, off: false, armed: false, appBound: false, pendingCard: null, armedVia: null, identityWhy: null });
 
-export function clickApprovalsOf(status: Record<string, unknown> | null | undefined): ClickApprovalsView {
+/** Luna 8.2.4 §5: wrapper.identity{why} as plain words (the code never shows). */
+export const IDENTITY_REASON: Readonly<Record<string, string>> = Object.freeze({
+  'no-channel': 'Gnomon wasn’t opened as the app',
+  'helper-old': 'the Gnomon helper is out of date · next: update Gnomon',
+  'dev-identifier': 'this is a dev build',
+  'ad-hoc': 'this copy isn’t the signed Gnomon app',
+  'requirement-failed': 'this copy isn’t the signed Gnomon app',
+  'runtime-flags': 'this copy isn’t the signed Gnomon app',
+  entitlements: 'this copy isn’t the signed Gnomon app',
+  'pid-mismatch': 'the app that started Gnomon couldn’t be confirmed',
+  orphaned: 'the app that started Gnomon couldn’t be confirmed',
+  'ppid-changed': 'the app that started Gnomon couldn’t be confirmed',
+  'helper-error': 'the Gnomon helper didn’t answer',
+});
+export function identityReason(why: string | null | undefined): string | null {
+  return why ? (IDENTITY_REASON[why] ?? null) : null;
+}
+
+/** The latest wrapper.identity row's why (null when it verified, or none was written), from the kernel's rows. */
+export function identityWhyOf(rows: ReadonlyArray<{ kind: string; payload?: unknown }>): string | null {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.kind !== 'wrapper.identity') continue;
+    const p = r.payload && typeof r.payload === 'object' ? (r.payload as Record<string, unknown>) : {};
+    return p.ok === true ? null : typeof p.why === 'string' ? p.why : null;
+  }
+  return null;
+}
+
+export const APP_IDENTITY_VALUE = 'on · signed Gnomon app checked';
+export const APP_IDENTITY_HOW = 'Gnomon checks that this is the signed Gnomon app each time it starts, so approving is one click with no password. Locking the Mac pauses clicks; unlocking it resumes them.';
+
+export function clickApprovalsOf(status: Record<string, unknown> | null | undefined, identityWhy: string | null = null): ClickApprovalsView {
   const c = status && typeof status.clickApprovals === 'object' && status.clickApprovals !== null ? (status.clickApprovals as Record<string, unknown>) : null;
   if (!c) return NONE;
-  return { available: c.available === true, off: c.mode === 'off', armed: c.armed === true, appBound: c.appBound === true, pendingCard: typeof c.pendingCard === 'string' ? c.pendingCard : null };
+  return { available: c.available === true, off: c.mode === 'off', armed: c.armed === true, appBound: c.appBound === true, pendingCard: typeof c.pendingCard === 'string' ? c.pendingCard : null, armedVia: typeof c.armedVia === 'string' ? c.armedVia : null, identityWhy };
 }
 
 /** The request a switch press or the arming ask sends (log.append). */
@@ -77,7 +113,15 @@ export function clickApprovalRows(v: ClickApprovalsView): SettingRow[] {
   else if (!v.off && !v.appBound) rows.push({ kind: 'readonly', id: 'touchid-approvals', label, value: 'on', how: 'Turn it off from the Gnomon app; a browser tab never approves by click.' });
   else rows.push({ kind: 'toggle', id: 'touchid-approvals', label, run: v.off ? CLICK_RUNS.on : CLICK_RUNS.off, on: !v.off, note: v.off ? 'Off: in the Gnomon app, approving a card is one click. Turning it back on needs no password.' : 'Turning this off asks for your password once. Installs, grants, API tokens, pairing and loop trust always ask.' });
   if (v.off && v.appBound) {
-    rows.push(v.armed ? { kind: 'readonly', id: 'click-armed', label: 'One-click approving', value: 'on until you quit Gnomon', how: UNLOCK_LASTS } : { kind: 'action', id: 'click-armed', label: 'One-click approving · locked', run: CLICK_RUNS.arm, note: 'Unlock with your password; lasts until you quit Gnomon' });
+    // Luna 8.2.4 §5: the app-identity arm says so; the password fallback names why the app was not checked
+    const reason = identityReason(v.identityWhy);
+    rows.push(
+      v.armed && v.armedVia === 'app-identity'
+        ? { kind: 'readonly', id: 'click-armed', label: 'One-click approving', value: APP_IDENTITY_VALUE, how: APP_IDENTITY_HOW }
+        : v.armed
+          ? { kind: 'readonly', id: 'click-armed', label: 'One-click approving', value: 'on until you quit Gnomon', how: reason ? `${UNLOCK_LASTS} Each launch asks for your password once: ${reason}.` : UNLOCK_LASTS }
+          : { kind: 'action', id: 'click-armed', label: 'One-click approving · locked', run: CLICK_RUNS.arm, note: `Unlock with your password; lasts until you quit Gnomon${reason ? ` · ${reason}` : ''}` },
+    );
   }
   return rows;
 }

@@ -105,6 +105,69 @@ prompt-free half and records `partial`.
 
 `GNOMON_PROBE_ADHOC=1` forces ad-hoc signing everywhere. This is the half an agent can run.
 
+## 8.2.4: the security-build probes (arky-8.2.4-plan.md)
+
+- **P-B2 `p-work-check`** (blocks B1, `#work-check`; agent-runnable, darwin):
+  `node packages/gnomon/probes/run.mjs p-work-check --timeout 600000`. A first-cut default-deny work-check SBPL
+  lives in the probe (`workCheckSbpl`). It starts with no mach-lookup and the plan's read list, runs `npm test` and
+  `node --test` in a tmp fixture repo and `npx --no-install tsc --noEmit` in gnomon-contracts (worktree = second root),
+  reads the kernel's sandbox deny lines (`log show`, process == kernel), and adds only what a failing run was denied.
+  Then it checks every refusal in the plan (network, credential reads, O_APPEND on rc files, writes outside the roots
+  and to `package.json`, launchers, a LaunchServices `bootstrap_look_up`, `security`). Finding (macOS 15, node 26,
+  npm 11): all three pass with NO mach-lookup and NO read beyond the plan's list. The kernel's deny reporting is
+  rate-limited, so `survivedDenies` is a sample; the profile's own control (`log_capture_sees_denies`) proves the
+  capture is live. `~/.aws` is absent on the dev Mac, so its read is ENOENT, flagged in `evidence.absentPaths`.
+- **P-B1 `p-nested-sbx`** (does not block 8.2.4; agent-runnable): `node packages/gnomon/probes/run.mjs p-nested-sbx`.
+  Applies a second sandbox inside an `(allow default)` one and inside the real session profile (src's
+  `sessionProfileSbpl` via tsx; dist bundles but does not export it). `pass` = measured; the finding is
+  `evidence.nestingWorks`. Finding (macOS 15.x): REFUSED both times, rc 71, `sandbox_apply: Operation not
+  permitted`; each outer profile alone runs (controls). A Bash-transparent rewrite in 8.3 is not available.
+- **P-A1 `p-taint-stream`** (blocks A1, session taint; agent-runnable, one short haiku turn on the subscription):
+  `node packages/gnomon/probes/run.mjs p-taint-stream --timeout 600000`. Real pinned `claude` with the adapter's
+  stream flags; the model runs one WebSearch and one Agent whose subagent runs one WebFetch. Records tool names, ids,
+  parent ids and line order only. Finding (2.1.33x): (a) subagent tool_use lines carry `parent_tool_use_id` = the
+  Agent call's id; (b) their tool_result lines carry the matching `tool_use_id` and the same parent; (c) WebSearch
+  emits a tool_result. Also: the Agent call returned at once (a background subagent) BEFORE its subagent's WebFetch
+  result, and the web tools were loaded through ToolSearch first. So taint must key on the subagent's own result
+  lines; the "taint on the parent Agent result" fallback would fire before the fetch.
+- **`p-taint-sources`** (8.2.5 taint arc phase 0, gnomon-taint/arky-plan §7; agent-runnable, four short haiku turns):
+  `node packages/gnomon/probes/run.mjs p-taint-sources --timeout 600000`. Probe-local plugin skill, probe-local stdio
+  MCP server (`echo-mcp.mjs`), `gh issue view` + `curl`, one Agent. Finding (2.1.333): (a) `Skill` input is
+  `{skill: "<plugin>:<name>"}`; its tool_result is only `Launching skill: …`; the BODY arrives in a following user
+  line (stream: `isSynthetic: true`, has `uuid`, no `parent_tool_use_id`; transcript: `isMeta: true` with
+  `sourceToolUseID` = the Skill call's id); (b) `gh`/`curl` results are ordinary Bash tool_results with the
+  tool_use id; (c) MCP tools are `mcp__<server>__<tool>`, same name in `can_use_tool`; (d) subagent tool_use lines
+  carry `parent_tool_use_id` = the Agent call, whose input holds `subagent_type`; (e) every main-chain stream line
+  carries `uuid`. A background Agent gives a second `result` line when it ends.
+- **`p-rewind-at`** (8.2.5 rewind, gnomon-taint/arky-plan §3e; FOUNDER-RUN on the subscription, never CI; agent-run
+  once on 2.1.333): `cd packages/gnomon && npm run build && node probes/run.mjs p-rewind-at --timeout 900000`.
+  Generated session profile + adapter argv + the p-resume candidate allow for `~/.claude/projects`, haiku, a temp git
+  repo. Step 6 installs `@anthropic-ai/claude-agent-sdk@0.3.333` (`--ignore-scripts`) in a scratch dir under
+  `os.tmpdir()` (or `P_REWIND_SDK_DIR`), records `npm audit`, then deletes it; `P_REWIND_SKIP_SDK=1` skips it.
+  Finding (2.1.333): all of Q-a..Q-h pass. The hidden `--resume-session-at <uuid>` works with `--resume A
+  --fork-session --session-id B`: init carries B, the answer is APPLE only, A.jsonl is byte-identical, and B's
+  transcript holds no line from after the anchor. Anchoring at a mid-turn tool_result line works (no orphan error).
+  Stream uuids equal transcript uuids with identical `message.content`. The SDK `forkSession` (F1) also works and
+  audits at 0, so it stays a fallback only.
+- **P-C1 `p16-wrapper-peertoken`** (blocks C1-C3, wrapper code identity). FOUNDER-RUN for `pass`; ad-hoc gives
+  `partial`. Builds three parts into a private tmp dir: `wrapper-probe.rs` (std-only `rustc`, the Gnomon.app stand-in,
+  identifier `gnomon.wrapper.probe`, hardened runtime; it makes the channel with `UnixStream::pair()`), the probe SEA
+  (`scripts/build-sea.mjs` pipeline, `gnomon.kernel.probe`, main `probe-main.cjs`) and `WrapperProbe.swift` (the
+  helper 1.12.0 `WrapperIdentity` stand-in, spawned with fd 3 = the channel). Negatives: a python3 parent with its own
+  socketpair, an ad-hoc copy of the app, and the app exiting first (orphan). Ad-hoc finding (macOS 15.7): a, b, e and
+  the mechanism of c/d hold. The token pid on fd 3 is the app; the SEA's ppid matches and stays stable; fd 3 is
+  closed after the one read. After the app exits, `LOCAL_PEERTOKEN` itself fails with ENOTCONN, before the ppid check.
+  The signed run (founder, in a terminal, on the Mac with the Developer ID in the login keychain):
+
+      node packages/gnomon/probes/run.mjs p16-wrapper-peertoken --timeout 900000
+
+  No env var is needed. The identity is `Developer ID Application: Matthew Canoy (SW4BMQ8PNL)`, found by
+  `security find-identity` (`_shared/signing.mjs`). The SEA is signed by `build-sea.mjs`'s `resolveSigning('auto')`,
+  which refuses when there is more than one such identity. Leave `GNOMON_PROBE_ADHOC` UNSET (`=1` forces the ad-hoc
+  half). `rustc` comes from `$RUSTC`, `~/.cargo/bin` or Homebrew. A signed `pass` also requires `c_positiveAccepted`:
+  the helper's full verdict (hardened runtime, not ad-hoc, no bad entitlements) accepts the probe app. Commit the
+  result file it writes.
+
 ## P09: Safari by hand
 
 Open `p09-ed25519-matrix/safari.html` in real Safari (File > Open File). It

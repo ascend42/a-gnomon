@@ -27,6 +27,9 @@
 //
 // Ops, protocol gnomon-helper:v2 (Protocol.swift for the wire format and bounds; Server.swift):
 //   info                                      → {version, protocol, pid, signing, unlocks, arms}
+//   wrapper.identity                          → {identity: {ok:true, identifier, teamId, cdhash, pid} | {ok:false, why}}
+//                                               (1.12.0, G-HLP-05/06: caller-checked; is the kernel the child of the
+//                                               signed Gnomon.app? WrapperIdentity.swift)
 //   key.list                                  → {keys: [{gen, key}]}
 //   key.create  {key, gen, rotate?}           → {publicKey}   (refuses `exists`; refuses `other-generation`
 //                                               when a key of another gen exists, unless `rotate` carries
@@ -75,6 +78,10 @@ func isSandboxed() -> Bool {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
+// 1.12.0 (G-HLP-06): first thing in `serve`, take the wrapper channel's peer token from fd 3 and close it
+// (WrapperIdentity.swift); never read. Every other mode leaves fd 3 alone and answers wrapper.identity no-channel.
+let wrapperCapture: WrapperChannelCapture? = arguments.first == "serve" ? WrapperChannelCapture.takeFd3() : nil
+
 if arguments.contains("--version") || arguments.contains("-v") {
     print("gnomon-helper \(gnomonHelperVersion)")
     exit(0)
@@ -87,7 +94,7 @@ if isSandboxed() {
     exit(3)
 }
 
-let server = Server()
+let server = Server(wrapper: wrapperCapture.map { SystemWrapperProbe($0) } ?? NoWrapperChannel())
 
 switch arguments.first {
 case "serve":

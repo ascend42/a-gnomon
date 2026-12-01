@@ -106,3 +106,20 @@ export function requireE2e(ok: boolean, what: string): void {
     });
   });
 }
+
+/**
+ * #outside-text-choice (C5): rigs written before the choice existed test what happens AFTER Continue. This answers every
+ * outside-text card with voice's Continue (the one decision voice may take; no signature, no presence), so those tests
+ * keep their meaning. Returns a stop function (push it on the rig's cleanup list).
+ */
+export function autoContinue(broker: { cards(): Array<{ cardId: string; kind: string; state: string }>; approve(ctx: never, p: never): Promise<unknown> }, voice = 'p:abcdefgh/voice'): () => Promise<void> {
+  const seen = new Set<string>();
+  const t = setInterval(() => {
+    for (const c of broker.cards()) {
+      if (c.kind !== 'outside-text' || c.state !== 'pending' || seen.has(c.cardId)) continue;
+      seen.add(c.cardId);
+      void broker.approve({ connId: 'conn:voice', principal: voice, principalClass: 'voice', credential: 'gui' } as never, { cardId: c.cardId, decision: 'continue' } as never).catch(() => undefined);
+    }
+  }, 2);
+  return async () => clearInterval(t);
+}

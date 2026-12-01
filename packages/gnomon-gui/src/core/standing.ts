@@ -22,7 +22,14 @@ export const STANDING_TUPLE_TEXT: Readonly<Record<StandingTuple, string>> = Obje
   'voice.widen': 'opened the mic past Talk (Dictate, Send word, Pieces)',
   'voice-arm:allow': 'armed voice approvals',
   'daemon-stop:restart': 'restarted Gnomon (same build)',
+  'mode.loosen:auto-work': 'switched a folder to auto-work',
 });
+/**
+ * Aegis 8.2.4 M5: the default "today's grant" bundle leaves out mode.loosen:auto-work. Pre-approving auto-work entry is
+ * a deliberate act (F2), so it is added only when the human opts in (`grantRequest(repo, { autoWork: true })`).
+ */
+export const AUTO_WORK_TUPLE: StandingTuple = 'mode.loosen:auto-work';
+const OFFERED_TUPLES: readonly StandingTuple[] = Object.freeze(STANDING_TUPLES.filter((t) => t !== AUTO_WORK_TUPLE));
 
 /** Card kinds a standing grant can cover (the kernel decides exactly; this only chooses when to offer). */
 export const OFFER_KINDS: ReadonlySet<string> = new Set(['strictness', 'permission', 'voice-arm', 'daemon-stop']);
@@ -120,8 +127,8 @@ export function shouldOffer(pendingKinds: Iterable<string>, view: StandingView, 
   return false;
 }
 
-export function grantRequest(repo: string | null): { kind: 'request.grant.standing'; payload: { tuples: StandingTuple[]; repos: string[] } } {
-  return { kind: 'request.grant.standing', payload: { tuples: [...STANDING_TUPLES], repos: repo ? [repo] : [] } };
+export function grantRequest(repo: string | null, o: { autoWork?: boolean } = {}): { kind: 'request.grant.standing'; payload: { tuples: StandingTuple[]; repos: string[] } } {
+  return { kind: 'request.grant.standing', payload: { tuples: [...OFFERED_TUPLES, ...(o.autoWork === true ? [AUTO_WORK_TUPLE] : [])], repos: repo ? [repo] : [] } };
 }
 
 export function revokeRequest(grantId: string): { kind: 'request.grant.standing.revoke'; payload: { grantId: string } } {

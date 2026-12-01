@@ -83,6 +83,8 @@ export function parseRunModesSection(section: unknown): { default: RunMode | nul
   const s = section as Record<string, unknown>;
   if (Object.keys(s).some((k) => k !== 'default')) return null;
   if (s.default === undefined || s.default === null) return { default: null };
+  // 8.2.4:approvals (TD-2026-11-30-560 F2): auto-work is opt-in per repo or session, never the config default
+  if (s.default === 'auto-work') return null;
   return typeof s.default === 'string' && (RUN_MODES as readonly string[]).includes(s.default) ? { default: s.default as RunMode } : null;
 }
 

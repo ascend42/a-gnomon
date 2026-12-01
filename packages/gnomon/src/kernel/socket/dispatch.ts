@@ -415,6 +415,8 @@ export interface HumanRequestPort {
     set(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     status(): Record<string, unknown>;
   };
+  /** 8.2.4 (#auto-work): status.autoWork{available, families, npx, modeRefs} (human class) */
+  autoWork?: () => Record<string, unknown>;
   /** TD-2026-10-20-086 F6 (#standing-grant): request.grant.standing / .revoke from the human; status.standing */
   standing?: {
     request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; deviceId?: string }, payload: unknown): Promise<unknown>;
@@ -472,6 +474,25 @@ export interface HumanRequestPort {
     /** status.rules (the human class only): every standing rule, its state on the kernel clock, the presets */
     status?(): Record<string, unknown>;
   };
+  /**
+   * 8.2.4 taint arc (#intake, §3.4.5): request.session.outside{hsid} from the human on a gui or device connection ONLY
+   * (the asker stamped here): the full outside-text ledger of a session the asker owns. Dispatcher-only.
+   */
+  sessionOutside?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown) => Promise<unknown>;
+  /**
+   * 8.2.4 taint arc (#session-reset, ^session-reset-gate, §3.4.4): request.session.reset{hsid, via, notes?, include?,
+   * shownHash?} from the human on a gui or device connection ONLY. `decide` is the connection's broker context: the
+   * Restart press decides the session-reset card in place (Luna A4). Dispatcher-only.
+   */
+  sessionReset?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; decide: Parameters<ApprovalPort['approve']>[0] }, payload: unknown) => Promise<unknown>;
+  /** #session-reset (Luna A1, ^session-reset-gate): request.session.back{hsid} — Back from the reset review; no presence (it narrows) */
+  sessionBack?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown) => Promise<unknown>;
+  /**
+   * #file-review (8.2.4 D6, ^file-review-gate): request.file.marks{repo?} (the live marks with diffs), request.file.review
+   * {items, shownHash} and request.paradigm.review{items} (one cached-presence press bound to the list). Human on gui or
+   * device only. Dispatcher-only.
+   */
+  fileReview?: (kind: 'request.file.marks' | 'request.file.review' | 'request.paradigm.review', asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; decide: Parameters<ApprovalPort['approve']>[0] }, payload: unknown) => Promise<unknown>;
   sessionNames?: {
     rename(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     namesFor(principal: string): Array<{ hsid: string; name: string }>;
@@ -673,6 +694,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       ...(o.requests && cls === 'human' ? { runModes: o.requests.status() } : {}),
       ...(o.requests?.strictness && cls === 'human' ? { strictness: o.requests.strictness.status() } : {}),
       ...(o.requests?.standing && cls === 'human' ? { standing: o.requests.standing.status() } : {}),
+      ...(o.requests?.autoWork && cls === 'human' ? { autoWork: o.requests.autoWork() } : {}),
       // 8.0:session-rename: the names of THIS human's sessions (display text; the GUI folds session.renamed rows too)
       ...(o.requests?.sessionNames && cls === 'human' && s.principal ? { sessionNames: o.requests.sessionNames.namesFor(s.principal) } : {}),
       // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction
@@ -1092,6 +1114,48 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
           throw asRpcRefusal(err);
         }
       }
+      // 8.2.4 taint arc (#intake): the human reads a session's outside-text ledger (gui/device human connections only)
+      if (pa?.kind === 'request.session.outside' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionOutside) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.sessionOutside({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 taint arc (#session-reset): preview or commit a restart from a checkpoint (gui/device human connections only)
+      if (pa?.kind === 'request.session.reset' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionReset) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          return await o.requests.sessionReset({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 taint arc (#session-reset, Luna A1): Back from the reset review (gui/device human connections only; no presence)
+      if (pa?.kind === 'request.session.back' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionBack) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.sessionBack({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 D6 (#file-review, ^file-review-gate): the live marks, and the human's review of them (gui/device human only)
+      if ((pa?.kind === 'request.file.marks' || pa?.kind === 'request.file.review' || pa?.kind === 'request.paradigm.review') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.fileReview) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          return await o.requests.fileReview(pa.kind, { connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
       // 8.2:session-hide: the human removes a session from the sidebar (gui/device human connections only, stamped by connId)
       if (pa?.kind === 'request.session.hide' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionNames?.hide) {
         const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
@@ -1113,7 +1177,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         }
       }
       // #mcp-servers (T-2026-10-23-003): the human turns their own MCP servers on or off (gui/device human only)
-      if ((pa?.kind === 'request.mcp.enable' || pa?.kind === 'request.mcp.disable' || pa?.kind === 'request.mcp.paradigm.stage' || pa?.kind === 'request.mcp.trust') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.mcp) {
+      if ((pa?.kind === 'request.mcp.enable' || pa?.kind === 'request.mcp.disable' || pa?.kind === 'request.mcp.paradigm.stage' || pa?.kind === 'request.mcp.trust' || pa?.kind === 'request.mcp.outside') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.mcp) {
         const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {

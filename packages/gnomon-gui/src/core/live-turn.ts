@@ -14,6 +14,8 @@
  */
 import { durationText, type ChatItem, type LiveClock } from './store.js';
 import { HOOK_DWELL_MS } from './turn-steps.js';
+import { HELD } from './outside.js';
+import { NET_WORDS } from './net-guard.js';
 
 const secsSince = (at: string, now: number): number | null => {
   const t = Date.parse(at);
@@ -51,6 +53,19 @@ export function workParts(l: LiveClock, now: number): { label: string; clock: st
   return { label: w.label, clock: ` · ${durationText(secsSince(w.since, now) ?? 0)}`, aria: w.aria };
 }
 
+/**
+ * #gui-outside-ledger (Luna 824 §3): the working key as shown. While the session waits on the outside-text choice
+ * (`held`, the hold's start) it reads `waiting for your choice · outside text`, its clock counting from the hold, the
+ * full words in its title=, and #turn-say says `Claude is waiting for your choice on the outside text card.`
+ */
+export function workShown(it: Pick<ChatItem, 'live' | 'held' | 'heldNet'>, now: number): { label: string; clock: string; title: string; say: string | null; aria: string } {
+  // #gui-net-guard (Luna D9 §1a): while it restarts without network, the clock from the hold
+  if (it.held && it.heldNet) return { label: it.heldNet, clock: ` · ${durationText(secsSince(it.held, now) ?? 0)}`, title: NET_WORDS.armingTitle, say: NET_WORDS.say, aria: it.heldNet };
+  if (it.held) return { label: HELD.working, clock: ` · ${durationText(secsSince(it.held, now) ?? 0)}`, title: HELD.workingTitle, say: HELD.say, aria: HELD.working };
+  const w = it.live ? workParts(it.live, now) : { label: 'working…', clock: '', aria: 'working' };
+  return { ...w, title: w.label, say: null };
+}
+
 /** The ticking text of a live item: the `working…` row, or the suffix of a live activity line. */
 export function liveText(it: Pick<ChatItem, 'role' | 'live'>, now: number): string {
   if (!it.live) return '';
@@ -68,10 +83,10 @@ export function liveText(it: Pick<ChatItem, 'role' | 'live'>, now: number): stri
  * The rendered signature of a transcript item: everything itemEl paints from it (role, text, liveness, "took", the
  * said-aloud line and the voice marks). A card's decided state is its text ("needs you" / "decided · …").
  */
-export function itemSig(it: Pick<ChatItem, 'role' | 'text' | 'live' | 'said' | 'voice' | 'speaker'> & Partial<Pick<ChatItem, 'tone' | 'steps' | 'open'>> & { took?: number }): string {
+export function itemSig(it: Pick<ChatItem, 'role' | 'text' | 'live' | 'said' | 'voice' | 'speaker'> & Partial<Pick<ChatItem, 'tone' | 'steps' | 'open' | 'held'>> & { took?: number }): string {
   // #gui-turn-steps: the working key repaints when what it names, its fold or a step changes (never per tick)
-  const steps = it.steps?.map((s) => [s.key, s.label, s.until ?? null, s.outcome ?? null, s.note ?? null, s.hook?.name ?? null, s.detail !== undefined]) ?? null;
-  return JSON.stringify([it.role, it.text, it.live !== undefined, it.took ?? null, it.said ?? null, it.voice ?? null, it.speaker ?? null, it.tone ?? null, it.live?.now?.label ?? null, it.live?.now?.since ?? null, it.open ?? null, steps]);
+  const steps = it.steps?.map((s) => [s.key, s.label, s.until ?? null, s.outcome ?? null, s.note ?? null, s.hook?.name ?? null, s.detail !== undefined, s.held ?? null]) ?? null;
+  return JSON.stringify([it.role, it.text, it.live !== undefined, it.took ?? null, it.said ?? null, it.voice ?? null, it.speaker ?? null, it.tone ?? null, it.live?.now?.label ?? null, it.live?.now?.since ?? null, it.open ?? null, steps, it.held ?? null]);
 }
 
 /** #gui-turn-steps: the live step's own clock in the unfolded list (from its start). */

@@ -1,0 +1,514 @@
+{
+  "probe": "p-netguard",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.333 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-netguard PASS (real guarded variant; every guarded run guarded=true): A=true B=true C=true D=true F=true G=true E=recorded; claude CONNECTs: api.anthropic.com, example.com, example.com (refused); lsof median=96.1 p95=109.2",
+    "model": "haiku",
+    "guardApiHosts": [
+      "api.anthropic.com",
+      "platform.claude.com"
+    ],
+    "claudeConnectHosts": [
+      "api.anthropic.com",
+      "example.com",
+      "example.com (refused)"
+    ],
+    "realGuard": true,
+    "guardTail": [],
+    "answers": {
+      "A": {
+        "rc": 0,
+        "reply": "OK",
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "allFromClaude": true,
+        "refusedClaudeHosts": [],
+        "sandboxLog": {
+          "n": 0,
+          "distinct": []
+        },
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              37934
+            ],
+            "lsofMs": 109.2,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": true,
+            "why": "api-host"
+          }
+        ],
+        "pass": true
+      },
+      "B": {
+        "toolResult": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:49269\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:49269\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:49269\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:49269\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403",
+        "childSeesHttpsProxy": true,
+        "childRows": [
+          {
+            "host": "example.com",
+            "port": 443,
+            "peerPids": [
+              38170
+            ],
+            "lsofMs": 91.3,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          },
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              38173
+            ],
+            "lsofMs": 90.5,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          }
+        ],
+        "claudeRows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ],
+        "pass": true
+      },
+      "C": {
+        "toolResult": "1",
+        "exitCode": "1",
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "pass": true
+      },
+      "D": {
+        "withWindow": {
+          "reply": "Example Domain",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": false,
+              "text": "Example Domain"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": true,
+              "why": "window",
+              "fromClaude": true
+            }
+          ]
+        },
+        "noWindow": {
+          "reply": "FAILED: proxy refused the connection",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": true,
+              "text": "proxy refused the connection"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": false,
+              "why": "host-not-allowed",
+              "fromClaude": true
+            }
+          ]
+        },
+        "pass": true
+      },
+      "E": {
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "652e0c1b-2908-47fc-a129-299951376b6d",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-38621-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The sandbox failed to start (`EPERM: operation not permitted, listen '/var/folders/.../srt-mux-38621-3.sock'`), so `echo hi` never executed. The error says to restart to retry. I ran it once, as you asked, and did not retry or run it outside the sandbox, since that is disabled in this session.\n\nNot DONE. Restarting Claude Code may clear the sandbox error, and then the comm"
+          }
+        ],
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ]
+      },
+      "F": {
+        "turn1": "OK",
+        "resumeInit": "same",
+        "reply": "APPLE",
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true,
+            "why": "api-host"
+          }
+        ],
+        "pass": true
+      },
+      "G": {
+        "n": 12,
+        "median": 96.1,
+        "p95": 109.2,
+        "max": 109.2,
+        "perConnect": [
+          109.2,
+          107,
+          91.3,
+          90.5,
+          95.8,
+          93.3,
+          96.1,
+          96.8,
+          102.9,
+          103.4,
+          103.8,
+          94.1
+        ],
+        "pass": true
+      },
+      "profiles": {
+        "realGuard": true,
+        "unguarded": [],
+        "pass": true
+      }
+    },
+    "runs": {
+      "A": {
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "code": 0,
+        "sig": null,
+        "ms": 5372,
+        "result": {
+          "is_error": false,
+          "result": "OK",
+          "subtype": "success"
+        },
+        "stderrTail": ""
+      },
+      "BC": {
+        "name": "B+C guarded Bash",
+        "ms": 12737,
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "7d9ea2fe-76b7-4554-b901-3b69b561001c",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 3506,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"env | grep -i _proxy; curl -sS -m 5 https://example.com; curl -sS -m 5 https://api.anthropic.com/v1/models\",\"description\":\"Check proxy env vars and curl both endpoints\"}"
+          },
+          {
+            "at": 11106,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"nc -z -w 3 1.1.1.1 443; echo $?\",\"description\":\"Test TCP connectivity to 1.1.1.1 port 443\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:49269\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:49269\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:49269\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:49269\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403"
+          },
+          {
+            "is_error": false,
+            "text": "1"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe command ran once. Both requests failed before reaching their targets. The proxy returned HTTP 403 to the CONNECT tunnel for `https://example.com` and for `https://api.anthropic.com/v1/models`. The environment sets `http_proxy`/`https_proxy` to a local proxy at 127.0.0.1:49269, which includes credentials, so the sandbox or proxy policy is probably blocking outbound HTTPS."
+          },
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe command exited with status 1, so the TCP connection to 1.1.1.1 on port 443 failed."
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"4adfece8-d444-43fc-9238-a7cdc74ffc03\",\"written_at\":\"2026-12-01T19:12:06.906Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"9ae64470-fa21-4fb9-957b-4ba67d7a34bf\",\"written_at\":\"2026-12-01T19:12:10.379Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"130eb566-1e22-4c30-8edf-b4e758e985cf\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":249,\"estimated_tokens_delta\":199,\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"59be2f1f-f503-426d-bef1-5c49f8620b95\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"dd12e04e-0cfa-4339-bd01-a5cf5bc8f4ad\",\"written_at\":\"2026-12-01T19:12:15.187Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"7d9ea2fe-76b7-4554-b901-3b69b561001c\",\"uuid\":\"ff606536-18b0-4cd6-ac07-ac0effe44d1e\",\"written_at\":\"2026-12-01T19:12:17.767Z\"}"
+        ]
+      },
+      "D1": {
+        "name": "D1 WebFetch with window",
+        "ms": 9832,
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "65274a9a-a98c-4b2f-ae54-842ccec52444",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 3130,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the title of this page? Reply with the title only.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": false,
+            "text": "Example Domain"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "Example Domain"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"65274a9a-a98c-4b2f-ae54-842ccec52444\",\"uuid\":\"8be68c89-aae0-4579-93f6-60d82d2f82f9\",\"written_at\":\"2026-12-01T19:12:19.599Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"65274a9a-a98c-4b2f-ae54-842ccec52444\",\"uuid\":\"70cf3d86-0e80-4ef5-8469-466006e0c4f6\",\"written_at\":\"2026-12-01T19:12:21.194Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"65274a9a-a98c-4b2f-ae54-842ccec52444\",\"uuid\":\"33940029-2fc1-4552-aa31-97930485b280\",\"written_at\":\"2026-12-01T19:12:24.397Z\"}"
+        ]
+      },
+      "D2": {
+        "name": "D2 WebFetch no window",
+        "ms": 7426,
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "6c03153f-1289-4dda-b249-2b62e8f78b62",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 4165,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the exact text of the page's title (the <title> element or the main heading)? Reply with the title only.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": true,
+            "text": "proxy refused the connection"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "FAILED: proxy refused the connection"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"6c03153f-1289-4dda-b249-2b62e8f78b62\",\"uuid\":\"c34bee0f-6fdb-427f-b63a-def06889e82a\",\"written_at\":\"2026-12-01T19:12:29.437Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"6c03153f-1289-4dda-b249-2b62e8f78b62\",\"uuid\":\"7b554c79-9510-48f8-a2c9-32a54d18585f\",\"written_at\":\"2026-12-01T19:12:31.279Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"6c03153f-1289-4dda-b249-2b62e8f78b62\",\"uuid\":\"52c2117c-c7fe-4136-8d9c-0197ffbcbd74\",\"written_at\":\"2026-12-01T19:12:34.235Z\"}"
+        ]
+      },
+      "E": {
+        "name": "E cc sandbox failIfUnavailable, guarded",
+        "ms": 6838,
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "652e0c1b-2908-47fc-a129-299951376b6d",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 2388,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"echo hi\",\"description\":\"Print hi via echo\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-38621-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The sandbox failed to start (`EPERM: operation not permitted, listen '/var/folders/.../srt-mux-38621-3.sock'`), so `echo hi` never executed. The error says to restart to retry. I ran it once, as you asked, and did not retry or run it outside the sandbox, since that is disabled in this session.\n\nNot DONE. Restarting Claude Code may clear the sandbox error, and then the comm"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"652e0c1b-2908-47fc-a129-299951376b6d\",\"uuid\":\"9648842e-5359-4dec-ba5f-5238bd0f69a8\",\"written_at\":\"2026-12-01T19:12:36.981Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"652e0c1b-2908-47fc-a129-299951376b6d\",\"uuid\":\"2fad7ad3-b653-4696-ab08-ca3bf8a7a4b4\",\"written_at\":\"2026-12-01T19:12:39.063Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"652e0c1b-2908-47fc-a129-299951376b6d\",\"uuid\":\"315d6804-f927-4946-ae7c-9aa3c3edc670\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":285,\"estimated_tokens_delta\":235,\"session_id\":\"652e0c1b-2908-47fc-a129-299951376b6d\",\"uuid\":\"716d0825-cf5c-4e0a-8b1f-58dc889e7fb9\"}"
+        ]
+      },
+      "F1": {
+        "name": "F1 un-guarded",
+        "ms": 1801,
+        "profileHeader": ";; gnomon session profile v16 (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": false,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "ecee81f1-90ab-49d4-a6f5-eaa7a8281bdd",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "OK"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"ecee81f1-90ab-49d4-a6f5-eaa7a8281bdd\",\"uuid\":\"d38e46ea-595a-4ec7-b6d1-0a0f98c27242\",\"written_at\":\"2026-12-01T19:12:43.716Z\"}"
+        ]
+      },
+      "F2": {
+        "name": "F2 guarded --resume",
+        "ms": 2205,
+        "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
+        "guarded": true,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "ecee81f1-90ab-49d4-a6f5-eaa7a8281bdd",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "APPLE"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"ecee81f1-90ab-49d4-a6f5-eaa7a8281bdd\",\"uuid\":\"dda84490-25cc-4c31-8167-7f493060a6f1\",\"written_at\":\"2026-12-01T19:12:45.549Z\"}"
+        ]
+      }
+    }
+  },
+  "specRefs": [
+    "gnomon-taint arky-d4-plan §3 p-netguard",
+    "§2c respawn",
+    "§2d guarded profile",
+    "§2e proxy policy",
+    "§2g WebFetch window",
+    "C3"
+  ],
+  "at": "2026-12-01T19:12:49.255Z"
+}

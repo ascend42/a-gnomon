@@ -62,7 +62,7 @@ import type { RowVerifier } from '../identity/registry.js';
 import { consumeBoundPresence } from '../identity/presence.js';
 import { registerSeams } from '../internal-seams.js';
 import { appendGrantRow, appendSignedGrantRows, buildGrantRows, rowsOfDecision, type GrantRow, type GrantRowInput, checkAgainstGrants, effectiveInstall, historicalFirstPartyPins, isHistoricalFirstPartyPin, pinDirKey, readGrants, type GrantInstallRow, type ResolvedGrants } from './grants.js';
-import { COMMAND_UNSAFE, compareVersions, detectWidening, MANIFEST_FILE, readManifest, type ManifestMcpConfig, type ManifestV2, type ReadManifestResult, type TrustTier, type WideningEntry } from './manifest.js';
+import { COMMAND_UNSAFE, compareVersions, detectWidening, loopbackWords, MANIFEST_FILE, readManifest, type ManifestMcpConfig, type ManifestV2, type ReadManifestResult, type TrustTier, type WideningEntry } from './manifest.js';
 import { ManifestRefusal, noEvents, type ManifestEventSink } from './refusal.js';
 import { computePackageHash, diffTrees, hashPinnedTree, hashSourceTree, modDir, pinnedDir, pruneEmptyModDir, refuseSnapshot, removeTree, snapshotFolder, type SnapshotResult, type TreeDiff, type TreeFile } from './snapshot.js';
 
@@ -147,7 +147,15 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // write roots (its manifest declares none) until the person approves the Update card for 1.2.0
   'sha256:d0e46a8b0884ba094613369cc170aab415825f4263d3cb62761c2035f4a44ef8', // packages/gnomon-mods/neurons 1.2.0 (gnomon.neurons)
   'sha256:978705dfe2caa6dd26663ab9c5c8ace2d9cac755d86ee2b45bf582aff070862a', // packages/gnomon-mods/neurons 1.1.0 (superseded by 1.2.0; was neurons-brain)
-  'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (gnomon.constellation)
+  // founder TD (after Aegis 824 M1): 1.2.0 declares requires.loopback [4747], the Constellation app's port, which a
+  // relayed server needs (no network otherwise). The 1.1.0 pin stays (superseded, not retired): an existing install
+  // keeps its first-party tier and runs with no loopback until the person approves the Update card for 1.2.0
+  // founder TD (Constellation listens on a random port): 1.3.0 adds requires.loopback {fromFile: Constellation/
+  // connection.json, key: port}, the port the kernel reads at spawn. The 1.2.0 pin stays (superseded): an existing
+  // install runs with 4747 only until the person approves the Update card for 1.3.0
+  'sha256:5c918021f0a2fb07683f6e0ff9dbacd9d5610ec74fabd7992393a0bc8cd96541', // packages/gnomon-mods/constellation 1.3.0 (gnomon.constellation)
+  'sha256:aba4123e5a21650db1ae55076db4355864671bb6ff1894273c7462f668beec54', // packages/gnomon-mods/constellation 1.2.0 (superseded by 1.3.0)
+  'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (superseded by 1.2.0)
   // S1.3: the dimension mod (the one writer of dimension rows; echoes the current modAbiId, declares two tools).
   // S1.4 P0 retired the 1.0.0 pin (sha256:7e79c843…): dim-shape.mjs was rebuilt from the tightened contract as
   // 1.0.1, and S1.4 P2 (the agent tools, grants and budget) made the tree 1.1.0. S1.4 E0 (edit-anything: dimMayEdit,
@@ -160,7 +168,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // review (Aegis A1) re-pins it again: a person's undo of their own act pins nothing. The E-fix (T-2026-11-27-006)
   // re-pins 1.2.0 in place (unreleased): the person's undo row carries `undo.prior`, and dim-shape.mjs is rebuilt;
   // its round 2 packs the undo by mark (Aegis I-1) and re-pins in place again
-  'sha256:eb65fd571ea91ee0e17223c0175008ff010f959d7851e45c8e98961351cda927', // packages/gnomon-mods/dimension 1.2.0 (gnomon.dimension)
+  // T-2026-11-29-001 (8.2.4): 1.2.1 adds dim-view `offset` and `truncated.next`, so marks past the limit or the byte
+  // cut can be read. The released 1.2.0 pin stays (superseded, not retired): an existing install keeps its
+  // first-party tier and loads until the person approves the Update card for 1.2.1
+  'sha256:04b15d8a452b98d75223398c34b464f277e8a5909dc2be2e2ec18b872e936b33', // packages/gnomon-mods/dimension 1.2.1 (gnomon.dimension)
+  'sha256:eb65fd571ea91ee0e17223c0175008ff010f959d7851e45c8e98961351cda927', // packages/gnomon-mods/dimension 1.2.0 (superseded by 1.2.1)
   // superseded format-2 pins: an existing install keeps its first-party tier (it is refused at init for its old
   // modAbiId echo, not re-tiered, until `gnomon mod install` refreshes it)
   ...SUPERSEDED_FIRST_PARTY_PINS.keys(),
@@ -541,6 +553,11 @@ function sha(s: string): string {
   return `sha256:${createHash('sha256').update(s, 'utf8').digest('hex')}`;
 }
 
+/** The manifest's declared egress hosts (requires.egress), sorted: the grant.egress row's hosts. */
+function egressHostsOf(m: ManifestV2): string[] {
+  const eg = m.requires?.egress;
+  return Array.isArray(eg) ? eg.map((e) => e.host).sort() : [];
+}
 type Surface = Pick<InstallCardDetail, 'effects' | 'egress' | 'capabilities' | 'events' | 'tools' | 'views' | 'commands' | 'keybindings' | 'knowledge' | 'mcp' | 'hooks' | 'offers' | 'opaque'>;
 function surfaceOf(m: ManifestV2): Surface {
   const p = m.provides ?? {};
@@ -557,7 +574,7 @@ function surfaceOf(m: ManifestV2): Surface {
     opaque,
     // S1.4: the effects a command declares count too, so a mod whose only `write` is on a command says so on its card
     effects: [...new Set([...(p.tools ?? []).flatMap((t) => t.effects), ...(p.commands ?? []).flatMap((c) => c.effects ?? [])])].sort(),
-    egress: Array.isArray(eg) ? eg.map((e) => e.host).sort() : [],
+    egress: [...(Array.isArray(eg) ? eg.map((e) => e.host).sort() : []), ...loopbackWords(m.requires?.loopback)],
     capabilities: [...(m.requires?.capabilities ?? [])].sort(),
     events: [...(p.events ?? [])].sort(),
     tools: (p.tools ?? []).map((t) => t.name).sort(),
@@ -1156,7 +1173,9 @@ export function prepareInstall(home: string, name: string, cardId: string, decis
     const inputs: GrantRowInput[] = [
       { kind: 'grant.trust', manifestHash: mh, tier, cardId },
       ...(surf.capabilities.length ? [{ kind: 'grant.capability' as const, manifestHash: mh, capabilities: surf.capabilities, ...(readPaths.length ? { read: readPaths } : {}), cardId }] : []),
-      ...(surf.egress.length ? [{ kind: 'grant.egress' as const, manifestHash: mh, hosts: surf.egress, cardId }] : []),
+      // founder TD: the loopback words (localhost:<port>, the file word) are shown on the card but are not hosts: the
+      // grant.egress row carries only the hosts (checkEgressHost refuses a port), the trust grant covers the loopback
+      ...(egressHostsOf(manifest).length ? [{ kind: 'grant.egress' as const, manifestHash: mh, hosts: egressHostsOf(manifest), cardId }] : []),
       ...(bind ? [{ kind: 'grant.publisher' as const, publisher: manifest.publisher, host: bind.host, namespace: bind.namespace, cardId }] : []),
       { kind: 'grant.install', name, manifestHash: mh, packageHash, cardId, source, ...(read.upgradedHash ? { upgradedHash: read.upgradedHash } : {}) }, // LAST
     ];

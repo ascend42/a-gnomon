@@ -37,6 +37,7 @@
  * socket clients report serverVerified:false.
  */
 import { hasIdentityFile } from '../kernel/identity/index.js';
+import { markWrapperChannel } from '../kernel/identity/helper.js';
 import { runGuiSetup, type GuiSetupDeps } from './setup-cli.js';
 import { isOpenableUrl, terminalOpener, type BrowserOpener } from './open-browser.js';
 import { sanitizeDisplayText } from '@a-company/gnomon-contracts';
@@ -47,7 +48,7 @@ import * as path from 'node:path';
 import { GNOMON_VERSION } from '../version.js';
 import { refused } from './readout.js';
 import { isDevHome } from './dev-home.js';
-import { attachInProcess, channelRefused, serveInProcess, serveWrapperChannel, unsafeRuntime, WRAPPER_UNSAFE_ENV_NEXT, wrapperChannelProblem, type InProcessKernel, type LaunchTtyIo, type RuntimeFacts } from './launch-tty.js';
+import { attachInProcess, channelKind, channelRefused, serveInProcess, serveWrapperChannel, unsafeRuntime, WRAPPER_UNSAFE_ENV_NEXT, wrapperChannelProblem, type InProcessKernel, type LaunchTtyIo, type RuntimeFacts } from './launch-tty.js';
 import { canConnectSocket, daemonState, isLifecycleRefusal, resolveGnomonHome, selectSocketPath, startDaemon, type DaemonHandle, type DaemonOptions } from '../kernel/lifecycle/index.js';
 import {
   IdentityError,
@@ -368,6 +369,9 @@ export async function runUp(io: LaunchTtyIo, deps: UpDeps, run: UpRun): Promise<
       refused(io.stderr, code, 'wrapper-channel', bad, ['open Gnomon.app, or run `gnomon up` without --wrapper in a terminal']);
       return UP_EXIT_REFUSED;
     }
+    // #wrapper-identity (8.2.4): the process's own fd 0 is the app's socketpair end, so the serve helper gets it as fd 3
+    // (helper.ts helperSpawnStdio re-checks fd 0 is a socket at every spawn). A test io never marks the process.
+    if (io.stdin === process.stdin && channelKind(process.stdin) === 'socket') markWrapperChannel();
   }
   const unsafe = unsafeRuntime(deps.runtime);
   if (unsafe) return report(io, new UpRefusal('unsafe-env', unsafe, wrapper ? [WRAPPER_UNSAFE_ENV_NEXT] : ['unset NODE_OPTIONS, and run `<clone>/packages/gnomon/dist/cli/gnomon.js up` (its shebang passes --disable-sigusr1) or `node --disable-sigusr1 <clone>/packages/gnomon/dist/cli/gnomon.js up`, with no other node flags']), wrapper, code);

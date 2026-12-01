@@ -20,6 +20,23 @@
  *   4. every root must resolve to the SAME common dir, else the legacy key.
  * MIGRATION: rules learned before 8.2.3 carry `repoKeyOf(roots)`; `legacyRepoKeyOf` is that key and the matcher
  * takes both (match either key: the old key cannot be re-derived into the new one, a hash is one-way).
+ *
+ * 8.2.4 (T-2026-11-29-011, Aegis lows on #158):
+ *   - DOMAIN-SEPARATED (item 3): the key is sha256("gitdir\0" + realpath(common dir) + "\0" + discriminator), never a
+ *     bare path hash, so it can never equal another sha256-of-a-string key.
+ *   - RE-CLONE DISCRIMINATOR (item 2): `dev:ino:birthtimeNs` of the common dir (one lstat, bigint). A repo deleted
+ *     and another cloned at the same path gets a new `.git` dir, so a new inode and birth time, so a new key: the
+ *     old repo's rules do not carry over. Chosen over the root commit because it is one kernel-side stat (no git
+ *     spawn, no reading the session-writable object store), it tells apart a fork or a lookalike of the same
+ *     project (which share the root commit) and it exists for an empty repo (which has no commit). Costs, fail
+ *     closed: a re-clone of the SAME repo, a restore from backup or a move to another volume also starts with no
+ *     rules (they are learned again). Residual: on a Linux file system without birth time (birthtimeNs 0) only
+ *     dev:ino remain, and an inode reused for the new `.git` would keep the old key. A stat failure ⇒ the legacy key.
+ *   - REKEY (item 1): the 8.2.3 key (sha256 of the bare path, `repoKeyV823Of`) and the pre-8.2.3 root-set key are
+ *     both legacy. `ruleRepoKeysOf` lists the new key first, then the legacy keys; the daemon writes
+ *     approval.rule.rekeyed{ruleId, from, to} on a rule's first match through a legacy key, and the RuleBook then
+ *     holds it under the new key only (rules.ts). A legacy rule cannot be told apart across a re-clone (its key
+ *     has no discriminator): it matches, and rekeys, once in whatever repo sits at its path (stated residual).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -27,6 +44,8 @@ import { createHash } from 'node:crypto';
 import { repoKeyOf } from './repo-hooks.js';
 
 const sha = (s: string): string => `sha256:${createHash('sha256').update(s, 'utf8').digest('hex')}`;
+/** T-2026-11-29-011 item 3: the repo key's hash domain (sha256("gitdir\0" + path + "\0" + discriminator)). */
+export const REPO_KEY_DOMAIN = 'gitdir';
 const MAX_GIT_FILE_BYTES = 4096;
 const MAX_WALK = 64;
 
@@ -95,17 +114,51 @@ export function legacyRepoKeyOf(roots: readonly string[]): string {
   return repoKeyOf(roots);
 }
 
-/** The repo key a learned rule and a standing grant use: sha256 of the git common dir's realpath, else the legacy key. */
-export function ruleRepoKeyOf(roots: readonly string[]): string {
-  if (!roots.length) return repoKeyOf(roots);
+/** The one git common dir every root resolves to, or null (no roots, no repo, or roots in different repos). */
+function commonDirOfRoots(roots: readonly string[]): string | null {
+  if (!roots.length) return null;
   const dirs = new Set<string | null>(roots.map((r) => gitCommonDirOf(r, roots)));
-  if (dirs.size !== 1 || dirs.has(null)) return repoKeyOf(roots);
-  return sha([...dirs][0]!);
+  return dirs.size !== 1 || dirs.has(null) ? null : [...dirs][0]!;
 }
 
-/** Every key a rule for these roots may be stored under: the repo key first, then the legacy key when it differs. */
+/** T-2026-11-29-011 item 2: the common dir's re-clone discriminator `dev:ino:birthtimeNs` (lstat, bigint), or null. */
+export function gitDirDiscriminator(commonDir: string): string | null {
+  try {
+    const st = fs.lstatSync(commonDir, { bigint: true });
+    if (!st.isDirectory()) return null;
+    return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The repo key of a common dir: sha256("gitdir\0" + path + "\0" + discriminator) (items 2 and 3), or null. */
+export function repoKeyOfCommonDir(commonDir: string): string | null {
+  const d = gitDirDiscriminator(commonDir);
+  return d === null ? null : sha(`${REPO_KEY_DOMAIN}\0${commonDir}\0${d}`);
+}
+
+/**
+ * The repo key a learned rule and a standing grant use: the domain-separated, re-clone-discriminated hash of the git
+ * common dir (repoKeyOfCommonDir), else the legacy root-set key (fail closed: the old, narrower behaviour).
+ */
+export function ruleRepoKeyOf(roots: readonly string[]): string {
+  const c = commonDirOfRoots(roots);
+  return (c !== null ? repoKeyOfCommonDir(c) : null) ?? repoKeyOf(roots);
+}
+
+/** The 8.2.3 repo key (sha256 of the common dir's bare realpath), now legacy; null where 8.2.3 used the root-set key. */
+export function repoKeyV823Of(roots: readonly string[]): string | null {
+  const c = commonDirOfRoots(roots);
+  return c === null ? null : sha(c);
+}
+
+/**
+ * Every key a rule for these roots may be stored under, deduped: the repo key first, then the legacy keys (the 8.2.3
+ * bare-path key, then the pre-8.2.3 root-set key). A match through any but the first rekeys the rule (rules.ts).
+ */
 export function ruleRepoKeysOf(roots: readonly string[]): string[] {
-  const k = ruleRepoKeyOf(roots);
-  const old = repoKeyOf(roots);
-  return k === old ? [k] : [k, old];
+  const out = [ruleRepoKeyOf(roots)];
+  for (const k of [repoKeyV823Of(roots), repoKeyOf(roots)]) if (k !== null && !out.includes(k)) out.push(k);
+  return out;
 }

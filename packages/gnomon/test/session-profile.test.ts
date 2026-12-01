@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { sessionProfileSbpl, extraGitDenies, DARWIN_LAUNCHERS, SbplError } from '../src/platform/darwin/session-sbpl.js';
 import { sessionLaunchPlan, sessionSandboxFidelity } from '../src/kernel/sandbox/session.js';
 import { binaryDenies, ensureTranscriptDir } from '../src/kernel/supervisor/supervisor.js';
+import { ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
 import { PERSISTENCE_PATHS, realpathLoose, buildSessionPolicy, claudePermissions, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { parseCsrutilStatus } from '../src/platform/darwin/macos.js';
@@ -242,6 +243,86 @@ describe('TD-2026-10-19-814 item 1: ~/.claude/projects (Claude Code transcripts)
     const p = buildSessionPolicy({ home: w.userHome, cwd: w.cwd, userClaudeDir: claudeDir(w), userHome: w.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, claudeTranscripts: true });
     expect(p.allowWrite).toEqual([]);
     expect(p.allowWriteRefused).toMatch(/covered by another write deny \(gnomon-home/);
+  });
+});
+
+/**
+ * T-2026-10-21-013 (profile v13, probe p-projects-writes): the darwin supervisor scopes the transcript carve to THIS
+ * session (claudeTranscriptScope). Policy data and the supervisor's pre-create; the enforcement is G-SBX-10
+ * (test/session-sandbox.test.ts).
+ */
+describe('T-2026-10-21-013 (data) the transcript carve is scoped to the session\'s own paths', () => {
+  const OWN = '6f1c2b3a-4d5e-4f60-8172-839405a6b7c8';
+  const claudeDir = (x: SessionWorld) => path.join(x.userHome, '.claude');
+  const projects = (x: SessionWorld) => path.join(x.userHome, '.claude', 'projects');
+  const enc = (c: string) => c.replace(/[^A-Za-z0-9]/g, '-');
+  const scoped = (x: SessionWorld, scope: { uuid: string; cwds: string[] }) => buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir(x), userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeTranscriptScope: scope });
+  it('allowWrite is exactly <enc>/<uuid>.jsonl (literal), <enc>/<uuid> and <enc>/memory; projects, <enc>, <uuid> and memory are literal re-denied, the transcript file is not', () => {
+    w = sessionWorld();
+    const e = path.join(projects(w), enc(w.cwd));
+    const p = scoped(w, { uuid: OWN, cwds: [w.cwd] });
+    expect(p.allowWriteRefused).toBeUndefined();
+    expect(p.allowWrite).toEqual([
+      { path: path.join(e, `${OWN}.jsonl`), match: 'literal', class: 'transcripts' },
+      { path: path.join(e, OWN), match: 'subpath', class: 'transcripts' },
+      { path: path.join(e, 'memory'), match: 'subpath', class: 'transcripts' },
+    ]);
+    for (const d of [projects(w), e, path.join(e, OWN), path.join(e, 'memory')]) expect(p.denyWriteAlways).toContainEqual({ path: d, match: 'literal', class: 'transcripts' });
+    expect(p.denyWriteAlways.some((d) => d.path === path.join(e, `${OWN}.jsonl`))).toBe(false);
+    const sb = sessionProfileSbpl(p, extras(w));
+    expect(sb).toContain(`(allow file-write* (literal "${path.join(e, `${OWN}.jsonl`)}") (subpath "${path.join(e, OWN)}") (subpath "${path.join(e, 'memory')}"))`);
+    expect(sb).not.toContain(`(subpath "${projects(w)}")`);
+  });
+  it('each distinct cwd encoding gets its own carve (the spawn cwd and its realpath)', () => {
+    w = sessionWorld();
+    const alias = path.join(w.root, 'alias');
+    fs.symlinkSync(w.cwd, alias);
+    const p = scoped(w, { uuid: OWN, cwds: [alias, w.cwd] });
+    expect(p.allowWrite.filter((a) => a.path.endsWith(`${OWN}.jsonl`)).map((a) => path.basename(path.dirname(a.path))).sort()).toEqual([enc(alias), enc(w.cwd)].sort());
+  });
+  it('fail closed, all or nothing: a malformed uuid, no or a relative cwd, an encoding over 200, or a linked <enc> withholds every transcript allow', () => {
+    w = sessionWorld();
+    const cases: Array<[{ uuid: string; cwds: string[] }, RegExp]> = [
+      [{ uuid: '../x', cwds: [w.cwd] }, /not a lowercase RFC 4122 uuid/],
+      [{ uuid: OWN, cwds: [] }, /at least one absolute cwd/],
+      [{ uuid: OWN, cwds: ['repo'] }, /at least one absolute cwd/],
+      [{ uuid: OWN, cwds: [`/${'a'.repeat(240)}`] }, /over 200 characters/],
+    ];
+    for (const [scope, why] of cases) {
+      const p = scoped(w, scope);
+      expect(p.allowWriteRefused).toMatch(why);
+      expect(p.allowWrite).toEqual([]);
+    }
+    fs.mkdirSync(projects(w), { recursive: true });
+    fs.symlinkSync(w.userHome, path.join(projects(w), enc(w.cwd)));
+    const linked = scoped(w, { uuid: OWN, cwds: [w.cwd] });
+    expect(linked.allowWriteRefused).toMatch(/resolves outside its place/);
+    expect(linked.allowWrite).toEqual([]);
+    expect(linked.denyWriteAlways.some((d) => d.class === 'transcripts')).toBe(false);
+  });
+  it('ensureTranscriptScope pre-creates projects/<enc>, <uuid> and memory at 0700, and refuses a link, a loose dir, or a linked transcript', () => {
+    w = sessionWorld();
+    const cd = claudeDir(w);
+    const e = path.join(projects(w), enc(w.cwd));
+    expect(ensureTranscriptScope(cd, 'nope', [w.cwd])).toBe('malformed session uuid');
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toBeNull();
+    for (const d of [e, path.join(e, OWN), path.join(e, 'memory')]) expect(fs.statSync(d).mode & 0o777).toBe(0o700);
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toBeNull(); // idempotent
+    const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    fs.writeFileSync(path.join(e, `${other}.jsonl`), '{}\n');
+    fs.symlinkSync(path.join(e, `${other}.jsonl`), path.join(e, `${OWN}.jsonl`));
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toMatch(/\.jsonl is a symlink/);
+    fs.unlinkSync(path.join(e, `${OWN}.jsonl`));
+    fs.linkSync(path.join(e, `${other}.jsonl`), path.join(e, `${OWN}.jsonl`));
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toMatch(/2 hard links/);
+    fs.unlinkSync(path.join(e, `${OWN}.jsonl`));
+    fs.chmodSync(path.join(e, 'memory'), 0o777);
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toMatch(/memory is group- or world-writable/);
+    fs.chmodSync(path.join(e, 'memory'), 0o700);
+    fs.rmSync(path.join(e, OWN), { recursive: true });
+    fs.symlinkSync(w.userHome, path.join(e, OWN));
+    expect(ensureTranscriptScope(cd, OWN, [w.cwd])).toMatch(/is a symlink/);
+    expect(fs.lstatSync(path.join(e, OWN)).isSymbolicLink()).toBe(true); // left exactly as found
   });
 });
 

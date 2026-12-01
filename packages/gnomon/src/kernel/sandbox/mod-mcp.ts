@@ -41,9 +41,10 @@ import { buildSessionPolicy, realpathLoose, WRITE_TEMP_PATHS, type PolicyPath, t
 import { darwinFloor } from './session.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { SbplError, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
-import { modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION, type ModMcpCredentialAllow } from '../../platform/darwin/mod-mcp-sbpl.js';
+import { modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION, type ModMcpCredentialAllow, type ModMcpNetwork } from '../../platform/darwin/mod-mcp-sbpl.js';
 
 export { MOD_MCP_PROFILE_VERSION };
+export type { ModMcpNetwork };
 
 export interface ModMcpPolicyOptions {
   /** the realpath of the per-session neutral cwd `<home>/sessions/<hsid>-mcp` (empty, kernel-made, 0500) */
@@ -76,7 +77,7 @@ export function extendedDenies(base: SessionPolicyInput): PolicyPath[] {
 
 export function modMcpPolicyInput(base: SessionPolicyInput, o: ModMcpPolicyOptions): SessionPolicyInput {
   // claude's own carve-backs are never the server's
-  const { claudeTranscripts: _t, claudeSessionEnv: _e, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
+  const { claudeTranscripts: _t, claudeTranscriptScope: _s, claudeSessionEnv: _e, claudeTasks: _k, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
   const temp = o.extended ? extendedDenies(base) : [];
   return {
     ...rest,
@@ -101,6 +102,8 @@ export interface ModMcpLaunchInput {
   command: string;
   args: readonly string[];
   credentials?: ModMcpCredentialAllow;
+  /** Aegis 824 M1: no network, or only the server's own mod EgressProxy port (required: there is no open variant) */
+  network: ModMcpNetwork;
 }
 
 export interface ModMcpLaunchPlan {
@@ -118,7 +121,7 @@ function darwinModMcp(i: ModMcpLaunchInput, probe?: MacosProbe, sip?: SipProbe):
   if (!existsSync(SANDBOX_EXEC)) throw new LifecycleRefusal('sandbox-unavailable', `${SANDBOX_EXEC} is missing`, { profile: 'mod-mcp' });
   let profile: string;
   try {
-    profile = modMcpProfileSbpl(i.policy, i.extras, i.credentials);
+    profile = modMcpProfileSbpl(i.policy, i.extras, i.credentials, i.network);
   } catch (err) {
     if (err instanceof SbplError) throw new LifecycleRefusal('sandbox-unavailable', err.message, { profile: 'mod-mcp' });
     throw err;
@@ -164,7 +167,21 @@ export interface ModMcpEnvInput {
   tmpDir?: string;
   /** a credential grant: the snapshot gitconfig and the agent socket the server may use */
   git?: { globalConfig: string; sshAuthSock?: string };
+  /** Aegis 824 M1: the server's own mod EgressProxy port (granted egress); the proxy env names it, after the launch env */
+  egressProxyPort?: number;
 }
+
+/**
+ * Founder TD (credential hosts): the ssh option that sends a credential-granted server's ssh through its own mod
+ * EgressProxy (HTTP CONNECT; macOS /usr/bin/nc supports `-X connect -x`). Appended to the snapshot's core.sshCommand.
+ */
+export function sshProxyOption(port: number): string {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`egress proxy port not a port: ${String(port)}`);
+  return `-o 'ProxyCommand=/usr/bin/nc -X connect -x 127.0.0.1:${port} %h %p'`;
+}
+
+/** The proxy env names a server with granted egress gets (and a server without never inherits). */
+export const MOD_MCP_PROXY_ENV = Object.freeze(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']);
 
 const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b.endsWith('/') ? b : `${b}/`) || b.startsWith(a.endsWith('/') ? a : `${a}/`);
 
@@ -195,7 +212,13 @@ export function modMcpEnv(i: ModMcpEnvInput): Record<string, string> {
   out.HOME = i.userHome;
   if (i.extended && i.tmpDir) out.TMPDIR = i.tmpDir;
   else if (typeof i.sessionEnv.TMPDIR === 'string') out.TMPDIR = i.sessionEnv.TMPDIR;
-  for (const [k, v] of Object.entries(i.launchEnv)) if (!/^GNOMON_/i.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(i.launchEnv)) if (!/^GNOMON_/i.test(k) && !MOD_MCP_PROXY_ENV.includes(k)) out[k] = v;
+  if (i.egressProxyPort !== undefined) {
+    const u = `http://127.0.0.1:${i.egressProxyPort}`;
+    for (const k of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) out[k] = u;
+    out.NO_PROXY = '';
+    out.no_proxy = '';
+  }
   out.GNOMON_MOD_NAME = i.modName; // after the launch env, so nothing from the manifest can stand in its place
   out.PATH = serverPath(i.sessionEnv.PATH, i.command, i.sessionWritable); // after the launch env too: always the filtered form
   out.CLAUDE_PROJECT_DIR = i.projectDir;

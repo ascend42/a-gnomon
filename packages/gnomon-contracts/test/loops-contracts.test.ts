@@ -78,7 +78,7 @@ describe('8.0:loops card kinds and decisions', () => {
   });
   it('continue/stop only on a loop-choice card (strict producer rule and isCardDecidable)', () => {
     for (const d of ['continue', 'stop']) {
-      expect(validateCardV1({ ...F.goodCard, kind: 'permission', state: 'held', heldUntil: F.goodCard.timeoutAt, heldDecision: d }).join()).toMatch(/only on a loop-choice card/);
+      expect(validateCardV1({ ...F.goodCard, kind: 'permission', state: 'held', heldUntil: F.goodCard.timeoutAt, heldDecision: d }).join()).toMatch(/only on a loop-choice( or outside-text)? card/);
       expect(validateCardV1({ ...F.goodCard, kind: 'permission', state: 'held', heldUntil: F.goodCard.timeoutAt, heldDecision: d }, { mode: 'tolerant' })).toEqual([]);
       expect(isCardDecidable({ state: 'pending', kind: 'loop-choice' }, d)).toBe(true);
       expect(isCardDecidable({ state: 'pending', kind: 'loop-trust' }, d)).toBe(false);
@@ -157,7 +157,7 @@ describe('8.0:loops descriptor and the one clientApiId move', () => {
   });
   it('clientApiId moved once to the pinned value, and the pin file agrees', () => {
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
-    expect(CLIENT_API_ID).toBe('sha256:61119c09c6495a86c81ce04f1962800ce879830e40c59231ec1a76b74a1ec4f3');
+    expect(CLIENT_API_ID).toBe('sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1');
     const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../schemas/client-api.ids.json', import.meta.url)), 'utf8')) as { clientApiId: string };
     expect(pin.clientApiId).toBe(CLIENT_API_ID);
   });

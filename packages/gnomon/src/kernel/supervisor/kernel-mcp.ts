@@ -13,6 +13,10 @@
  * (the #git-verbs specs), `tools/call` (dispatched to GitVerbs; the result is `{content:[{type:'text'}], isError}`).
  * Anything else is JSON-RPC -32601. A message that is not a JSON-RPC 2.0 object is -32600. A server name other than
  * `gnomon` is answered with a control error by the supervisor (never routed).
+ *
+ * 8.2.4 (#auto-work, $auto-work-check): the same server also serves `gnomon_check` (supervisor/work-check-verb.ts,
+ * ^auto-work-gate). `kernelVerbs` composes the git verbs and the check verb into one tools/call surface; a name is
+ * served by exactly the verb set that lists it.
  */
 import { KERNEL_MCP_SERVER } from '../git/verbs.js';
 import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
@@ -22,6 +26,23 @@ import { GNOMON_VERSION } from '../../version.js';
 export const KERNEL_MCP_ENTRY = Object.freeze({ type: 'sdk', name: KERNEL_MCP_SERVER });
 /** The MCP protocol version answered when the client names none. */
 export const KERNEL_MCP_PROTOCOL = '2025-06-18';
+
+/** One tools/list + tools/call surface (the git verbs, the check verb, or both composed). */
+export type KernelVerbSet = Pick<GitVerbs, 'tools' | 'call'>;
+
+/** Compose verb sets: tools/list is their union, tools/call goes to the set that lists the name. */
+export function kernelVerbs(...sets: ReadonlyArray<KernelVerbSet | undefined>): KernelVerbSet | undefined {
+  const live = sets.filter((x): x is KernelVerbSet => x !== undefined);
+  if (!live.length) return undefined;
+  if (live.length === 1) return live[0];
+  return {
+    tools: () => live.flatMap((v) => [...v.tools()]),
+    call: (name, args, s) => {
+      const v = live.find((x) => x.tools().some((t) => t.name === name));
+      return v ? v.call(name, args, s) : Promise.resolve({ ok: false, text: `unknown tool ${name.slice(0, 64)}` });
+    },
+  };
+}
 
 export type JsonRpcId = string | number | null;
 

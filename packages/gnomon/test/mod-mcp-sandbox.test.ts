@@ -15,18 +15,27 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
-import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
+import { DARWIN_LAUNCHERS, helperDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
-import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath } from '../src/kernel/sandbox/mod-mcp.js';
-import { sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath, sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
+import { credentialPairsOf, sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { EgressProxy } from '../src/kernel/modhost/egress-proxy.js';
+import * as net from 'node:net';
 import { darwinFloor, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v10)', () => {
-  it('session SBPL bytes for a rich fixed input are the v10 bytes', () => {
+describe('the session profile bytes (golden; session profile v16)', () => {
+  it('session SBPL bytes for a rich fixed input are the v16 bytes', () => {
+    // v14 (p-tasks-writes): the golden input carries claudeTasks; tasks/<uuid> joins the file-write allow and tasks +
+    // tasks/<uuid> the literal re-deny (v13: 15629 bytes, sha256 dc10e34d…fe73)
+    // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
+    // session's <enc>/<uuid>.jsonl (literal), <enc>/<uuid> and <enc>/memory, and projects + <enc> are literal re-denied
+    // (v12: 14558 bytes, sha256 be71d0e6…10e4)
+    // v12 (8.2.4 D4 chunk D2): the un-guarded bytes differ from v11 only in the header's version digit (same length);
+    // the guarded variant and the spawn marker render only when passed (test/session-sbpl-guarded.test.ts)
     // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
     // v10 = v9 + the header + one nested-git regex per root (worktrees included) in the two file-write deny lines that
     // carry the git denies; a root with a .git also gets its own worktree git-dir rules (absent here: the paths do not exist).
@@ -34,9 +43,17 @@ describe('the session profile bytes (golden; session profile v10)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(10);
-    expect(sb.length).toBe(13902);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('9f18d4ec9f76e968b07dd30f9b16438a868fb849665df1bc85f4c1d3d5ce1089');
+    expect(SESSION_PROFILE_VERSION).toBe(16);
+    expect(sb.length).toBe(17752);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('1132b872a8f7369c13e0838995106ef5114461689af4ffe3184286e854047cee');
+    // v16 (Aegis 824 H5) changes only the GUARDED variant (its courier mach denies): the un-guarded bytes are v15's but
+    // for the header digit (v15: 17752 bytes, sha256 f2dbf9c6…96dc)
+    const v15 = sb.replace(';; gnomon session profile v16', ';; gnomon session profile v15');
+    expect(createHash('sha256').update(v15).digest('hex')).toBe('f2dbf9c6768b51a9f4c62f7d55ef828c21ccf2a7441b7afab6f5bf43d94596dc');
+    // v15 = v14 (16166 bytes, sha256 28637e60…98c4) + the header digit + the two carve link-create denies (Aegis 824 H2)
+    const v14 = sb.split('\n').filter((l) => !/^\(deny file-write-create \(require-all \(vnode-type SYMLINK\)|^\(deny file-link /.test(l)).join('\n').replace(';; gnomon session profile v16', ';; gnomon session profile v14');
+    expect(v14.length).toBe(16166);
+    expect(createHash('sha256').update(v14).digest('hex')).toBe('28637e60bdea080c6becc7f35b2279c05a379b00af05794b984876796b7e98c4');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });
@@ -46,14 +63,14 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   const neutral = '/gnomon-golden-nonexistent/home/.gnomon/sessions/abc-mcp';
   it('drops claude\'s own carve-backs and the session dir, keeps the roots writable', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
-    expect(p.allowWrite.some((a) => a.class === 'transcripts' || a.class === 'session-env')).toBe(false);
+    expect(p.allowWrite.some((a) => a.class === 'transcripts' || a.class === 'session-env' || a.class === 'tasks')).toBe(false);
     expect(p.allowRead.map((a) => a.path)).toEqual([neutral]);
     expect(p.writeAllow.some((a) => a.class === 'root' && a.path === '/gnomon-golden-nonexistent/repo')).toBe(true);
     expect(p.denyWrite.some((d) => d.path === neutral && d.match === 'subpath')).toBe(true);
   });
   it('the plain form equals the local-session mcpPolicy it replaced (no write roots, no temp denies)', () => {
-    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeSessionEnv: undefined, claudeTmp: undefined } as SessionPolicyInput;
-    for (const k of ['claudeTranscripts', 'claudeSessionEnv', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
+    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeTranscriptScope: undefined, claudeSessionEnv: undefined, claudeTasks: undefined, claudeTmp: undefined } as SessionPolicyInput;
+    for (const k of ['claudeTranscripts', 'claudeTranscriptScope', 'claudeSessionEnv', 'claudeTasks', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
     const before = buildSessionPolicy({ ...local, homeReadable: [{ path: neutral, match: 'subpath' }], extraDenyWrite: [...(local.extraDenyWrite ?? []), { path: neutral, match: 'subpath', class: 'binary' }] });
     expect(buildSessionPolicy(modMcpPolicyInput(local, { neutralCwd: neutral }))).toEqual(before);
   });
@@ -74,17 +91,32 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   });
   it('the profile has its own header and version; the credential allowances appear only with a grant', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
-    const plain = modMcpProfileSbpl(p, GOLDEN_EXTRAS);
-    expect(MOD_MCP_PROFILE_VERSION).toBe(1);
-    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v1 /);
+    const plain = modMcpProfileSbpl(p, GOLDEN_EXTRAS, undefined, { kind: 'none' });
+    expect(MOD_MCP_PROFILE_VERSION).toBe(4);
+    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v4 /);
     expect(plain).not.toMatch(/\(allow network-outbound|\(allow process-exec/);
-    const creds = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: '/x/git-credential-osxkeychain' });
+    const creds = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: '/x/git-credential-osxkeychain' }, { kind: 'none' });
     const lines = creds.split('\n');
     const allowAt = lines.findIndex((l) => l.startsWith('(allow network-outbound'));
     const denyAt = lines.findIndex((l) => l.startsWith('(deny network-outbound (remote unix-socket (regex #"^/private/tmp/com'));
     expect(allowAt).toBeGreaterThan(denyAt); // rendered after the credential denies (last match wins)
     expect(creds).toContain('(allow process-exec (literal "/x/git-credential-osxkeychain"))');
     expect(lines.at(-3)).toMatch(/^\(deny process-exec \(regex #"\/GnomonHelper/); // the M5 helper denies stay last
+  });
+  it('Aegis 824 M1: the mod-mcp network lines render after every session network line, before the credential allows and the helper denies', () => {
+    const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
+    const sb = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: null }, { kind: 'proxy', port: 50123 }).split('\n');
+    const blanket = sb.indexOf('(deny network-outbound)');
+    expect(blanket).toBeGreaterThan(0);
+    for (const [i, l] of sb.entries()) if (/^\(deny network-outbound \(remote ip/.test(l)) expect(i).toBeLessThan(blanket);
+    const proxyAt = sb.indexOf('(allow network-outbound (remote ip "localhost:50123"))');
+    const agentAt = sb.findIndex((l) => l.startsWith('(allow network-outbound (remote unix-socket'));
+    expect(proxyAt).toBeGreaterThan(blanket);
+    expect(agentAt).toBeGreaterThan(proxyAt);
+    const helper = helperDenySbpl();
+    expect(sb.slice(sb.length - 1 - helper.length, sb.length - 1)).toEqual(helper);
+    // the kernel socket (an agentSockets entry of the extras) stays denied: no allow names it
+    expect(sb.some((l) => l.startsWith('(allow') && l.includes('agent.sock'))).toBe(false);
   });
   it('only the known agent socket forms are allowed', () => {
     const home = '/gnomon-golden-nonexistent/home';
@@ -145,7 +177,7 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   it('win32 (and any platform without a backend) refuses sandbox-unavailable', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
     try {
-      modMcpLaunchPlan({ policy: p, extras: GOLDEN_EXTRAS, command: '/bin/true', args: [] }, 'win32');
+      modMcpLaunchPlan({ policy: p, extras: GOLDEN_EXTRAS, command: '/bin/true', args: [], network: { kind: 'none' } }, 'win32');
       expect.unreachable();
     } catch (e) {
       expect(e).toBeInstanceOf(LifecycleRefusal);
@@ -208,7 +240,7 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
     w = world();
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
+    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
     serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
@@ -227,7 +259,7 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
       // the unrealpath'd forms: /var/folders/… for the TMPDIR, /tmp/… for the shared temp
       const sessPath = [path.join(w.cwd, 'bin'), path.join(w.sessTmp, 'bin').replace(/^\/private/, ''), shared.replace(/^\/private/, ''), '/usr/bin', '/bin'].join(':');
       const writable = sessionWritable(buildSessionPolicy(w.input));
-      const plain = modMcpLaunchPlan({ policy: buildModMcpPolicy(w.input, { neutralCwd: w.neutral }), extras: w.extras, command: '/bin/sh', args: [] }).args[1]!;
+      const plain = modMcpLaunchPlan({ policy: buildModMcpPolicy(w.input, { neutralCwd: w.neutral }), extras: w.extras, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
       for (const [profile, extended] of [[plain, false], [server, true]] as const) {
         const env = modMcpEnv({ sessionEnv: { PATH: sessPath }, userHome: w.userHome, modName: 'constellation', command: '/bin/sh', sessionWritable: writable, launchEnv: {}, projectDir: w.cwd, extended, ...(extended ? { tmpDir: w.own } : {}) });
         expect(env.PATH).toBe('/bin:/usr/bin');
@@ -261,7 +293,7 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
     const empty = path.join(w.userHome, 'empty-root');
     fs.mkdirSync(empty, { recursive: true });
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [empty], tmpDir: w.own, extended: true });
-    const prof = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, empty] }, command: '/bin/sh', args: [] }).args[1]!;
+    const prof = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, empty] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
     expect(under(prof, `rmdir "${empty}"`, serverEnv).status).not.toBe(0);
     expect(fs.existsSync(empty)).toBe(true);
   });
@@ -315,7 +347,7 @@ describe.skipIf(!SANDBOX_OK)('mod-mcp attack tests (darwin, macOS 15+, SIP enabl
       expect(under(sessionWithSock, connect).out).not.toContain('CONNECTED');
       expect(under(sessionWithSock, `"${helper}" </dev/null >/dev/null 2>&1; echo "rc=$?"`).out).toContain('rc=126');
       const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], credentials: { agentSockets: [sock], keychainHelper: helper } }).args[1]!;
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'none' }, credentials: { agentSockets: [sock], keychainHelper: helper } }).args[1]!;
       expect(under(granted, connect, serverEnv).out).toContain('CONNECTED');
       // the helper execs (it answers its usage or an empty get; never EPERM 126)
       expect(under(granted, `"${helper}" </dev/null >/dev/null 2>&1; echo "rc=$?"`, serverEnv).out).not.toContain('rc=126');
@@ -367,7 +399,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis review I1/I2: planted filter repos run nothi
     w.input = { ...w.input, claudeTranscripts: true };
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
+    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
     serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
@@ -424,7 +456,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis review I1/I2: planted filter repos run nothi
     for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 20));
     try {
       const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'none' }, credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
       expect(under(granted, `/usr/bin/nc -w 2 -U "${sock}" </dev/null | grep -q hi && echo CONNECTED`, serverEnv).out).toContain('CONNECTED');
       expect(under(granted, `ls "${dir}"`, serverEnv).status).not.toBe(0); // nothing else under /private/tmp
     } finally {
@@ -448,7 +480,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     // no kernelWorktrees in the input: the root's worktree guard must not depend on the git verbs
     session = sessionLaunchPlan({ policy: buildSessionPolicy(w.input), binaryReal: '/bin/sh', argv: [], extras: w.extras }).args[1]!;
     const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [] }).args[1]!;
+    server = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
     serverEnv = modMcpEnv({ sessionEnv: { PATH: '/usr/bin:/bin' }, userHome: w.userHome, modName: 'neurons', command: '/bin/sh', sessionWritable: sessionWritable(buildSessionPolicy(w.input)), launchEnv: { NEURONS_VAULT: w.vault }, projectDir: w.cwd, extended: true, tmpDir: w.own });
   });
   afterAll(() => {
@@ -491,13 +523,22 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     expect(under(session, `echo x > "${mod}/FETCH_HEAD" && echo OK`).out).toContain('OK');
   });
 
-  it('a real ssh push works under the extended profile with the agent socket under /private/tmp', async () => {
+  it('founder TD: a credential-granted server with no egress grant pushes over ssh to its remote host ONLY, through its own EgressProxy', async () => {
     const dir = fs.mkdtempSync('/private/tmp/gnomon-ssh-');
     const sock = path.join(dir, 'agent.sock');
     const key = path.join(dir, 'id');
     const hostKey = path.join(dir, 'host');
     const remote = path.join(dir, 'remote.git');
     const run = (c: string, a: string[], env: Record<string, string> = {}): ReturnType<typeof spawnSync> => spawnSync(c, a, { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env } });
+    // the proxy lives in this process: the sandboxed runs must not block the event loop
+    const underAsync = (profile: string, script: string, env: Record<string, string>): Promise<string> =>
+      new Promise((res) => {
+        const c = spawn('/usr/bin/sandbox-exec', ['-p', profile, '/bin/sh', '-c', script], { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        c.stdout.on('data', (d) => (out += String(d)));
+        c.stderr.on('data', (d) => (out += String(d)));
+        c.once('close', () => res(out));
+      });
     run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
     run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
     fs.writeFileSync(path.join(dir, 'authorized_keys'), fs.readFileSync(`${key}.pub`));
@@ -506,6 +547,8 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     fs.writeFileSync(path.join(dir, 'sshd_config'), `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${hostKey}\nAuthorizedKeysFile ${path.join(dir, 'authorized_keys')}\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile ${path.join(dir, 'sshd.pid')}\n`);
     const agent = spawn('/usr/bin/ssh-agent', ['-D', '-a', sock], { stdio: 'ignore' });
     const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', path.join(dir, 'sshd_config')], { stdio: 'ignore' });
+    const events: Array<Record<string, unknown>> = [];
+    let proxy: EgressProxy | null = null;
     try {
       for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 20));
       // the key lives only in the agent (the server never reads a key file)
@@ -513,24 +556,40 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
       fs.rmSync(key);
       await new Promise((r) => setTimeout(r, 500));
       const user = os.userInfo().username;
-      const sshCmd = `ssh -F /dev/null -p ${port} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o BatchMode=yes -o LogLevel=ERROR`;
+      const sshCmd = 'ssh -F /dev/null -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o BatchMode=yes -o LogLevel=ERROR';
       // control: the probe's reachability (unsandboxed); skip on a host whose sshd will not serve a user-mode config
-      const ctl = run('/usr/bin/git', ['ls-remote', `ssh://${user}@127.0.0.1${remote}`], { SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd, HOME: w.userHome });
+      const ctl = run('/usr/bin/git', ['ls-remote', `ssh://${user}@127.0.0.1:${port}${remote}`], { SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd, HOME: w.userHome });
       if (ctl.status !== 0) return void process.stdout.write('SSH-PUSH skipped: sshd would not serve\n');
+      // the write root's remote names a public-looking host; the proxy's dialer stands the local sshd in for it
+      const url = `ssh://${user}@git.example.com:${port}${remote}`;
+      const pairs = credentialPairsOf([url], '');
+      expect(pairs).toEqual([{ host: 'git.example.com', port }]);
+      proxy = new EgressProxy({ name: 'neurons', hosts: new Set(), pairs, emit: (_k, p) => void events.push(p), dial: { resolve: async () => '93.184.216.34', connect: () => net.connect(port, '127.0.0.1') } });
+      await proxy.listen();
       const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
-      const env = { ...serverEnv, SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd };
-      const r = under(granted, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/main && echo PUSHED`, env);
-      expect(r.out).toContain('PUSHED');
-      process.stdout.write('SSH-PUSH ran\n');
-      expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', 'main']).stdout.trim()).toBe(g(w.vault, 'rev-parse', 'HEAD').trim());
-      // and without the grant the same push fails (the socket is denied)
-      const plain = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [] }).args[1]!;
-      expect(under(plain, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/other && echo PUSHED`, env).out).not.toContain('PUSHED');
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'proxy', port: proxy.port }, credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
+      const env = { ...serverEnv, SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: `${sshCmd} ${sshProxyOption(proxy.port)}` };
+      expect(await underAsync(granted, 'ssh-add -l >/dev/null && echo AGENT', env)).toContain('AGENT');
+      // the push reaches the credential's host:port through the proxy (nc -X connect)
+      const pushed = await underAsync(granted, `git -C "${w.vault}" push -q "${url}" HEAD:refs/heads/main && echo PUSHED`, env);
+      expect(pushed).toContain('PUSHED');
+      process.stdout.write('SSH-PUSH through the mod EgressProxy\n');
+      expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', '--verify', '-q', 'main']).stdout.trim()).not.toBe('');
+      // falsifiers: another host (same port), the credential host on another port, and the sshd directly: all refused
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@other.example.com:${port}${remote}" HEAD:refs/heads/o1 && echo PUSHED`, env)).not.toContain('PUSHED');
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@git.example.com:2222${remote}" HEAD:refs/heads/o2 && echo PUSHED`, env)).not.toContain('PUSHED');
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1:${port}${remote}" HEAD:refs/heads/o3 && echo PUSHED`, { ...env, GIT_SSH_COMMAND: sshCmd })).not.toContain('PUSHED');
+      expect(await underAsync(granted, `/usr/bin/nc -z -w 2 127.0.0.1 ${port} && echo DIRECT`, env)).not.toContain('DIRECT');
+      for (const b of ['o1', 'o2', 'o3']) expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', '--verify', '-q', b]).stdout.trim()).toBe('');
+      expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ host: 'other.example.com', effect: 'network' }), expect.objectContaining({ host: 'git.example.com', why: 'port' })]));
+      // and without the grant (no proxy, no socket) the same push fails
+      const plain = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
+      expect(await underAsync(plain, `git -C "${w.vault}" push -q "${url}" HEAD:refs/heads/other && echo PUSHED`, env)).not.toContain('PUSHED');
     } finally {
+      await proxy?.close();
       sshd.kill('SIGKILL');
       agent.kill('SIGKILL');
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 });

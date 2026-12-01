@@ -7,7 +7,7 @@ import XCTest
 
 final class UnlockBoundsTests: XCTestCase {
     func testBoundsAreTwelveHoursAnd512WithNoSeparateIdle() {
-        XCTAssertEqual(gnomonHelperVersion, "1.11.2")
+        XCTAssertEqual(gnomonHelperVersion, "1.12.0")
         XCTAssertEqual(Bounds.unlockAbsoluteSeconds, 12 * 60 * 60)
         XCTAssertEqual(Bounds.unlockIdleSeconds, Bounds.unlockAbsoluteSeconds)
         XCTAssertEqual(Bounds.maxSignaturesPerUnlock, 512)

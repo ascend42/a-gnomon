@@ -1328,7 +1328,7 @@ async function countRow(host, dim, entry, actor, refused) {
 async function viewTool(host, dim, entry, actor, a, cancelled) {
   const state = entry.state;
   const sel = selections.get(dim)?.get(actor.hsid) ?? [];
-  const base = { hash: hashOf(state), mayDraw: !state.ended && dimMayDraw(state, entry.grants, actor.hsid), budgetLeft: budgetLeft(turns, actor), selection: [...sel], limit: a.limit };
+  const base = { hash: hashOf(state), mayDraw: !state.ended && dimMayDraw(state, entry.grants, actor.hsid), budgetLeft: budgetLeft(turns, actor), selection: [...sel], limit: a.limit, offset: a.offset };
   if (a.since === undefined) return viewAnswer(state, base);
   if (a.since > state.seq) return viewAnswer(state, { ...base, changes: 'reset' });
   if (a.since === state.seq) return viewAnswer(state, { ...base, changes: [], touched: new Set() });

@@ -60,6 +60,20 @@ export interface VerbSession {
   planApproved: boolean;
   /** a loop session (^loop-origin-clamp): never runs a verb */
   loop: boolean;
+  /**
+   * #session-taint (8.2.4, ^session-taint-clamp): the session took in outside text (web result, loop origin, peer send,
+   * inherited). Absent ⇒ clean. gnomon_check refuses its auto pass on a tainted session.
+   */
+  tainted?: boolean;
+  /** #session-taint (Luna 8.2.4 1b): the first cause and when, for the card line a tainted check card carries */
+  taint?: { cause: string; at: string } | null;
+  /**
+   * #net-guard (8.2.4 D7, arky-d4-plan §5): the session's guard state. A tainted session's Tier A gnomon_check steer and
+   * auto pass come back ONLY at `on`; every other state (absent included) keeps the clamp.
+   */
+  netGuard?: 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
+  /** #file-marks (F8): the repo's live marks on non-doc files (the check card's kernel line); absent or 0 ⇒ none */
+  unreviewed?: number;
   /** Aegis M2: this session's profile carries the kernel-worktree denies (darwin kernelWorktrees); else no worktree verb */
   worktreesGuarded: boolean;
   /** slice C1 (Aegis H1): a local-model session's brokered call: no Always rule, no auto pass, always the verb's card */
@@ -158,7 +172,7 @@ export interface GitVerbsOptions {
   log: (kind: string, payload: Record<string, unknown>, ids?: { session?: string }) => Promise<void>;
   broker?: Broker;
   /** the RuleBook match (rules.ts), as SupervisorOptions.alwaysRule */
-  alwaysRule?: (repoKey: string, tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[] }) => { ruleId: string } | null;
+  alwaysRule?: (repoKey: string, tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; tainted?: boolean }) => { ruleId: string } | null;
   gnomonHome: string;
   userHome: () => string;
   /** TEST SEAMS: the runner, git and gh paths, the env the scrubbed env reads */
@@ -476,7 +490,7 @@ export class GitVerbs {
     let cardId: string | undefined;
     let ran = false;
     const b = this.#o.broker;
-    if (s.mode === 'auto-edits' && !s.local && b && typeof b.auto === 'function') {
+    if ((s.mode === 'auto-edits' || s.mode === 'auto-work') && !s.local && b && typeof b.auto === 'function') {
       try {
         // log before effect: no approval.auto row, no auto-run (the card is raised instead)
         await b.auto({ hsid: s.hsid, tool: 'gnomon_git_init', path: root, inputHash: hash, modeRef: 'mode:auto-edits' });
@@ -621,7 +635,8 @@ export class GitVerbs {
     if (!force && !warning && !scan.secrets.length && !scan.incomplete && !s.local && b && typeof b.auto === 'function') {
       let m: { ruleId: string } | null = null;
       try {
-        m = this.#o.alwaysRule?.(s.repoKey, 'gnomon_git_push', ruleHash, rule, { prefixRules: s.mode !== 'manual', roots: this.#roots(s) }) ?? null;
+        // D7 gap (as H3): a tainted session's push never matches an Always rule (the RuleBook refuses on ctx.tainted)
+        m = this.#o.alwaysRule?.(s.repoKey, 'gnomon_git_push', ruleHash, rule, { prefixRules: s.mode !== 'manual', roots: this.#roots(s), tainted: s.tainted === true }) ?? null;
       } catch {
         m = null; // an unreadable rule source never allows
       }
@@ -771,7 +786,7 @@ export class GitVerbs {
    */
   async #editGate(s: VerbSession, verb: GitVerb, hash: string, card: VerbCard, tool: string, toolInput: Record<string, unknown>, at: string, forceCard: boolean): Promise<{ cardId?: string } | VerbResult> {
     const b = this.#o.broker;
-    if (!forceCard && s.mode === 'auto-edits' && !s.local && b && typeof b.auto === 'function') {
+    if (!forceCard && (s.mode === 'auto-edits' || s.mode === 'auto-work') && !s.local && b && typeof b.auto === 'function') {
       try {
         await b.auto({ hsid: s.hsid, tool, path: at, inputHash: hash, modeRef: 'mode:auto-edits' });
         return {};

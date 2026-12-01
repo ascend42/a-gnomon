@@ -17,6 +17,80 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  session-reset:
+    description: >-
+      #session-reset (8.2.4 taint arc C6, arky-plan §4a–4e, spec §3.4.4,
+      G-TNT-18/19/20/21, TD-2026-12-01-894) in reset-checkpoint.ts and
+      supervisor.ts (#resetCheckpoint, #backToChoice, #onCheckpointCall,
+      resetStateOf, resetSpawn). The C6 hook sends the kernel-origin
+      CHECKPOINT_PROMPT turn and serves the one-shot gnomon_checkpoint verb
+      (^checkpoint-verb); notes go to ~/.gnomon/sessions/<hsid>/
+      checkpoint.draft.json and !checkpoint.written (hash only); timeout or
+      bad input moves on with empty notes. The session-reset pile card's
+      deny is Back (Luna A1: pending again, outside-text card re-raised).
+      request.session.reset{via:'checkpoint'} (^session-reset-gate): no
+      shownHash = preview (the review model); with shownHash the kernel
+      composes the seed, refuses CAS_LOST seed-changed on a mismatch, raises
+      the session-reset card bound to seedHash and decides it in place with
+      the asker's connection (Luna A4, one press), writes
+      !checkpoint.reviewed, spawns the new session (session.open{resetFrom},
+      seed as first human turn, PARADIGM_AUTO_RECOVERY=0 on the first-party
+      Paradigm server), stops the old one and writes !session.reset. Ended
+      sessions reset from log folds (foldResetLog); the ledger's written /
+      steers lists fold from file.written / paradigm.written.
+    path: src/kernel/supervisor/reset-checkpoint.ts
+    type: module
+    tags: [gnomon, kernel, taint, security, paradigm-8]
+    signals: ['!checkpoint.written', '!checkpoint.reviewed', '!session.reset']
+    gates: ['^checkpoint-verb', '^session-reset-gate']
+    tests:
+      - test/reset-checkpoint-session.test.ts
+      - test/checkpoint-builder.test.ts
+  reset-checkpoint:
+    description: >-
+      The checkpoint review's ticks ride request.session.reset{reviewed[]} and
+      checkpoint.reviewed{reviewed: count} (8.2.4 gaps; seedHash still binds them).
+      #reset-checkpoint (taint arc §4a/§4b/§4d, spec §3.4.4, G-TNT-19 builder
+      part, G-TNT-24): PURE builders in checkpoint.ts; the supervisor wiring
+      (gnomon_checkpoint verb, storage, request.session.reset, spawn) is C6:
+      see #session-reset (reset-checkpoint.ts). buildCheckpointFacts({humanTurns, gitDiff, untracked,
+      fileWrittenRows, firstIntakeAt, todos, paradigmTaskIds, steeringWrites,
+      repoRoot?}) verifies each human turn against turn.sent{contentHash}
+      (a mismatch is dropped with a note; templated or kernel turns are left
+      out), marks each file written after / before outside text or changed
+      by a command or elsewhere, marks todos and steering writes changed
+      after the first intake, and sanitizes and flags every kernel string.
+      validateCheckpointNotes() applies CHECKPOINT_NOTE_CAPS (code points).
+      composeSeed({facts, notes, include}) returns the exact framed seed and
+      seedHash = sha256(seed); framing tags in carried strings are defused;
+      the human's messages are never sanitized or flagged. Also
+      CHECKPOINT_PROMPT, CHECKPOINT_DENY_LINE, CHECKPOINT_WAIT_MS (180000),
+      reviewNotes(), notesEdited().
+    path: src/kernel/supervisor/checkpoint.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/checkpoint-builder.test.ts
+  instruction-like:
+    description: >-
+      #instruction-like (taint arc §4c, G-TNT-24): PURE classifier for model
+      and kernel strings shown in the checkpoint review and carried by the
+      seed. sanitize(text) strips bidi, zero-width, Unicode tag and C0/C1
+      control characters and returns {text, stripped} (offsets in the
+      returned text, one per run) so the view can mark each place.
+      instructionSpans(text, {repoRoot?}) returns merged [{start, end, why}]
+      for role and framing tags, phrases addressed to a model, tool names in
+      imperative sentences, `| sh` and interpreter pipes, URLs and markdown
+      links or images, hex and base64 blobs over 40 characters, secret and
+      env-like names, and paths outside the repo. Tuned for few false
+      positives on engineering prose (fixtures in the test). Highlights never
+      block Restart; the human's own messages are never passed through it.
+      reviewText() = sanitize then spans.
+    path: src/kernel/supervisor/instruction-like.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/instruction-like.test.ts
   supervisor-mod-relay:
     description: >-
       T-2026-11-28-004 (#mod-mcp-relay in #supervisor): a Claude session's
@@ -27,8 +101,11 @@ components:
       session's own policyInput, is tracked as kind mcp-server, and logs
       session.sandbox{phase:'mod-mcp-profile', server, profileHash,
       policyHash, extended, writeRoots (env names), credentials}. Each spawn
-      passes liveRoots = liveSessionRoots(#sessions, this session's roots),
-      read at spawn, so the server's PATH drops every live session's roots.
+      passes liveRoots = supervisor.liveRoots(this session's roots), read at
+      spawn: liveSessionRoots over #sessions AND #starting, so the server's
+      PATH drops every live session's roots. #starting maps each hsid to the
+      cwd/worktree it claimed (T-2026-11-29-002), so a session between its
+      session.open row and its registration is counted too.
       At session
       exit the relay closes (process groups killed) and its dirs go.
       MCP_TOOL_TIMEOUT is not set (process-wide; kernel verbs wait on cards
@@ -39,6 +116,7 @@ components:
     tags: [gnomon, kernel, supervisor, mcp, paradigm-8]
     tests:
       - test/mod-mcp-relay-neurons.e2e.test.ts
+      - test/session-hide-live.test.ts
   session-names:
     description: >-
       #session-names (8.0:session-rename, spec §3.3 "Session names").
@@ -125,6 +203,33 @@ components:
       - test/kernel-mcp-session.test.ts
     oracles: [G-GIT-08]
   supervisor:
+    transcript-scope: >-
+      T-2026-10-21-013 (session profile v13, probe p-projects-writes; spec
+      §16 "Session denies v13"). transcript-dir.ts ensureTranscriptScope(
+      userClaudeDir, uuid, cwds) runs before every darwin Claude spawn
+      (#spawnClaudeAt; uuid = the spawn's own: the resume's, or a fork's
+      kernel-minted N; cwds = req.cwd and its realpath): it pre-creates
+      projects, projects/<enc>, <enc>/<uuid> and <enc>/memory at 0700 where
+      nothing is, lstat-refusing a symlink, a non-dir, a foreign uid or a
+      group/world-writable dir, and an existing own <uuid>.jsonl that is a
+      link, not a regular file, or hard-linked. The policy input gets
+      claudeTranscriptScope{uuid, cwds}; a refusal sets claudeTranscripts
+      false (the WHOLE carve is withheld), and the prep reason or the
+      policy's allowWriteRefused is logged session.sandbox{phase:
+      'transcripts-withheld'}; a resume then refuses (transcripts-withheld).
+      win32 passes no scope (the whole-projects carve). Tests:
+      test/session-profile.test.ts (data, pre-create), G-SBX-10 in
+      test/session-sandbox.test.ts (enforced).
+    tasks-carve: >-
+      Session profile v14 (probe p-tasks-writes; spec §16 "Session denies
+      v14"). transcript-dir.ts claudeTasksInput(platform, userClaudeDir,
+      uuid, onWithheld) is spread into the darwin spawn's policy input in
+      #spawnClaudeAt (one line): ensureTasksDir pre-creates tasks and
+      tasks/<uuid> at 0700 where nothing is (lstat-refusing a symlink, a
+      non-dir, a foreign uid or a group/world-writable dir) and returns
+      {claudeTasks: uuid}; a refusal returns {} (carve withheld, fail
+      closed) and logs session.sandbox{phase:'tasks-withheld'}. Other
+      platforms: {}. Test: G-SBX-11 in test/session-sandbox.test.ts.
     mod-tool-bridge: >-
       S1.4-P2 (#mod-tool-bridge, the supervisor half; SupervisorOptions.
       modBridge). mcp.json: after the desk merge and the kernel's own entry,
@@ -565,6 +670,29 @@ components:
       - test/shell-readonly-widen.test.ts
       - test/auto-edits-anchor.test.ts
       - test/run-modes-session.test.ts
+  net-class:
+    description: >-
+      #net-class (taint arc §1a, Aegis 3a) in src/kernel/supervisor/net-class.ts.
+      Pure: netClassOf(command, {repoOrigins, remotes?}) → {class, host?} | null,
+      the network class of a Bash command for the bash-network taint cause:
+      gh-read (gh issue|pr view|list|diff, gh api, gh run view --log, gh release
+      view; the repo's own counts), http-client (curl, wget, HTTPie, xh, aria2c,
+      fetch, text browsers), git-remote (git clone; fetch|pull|ls-remote of a URL
+      or a remote that is not the repo's origin; --all and remote update) and
+      pkg-registry (npm|pnpm view|info, yarn info, pip download, cargo search).
+      Walks #shell-readonly's parseShell AST (pipes, && || ;, subshells, loops,
+      case, substitutions) and sees through quoted or split names, env prefixes,
+      wrappers (command, env, exec, nohup, time, nice, timeout, sudo, xargs …),
+      absolute paths and .exe, sh|bash|zsh -c and eval scripts; a command the
+      parser refuses is token-scanned so a parse error never hides one. A list,
+      not a proof (D4 closes the rest). The supervisor's #onPermission wiring is
+      a later chunk.
+    path: src/kernel/supervisor/net-class.ts
+    type: module
+    tags: [kernel, security, taint]
+    signals: []
+    tests:
+      - test/net-class.test.ts
   always-rules:
     description: >-
       #always-rules (spec §3.4 S-L1, S25-C2; gui-complete item 2) in
@@ -662,6 +790,8 @@ components:
       common dir key, then the legacy root-set key, so old rules still match);
       status.rules[].made says how a rule was made (password | unlock |
       standing | cli).
+      Aegis 8.2.4 M7: PrefixMatchContext.egressTool (the supervisor sets it for an mcp__ tool whose server's
+      outside answer is yes or unknown); while tainted, no rule matches such a tool, exact ones included (G-TNT-73).
     path: src/kernel/supervisor/rules.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8, move-1]
@@ -685,9 +815,19 @@ components:
       legacy repoKeyOf(roots). Aegis #158 H1: the gitdir must sit in
       <common>/worktrees/ and the common dir must not lie inside the session's
       roots unless it is a root's own .git (sessions can write .git in their
-      roots). ruleRepoKeysOf = [new, legacy]: cards'
-      ruleScope uses the first, matching tries both (migration: match either
-      key). Run modes and strictness keep repoKeyOf.
+      roots). 8.2.4 (T-2026-11-29-011): the key is
+      sha256("gitdir\0" + common dir + "\0" + dev:ino:birthtimeNs of the
+      common dir) (domain-separated; a re-clone at the same path gets a new
+      .git, so a new key; chosen over the root commit: one kernel stat, no git
+      spawn, tells forks apart, works in an empty repo; residual: no birth time
+      on some Linux file systems leaves dev:ino). ruleRepoKeysOf = [new, 8.2.3
+      bare-path key (repoKeyV823Of), root-set key]: cards' ruleScope uses the
+      first; a match through a legacy key writes approval.rule.rekeyed{ruleId,
+      from, to} once (rules.ts rekeyRuleOnLegacyMatch, wired in daemon.ts) and
+      the RuleBook then holds the rule under the new key only. Run modes and
+      strictness keep repoKeyOf. A standing grant made under the 8.2.3 key
+      stops covering after the upgrade (grants are daily; the next one uses
+      the new key).
     path: src/kernel/supervisor/repo-identity.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8]
@@ -713,11 +853,493 @@ components:
       per-tool Always offer on a first-party Claude Code MCP card
       (detail.ccTool + toolScopes + a tool-scope node) from the closed
       FIRST_PARTY_ALWAYS_OPS (tool, op) allowlist (Aegis #158 M1).
+      NOTE (T-2026-11-29-011 item 4): with a LINKED Paradigm MCP install (npm
+      link, a dev checkout) the server's code may lie in a folder a session
+      can write, so the agent may edit the very server whose "read" ops
+      auto-pass here; firstPartyServed vouches for the server's identity at
+      spawn, not for code changed under it later.
     path: src/kernel/supervisor/first-party-reads.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8]
     tests:
       - test/approvals-friction-a.test.ts
+  session-taint:
+    description: >-
+      #session-taint (8.2.4 plan §A, T-2026-11-29-011, TD-2026-11-30-560
+      F5-F7; spec §3.4 "Session taint (both lanes)", G-TNT-01..09;
+      ^session-taint-clamp) in src/kernel/supervisor/taint.ts. TAINT_TOOLS
+      (WebFetch, WebSearch), taintCauseOf, resultTaints (a rejected call does
+      not taint; an error result does), markTaint (the flag set synchronously,
+      the first cause kept, one row per cause) and taintedUuidsOf (the
+      daemon's inheritance fold, SupervisorOptions.priorTaint). The
+      supervisor taints a Claude session on a WebFetch/WebSearch tool_result
+      in #onLine (a subagent's included), at spawn for a loop origin or a
+      resume of a tainted uuid (inherited), and in send() for a peer
+      (origin peer or principalKind peer) before any await; it emits
+      !session.tainted{hsid, uuid, cause, tool?, toolUseId?} once per cause.
+      Tainted: the first-party and outside-read passes are skipped,
+      alwaysFresh is set on every card (standingMayCover in
+      broker/classes.ts keeps a standing grant off it), verbSession.tainted
+      (gnomon_check auto-passes only when work.permitted: its own permission
+      was allowed here, tool_use id spent from checkAllowed, Aegis M4, G-AWK-12)
+      is set and status carries tainted{cause, at}; Supervisor.taintOf(hsid)
+      (Mika S6) answers a live session's {cause, at} or null for
+      RunModeDeps.taintOf, so status.runModes.sessions[].tainted feeds the
+      GUI's outside text chip. local-session.ts writes
+      the same row for local-tool-result and skill-template (#taintLocal);
+      a local session has no conversation uuid, so its rows carry a uuid
+      minted once per session (randomUUID): a record only, never inherited
+      (no resume can name it; Aegis 8.2.4 L5).
+      Aegis 8.2.4 H3 (F6 carve-out): the alwaysRule ctx carries tainted, and
+      tool-scope rules (rules.ts #matchOne, the Claude Code MCP branch and
+      the mcp: branch) never match while tainted; the card says "this tool
+      asks first" (G-TNT-08). Aegis 8.2.4 M2: web tool_use ids sit in
+      Session.webUses, which the toolNames FIFO never evicts; one dropped
+      unresolved past WEB_USE_CAP taints at once (G-TNT-09). Unchanged: read-only Bash, one-off cards,
+      auto-edits, exact, prefix, file and repo-edits rules, the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
+      table, local HH:MM) and taintCardLine put "<cause>, so <what
+      changed>." under the title (withTaintLine) of a permission card taint
+      changed: an outside or Paradigm read that would have passed ("this
+      read asks first") or an Always offer now fresh ("Always takes Touch
+      ID or your password"); a contained-check card says "this check asks
+      first". Aegis requirement 2 (8.2.4 taint arc): EVERY card in a
+      tainted session now carries the line, naming the latest source
+      (TaintLineSource: host or server, subagent, "the latest of N"):
+      "<cause>." on a card taint did not change, "<cause>, so <what
+      changed>." on one it did (counted in Session.cardsChanged).
+    path: src/kernel/supervisor/taint.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!session.tainted']
+    gates: ['^session-taint-clamp']
+    tests:
+      - test/session-taint.test.ts
+      - test/session-taint-session.test.ts
+      - test/luna-824-kernel-wording.test.ts
+      - test/always-standing-rules.test.ts
+  intake-sources:
+    description: >-
+      #intake-sources (8.2.4 taint arc C3 wiring and C4; arky-plan §1a-1c, §5;
+      Aegis 3g; spec §3.4.2, G-TNT-10/11/12/25/26) in
+      src/kernel/supervisor/intake-sources.ts (pure) and the supervisor's
+      stream reader and permission path. bash-network: every Bash
+      can_use_tool is classified by #net-class with the repo origin and
+      remotes (git remote -v, once per session); a hit is held in
+      Session.intakeSrcs (bounded, an evicted bash or skill id taints at
+      once) and taints on its tool_result unless rejected (an error counts).
+      mcp-outside: a tool_result of mcp__<server>__<tool> whose
+      SupervisorOptions.mcpOutsideOf (the daemon's mcpOutsidePort) answers
+      yes or unknown taints with src {kind mcp, server, tool}; gnomon and
+      gnomon-mods never ask. plugin-skill: a Skill tool_use of
+      <plugin>:<name> (not paradigm, not a skill the kernel staged under
+      the repo plugin `project`) fires on the next synthetic user line (the
+      body, probe p-taint-sources a), or on whatever line comes first;
+      Session.skillTainted is retired. C4 (recorded only): accepted Edit,
+      Write, MultiEdit and NotebookEdit results write !file.written{hsid,
+      path (repo-relative), tool, postHash (hashed after the result),
+      tainted}; accepted first-party Paradigm write ops write
+      !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
+      steers count those after the first intake. Aegis 3g: on a tainted
+      session an edit to a steering path (.purpose, README*, docs/**/*.md,
+      CLAUDE.md, AGENTS.md, .claude/**, skills/<name>/...) never passes
+      auto-edits or a scoped edit rule; it is a card with the taint change
+      `edit` (this edit asks first).
+    path: src/kernel/supervisor/intake-sources.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!session.intake', '!file.written', '!paradigm.written']
+    gates: ['^session-taint-clamp']
+    tests:
+      - test/intake-sources.test.ts
+      - test/session-taint-sources-session.test.ts
+  file-marks:
+    description: >-
+      Marks key on ruleRepoKeyOf (the git common dir, 8.2.4 gaps), so worktrees share them.
+      A session spawned with marked context reports status outside.contextMarks{n}
+      (the spawn banner's count; 8.2.4 gaps).
+      #file-marks (8.2.4 D4 §4a, arky-d4-plan; decision F5 path-sticky; spec
+      §3.4.7) in src/kernel/supervisor/file-marks.ts (pure). foldFileMarks
+      folds !file.written / !file.reviewed / !file.mark.retired rows into the
+      live marks: a tainted row with content (postHash is not sha256 of '')
+      and no review or retirement of the same (repo, path) after it. A mark
+      is path-sticky: a later clean write (a human edit, a format-on-save)
+      leaves it live, later tainted writes add their hashes. The FileMarks
+      class holds the byRoot and byRepoHash indexes, with isLive(root, rel),
+      hashLive(repo, hash) (a copy or rename anywhere in the repo),
+      liveFor(repo), anyLiveUnder(root, scopeRel) and locate(abs). Retirement
+      is lazy: an injected RetireCheck says reverted (equal to the anchor
+      blob) or deleted, and onRetire hands the kernel the !file.mark.retired
+      payload once. Memory dirs are their own repo, memory:<abs dir>. A C4
+      row with no repo is placed by placeOf(hsid) or skipped. Aegis 824 Q9:
+      a row whose repo is not its writer's common-dir key (an older key
+      form) is re-placed by hsid too (never a memory: row); the older key is
+      kept as the mark's alias, so a review or retirement under it (same
+      root and path) still ends the mark, and another repo's key never does. The wiring
+      (D5/D6) is in the supervisor; review is ^file-review-gate.
+      Aegis 8.2.4 H4: a `deleted` retirement retires the path only; the
+      mark stays hash-only (LiveMark.deleted, deletedFor(repo)) so a copy
+      or a move of its content (an ignored path, another worktree) is still
+      caught by hashLive, until file.reviewed ends it; a later tainted write
+      marks the path again. A vanished root is not a deletion (MarkWatch
+      rootGone): the mark is kept and request.file.marks lists it
+      state 'root-gone'; deleted ones are listed state 'deleted' (no diff,
+      postHash bound to the mark's hash) (G-TNT-65, G-TNT-66).
+      Aegis 824 L3: the read check fails closed. A read-class result whose
+      check throws (#readHit returns 'failed'), or a read id evicted
+      unresolved from readUses past TOOL_ID_CAP, taints a clean session
+      inherited-file when its repo has a live mark (#readFailClosed;
+      MarkWatch.liveHit names the mark); a repo with no live mark is left
+      clean (test/file-marks-session.test.ts).
+    path: src/kernel/supervisor/file-marks.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!file.written', '!file.reviewed', '!file.mark.retired']
+    gates: ['^file-review-gate']
+    tests:
+      - test/file-marks.test.ts
+      - test/file-review.test.ts
+      - test/file-marks-session.test.ts
+  file-review:
+    description: >
+      request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or
+      textWhy) from the writer's root (paradigmTextOf; founder ruling, 8.2.4 gaps; a
+      symlinked entry is unreadable on every platform: lstat before the O_NOFOLLOW open,
+      which win32 lacks); the
+      confirm card is kind file-review.
+      #file-review (8.2.4 D6 §4c-4d, decision F6; spec §3.4.7) in
+      src/kernel/supervisor/file-review.ts. ^file-review-gate:
+      request.file.marks{repo?} lists the live marks with diffs against the
+      writer's anchor HEAD (computed from git now) and the shownHash of the
+      list; request.file.review{items, shownHash} is the human's on gui or
+      device only, re-hashes each file (changed-since-shown refused),
+      recomputes shownHash, takes one cached-presence press bound to it and
+      writes !file.reviewed per item; request.paradigm.review writes
+      !paradigm.reviewed (an id-unknown write is named by its writer hsid).
+      checkpointMarks / seedHashWithTicks feed the checkpoint review's
+      per-file ticks (folded into seedHash, committed under the Restart card).
+      The impure mark wiring (lazy log fold, read/scope/Paradigm/context
+      checks, lazy retirement writing !file.mark.retired) is
+      src/kernel/supervisor/mark-watch.ts (#file-marks).
+      Aegis 8.2.4 M2: the diff runs git diff --text --no-ext-diff
+      --no-textconv (a -diff attribute, binary guess, external diff or
+      textconv can't hide content); each file says truncated, binary (a NUL
+      in the first 8000 bytes) and nonUtf8 (contentFlags); a truncated item
+      is reviewed alone, never in a batch (refused why truncated-alone)
+      (G-TNT-67).
+    path: src/kernel/supervisor/file-review.ts
+    gates: ['^file-review-gate']
+    signals: ['!file.reviewed', '!paradigm.reviewed', '!file.mark.retired', '!request.file.marks', '!request.file.review', '!request.paradigm.review']
+    tests:
+      - test/file-review.test.ts
+  session-rewind:
+    description: >
+      #session-rewind (8.2.4 taint arc C7, spec §3.4.4) in
+      src/kernel/supervisor/rewind.ts: request.session.reset{via:'rewind'}
+      builds the since list from the kernel rows after the anchor and git
+      against the anchor HEAD, binds it to sinceHash and spawns the rewound
+      session (no automatic file reviews).
+    path: src/kernel/supervisor/rewind.ts
+    gates: ['^session-reset-gate']
+    signals: ['!rewind.since', '!request.session.back']
+  read-detect:
+    description: >-
+      #read-detect (8.2.4 D4 §4b, decision F7; spec §3.4.7) in
+      src/kernel/supervisor/read-detect.ts (pure): which paths a tool result
+      may carry the text of; the supervisor resolves them and asks
+      #file-marks. grepContentPaths(output, input): content mode only; every
+      path:/path-N- prefix a line could have is a candidate, plus the single
+      searched file, plus a fail-closed scope when no line parses.
+      bashReaderOperands(command, {home?}): the file operands of cat head
+      tail less more bat nl sed awk grep rg jq yq xxd od strings sort uniq
+      cut column diff (and kin) through #shell-readonly's parser, following
+      cd, wrappers, sh -c, eval and substitutions; a glob gives its literal
+      directory; a variable operand, xargs or find -exec into a reader, or an
+      unknown cd makes it opaque. gitContentScope(command, {isPath?}): git
+      diff, show, log -p/--patch/-L, blame, stash show, grep, cat-file -p,
+      diff-tree/-index/-files, format-patch, with the cwd (cd, -C; null for
+      --git-dir/--work-tree), cwd-relative pathspecs, repo-top paths
+      (rev:path, :(top)) or repoWide. A command the parser refuses is
+      token-scanned. Residual: arbitrary programs that print file text.
+    path: src/kernel/supervisor/read-detect.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    tests:
+      - test/read-detect.test.ts
+  paradigm-id-scan:
+    description: >-
+      #paradigm-id-scan (8.2.4 D4 §4b Paradigm reads; spec §3.4.7) in
+      src/kernel/supervisor/paradigm-id-scan.ts (pure). extractParadigmIds:
+      lore L-, decision TD-, task T- and notebook nb- ids, whole ids only.
+      paradigmWriteIdOf(op, result, inputId?): the input id, else the op
+      family's id shape in the write result; null is id-unknown.
+      foldParadigmMarks folds !paradigm.written / !paradigm.reviewed into
+      live tainted ids, id-unknown writes (retired by paradigm.reviewed{op,
+      id: the writer's hsid}) and live recovery writes (session checkpoint,
+      handoff: recoveryMarkLive turns PARADIGM_AUTO_RECOVERY off for new
+      sessions in that repo). paradigmConsumedPath: .purpose, .paradigm/**,
+      portal.yaml. paradigmSteeringLive: a live #file-marks mark on one, or
+      an id-unknown write, makes every Paradigm read in the repo taint
+      (fail closed). paradigmReadTaint(text, {liveIds, steering}): steering
+      first, then any live id named in the text (ids are global). An id hit
+      (MarkWatch.paradigmHit: ParadigmIdHit) is the intake src{op, id,
+      via:'paradigm'} (fileSrcOf; 8.2.4 gaps), never a faked .paradigm path.
+      Aegis 8.2.4 H3(b): a live recovery write keeps its id when it has one;
+      an explicit recover or handoff read (first-party-reads recoveryReadOf)
+      with one live in the repo (MarkWatch.recoveryHit) taints
+      inherited-file via paradigm, src{op, id: the id else the writer's hsid}
+      (G-TNT-64). Part (a), recover returning nothing under
+      PARADIGM_AUTO_RECOVERY=0, is paradigm-mcp's (the other fixer).
+    path: src/kernel/supervisor/paradigm-id-scan.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!paradigm.written', '!paradigm.reviewed']
+    gates: ['^file-review-gate']
+    tests:
+      - test/paradigm-id-scan.test.ts
+      - test/file-marks-session.test.ts
+  git-sweep:
+    description: >-
+      A git call past its bound is killed (the kernel's own child) and recorded as
+      session.anomaly{why:'sweep-timeout'} (8.2.4 gaps; SESSION_ANOMALY_REASONS).
+      #git-sweep (8.2.4 D4 §4a sweep; spec §3.4.7) in
+      src/kernel/supervisor/git-sweep.ts. Pure: parseStatusZ (git status -z
+      --porcelain=v1 -uall; renames give target then source; ignored
+      dropped), parseNameOnlyZ, underPrefix (repo-top paths to
+      root-relative), statusPaths (no pure deletions) and sweepDiff(baseline,
+      current): every present hash that differs from the baseline is one
+      !file.written{tool sweep}; next is the baseline for the following
+      sweep. Impure: gitSweepPaths(root, {anchorHead?}) runs git with
+      execFile (cwd = root, the anchored #shell-readonly ANCHOR_GIT_CONFIG,
+      GIT_OPTIONAL_LOCKS=0), adding git diff --name-only against the anchor
+      HEAD for content the session committed; hashPaths reads the files. It
+      never kills or signals anything (no timeout). Gitignored files are not
+      swept (Aegis risk 9); memory dirs are hashed by the caller and fed to
+      sweepDiff the same way. Aegis 8.2.4 H1: memoryDirFiles(root) lists a
+      Claude memory dir's regular files (no symlinks followed, depth 8,
+      MEMORY_SWEEP_CAP 2000); the supervisor baselines the cwd's
+      claudeMemoryDirs at first taint and each sweep writes
+      file.written{repo:'memory:<dir>', tool:'sweep'} for a new hash there
+      (G-TNT-63). Aegis 8.2.4 M4: every kernel git call in a session
+      worktree (the sweep, the review diff, the anchor blob, the reset and
+      rewind facts) runs with kernelGitEnv / attrNeutral: GIT_ATTR_SOURCE =
+      the empty tree of the repo's object format (no in-tree
+      .gitattributes), core.attributesFile=/dev/null, GIT_ATTR_NOSYSTEM,
+      GIT_CONFIG_NOSYSTEM and every configured filter driver blanked, so a
+      planted filter neither runs nor lies about content (G-TNT-72).
+    path: src/kernel/supervisor/git-sweep.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!file.written']
+    tests:
+      - test/git-sweep.test.ts
+      - test/file-marks-session.test.ts
+  outside-text-choice:
+    description: >-
+      #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
+      G-TNT-15/16/17) in src/kernel/supervisor/supervisor.ts (#intakeChoice,
+      #upfrontSrc, #raiseOutsideText, #decideOutsideText, #releaseHeld) and
+      outside-choice.ts (Luna's fixed words). At most once per session (never
+      a loop or a spawn-tainted session): an up-front intake card's Allow is
+      Continue (!taint.choice{continue, via card, cardId}); otherwise
+      taintChoice = pending synchronously and one outside-text card (continue
+      | rewind | checkpoint; rewind left out with rewindWhy). Continue writes
+      !taint.choice via prompt and releases held requests in order; a reset
+      writes !taint.choice{rewind|checkpoint}, denies held requests
+      (session.inject why held-reset) and calls #resetCheckpoint(s) (C6,
+      #reset-checkpoint) or #resetRewind(s) (C7, #session-rewind). Voice may decide Continue
+      only, never on a hand-only card, recorded presence none (#approval-broker
+      #voiceOutsideText, Aegis 824 L1; residual: no TTS echo guard).
+    gates: ['^outside-text-choice']
+    signals: ['!taint.choice']
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/outside-text-choice-session.test.ts
+      - test/luna-824-kernel-wording.test.ts
+  intake:
+    description: >-
+      #intake (8.2.4 taint arc, arky-plan §1, §3b, §5; spec §3.4.5, G-TNT-14)
+      in src/kernel/supervisor/intake.ts and outside-request.ts. The
+      supervisor's ONE intake entry point #intake(s, cause, src, at?) runs a
+      synchronous prefix (markTaint, the ledger entry, the rewind anchor
+      frozen at the first intake, the C5 choice hook #intakeChoice) and then
+      writes the cause's one !session.tainted row, one !session.intake row
+      per intake {hsid, uuid, intakeId, cause, tool?, toolUseId?, at, via
+      main|subagent, subagentType?, src} and, at the first intake,
+      !rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} (HEAD read
+      once with git). src is closed by kind: web = host + urlHash (never the
+      URL, never page text; an unreadable host is unknown.invalid), search =
+      query (control characters and URLs taken out, capped) + queryHash,
+      peer = from; C3 adds mcp, bash and skill. Web tool_use inputs are read
+      into Session.intakeSrcs at the tool_use (bounded like webUses).
+      ChainTracker keeps the main chain's uuids and the rolling chainDigest
+      (chainStep = sha256(prev || canonicalJson(message.content))), maps
+      each tool_use id to the main-chain message before the first line of
+      its assistant message, and a subagent's tool_use through
+      parent_tool_use_id to the Agent/Task call whose input names
+      subagent_type (probe p-taint-sources d, e). Spawn causes (loop-origin,
+      inherited) are not intakes (no src kind) and keep markTaint at spawn.
+      Ledger: Supervisor.outsideOf(hsid) feeds
+      status.runModes.sessions[].outside (smallOutside,
+      validateSessionOutside) through RunModeDeps.outsideOf;
+      request.session.outside{hsid} (human, gui or device; owner only, else
+      NOT_FOUND; any other class FORBIDDEN) writes its request row and
+      answers the full ledger (fullOutside) from the live session or a
+      foldOutside of the log; SupervisorOptions.priorOutside folds a resumed
+      uuid's rows so the ledger and anchor survive a kernel restart.
+    path: src/kernel/supervisor/intake.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!session.intake', '!rewind.anchor', '!request.session.outside']
+    gates: ['^session-taint-clamp']
+    tests:
+      - test/session-intake-session.test.ts
+      - test/session-intake.test.ts
+      - test/luna-824-kernel-wording.test.ts
+  auto-work:
+    description: >-
+      #auto-work classifier (8.2.4 plan §B, TD-2026-11-30-560 F3; spec
+      §3.4.1 G-AWK-12..18) in src/kernel/supervisor/auto-work.ts. PURE:
+      classifyAutoWork maps the gnomon_check input {command:
+      test|build|lint|typecheck|run, script?, args?, cwd?, family?} plus a
+      context (roots, session PATH, private HOME/TMPDIR, the checks' own cache dir
+      `<home>/sessions/<x>-wccache` (Aegis H1, never the session's),
+      injectable fs) to {ok, family, argv, env, cwd, root, pm?} or {ok:false,
+      why} with a closed WORK_CHECK_REASONS value (bad-input, not-a-root,
+      home-root). Families js (<pm> test | <pm> run <script>; pm from the
+      ROOT lockfile only; script matches SCRIPT_RE and exists in the nearest
+      package.json; positional path args only), npx (--no-install
+      tsc|vitest|eslint, closed flags), cargo (test|build|check|clippy
+      --offline, closed flags), go (test|build|vet, ./... default,
+      GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local). Every arg
+      printable ASCII, `--` refused, each passes argMatchRefusal
+      (#prefix-policy). argv0 resolved on the session PATH skipping dirs
+      inside a root; its realpath must be outside every root (argv[0] is
+      that realpath). cwd a root or inside one by realpath (K1); a
+      home-or-above root refuses. env built by the kernel: PATH minus in-root
+      dirs, private HOME/TMPDIR, SESSION_CACHE_ENV, CI=1,
+      npm_config_offline=true, never NODE_OPTIONS. bashCheckOf (the F1 steer
+      matcher, wired by B3) maps ONE literal simple command (simpleArgv)
+      naming a family to the structured input, else null. Not the boundary:
+      #work-check containment is.
+    path: src/kernel/supervisor/auto-work.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
+    tests:
+      - test/auto-work-classifier.test.ts
+  work-check-verb:
+    description: >-
+      #auto-work kernel verb gnomon_check and ^auto-work-gate (8.2.4 B3,
+      TD-2026-11-30-560 F1/F2/F3; spec §3.4 auto-work, §3.4.1 G-AWK-06..11;
+      flow $auto-work-check) in src/kernel/supervisor/work-check-verb.ts.
+      WorkCheckVerb is served on the kernel SDK server beside #git-verbs
+      (kernel-mcp.ts kernelVerbs). Every call writes work.check requested,
+      then refused | ran | failed (hash-only: family, argvHash, closureHash,
+      profileHash; never argv text, paths or output). ^auto-work-gate: no
+      card only in auto-work, not a loop, not tainted, not local, not
+      suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js and
+      npx tsc, measured in the profile; npx vitest, eslint, cargo and go not
+      offered), profile available, and approval.auto{modeRef:
+      'mode:auto-work:check'} written before the spawn; else a cached-class
+      allow/deny permission card, no Always. ALWAYS contained (runWorkCheck);
+      the classification is re-run and compared before the spawn. Aegis M1:
+      each run's leader is tracked in DaemonChildren (kind work-check, the
+      daemon passes `children`); Aegis H1: closeSession removes the
+      session's checks' cache `<home>/sessions/<x>-wccache`.
+      Suspension: closureOfRoots snapshot at the first check, recomputed
+      before each; a change writes auto-work.suspended{gate-class-changed}
+      and raises ONE Resume card (allow re-snapshots, writes
+      auto-work.resumed); the supervisor calls suspendForGateClass when it
+      raises a card for an edit or command on a gate-class path
+      (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
+      (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
+      offered family ⇒ deny naming gnomon_check, why auto-work-steer).
+      status.autoWork{available, families, npx, modeRefs}. Wording is
+      Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
+      the gnomon_check JSON; checkCardLines (title "Allow contained check
+      …", the contained k-line, the why-it-asks line, or the taint line);
+      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more").
+      workCheckBlock(lines, detail) (Mika M3): the check and Resume cards
+      carry their hashed detail as ONE {type:'work-check', detail} node
+      after the wrapped lines, so the GUI keys the card face off a
+      contentHash-verified detail.op, never off the words.
+    path: src/kernel/supervisor/work-check-verb.ts
+    type: module
+    gates: ['^auto-work-gate']
+    signals: ['!work.check', '!auto-work.suspended', '!auto-work.resumed']
+    tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
+    tests:
+      - test/luna-824-kernel-wording.test.ts
+      - test/auto-work-session.test.ts
+  net-guard:
+    description: >-
+      #net-guard (8.2.4 D4 chunk D3; arky-d4-plan §2a-2c, §2g, §2h; spec §3.4.6) in
+      src/kernel/supervisor/net-guard.ts plus the supervisor sequence. States off | arming | on | failed |
+      unavailable (status.sessions[].outside.netGuard). The first intake arms it in #intake's synchronous prefix
+      (every can_use_tool held); Continue runs the guarded respawn: held requests denied with the fixed line, cards
+      expired, the old tree stopped and swept (only attributed pids; unattributed fails sweep-not-empty), the
+      SessionEgressProxy started, --resume of the same hsid and uuid under the guarded profile, verified (profile
+      hash, init, a claude-pid CONNECT) then session.netguard{on} and the kernel-origin continue turn naming
+      gnomon_run. Failure ends the session netguard-failed with a hand-only resume-with-network card. D7: the
+      first-party Paradigm read pass and the Tier A gnomon_check steer and auto pass come back ONLY at `on`, and
+      a tainted session's pass row says approval.auto{guarded: true} (8.2.4 gaps). The failed
+      guard's card is its own kind netguard-resume: Resume with network (allow, main), Rewind (when
+      available), Restart from a checkpoint, Leave it stopped (deny).
+      Aegis 8.2.4 B1: a TAINTED spawn (guarded respawn, open resume, spawn-time cause) writes policy.json
+      permissions.ask for Bash, WebFetch and mcp__<name> of every non-kernel server (taintedAskRules; probe
+      p-ask-beats-allow: an ask from --settings beats an allow from another settings source), so the human's
+      user-layer allow rules can't skip the hold, the clamp or the per-call MCP card; proxy rule 2 admits only the
+      http/sse hosts of servers with no user allow rule (serversWithoutUserAllow); an untainted session whose
+      human auto-allows one of its servers (allowBypass) is interrupted at its first intake while the choice is
+      pending (G-TNT-60..62).
+      Aegis 8.2.4 Q1: orphan kills are on; every KillRecord of the respawn's sweep (attributed or orphan) writes
+      session.anomaly{why:'sweep-kill', pid, startUs, killKind} (G-TNT-69). Aegis 8.2.4 H2 (kernel part): at
+      every session exit the supervisor scrubs the session's carved dirs (sessionCarvePaths: transcript
+      <uuid>.jsonl and <uuid>/, the project memory dir, tasks/<uuid>, session-env/<uuid>) with scrubCarvedLinks
+      and writes session.anomaly{why:'carve-link', removed, multiLinked} when it found anything (G-TNT-70).
+    path: src/kernel/supervisor/net-guard.ts
+    type: module
+    aspects: [~no-egress-when-tainted]
+    flows: [$tainted-egress-guard]
+    signals: ['!session.netguard', '!net.refused', '!net.window', '!session.anomaly']
+    tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
+    tests:
+      - test/net-guard.test.ts
+      - test/net-guard-session.test.ts
+      - test/net-guard-lifts.test.ts
+      - test/taint-allow-bypass-session.test.ts
+  net-run-verb:
+    description: >-
+      Aegis 824 M6: each run carries its own spawn marker (makeSpawnMarker in
+      NetRunExtra.markerDir = <session dir>/net-run; launch(argv, marker) renders it as
+      spawnMarker); at exit sweepSpawn kills attributed processes, orphans per
+      ORPHAN_KILLS_ENABLED (session.anomaly sweep-kill rows); net.run{orphans} counts them.
+      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) names the argv
+      operands that carry live unreviewed marks; netRunMarksLine puts them on the card (a lookup failure logs and names
+      none). REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
+      a group that answered ESRCH is never signalled again (#kill, and execContained in #work-check). M6 open: a
+      per-run marker and exit sweepSpawn need NetRunExtra.launch to carry a spawn marker (supervisor wiring).
+      #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec
+      §3.4.6) in src/kernel/supervisor/net-run-verb.ts. Served by #kernel-mcp only to a guarded spawn. Input
+      {command, cwd? inside the roots, timeoutMs? <= 600000}. The tool permission passes as a kernel verb, then
+      ALWAYS its own card: permission kind, allow | deny (no Always), hand-only, cached presence; the full command
+      (never cut), the #net-class host and the hosts the session proxy refused. Loop sessions refused with no
+      card. On Allow the kernel runs /bin/zsh -c <command> under the session's ORIGINAL un-guarded profile with
+      s.env minus the proxy vars, detached, DaemonChildren kind net-run, group killed at exit, timeout and session
+      close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
+      session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
+      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): argv operands and --opt=value values
+      carrying a live #file-marks mark (a file by path or content, or a dir holding one), relative to the cwd,
+      are named on the card (G-TNT-71).
+    path: src/kernel/supervisor/net-run-verb.ts
+    gates: ['^net-run-gate']
+    type: module
+    gates: ['^net-run-gate']
+    aspects: [~no-egress-when-tainted]
+    flows: [$tainted-egress-guard]
+    signals: ['!net.run', '!session.intake']
+    tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
+    tests:
+      - test/net-run-session.test.ts
   prefix-policy:
     description: >-
       #prefix-policy (TD-2026-10-20-294, Aegis H1/M1/M3) in
@@ -745,6 +1367,8 @@ components:
       non-ASCII escaped \uXXXX for the presence prompt (M1; the GUI mirrors
       it). Residual: Claude's persistent Bash cwd is unknown to the kernel;
       git trusts repo config written before the rule or by a carded command.
+      argMatchRefusal (8.2.4) is the per-argument half of prefixMatchRefusal,
+      exported for #auto-work (each argument of a contained check passes it).
     path: src/kernel/supervisor/prefix-policy.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8, move-1]
@@ -753,3 +1377,10 @@ components:
       - test/approval-prefix-scope.test.ts
       - test/always-prefix-rules.test.ts
       - test/permission-session.test.ts
+flows:
+  tainted-egress-guard:
+    description: >-
+      $tainted-egress-guard (arky-d4-plan §6): intake arms the guard and holds; Continue; deny held and expire
+      cards; stop and sweep the old tree; proxy up and --resume guarded; verify and session.netguard{on}; the
+      continue turn; the D7 lifts live; gnomon_run cards and WebFetch windows are the only egress besides the API.
+    steps: ['#intake', '#outside-text-choice', '#net-guard', '#session-egress', '#net-run-verb']

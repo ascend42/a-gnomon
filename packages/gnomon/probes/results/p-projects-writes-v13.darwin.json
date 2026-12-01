@@ -1,0 +1,258 @@
+{
+  "probe": "p-projects-writes-v13",
+  "os": "darwin",
+  "claudeCodeVersion": "2.1.333 (Claude Code)",
+  "sessionProfileVersion": 13,
+  "model": "haiku",
+  "at": "2026-12-01T16:19:24.026Z",
+  "cwdEncoding": {
+    "cwd": "<tmp>/work",
+    "expectedEnc": "-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work",
+    "encDirsSeen": [
+      "<expectedEnc>"
+    ]
+  },
+  "notes": [
+    "otherProjectsTopLevelChanged lists projects/* entries whose mtime moved during a step; on the founder machine other (unsandboxed) Claude Code sessions run at the same time, so an entry there is concurrent activity unless a run shows it repeatably.",
+    "2.1.333 has no TodoWrite (s3); its replacement TaskCreate (s3b) writes ~/.claude/tasks/<id>, OUTSIDE projects, which the session profile write-denies: it fails there with ENOENT on lstat (a separate gap, not this carve).",
+    "Claude Code mkdirs projects/<enc>/ and projects/<enc>/memory/ at session start (s1), appends <uuid>.jsonl (never rewrites or renames it), puts subagent transcripts in <uuid>/subagents/ and large tool results in <uuid>/tool-results/, and writes auto-memory in projects/<enc>/memory/ (shared by every session of that cwd). A fork writes only <N>.jsonl and leaves the old transcript byte-identical."
+  ],
+  "runs": [
+    {
+      "label": "s1 new session A: plain turn",
+      "ms": 4968,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<A>.jsonl"
+        ],
+        "modified": [],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s2 --resume A: subagent turn",
+      "ms": 7217,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "SUB-OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<A>/subagents/",
+          "<enc>/<A>/subagents/agent-a0ecb0cc469b17b6b.jsonl",
+          "<enc>/<A>/subagents/agent-a0ecb0cc469b17b6b.meta.json"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (173528→188041, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3 --resume A: TodoWrite",
+      "ms": 4577,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "TodoWrite isn't available in this session, so I couldn't create the todo list. The session has task tools instead (TaskCreate, TaskList, TaskGet, TaskUpdate). I can use TaskCreate for \"alpha\" and \"beta\" if you want that.",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "<enc>/<A>.jsonl (188041→205164, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3b --resume A: TaskCreate (TodoWrite's replacement in 2.1.333)",
+      "ms": 6790,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "The TaskCreate call failed, so no \"alpha\" task was created. The error was `ENOENT: no such file or directory, lstat '~/.claude/tasks/45499263-0626-44a5-8ec3-08224a519ad9/.lock'`, which means the task storage directory for this session is mi",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "<enc>/<A>.jsonl (205164→277388, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s3c --resume A: a large Bash tool result",
+      "ms": 7662,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "120000",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<A>/tool-results/",
+          "<enc>/<A>/tool-results/bqga45avl.txt"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (277388→382071, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s4 --resume A: auto-memory",
+      "ms": 7347,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/memory/user-favourite-colour.md"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (382071→401663, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s5 --resume A: plain turn (drain/upgrade resume shape)",
+      "ms": 3064,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/45499263-0626-44a5-8ec3-08224a519ad9",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/45499263-0626-44a5-8ec3-08224a519ad9"
+      ],
+      "refused": null,
+      "sessionId": "45499263-0626-44a5-8ec3-08224a519ad9",
+      "isError": false,
+      "reply": "OK2",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/memory/MEMORY.md"
+        ],
+        "modified": [
+          "<enc>/<A>.jsonl (401663→412369, grew)"
+        ],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      }
+    },
+    {
+      "label": "s6 --resume A --fork-session --session-id N --resume-session-at <anchor>",
+      "ms": 3217,
+      "exit": 0,
+      "signal": null,
+      "prep": null,
+      "scopePrep": null,
+      "allowWrite": [
+        "literal:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/d105f67b-e6c2-48e0-b116-33eff60d7244.jsonl",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/d105f67b-e6c2-48e0-b116-33eff60d7244",
+        "subpath:~/.claude/projects/-private-var-folders-gq-nt2kdpsj39dc8vpq6cfzx8gw0000gn-T-gnomon-ppw-waNO2a-work/memory",
+        "subpath:~/.claude/session-env/d105f67b-e6c2-48e0-b116-33eff60d7244"
+      ],
+      "refused": null,
+      "sessionId": "d105f67b-e6c2-48e0-b116-33eff60d7244",
+      "isError": false,
+      "reply": "FORK-OK",
+      "eperm": false,
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "<enc>/<N>.jsonl"
+        ],
+        "modified": [],
+        "removed": [],
+        "otherProjectsTopLevelChanged": []
+      },
+      "aUnchanged": true
+    }
+  ]
+}

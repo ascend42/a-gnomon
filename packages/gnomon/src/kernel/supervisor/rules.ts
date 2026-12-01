@@ -107,6 +107,12 @@
  * REPO KEYS (same decision, item 2): a rule is stored under the repo key the card carried — since 8.2.3 the git common
  * dir key (repo-identity.ts ruleRepoKeyOf), before it the session root-set key. `match` takes the list of keys the
  * session's roots map to (new, then legacy): an old rule still matches where it did, a new one across worktrees.
+ *
+ * REKEY (T-2026-11-29-011 item 1, 8.2.4): `matchKeyed` says which key matched. On a rule's first match through a key
+ * other than the session's first (a legacy key), the daemon writes `approval.rule.rekeyed{ruleId, from, to}` (kernel
+ * key only: never from an untrusted key, it is not a narrowing); the fold moves the rule from `from` to `to` only while
+ * it still stands under `from`, so from then on it matches through the new key only. rekeyRuleOnLegacyMatch dedupes
+ * the in-flight rows (one per rule; a failed append is retried at the next match).
  */
 import path from 'node:path';
 import { sanitizeDisplayText } from '@a-company/gnomon-contracts';
@@ -171,6 +177,21 @@ export interface PrefixMatchContext {
   toolClass?: 'mutate' | 'destructive';
   /** TD-2026-11-29-483: the Claude Code MCP call's server is the verified one its tool rules were learned on (absent ⇒ none match) */
   ccMcpTrusted?: boolean;
+  /**
+   * Aegis 8.2.4 H3 (F6 carve-out, ^session-taint-clamp): the session is tainted (or its taint is unknown). Tool-scope rules
+   * (`match:'tool'`, the Claude Code MCP branch and the brokered `mcp:` branch) never match while true: their input is
+   * unbounded and model-written. Exact, prefix, file and repo-edits rules keep matching.
+   * 8.2.4 D7 (arky-d4-plan §5): a `gnomon_git_push` rule never matches while true either: a push is egress, and the
+   * net guard's claim (no egress but a human card) would be false if an Always rule could send a tainted session's
+   * commits out.
+   */
+  tainted?: boolean;
+  /**
+   * Aegis 8.2.4 M7: the tool's server has egress (a Claude Code MCP server whose outside answer is `yes` or `unknown`,
+   * which covers a mod with an egress grant). While `tainted` is true too, NO rule matches, exact ones included: an
+   * Always on an egress tool would send a tainted session's data out with no card.
+   */
+  egressTool?: boolean;
 }
 
 /** The tools a scoped edit rule covers (the auto-edits tools). */
@@ -198,11 +219,12 @@ export const MAX_TRACKED_REQUESTS = 4096;
 // approval.mode.set (Aegis H1, TD-2026-10-23-939 follow-up): a REPO tightened (the emergency brake) stops its repo-edits rules
 // grant.standing / grant.standing.revoked (TD-2026-10-23-815): a standing-covered always is verified against the grant's own rows
 // approval.rule.disabled / approval.rule.enabled (8.0:rules-view): off for a time, and back on
-export const RULE_KINDS = Object.freeze(['approval.request', 'approval.decide', 'approval.rule.learned', 'approval.rule.revoked', 'approval.mode.set', 'grant.standing', 'grant.standing.revoked', 'approval.rule.disabled', 'approval.rule.enabled', 'approval.auto'] as const);
+// approval.rule.rekeyed (T-2026-11-29-011 item 1): a rule matched through a legacy repo key moves to the new key
+export const RULE_KINDS = Object.freeze(['approval.request', 'approval.decide', 'approval.rule.learned', 'approval.rule.revoked', 'approval.mode.set', 'grant.standing', 'grant.standing.revoked', 'approval.rule.disabled', 'approval.rule.enabled', 'approval.auto', 'approval.rule.rekeyed'] as const);
 export const RULE_ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 const STANDING_PREFIX = 'standing:';
 const GRANT_ID = /^card:[0-9A-HJKMNP-TV-Z]{26}$/;
-const RULE_MODE_RANK: Readonly<Record<string, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2 });
+const RULE_MODE_RANK: Readonly<Record<string, number>> = Object.freeze({ manual: 0, ask: 1, 'auto-edits': 2, 'auto-work': 3 });
 
 export interface RuleRow {
   seq?: number;
@@ -507,6 +529,12 @@ export class RuleBook {
       // Aegis M-2 (review 2026-10-23): BOTH causes clear only the flag they name (`until`, null = until turned back on),
       // so a stale card's allow, or an old expiry, never undoes a later off with another time
       if ((p.cause === 'human' && 'until' in p && (p.until === null || typeof p.until === 'string') && cur.untilIso === p.until) || (p.cause === 'expired' && typeof p.until === 'string' && cur.untilIso === p.until)) this.#off.delete(p.ruleId);
+    } else if (r.kind === 'approval.rule.rekeyed') {
+      // T-2026-11-29-011 item 1: only a standing rule still under `from` moves (a stale or replayed row moves nothing)
+      if (typeof p.ruleId !== 'string' || typeof p.from !== 'string' || typeof p.to !== 'string' || !REPO_KEY.test(p.to) || p.from === p.to) return;
+      const rule = this.#rules.get(p.ruleId);
+      if (!rule || rule.repoKey !== p.from) return;
+      this.#rules.set(p.ruleId, { ...rule, repoKey: p.to });
     }
   }
 
@@ -579,29 +607,38 @@ export class RuleBook {
    * rules (not manual mode) and #prefix-policy passes the argv against the session roots.
    */
   match(repoKeys: string | readonly string[], tool: string, hash: string, toolInput?: unknown, ctx?: PrefixMatchContext): AlwaysRule | null {
+    return this.matchKeyed(repoKeys, tool, hash, toolInput, ctx)?.rule ?? null;
+  }
+
+  /** As `match`, and the key it matched through (T-2026-11-29-011: a key other than the first is a legacy key). */
+  matchKeyed(repoKeys: string | readonly string[], tool: string, hash: string, toolInput?: unknown, ctx?: PrefixMatchContext): { rule: AlwaysRule; key: string } | null {
     // 8.0:rules-view: an off rule never matches (one clock reading for the whole match)
     const now = this.#clock();
-    // TD-2026-11-29-483: the session's repo keys (the git common dir key, then the legacy root-set key); the first key's
+    // TD-2026-11-29-483: the session's repo keys (the git common dir key, then the legacy keys); the first key's
     // rules are tried first so a repo-keyed rule wins over a legacy one for the same request
     const keys = typeof repoKeys === 'string' ? [repoKeys] : [...repoKeys];
     for (const repoKey of keys) {
       const m = this.#matchOne(repoKey, tool, hash, toolInput, ctx, now);
-      if (m) return m;
+      if (m) return { rule: m, key: repoKey };
     }
     return null;
   }
 
   #matchOne(repoKey: string, tool: string, hash: string, toolInput: unknown, ctx: PrefixMatchContext | undefined, now: number): AlwaysRule | null {
+    // 8.2.4 D7: a tainted session's push is always the verb's card (git.push Always rules are egress)
+    if (tool === 'gnomon_git_push' && ctx?.tainted === true) return null;
+    // Aegis 8.2.4 M7: a tainted session's call to an egress-holding tool is always a card, whatever the rule's match
+    if (ctx?.tainted === true && ctx.egressTool === true) return null;
     const live = [...this.#rules.values()].filter((r) => r.repoKey === repoKey && this.isOn(r.ruleId, now));
     // TD-2026-11-29-483: a Claude Code MCP tool rule: same tool, same op, the server still the verified one, never in manual
-    if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true) {
+    if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true && ctx.tainted !== true) {
       const op = toolInput !== null && typeof toolInput === 'object' && !Array.isArray(toolInput) && typeof (toolInput as Record<string, unknown>).op === 'string' ? String((toolInput as Record<string, unknown>).op) : null;
       for (const r of live) if (r.match === 'tool' && r.tool === tool && r.op !== undefined && r.op === op) return r;
     }
     // 8.0:local-lane C5'a2 (^local-tool-grant): a brokered MCP tool matches only a tool rule with the call's bindHash NOW,
     // never in manual mode; a rule whose binding differs is dormant (it stands, it does not match)
     if (tool.startsWith('mcp:')) {
-      if (!ctx || !ctx.prefixRules || typeof ctx.bindHash !== 'string' || !BIND_HASH.test(ctx.bindHash)) return null;
+      if (!ctx || !ctx.prefixRules || ctx.tainted === true || typeof ctx.bindHash !== 'string' || !BIND_HASH.test(ctx.bindHash)) return null;
       // 8.0:local-lane C6'a2-1: a destructive call matches only a destructive rule, any other call only a mutate rule
       const destructive = ctx.toolClass === 'destructive';
       for (const r of live) if (r.match === 'tool' && r.repoKey === repoKey && r.tool === tool && r.bindHash === ctx.bindHash && (r.destructive === true) === destructive) return r;
@@ -654,6 +691,36 @@ export class RuleBook {
   advanceTo(seq: number): void {
     if (seq > this.lastSeq) this.lastSeq = seq;
   }
+}
+
+/** A repo key as the rows carry it (sha256:<hex>). */
+const REPO_KEY = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * T-2026-11-29-011 item 1: match `repoKeys` (the session's keys, new first) and, when the match went through a later
+ * (legacy) key, append ONE approval.rule.rekeyed{ruleId, from, to} for that rule (deduped while in flight, so a burst of
+ * matches writes one row; a failed append is retried at the next match). The match itself is answered at once: the
+ * rule matched where it did before; the folded row makes the next match go through the new key only.
+ */
+export function rekeyRuleOnLegacyMatch(
+  book: Pick<RuleBook, 'matchKeyed'>,
+  inFlight: Set<string>,
+  append: (kind: 'approval.rule.rekeyed', payload: { ruleId: string; from: string; to: string }) => Promise<unknown>,
+  repoKeys: string | readonly string[],
+  ...args: [tool: string, hash: string, toolInput?: unknown, ctx?: PrefixMatchContext]
+): AlwaysRule | null {
+  const m = book.matchKeyed(repoKeys, ...args);
+  if (!m) return null;
+  const to = typeof repoKeys === 'string' ? repoKeys : repoKeys[0];
+  if (to !== undefined && m.key !== to && REPO_KEY.test(to) && !inFlight.has(m.rule.ruleId) && inFlight.size < MAX_RULES) {
+    const ruleId = m.rule.ruleId;
+    inFlight.add(ruleId);
+    void append('approval.rule.rekeyed', { ruleId, from: m.key, to }).then(
+      () => inFlight.delete(ruleId),
+      () => inFlight.delete(ruleId),
+    );
+  }
+  return m.rule;
 }
 
 /**

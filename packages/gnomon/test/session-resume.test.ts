@@ -218,6 +218,25 @@ describe.skipIf(!SANDBOX_OK)('§2.4 rule 11: resume after an upgrade (T-2026-10-
     expect(trace(w).some((t) => t.t === 'resume')).toBe(false);
   });
 
+  it('T-2026-10-21-013: the spawn pre-creates its own projects/<enc>/<uuid> (0700); a link planted there before the resume withholds the carve and refuses the resume (transcripts-withheld)', async () => {
+    const r = world();
+    const { idle } = await drained(r);
+    const uuid = String(r.of('session.open', idle.hsid)[0]!.payload.uuid);
+    const own = path.join(w.userHome, '.claude', 'projects', w.cwd.replace(/[^A-Za-z0-9]/g, '-'), uuid);
+    expect(fs.lstatSync(own).isDirectory()).toBe(true); // made by #spawnClaudeAt's ensureTranscriptScope
+    expect(fs.statSync(own).mode & 0o777).toBe(0o700);
+    expect(r.rows.some((x) => x.kind === 'session.sandbox' && x.payload.phase === 'transcripts-withheld')).toBe(false);
+    fs.rmSync(own, { recursive: true });
+    fs.symlinkSync(w.userHome, own); // planted between the drain and the resume
+    const boot = r.rows.length;
+    const fresh = kernel(r.rows);
+    const report = await resumeAfterUpgrade(planResume(r.rows, TRUST), { supervisor: fresh.sup });
+    expect(report.resumed).not.toContain(idle.hsid);
+    expect(r.of('session.sandbox', idle.hsid, boot).filter((x) => x.payload.phase === 'transcripts-withheld').map((x) => String(x.payload.reason))).toEqual([expect.stringMatching(/is a symlink/)]);
+    expect(r.of('session.refused', idle.hsid, boot).map((x) => x.payload.resume)).toEqual(['transcripts-withheld']);
+    expect(fs.lstatSync(own).isSymbolicLink()).toBe(true); // left exactly as found
+  });
+
   it('8.0:model-switch (Aegis M2): a resumed session\'s context is unknown, so a 200k target is refused context-too-large until its first main-chain message', async () => {
     const r = world();
     const { idle } = await drained(r);

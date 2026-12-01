@@ -296,6 +296,21 @@ describe('INJECTION PAUSE and the pass limits', () => {
     expect(r.rows.filter((x) => x.kind === 'approval.auto')).toHaveLength(2);
   });
 
+  it('G-TNT-08 (Aegis 8.2.4 H3, F6 carve-out): a tainted session pauses MUTATE tool rules too; a "/" run passes', async () => {
+    let tainted = true;
+    const mutateOnly = { match: (_r: string, _t: string, _b: string, c: 'mutate' | 'destructive') => (c === 'mutate' ? RULE : null) };
+    const r = rig({ rules: mutateOnly, tainted: () => tainted });
+    const model = r.call('write');
+    await waitFor(() => r.pending().length === 1);
+    r.broker.expire(r.pending()[0]!.cardId, 'cancelled');
+    await model;
+    expect(r.rows.filter((x) => x.kind === 'approval.auto')).toHaveLength(0);
+    expect(await r.run('write')).toMatchObject({ decision: 'approved' });
+    tainted = false;
+    expect(await r.call('write', { t: 'clean' })).toMatchObject({ decision: 'approved' });
+    expect(r.rows.filter((x) => x.kind === 'approval.auto')).toHaveLength(2);
+  });
+
   it('H1 (founder: whole session): a hostile result in turn 5 keeps destructive rules paused in turn 6; a fresh session is unaffected', async () => {
     // the session-wide flag as LocalLane keeps it: set when turn 5 attached a sent result, never cleared by a turn's end
     const session = { turn: 4, tainted: false };

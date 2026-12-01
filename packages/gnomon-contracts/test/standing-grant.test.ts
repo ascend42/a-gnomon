@@ -13,18 +13,19 @@ describe('standing grant contracts (F6)', () => {
     }
   });
   it('the tuples never name a root, install, gate-class, fallback, declassify or peer decision', () => {
-    expect([...STANDING_TUPLES]).toEqual(['mode.loosen:auto-edits', 'permission:always', 'voice.widen', 'voice-arm:allow', 'daemon-stop:restart']);
+    // 8.2.4:approvals (TD-2026-11-30-560 F2): entering auto-work takes fresh presence, so it joins the list
+    expect([...STANDING_TUPLES]).toEqual(['mode.loosen:auto-edits', 'permission:always', 'voice.widen', 'voice-arm:allow', 'daemon-stop:restart', 'mode.loosen:auto-work']);
     expect(STANDING_TUPLES as readonly string[]).not.toContain('reconsider:extend'); // Aegis M2
     for (const t of STANDING_TUPLES) for (const banned of ['install', 'gate-class', 'fallback', 'declassify', 'peer', 'grant', 'api-token', 'repin']) expect(t).not.toContain(banned);
   });
   it('closed values ride the clientApiId descriptor', () => {
     expect((CLIENT_API_DESCRIPTOR as unknown as { standingGrant: unknown }).standingGrant).toEqual({ tuples: [...STANDING_TUPLES], repoTuples: [...STANDING_REPO_TUPLES], revokeReasons: [...STANDING_REVOKE_REASONS], presencePrefix: STANDING_PRESENCE_PREFIX, maxMs: STANDING_GRANT_MAX_MS });
     expect(STANDING_GRANT_MAX_MS).toBe(12 * 3600_000);
-    expect(CLIENT_API_ID).toBe('sha256:61119c09c6495a86c81ce04f1962800ce879830e40c59231ec1a76b74a1ec4f3');
+    expect(CLIENT_API_ID).toBe('sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1');
   });
   it('approval.auto.miss is a sensitive kind whose why and inputHash are sensitive fields; approval.auto gains anchoredInputHash', () => {
     expect(defaultLabelsFor('approval.auto.miss').sensitivity).toBe('sensitive');
     expect(EVENT_KINDS['approval.auto.miss']!.fieldLabels).toEqual({ why: 'sensitive', inputHash: 'sensitive' });
-    expect(RESERVED_PAYLOAD_FIELDS['approval.auto']).toEqual({ anchoredInputHash: '8.0:TD-2026-10-20-086' });
+    expect(RESERVED_PAYLOAD_FIELDS['approval.auto']).toEqual({ anchoredInputHash: '8.0:TD-2026-10-20-086', guarded: '8.2.4:approvals' });
   });
 });

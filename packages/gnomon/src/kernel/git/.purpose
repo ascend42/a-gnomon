@@ -101,6 +101,8 @@ components:
       core.fsmonitor=false, core.sshCommand=false, protocol.allow=never,
       credential.helper empty; hardenedGitEnv: a clean env with no inherited
       GIT_*, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM, GIT_ATTR_NOSYSTEM).
+      gitBinary resolves gitFileName() on the kernel PATH once: git.exe on win32
+      (Git for Windows has no extensionless git; never a .cmd shim), git elsewhere.
       Not `git worktree add`: that writes the human's .git and runs a checkout
       with the repo's filters and hooks. Files O_CREAT|O_EXCL|O_NOFOLLOW,
       links last, node_modules linked only when their realpath is inside the

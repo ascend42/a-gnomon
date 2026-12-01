@@ -77,7 +77,7 @@ import {
   type RefusalData,
   type RefusalGate,
 } from '@a-company/gnomon-contracts';
-import { canonicalJson } from '@a-company/gnomon-contracts';
+import { canonicalJson, voiceDecisionCheck } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
 import { answerDigest, decisionMessage, usesDecisionV2, type KeyRing, type Signer } from '../log/signer.js';
 import { consumeBoundPresence, PresenceToken, presenceBindingDigest, requestPresence, type PresenceBinding, type PresencePurpose } from '../identity/presence.js';
@@ -87,12 +87,13 @@ import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, ty
 import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
 import { isAppBound, type ClickMode } from './click-mode.js';
 import { versionAtLeast } from '../identity/helper.js';
-import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, validDecisions, type DecisionClass } from './classes.js';
+import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, standingMayCover, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
 import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from './unlock.js';
 import { SESSION_DISARM_REASON } from './arm-custody.js';
 import { simpleArgv } from '../supervisor/shell-readonly.js';
 import { prefixRefusal, shownPrefixWords } from '../supervisor/prefix-policy.js';
+import { OUTSIDE_TEXT_VOICE_REFUSED } from '../supervisor/outside-choice.js';
 import type { HelperSessionCause } from '../identity/helper.js';
 
 /** A refusal thrown by the broker (reasons are registered refusal reasons; scanned by test/refusal-reasons.test.ts). */
@@ -429,7 +430,10 @@ export const PROMPT_COOLDOWN_MS = 3_000;
 
 /** L2: a prompt refused by the rate limit (nothing was shown); passes through the presence error mapping unchanged. */
 export class PromptRateLimited extends RefusedError {}
-const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token'];
+// #outside-text-choice: the outside-text card never expires (it leaves with its session)
+// #session-reset: neither does the checkpoint review's pile card (session-reset)
+// 8.2.4 gaps: nor the review confirm (file-review) nor the failed guard's resume-with-network card (netguard-resume)
+const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text', 'session-reset', 'file-review', 'netguard-resume'];
 
 export interface BrokerOptions {
   kernel: Signer;
@@ -624,7 +628,7 @@ export class ApprovalBroker {
     // 8.0:local-lane C5'a2: a brokered card the kernel offered the tool scope on carries its bindHash on the request row
     // too (the row holds no detail), so #always-rules forms a tool rule only for the binding this card showed
     const bindHash = Array.isArray(input.detail.toolScopes) && (input.detail.toolScopes as unknown[]).includes('tool') ? brokeredBindHashOf(input.detail) : null;
-    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}), ...(input.kind === 'strictness' && typeof input.detail.op === 'string' ? { op: input.detail.op } : {}) }, input.hsid ? { session: input.hsid } : {});
+    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}), ...(input.kind === 'strictness' && typeof input.detail.op === 'string' ? { op: input.detail.op } : {}), ...(input.kind === 'strictness' && input.detail.op === 'mode.loosen' && typeof input.detail.to === 'string' ? { to: input.detail.to } : {}) }, input.hsid ? { session: input.hsid } : {});
     if (input.standingGrant && input.kind !== 'grant') throw fail('BAD_REQUEST', 'bad-params', 'standingGrant is a grant card');
     this.#cards.set(cardId, { card, detail: input.detail, ...(input.standingGrant ? { standingGrant: true } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(input.presence ? { presence: input.presence } : {}), ...(input.effect ? { effect: input.effect } : {}), ...(input.prepare ? { prepare: input.prepare } : {}), ...(input.rootDecisions ? { rootDecisions: [...input.rootDecisions] } : {}), ...(input.decisions ? { decisions: [...input.decisions] } : {}), ...(input.checkNote ? { checkNote: input.checkNote } : {}), ...(input.privateNote ? { privateNote: true } : {}), ...(typeof input.maxNoteChars === 'number' && input.maxNoteChars > NOTE_MAX_CHARS ? { maxNoteChars: Math.min(input.maxNoteChars, NOTE_ABS_MAX_CHARS) } : {}), ...(input.ruleScope ? { ruleScope: { repoKey: input.ruleScope.repoKey } } : {}), ...(input.alwaysFresh === true ? { alwaysFresh: true } : {}), ...((): { bashArgv?: string[] } => { const a = input.ruleScope ? bashArgvOf(input.kind, input.tool, input.toolInput) : null; return a ? { bashArgv: a } : {}; })(), ...(input.handOnly || (input.kind === 'gate-class' && input.detail?.target === 'claude-binary') ? { handOnly: true } : {}), waiters: [] });
     return card;
@@ -710,8 +714,9 @@ export class ApprovalBroker {
    * started it ("/"; absent: the model's) and the callId its tool.brokered row carries too.
    */
   // TD-2026-11-29-483: hsid null = a kernel act no session asked for (the claude-binary repin auto-pass's notify row)
-  async auto(p: { hsid: string | null; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string }): Promise<void> {
-    await this.#o.log('approval.auto', { ...(p.hsid !== null ? { hsid: p.hsid } : {}), tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}) }, p.hsid !== null ? { session: p.hsid } : {});
+  // 8.2.4 gaps (D7): guarded:true = a tainted session's pass that applies only because its net guard is `on`
+  async auto(p: { hsid: string | null; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string; guarded?: true }): Promise<void> {
+    await this.#o.log('approval.auto', { ...(p.hsid !== null ? { hsid: p.hsid } : {}), tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}), ...(p.guarded === true ? { guarded: true } : {}) }, p.hsid !== null ? { session: p.hsid } : {});
   }
 
   /**
@@ -849,7 +854,14 @@ export class ApprovalBroker {
     };
     const voiceHandOnly = (): RefusedError => fail('FORBIDDEN', 'voice-hand-only', 'this card is decided by hand only, never by voice (§14.7: the claude-binary re-pin)', { gate: 'voice' });
     // TD-2026-10-23-939: voice never approves anything, whatever turn raised the card (no voice-origin card variant remains)
-    if (ctx.principalClass === 'voice') throw handOnly() ? voiceHandOnly() : voiceApproveRefusal();
+    // #outside-text-choice (decision 8): the ONE exception, Continue on an outside-text card (it loosens nothing)
+    if (ctx.principalClass === 'voice') {
+      const id = params !== null && typeof params === 'object' ? (params as { cardId?: unknown }).cardId : undefined;
+      const rec = typeof id === 'string' ? this.#cards.get(id) : undefined;
+      // Aegis 824 L1: a hand-only card is refused by voice whatever its kind (an outside-text card included)
+      if (rec && String(rec.card.kind) === 'outside-text' && rec.handOnly !== true) return this.#voiceOutsideText(ctx, params as Record<string, unknown>, rec);
+      throw handOnly() ? voiceHandOnly() : voiceApproveRefusal();
+    }
     if (ctx.principalClass !== 'human') throw fail('FORBIDDEN', 'matrix', `approve is human-only; a ${ctx.principalClass} principal never decides a card (B4)`);
     if (params === null || typeof params !== 'object' || Array.isArray(params)) throw fail('BAD_REQUEST', 'bad-params', 'approve takes {cardId, decision, note?, decisionSig}');
     const p = params as Record<string, unknown>;
@@ -1006,7 +1018,8 @@ export class ApprovalBroker {
         }
       }
     }
-    if (!click && this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly) {
+    // #session-taint (^session-taint-clamp): an alwaysFresh card's Always is never covered by a standing grant
+    if (!click && this.#standing && !isCli && cls !== 'root' && cls !== 'none' && !r.handOnly && standingMayCover(decision, { alwaysFresh: r.alwaysFresh === true })) {
       const m = this.#standing.match(ctx, card, decision, r.detail, r.ruleScope?.repoKey ?? null);
       if (m && !helperSigns) standing = m; // a client-supplied decisionSig was verified above
       else if (m && (await this.#useUnlock(uk, ctx.connId)) === 'ok') {
@@ -1176,6 +1189,39 @@ export class ApprovalBroker {
     } finally {
       prepared?.release();
     }
+  }
+
+  /**
+   * #outside-text-choice (decision 8; Luna §9): voice may answer Continue on an outside-text card, and nothing else.
+   * Continue loosens nothing (the held requests then take the normal path), so it takes no presence and no decisionSig;
+   * the row says so (via voice, presence none: the real presence, Aegis 824 L1; an empty decisionSig). A hand-only
+   * card never reaches here (#approve refuses it voice-hand-only). Rewind and Checkpoint restore passes, so
+   * they are refused FORBIDDEN voice-hand-only (Aegis requirement 6). The voice principal must be the session owner's
+   * (same principal root as the card's requester). Log before effect; one terminal outcome, as #approve.
+   */
+  async #voiceOutsideText(ctx: DecideContext, p: Record<string, unknown>, r: CardRecord): Promise<CardV1> {
+    const cardId = r.card.cardId;
+    if (r.handOnly === true) throw fail('FORBIDDEN', 'voice-hand-only', 'this card is decided by hand only, never by voice', { gate: 'voice', cardId });
+    const decision = typeof p.decision === 'string' ? p.decision : '';
+    const flags = (r.card.flags ?? []) as string[];
+    const ok = voiceDecisionCheck('reversible', 'outside-text', decision, flags);
+    if (!ok.ok || decision !== 'continue') throw fail('FORBIDDEN', 'voice-hand-only', OUTSIDE_TEXT_VOICE_REFUSED, { gate: 'voice', cardId });
+    const rootOf = (x: string): string => x.split('/')[0] ?? x;
+    if (rootOf(ctx.principal) !== rootOf(String(r.card.requestedBy))) throw fail('FORBIDDEN', 'matrix', "voice decides only its own human's cards", { gate: 'voice', cardId });
+    if (r.outcome || r.claim || r.card.state !== 'pending' || !isCardDecidable(r.card, decision)) throw fail('BAD_REQUEST', 'bad-params', `card ${cardId} is no longer pending`, { cardId, state: String(r.card.state) });
+    r.claim = decision;
+    const card = r.card;
+    try {
+      await this.#o.log('approval.decide', { cardId, decision, by: ctx.principal, decisionSig: '', presence: 'none', via: 'voice', connId: ctx.connId, contentHash: card.contentHash }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) });
+      if (r.effect) await r.effect(decision, { token: null, rootSig: null, connId: ctx.connId, decisionSig: '', presence: 'none' });
+    } catch (err) {
+      delete r.claim;
+      throw err;
+    }
+    r.card = { ...card, state: 'decided', decidedBy: ctx.principal, decidedAt: new Date(this.#clock()).toISOString(), decisionSig: '', presence: 'none' as CardV1['presence'], via: 'voice' as CardV1['via'] };
+    delete r.claim;
+    this.#settle(r, decision);
+    return r.card;
   }
 
   async #decideAndApply(
@@ -1363,7 +1409,7 @@ export class ApprovalBroker {
     if (r.handOnly) return 'a hand-only card is never a click';
     if (r.standingGrant) return 'a standing grant is never a click';
     const kind = clickKindOf({ kind: String(r.card.kind), detail: r.detail });
-    const why = macClickRefusal({ kind, decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+    const why = macClickRefusal({ kind, decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, to: typeof r.detail.to === 'string' ? r.detail.to : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
     if (why) return why;
     // TD-2026-11-29-483's gate, shared: an always stays a click only where its class stays cached
     if (decision === 'always') {
@@ -1384,7 +1430,7 @@ export class ApprovalBroker {
     // macOS: MAC_CLICK_DECISIONS), never the class alone (a fresh-class decision is a legitimate macOS click)
     if (presence === 'click') {
       const winOk = cls === 'cached' && CLICK_KINDS.includes(String(r.card.kind));
-      const macOk = macClickRefusal({ kind: clickKindOf({ kind: String(r.card.kind), detail: r.detail }), decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS }) === null;
+      const macOk = macClickRefusal({ kind: clickKindOf({ kind: String(r.card.kind), detail: r.detail }), decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, to: typeof r.detail.to === 'string' ? r.detail.to : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS }) === null;
       if (this.#approvals.clickClass === true ? !winOk : !macOk) out.push('click-beyond-table');
     }
     return out;

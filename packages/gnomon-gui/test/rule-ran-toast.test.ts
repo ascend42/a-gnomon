@@ -184,9 +184,11 @@ describe("C6'b2-2: taint in the transcript", () => {
       { seq: 4, kind: 'skill.run', session: H, principal: KERNEL, payload: { hsid: H, name: 'x', decision: 'ran' }, at },
       { seq: 5, kind: 'tool.result.sent', session: H, principal: KERNEL, payload: { hsid: H, policy: 'send' }, at },
     ];
-    const its = chatItems(rows).items.filter((i) => i.text === TAINT_LINE);
+    // Luna 8.2.4 §1d: a log with no session.tainted row still notes the pause once, in the taint note's words
+    const its = chatItems(rows).items.filter((i) => i.role === 'system' && i.text.startsWith('This session read a tool’s output'));
     expect(its).toHaveLength(1);
     expect(its[0]).toMatchObject({ role: 'system', seq: 3 });
+    expect(its[0]!.text).toContain('From now on in this session, Always rules for tools that can’t be undone are paused for the model; your / runs are not affected.');
     expect(taintsSession(rows[3]!)).toBe(true);
     expect(taintsSession(rows[0]!)).toBe(false);
     expect(TAINT_LINE).toBe('Always rules for tools that can’t be undone are paused for the model in this session: it has read tool results or skill text. Your / runs are not affected.');

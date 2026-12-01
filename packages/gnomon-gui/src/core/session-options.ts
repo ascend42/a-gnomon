@@ -13,7 +13,10 @@
  *   - Stop and Stop and remove take no press in the sheet's first STOP_GUARD_MS (the turn strip's rule, Mika Q6).
  * Display only: nothing here is a capability; the kernel refuses what a caller may not do.
  */
+import { taintSheetRow, type SessionTaintView } from './session-flags.js';
+import { HELD, type LedgerLine, type OutsideVerb, type OutsideVerbId } from './outside.js';
 import { stateWord } from './store.js';
+import { sheetClock } from './clock.js';
 
 /** Mika Q6: Stop and Stop and remove ignore a press this soon after the sheet opened. */
 export const STOP_GUARD_MS = 500;
@@ -40,7 +43,7 @@ export const ORPHAN_SENTENCE = 'May still be running. Gnomon lost track of it wh
 /** Mika D: the orphan's next step, on its own line (never a pid). */
 export const ORPHAN_NEXT = 'next: nothing here can stop it. If it’s still working, quit its claude process in Activity Monitor.';
 
-export type ActionId = 'open-chat' | 'open-board' | 'tools' | 'rename' | 'stop' | 'stopping' | 'stop-remove' | 'remove' | 'restore';
+export type ActionId = 'open-chat' | 'open-board' | 'tools' | 'rename' | 'stop' | 'stopping' | 'stop-remove' | 'remove' | 'restore' | OutsideVerbId;
 export interface SheetAction {
   id: ActionId;
   name: string;
@@ -49,6 +52,25 @@ export interface SheetAction {
   /** the danger group (after the rule) */
   danger?: boolean;
   busy?: boolean;
+  /** #gui-outside-ledger: shown, aria-disabled, its note says why */
+  disabled?: boolean;
+  /** #gui-outside-ledger: the outside-text verbs end with a rule before the sheet's usual actions */
+  ruleAfter?: boolean;
+}
+
+/** #gui-outside-ledger (Luna 824 §4b–§4d, §7b): the ledger group, its verbs and the reset link, built in ui/app.ts. */
+export interface SheetOutside {
+  lines: LedgerLine[];
+  verbs: OutsideVerb[];
+  /** a choice waits (the session is held) */
+  held: boolean;
+}
+export interface SheetLink {
+  label: string;
+  value: string;
+  title: string;
+  quiet?: string;
+  hsid: string;
 }
 
 /** What the sheet knows of one session (ui/app.ts builds it from the store, status and the dim store, every paint). */
@@ -80,11 +102,18 @@ export interface SheetSession {
   boardTitle: string | null;
   /** a live local session the Tools and memory drawer serves */
   tools: boolean;
+  /** #gui-session-flags (Luna 8.2.4 §1c): the session's taint, or null/absent when clean */
+  taint?: SessionTaintView | null;
+  /** #gui-outside-ledger: the ledger group (replaces the one-row taint readout), or null/absent when clean */
+  outside?: SheetOutside | null;
+  /** #gui-outside-ledger §7b: `from <name> · rewound|checkpoint` or `restarted <name>` */
+  link?: SheetLink | null;
 }
 
 /** The head's state: its mark, its word and its tone (fail: --fail; warn: --warn-ink). */
-export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 'hidden'>): { mark: string; word: string; tone: 'plain' | 'fail' | 'warn' } {
+export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 'hidden'> & { outside?: SheetOutside | null }): { mark: string; word: string; tone: 'plain' | 'fail' | 'warn' } {
   const removed = s.hidden ? ' · removed' : '';
+  if (s.live && s.outside?.held) return { mark: '●', word: HELD.sheetState, tone: 'plain' }; // Luna 824 §3
   if (s.live && s.stopping) return { mark: '◐', word: 'stopping', tone: 'plain' }; // Mika fix 9: never "idle" over "Stopping…"
   if (s.state === 'open') return { mark: '◐', word: stateWord('open'), tone: 'plain' };
   if (s.live) return { mark: '●', word: stateWord(s.state), tone: 'plain' };
@@ -95,6 +124,13 @@ export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 
 
 /** The verbs by state (Luna "Actions by state", Mika fixes 2 and 12). Resume is not drawn until status.verbs offers one. */
 export function actionsFor(s: SheetSession): SheetAction[] {
+  const base = baseActions(s);
+  const out = s.outside?.verbs ?? [];
+  if (!out.length) return base;
+  // Luna 824 §4d: the outside-text verbs sit right under the ledger, before the usual actions, set off by a rule
+  return [...out.map((v, i): SheetAction => ({ id: v.id, name: v.name, note: v.note, ...(v.disabled ? { disabled: true } : {}), ...(i === out.length - 1 ? { ruleAfter: true } : {}) })), ...base];
+}
+function baseActions(s: SheetSession): SheetAction[] {
   const chat: SheetAction = { id: 'open-chat', name: 'Open chat', note: 'show it in the centre' };
   const board: SheetAction = { id: 'open-board', name: 'Open board', note: s.boardTitle ? `opens ${s.boardTitle} › board` : 'starts a new dimension' };
   const tools: SheetAction = { id: 'tools', name: 'Tools and memory…', note: 'this local session’s tools, servers, pins and memory' };
@@ -140,21 +176,8 @@ export function spanWords(ms: number): string {
   if (h < 24) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
-/**
- * Mika C: a time in LOCAL time, in the dimension list's form (board-open listTime): `hh:mm` today, otherwise
- * `Mon D hh:mm` (and the year when it is not this year). The chat head's "started" uses it too.
- */
-export function sheetClock(iso: string, now: number): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
-  const d = new Date(t);
-  const n = new Date(now);
-  const two = (v: number): string => String(v).padStart(2, '0');
-  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return hm;
-  const md = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`;
-  return `${md}${d.getFullYear() === n.getFullYear() ? '' : ` ${d.getFullYear()}`} ${hm}`;
-}
+/** Mika C: the sheet's LOCAL clock lives in the leaf clock.ts (render.ts and store.ts use it too). */
+export { sheetClock } from './clock.js';
 const ago = (iso: string, now: number): string => {
   const ms = now - Date.parse(iso);
   return ms < 60_000 ? 'just now' : `${spanWords(ms)} ago`;
@@ -168,6 +191,8 @@ export interface ReadLine {
   title?: string;
   /** the part of the value in --sec (after the main words) */
   quiet?: string;
+  /** #gui-outside-ledger §7b: the value is a quiet in-text key that opens this session */
+  link?: string;
 }
 /** The readout's groups (where · how it runs · when and how much); a line the kernel did not give is left out. */
 export function readout(s: SheetSession, now: number): ReadLine[][] {
@@ -181,6 +206,11 @@ export function readout(s: SheetSession, now: number): ReadLine[][] {
   if (s.endpoint) how.push({ label: 'endpoint', value: s.endpoint, title: s.endpoint });
   if (s.tier !== null) how.push({ label: 'tools', value: `tier ${s.tier}` });
   if (s.live && s.runMode) how.push({ label: 'run mode', value: s.runMode });
+  // Luna §1c: `outside text` after run mode: `<noun> · <hh:mm>`, the full cause sentence in title=
+  // (8.2.4 C8: the ledger group replaces this one row when the kernel gives the ledger)
+  const tr = s.outside ? null : taintSheetRow(s.taint ?? null);
+  if (tr) how.push({ label: tr.label, value: tr.value, title: tr.title });
+  if (s.link) how.push({ label: s.link.label, value: s.link.value, title: s.link.title, ...(s.link.quiet ? { quiet: s.link.quiet } : {}), link: s.link.hsid });
   const when: ReadLine[] = [];
   if (s.openedAt) {
     const ran = !s.live && s.lastAt ? Date.parse(s.lastAt) - Date.parse(s.openedAt) : NaN;

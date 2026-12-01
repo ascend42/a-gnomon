@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { CLIENT_API_DESCRIPTOR, CLIENT_API_ID, computeClientApiId, KIT_ID, RESERVATION_TAGS, RESERVED_PAYLOAD_FIELDS, STATUS_RESERVED_FIELDS } from '../src/index.js';
 
 import { CLIENT_API_ID_8_2_CLICK, withoutSessionPanelDelta } from './session-panel-delta.js';
+import { withoutRuleRekeyDelta } from './rule-rekey-delta.js';
+import { withoutApprovals824Delta } from './approvals-824-delta.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const copy = (): any => JSON.parse(JSON.stringify(CLIENT_API_DESCRIPTOR));
@@ -25,12 +27,12 @@ describe('8.2:session-panel: the reservations', () => {
 
 describe('8.2:session-panel: folded into the one 8.2.3 clientApiId move', () => {
   it('pins: clientApiId is sha256:61119c09…; kitId did not move; the ids file agrees', () => {
-    expect(CLIENT_API_ID).toBe('sha256:61119c09c6495a86c81ce04f1962800ce879830e40c59231ec1a76b74a1ec4f3');
+    expect(CLIENT_API_ID).toBe('sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1');
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
   });
   it('INVERSE: removing exactly the session panel delta gives back the 8.2:click clientApiId', () => {
-    expect(computeClientApiId(withoutSessionPanelDelta(copy()))).toBe(CLIENT_API_ID_8_2_CLICK);
+    expect(computeClientApiId(withoutSessionPanelDelta(withoutRuleRekeyDelta(withoutApprovals824Delta(copy()))))).toBe(CLIENT_API_ID_8_2_CLICK);
   });
   it('INVERSE: leaving any one part of the delta in moves the id away from the 8.2:click id', () => {
     const parts: Array<(d: any) => void> = [
@@ -39,7 +41,7 @@ describe('8.2:session-panel: folded into the one 8.2.3 clientApiId move', () => 
       (d) => (d.statusFields['sessions.list'] = { reserved: '8.2:session-panel', section: '§5' }),
     ];
     for (const put of parts) {
-      const d = withoutSessionPanelDelta(copy());
+      const d = withoutSessionPanelDelta(withoutRuleRekeyDelta(withoutApprovals824Delta(copy())));
       put(d);
       expect(computeClientApiId(d)).not.toBe(CLIENT_API_ID_8_2_CLICK);
     }

@@ -211,7 +211,7 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
   const divergences: ReplayDivergence[] = [];
   let cutoverSeq: number | undefined;
   /** Aegis S2 M-1: the logged card records, so a click decision is checked against the card it names */
-  const cards = new Map<string, ClickCardRecord & { op?: string }>();
+  const cards = new Map<string, ClickCardRecord & { op?: string; to?: string }>();
   const modes = new PresenceModeFold();
   /** click keyId → its state in the log (S4 B3) */
   const clickKeys = new Map<string, 'live' | 'revoked' | 'mode-on'>();
@@ -257,7 +257,8 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
             continue;
           }
           const op = (e.payload as Record<string, unknown>).op;
-          cards.set(c.cardId, { cardId: c.cardId, kind: c.kind, ...(typeof c.contentHash === 'string' ? { contentHash: c.contentHash } : {}), ...(Array.isArray(c.flags) ? { flags: c.flags.filter((x): x is string => typeof x === 'string') } : {}), ...(isPlainObject(c.detail) ? { detail: c.detail as Record<string, unknown> } : {}), ...(typeof op === 'string' ? { op } : {}) });
+          const to = (e.payload as Record<string, unknown>).to;
+          cards.set(c.cardId, { cardId: c.cardId, kind: c.kind, ...(typeof c.contentHash === 'string' ? { contentHash: c.contentHash } : {}), ...(Array.isArray(c.flags) ? { flags: c.flags.filter((x): x is string => typeof x === 'string') } : {}), ...(isPlainObject(c.detail) ? { detail: c.detail as Record<string, unknown> } : {}), ...(typeof op === 'string' ? { op } : {}), ...(typeof to === 'string' ? { to } : {}) });
         }
       } catch {
         // foldReplay reports a malformed envelope
@@ -327,7 +328,7 @@ export function checkDecisionSigs(rows: Iterable<Row>, keyRing: KeyRing, keys: D
         continue;
       }
       // the kernel's macOS table inside the helper rule (the helper rule first, so a root kind keeps its own reason)
-      const table = macClickRefusal({ kind: clickKindOf(card), decision, flags: card.flags ?? [], op: typeof card.detail?.op === 'string' ? card.detail.op : (card.op ?? null), scopeKind: sc?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+      const table = macClickRefusal({ kind: clickKindOf(card), decision, flags: card.flags ?? [], op: typeof card.detail?.op === 'string' ? card.detail.op : (card.op ?? null), to: typeof card.detail?.to === 'string' ? card.detail.to : (card.to ?? null), scopeKind: sc?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
       if (table !== null) {
         div('click-beyond-table', table);
         continue;

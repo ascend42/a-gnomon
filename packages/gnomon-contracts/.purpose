@@ -22,6 +22,100 @@ description: >-
 
 components:
   gnomon-contracts:
+    approvals-824-contract: >-
+      8.2.4:approvals (TD-2026-11-30-560, the 8.2.4 batch's SECOND clientApiId move,
+      after 8.2:rule-rekey: sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003
+      -> sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8; kitId
+      unchanged). Contracts only (no kernel behaviour): run mode auto-work in RUN_MODES
+      (manual < ask < auto-edits < auto-work; unknown still reads manual);
+      TAINT_CAUSES and the additive enum session.tainted.cause; session.tainted's
+      closed payload {hsid, uuid, cause, tool?, toolUseId?, taint?} (#session-taint);
+      kernel-owned kinds auto-work.suspended{hsid, why, paths<=32 repo-relative,
+      closureHash}, auto-work.resumed{hsid, cardId}, work.check{phase, hsid, family,
+      argvHash, closureHash, profileHash, exitCode?, ms?, why?} (hash-only, sensitive;
+      #work-check) and wrapper.identity{ok, identifier?, teamId?, cdhash?, pid?, why?}
+      (#wrapper-identity); approval.click.armed{via: arm|off-card|app-identity,
+      wrapperCdhash? (exactly with app-identity)}; F2 fresh presence to enter
+      auto-work, so mode.loosen:auto-work joins STANDING_TUPLES and
+      STANDING_REPO_TUPLES; descriptor keys autoWork{available, families, modeRefs:
+      ['mode:auto-work:check'], …} and wrapperIdentity, clickApprovals.armedVia.
+      Tests: test/approvals-824-contracts.test.ts (pin, inverse via
+      test/approvals-824-delta.ts, an 8.2.3 client's opaque reading, payloads); every
+      older inverse test strips this delta first.
+    taint-824-contract: >-
+      The 8.2.4 taint arc contract (TD-2026-12-01-726: ships in 8.2.4, so it extends the
+      unreleased 8.2.4:approvals reservation; arky-plan §5), folded into that move:
+      sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597 ->
+      sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8. Contracts
+      only. TAINT_CAUSES gains bash-network, mcp-outside, plugin-skill. Kernel-owned
+      kinds closed at append: session.intake{hsid, uuid, intakeId, cause, tool?,
+      toolUseId?, at, via, subagentType?, src} (src closed by kind web|search|mcp|bash|
+      skill|peer; a host and url hash, never a full URL or page text; src a sensitive
+      field for the search query), taint.choice, rewind.anchor, rewind.refused,
+      session.reset, checkpoint.written and checkpoint.reviewed (hash-only, sensitive
+      kinds), file.written (path a sensitive field), paradigm.written, mcp.outside.mark,
+      mcp.pin.changed, and the request kinds request.session.outside,
+      request.session.reset{via, notes?, include?, shownHash?} (notes a sensitive field)
+      and request.mcp.outside{id, op}. Card kinds outside-text and session-reset
+      (hand-only in VOICE_ALLOWLIST). session.open{resetFrom} (validateResetFrom),
+      status.sessions[].outside (validateSessionOutside), descriptor key outsideText
+      {prompt, rewind, checkpoint, reset, provenance}. Tests:
+      test/taint-824-contracts.test.ts (pin, inverse via test/taint-824-delta.ts, which
+      withoutApprovals824Delta strips first; a pre-taint client's opaque reading;
+      payloads).
+    d4-824-contract: >-
+      The 8.2.4 D4 contract (arky-d4-plan §7: net guard, file marks, review), folded into
+      the same 8.2.4:approvals move: sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51
+      -> sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8. Contracts
+      only. TAINT_CAUSES gains inherited-file; session.intake src kind file{repo, path
+      (repo-relative, never content), markHash, via: Read|Grep|Bash|paradigm|context,
+      fromHsid?}. Kernel-owned kinds closed at append: session.netguard{hsid, state:
+      arming|on|failed|off, profileHash?, proxyPort?, why?}, net.refused{hsid, host, by:
+      claude|child, why, count}, net.window{hsid, toolUseId, host, phase}, net.run{phase,
+      hsid, argvHash, cardId?, exitCode?, ms?} (hash-only, sensitive kind),
+      file.reviewed{repo, root, path, postHash, by, cardId, shownHash},
+      paradigm.reviewed{repo, op, id, by, cardId}, file.mark.retired{repo, path,
+      postHash, why: reverted|deleted}, and the request kinds request.file.marks{repo?},
+      request.file.review{items, shownHash} (items a sensitive field),
+      request.paradigm.review{items}. file.written gains repo? and root? (optional until
+      the D5 writer fills them; root a sensitive field) and tool sweep. Hosts are DNS
+      names (normal); file paths are sensitive fields. status.sessions[].outside gains
+      netGuard? (off|arming|on|failed|unavailable; an arming guard may hold requests);
+      descriptor outsideText{netGuard, marks}. Tests: test/d4-824-contracts.test.ts (pin,
+      inverse via test/d4-824-delta.ts giving back sha256:0bdfbda8…, the chained
+      taint inverse still giving sha256:cb783a06…, an 8.2.4-early client's opaque
+      reading, payloads).
+    c7-824-contract: >-
+      The 8.2.4 C7 contract (rewind, arky-plan §3c–3d; Luna §7, A1), folded into the same
+      8.2.4:approvals move: sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8
+      -> sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4. Kernel-owned kind rewind.since{hsid (the NEW session),
+      fromHsid, anchor?, anchorAt, note, flagged, sinceHash} (sensitive; note keys closed:
+      REWIND_SINCE_NOTE_KEYS, lists capped at REWIND_SINCE_LIST_MAX) and the request kind
+      request.session.back{hsid} (Back from the reset review; narrows, no presence).
+      request.session.reset{via:'rewind'} may carry shownHash (the since list shown).
+      Descriptor: outsideText.rewind{sinceRow, sinceKeys, sinceListMax, note:{tag:
+      gnomon-note, kind: since-rewind, source: kernel}} and outsideText.reset.back.
+      Tests: test/c7-824-contracts.test.ts (pin, chained inverse via
+      test/c7-824-delta.ts; D4's inverse strips C7 first; the taint arc's strips it too).
+    gaps-824-contract: >-
+      The 8.2.4 gaps contract (the last 8.2.4 contract move: the kernel gaps D4–D7 left),
+      folded into the same 8.2.4:approvals move:
+      sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4 ->
+      sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1
+      (was 0596184f… before Aegis 8.2.4 M6 folded net.run{orphans?: 0..NET_RUN_ORPHANS_MAX,
+      ran or failed only} in, then c8802845… before REFUSAL_REASONS gained
+      REVIEW_RESET_REFUSAL_REASONS: changed-since-shown, seed-changed, unavailable). approval.auto{guarded?: true} (D7: a tainted session's pass at netGuard on;
+      APPROVAL_AUTO_GUARDED_MODE_REFS, descriptor approvalAuto.guarded);
+      session.intake{src:file{op, id, via:'paradigm'}} for a Paradigm-id hit (no path or
+      markHash; exactly one form); SESSION_ANOMALY_REASONS gains sweep-timeout;
+      request.session.reset{reviewed?[≤256]{repo, root, path, postHash}} (checkpoint only)
+      and checkpoint.reviewed{reviewed?: count}; card kinds file-review (the review confirm)
+      and netguard-resume (the failed guard's resume with network), hand-only, never
+      standing; session.inject{toolUseId?} on a held-reset deny; status.sessions[].outside
+      {contextMarks?: {n}}. Founder rulings: netguard-resume takes allow (Resume, main) | rewind |
+      checkpoint | deny (Leave it stopped); request.file.marks paradigm[].text (outside text,
+      PARADIGM_TEXT_MAX). Tests: test/gaps-824-contracts.test.ts (pin, inverse via
+      test/gaps-824-delta.ts; C7's and D4's inverses strip it first; the taint arc's too).
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065
@@ -95,7 +189,9 @@ components:
       sha256:454cd632007a77540a4526bebb55384d40e7935ad677e5dd9bf185595c77e4de):
       kernel-owned, normal offer.retired{offerId, hsid, why} (OFFER_RETIRE_REASONS:
       continued; descriptor desk.retire) and session.anomaly{hsid, why}
-      (SESSION_ANOMALY_REASONS: result-without-turn; descriptor sessionAnomaly). Closed,
+      (SESSION_ANOMALY_REASONS: result-without-turn, sweep-timeout, and (Aegis 8.2.4 Q1/H2, folded into the
+      8.2.4 gaps move) sweep-kill{pid, startUs, killKind} and carve-link{removed, multiLinked}, each field only
+      with its reason; descriptor sessionAnomaly{reasons, fields, killKinds}). Closed,
       ids and reasons only; checked at append by #kernel-log.
     session-name-contract: >-
       8.0:session-rename (one deliberate clientApiId move,

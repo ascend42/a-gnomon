@@ -638,8 +638,8 @@ components:
       body cut at resultCapBytes = min(16 KiB, 25% of the context target).
       LocalLane attaches queued frames to the next non-steer send, logs one
       hash-only tool.result.sent row each and marks the whole SESSION tainted
-      until it ends (the INJECTION PAUSE: #local-tool-broker's destructive rules pass no model
-      call in it). The daemon wires one ResultPolicy (daemon.ts).
+      until it ends (the INJECTION PAUSE: #local-tool-broker's tool rules,
+      destructive and, since Aegis 8.2.4 H3, mutate, pass no model call in it). The daemon wires one ResultPolicy (daemon.ts).
       SLICE C6'a2-3 (founder: "ask" means ask each time): the one-off send,
       request.session.tools.send{hsid, runId} (LocalLane, dispatcher-only):
       ONE held "/" result goes to the model framed as data WITHOUT changing

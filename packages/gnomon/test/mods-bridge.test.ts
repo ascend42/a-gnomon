@@ -836,10 +836,16 @@ describe('S1.4 P5 test seams: sessionSipStub, loopOriginFor and modBridge.curren
     expect(d.match(/\bloopOriginFor\b/g)?.length).toBe(1); // the DaemonSeams field only: it reaches the supervisor in the seams.supervisor spread
     const sup = code(path.join(SRC, 'kernel', 'supervisor', 'supervisor.ts'));
     expect(sup.match(/\bloopOriginFor\b/g)?.length).toBe(2);
-    // the one read: at open, onto the real Session (never a stub of bridgeHeld)
-    expect(sup).toContain('const seamLoop = this.#o.loopOriginFor?.({ cwd: req.cwd });');
-    // the only other writer of loopOrigin in src: none (the field's declaration and its reads only)
-    expect(sup.match(/\.loopOrigin\s*=(?!=)/g)?.length).toBe(1);
+    // the one read: at open, onto the real Session (never a stub of bridgeHeld); D3: a respawn (g) carries its
+    // session's taint and never re-reads the seam
+    expect(sup).toContain('const seamLoop = g ? undefined : this.#o.loopOriginFor?.({ cwd: req.cwd });');
+    // the writers of loopOrigin in src: the seam read at open, and D3's respawn carry (copied from the session being
+    // respawned, never from a seam or a client); nothing else (the field's declaration and its reads only)
+    const writers = sup.split('\n').filter((l) => /\.loopOrigin\s*=(?!=)/.test(l)).map((l) => l.trim());
+    expect(writers).toEqual([
+      'if (from.loopOrigin !== undefined) to.loopOrigin = from.loopOrigin;',
+      'if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };',
+    ]);
     // the one production start, and the seam channel's registration (read only by src/kernel/testing.ts)
     expect(d.match(/startDaemonWith\(/g)?.length).toBe(3);
     expect(d).toContain('return startDaemonWith(opts, {});');
