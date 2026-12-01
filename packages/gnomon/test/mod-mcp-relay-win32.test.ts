@@ -83,7 +83,7 @@ describe('#mod-mcp-relay on win32: no relay, plain stays stdio, extended is refu
     expect((e as RelayRefused).why).toMatch(/^sandbox-unavailable/);
     const p = buildModMcpPolicy(policyInput, { neutralCwd: path.join(home, 'sessions', 'h1-mcp') });
     try {
-      modMcpLaunchPlan({ policy: p, extras: ctx.extras, command: NODE, args: [] }, 'win32');
+      modMcpLaunchPlan({ policy: p, extras: ctx.extras, command: NODE, args: [], network: { kind: 'none' } }, 'win32');
       expect.unreachable();
     } catch (err) {
       expect(err).toBeInstanceOf(LifecycleRefusal);

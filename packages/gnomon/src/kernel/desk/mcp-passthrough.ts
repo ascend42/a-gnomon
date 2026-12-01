@@ -39,6 +39,7 @@ import * as path from 'node:path';
 import { mcpServerName, mintId, parseModId } from '@a-company/gnomon-contracts';
 import type { RowVerifier } from '../identity/registry.js';
 import type { ApprovalBroker } from '../broker/broker.js';
+import { checkEgressHost } from '../manifest/egress.js';
 import { checkAgainstGrants, effectiveInstall, grantsPath, pinDirKey, readGrants } from '../manifest/grants.js';
 import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
@@ -313,6 +314,18 @@ export interface RelaySpec {
    * raises the one-press approval card. Absent on a spec built without it: the words are derived from `ungranted`.
    */
   approval?: NeedsApproval;
+  /**
+   * Aegis 824 M1: the mod's declared (and, for a desk mod, granted) egress hosts. Empty or absent: the server runs with
+   * NO network; otherwise only through its own mod EgressProxy to these hosts (#mod-mcp-relay).
+   */
+  egressHosts?: string[];
+}
+
+/** Aegis 824 M1: a desk mod's egress hosts (readDeskMods already refused a mod whose declared hosts are not all granted). */
+export function modEgressHosts(m: Pick<DeskMod, 'manifest'>): string[] {
+  const e = m.manifest.requires?.egress;
+  if (!Array.isArray(e)) return [];
+  return [...new Set(e.map((x) => checkEgressHost(x.host)).filter((v) => v.ok).map((v) => v.host))].sort();
 }
 
 /** T-2026-11-29-008: what a server that needs approval would be granted at allow (names and words only, no value). */
@@ -421,7 +434,7 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
       if (opts.relay) {
         // TD-2026-11-28-361 (founder call 1): every mod server goes through the SDK relay; env values never reach mcp.json
         servers[server] = { type: 'sdk', name: server };
-        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
+        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, egressHosts: modEgressHosts(m), ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
       } else if (extended) {
         // Aegis condition 9 / addendum 14: no relay on this platform ⇒ a server with write roots or credentials is refused
         // (never the stdio path: inside the session sandbox it would either fail or need the session to hold its grant)

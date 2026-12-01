@@ -16,7 +16,11 @@
  *      git-credential-osxkeychain;
  *   4. the neutral cwd `<home>/sessions/<hsid>-mcp` (empty, kernel-made, 0500; shared by the session's servers), an
  *      extended server's own TMPDIR `<hsid>-mt<n>`;
- *   5. the `mod-mcp` policy and SBPL (#mod-mcp-sandbox), the allowlisted env, its own process group.
+ *   5. the `mod-mcp` policy and SBPL (#mod-mcp-sandbox), the allowlisted env, its own process group;
+ *   6. Aegis 824 M1, the server's network: with no egress hosts it runs with NO network (`network: none`); with granted
+ *      hosts the kernel starts the server's own mod EgressProxy (CONNECT :443 to those hosts only; refusals are
+ *      `mod.effect.refused`), the profile allows only that loopback port and the env names it as HTTPS_PROXY. The
+ *      proxy closes when the server exits (or the spawn fails).
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -31,6 +35,9 @@ import { allowedAgentSocket, type ModMcpCredentialAllow } from '../../platform/d
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { RelayRefused } from './mcp-relay.js';
+import { EgressProxy } from './egress-proxy.js';
+import { noEvents, type ManifestEventSink } from '../manifest/refusal.js';
+import type { ModMcpNetwork } from '../sandbox/mod-mcp.js';
 
 export interface RelaySpawnContext {
   /** the Gnomon home */
@@ -59,8 +66,12 @@ export interface RelaySpawnContext {
   liveRoots?: readonly string[];
   /** the index of this server in the session (its temp dir name) */
   index: number;
+  /** Aegis 824 M1: the sink for the server's EgressProxy refusals (`mod.effect.refused`) */
+  emit?: ManifestEventSink;
   /** test seams */
   place?: Partial<PlaceInput>;
+  /** test seam: the EgressProxy's dialer (a local server stands in for the internet) */
+  egressDial?: ConstructorParameters<typeof EgressProxy>[0]['dial'];
   capture?: (dir: string) => Promise<PushConfigSnapshot>;
   spawn?: typeof nodeSpawn;
   remotes?: (root: string) => string[];
@@ -74,6 +85,8 @@ export interface RelaySpawned {
   notes: string[];
   /** dirs to remove at session end */
   dirs: string[];
+  /** Aegis 824 M1: the server's network (none, or its own EgressProxy port) */
+  network: ModMcpNetwork;
 }
 
 const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
@@ -233,15 +246,33 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   const writeRoots = spec.grant.writeRoots.map((w) => w.real);
   const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathLoose(snapshotDir) } : {}), extended: spec.extended });
   const extras: DarwinSessionExtras = { ...ctx.extras, roots: [...ctx.extras.roots, ...writeRoots], agentSockets: [...new Set([...(ctx.extras.agentSockets ?? []), ...(ctx.kernelSock && path.isAbsolute(ctx.kernelSock) ? [ctx.kernelSock] : [])])] };
-  const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
-  const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}) });
-  void attempt;
-  const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', () => resolve());
-    child.once('error', (e) => reject(e));
-  });
-  return { child, profileHash: plan.profileHash, policy, notes, dirs };
+  // 6. the network: none, or the server's own EgressProxy to its granted hosts
+  const hosts = [...new Set(spec.egressHosts ?? [])];
+  let proxy: EgressProxy | null = null;
+  let network: ModMcpNetwork = { kind: 'none' };
+  if (hosts.length) {
+    proxy = new EgressProxy({ name: spec.mod, hosts: new Set(hosts), emit: ctx.emit ?? noEvents, ...(ctx.egressDial ? { dial: ctx.egressDial } : {}) });
+    await proxy.listen();
+    network = { kind: 'proxy', port: proxy.port };
+  }
+  try {
+    const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, network, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
+    const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}), ...(network.kind === 'proxy' ? { egressProxyPort: network.port } : {}) });
+    void attempt;
+    const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', () => resolve());
+      child.once('error', (e) => reject(e));
+    });
+    if (proxy) {
+      const p = proxy;
+      child.once('exit', () => void p.close());
+    }
+    return { child, profileHash: plan.profileHash, policy, notes, dirs, network };
+  } catch (err) {
+    if (proxy) await proxy.close();
+    throw err;
+  }
 }
 
 /** Session end: the per-session dirs (the neutral cwd made writable again first). */

@@ -4,11 +4,12 @@
  *   - unknown by default (and unknown taints); a kernel-signed human `no` binds {launchHash, pluginVersion, textHash};
  *   - a launch, plugin or text change drops it: one kernel row {outside:'unknown', why}, hidden at once;
  *   - no listing (text cannot be checked) answers unknown without a drop; http/sse never answer `no`;
- *   - forged rows are ignored; first-party Paradigm, kernel verbs and the mod bridge are exempt; mods taint on egress.
+ *   - forged rows are ignored; first-party Paradigm, kernel verbs and the mod bridge are exempt; mods taint on egress, and
+ *     a mod is `no` only when relayed with no network (Aegis 824 M1).
  */
 import { describe, expect, it } from 'vitest';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
-import { KERNEL_VERB_SERVER, McpOutside, mcpOutsidePort, MOD_BRIDGE_SERVER, OutsideBook, outsideVerdict, type OutsideFacts } from '../src/kernel/desk/mcp-outside.js';
+import { KERNEL_VERB_SERVER, McpOutside, mcpOutsidePort, MOD_BRIDGE_SERVER, OutsideBook, outsideVerdict, sessionOutside, type OutsideFacts } from '../src/kernel/desk/mcp-outside.js';
 import { FIRST_PARTY_PARADIGM } from '../src/kernel/desk/mcp-servers.js';
 import type { RuleRow } from '../src/kernel/supervisor/rules.js';
 
@@ -120,7 +121,7 @@ describe('G-TNT-11 #mcp-outside book', () => {
       outside: w.o,
       firstPartyServed: (h) => h === 'h1',
       servedId: (h, n) => (h === 'h1' && n === 'neurons' ? ID : h === 'h1' && n === 'fresh' ? 'user::fresh' : null),
-      modEgress: (n) => (n === 'gm_acme_web' ? true : n === 'gm_acme_local' ? false : null),
+      modNetwork: (h, n) => (n === 'gm_acme_web' ? 'egress' : n === 'gm_acme_local' ? (h === 'h1' ? 'none' : 'open') : null),
     });
     expect(port('h1', KERNEL_VERB_SERVER)).toBe('no');
     expect(port('h1', MOD_BRIDGE_SERVER)).toBe('no');
@@ -129,7 +130,15 @@ describe('G-TNT-11 #mcp-outside book', () => {
     expect(port('h1', 'neurons')).toBe('no');
     expect(port('h1', 'fresh')).toBe('unknown');
     expect(port('h1', 'gm_acme_web')).toBe('yes');
-    expect(port('h1', 'gm_acme_local')).toBe('no');
+    expect(port('h1', 'gm_acme_local')).toBe('no'); // relayed in h1 with no egress grant: no network at all
+    expect(port('h2', 'gm_acme_local')).toBe('unknown'); // Aegis 824 M1: not relayed there, so it has the session's network
     expect(port('h1', 'nobody')).toBe('unknown');
+  });
+
+  it('Aegis 824 M1: sessionOutside never answers no for a mod that has network', () => {
+    const book = { outsideOf: (): 'no' => 'no' as const };
+    expect(sessionOutside({ kind: 'mod', network: 'none' }, book)).toBe('no');
+    expect(sessionOutside({ kind: 'mod', network: 'egress' }, book)).toBe('yes');
+    expect(sessionOutside({ kind: 'mod', network: 'open' }, book)).toBe('unknown');
   });
 });

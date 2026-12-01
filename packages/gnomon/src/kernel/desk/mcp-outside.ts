@@ -18,7 +18,9 @@
  *   clear      request.mcp.outside{op:'clear'}: back to unknown, no card and no presence (it only narrows).
  *   exempt     by construction, never asked of the book: the first-party Paradigm server (FIRST_PARTY_PARADIGM, founder:
  *              first-party is Paradigm only), the kernel verb tools (`gnomon`) and the mod bridge (`gnomon-mods`).
- *              Mod servers (gm_/gx_) taint when the mod's manifest asks for network egress.
+ *              Mod servers (gm_/gx_) answer by their network as launched (Aegis 824 M1, ModNetwork): `no` only for a
+ *              relayed server with no egress grant (no network at all), `yes` with granted egress, `unknown` when it
+ *              runs unrelayed with the session's network. A mod with network is never `no`.
  *
  * The supervisor asks through a daemon port, mcpOutsideOf(hsid, sessionName) (mcpOutsidePort): a tool named
  * `mcp__<sessionName>__<tool>` is resolved against what THIS session was composed with; an unresolvable name is unknown.
@@ -275,14 +277,22 @@ export class McpOutside {
   }
 }
 
-/** What a session's server name is, as the daemon resolves it for one session. */
-export type SessionServer = { kind: 'first-party' } | { kind: 'kernel' } | { kind: 'mod'; egress: boolean } | { kind: 'third-party'; id: string } | null;
+/**
+ * A mod server's network as the kernel launched it for THIS session (Aegis 824 M1): `none` only when the kernel relayed
+ * it under the mod-mcp profile with no egress grant (no network at all); `egress` when it has granted hosts (through its
+ * mod EgressProxy); `open` when it runs any other way (no relay on this platform: a stdio child under the session
+ * profile, which has the session's network).
+ */
+export type ModNetwork = 'none' | 'egress' | 'open';
 
-/** The answer for a resolved session server: exempt ones never ask the book. */
+/** What a session's server name is, as the daemon resolves it for one session. */
+export type SessionServer = { kind: 'first-party' } | { kind: 'kernel' } | { kind: 'mod'; network: ModNetwork } | { kind: 'third-party'; id: string } | null;
+
+/** The answer for a resolved session server: exempt ones never ask the book. A mod with any network is never `no`. */
 export function sessionOutside(s: SessionServer, book: Pick<McpOutside, 'outsideOf'>): OutsideAnswer {
   if (!s) return 'unknown';
   if (s.kind === 'first-party' || s.kind === 'kernel') return 'no';
-  if (s.kind === 'mod') return s.egress ? 'yes' : 'no';
+  if (s.kind === 'mod') return s.network === 'none' ? 'no' : s.network === 'egress' ? 'yes' : 'unknown';
   return book.outsideOf(s.id);
 }
 
@@ -292,8 +302,8 @@ export interface McpOutsidePortDeps {
   firstPartyServed: (hsid: string) => boolean;
   /** the third-party desk server id THIS session was composed with under that name (#mcp-servers servedId) */
   servedId: (hsid: string, sessionName: string) => string | null;
-  /** a mod server's name → whether its mod asks for network egress (null: not a mod server) */
-  modEgress: (sessionName: string) => boolean | null;
+  /** a mod server's name → its network as launched for THIS session (null: not a mod server); see ModNetwork */
+  modNetwork: (hsid: string, sessionName: string) => ModNetwork | null;
 }
 
 /**
@@ -307,8 +317,8 @@ export function mcpOutsidePort(d: McpOutsidePortDeps): (hsid: string, sessionNam
     if (sessionName === FIRST_PARTY_PARADIGM_NAME && d.firstPartyServed(hsid)) return sessionOutside({ kind: 'first-party' }, d.outside);
     const id = d.servedId(hsid, sessionName);
     if (id) return sessionOutside({ kind: 'third-party', id }, d.outside);
-    const egress = d.modEgress(sessionName);
-    if (egress !== null) return sessionOutside({ kind: 'mod', egress }, d.outside);
+    const network = d.modNetwork(hsid, sessionName);
+    if (network !== null) return sessionOutside({ kind: 'mod', network }, d.outside);
     return 'unknown';
   };
 }

@@ -15,12 +15,21 @@
  *     forms credentialUseDenySbpl lists; `process-exec` + `file-read*` of exactly the realpath of the
  *     git-credential-osxkeychain the snapshot names. No other socket, no `~/.ssh` read, no mach allow.
  * The helper (M5) denies stay last.
+ *
+ * Aegis 824 M1 (Q2 a/b): the relayed server's NETWORK is its own, never the session's open egress (profile v2):
+ *   - `none` (no egress grant): `(deny network-outbound)`, every IP bind denied, and the fetch couriers the guarded
+ *     session profile denies (FETCH_COURIER_MACH_SERVICES: nsurlsessiond, trustd, ocspd); the URL-open couriers stay
+ *     open (a mod server may start its own app, e.g. Constellation's autostart; residual, spec §6.6); the kernel socket stays denied (agentSockets) and only the
+ *     credential agent sockets above are re-allowed after it (last match wins);
+ *   - `proxy` (granted egress hosts): the same, plus `(allow network-outbound (remote ip "localhost:<port>"))` for the
+ *     server's own mod EgressProxy (kernel/modhost/egress-proxy.ts), which tunnels CONNECT :443 to granted hosts only.
+ * Callers must name the network; there is no open variant.
  */
 import * as path from 'node:path';
 import { realpathLoose, type SessionPolicy } from '../../kernel/manifest/policy.js';
-import { helperDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
+import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
 
-export const MOD_MCP_PROFILE_VERSION = 1; // 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
+export const MOD_MCP_PROFILE_VERSION = 2; // 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
 
 /** The git-credential allowances of one server (only ever for a first-party mod that declares credentials: ['git']). */
 export interface ModMcpCredentialAllow {
@@ -66,7 +75,20 @@ export function credentialAllowSbpl(c: ModMcpCredentialAllow | undefined): strin
   return out;
 }
 
-export function modMcpProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras, creds?: ModMcpCredentialAllow): string {
+/** Aegis 824 M1: a relayed server's network — none, or only its own mod EgressProxy port on loopback. */
+export type ModMcpNetwork = { kind: 'none' } | { kind: 'proxy'; port: number };
+
+/** The network lines (rendered after the session's own network lines and before the credential allows). */
+export function modMcpNetworkSbpl(n: ModMcpNetwork): string[] {
+  const out = ['(deny network-outbound)', '(deny network-bind (local ip "*:*"))', `(deny mach-lookup ${FETCH_COURIER_MACH_SERVICES.map((s) => `(global-name ${q(s)})`).join(' ')})`];
+  if (n.kind === 'proxy') {
+    if (!Number.isInteger(n.port) || n.port <= 0 || n.port > 65535) throw new SbplError(`egress proxy port not a port: ${String(n.port)}`);
+    out.push(`(allow network-outbound (remote ip "localhost:${n.port}"))`);
+  } else if (n.kind !== 'none') throw new SbplError('unknown mod-mcp network');
+  return out;
+}
+
+export function modMcpProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras, creds: ModMcpCredentialAllow | undefined, net: ModMcpNetwork): string {
   const base = sessionProfileSbpl(policy, x).split('\n');
   const header = `;; gnomon session profile v${SESSION_PROFILE_VERSION} `;
   if (!base[0]!.startsWith(header)) throw new SbplError('the session profile header moved');
@@ -75,6 +97,6 @@ export function modMcpProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras,
   const helper = helperDenySbpl();
   const at = base.length - 1 - helper.length;
   if (base.slice(at, at + helper.length).join('\n') !== helper.join('\n')) throw new SbplError('the session profile tail moved');
-  base.splice(at, 0, ...credentialAllowSbpl(creds));
+  base.splice(at, 0, ...modMcpNetworkSbpl(net), ...credentialAllowSbpl(creds));
   return base.join('\n');
 }

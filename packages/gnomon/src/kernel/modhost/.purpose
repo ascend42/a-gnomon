@@ -20,6 +20,13 @@ context:
 components:
   mod-mcp-relay:
     description: >-
+      Aegis 824 M1: prepareRelaySpawn step 6 gives the server its network:
+      none without RelaySpec.egressHosts; with them it starts the server's own
+      EgressProxy (ctx.emit gets mod.effect.refused, ctx.egressDial is the
+      test seam), renders the mod-mcp profile with that port only and closes
+      the proxy at the server's exit or a failed spawn; RelaySpawned.network
+      says which. A credential-granted server with no egress therefore has no
+      ssh/https remote (founder decision pending).
       PR #152 CI: the stderr drain redacts URL userinfo only in a line that
       holds '://', and its scheme pattern is bounded to 32 characters; the
       unbounded pattern re-scanned each line from every letter and an 8 MiB

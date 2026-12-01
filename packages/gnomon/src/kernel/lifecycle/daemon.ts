@@ -181,7 +181,7 @@ import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionBackRequest, sessionR
 import { REWIND_SINCE_KINDS, sessionRewindRequest } from '../supervisor/rewind.js';
 import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, modEgressHosts, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
@@ -1221,11 +1221,12 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     outside: mcpOutside,
     firstPartyServed: (hsid) => mcpServers.firstPartyServed(hsid),
     servedId: (hsid, name) => mcpServers.servedId(hsid, name),
-    modEgress: (name) => {
+    // Aegis 824 M1: `none` only for a server this session RELAYS (mod-mcp profile, no network) whose mod has no egress
+    modNetwork: (hsid, name) => {
       const m = deskMods.list().find((x) => serverNameOf(x.name) === name);
       if (!m) return null;
-      const e = m.manifest.requires?.egress;
-      return Array.isArray(e) && e.length > 0;
+      if (modEgressHosts(m).length > 0) return 'egress';
+      return relayedOn(process.platform) && (deskRelayed.get(hsid) ?? []).some((r) => r.server === name) ? 'none' : 'open';
     },
   });
   let offerRouter: OfferRouter | null = null;

@@ -430,8 +430,13 @@ components:
       why}. With no kernel listing the text can't be checked, so the answer is
       unknown and nothing is dropped. http and sse servers are refused (remote)
       and never answer no. op:'clear' takes no presence. Exempt: first-party
-      Paradigm, the kernel verbs (gnomon) and the mod bridge (gnomon-mods); mod
-      servers taint when their manifest asks for egress. Daemon port
+      Paradigm, the kernel verbs (gnomon) and the mod bridge (gnomon-mods); a mod
+      server answers by ModNetwork as launched for THAT session (Aegis 824 M1,
+      deps.modNetwork(hsid, name)): `none` (relayed, no egress grant, no
+      network) is no, `egress` (its EgressProxy to granted hosts) is yes,
+      `open` (unrelayed, the session's network) is unknown; a mod with network
+      is never no. modEgressHosts(m) (mcp-passthrough) gives a desk mod's
+      checked egress hosts, carried on RelaySpec.egressHosts. Daemon port
       mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
       firstPartyServed) is on the DaemonHandle and wired into
       SupervisorOptions.mcpOutsideOf (#intake-sources taints mcp-outside on a
