@@ -139,6 +139,16 @@ prompt-free half and records `partial`.
   tool_use id; (c) MCP tools are `mcp__<server>__<tool>`, same name in `can_use_tool`; (d) subagent tool_use lines
   carry `parent_tool_use_id` = the Agent call, whose input holds `subagent_type`; (e) every main-chain stream line
   carries `uuid`. A background Agent gives a second `result` line when it ends.
+- **`p-rewind-at`** (8.2.5 rewind, gnomon-taint/arky-plan §3e; FOUNDER-RUN on the subscription, never CI; agent-run
+  once on 2.1.333): `cd packages/gnomon && npm run build && node probes/run.mjs p-rewind-at --timeout 900000`.
+  Generated session profile + adapter argv + the p-resume candidate allow for `~/.claude/projects`, haiku, a temp git
+  repo. Step 6 installs `@anthropic-ai/claude-agent-sdk@0.3.333` (`--ignore-scripts`) in a scratch dir under
+  `os.tmpdir()` (or `P_REWIND_SDK_DIR`), records `npm audit`, then deletes it; `P_REWIND_SKIP_SDK=1` skips it.
+  Finding (2.1.333): all of Q-a..Q-h pass. The hidden `--resume-session-at <uuid>` works with `--resume A
+  --fork-session --session-id B`: init carries B, the answer is APPLE only, A.jsonl is byte-identical, and B's
+  transcript holds no line from after the anchor. Anchoring at a mid-turn tool_result line works (no orphan error).
+  Stream uuids equal transcript uuids with identical `message.content`. The SDK `forkSession` (F1) also works and
+  audits at 0, so it stays a fallback only.
 - **P-C1 `p16-wrapper-peertoken`** (blocks C1-C3, wrapper code identity). FOUNDER-RUN for `pass`; ad-hoc gives
   `partial`. Builds three parts into a private tmp dir: `wrapper-probe.rs` (std-only `rustc`, the Gnomon.app stand-in,
   identifier `gnomon.wrapper.probe`, hardened runtime; it makes the channel with `UnixStream::pair()`), the probe SEA

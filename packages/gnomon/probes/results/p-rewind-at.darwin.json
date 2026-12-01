@@ -1,0 +1,1277 @@
+{
+  "probe": "p-rewind-at",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.333 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-rewind-at PASS (cli --resume-session-at): Q-a=true Q-b=true Q-c=true Q-d=true Q-e=true Q-g=true Q-f=true Q-h=true",
+    "rewindPath": "cli --resume-session-at",
+    "model": "haiku",
+    "claudeBinary": "~/.local/bin/claude",
+    "claudeInvocationsThisRun": 4,
+    "candidateAllow": "(allow file-write* (subpath \"~/.claude/projects\"))",
+    "anchors": {
+      "appleAnchor": "ea686a07-c0dd-4302-a7c1-1d77f2aa3e9f",
+      "toolResAnchor": "934c7b1f-9bd3-4ae4-b40d-1a20ed11a5a0",
+      "appleAnchorText": "[{\"type\":\"text\",\"text\":\"OK\"}]"
+    },
+    "answers": {
+      "a": {
+        "mainChainLines": 9,
+        "withUuid": 9,
+        "pass": true
+      },
+      "b": {
+        "compared": 9,
+        "inTranscript": 9,
+        "sameContent": 9,
+        "mismatches": [],
+        "transcriptLines": 70,
+        "pass": true
+      },
+      "c": {
+        "requested": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+        "init": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+        "resultIds": [
+          "29f718c2-c1c7-41c7-98d6-c3096d3f2385"
+        ],
+        "pass": true
+      },
+      "d": {
+        "apple": true,
+        "banana": false,
+        "reply": "APPLE",
+        "pass": true
+      },
+      "e": {
+        "before": "cd618ae5ca3cfa38",
+        "after": "cd618ae5ca3cfa38",
+        "forkTranscript": {
+          "lines": 49,
+          "types": [
+            "mode",
+            "session-owner",
+            "atis-latch",
+            "tools-used",
+            "derived-from",
+            "queue-operation",
+            "attachment",
+            "user",
+            "assistant",
+            "data-flow-records",
+            "api-request-shape",
+            "api-request-blob",
+            "api-request",
+            "last-prompt",
+            "system",
+            "cost-state"
+          ],
+          "hasBanana": false,
+          "hasEchoHi": false,
+          "sessionIds": [
+            "B"
+          ]
+        },
+        "pass": true
+      },
+      "g": {
+        "ran": false,
+        "why": "step 3 did not fail with an unknown option; Q-c answers whether the kernel picks the fork id",
+        "pass": true
+      },
+      "f": {
+        "apple": true,
+        "banana": true,
+        "reply": "APPLE\nBANANA",
+        "init": "C",
+        "resultError": false,
+        "orphanError": false,
+        "exitCode": 0,
+        "pass": true
+      },
+      "h": {
+        "sdk": "0.3.333",
+        "npmAudit": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 0,
+          "critical": 0,
+          "total": 0
+        },
+        "forkId": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+        "forkLines": 25,
+        "forkHasBanana": false,
+        "aUnchangedByFork": true,
+        "init": "fork",
+        "apple": true,
+        "banana": false,
+        "reply": "APPLE",
+        "pass": true
+      }
+    },
+    "runs": {
+      "A": {
+        "name": "A new: APPLE / BANANA / Bash echo hi",
+        "ms": 12419,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "argvTail": [],
+        "lines": [
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "4e47150f-589e-4506-9a93-866c6543b6af",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "6c962e20-857e-4e98-8a93-432ebf16d8b5",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "d95dd19c-e5aa-4c25-87df-47ebb8e90868",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "e87d779b-125f-4940-b95f-2a29052032fb",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "89e0d61c-ba5f-47e5-bc5d-68f030113b00",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "482d9ecc-885f-46ea-b0c7-6a8a15b444b4",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "516a7b1d-79e3-49ec-93db-a72a0e2ee8ea",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "a9942a2f-b977-48ff-90b4-9ea766d6f33a",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "ee0bc80b-0c72-4eb3-af12-b9fa3b0c04e6",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "592668b0-a6a2-4326-a085-ac3afcbc4909",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "96f08e75-0353-4dda-b7f5-28e7cf95e539",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "ca68198e-9b12-4072-808c-2d5bd06429ac",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "1df100f1-edbb-4c7b-bdfc-beea33f43c80",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "476530a9-f756-4ab6-905e-1b87c67c1876",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "ceba75c5-01e5-4b17-8723-4c2bce100511",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "4e645f27-1465-449a-b2cb-09f2303189a2",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "628d33a1-6f4a-4c6a-8626-e4d10419abcc",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "1051a6d4-7367-4e8d-aad8-0c5c1ac2cd14",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "83f5ffdb-1233-4950-be0c-556e4414f085",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "ea686a07-c0dd-4302-a7c1-1d77f2aa3e9f",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "rate_limit_event",
+            "subtype": null,
+            "uuid": "9cc5ea63-a835-4b7d-a401-95268f02946c",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a0efaaad-32fc-4e2d-8bb4-1644f6673ada",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "263a154d-0936-4aa8-bb87-9f119ca00f33",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "de63c701-5819-4112-b8be-b45738b4107d",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "d3fc21a6-bf62-4540-a8f5-f7b641ae1614",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "48f0f154-504e-4e0e-8ccb-bd7311a9a668",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "0b47f646-2e57-4b08-a598-8b9825df7ccd",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "ab731df0-da2a-4b75-86f2-41a73ebf5423",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "50a91b72-f97a-4c71-a347-aca1e0426451",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "c9218acf-26a0-478d-b002-a32f404dffc7",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "2468610c-9477-449c-b665-239c9ea84374",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "5338f868-11dd-4864-9fa6-106eb6817e49",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "34b95443-c032-4725-9a48-9b3a4788ceb9",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "system",
+            "subtype": "thinking_tokens",
+            "uuid": "f3233430-d2c4-4f92-9972-97367e93bd4a",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "thinking_tokens",
+            "uuid": "5959c97f-4945-4a1d-adc7-e5b9be6c837a",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "f6e10e27-3db2-4d0f-9758-1f36b102ba44",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "thinking"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "a097c136-d014-4565-9f64-9edf0d9a2554",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a488f4d1-8a9d-4c4c-8fa0-3eeb2f0ed147",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "139518b9-ad26-409c-bf3a-5689e7cb83f3",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "0ea90ad7-b281-4566-90c4-9cdd88a3e101",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "1351c390-2352-4af1-8c6a-6caa3b50277a",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "9d95913f-d014-4e9c-b0fb-ee073643df9c",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a6d9695d-9661-4c36-b7b6-87f5be36a3e3",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "1c272bf5-6db1-494b-a376-2012e86bec69",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "fdd930c0-73fc-4892-afaf-1a5ead20ce2c",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "7edc5870-caee-44a8-934f-e37195818bd7",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "e606475e-744e-4226-910a-d6078ef9ac73",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "73f6a65c-21bd-4f0e-8d45-3ad0d8eccb75",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "6d5d50e5-6fec-42af-9bf6-dd5b4f1737d6",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "ffff05f5-dd29-4af4-be16-12780111ffe0",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "tool_use"
+            ]
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "482dfb80-2062-4ee3-af91-a47a0997c047",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "ad970309-24b4-400e-9197-30f3a4c3c499",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "control_response",
+            "subtype": null,
+            "uuid": null,
+            "parent_tool_use_id": null,
+            "session_id": null,
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "934c7b1f-9bd3-4ae4-b40d-1a20ed11a5a0",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "tool_result"
+            ]
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "f35db5cf-a4ef-4f64-9846-59ae9131e121",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "9667144b-9222-4ad8-b0d3-31d43fa2fb6b",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "8061c139-a79c-45ff-9402-a0dbdd84aafe",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "f0d31ccf-d786-4b88-b5f8-ceb6996fcc83",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "e2b63be2-c3b4-4412-b73f-a11ced693041",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "e34589d3-3828-485f-8b84-1605ae34b0a1",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "58e7cee6-1c04-4d3b-8030-4f4144f3218b",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "d45d9806-ed64-4ae9-9c5d-87e7f20aa435",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "a5c61709-7726-4a4f-8d4c-b6daa1d98d22",
+            "parent_tool_use_id": null,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "isReplay": null
+          }
+        ],
+        "init": {
+          "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2"
+        },
+        "events": [
+          {
+            "at": 10908,
+            "ev": "can_use_tool:Bash"
+          },
+          {
+            "at": 11807,
+            "ev": "stdin-closed"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "reply": "OK"
+          },
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "reply": "OK"
+          },
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "e001fd26-62b6-4089-b15d-17ca2b07ede2",
+            "reply": "OK"
+          }
+        ]
+      },
+      "B": {
+        "name": "B fork at APPLE OK (CLI --resume-session-at)",
+        "ms": 4021,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "argvTail": [
+          "--fork-session",
+          "--session-id",
+          "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+          "--resume-session-at",
+          "ea686a07-c0dd-4302-a7c1-1d77f2aa3e9f"
+        ],
+        "lines": [
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "ca400a97-a4f6-435d-9b2d-3d76e53dc1e2",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "3bca9e25-78e7-4b59-92fb-13b6ac9475c8",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a8b2189c-49fb-4918-b08a-e41419af8dd2",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "d3bf7750-ed64-4490-bad5-33e5cdefdb8b",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "0a01a1be-7e3a-4104-85f3-ba8e63a54ad4",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "f09e8e29-3798-40fb-a329-56cfcb95cf09",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "7a7eca1b-a6e8-4acf-b177-7ad323f36c29",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "b9d6753d-01c8-4feb-8a37-1d5d1f5796de",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "406a0421-4c48-496e-a5d7-1f8eabf1b32e",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "d2a037eb-6bb4-4ba9-95b8-b4272a9c22e7",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "rate_limit_event",
+            "subtype": null,
+            "uuid": "e27e3492-fda3-477c-b7e9-fbce647a1868",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "1d8ac236-c484-4d15-b312-8a2f036e2bf5",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "1b3fd7b0-f393-49a2-adbf-e5f806022073",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "d2f2f1bb-92f2-4cd2-8f84-bb6028d81a02",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "0b87ec5f-b46d-48a2-a98c-be7e68fe3b8e",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "16a15240-a9dc-4150-8e13-f3c9622ff1a2",
+            "parent_tool_use_id": null,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "isReplay": null
+          }
+        ],
+        "init": {
+          "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385"
+        },
+        "events": [
+          {
+            "at": 2431,
+            "ev": "stdin-closed"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "29f718c2-c1c7-41c7-98d6-c3096d3f2385",
+            "reply": "APPLE"
+          }
+        ]
+      },
+      "C": {
+        "name": "C fork at the turn-3 Bash tool_result line",
+        "ms": 3361,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "argvTail": [
+          "--fork-session",
+          "--session-id",
+          "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+          "--resume-session-at",
+          "934c7b1f-9bd3-4ae4-b40d-1a20ed11a5a0"
+        ],
+        "lines": [
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a695cd60-a5e1-4105-98a5-d64bbe00ed16",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "14d5591c-5be3-42d1-9787-90eb22336830",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "daff6232-acf3-4cc8-ab0c-33831eeaae9b",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "2ce2ba9e-135d-4e32-8dca-f961313ee8b3",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "11a25860-f558-4203-b605-a3452cfa021f",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "4cbec864-4cbc-4f7e-949d-ab6b9169fa8d",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "2b13c942-a552-43f1-8a0f-b7b687557a80",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "2ea3ec20-bc9d-41e3-ad86-21c9bc06e36f",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "bc4d9992-5ae5-4841-862a-b55cdf2d6390",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "fd9ad68b-9f36-4c69-9370-c127f5c8c547",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "rate_limit_event",
+            "subtype": null,
+            "uuid": "f838cac6-fd7d-4720-9e9c-ec5de103b31b",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "7de98975-5d7d-469c-896a-45bcc66d7f2f",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a1385cb9-fc64-4c48-b3f3-e0abbd0b358c",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "ac5a9cf1-8133-4f40-953b-98cd44b091ae",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "67ae04af-cf97-435c-ba9c-af72c1b93884",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "5718e24c-f6e9-48ac-bd14-a9df27129299",
+            "parent_tool_use_id": null,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "isReplay": null
+          }
+        ],
+        "init": {
+          "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626"
+        },
+        "events": [
+          {
+            "at": 1408,
+            "ev": "stdin-closed"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "3a43e5a3-0349-46eb-9a53-1663a8ce0626",
+            "reply": "APPLE\nBANANA"
+          }
+        ]
+      },
+      "H": {
+        "name": "H resume the SDK fork",
+        "ms": 3351,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "argvTail": [],
+        "lines": [
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "a0a12e8d-141b-4ca5-9921-0dad3370e000",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "258c6aba-be76-4d2e-adee-02401d3976d6",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "75f5905a-28d3-48a5-affd-9c0e7c4aed74",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "2fb51699-eabf-469c-b179-105566a750ff",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "ba04db21-12e9-4940-a75e-a8ab4996a196",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "5c55ca95-6af1-4744-b574-504ed08babb5",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "a51b21c2-870a-4130-ae36-68ccca914d78",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "a2d5ee22-62ff-4a60-9129-7158533972bf",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "9666c7a4-bfc8-4d61-b80e-47e9e59746b1",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "cac1a26c-1af3-40e5-80c1-28a13b75b0a9",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "session_title_changed",
+            "uuid": "fc82170e-2a1b-418b-a7ae-00979d05bf3d",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "4eee8235-bd10-4b20-b877-014f0a01d2da",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "b134a39c-d2b9-4a0f-a7e1-ed01843eefe6",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "2c0a5a06-1b15-4566-8742-669ba27ad01a",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "2d7935a1-963b-4502-bc79-3600c888574a",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "init",
+            "uuid": "782b1825-947c-4cb2-b672-6cb568e22c78",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "status",
+            "uuid": "2bca7c1b-4084-4ae2-a5d1-f0f2397c12ae",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "user",
+            "subtype": null,
+            "uuid": "0d2af76a-9106-4e6e-abc7-1336b5652705",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": true,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "assistant",
+            "subtype": null,
+            "uuid": "fc27f7de-027a-4b8c-849b-d4af15287b1d",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null,
+            "blocks": [
+              "text"
+            ]
+          },
+          {
+            "type": "rate_limit_event",
+            "subtype": null,
+            "uuid": "93b37041-bc2d-40e2-b962-4eff6c9c4694",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "c1942a5e-986c-4e5e-a11e-e9b253531cf2",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started",
+            "uuid": "466f51f3-6f2c-4d64-949b-947ab493344d",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "434670f5-9c0b-48bb-a4c9-d6c56d9a5480",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response",
+            "uuid": "b0de059c-34a4-42bc-9e73-a173b34bdb08",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          },
+          {
+            "type": "result",
+            "subtype": "success",
+            "uuid": "af7e6364-75aa-4c3f-a3f4-d2806a0a6910",
+            "parent_tool_use_id": null,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "isReplay": null
+          }
+        ],
+        "init": {
+          "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8"
+        },
+        "events": [
+          {
+            "at": 2549,
+            "ev": "stdin-closed"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "16d92596-e48d-4613-a5b4-3583d45e79d8",
+            "reply": "APPLE"
+          }
+        ]
+      }
+    }
+  },
+  "specRefs": [
+    "gnomon-taint arky-plan §3e p-rewind-at",
+    "§3c rewind spawn",
+    "§3f F1/F2 fallbacks",
+    "§3.3 argv"
+  ],
+  "at": "2026-12-01T14:09:07.747Z"
+}
