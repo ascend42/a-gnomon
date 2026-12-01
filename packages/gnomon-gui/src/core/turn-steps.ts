@@ -25,10 +25,27 @@
  * summary: only a blocking hook's first reason line does (what Claude itself feeds back to the model). Every text goes
  * through the renderer's sanitizer; the step detail is rowDetail (the raw fold), with the same redaction.
  */
-import { durationText, toolSummary, type Row } from './store.js';
+import { durationText, isContainedCheck, toolSummary, type Row } from './store.js';
 
 export type StepKind = 'thinking' | 'writing' | 'tool' | 'hook' | 'status';
-export type StepOutcome = 'ok' | 'error' | 'blocked' | 'timed out' | 'cancelled' | 'failed';
+export type StepOutcome = 'ok' | 'error' | 'blocked' | 'timed out' | 'cancelled' | 'failed' | 'not run';
+
+/**
+ * Mika M4: a contained check's outcome from the kernel's own result head (work-check-verb.ts: `Exit N in Ns…`, `The
+ * check ran past its time limit…`, or a refusal): ok | failed (exit N) | timed out | not run: <words>. Only the FIRST
+ * line is read (the repo's output follows it, fenced); a refusal is named in GUI words, never the agent-facing text.
+ */
+export function containedCheckOutcome(text: string): { outcome: StepOutcome; note?: string } {
+  const head = text.split('\n')[0]!.trim();
+  const exit = /^Exit (\d{1,3}) in /.exec(head);
+  if (exit) return exit[1] === '0' ? { outcome: 'ok' } : { outcome: 'failed', note: `exit ${exit[1]}` };
+  if (head.startsWith('The check ran past its time limit')) return { outcome: 'timed out' };
+  if (/already runs in this repo|already has checks in flight/.test(head)) return { outcome: 'not run', note: 'another check is running in this folder' };
+  if (/not available on this machine|not offered on this machine|sandbox could not be applied|no Gnomon tool cache/.test(head)) return { outcome: 'not run', note: 'contained checks aren’t available on this Mac' };
+  if (head.startsWith('The human did not approve')) return { outcome: 'not run', note: 'you denied it' };
+  if (head.startsWith('Cancelled') || head.includes('changed before the run')) return { outcome: 'cancelled' };
+  return { outcome: 'not run' };
+}
 
 /** Aegis M2: the kernel's facts about a hook line (turn.event.hook, read from the FULL line before it was stored). */
 export interface KernelHookFacts {
@@ -60,6 +77,8 @@ export interface TurnStep {
   note?: string;
   /** hooks: the event, the matcher, and the command's short name when Claude's feedback line named it */
   hook?: { event: string; matcher: string | null; name?: string };
+  /** Mika M4: a contained check (gnomon_check): its outcome is read from the kernel's result head */
+  check?: true;
   /** the rows the step came from (its detail fold shows them) */
   seqs: number[];
   /** the page attaches the detail (rowDetail of seqs) for an unfolded step */
@@ -173,7 +192,7 @@ export function stepText(s: TurnStep): string {
 
 /** An outcome in words: `blocked: <reason>`, `failed (exit 1)`, `timed out`, `ok`, `error`. */
 const outcomeText = (s: Pick<TurnStep, 'outcome' | 'note'>): string =>
-  s.outcome === 'blocked' ? `blocked${s.note ? `: ${s.note}` : ''}` : s.outcome === 'failed' && s.note ? `failed (${s.note})` : (s.outcome ?? '');
+  s.outcome === 'blocked' || s.outcome === 'not run' ? `${s.outcome}${s.note ? `: ${s.note}` : ''}` : s.outcome === 'failed' && s.note ? `failed (${s.note})` : (s.outcome ?? '');
 
 /**
  * Mika: a step's line in two parts, so a long label (a path, a command) gives way to an ellipsis and its time and
@@ -261,7 +280,7 @@ export class StepTracker {
         else if (cb?.type === 'text') this.#blocks.set(idx, this.#open({ key: `blk:${seq}`, kind: 'writing', label: 'writing', since: at, seqs: [seq] }));
         else if (cb?.type === 'tool_use' && typeof cb.id === 'string' && !this.#byKey.has(`tool:${cb.id}`)) {
           const name = typeof cb.name === 'string' && cb.name ? cb.name : 'tool';
-          this.#open({ key: `tool:${cb.id}`, kind: 'tool', label: cap(`calling ${name}`, LABEL_MAX), since: at, seqs: [seq] });
+          this.#open({ key: `tool:${cb.id}`, kind: 'tool', label: cap(isContainedCheck(name) ? 'contained check' : `calling ${name}`, LABEL_MAX), since: at, seqs: [seq], ...(isContainedCheck(name) ? { check: true } : {}) });
         }
       } else if (et === 'content_block_stop') {
         const idx = typeof ev!.index === 'number' ? ev!.index : -1;
@@ -287,7 +306,7 @@ export class StepTracker {
         if (s) {
           s.label = label;
           if (!s.seqs.includes(seq)) s.seqs.push(seq);
-        } else this.#open({ key: `tool:${x.id}`, kind: 'tool', label, since: at, seqs: [seq] });
+        } else this.#open({ key: `tool:${x.id}`, kind: 'tool', label, since: at, seqs: [seq], ...(isContainedCheck(name) ? { check: true } : {}) });
       }
       if (msg?.stop_reason === 'end_turn') this.replyEndedAt = at;
       return;
@@ -302,6 +321,14 @@ export class StepTracker {
         if (!s || s.until !== undefined) continue;
         s.until = at;
         s.outcome = x.is_error === true ? 'error' : 'ok';
+        if (s.check) {
+          const rt = typeof x.content === 'string' ? x.content : Array.isArray(x.content) ? x.content.map((y) => (objOf(y)?.type === 'text' && typeof objOf(y)!.text === 'string' ? (objOf(y)!.text as string) : '')).join('\n') : '';
+          if (rt) {
+            const o = containedCheckOutcome(rt);
+            s.outcome = o.outcome;
+            if (o.note) s.note = o.note;
+          }
+        }
         s.seqs.push(seq);
       }
       const text = typeof c === 'string' ? c : parts.map((x) => (x?.type === 'text' && typeof x.text === 'string' ? x.text : '')).join('\n');
@@ -413,7 +440,7 @@ export class StepTracker {
       const until = g.map((x) => x.until!).sort().at(-1)!;
       const ms = msBetween(since, until);
       // the block first (it is why the turn went on), then failures, then timeouts
-      const rank = { blocked: 0, failed: 1, 'timed out': 2, cancelled: 3, error: 4, ok: 5 } as const;
+      const rank = { blocked: 0, failed: 1, 'timed out': 2, cancelled: 3, 'not run': 3, error: 4, ok: 5 } as const;
       const bad = g.filter((x) => x.outcome !== 'ok').sort((a, b) => rank[a.outcome ?? 'ok'] - rank[b.outcome ?? 'ok']);
       if (!bad.length && ms < NOTABLE_MS) continue;
       if (bad.some((x) => x.outcome !== 'cancelled')) warn = true; // an interrupt the human made is not trouble
@@ -429,7 +456,9 @@ export class StepTracker {
       // Mika: the outcomes are a list (", "), never more " · " fields: "3 Stop hooks · 2.0s · blocked: …, failed (exit 1), timed out"
       parts.push(`${[head, secsText(ms)].join(' · ')} · ${outs.join(', ')}`);
     }
-    const failed = this.steps.filter((s) => s.kind === 'tool' && s.outcome === 'error').length;
+    // Mika M4: a contained check that did not pass says so by name (`contained check · run lint · failed (exit 1)`)
+    for (const s of this.steps) if (s.check && s.until !== undefined && s.outcome && s.outcome !== 'ok') parts.push(`${s.label} · ${outcomeText(s)}`);
+    const failed = this.steps.filter((s) => s.kind === 'tool' && !s.check && s.outcome === 'error').length;
     if (failed) parts.push(`${failed} tool call${failed === 1 ? '' : 's'} failed`);
     return parts.length ? { text: parts.join('; '), warn } : null;
   }

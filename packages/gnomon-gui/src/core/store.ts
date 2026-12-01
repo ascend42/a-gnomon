@@ -842,7 +842,26 @@ const objOf = (v: unknown): Record<string, unknown> | null => (v && typeof v ===
 
 /** The input field that says what a tool call does (Bash command, a file path, a pattern, a URL, …). */
 const TOOL_KEYS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt', 'skill', 'subject'];
+/**
+ * Mika M4 (card.approvals_824 contained_check_run): Gnomon's contained check (the kernel verb gnomon_check, seen by
+ * Claude as `mcp__gnomon__gnomon_check`) is its own step, never "other tool": `contained check · <its words>`.
+ */
+export const CONTAINED_CHECK = 'contained check';
+export function isContainedCheck(name: string): boolean {
+  return name === 'gnomon_check' || /^mcp__gnomon(?:-[a-z0-9-]+)?__gnomon_check$/.test(name);
+}
+/** The check's words from its input: `test`, `run lint`, `run tsc --noEmit` (the kernel resolves the program). */
+export function containedCheckWords(input: unknown): string {
+  const o = objOf(input);
+  const w = (v: unknown): string => (typeof v === 'string' ? oneLine(v) : '');
+  const args = Array.isArray(o?.args) ? (o!.args as unknown[]).map(w).filter(Boolean) : [];
+  return [w(o?.command), w(o?.script), ...args].filter(Boolean).join(' ');
+}
 export function toolSummary(name: string, input: unknown): string {
+  if (isContainedCheck(name)) {
+    const words = containedCheckWords(input);
+    return words ? `${CONTAINED_CHECK} · ${cap(words, TOOL_SUMMARY_MAX)}` : CONTAINED_CHECK;
+  }
   const o = objOf(input);
   let what = '';
   if (o) for (const k of TOOL_KEYS) if (typeof o[k] === 'string' && (o[k] as string).trim()) {
@@ -1765,10 +1784,13 @@ export function activitySummary(children: readonly ChatItem[], from?: string, to
   let ran = 0;
   let edited = 0;
   let other = 0;
+  const checks: string[] = [];
   for (const c of children) {
     if (c.role !== 'tool') continue;
     const name = c.text.split(' · ')[0] ?? '';
-    if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) read++;
+    // Mika M4: a contained check names itself (in auto-work this line is the only place one that ran with no card shows)
+    if (name === CONTAINED_CHECK) checks.push(c.text);
+    else if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) read++;
     else if (/^(Bash|BashOutput)$/.test(name)) ran++;
     else if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) edited++;
     else other++;
@@ -1780,6 +1802,8 @@ export function activitySummary(children: readonly ChatItem[], from?: string, to
   if (read) parts.push(`read ${read} file${read === 1 ? '' : 's'}`);
   if (edited) parts.push(`edited ${edited} file${edited === 1 ? '' : 's'}`);
   if (ran) parts.push(`ran ${ran} command${ran === 1 ? '' : 's'}`);
+  if (checks.length === 1) parts.push(checks[0]!);
+  else if (checks.length) parts.push(`${checks.length} contained checks`);
   if (other) parts.push(`${other} other tool${other === 1 ? '' : 's'}`);
   if (auto) parts.push(`${auto} auto-approved`);
   const work = secsBetween(from, to);
