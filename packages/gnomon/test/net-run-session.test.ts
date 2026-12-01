@@ -147,7 +147,8 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
     expect(await waitFor(() => r.of('net.run', s.hsid).length === 2, 15_000)).toBe(true);
     const ran = r.of('net.run', s.hsid)[1]!.payload;
     expect(ran).toMatchObject({ phase: 'ran', hsid: s.hsid, cardId: card.cardId, exitCode: 0 });
-    expect(Object.keys(ran).sort()).toEqual(['argvHash', 'cardId', 'exitCode', 'hsid', 'ms', 'phase']);
+    expect(Object.keys(ran).sort()).toEqual(['argvHash', 'cardId', 'exitCode', 'hsid', 'ms', 'orphans', 'phase']);
+    expect(ran.orphans).toBe(0); // Aegis 824 M6: the run was swept with its own marker
     // un-guarded: the loopback port was reachable and no proxy env reached it
     expect(fs.readFileSync(out, 'utf8')).toBe('rc=0\nproxy=none\n');
     // its group was killed at the leader's exit: the background member is gone

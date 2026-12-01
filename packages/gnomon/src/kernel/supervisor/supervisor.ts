@@ -1196,7 +1196,7 @@ export class SessionSupervisor {
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
-    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv) }) : undefined;
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
     this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
@@ -3400,9 +3400,10 @@ export class SessionSupervisor {
       env: s.env,
       hitOf: async (command) => netClassOf(command, await this.#netCtx(s)),
       refusedHosts: () => [...(s.refusedHosts ?? [])],
-      launch: (argv) => {
+      ...(s.spawnRec ? { markerDir: path.join(path.dirname(path.dirname(s.spawnRec.markerPath)), 'net-run') } : {}), // Aegis 824 M6: the run's own spawn marker
+      launch: (argv, marker) => {
         if (!s.launchExtras) throw new Error('no launch extras for this session');
-        const p = sessionLaunchPlan({ policy: s.policy, binaryReal: argv[0]!, argv: argv.slice(1), extras: s.launchExtras, hsid: s.hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+        const p = sessionLaunchPlan({ policy: s.policy, binaryReal: argv[0]!, argv: argv.slice(1), extras: marker ? { ...s.launchExtras, spawnMarker: marker } : s.launchExtras, hsid: s.hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
         return { command: p.command, args: p.args };
       },
       onRan: (hit) => (s.state === 'running' ? this.#intake(s, 'bash-network', hit ? bashSrcOf(hit) : { kind: 'bash', class: 'http-client' }) : Promise.resolve()),

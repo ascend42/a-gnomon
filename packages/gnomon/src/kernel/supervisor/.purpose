@@ -1307,6 +1307,10 @@ components:
       - test/taint-allow-bypass-session.test.ts
   net-run-verb:
     description: >-
+      Aegis 824 M6: each run carries its own spawn marker (makeSpawnMarker in
+      NetRunExtra.markerDir = <session dir>/net-run; launch(argv, marker) renders it as
+      spawnMarker); at exit sweepSpawn kills attributed processes, orphans per
+      ORPHAN_KILLS_ENABLED (session.anomaly sweep-kill rows); net.run{orphans} counts them.
       Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) names the argv
       operands that carry live unreviewed marks; netRunMarksLine puts them on the card (a lookup failure logs and names
       none). REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:

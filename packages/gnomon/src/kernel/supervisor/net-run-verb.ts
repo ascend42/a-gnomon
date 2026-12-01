@@ -26,8 +26,15 @@
  * DaemonChildren as kind `net-run`; the group is SIGKILLed when the leader exits, at the timeout (≤ 600000 ms) and when
  * the session closes. Output is capped and redacted (as gnomon_check) and framed as OUTSIDE text.
  *
+ * Aegis 824 M6: every run carries its OWN spawn marker (makeSpawnMarker under the session's `<dir>/net-run`; the
+ * launch renders it as the profile's spawnMarker). At the run's exit the kernel sweeps that spawn (sweepSpawn): the
+ * attributed processes (its tree and group) are killed, and the marker-identity orphans that left both (setsid, a
+ * double fork) are killed only as ORPHAN_KILLS_ENABLED says; each kill is a session.anomaly{why:'sweep-kill'} row,
+ * and the orphans found are counted on the ran / failed row (`orphans`). Nothing unattributed is ever signalled
+ * when orphan kills are off.
+ *
  * Rows (hash-only): `net.run{phase:'requested'}` first, then exactly one of refused | ran | failed, with argvHash
- * (inputHash of {command, cwd}), cardId, exitCode and ms. A run's result is an intake: the supervisor's `onRan` writes
+ * (inputHash of {command, cwd}), cardId, exitCode, ms and orphans (when the run was swept). A run's result is an intake: the supervisor's `onRan` writes
  * `session.intake{cause:'bash-network', src:{kind:'bash', class, host?}}` (a ledger row; the session is tainted already).
  *
  * Luna: no run-with-network wording existed when this was built; the strings below follow her register and are
@@ -43,6 +50,8 @@ import type { DaemonChildren } from '../lifecycle/children.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { execContained, WORK_CHECK_OUTPUT_MAX } from '../sandbox/work-check.js';
 import { GUARD_PROXY_ENV_NAMES } from '../sandbox/session-egress.js';
+import type { ProcSource, SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
+import { makeSpawnMarker, sweepSpawn } from './net-guard.js';
 import { inputHash } from './permission.js';
 import { taintCardLine, type SessionTaint } from './taint.js';
 import type { NetHit } from './net-class.js';
@@ -89,8 +98,10 @@ export interface NetRunExtra {
   hitOf: (command: string) => Promise<NetHit | null>;
   /** hosts this session's egress proxy refused so far (net.refused), newest last */
   refusedHosts: () => readonly string[];
-  /** render the un-guarded session profile around `/bin/zsh -c <command>`: sandbox-exec argv (throws when unavailable) */
-  launch: (argv: readonly string[]) => { command: string; args: string[] };
+  /** render the un-guarded session profile around `/bin/zsh -c <command>`, with the run's own spawn marker (Aegis 824 M6): sandbox-exec argv (throws when unavailable) */
+  launch: (argv: readonly string[], marker?: string) => { command: string; args: string[] };
+  /** Aegis 824 M6: the kernel-owned dir the run's spawn marker is made in (absent: the run is not swept) */
+  markerDir?: string;
   /** the run's result is an intake (session.intake{cause:'bash-network'}) */
   onRan: (hit: NetHit | null) => Promise<void>;
 }
@@ -115,6 +126,8 @@ export interface NetRunVerbOptions {
    * wires it to #file-marks; absent = no marks line.
    */
   marksFor?: (cwd: string, argv: readonly string[]) => readonly string[];
+  /** Aegis 824 M6: the sweep at each run's exit (source: the prebuilt helper; orphanKills overrides ORPHAN_KILLS_ENABLED for a test) */
+  sweep?: { source: () => ProcSource | null; orphanKills?: boolean; ms?: number };
 }
 
 /** Aegis 824 H7: refuse a run whose operands carry live marks. A founder decision is pending: OFF (the card names them). */
@@ -316,15 +329,20 @@ export class NetRunVerb {
 
     // the run: exactly the input, under the session's ORIGINAL un-guarded profile, as a kernel child
     let plan: { command: string; args: string[] };
+    let marker: { markerPath: string; controlPath: string } | null = null;
     try {
-      plan = x.launch([NET_RUN_SHELL, '-c', command]);
+      // Aegis 824 M6: one marker per run (one run per session at a time, so makeSpawnMarker's clear of the dir is safe)
+      if (x.markerDir && this.#o.sweep) marker = makeSpawnMarker(x.markerDir);
+      plan = x.launch([NET_RUN_SHELL, '-c', command], marker?.markerPath);
     } catch (e) {
+      this.#dropMarker(marker);
       await this.#row(s, 'failed', h, { cardId, ms: 0 });
       this.#o.logger?.component('#net-run-verb').warn('gnomon_run launch refused', { hsid: s.hsid, error: String((e as Error)?.message ?? e).slice(0, 200) });
       return { ok: false, cardId, text: "Not run: Gnomon couldn't apply this session's usual sandbox to the command." };
     }
     s.onEffect?.();
     const t0 = Date.now();
+    let orphans: number | undefined;
     let r: ExecResult;
     let pgid: number | undefined;
     try {
@@ -343,31 +361,59 @@ export class NetRunVerb {
         },
       });
     } catch {
-      await this.#row(s, 'failed', h, { cardId, ms: clampMs(Date.now() - t0) });
+      if (pgid !== undefined) orphans = await this.#sweep(s, { claudePid: pgid, pgid, startedAtMs: t0, ...marker! }, marker);
+      else this.#dropMarker(marker);
+      await this.#row(s, 'failed', h, { cardId, ms: clampMs(Date.now() - t0), ...(orphans !== undefined ? { orphans } : {}) });
       return { ok: false, cardId, text: "Not run: Gnomon couldn't start the command." };
     } finally {
       if (pgid !== undefined) this.#groups.get(s.hsid)?.delete(pgid);
       if (this.#gone.size > 256) this.#gone.clear();
     }
+    if (orphans === undefined) orphans = pgid !== undefined ? await this.#sweep(s, { claudePid: pgid, pgid, startedAtMs: t0, ...marker! }, marker) : (this.#dropMarker(marker), undefined);
     const ms = clampMs(Date.now() - t0);
     const out = { stdout: redactOutput(r.stdout, WORK_CHECK_OUTPUT_MAX), stderr: redactOutput(r.stderr, WORK_CHECK_OUTPUT_MAX) };
     // the result reached the session: an intake (a ledger row; the session is tainted already)
     await x.onRan(hit).catch(() => undefined);
     if (r.timedOut) {
-      await this.#row(s, 'failed', h, { cardId, exitCode: -1, ms });
+      await this.#row(s, 'failed', h, { cardId, exitCode: -1, ms, ...(orphans !== undefined ? { orphans } : {}) });
       return { ok: false, cardId, text: frame(out, `Ran with network (the human allowed it) · stopped at the ${Math.round(timeoutMs / 1000)}s limit`) };
     }
     const exitCode = Math.max(-1, Math.min(255, r.code));
-    await this.#row(s, 'ran', h, { cardId, exitCode, ms });
+    await this.#row(s, 'ran', h, { cardId, exitCode, ms, ...(orphans !== undefined ? { orphans } : {}) });
     return { ok: r.code === 0, cardId, text: frame(out, `Ran with network (the human allowed it) · exit ${r.code} · ${(ms / 1000).toFixed(1)}s`) };
+  }
+
+  #dropMarker(m: { markerPath: string; controlPath: string } | null): void {
+    if (!m) return;
+    for (const f of [m.markerPath, m.controlPath]) fs.rmSync(f, { force: true });
+  }
+
+  /**
+   * Aegis 824 M6: sweep the run's spawn at its exit. Returns the marker-identity orphans found (killed only as
+   * ORPHAN_KILLS_ENABLED says), or undefined when the run carried no marker. Each kill is a session.anomaly row.
+   */
+  async #sweep(s: VerbSession, rec: SpawnRecord, marker: { markerPath: string; controlPath: string } | null): Promise<number | undefined> {
+    if (!marker || !this.#o.sweep) return undefined;
+    try {
+      const sw = await sweepSpawn(rec, { source: this.#o.sweep.source(), ms: this.#o.sweep.ms ?? 2_000, ...(this.#o.sweep.orphanKills !== undefined ? { orphanKills: this.#o.sweep.orphanKills } : {}) });
+      for (const k of sw.kills) await this.#o.log('session.anomaly', { hsid: s.hsid, why: 'sweep-kill', pid: k.pid, startUs: k.startUs, killKind: k.kind }, { session: s.hsid }).catch(() => undefined);
+      const killedOrphans = sw.kills.filter((k) => k.kind === 'orphan').length;
+      if (!sw.ok) this.#o.logger?.component('#net-run-verb').warn('gnomon_run sweep not clean: nothing unattributed was signalled', { hsid: s.hsid, reason: sw.reason, unattributed: sw.unattributed, killed: sw.killed.length });
+      return Math.min(1024, killedOrphans + (sw.ok ? 0 : sw.unattributed));
+    } catch (e) {
+      this.#o.logger?.component('#net-run-verb').warn('gnomon_run sweep fault', { hsid: s.hsid, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      return undefined;
+    } finally {
+      this.#dropMarker(marker);
+    }
   }
 
   #cancelled(s: VerbSession): boolean {
     return s.signal?.aborted === true || (s.deadline !== undefined && Date.now() >= s.deadline);
   }
 
-  async #row(s: VerbSession, phase: 'requested' | 'refused' | 'ran' | 'failed', argvHash: string, extra: { cardId?: string; exitCode?: number; ms?: number } = {}): Promise<void> {
-    await this.#o.log('net.run', { phase, hsid: s.hsid, argvHash, ...(extra.cardId ? { cardId: extra.cardId } : {}), ...(extra.exitCode !== undefined ? { exitCode: extra.exitCode } : {}), ...(extra.ms !== undefined ? { ms: extra.ms } : {}) }, { session: s.hsid });
+  async #row(s: VerbSession, phase: 'requested' | 'refused' | 'ran' | 'failed', argvHash: string, extra: { cardId?: string; exitCode?: number; ms?: number; orphans?: number } = {}): Promise<void> {
+    await this.#o.log('net.run', { phase, hsid: s.hsid, argvHash, ...(extra.cardId ? { cardId: extra.cardId } : {}), ...(extra.exitCode !== undefined ? { exitCode: extra.exitCode } : {}), ...(extra.ms !== undefined ? { ms: extra.ms } : {}), ...(extra.orphans !== undefined ? { orphans: extra.orphans } : {}) }, { session: s.hsid });
   }
 
   async #refuse(s: VerbSession, argvHash: string, text: string, cardId?: string): Promise<VerbResult> {
