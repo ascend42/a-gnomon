@@ -992,6 +992,28 @@ components:
     gates: ['^file-review-gate']
     tests:
       - test/paradigm-id-scan.test.ts
+  git-sweep:
+    description: >-
+      #git-sweep (8.2.4 D4 §4a sweep; spec §3.4.7) in
+      src/kernel/supervisor/git-sweep.ts. Pure: parseStatusZ (git status -z
+      --porcelain=v1 -uall; renames give target then source; ignored
+      dropped), parseNameOnlyZ, underPrefix (repo-top paths to
+      root-relative), statusPaths (no pure deletions) and sweepDiff(baseline,
+      current): every present hash that differs from the baseline is one
+      !file.written{tool sweep}; next is the baseline for the following
+      sweep. Impure: gitSweepPaths(root, {anchorHead?}) runs git with
+      execFile (cwd = root, the anchored #shell-readonly ANCHOR_GIT_CONFIG,
+      GIT_OPTIONAL_LOCKS=0), adding git diff --name-only against the anchor
+      HEAD for content the session committed; hashPaths reads the files. It
+      never kills or signals anything (no timeout). Gitignored files are not
+      swept (Aegis risk 9); memory dirs are hashed by the caller and fed to
+      sweepDiff the same way.
+    path: src/kernel/supervisor/git-sweep.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!file.written']
+    tests:
+      - test/git-sweep.test.ts
   outside-text-choice:
     description: >-
       #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
