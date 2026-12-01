@@ -1143,8 +1143,8 @@ components:
       | rewind | checkpoint; rewind left out with rewindWhy). Continue writes
       !taint.choice via prompt and releases held requests in order; a reset
       writes !taint.choice{rewind|checkpoint}, denies held requests
-      (session.inject why held-reset) and calls the C6/C7 hooks
-      #resetCheckpoint(s) / #resetRewind(s) (stubs). Voice may decide Continue
+      (session.inject why held-reset) and calls #resetCheckpoint(s) (C6,
+      #reset-checkpoint) or #resetRewind(s) (C7, #session-rewind). Voice may decide Continue
       only, never on a hand-only card, recorded presence none (#approval-broker
       #voiceOutsideText, Aegis 824 L1; residual: no TTS echo guard).
     gates: ['^outside-text-choice']
