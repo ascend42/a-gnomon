@@ -45,6 +45,8 @@ import { assertNoProtectedGrant, nodeRuntimeDirs, type ChildLaunchPlan } from '.
 export const WORK_CHECK_DIR_RE = /^[A-Za-z0-9_-]{1,64}-wc[0-9]{1,9}$/;
 /** Aegis H1: the contained checks' own tool cache lives in `<home>/sessions/` as `<x>-wccache` (kernel-owned, 0700). */
 export const WORK_CHECK_CACHE_RE = /^[A-Za-z0-9_-]{1,64}-wccache$/;
+/** Aegis 8.2.4 L3: the Homebrew prefix dirs a run may read and exec (bin links, libs, kegs, opt links, share). */
+export const WORK_CHECK_BREW_DIRS: readonly string[] = Object.freeze(['bin', 'lib', 'Cellar', 'opt', 'share']);
 /** Plan §B Limits: 15 minutes. */
 export const WORK_CHECK_TIMEOUT_MS = 15 * 60_000;
 /** Aegis M1: after the leader exits, how long the pipes may still drain before the run resolves anyway. */
@@ -146,8 +148,8 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   const creds = LOOP_CHECK_CREDENTIAL_STORES.map((c) => real(path.join(userHome, ...c.split('/'))));
   // toolchain: the node install and argv0's install (their prefix, never $HOME or anything containing it), plus the caller's
   const prefix = (e: string): string => path.dirname(path.dirname(e));
-  // a Homebrew node: the whole brew prefix (its bin/ links, lib/node_modules/npm), as P-B2 measured
-  const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? [parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep] : []))(nodeReal.split(path.sep));
+  // a Homebrew node: the brew prefix's code dirs only (Aegis 8.2.4 L3: never var/ or etc/, which hold data and config)
+  const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? WORK_CHECK_BREW_DIRS.map((d) => path.join(parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep, d)).filter(existsSync) : []))(nodeReal.split(path.sep));
   const toolchainReal = [...new Set([prefix(nodeReal), ...brew, prefix(argv0Real),...nodeRuntimeDirs(argv0Real).filter(existsSync).map(real), ...(i.toolchain ?? []).map(real)])];
   assertNoProtectedGrant(rootsReal, [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([...toolchainReal, ...nodeRuntimeDirs(nodeReal).map(real)], [userHome, homeReal], [keys, homeReal, ...creds]);
