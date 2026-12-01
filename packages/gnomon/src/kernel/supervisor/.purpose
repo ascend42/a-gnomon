@@ -48,6 +48,8 @@ components:
       - test/checkpoint-builder.test.ts
   reset-checkpoint:
     description: >-
+      The checkpoint review's ticks ride request.session.reset{reviewed[]} and
+      checkpoint.reviewed{reviewed: count} (8.2.4 gaps; seedHash still binds them).
       #reset-checkpoint (taint arc §4a/§4b/§4d, spec §3.4.4, G-TNT-19 builder
       part, G-TNT-24): PURE builders in checkpoint.ts; the supervisor wiring
       (gnomon_checkpoint verb, storage, request.session.reset, spawn) is C6:

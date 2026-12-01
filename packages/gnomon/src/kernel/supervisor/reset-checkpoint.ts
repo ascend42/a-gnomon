@@ -611,7 +611,7 @@ export async function sessionResetRequest(d: SessionResetDeps, asker: ResetAsker
   // the commit: Restart waits for Claude's notes (Luna §6 progress state)
   if (phase === 'writing') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'Restart waits for Claude\'s notes', { why: 'waiting-for-notes' });
   if (review.seedHash !== p.shownHash) throw new RpcRefusal('CAS_LOST', 'seed-changed', 'Not restarted: what you see changed before Gnomon sent it', { seedHash: review.seedHash });
-  const row = { hsid: p.hsid, via: 'checkpoint', ...(p.notes && Object.keys(p.notes).length ? { notes: p.notes } : {}), include: review.include, shownHash: p.shownHash };
+  const row = { hsid: p.hsid, via: 'checkpoint', ...(p.notes && Object.keys(p.notes).length ? { notes: p.notes } : {}), include: review.include, shownHash: p.shownHash, ...(ticks.length ? { reviewed: ticks.map((t) => ({ repo: t.repo, root: t.root, path: t.path, postHash: t.postHash })) } : {}) };
   const errs = validateKindPayload('request.session.reset', row);
   if (errs.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.session.reset: ${errs.slice(0, 3).join('; ')}`);
   await d.append('request.session.reset', row, { session: p.hsid, connId: asker.connId });
@@ -623,7 +623,7 @@ export async function sessionResetRequest(d: SessionResetDeps, asker: ResetAsker
   const { cardId } = await d.confirm(asker.decide, { hsid: p.hsid, seedHash: review.seedHash, lines, requestedBy: asker.principal });
   // §4d: Restart commits file.reviewed for the ticked rows under the same presence card
   if (ticks.length && d.marks) await d.marks.review(ticks, asker.principal, cardId, review.seedHash, asker.connId);
-  await d.append('checkpoint.reviewed', { hsid: p.hsid, seedHash: review.seedHash, edited: notesEdited(draft, review.notes), flagged: review.flagged }, { session: p.hsid, connId: asker.connId });
+  await d.append('checkpoint.reviewed', { hsid: p.hsid, seedHash: review.seedHash, edited: notesEdited(draft, review.notes), flagged: review.flagged, ...(ticks.length ? { reviewed: ticks.length } : {}) }, { session: p.hsid, connId: asker.connId });
   const to = await d.spawn(asker.principal, { fromHsid: p.hsid, fold, seed: review.seed, seedHash: review.seedHash });
   await d.carryName?.(asker, p.hsid, to.hsid).catch(() => undefined);
   return { hsid: to.hsid, fromHsid: p.hsid, via: 'checkpoint', seedHash: review.seedHash };
