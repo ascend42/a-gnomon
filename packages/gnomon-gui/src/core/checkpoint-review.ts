@@ -273,8 +273,10 @@ export function foot(st: FootState, o: { armed: boolean; over: { label: string }
 }
 
 /** The request the view sends: a preview (no shownHash) or the Restart (with it). Notes and include only when changed. */
-export function resetRequest(hsid: string, o: { notes: Record<NoteKey, string> | null; include: readonly SectionKey[] | null; shownHash?: string }): { kind: string; payload: Record<string, unknown> } {
-  return { kind: 'request.session.reset', payload: { hsid, via: 'checkpoint', ...(o.notes ? { notes: o.notes } : {}), ...(o.include ? { include: [...o.include] } : {}), ...(o.shownHash ? { shownHash: o.shownHash } : {}) } };
+export function resetRequest(hsid: string, o: { notes: Record<NoteKey, string> | null; include: readonly SectionKey[] | null; shownHash?: string; reviewed?: ReadonlyArray<{ repo: string; root: string; path: string; postHash: string }> }): { kind: string; payload: Record<string, unknown> } {
+  // #gui-file-review (Luna D9 §6b): the ticked files ride the preview (they fold into seedHash) and the Restart
+  const reviewed = o.reviewed?.length ? { reviewed: o.reviewed.map((t) => ({ repo: t.repo, root: t.root, path: t.path, postHash: t.postHash })) } : {};
+  return { kind: 'request.session.reset', payload: { hsid, via: 'checkpoint', ...(o.notes ? { notes: o.notes } : {}), ...(o.include ? { include: [...o.include] } : {}), ...reviewed, ...(o.shownHash ? { shownHash: o.shownHash } : {}) } };
 }
 
 /** A refusal of the Restart as the foot's state. */

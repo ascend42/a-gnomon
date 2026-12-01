@@ -20,6 +20,7 @@ import {
   charCount, countLine, fileStat, foot, groupN, leftOutHead, messageWho, NOTE_CAPS, NOTE_FIELDS, orderedFiles, overCap, parseReview, refusalState, resetRequest, REVIEW, sectionHead, segments, writingClock,
   type FootState, type Marked, type NoteKey, type ReviewModel, type SectionKey,
 } from '../core/checkpoint-review.js';
+import { tickMarksOf, TICK, type TickMark } from '../core/file-review.js';
 
 export interface ReviewDeps {
   doc: Document;
@@ -57,6 +58,8 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   let cur: {
     hsid: string; title: string; project: { name: string; hue: number } | null; m: ReviewModel; notes: Record<NoteKey, string>; edited: boolean;
     left: Set<SectionKey>; foot: FootState; updating: boolean; flagAt: number; openFiles: Set<string>; opener: Element | null;
+    /** #gui-file-review (Luna D9 §6b): the files offered a `reviewed` tick (the kernel's marks) and the ticked paths */
+    marks: TickMark[]; ticked: Set<string>;
   } | null = null;
   let rest: ReturnType<typeof setTimeout> | null = null;
   let poll: ReturnType<typeof setInterval> | null = null;
@@ -64,16 +67,19 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   const kept = new Map<string, { notes: Record<NoteKey, string>; left: Set<SectionKey> }>();
 
   const include = (): SectionKey[] | null => (cur && cur.left.size ? cur.m.include.filter((k) => !cur!.left.has(k)) : null);
-  const req = (shownHash?: string) => resetRequest(cur!.hsid, { notes: cur!.edited ? cur!.notes : null, include: include(), ...(shownHash ? { shownHash } : {}) });
+  const ticks = (): TickMark[] => (cur ? cur.marks.filter((m) => cur!.ticked.has(m.path)) : []);
+  const req = (shownHash?: string) => resetRequest(cur!.hsid, { notes: cur!.edited ? cur!.notes : null, include: include(), reviewed: ticks(), ...(shownHash ? { shownHash } : {}) });
 
   async function preview(): Promise<void> {
     if (!cur) return;
     const at = cur;
     const r = req();
     try {
-      const m = parseReview(await d.call(r.kind, r.payload));
+      const raw = await d.call(r.kind, r.payload);
+      const m = parseReview(raw);
       if (!m || cur !== at) return;
       at.m = m;
+      at.marks = tickMarksOf(raw);
       if (!at.edited) at.notes = { ...m.notes };
       if (at.foot.kind === 'writing' && m.phase !== 'writing') at.foot = { kind: 'ready' };
     } catch {
@@ -93,8 +99,24 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   function section(k: SectionKey, body: Array<MiniEl | null>, extra: MiniEl | null = null): MiniEl {
     const out = !!cur?.left.has(k);
     return h(doc, 'div', { class: `lt-sec ck-sec${out ? ' closed' : ''}`, 'data-sec': k },
-      h(doc, 'h3', null, out ? leftOutHead(k) : sectionHead(k, cur!.m), h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'leave', 'data-k': k, 'aria-pressed': String(out) }, out ? REVIEW.putBack : REVIEW.leaveOut)),
+      h(doc, 'h3', null, out ? leftOutHead(k) : sectionHead(k, cur!.m), h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'leave', 'data-k': k, 'aria-pressed': String(out) }, out ? REVIEW.putBack : REVIEW.leaveOut), k === 'files' && !out ? tickAllEl() : null),
       ...(out ? [] : body), out ? null : extra);
+  }
+
+  /** Luna D9 §6b: a row's `reviewed` checkbox (checked set here: the allowlist takes no `checked`, a constant shape) */
+  function tickBox(path: string, ticked: boolean): MiniEl {
+    const cb = h(doc, 'input', { type: 'checkbox', 'data-ck': 'tick', 'data-k': path, 'aria-label': TICK.name(path) });
+    if (ticked) cb.setAttribute('checked', '');
+    return cb;
+  }
+
+  /** Luna D9 §6b: the files section head's quiet Review all, which toggles to Untick all */
+  function tickAllEl(): MiniEl | null {
+    if (!cur) return null;
+    const tickable = cur.m.files.filter((x) => x.mark === 'after' && cur!.marks.some((t) => t.path === x.path.text));
+    if (!tickable.length) return null;
+    const all = tickable.every((x) => cur!.ticked.has(x.path.text));
+    return h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'tick-all' }, all ? TICK.none : TICK.all);
   }
 
   function notesEl(): MiniEl {
@@ -153,9 +175,14 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
         h(doc, 'ul', { class: 'ck-files' }, ...ordered.map((x) => {
           const open = cur!.openFiles.has(x.path.text);
           const diff = m.diffs[x.path.text];
-          return h(doc, 'li', null,
+          // Luna D9 §6b (N6): a row written after outside text that the kernel offers a tick for gets a checkbox
+          const tickable = x.mark === 'after' && cur!.marks.some((t) => t.path === x.path.text);
+          const ticked = tickable && cur!.ticked.has(x.path.text);
+          return h(doc, 'li', tickable ? { class: 'ck-tickrow' } : null,
             h(doc, 'button', { class: 'ck-file', type: 'button', 'data-ck': 'file', 'data-k': x.path.text, 'aria-expanded': String(open), ...(diff ? {} : { 'aria-disabled': 'true' }) },
               h(doc, 'span', { class: 'caret', 'aria-hidden': 'true' }, diff ? (open ? '▾ ' : '▸ ') : '  '), h(doc, 'code', null, markedEl(x.path)), ' ', h(doc, 'span', { class: 'ck-stat' }, fileStat(x)), ' ', h(doc, 'span', { class: 'q' }, REVIEW.markWords[x.mark] ?? '')),
+            tickable ? h(doc, 'label', { class: 'ck-tick' }, tickBox(x.path.text, ticked), ' ', TICK.label) : null,
+            tickable ? h(doc, 'p', { class: 'meta ck-tick-note' }, ticked ? TICK.ticked : TICK.unticked) : null,
             open && diff ? h(doc, 'pre', { class: 'raw-line loop-diff ck-diff', tabindex: '0', 'aria-label': `the diff of ${x.path.text}` }, diff) : null);
         }), m.filesMore ? h(doc, 'li', { class: 'meta' }, `and ${groupN(m.filesMore)} more`) : null),
       ], h(doc, 'p', { class: 'meta' }, REVIEW.filesFoot)),
@@ -176,6 +203,7 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
           h(doc, 'button', { class: 'key pri', type: 'button', 'data-ck': 'restart', ...(f.disabled ? { 'aria-disabled': 'true' } : {}), ...(f.busy ? { 'aria-busy': 'true' } : {}) }, f.key),
           h(doc, 'button', { class: 'key', type: 'button', 'data-ck': 'back', 'aria-description': REVIEW.backDesc, title: `${REVIEW.backDesc} (Esc)` }, REVIEW.back),
           f.note ? h(doc, 'span', { class: 'ck-foot-note', role: 'status' }, f.note) : null),
+        ticks().length ? h(doc, 'div', { class: 'lt-presence' }, TICK.foot(ticks().length)) : null,
         h(doc, 'div', { class: 'lt-presence' }, f.presence),
         h(doc, 'div', { class: 'lt-presence' }, REVIEW.stops)),
     );
@@ -191,15 +219,17 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   async function open(hsid: string, title: string, project: { name: string; hue: number } | null): Promise<void> {
     const r = resetRequest(hsid, { notes: null, include: null });
     let m: ReviewModel | null = null;
+    let raw0: unknown = null;
     try {
-      m = parseReview(await d.call(r.kind, r.payload));
+      raw0 = await d.call(r.kind, r.payload);
+      m = parseReview(raw0);
     } catch (e) {
       d.say(`The checkpoint review didn’t open: ${(e as Refusal).message ?? 'the kernel refused'}`);
       return;
     }
     if (!m) return;
     const k = kept.get(hsid);
-    cur = { hsid, title, project, m, notes: k ? { ...k.notes } : { ...m.notes }, edited: !!k, left: new Set(k?.left ?? []), foot: m.phase === 'writing' ? { kind: 'writing' } : { kind: 'ready' }, updating: false, flagAt: -1, openFiles: new Set(), opener: d.doc.activeElement };
+    cur = { hsid, title, project, m, notes: k ? { ...k.notes } : { ...m.notes }, edited: !!k, left: new Set(k?.left ?? []), foot: m.phase === 'writing' ? { kind: 'writing' } : { kind: 'ready' }, updating: false, flagAt: -1, openFiles: new Set(), opener: d.doc.activeElement, marks: tickMarksOf(raw0), ticked: new Set() };
     wrap.hidden = false;
     paint(true);
     if (k) void preview();
@@ -289,6 +319,18 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
     if (ck === 'restart') return void restart();
     if (ck === 'next') return moveFlag(1);
     if (ck === 'prev') return moveFlag(-1);
+    if (ck === 'tick' || ck === 'tick-all') {
+      // Luna D9 §6b: a tick (or Review all / Untick all) re-previews: the ticked files fold into what Restart sends
+      const tickable = cur.m.files.filter((x) => x.mark === 'after' && cur!.marks.some((t) => t.path === x.path.text)).map((x) => x.path.text);
+      if (ck === 'tick-all') {
+        const all = tickable.every((p) => cur!.ticked.has(p));
+        cur.ticked = all ? new Set() : new Set(tickable);
+      } else if (cur.ticked.has(b.dataset.k!)) cur.ticked.delete(b.dataset.k!);
+      else cur.ticked.add(b.dataset.k!);
+      cur.updating = true;
+      paint(false);
+      return void preview();
+    }
     if (ck === 'leave') {
       const k = b.dataset.k as SectionKey;
       if (cur.left.has(k)) cur.left.delete(k);

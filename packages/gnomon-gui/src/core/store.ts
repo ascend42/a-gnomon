@@ -837,6 +837,8 @@ export interface ChatItem {
   held?: string;
   /** #gui-net-guard (Luna D9 §1a): the hold is the restart without network; the working key's words (with its phase) */
   heldNet?: string;
+  /** #gui-net-guard (Luna D9 §8): the spawn banner (a session that started with files written after outside text) */
+  banner?: { text: string; title: string; key: boolean };
   /** #gui-outside-ledger (Luna 824 §7a): the rewind divider (a role-system row with a 1px rule above it) */
   divider?: true;
   /** #gui-outside-ledger (Luna 824 §7a): the since note after a rewind, drawn as a `dl` (flagged items carry corner ticks) */

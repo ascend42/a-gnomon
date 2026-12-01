@@ -2297,3 +2297,41 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .ck-wrap .ck-strip { color: var(--sec); font-size: var(--fs-label); padding: 0 2px; }
 .ck-wrap .ck-foot-note { align-self: center; font-size: var(--fs-label); color: var(--ink2); }
 .ck-wrap .ck-writing .live-clock { font-variant-numeric: tabular-nums; }
+/* #gui-net-guard and #gui-file-review (Gnomon 8.2.4 D9; Luna D9; Mika N3-N9). Existing parts only: the k-line, the
+   outside-text card's always-choices rows, .host-cmd, the N8 highlight, loop-diff, the review's data box. */
+/* N8 reused on a card k-line (§11): the --fold fill and two 4px --ink corner ticks; never amber */
+.card .k-line.hl-line { display: block; }
+.card .hl-mark { position: relative; background: var(--fold); color: var(--ink); padding: 0 2px; }
+.card .hl-mark::before, .card .hl-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.card .hl-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.card .hl-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+/* N3 the Run with network card: the command on the face in the .host-cmd look, every line, scrolling in card-body */
+.card.net-run .nr-body { max-height: 40vh; overflow-y: auto; }
+.card.net-run .nr-cmd { margin: 4px 0 6px; white-space: pre-wrap; user-select: text; }
+.card.net-run .nr-hosts { margin: 0 0 2px; color: var(--ink2); }
+/* N9 the F8 line: plain ink, its Review an in-text key that decides nothing */
+.card .k-line.f8-line { color: var(--ink); }
+/* N4 the failed-restart card: the outside-text card's always-choices rows; Leave it stopped quiet, at the right */
+.card.kind-netguard-resume .ot-choices { display: grid; }
+.card.kind-netguard-resume .ot-gone .always-note { color: var(--sec); }
+.card.kind-netguard-resume .card-body p { margin: 0 0 4px; }
+.card.kind-netguard-resume .card-body .ot-lead { color: var(--ink); font-weight: 500; }
+.card.kind-netguard-resume .ng-leave { justify-content: flex-end; }
+/* N7 the spawn banner: the chat's first role-system row, led by ◌, with one quiet key; no band, no amber */
+.transcript .trow.spawn-banner { color: var(--ink2); }
+.transcript .trow.since-note .since-review { margin: 2px 0 0; color: var(--ink2); }
+/* N5 the review view (on loop-trust-unfolded): one row per file, its Reviewed key at the right, the diff unfolded */
+.fr-wrap .fr-row { padding: 6px 0; border-top: 1px solid var(--rule); }
+.fr-wrap .fr-row:first-child { border-top: 0; }
+.fr-wrap .fr-line { display: flex; align-items: baseline; gap: 8px; }
+.fr-wrap .fr-path { overflow-wrap: anywhere; }
+.fr-wrap .fr-one { margin-left: auto; flex: none; }
+.fr-wrap .fr-row > .meta { margin: 2px 0 4px; }
+.fr-wrap .fr-diff .loop-diff { max-height: none; }
+.fr-wrap .fr-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.fr-wrap .fr-note { color: var(--ink); font-weight: 500; }
+/* N6 the checkpoint review's ticks: a checkbox at the files row's right, its note under the mark words */
+.ck-wrap .ck-tickrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.ck-wrap .ck-tick { font-size: var(--fs-label); color: var(--ink2); white-space: nowrap; align-self: center; }
+.ck-wrap .ck-tick-note { grid-column: 1 / -1; margin: 0 0 2px 16px; }
+.ck-wrap .ck-tickrow > .ck-diff { grid-column: 1 / -1; }

@@ -14,7 +14,7 @@
  *   - Stop and Stop and remove take no press in the first STOP_GUARD_MS (Mika Q6).
  */
 import { h, type MiniDoc } from '../core/render.js';
-import { LEDGER_LABEL, SHOW_ALL } from '../core/outside.js';
+import { LEDGER_LABEL, SHOW_ALL, WRITTEN_REVIEW } from '../core/outside.js';
 import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetOutside, type SheetSession } from '../core/session-options.js';
 import { trapTab } from './tier-picker.js';
 
@@ -28,7 +28,7 @@ export interface SessionSheetDeps {
   /** run a verb (the event is the person's own press or key) */
   act: (id: ActionId, hsid: string, event: Event) => void;
   /** #gui-outside-ledger: an intake row (open its step), Show all / Show fewer, or a reset link (open that session) */
-  outside?: (op: 'intake' | 'all' | 'link', hsid: string, event: Event, arg: string) => void;
+  outside?: (op: 'intake' | 'all' | 'link' | 'review', hsid: string, event: Event, arg: string) => void;
   say: (text: string) => void;
   now: () => number;
 }
@@ -228,7 +228,8 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
       ...o.lines.flatMap((l) => {
         if (l.kind === 'intake') return [h(doc, 'dt', { class: 'oi-t' }, l.time), h(doc, 'dd', { class: 'oi' }, h(doc, 'button', { class: 'oi-row', type: 'button', 'data-sheet-key': 'intake', 'data-intake': String(l.index), 'aria-label': l.name }, h(doc, 'span', { class: 'oi-noun' }, l.noun), ' ', h(doc, 'code', { class: 'oi-src', title: l.sourceTitle }, l.source), l.via ? h(doc, 'span', { class: 'q' }, l.via) : null))];
         if (l.kind === 'more') return [h(doc, 'dt', null, ''), h(doc, 'dd', { class: 'oi-more' }, l.open ? '' : `and ${l.more} more · `, h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-sheet-key': 'outside-all', ...(l.busy ? { 'aria-busy': 'true' } : {}), 'aria-expanded': String(l.open) }, l.busy ? SHOW_ALL.busy : l.open ? SHOW_ALL.open : SHOW_ALL.closed))];
-        return [h(doc, 'dt', l.labelTitle ? { title: l.labelTitle } : null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.value)];
+        // Luna D9 §6a: the `written` line's quiet Review… opens the review view
+        return [h(doc, 'dt', l.labelTitle ? { title: l.labelTitle } : null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.value, l.review ? ' ' : null, l.review ? h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-sheet-key': 'review' }, WRITTEN_REVIEW) : null)];
       }),
     );
   }
@@ -274,7 +275,7 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const k = (t.closest('[data-sheet-key]') as HTMLElement | null)?.dataset.sheetKey;
     if (k === 'close') return close(true);
     if (k === 'copy') return void copy();
-    if (cur && (k === 'intake' || k === 'outside-all' || k === 'link')) {
+    if (cur && (k === 'intake' || k === 'outside-all' || k === 'link' || k === 'review')) {
       const el = t.closest('[data-sheet-key]') as HTMLElement;
       return d.outside?.(k === 'outside-all' ? 'all' : k, cur.hsid, e, el.dataset.intake ?? el.dataset.link ?? '');
     }

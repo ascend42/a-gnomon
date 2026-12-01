@@ -85,8 +85,11 @@ import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
 import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip, type SessionTaintView } from '../core/session-flags.js';
-import { earlierRows, sinceNoteOf, linkNoteParts, type LinkNote, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
+import { causeSentence, rewindWhyWords, earlierRows, sinceNoteOf, linkNoteParts, type LinkNote, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
 import { shortCard } from '../core/checkpoint-review.js';
+import { failedNote, guardFactsOf, headKey, NET_WORDS, netRunFaceOf, networkLines, onNote, armingWorking, railNote, refusedHighlight, RESUME_CARD, resumedNote, spawnBanner, SPAWN_BANNER_KEY, type GuardFacts, type NetGuardState } from '../core/net-guard.js';
+import { SINCE_NOT_REVIEWED, SINCE_REVIEW_KEY } from '../core/file-review.js';
+import { mountFileReview, type FileReview } from './file-review.js';
 import { mountCheckpointReview, type CheckpointReview } from './checkpoint-review.js';
 import { armNeeded, CLICK_RUNS, clickApprovalsOf, identityWhyOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
 import { showArmToast } from './click-arm.js';
@@ -361,7 +364,10 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   // raw rows fold the same way: an expanded one shows its whole line under it
   // #gui-turn-steps: the working key's list unfolds (and a step to its rows, rowDetail: the raw fold's redaction)
   const out0 = raw ? { items: foldRaw(base2.items, expandedActs), hidden: base2.hidden } : { items: foldActivity(withStepFolds(base2.items, rows, expandedActs, rowDetail), expandedActs), hidden: base2.hidden };
-  const items0 = held ? out0.items.map((it) => (it.role === 'working' ? { ...it, held } : it)) : out0.items;
+  const heldNet = held && focused && guardStateOf(focused) === 'arming' ? armingWorking(guardOf(focused).phase) : null;
+  const items1 = held ? out0.items.map((it) => (it.role === 'working' ? { ...it, held, ...(heldNet ? { heldNet } : {}) } : it)) : out0.items;
+  // #gui-net-guard (Luna D9 §1, §8): the restart's transcript notes and the spawn banner (kernel-owned role-system rows)
+  const items0 = focused && !raw ? withGuardNotes(focused, items1, rows) : items1;
   // Luna 824 §7b: the new session's first role-system note and the old session's last one, each naming the other
   const notes = links ? linkNoteParts(links, nameOfHsid, sinceRow?.anchorAt ?? null) : { first: null, last: null };
   const noteItem = (n: LinkNote, which: 'first' | 'last', seq: number): ChatItem => ({ key: `link:${which}`, seq, role: 'system', text: `${n.before}${n.name}${n.after}`, linkNote: n });
@@ -611,7 +617,8 @@ function workingEl(it: FoldedItem): HTMLElement {
         const full = stepText(st);
         const tone = st.outcome === 'blocked' || st.outcome === 'failed' || st.outcome === 'timed out' ? ' warn' : '';
         // #gui-outside-ledger (Luna 824 §3): a request held for the choice is a live step with no clock
-        if (st.until === undefined && it.held && st.kind === 'tool') return [h(doc, 'li', { class: 'step live held', title: `${p.label}${HELD.stepTail}` }, h(doc, 'span', { class: 'caret blank', 'aria-hidden': 'true' }, '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, HELD.stepTail))];
+        const heldTail = it.heldNet ? NET_WORDS.heldTail : HELD.stepTail;
+        if (st.until === undefined && it.held && st.kind === 'tool') return [h(doc, 'li', { class: 'step live held', title: `${p.label}${heldTail}` }, h(doc, 'span', { class: 'caret blank', 'aria-hidden': 'true' }, '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, heldTail))];
         if (st.until === undefined) return [h(doc, 'li', { class: 'step live', title: full }, h(doc, 'span', { class: 'caret blank', 'aria-hidden': 'true' }, '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, ' · ', h(doc, 'span', { class: 'step-clock', 'data-since': st.since, 'aria-hidden': 'true' }, stepClockText(st.since, Date.now()))))];
         const sOpen = st.detail !== undefined;
         const row = h(doc, 'li', { class: `step fold${tone}${sOpen ? ' open' : ''}`, role: 'button', tabindex: '0', 'aria-expanded': String(sOpen), 'data-act': sk, 'data-item': it.key, title: full }, h(doc, 'span', { class: 'caret', 'aria-hidden': 'true' }, sOpen ? '▾ ' : '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, p.tail));
@@ -674,6 +681,8 @@ function itemEl0(it: FoldedItem): HTMLElement {
   if (it.role === 'working') return workingEl(it);
   // #gui-outside-ledger (Luna 824 §7a): the since note, a `dl` in the readout voice; a flagged item has the corner ticks
   if (it.sinceNote) return sinceNoteEl(it.sinceNote);
+  // #gui-net-guard (Luna D9 §8, N7): the spawn banner, a first-row role-system row led by ◌ with one quiet key
+  if (it.banner) return h(doc, 'div', { class: 'trow role-system spawn-banner', ...(it.banner.title ? { title: it.banner.title } : {}) }, it.banner.text, it.banner.key ? ' ' : null, it.banner.key ? h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': focused ?? '' }, SPAWN_BANNER_KEY) : null) as unknown as HTMLElement;
   // Luna 824 §7b: a link note's name is a quiet in-text key that opens the other session
   if (it.linkNote) {
     const n = it.linkNote;
@@ -722,6 +731,8 @@ function sinceNoteEl(n: NonNullable<ChatItem['sinceNote']>): HTMLElement {
     h(doc, 'p', { class: 'since-head' }, n.head),
     h(doc, 'dl', { class: 'since-dl' }, ...n.lines.flatMap((l) => [h(doc, 'dt', null, l.label), h(doc, 'dd', null, ...l.parts.map((p) => (p.why ? h(doc, 'span', { class: 'since-mark', title: p.why }, p.text) : p.text)))])),
     n.flagged ? h(doc, 'p', { class: 'since-flagged' }, n.flagged) : null,
+    // Luna D9 §6c: under the files line, what reading them does and a quiet Review…
+    n.lines.some((l) => l.label === 'files') ? h(doc, 'p', { class: 'since-review' }, SINCE_NOT_REVIEWED, ' ', h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': focused ?? '' }, SINCE_REVIEW_KEY)) : null,
     h(doc, 'p', { class: 'since-tail' }, n.tail),
   ) as unknown as HTMLElement;
 }
@@ -1171,7 +1182,11 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
   // #gui-outside-ledger (Luna §3, §5, §7b): `◌` before the state note; held reads `◌ needs you`; a replaced one `○ restarted`
   const rm = railMark(outsideNow(s.hsid));
   const replaced = !isLiveState(s.state) && linksOf(s.hsid).to !== null;
-  const note = replaced ? { text: `○ ${RESTARTED_NOTE}`, tone: 'plain' as typeof n1.tone } : rm?.held && isLiveState(s.state) ? { text: HELD.railNote, tone: 'need' as typeof n1.tone } : n1;
+  // #gui-net-guard (Luna D9 §1a, §1c): `◌ restarting` while it restarts without network; `◌ needs you` while the
+  // failed-restart card waits
+  const ng = rm ? railNote(guardStateOf(s.hsid), isLiveState(s.state), guardCardOf(s.hsid) !== null) : null;
+  const note = replaced ? { text: `○ ${RESTARTED_NOTE}`, tone: 'plain' as typeof n1.tone } : ng ? { text: ng.text.replace(/^◌ /, ''), tone: (ng.need ? 'need' : 'plain') as typeof n1.tone } : rm?.held && isLiveState(s.state) ? { text: HELD.railNote, tone: 'need' as typeof n1.tone } : n1;
+  if (ng && rm) rm.title = ng.title;
   const vv = voiceStatusOf(status);
   const mic = vv.state !== 'off' && vv.hsid === s.hsid ? (vv.state === 'ambient' ? 'voice · ' : 'voice · talk · ') : '';
   return h(
@@ -1516,6 +1531,8 @@ function fadeOff(cardId: string, decision: string): void {
     const st = el.querySelector('.stamp');
     if (st) {
       st.textContent = stampWord(decision); // Aegis S4 low (1): the decision the kernel accepted
+      // #gui-net-guard (Luna D9 §5): the failed-restart card's stamps (REWOUND, RESTARTING, RESUMED, LEFT STOPPED)
+      if (el.classList.contains('kind-netguard-resume') && RESUME_CARD.stamp[decision]) st.textContent = RESUME_CARD.stamp[decision]!;
       st.classList.add('on');
     }
   }
@@ -1597,6 +1614,10 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
         toolScope: c.kind === 'permission' ? toolScopesOf(c.card) : null, // C5'b: the scoped Always, only from a verified tool-scope node
         outsideText: c.kind === 'outside-text' && c.hsid ? outsideTextView(c.hsid, c.cardId, c.card) : null, // #gui-outside-ledger (Luna §2)
         sessionReset: c.kind === 'session-reset' && c.hsid ? shortCard(nameOfHsid(c.hsid), resetPhaseOf(c.card)) : null, // #gui-checkpoint-review
+        netGuardResume: c.kind === 'netguard-resume' && c.hsid ? netGuardResumeView(c.hsid, c.cardId, c.card) : null, // #gui-net-guard (Luna D9 §5)
+        netRun: c.kind === 'permission' ? netRunFaceOf(c.card.block, (cwd) => relCwdOf(c.hsid, cwd)) : null, // Luna D9 §3
+        refusedLine: c.hsid ? refusedLineFor(c.hsid, c.raisedAt ?? null) : null, // Luna D9 §11
+        armed: clickApprovalsOf(status).armed,
         localNs: localNsOf(session?.principal),
         // #gui-loops: the kernel's authorship basis (status.loops authoredBy agent-key-claim), never guessed from a name
         loopClaimedBy: c.kind.startsWith('loop-') ? loopClaimOf(c.card) : null,
@@ -2008,6 +2029,11 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
     await client.call('approve', approveParamsOf(cardId, decision, note, keyEl ? { ...(keyEl.dataset.scope !== undefined ? { scope: keyEl.dataset.scope } : {}), ...(keyEl.dataset.prefix !== undefined ? { prefix: keyEl.dataset.prefix } : {}) } : null));
     refusals.delete(cardId);
     fadeOff(cardId, decision); // S4: only after the kernel accepted the decision (a refusal throws before this)
+    // #gui-net-guard (Luna D9 §11): a decided card that showed the refused-network line ends the highlight
+    if (c0?.hsid && refusedLineFor(c0.hsid, c0.raisedAt ?? null)) refusedSeen.set(c0.hsid, new Date().toISOString());
+    // Luna D9 §5 (A2): on the failed-restart card the kernel does nothing for Rewind and Restart from a checkpoint: the
+    // page opens the reset review on the ended session (request.session.reset{hsid, via}, the C6/C7 preview then commit)
+    if (c0?.kind === 'netguard-resume' && c0.hsid && (decision === 'rewind' || decision === 'checkpoint')) void resetAfterGuard(c0.hsid, decision);
     askRefused.delete(cardId);
     if (decision === 'answer') {
       // Mika Delta 11: the transcript's decided line says what was answered (this page only), and the focus goes on to
@@ -2051,6 +2077,7 @@ async function decide(cardId: string, decision: string, cardEl?: HTMLElement | n
       });
     }
   } catch (err) {
+    ngBusy.delete(cardId);
     // a refused accept restarts nothing; a delivery-unknown one may: keep the marker then (the close decides)
     if (upgrade && !(err instanceof RpcError && err.refusal.code === 'DELIVERY_UNKNOWN')) clearRestarting(sessionStorage);
     // approve needs the approvals key + presence (#identity M1.3): the refusal is shown as the kernel gave it
@@ -3854,12 +3881,16 @@ function paintTaintChip(): void {
   const hsid = focused;
   const o = hsid ? outsideNow(hsid) : null;
   const t = hsid ? sessionTaintOf(status, hsid, store.transcript(hsid)) : null;
-  const title = o?.first[0] ? outsideKeyTitle(o.first[0]) : (taintChip(t)?.title ?? '');
+  const title0 = o?.first[0] ? outsideKeyTitle(o.first[0]) : (taintChip(t)?.title ?? '');
+  // #gui-net-guard (Luna D9 §1, N1): `outside text · no network ▾` / `outside text · restarting ▾` while the session runs
+  const live = !!hsid && isLiveState(store.sessions.get(hsid)?.state ?? 'seen');
+  const nk = hsid && o && live ? headKey(guardStateOf(hsid), o.first[0] ? causeSentence(o.first[0]) : null, guardOf(hsid).onAt) : null;
+  const title = nk?.title ?? title0;
   const el = $('taint-chip');
   el.hidden = !o;
   el.title = title;
-  put(el.querySelector<HTMLElement>('.ok-face') ?? el, OUTSIDE_KEY_TEXT);
-  el.setAttribute('aria-label', OUTSIDE_KEY_NAME);
+  put(el.querySelector<HTMLElement>('.ok-face') ?? el, nk?.face ?? OUTSIDE_KEY_TEXT);
+  el.setAttribute('aria-label', nk?.name ?? OUTSIDE_KEY_NAME);
   const open = !!hsid && sessionSheet?.hsid() === hsid;
   el.setAttribute('aria-expanded', String(open));
   el.classList.toggle('open', open);
@@ -3893,6 +3924,8 @@ function outsideNow(hsid: string): OutsideSmall | null {
 /** Luna 824 §3: when a live session waits on the outside-text choice, the hold's start (the card's raise), else null */
 function heldSince(hsid: string | null): string | null {
   if (!hsid) return null;
+  // #gui-net-guard (Luna D9 §1a): tool requests wait while it restarts without network; the clock from the hold
+  if (guardStateOf(hsid) === 'arming') return guardOf(hsid).armingAt ?? outsideNow(hsid)?.since ?? null;
   const o = outsideNow(hsid);
   if (o?.choice !== 'pending') return null;
   return outsideCardOf(hsid)?.raisedAt ?? o.since ?? null;
@@ -4008,14 +4041,20 @@ function sheetOutside(hsid: string, live: boolean) {
   // Luna 824 §4b `asks`: the Paradigm read pass (the first-party MCP on) and the session repo's tool-scope Always rules
   const paradigmReads = mcpStatusOf(status).firstParty?.on === true;
   const toolAlways = rulesStatusOf(status).rules.some((r) => r.match === 'tool' && r.state === 'on' && ((!!mv?.repo && r.repoKey === mv.repo) || (!!s?.repo && s.repo !== UNSCOPED && r.repoName === s.repo)));
-  const lines = ledgerGroup(o, { full: ui.full, showAll: ui.showAll, loading: ui.loading, local: s?.backend === 'local', runMode: live ? (mv?.effective ?? null) : null, choiceSeen: choiceSeenOf(hsid), noChoice, paradigmReads, toolAlways });
+  // #gui-net-guard (Luna D9 §1): network, with net and refused after choice; §9 file rows name their writer
+  const network = networkLines(guardStateOf(hsid), guardOf(hsid), resumedAtOf(hsid));
+  const lines = ledgerGroup(o, { full: ui.full, showAll: ui.showAll, loading: ui.loading, local: s?.backend === 'local', runMode: live ? (mv?.effective ?? null) : null, choiceSeen: choiceSeenOf(hsid), noChoice, paradigmReads, toolAlways, network, nameOf: nameOfHsid, reviewable: o.written > 0 || (ui.full?.written.length ?? 0) > 0 });
   const stepFound = focused !== hsid || intakeItemKey(hsid, 0) !== null;
   const verbs = outsideVerbs(o, { live, restarted: links.to !== null, stepFound, before: beforeIntake(hsid, o.since), atStart: false });
   return { lines, verbs, held: o.choice === 'pending' };
 }
-async function outsideSheetOp(op: 'intake' | 'all' | 'link', hsid: string, e: Event, arg: string): Promise<void> {
+async function outsideSheetOp(op: 'intake' | 'all' | 'link' | 'review', hsid: string, e: Event, arg: string): Promise<void> {
   if (!e.isTrusted) return;
   if (op === 'intake') return showWhatCameIn(hsid, Number(arg) || 0);
+  if (op === 'review') {
+    sessionSheet?.close(false);
+    return void openFileReview(hsid);
+  }
   if (op === 'link') {
     sessionSheet?.close(false);
     return focus(arg);
@@ -4220,6 +4259,113 @@ function resetPhaseOf(card: Record<string, unknown>) {
   return { phase: /ready to review once Claude writes/.test(lines) ? ('writing' as const) : ('ready' as const), flagged: 0 };
 }
 const objDetail = (card: Record<string, unknown>): Record<string, unknown> => (card.detail && typeof card.detail === 'object' ? (card.detail as Record<string, unknown>) : {});
+
+/* ── #gui-net-guard (Luna D9 §1, §3, §5, §8, §11) ─────────────────────────────────────────────────────────────── */
+const guardMemo = new Map<string, { n: number; f: GuardFacts }>();
+/** the session's guard facts from its own rows (session.netguard, net.refused, net.run), memoized by row count */
+function guardOf(hsid: string): GuardFacts {
+  const rows = store.transcript(hsid);
+  const m = guardMemo.get(hsid);
+  if (m && m.n === rows.length) return m.f;
+  const f = guardFactsOf(rows);
+  guardMemo.set(hsid, { n: rows.length, f });
+  return f;
+}
+/** status first (outside.netGuard), else the latest session.netguard row */
+const guardStateOf = (hsid: string): NetGuardState | null => outsideNow(hsid)?.netGuard ?? guardOf(hsid).state;
+const guardCardOf = (hsid: string) => [...store.cards.values()].find((c) => c.kind === 'netguard-resume' && c.hsid === hsid) ?? null;
+/** a failed restart's session running again: it resumed with network (the first turn row after the failure) */
+function resumedAtOf(hsid: string): string | null {
+  const f = guardOf(hsid);
+  if (guardStateOf(hsid) !== 'failed' || !f.failedAt || !isLiveState(store.sessions.get(hsid)?.state ?? 'seen')) return null;
+  const t = Date.parse(f.failedAt);
+  return store.transcript(hsid).find((r) => r.kind === 'turn.event' && r.at && Date.parse(r.at) > t)?.at ?? null;
+}
+/** the failed-restart card's key in flight */
+const ngBusy = new Map<string, string>();
+/** Luna D9 §11: per session, when the human last decided a card that showed the refused-network line */
+const refusedSeen = new Map<string, string>();
+function refusedLineFor(hsid: string, raisedAt: string | null): { text: string; title: string } | null {
+  const f = guardOf(hsid);
+  if (!f.refused.length) return null;
+  const r = raisedAt ? Date.parse(raisedAt) : Infinity;
+  return refusedHighlight(f.refused.filter((x) => !x.firstAt || Date.parse(x.firstAt) <= r), refusedSeen.get(hsid) ?? null);
+}
+/** a command's folder as the card says it: relative to the session's folder */
+function relCwdOf(hsid: string | null, cwd: string): string {
+  const s = hsid ? store.sessions.get(hsid) : undefined;
+  const root = (s as { worktree?: string | null; cwd?: string | null } | undefined)?.worktree ?? (s as { cwd?: string | null } | undefined)?.cwd ?? null;
+  if (root && (cwd === root || cwd.startsWith(`${root}/`))) return cwd === root ? '.' : cwd.slice(root.length + 1);
+  return cwd.split('/').filter(Boolean).pop() ?? cwd;
+}
+function netGuardResumeView(hsid: string, cardId: string, card: Record<string, unknown>) {
+  const d0 = objDetail(card);
+  const o = outsideNow(hsid);
+  const s = store.sessions.get(hsid);
+  const f = guardOf(hsid);
+  const anchorAt = o?.first[0]?.at ?? o?.since ?? null;
+  const why = typeof d0.why === 'string' ? d0.why : f.failedWhy;
+  const rw = d0.rewindWhy === 'off' || d0.rewindWhy === 'no-anchor' || d0.rewindWhy === 'transcript-changed' ? d0.rewindWhy : null;
+  return {
+    sessionName: s ? sessionTitle(s) : hsid.slice(-10), at: f.failedAt ?? (typeof card.raisedAt === 'string' ? card.raisedAt : null), why, anchorAt, before: beforeIntake(hsid, anchorAt),
+    rewindGone: d0.rewind === 'available' ? null : `Rewind isn’t available here: ${rewindWhyWords(rw, o?.since ?? null)}.`, resumeFailed: null, busy: ngBusy.get(cardId) ?? null,
+  };
+}
+/** Luna D9 §5 (A2): Rewind or Restart from a checkpoint on the failed-restart card: the page opens the reset review */
+async function resetAfterGuard(hsid: string, via: 'rewind' | 'checkpoint'): Promise<void> {
+  if (via === 'checkpoint') return openReview(hsid);
+  if (!client) return;
+  try {
+    const pv = (await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind' } })) as { sinceHash?: unknown } | null;
+    const shownHash = typeof pv?.sinceHash === 'string' ? pv.sinceHash : null;
+    if (!shownHash) return notice('the rewind did not start: the kernel sent no list to bind it to', 'fail', { source: 'outside' });
+    const v = (await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind', shownHash } })) as { hsid?: unknown } | null;
+    if (typeof v?.hsid === 'string') focus(v.hsid);
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the rewind did not start', 'fail', { source: 'outside' });
+  }
+}
+/**
+ * Luna D9 §1 transcript notes (one per session.netguard state row, at its place) and §8 the spawn banner (the first
+ * row of a session that started with files written after outside text). Kernel facts only; display only.
+ */
+function withGuardNotes(hsid: string, items: ChatItem[], rows: readonly Row[]): ChatItem[] {
+  const notes: ChatItem[] = [];
+  for (const r of rows) {
+    if (r.kind !== 'session.netguard' || (r.principal !== undefined && !/^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) continue;
+    const p = (r.payload ?? {}) as Record<string, unknown>;
+    const text = p.state === 'arming' ? NET_WORDS.armingNote : p.state === 'on' ? onNote(r.at ?? null) : p.state === 'failed' ? failedNote(typeof p.why === 'string' ? p.why : null) : null;
+    if (text) notes.push({ key: `ng:${r.seq}`, seq: r.seq, role: 'system', text });
+  }
+  const resumed = resumedAtOf(hsid);
+  if (resumed) notes.push({ key: 'ng:resumed', seq: rows.find((r) => r.at === resumed)?.seq ?? Number.MAX_SAFE_INTEGER, role: 'system', text: resumedNote(resumed) });
+  const o = outsideNow(hsid);
+  const ctx = sessionIntakes(hsid).filter((v) => v.cause === 'inherited-file' && v.src?.via === 'context');
+  const n = Math.max(o?.contextMarks ?? 0, ctx.length);
+  const out = notes.length ? [...items, ...notes].sort((a, b) => a.seq - b.seq) : items;
+  if (!n) return out;
+  const paths = ctx.map((v) => v.src?.path ?? v.src?.id ?? '').filter(Boolean);
+  const reviewed = store.kernelFeed.filter((r) => r.kind === 'file.reviewed' || r.kind === 'paradigm.reviewed');
+  const done = new Map<string, string>();
+  for (const r of reviewed) {
+    const p = (r.payload ?? {}) as Record<string, unknown>;
+    const k = typeof p.path === 'string' ? p.path : typeof p.id === 'string' ? p.id : null;
+    if (k && r.at) done.set(k, r.at);
+  }
+  const waiting = paths.filter((x) => !done.has(x));
+  const at = paths.map((x) => done.get(x)).filter((x): x is string => !!x).sort().pop() ?? null;
+  const b = spawnBanner(waiting, paths.length ? paths.length : n, paths.length && !waiting.length ? at : null);
+  return [{ key: 'ng:banner', seq: (out[0]?.seq ?? 0) - 1, role: 'system', text: b.text, banner: b }, ...out];
+}
+let fileReview: FileReview | null = null;
+/** Luna D9 §6a: the review view, scoped to the repo of the session it was opened from */
+async function openFileReview(hsid: string | null): Promise<void> {
+  const s = hsid ? store.sessions.get(hsid) : undefined;
+  const proj = s?.repo && s.repo !== UNSCOPED ? s.repo : null;
+  const g = s ? store.groups().find((x) => x.sessions.some((y) => y.hsid === s.hsid)) : undefined;
+  const repo = hsid ? (sessionModeOf(status, hsid)?.repo ?? null) : null;
+  await fileReview?.open({ repo: repo && /^sha256:/.test(repo) ? repo : null, project: proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null });
+}
 
 /** ⇧Tab: the next mode in the cycle, skipping one the ceiling does not allow. */
 function cycleMode(trusted: boolean): void {
@@ -4885,6 +5031,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id === 'rules.open') settings.open('rules'); // #gui-rules-view: Settings › Permissions › Rules
   else if (id === 'local.setup') settings.open(LOCAL_SECTION); // #gui-local-model: section-focused
   else if (id === 'mcp.open') settings.open(MCP_SECTION); // #gui-mcp-servers: section-focused
+  else if (id === 'files.review') { if (trusted) void openFileReview(focused); } // #gui-file-review (Luna D9 §6a)
   else if (id === 'tools.open') openTools(trusted); // #gui-capability-browser: the focused local session's drawer
   else if (id === 'slash.open') openSlash(trusted); // #gui-slash-menu: the focused session's "/" menu
   else if (id === 'mods.open') modsPanel.open();
@@ -5001,8 +5148,16 @@ function onCardPress(e: Event): void {
     if (b.getAttribute('aria-disabled') === 'true') return;
     outsideBusy.set(b.dataset.cardId!, b.dataset.decision as 'continue' | 'rewind' | 'checkpoint');
   }
+  // #gui-net-guard (Luna D9 §5 deciding): Rewinding… / Writing the checkpoint… / Resuming…
+  if (b && e.isTrusted && b.closest('.kind-netguard-resume')) {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    ngBusy.set(b.dataset.cardId!, b.dataset.decision!);
+  }
   const rv = t.closest('[data-reset-review]') as HTMLElement | null;
   if (rv && e.isTrusted && rv.dataset.resetReview) void openReview(rv.dataset.resetReview);
+  // Luna D9 §7 (N9): the F8 line's Review opens the review view; it decides nothing on the card
+  const fr = t.closest('[data-file-review]') as HTMLElement | null;
+  if (fr && e.isTrusted) return void openFileReview(fr.dataset.fileReview || focused);
   if (b && e.isTrusted) void decide(b.dataset.cardId!, b.dataset.decision!, b.closest('[data-card-id].card') as HTMLElement | null, b);
   const k = t.closest('[data-command]') as HTMLElement | null;
   if (k && e.isTrusted && BLOCK_SAFE_COMMANDS.has(k.dataset.command!)) run(k.dataset.command!, e.isTrusted);
@@ -5246,6 +5401,30 @@ function wire(): void {
     armed: () => clickApprovalsOf(status).armed,
     say: (t) => put($('toast-say'), t),
     now: () => Date.now(),
+  });
+  // #gui-file-review (Luna D9 §6a): the review view over the chat, as the checkpoint review
+  fileReview = mountFileReview({
+    doc: document,
+    host: $('pane-transcript'),
+    call: async (kind, payload) => {
+      if (!client) throw { code: 'NOT_CONNECTED', message: 'not connected' };
+      try {
+        return await client.call('log.append', { kind, payload });
+      } catch (err) {
+        throw err instanceof RpcError ? { code: err.refusal.code, message: err.refusal.message, data: err.refusal.data } : { code: 'FAILED', message: 'the kernel did not answer' };
+      }
+    },
+    armed: () => clickApprovalsOf(status).armed,
+    nameOf: nameOfHsid,
+    openSession: (hsid) => focus(hsid),
+    say: (t) => put($('toast-say'), t),
+    toast: (t) => void toasts().show(t, { kind: 'info' }),
+    now: () => Date.now(),
+  });
+  // the transcript's in-text Review keys (the spawn banner, the since note)
+  $('viewport').addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest('[data-file-review]') as HTMLElement | null;
+    if (k && e.isTrusted) void openFileReview(k.dataset.fileReview || focused);
   });
   // #gui-outside-ledger (Luna 824 §7b): the chat head's continues / restarted as key opens that session
   $('chead-meta').addEventListener('click', (e) => {

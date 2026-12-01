@@ -36,7 +36,7 @@ type Refusal = { code?: string; message?: string; data?: Record<string, unknown>
 export function mountFileReview(d: FileReviewDeps): FileReview {
   const doc = d.doc as unknown as MiniDoc;
   const wrap = d.doc.createElement('div');
-  wrap.className = 'lt-wrap fr-wrap';
+  wrap.className = 'lt-wrap ck-wrap fr-wrap';
   wrap.hidden = true;
   d.host.appendChild(wrap);
 
