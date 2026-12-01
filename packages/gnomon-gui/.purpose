@@ -82,8 +82,14 @@ components:
       card (op netguard-resume; Resume with network is the main key by founder ruling; Rewind and Restart from a
       checkpoint make the page open the reset review on the ended session), the F8 line's in-text Review key,
       the spawn banner, the re-pin keys (Use the new words / Keep it out) and the refused-network highlight.
-      Display only; the kernel decides.
-    tags: [gui, net-guard, display-only]
+      Display only; the kernel decides. Mika 824: net.refused / session.netguard are never chat rows (M5);
+      the long head faces wrap to their own row (M3); the re-pin presence line is the kernel's (M4).
+      Spec: G-GNG-01, G-GNG-02. Tests: test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
+      test/outside-surfaces.test.ts.
+    path: src/core/net-guard.ts
+    type: module
+    signals: ['!session.netguard', '!net.refused', '!net.run']
+    tags: [gui, net-guard, display-only, '8.2.4']
   gui-file-review:
     description: >-
       #gui-file-review (Gnomon 8.2.4 D9; Luna §6). src/core/file-review.ts (pure) and src/ui/file-review.ts:
@@ -92,8 +98,13 @@ components:
       (request.file.review{items, shownHash}, request.paradigm.review{items}); a one-file Reviewed binds the
       kernel shownHashOf of that row; refusals show by why. The checkpoint review's per-file ticks send
       request.session.reset{reviewed[]}. Opens from the F8 line, the spawn banner, the ledger's written line,
-      the rewind since note and the palette (files.review, block-unsafe).
-    tags: [gui, file-review, display-only]
+      the rewind since note and the palette (files.review, block-unsafe). Aegis 824 M3: the Paradigm
+      review sends shownHash (paradigmShownHashOf, the kernel's row formula).
+      Spec: G-GFR-01, G-GFR-02. Tests: test/d9-net-guard.test.ts.
+    path: src/ui/file-review.ts
+    type: ui
+    signals: ['!file.reviewed']
+    tags: [gui, file-review, display-only, '8.2.4']
   gui-outside-ledger:
     description: >-
       A Paradigm-id intake (src.id, no path) reads 'the Paradigm entry <id>'; the file-review and netguard-resume card kinds are kernel-titled (8.2.4 gaps).
