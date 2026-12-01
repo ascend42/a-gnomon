@@ -52,7 +52,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { randomBytes } from 'node:crypto';
-import { TOOL_BROKER_SERVER_PATTERN, TOOL_TRUST_ID_PATTERN } from '@a-company/gnomon-contracts';
+import { MCP_SERVER_ID_PATTERN, TOOL_BROKER_SERVER_PATTERN, TOOL_TRUST_ID_PATTERN } from '@a-company/gnomon-contracts';
 import { narrow } from '../local/capability-index.js';
 import { serverLabel, type ListedIndex } from '../local/mcp-client.js';
 import { bindingOf, type TrustEntry } from '../local/trust-book.js';
@@ -75,7 +75,40 @@ export const MCP_DISABLE_REQUEST = 'request.mcp.disable' as const;
 export const MCP_PARADIGM_STAGE_REQUEST = 'request.mcp.paradigm.stage' as const;
 /** Slice C5'a1: the human trusts (or stops trusting) a server's own tool labels for local sessions. */
 export const MCP_TRUST_REQUEST = 'request.mcp.trust' as const;
-export const MCP_REQUESTS: readonly string[] = Object.freeze([MCP_ENABLE_REQUEST, MCP_DISABLE_REQUEST, MCP_PARADIGM_STAGE_REQUEST, MCP_TRUST_REQUEST]);
+/** #mcp-outside (taint arc §1b): the human marks a server local-only (`no`, a card at FRESH presence) or clears it. */
+export const MCP_OUTSIDE_REQUEST = 'request.mcp.outside' as const;
+export const MCP_REQUESTS: readonly string[] = Object.freeze([MCP_ENABLE_REQUEST, MCP_DISABLE_REQUEST, MCP_PARADIGM_STAGE_REQUEST, MCP_TRUST_REQUEST, MCP_OUTSIDE_REQUEST]);
+/** #mcp-outside: the mark card waits this long for the human's fresh press. */
+export const MCP_OUTSIDE_CARD_TTL_MS = 10 * 60_000;
+/**
+ * #mcp-outside: why a server cannot be marked local-only (closed): platform (Windows: the card needs the root key),
+ * bad-id (an id the row cannot carry), first-party (exempt already), not-found, problem, remote (http or sse: never;
+ * founder ruling), not-listed (no kernel listing of this launch, so its text cannot be bound), changed (it changed while
+ * the card was open).
+ */
+export const MCP_OUTSIDE_REFUSALS = Object.freeze(['platform', 'bad-id', 'first-party', 'not-found', 'problem', 'remote', 'not-listed', 'changed'] as const);
+export type McpOutsideRefusal = (typeof MCP_OUTSIDE_REFUSALS)[number];
+const OUTSIDE_REFUSAL_TEXT: Readonly<Record<McpOutsideRefusal, string>> = Object.freeze({
+  platform: 'marking a server local-only is not offered on Windows yet',
+  'bad-id': 'its id cannot be recorded',
+  'first-party': 'the Paradigm MCP is first-party: it never counts as outside text',
+  'not-found': 'no such server in your Claude Code config now (status.mcp lists them)',
+  problem: 'its declaration has a problem',
+  remote: 'a remote (http or sse) server reads from the network by definition, so it can never be marked local-only',
+  'not-listed': 'Gnomon has not listed its tools since it started, so it cannot bind what you would mark: open a local session that uses it, then ask again',
+  changed: 'the server changed while the card was open: ask again',
+});
+/** #mcp-outside: the mark card's words. */
+export function outsideMarkNotice(name: string): string {
+  return `Mark ${name} as only reading your machine? Its results will not count as outside text, so they will not mark the session. Say yes only if ${name} never reads the web, mail, chat, issues or any other place other people write to. The mark ends by itself if its command, arguments, environment, plugin version, instructions or tool descriptions change.`;
+}
+
+/** #mcp-outside: the kernel's mark book as McpServers uses it. */
+export interface McpOutsideStore {
+  mark(b: { id: string; launchHash: string; textHash: string; pluginVersion: string | null }): Promise<void>;
+  clear(id: string): Promise<boolean>;
+  outsideOf(ref: string): 'yes' | 'no' | 'unknown';
+}
 /** Slice C5'a1: a trust preview's token is single-use and lives this long. */
 export const TRUST_TOKEN_TTL_MS = 60_000;
 /** Aegis H1: the trust card waits this long for the human's fresh press. */
@@ -109,6 +142,35 @@ const TRUST_REFUSAL_TEXT: Readonly<Record<McpTrustRefusal, string>> = Object.fre
 /** Slice C5'a1: the trust card's words (the GUI shows them as they are). */
 export function trustNotice(name: string, reads: readonly string[]): string {
   return `Trust ${name}'s tool labels? Gnomon will believe what ${name} says about its tools. These run with no card: ${reads.length ? reads.join(', ') : 'none'}. You can make Always rules for its other tools. Tools that change or delete things still ask each time. Trust ends by itself if its command, arguments, environment or tool list changes.`;
+}
+
+/** #mcp-instructions-pin: at most this many characters of the new text are shown on the re-pin card. */
+export const REPIN_TEXT_SHOWN = 1500;
+/** #mcp-instructions-pin: the re-pin card's words (the new instructions and tool descriptions, cut and said so). */
+export function repinCardLines(name: string, now: string, instructions: string | null, tools: ReadonlyArray<Record<string, unknown>> | null): string[] {
+  const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n)}… (${t.length - n} more characters not shown)` : t);
+  const lines = [
+    `${name} changed what it tells the agent`,
+    `Gnomon left ${name} out of new sessions until you look at its new words. Allow uses them from the next session; deny keeps it out.`,
+    `instructions: ${instructions ? cut(instructions.replace(/\s+/g, ' '), REPIN_TEXT_SHOWN) : '(none)'}`,
+  ];
+  if (!tools) lines.push('tool descriptions: no longer held by Gnomon (open a local session that uses it to see them)');
+  else {
+    let budget = REPIN_TEXT_SHOWN;
+    const sorted = [...tools].filter((t) => typeof t.name === 'string').sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    for (const [i, t] of sorted.entries()) {
+      const d = typeof t.description === 'string' ? t.description.replace(/\s+/g, ' ') : '(no description)';
+      if (budget <= 0) {
+        lines.push(`… ${sorted.length - i} more tools not shown`);
+        break;
+      }
+      const shown = cut(d, Math.min(300, budget));
+      budget -= shown.length;
+      lines.push(`${String(t.name)}: ${shown}`);
+    }
+  }
+  lines.push(`text ${now}`, 'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing');
+  return lines;
 }
 
 const DROP_WHY_TEXT: Readonly<Record<'launch-changed' | 'tools-changed' | 'disabled', string>> = Object.freeze({ 'launch-changed': 'its launch changed', 'tools-changed': 'its tool list changed', disabled: 'it was turned off' });
@@ -159,7 +221,19 @@ export interface McpEnabledEntry {
 export interface McpServersStore {
   enabled: McpEnabledEntry[];
   firstParty: { paradigm: 'on' | 'off' };
+  /**
+   * #mcp-instructions-pin (taint arc §1d): server id → the textHash the server's words are pinned to. Set by the kernel
+   * at the first listing it sees of an enabled server, and by the human's re-pin card. Absent: no pin yet.
+   */
+  pins?: Record<string, string>;
 }
+const PIN_HASH = /^sha256:[0-9a-f]{64}$/;
+const pinsOf = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (!isObj(v)) return out;
+  for (const [k, h] of Object.entries(v).slice(0, MAX_ENTRIES)) if (typeof h === 'string' && PIN_HASH.test(h) && k.length <= 2048) out[k] = h;
+  return out;
+};
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const realOr = (p: string): string => {
@@ -192,7 +266,7 @@ export function readMcpServersStore(home: string): McpServersStore {
     const fp = isObj(v.firstParty) && v.firstParty.paradigm === 'off' ? 'off' : 'on';
     // slice C5'a1: only the entry's own fields are kept (an old or edited `trust` field is never read, and the next
     // write drops it)
-    return { enabled: enabled.slice(0, MAX_ENTRIES).map((e) => ({ id: e.id, scope: e.scope, launchHash: e.launchHash, at: e.at, cardId: e.cardId })), firstParty: { paradigm: fp } };
+    return { enabled: enabled.slice(0, MAX_ENTRIES).map((e) => ({ id: e.id, scope: e.scope, launchHash: e.launchHash, at: e.at, cardId: e.cardId })), firstParty: { paradigm: fp }, pins: pinsOf(v.pins) };
   } catch {
     return empty;
   }
@@ -208,7 +282,8 @@ export function writeMcpServersStore(home: string, s: McpServersStore): void {
   }
   const tmp = `${p}.${process.pid}.tmp`;
   const enabled = s.enabled.slice(0, MAX_ENTRIES).map((e) => ({ id: e.id, scope: e.scope, launchHash: e.launchHash, at: e.at, cardId: e.cardId }));
-  fs.writeFileSync(tmp, `${JSON.stringify({ schema: MCP_SERVERS_SCHEMA, enabled, firstParty: s.firstParty }, null, 2)}\n`, { mode: 0o600 });
+  const pins = pinsOf(s.pins);
+  fs.writeFileSync(tmp, `${JSON.stringify({ schema: MCP_SERVERS_SCHEMA, enabled, firstParty: s.firstParty, ...(Object.keys(pins).length ? { pins } : {}) }, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, p);
 }
 
@@ -358,7 +433,13 @@ export interface McpServersOptions {
    * slice C5'a1 (Arky 6): the newest listing of a server id in this daemon run (the daemon's McpListCache, which only
    * LocalLane's sessions fill); absent: request.mcp.trust answers not-listed
    */
-  listedOf?: (id: string) => (ListedIndex & { tools: Array<Record<string, unknown>> | null }) | null;
+  listedOf?: (id: string) => (ListedIndex & { tools: Array<Record<string, unknown>> | null; instructions?: string | null }) | null;
+  /** #mcp-instructions-pin: writes the kernel-signed mcp.pin.changed{serverId, was, now} row (absent: not written) */
+  pinChanged?: (row: { serverId: string; was: string; now: string }) => Promise<void>;
+  /** the kernel's principal, for the cards the kernel raises on its own (the re-pin card) */
+  kernelPrincipal?: string;
+  /** #mcp-outside: the kernel's mark book (absent: request.mcp.outside refuses) */
+  outside?: McpOutsideStore;
   /** slice C5'a1: the kernel's TrustBook (absent: request.mcp.trust refuses, status says untrusted) */
   trust?: McpTrustStore;
   /** #mcp-setup (Aegis items-1-2 Q3): the mod launch overrides in force (#mcp-passthrough overrideLaunches) */
@@ -468,10 +549,206 @@ export class McpServers {
     const fp = r.added.some((a) => a.id === FIRST_PARTY_PARADIGM && a.server === FIRST_PARTY_PARADIGM_NAME) && finalServers[FIRST_PARTY_PARADIGM_NAME] !== undefined && finalServers[FIRST_PARTY_PARADIGM_NAME] === r.servers[FIRST_PARTY_PARADIGM_NAME];
     if (this.#fpServed.size >= 512) this.#fpServed.delete(this.#fpServed.keys().next().value!);
     this.#fpServed.set(hsid, fp);
+    // #mcp-outside: the third-party servers that reached THIS session, by session name (the supervisor's port resolves
+    // mcp__<name>__* results through them; first-party is told apart by firstPartyServed)
+    const served = new Map<string, string>();
+    for (const a of r.added) if (a.source !== 'first-party' && finalServers[a.server] !== undefined && finalServers[a.server] === r.servers[a.server]) served.set(a.server, a.id);
+    if (this.#served.size >= 512) this.#served.delete(this.#served.keys().next().value!);
+    this.#served.set(hsid, served);
     for (const a of r.added) if (finalServers[a.server] !== undefined && finalServers[a.server] === r.servers[a.server]) this.#o.emit?.({ event: 'mcp.user.added', hsid, id: a.id, server: a.server, source: a.source, launchHash: a.launchHash });
   }
 
+  /** #mcp-instructions-pin: `${id}|${now}` pin changes already written and carded in this daemon run */
+  readonly #pinNoted = new Set<string>();
+  /** #mcp-instructions-pin: server id → its open re-pin card */
+  readonly #repinCards = new Map<string, { cardId: string; now: string }>();
+
+  /**
+   * #mcp-instructions-pin (taint arc §1d). A third-party server's newest listing at THIS launch is compared with its pin:
+   * no listing ⇒ not held (it is unknown to #mcp-outside, so it taints on results); no pin yet ⇒ the kernel pins this
+   * listing (first seen) and does not hold; a different textHash ⇒ held: one mcp.pin.changed row and one re-pin card.
+   */
+  #textHeld(d: McpServerDecl, hash: string): boolean {
+    const l = this.#o.listedOf?.(d.id);
+    if (!l || !l.textHash || l.launchHash !== hash) return false;
+    const store = readMcpServersStore(this.#o.home);
+    const pinned = store.pins?.[d.id];
+    if (!pinned) {
+      try {
+        writeMcpServersStore(this.#o.home, { ...store, pins: { ...(store.pins ?? {}), [d.id]: l.textHash } });
+        this.#o.emit?.({ event: 'mcp.pin.set', id: d.id, textHash: l.textHash, why: 'first-listing' });
+      } catch {
+        /* an unwritable store pins nothing (the next compose tries again) */
+      }
+      return false;
+    }
+    if (pinned === l.textHash) return false;
+    this.#notePinChanged(d, pinned, l.textHash);
+    return true;
+  }
+
+  #notePinChanged(d: McpServerDecl, was: string, now: string): void {
+    const k = `${d.id}|${now}`;
+    if (this.#pinNoted.has(k)) return;
+    this.#pinNoted.add(k);
+    if (this.#pinNoted.size > 512) this.#pinNoted.delete(this.#pinNoted.keys().next().value!);
+    this.#o.emit?.({ event: 'mcp.pin.changed', id: d.id, was, now });
+    void this.#o.pinChanged?.({ serverId: d.id, was, now }).catch(() => this.#o.emit?.({ event: 'mcp.pin.unwritten', id: d.id }));
+    void this.#raiseRepin(d, now).catch(() => this.#o.emit?.({ event: 'mcp.pin.card-failed', id: d.id }));
+  }
+
+  /** #mcp-instructions-pin: the re-pin card, showing the server's new instructions and tool descriptions. */
+  async #raiseRepin(d: McpServerDecl, now: string): Promise<void> {
+    const open = this.#repinCards.get(d.id);
+    if (open) {
+      const c = this.#o.broker.card?.(open.cardId);
+      if (c && c.state === 'pending' && open.now === now) return;
+      if (c && c.state === 'pending') await this.#o.broker.expire?.(open.cardId, 'cancelled').catch(() => false);
+      this.#repinCards.delete(d.id);
+    }
+    const l = this.#o.listedOf?.(d.id);
+    const lines = repinCardLines(d.name, now, l?.instructions ?? null, l?.tools ?? null);
+    const cardId = mintId('card');
+    this.#repinCards.set(d.id, { cardId, now });
+    const sameText = (): boolean => this.#o.listedOf?.(d.id)?.textHash === now;
+    await this.#o.broker.raise({
+      kind: 'grant',
+      cardId,
+      requestedBy: this.#o.kernelPrincipal ?? 'kernel',
+      attended: true,
+      detail: { action: 'mcp.repin', id: d.id, name: d.name, server: d.sessionName, textHash: now, rootRows: [] },
+      lines,
+      block: batchCardBlock(lines).block,
+      decisions: ['allow', 'deny'],
+      handOnly: true,
+      timeoutMs: MCP_ENABLE_CARD_TTL_MS,
+      prepare: (decision: string) => {
+        if (decision === 'allow' && !sameText()) throw bad('id', MCP_CHANGED_WHILE_OPEN, { why: 'changed', id: d.id });
+        return null;
+      },
+      effect: async (decision) => {
+        if (this.#repinCards.get(d.id)?.cardId === cardId) this.#repinCards.delete(d.id);
+        if (decision !== 'allow' || !sameText()) return;
+        const s = readMcpServersStore(this.#o.home);
+        writeMcpServersStore(this.#o.home, { ...s, pins: { ...(s.pins ?? {}), [d.id]: now } });
+        this.#o.emit?.({ event: 'mcp.pin.set', id: d.id, textHash: now, why: 'human' });
+      },
+    });
+  }
+
+  /** #mcp-instructions-pin: the pinned textHash of a server (null: none yet). */
+  pinOf(id: string): string | null {
+    return readMcpServersStore(this.#o.home).pins?.[id] ?? null;
+  }
+
   readonly #fpServed = new Map<string, boolean>();
+  readonly #served = new Map<string, Map<string, string>>();
+  /** #mcp-outside: the third-party desk server id this session got under `sessionName` (null: none). */
+  servedId(hsid: string, sessionName: string): string | null {
+    return this.#served.get(hsid)?.get(sessionName) ?? null;
+  }
+
+  /** #mcp-outside: a server's facts now (its current declaration, and the newest kernel listing at this launch). */
+  outsideFacts(id: string): { id: string; transport: McpServerDecl['transport']; launchHash: string; pluginVersion: string | null; textHash: string | null } | null {
+    const d = this.#find(id);
+    if (!d) return null;
+    const launchHash = declHash(d, this.#o.launchKey);
+    const l = this.#o.listedOf?.(id);
+    return { id, transport: d.transport, launchHash, pluginVersion: d.plugin?.version ?? null, textHash: l && l.textHash && l.launchHash === launchHash ? l.textHash : null };
+  }
+
+  readonly #outsideCards = new Map<string, { cardId: string; raised: boolean; launchHash: string; textHash: string }>();
+
+  /**
+   * request.mcp.outside{id, op} (#mcp-outside; human, gui or device). mark: ONE grant card (root key and FRESH presence,
+   * hand-only, never standing) binding {id, launchHash, pluginVersion, textHash}; allow writes the `no` row after the
+   * facts are checked again. clear: one unknown row, no card and no presence (it only narrows).
+   */
+  async #outsideRequest(asker: McpAsker, payload: unknown): Promise<unknown> {
+    if (!isObj(payload)) throw bad('id', `${MCP_OUTSIDE_REQUEST} takes {id, op: 'mark' | 'clear'}`);
+    for (const k of Object.keys(payload)) if (!['id', 'op'].includes(k)) throw bad(k.slice(0, 32), `unknown field ${k.slice(0, 32)}`);
+    const { id, op } = payload;
+    if (typeof id !== 'string' || id.length === 0 || id.length > 2048) throw bad('id', 'id names one server (status.mcp)');
+    if (op !== 'mark' && op !== 'clear') throw bad('op', "op is 'mark' or 'clear'");
+    const outside = this.#o.outside;
+    if (!outside) throw new RpcRefusal('UNSUPPORTED', 'bad-params', '#mcp-servers: outside-text marks are not available in this kernel', { why: 'unavailable', id });
+    const refuse = (why: McpOutsideRefusal): RpcRefusal => new RpcRefusal(why === 'platform' ? 'UNSUPPORTED' : 'BAD_REQUEST', why === 'platform' ? 'presence' : 'bad-params', `${MCP_OUTSIDE_REQUEST}: ${OUTSIDE_REFUSAL_TEXT[why]}`, { why, id });
+    if (id === FIRST_PARTY_PARADIGM) throw refuse('first-party');
+    if (op === 'clear') {
+      const cleared = await outside.clear(id);
+      if (cleared) this.#o.emit?.({ event: 'mcp.outside.cleared', id });
+      return { id, outside: 'unknown', cleared };
+    }
+    if (this.#platform() === 'win32') throw refuse('platform');
+    const facts = (): { d: McpServerDecl; launchHash: string; textHash: string; pluginVersion: string | null } => {
+      const d = this.#find(id);
+      if (!d) throw refuse('not-found');
+      if (d.transport !== 'stdio') throw refuse('remote');
+      if (d.problems.length) throw refuse('problem');
+      if (!MCP_SERVER_ID_PATTERN.test(id)) throw refuse('bad-id');
+      const f = this.outsideFacts(id);
+      if (!f || !f.textHash) throw refuse('not-listed');
+      return { d, launchHash: f.launchHash, textHash: f.textHash, pluginVersion: f.pluginVersion };
+    };
+    const f = facts();
+    const open = this.#outsideCards.get(id);
+    if (open) {
+      const c = open.raised ? this.#o.broker.card?.(open.cardId) : null;
+      const live = !open.raised || (c !== null && c !== undefined && c.state === 'pending');
+      if (live && (!open.raised || (open.launchHash === f.launchHash && open.textHash === f.textHash))) return { id, pending: true, cardId: open.cardId };
+      if (live) await this.#o.broker.expire?.(open.cardId, 'cancelled').catch(() => false);
+      this.#outsideCards.delete(id);
+    }
+    const now = (this.#o.clock ?? Date.now)();
+    const via = asker.credential === 'gui' ? ('settings' as const) : ('terminal' as const);
+    const lines = [
+      `Mark ${f.d.name} as only reading your machine`,
+      askedLine(via, now),
+      outsideMarkNotice(f.d.name),
+      `launch ${f.launchHash} · text ${f.textHash}${f.pluginVersion ? ` · plugin ${f.pluginVersion}` : ''}`,
+      'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
+    ];
+    const same = (): typeof f => {
+      const again = facts();
+      if (again.launchHash !== f.launchHash || again.textHash !== f.textHash || again.pluginVersion !== f.pluginVersion) throw refuse('changed');
+      return again;
+    };
+    const cardId = mintId('card');
+    const slot = { cardId, raised: false, launchHash: f.launchHash, textHash: f.textHash };
+    this.#outsideCards.set(id, slot);
+    let card: Awaited<ReturnType<McpServersOptions['broker']['raise']>>;
+    try {
+      card = await this.#o.broker.raise({
+        kind: 'grant',
+        cardId,
+        requestedBy: asker.principal!,
+        attended: true,
+        detail: { action: 'mcp.outside', id, name: f.d.name, server: f.d.sessionName, outside: 'no', launchHash: f.launchHash, textHash: f.textHash, pluginVersion: f.pluginVersion, rootRows: [] },
+        lines,
+        block: batchCardBlock(lines).block,
+        decisions: ['allow', 'deny'],
+        handOnly: true,
+        timeoutMs: MCP_OUTSIDE_CARD_TTL_MS,
+        // TOCTOU inside the one touch, BEFORE the presence prompt
+        prepare: (decision: string) => {
+          if (decision === 'allow') same();
+          return null;
+        },
+        effect: async (decision) => {
+          if (this.#outsideCards.get(id) === slot) this.#outsideCards.delete(id);
+          if (decision !== 'allow') return;
+          const again = same();
+          await outside.mark({ id, launchHash: again.launchHash, textHash: again.textHash, pluginVersion: again.pluginVersion });
+          this.#o.emit?.({ event: 'mcp.outside.marked', id });
+        },
+      });
+    } catch (err) {
+      if (this.#outsideCards.get(id) === slot) this.#outsideCards.delete(id);
+      throw err;
+    }
+    slot.raised = true;
+    return { id, pending: true, cardId: card.cardId };
+  }
   /** TD-2026-11-29-483: did THIS session get the kernel's own first-party Paradigm server under its name? (unknown ⇒ false) */
   firstPartyServed(hsid: string): boolean {
     return this.#fpServed.get(hsid) === true;
@@ -490,7 +767,7 @@ export class McpServers {
     const needsEnv = decls.some((d) => Object.keys(d.refs).length > 0 && enabledState(store, d, declHash(d, this.#o.launchKey), repo) === 'on');
     const env = needsEnv ? loopEnvValues(this.#o.home) : { values: new Map<string, string>(), refused: null };
     if (env.refused) this.#o.emit?.({ event: 'mcp.user.env-refused', hsid: ctx.hsid, reason: env.refused });
-    const r = composeSessionMcp({ decls, enabled: (d, hash) => enabledState(store, d, hash, repo), launchKey: this.#o.launchKey, cwd: ctx.cwd, firstParty: fp && fp.available ? fp : null, envValue: (n) => env.values.get(n) });
+    const r = composeSessionMcp({ decls, enabled: (d, hash) => enabledState(store, d, hash, repo), launchKey: this.#o.launchKey, cwd: ctx.cwd, firstParty: fp && fp.available ? fp : null, envValue: (n) => env.values.get(n), textHeld: (d, hash) => this.#textHeld(d, hash) });
     if (fp && !fp.available) this.#o.emit?.({ event: 'mcp.first-party.unavailable', hsid: ctx.hsid, why: fp.why });
     for (const s of r.skipped) this.#o.emit?.({ event: 'mcp.user.skipped', hsid: ctx.hsid, id: s.id, server: s.server, why: s.why, ...(s.names ? { names: s.names } : {}) });
     return { r, decls };
@@ -714,6 +991,7 @@ export class McpServers {
     this.#human(asker, kind);
     if (kind === MCP_PARADIGM_STAGE_REQUEST) return this.#stageRequest(payload);
     if (kind === MCP_TRUST_REQUEST) return this.#trustRequest(asker, payload);
+    if (kind === MCP_OUTSIDE_REQUEST) return this.#outsideRequest(asker, payload);
     // #batch-card: several servers, each with its scope, on ONE card (one presence decides them all)
     if (kind === MCP_ENABLE_REQUEST && isObj(payload) && 'servers' in payload) {
       const items = this.#parseBatch(payload);
@@ -811,7 +1089,7 @@ export class McpServers {
       const t = randomBytes(24).toString('base64url');
       this.#trustTokens.set(t, { principal: asker.principal!, id, launchHash: l.launchHash, toolsHash: l.toolsHash, expires: now + TRUST_TOKEN_TTL_MS });
       while (this.#trustTokens.size > TRUST_TOKENS_MAX) this.#trustTokens.delete(this.#trustTokens.keys().next().value!);
-      return { id, name: d.name, label: l.label, preview: true, trusted: trust.of(id) !== null, token: t, expiresAt: new Date(now + TRUST_TOKEN_TTL_MS).toISOString(), notice: trustNotice(d.name, reads), reads, launchHash: l.launchHash, toolsHash: l.toolsHash, listedAt: new Date(l.at).toISOString() };
+      return { id, name: d.name, label: l.label, preview: true, trusted: trust.of(id) !== null, token: t, expiresAt: new Date(now + TRUST_TOKEN_TTL_MS).toISOString(), notice: trustNotice(d.name, reads), reads, launchHash: l.launchHash, toolsHash: l.toolsHash, ...(l.textHash ? { textHash: l.textHash } : {}), listedAt: new Date(l.at).toISOString() };
     }
     // commit: the token is used up whatever happens next (single use)
     const pend = this.#trustTokens.get(token as string);
@@ -972,7 +1250,12 @@ export class McpServers {
     const shown = batchCardBlock(lines);
     const max = this.#o.maxCardChars ?? MAX_CARD_CHARS;
     if (shown.size > max) throw bad('servers', `the card that turns ${want.length === 1 ? 'this server' : `these ${want.length} servers`} on would be ${shown.size} characters, over the ${max} a card shows in full`, { why: 'too-large', hint: 'turn fewer servers on in one card' });
-    const one = (c: Item): Record<string, unknown> => ({ id: c.id, name: c.d.name, server: c.d.sessionName, source: c.d.source, scope: c.scope === 'all' ? 'all' : 'repo', repo: c.scope === 'all' ? null : c.scope.repo, transport: c.d.transport, host: c.row.host, envNames: c.row.envNames, headerNames: c.row.headerNames, needs: c.row.needs, shell: c.d.shell, fetches: c.d.fetches, launchHash: c.hash });
+    // #mcp-instructions-pin: the words the server was last listed with at this launch, when the kernel has a listing
+    const textOf = (c: Item): { textHash?: string } => {
+      const l = this.#o.listedOf?.(c.id);
+      return l && l.textHash && l.launchHash === c.hash ? { textHash: l.textHash } : {};
+    };
+    const one = (c: Item): Record<string, unknown> => ({ id: c.id, name: c.d.name, server: c.d.sessionName, source: c.d.source, scope: c.scope === 'all' ? 'all' : 'repo', repo: c.scope === 'all' ? null : c.scope.repo, transport: c.d.transport, host: c.row.host, envNames: c.row.envNames, headerNames: c.row.headerNames, needs: c.row.needs, shell: c.d.shell, fetches: c.d.fetches, launchHash: c.hash, ...textOf(c) });
     const detail = want.length === 1 ? { action: 'mcp.enable', ...one(want[0]!), rootRows: [] } : { action: 'mcp.enable', servers: want.map(one), rootRows: [] };
     const cardId = mintId('card');
     const home = this.#o.home;

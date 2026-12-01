@@ -408,3 +408,52 @@ components:
       - test/mcp-trust-request.test.ts
       - test/local-trust.test.ts
     oracles: [G-MCP-01, G-MCP-02, G-MCP-03, G-MCP-04, G-MCP-05, G-MCP-06, G-MCP-07, G-LCL-22, G-LCL-23]
+  mcp-outside:
+    description: >-
+      #mcp-outside (8.2.4 taint arc §1b, cause mcp-outside) in
+      src/kernel/desk/mcp-outside.ts. One mark per server, yes | no | unknown,
+      folded from KERNEL-signed mcp.outside.mark rows like TrustBook
+      (OutsideBook; a forged row widens nothing, a row back to unknown from any
+      kernel-principal key narrows). Unknown by default; unknown and yes taint.
+      A no (local-only) mark is the human's, from request.mcp.outside{id,
+      op:'mark'}: ONE grant card (root key and FRESH presence, hand-only,
+      attended, never standing; one open card per server), and binds {id,
+      launchHash, pluginVersion, textHash}. A launch, plugin-version or text
+      mismatch drops it: hidden at once, then one kernel row {outside:'unknown',
+      why}. With no kernel listing the text can't be checked, so the answer is
+      unknown and nothing is dropped. http and sse servers are refused (remote)
+      and never answer no. op:'clear' takes no presence. Exempt: first-party
+      Paradigm, the kernel verbs (gnomon) and the mod bridge (gnomon-mods); mod
+      servers taint when their manifest asks for egress. Daemon port
+      mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
+      firstPartyServed) is on the DaemonHandle for the later supervisor wiring.
+    path: src/kernel/desk/mcp-outside.ts
+    type: module
+    tags: [gnomon, kernel, desk, mcp, security, taint]
+    signals: []
+    gates: ['^mcp-outside-mark']
+    tests:
+      - test/mcp-outside.test.ts
+      - test/mcp-outside-desk.test.ts
+    oracles: [G-TNT-11]
+  mcp-instructions-pin:
+    description: >-
+      #mcp-instructions-pin (8.2.4 taint arc §1d) in desk/mcp-server-cards.ts and
+      desk/mcp-servers.ts, with textHashOf in local/trust-book.ts.
+      textHash = sha256(canonical({instructions, tools:[{name, description}]
+      sorted})) sits beside toolsHash in the kernel listing cache (McpListCache;
+      McpStdioClient keeps the initialize instructions) and in the enable card
+      detail and the trust preview. The kernel pins the first listing it sees of
+      an enabled server (mcp-servers.json pins). At compose, a third-party server
+      whose newest listing at its current launch has a different textHash is left
+      out (skipped why text-changed); the kernel writes mcp.pin.changed{serverId,
+      was, now} once and raises one re-pin grant card that shows the new
+      instructions and tool descriptions; allowing it re-pins. A server with no
+      listing is not held (#mcp-outside treats it as unknown).
+    path: src/kernel/desk/mcp-server-cards.ts
+    type: module
+    tags: [gnomon, kernel, desk, mcp, security, taint]
+    signals: []
+    tests:
+      - test/mcp-outside-desk.test.ts
+    oracles: [G-TNT-13]

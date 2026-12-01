@@ -170,12 +170,13 @@ import { McpServers } from '../desk/mcp-server-cards.js';
 import { McpListCache } from '../local/mcp-client.js';
 import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.js';
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
+import { McpOutside, mcpOutsidePort, outsideSourceOf, type OutsideAnswer, type OutsideFacts } from '../desk/mcp-outside.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
 import { taintedUuidsOf } from '../supervisor/taint.js';
 import { foldOutside } from '../supervisor/intake.js';
 import { sessionOutsideRequest } from '../supervisor/outside-request.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
-import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
+import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
 import { PICKUP_SCAN_MS } from '../modhost/control.js';
 import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
@@ -377,6 +378,11 @@ export interface DaemonHandle {
   readonly updateWatch: UpdateWatch | null;
   /** The build stamp this kernel loaded (null: none). */
   readonly buildStamp: BuildStamp | null;
+  /**
+   * #mcp-outside (taint arc §1b): does a result from `mcp__<sessionName>__*` in session `hsid` bring outside text in?
+   * The supervisor's case `user` calls it (wiring: a later chunk); unknown and yes taint `mcp-outside`.
+   */
+  readonly mcpOutsideOf: (hsid: string, sessionName: string) => OutsideAnswer;
 }
 
 /** The kernel principal `p:<root ns>/kernel` (p:00000000/kernel while no root exists) — one source for the daemon and `gnomon log quarantine`. */
@@ -1112,6 +1118,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // before any local session can index or start a pool, and every later read catches up again (a fold re-narrows)
   const mcpTrust = new McpTrust({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: trustSourceOf(log), append: (kind, payload) => appendRow(kind, payload), onError: (op, id) => emit({ kind: 'daemon.desk', event: 'mcp.trust.write-failed', op, id } as DaemonEvent) });
   mcpTrust.sync();
+  // #mcp-outside (taint arc §1b): the per-server outside-text marks, folded from KERNEL-signed mcp.outside.mark rows.
+  // Its facts come from mcpServers (built below; read at call time)
+  const mcpOutside: McpOutside = new McpOutside({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: outsideSourceOf(log), append: (kind, payload) => appendRow(kind, payload), facts: (id): OutsideFacts | null => mcpServers.outsideFacts(id), onError: (op, id) => emit({ kind: 'daemon.desk', event: 'mcp.outside.write-failed', op, id } as DaemonEvent) });
+  mcpOutside.sync();
   // slice C6'a2-1 (#local-result-policy): the human's "/" result policy, folded from KERNEL-signed tool.result.policy rows
   const resultPolicy = new ResultPolicy({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq), source: resultPolicySourceOf(log), append: (kind, payload) => appendRow(kind, payload) });
   resultPolicy.sync();
@@ -1201,6 +1211,18 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   repinTimer.unref();
   // TD-2026-10-20-812 (the Desk): installed, granted, unpaused mods (cached on the grant table); the router is late-bound
   const deskMods = new DeskMods(home, authority);
+  // #mcp-outside: the supervisor's port (a mod server taints when its manifest asks for network egress)
+  const mcpOutsideOf = mcpOutsidePort({
+    outside: mcpOutside,
+    firstPartyServed: (hsid) => mcpServers.firstPartyServed(hsid),
+    servedId: (hsid, name) => mcpServers.servedId(hsid, name),
+    modEgress: (name) => {
+      const m = deskMods.list().find((x) => serverNameOf(x.name) === name);
+      if (!m) return null;
+      const e = m.manifest.requires?.egress;
+      return Array.isArray(e) && e.length > 0;
+    },
+  });
   let offerRouter: OfferRouter | null = null;
   const deskAdded = new Map<string, Set<string>>();
   /** #mod-mcp-relay: the relayed mod servers fixed for each session (bounded like deskAdded) */
@@ -1254,6 +1276,10 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // slice C5'a1 (Arky 6): request.mcp.trust previews and commits against the lane's newest listing; trust rows
     listedOf: (id) => mcpListCache.newest(id),
     trust: mcpTrust,
+    // #mcp-instructions-pin (taint arc §1d): a held-back server's text change, kernel-signed
+    pinChanged: (row) => appendRow('mcp.pin.changed', row),
+    kernelPrincipal,
+    outside: mcpOutside,
     // #mcp-setup (Aegis items-1-2 Q3): a mod launch override's command and absolute-path args are write-denied too
     modLaunches: () => overrideLaunches(deskMods.list(), readMcpOverrides(home)),
   });
@@ -2114,5 +2140,6 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     upgradeHandoff: () => upgradeHandoff,
     updateWatch,
     buildStamp,
+    mcpOutsideOf,
   };
 }

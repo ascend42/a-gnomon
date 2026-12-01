@@ -1,0 +1,280 @@
+/**
+ * @symbol #mcp-outside
+ *
+ * Taint arc §1b (cause `mcp-outside`): does an MCP server bring outside text into a Claude session? One mark per server,
+ * `outside: 'yes' | 'no' | 'unknown'`, kept in KERNEL-signed `mcp.outside.mark` rows and folded like #trust-book's
+ * TrustBook (a row not signed by the kernel's principal and one of its keys is ignored; a narrowing row back to
+ * unknown is honoured from any key of the kernel principal).
+ *
+ *   default    unknown. unknown and yes both taint on a result; only a live `no` (local-only) does not.
+ *   no         the human's `This server only reads my machine` (request.mcp.outside{op:'mark'}: a grant card, root key and
+ *              FRESH presence, hand-only, never standing). It binds {id, launchHash, pluginVersion, textHash}: a launch,
+ *              plugin version or text (#mcp-instructions-pin textHash) that differs drops it (fail closed). The kernel
+ *              writes the drop row (outside unknown, why launch-changed | plugin-changed | text-changed) once, and hides
+ *              the mark at once (before or without its row).
+ *   no listing a `no` mark whose text cannot be checked (no kernel listing of this launch) answers unknown, not dropped.
+ *   remote     http and sse servers can NEVER be marked `no` (founder ruling): refused at the request, and a `no` row
+ *              for one answers unknown.
+ *   clear      request.mcp.outside{op:'clear'}: back to unknown, no card and no presence (it only narrows).
+ *   exempt     by construction, never asked of the book: the first-party Paradigm server (FIRST_PARTY_PARADIGM, founder:
+ *              first-party is Paradigm only), the kernel verb tools (`gnomon`) and the mod bridge (`gnomon-mods`).
+ *              Mod servers (gm_/gx_) taint when the mod's manifest asks for network egress.
+ *
+ * The supervisor asks through a daemon port, mcpOutsideOf(hsid, sessionName) (mcpOutsidePort): a tool named
+ * `mcp__<sessionName>__<tool>` is resolved against what THIS session was composed with; an unresolvable name is unknown.
+ */
+import { MCP_SERVER_ID_PATTERN, PLUGIN_VERSION_PATTERN, TOOL_TRUST_LAUNCH_PATTERN } from '@a-company/gnomon-contracts';
+import type { KernelLog } from '../log/index.js';
+import { catchUp, type RuleRow, type RuleSource } from '../supervisor/rules.js';
+import type { KernelSigner } from '../local/trust-book.js';
+import { FIRST_PARTY_PARADIGM, FIRST_PARTY_PARADIGM_NAME, type McpTransport } from './mcp-servers.js';
+
+export const OUTSIDE_KINDS: readonly string[] = Object.freeze(['mcp.outside.mark']);
+/** At most this many marked servers are tracked (oldest dropped first: it only narrows). */
+export const OUTSIDE_MAX = 512;
+/** The kernel verb tools' server name in a session's mcp.json (`mcp__gnomon__<tool>`). */
+export const KERNEL_VERB_SERVER = 'gnomon';
+/** The mod bridge's SDK server name (`mcp__gnomon-mods__<tool>`). */
+export const MOD_BRIDGE_SERVER = 'gnomon-mods';
+/** How long a server's facts (its declaration, re-read from disk) are reused between results. */
+export const OUTSIDE_FACTS_TTL_MS = 5_000;
+
+export type OutsideAnswer = 'yes' | 'no' | 'unknown';
+export type OutsideDropWhy = 'launch-changed' | 'plugin-changed' | 'text-changed';
+const SHA = /^sha256:[0-9a-f]{64}$/;
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** One server's live mark, as the last kernel-signed row holds it (unknown is the absence of an entry). */
+export interface OutsideEntry {
+  id: string;
+  outside: 'yes' | 'no';
+  launchHash: string | null;
+  textHash: string | null;
+  pluginVersion: string | null;
+  seq: number;
+}
+
+/** What the kernel knows of a server NOW: its current declaration and its newest listing at that launch. */
+export interface OutsideFacts {
+  id: string;
+  transport: McpTransport;
+  launchHash: string;
+  pluginVersion: string | null;
+  /** textHash of the kernel's newest listing at THIS launch (null: none in this daemon run) */
+  textHash: string | null;
+}
+
+/** The marks, DERIVED from kernel-signed mcp.outside.mark rows only. */
+export class OutsideBook {
+  readonly #k: KernelSigner;
+  readonly #m = new Map<string, OutsideEntry>();
+  lastSeq = 0;
+
+  constructor(k: KernelSigner) {
+    this.#k = k;
+  }
+
+  fold(r: RuleRow): void {
+    if (typeof r.seq === 'number' && r.seq > this.lastSeq) this.lastSeq = r.seq;
+    if (r.kind !== 'mcp.outside.mark' || r.principal !== this.#k.principal || typeof r.keyId !== 'string') return;
+    const p = isObj(r.payload) ? r.payload : null;
+    if (!p || typeof p.id !== 'string' || !MCP_SERVER_ID_PATTERN.test(p.id)) return;
+    // back to unknown only narrows: honoured from any key of the kernel principal
+    if (p.outside === 'unknown') {
+      this.#m.delete(p.id);
+      return;
+    }
+    if (!this.#k.isKernelKey(r.keyId, r.seq) || p.why !== 'human') return;
+    const seq = typeof r.seq === 'number' ? r.seq : 0;
+    if (p.outside === 'yes') {
+      this.#set({ id: p.id, outside: 'yes', launchHash: null, textHash: null, pluginVersion: null, seq });
+    } else if (p.outside === 'no') {
+      if (typeof p.launchHash !== 'string' || !TOOL_TRUST_LAUNCH_PATTERN.test(p.launchHash) || typeof p.textHash !== 'string' || !SHA.test(p.textHash)) return;
+      if (p.pluginVersion !== undefined && (typeof p.pluginVersion !== 'string' || !PLUGIN_VERSION_PATTERN.test(p.pluginVersion))) return;
+      this.#set({ id: p.id, outside: 'no', launchHash: p.launchHash, textHash: p.textHash, pluginVersion: typeof p.pluginVersion === 'string' ? p.pluginVersion : null, seq });
+    }
+  }
+
+  #set(e: OutsideEntry): void {
+    this.#m.delete(e.id);
+    this.#m.set(e.id, e);
+    while (this.#m.size > OUTSIDE_MAX) this.#m.delete(this.#m.keys().next().value!);
+  }
+
+  advanceTo(seq: number): void {
+    if (seq > this.lastSeq) this.lastSeq = seq;
+  }
+
+  of(id: string): OutsideEntry | null {
+    const e = this.#m.get(id);
+    return e ? { ...e } : null;
+  }
+
+  all(): OutsideEntry[] {
+    return [...this.#m.values()].map((e) => ({ ...e }));
+  }
+}
+
+/**
+ * The answer for one mark against the server's facts now, and the drop it calls for. Pure.
+ *   no mark → unknown; yes → yes; no → no only while launch, plugin version and text all match and the server is stdio.
+ */
+export function outsideVerdict(e: OutsideEntry | null, f: OutsideFacts | null): { outside: OutsideAnswer; drop?: OutsideDropWhy } {
+  if (!e) return { outside: 'unknown' };
+  if (e.outside === 'yes') return { outside: 'yes' };
+  if (!f) return { outside: 'unknown' }; // not in the config now: nothing to check against
+  if (f.transport !== 'stdio') return { outside: 'unknown', drop: 'launch-changed' };
+  if (f.launchHash !== e.launchHash) return { outside: 'unknown', drop: 'launch-changed' };
+  if (f.pluginVersion !== e.pluginVersion) return { outside: 'unknown', drop: 'plugin-changed' };
+  if (f.textHash === null) return { outside: 'unknown' }; // no listing: the text cannot be checked
+  if (f.textHash !== e.textHash) return { outside: 'unknown', drop: 'text-changed' };
+  return { outside: 'no' };
+}
+
+/** The kernel log as the source of mcp.outside.mark rows (released head, full view), like trustSourceOf. */
+export function outsideSourceOf(log: Pick<KernelLog, 'releasedHead' | 'read'>): RuleSource {
+  return {
+    head: () => log.releasedHead(),
+    read: function* (fromSeq, toSeq) {
+      for (const v of log.read({ reader: { class: 'human' }, fromSeq, toSeq, kinds: [...OUTSIDE_KINDS] })) {
+        if (v.view === 'full') yield { seq: v.event.seq, kind: v.event.kind, principal: v.event.principal, keyId: v.event.keyId, payload: v.event.payload };
+      }
+    },
+  };
+}
+
+export interface McpOutsideOptions extends KernelSigner {
+  source: RuleSource;
+  /** writes a kernel-signed row (rejects when it was not written) */
+  append: (kind: string, payload: Record<string, unknown>) => Promise<void>;
+  /** the server's facts now (#mcp-servers outsideFacts); null: not in the config now */
+  facts: (id: string) => OutsideFacts | null;
+  /** a session name → its server, when asked by name (absent: a name is unknown) */
+  resolve?: (sessionName: string) => SessionServer;
+  /** told when a row could not be written (names only) */
+  onError?: (op: string, id: string) => void;
+  clock?: () => number;
+}
+
+/** The kernel's one OutsideBook and its writer. Every read catches the book up first. */
+export class McpOutside {
+  readonly book: OutsideBook;
+  readonly #o: McpOutsideOptions;
+  /** id → the seq of the mark a drop was asked for: hidden at once (fail closed), even before or without its row */
+  readonly #hidden = new Map<string, number>();
+  readonly #dropping = new Set<string>();
+  readonly #facts = new Map<string, { at: number; f: OutsideFacts | null }>();
+
+  constructor(o: McpOutsideOptions) {
+    this.#o = o;
+    this.book = new OutsideBook(o);
+  }
+
+  sync(): void {
+    catchUp(this.book, this.#o.source);
+  }
+
+  #factsOf(id: string): OutsideFacts | null {
+    const now = (this.#o.clock ?? Date.now)();
+    const c = this.#facts.get(id);
+    if (c && now - c.at < OUTSIDE_FACTS_TTL_MS) return c.f;
+    const f = this.#o.facts(id);
+    this.#facts.set(id, { at: now, f });
+    if (this.#facts.size > OUTSIDE_MAX) this.#facts.delete(this.#facts.keys().next().value!);
+    return f;
+  }
+
+  /** Forget the cached facts (a mark, a clear, a re-pin: the next answer reads the declaration again). */
+  forget(id?: string): void {
+    if (id === undefined) this.#facts.clear();
+    else this.#facts.delete(id);
+  }
+
+  /** The live mark of a server id (a hidden or mismatched `no` is not live). */
+  markOf(id: string): OutsideEntry | null {
+    this.sync();
+    const e = this.book.of(id);
+    return e && this.#hidden.get(id) !== e.seq ? e : null;
+  }
+
+  /**
+   * Does this server bring outside text in? `ref` is a desk server id (<source>:<owner>:<name>), FIRST_PARTY_PARADIGM,
+   * or a session name (resolved through `resolve`; unresolvable: unknown). A mismatched `no` is dropped here.
+   */
+  outsideOf(ref: string): OutsideAnswer {
+    if (ref === FIRST_PARTY_PARADIGM) return 'no';
+    if (!MCP_SERVER_ID_PATTERN.test(ref)) return sessionOutside(this.#o.resolve?.(ref) ?? null, this);
+    const e = this.markOf(ref);
+    const v = outsideVerdict(e, e && e.outside === 'no' ? this.#factsOf(ref) : null);
+    if (v.drop && e) this.#drop(e, v.drop);
+    return v.outside;
+  }
+
+  #drop(e: OutsideEntry, why: OutsideDropWhy): void {
+    this.#hidden.set(e.id, e.seq);
+    const k = `${e.id}|${e.seq}`;
+    if (this.#dropping.has(k)) return;
+    this.#dropping.add(k);
+    void this.#o
+      .append('mcp.outside.mark', { id: e.id, outside: 'unknown', why })
+      .then(() => this.sync())
+      .catch(() => this.#o.onError?.('dropped', e.id))
+      .finally(() => this.#dropping.delete(k));
+  }
+
+  /** The human's allowed mark card: one `no` row bound to the facts the card showed. */
+  async mark(b: { id: string; launchHash: string; textHash: string; pluginVersion: string | null }): Promise<void> {
+    await this.#o.append('mcp.outside.mark', { id: b.id, outside: 'no', why: 'human', launchHash: b.launchHash, textHash: b.textHash, ...(b.pluginVersion !== null ? { pluginVersion: b.pluginVersion } : {}) });
+    this.#hidden.delete(b.id);
+    this.forget(b.id);
+    this.sync();
+  }
+
+  /** The human's clear: one unknown row (false when the server had no live mark). */
+  async clear(id: string): Promise<boolean> {
+    const e = this.markOf(id);
+    if (!e) return false;
+    await this.#o.append('mcp.outside.mark', { id, outside: 'unknown', why: 'human' });
+    this.forget(id);
+    this.sync();
+    return true;
+  }
+}
+
+/** What a session's server name is, as the daemon resolves it for one session. */
+export type SessionServer = { kind: 'first-party' } | { kind: 'kernel' } | { kind: 'mod'; egress: boolean } | { kind: 'third-party'; id: string } | null;
+
+/** The answer for a resolved session server: exempt ones never ask the book. */
+export function sessionOutside(s: SessionServer, book: Pick<McpOutside, 'outsideOf'>): OutsideAnswer {
+  if (!s) return 'unknown';
+  if (s.kind === 'first-party' || s.kind === 'kernel') return 'no';
+  if (s.kind === 'mod') return s.egress ? 'yes' : 'no';
+  return book.outsideOf(s.id);
+}
+
+export interface McpOutsidePortDeps {
+  outside: Pick<McpOutside, 'outsideOf'>;
+  /** did THIS session get the kernel's own first-party Paradigm server under its name? (#mcp-servers firstPartyServed) */
+  firstPartyServed: (hsid: string) => boolean;
+  /** the third-party desk server id THIS session was composed with under that name (#mcp-servers servedId) */
+  servedId: (hsid: string, sessionName: string) => string | null;
+  /** a mod server's name → whether its mod asks for network egress (null: not a mod server) */
+  modEgress: (sessionName: string) => boolean | null;
+}
+
+/**
+ * The daemon port the supervisor calls on an MCP tool result: mcpOutsideOf(hsid, sessionName) for a tool named
+ * `mcp__<sessionName>__<tool>`. Kernel verbs and the mod bridge first (their names are reserved), then the session's own
+ * first-party Paradigm, then its composed third-party servers, then mod servers; anything else is unknown.
+ */
+export function mcpOutsidePort(d: McpOutsidePortDeps): (hsid: string, sessionName: string) => OutsideAnswer {
+  return (hsid, sessionName) => {
+    if (sessionName === KERNEL_VERB_SERVER || sessionName === MOD_BRIDGE_SERVER) return sessionOutside({ kind: 'kernel' }, d.outside);
+    if (sessionName === FIRST_PARTY_PARADIGM_NAME && d.firstPartyServed(hsid)) return sessionOutside({ kind: 'first-party' }, d.outside);
+    const id = d.servedId(hsid, sessionName);
+    if (id) return sessionOutside({ kind: 'third-party', id }, d.outside);
+    const egress = d.modEgress(sessionName);
+    if (egress !== null) return sessionOutside({ kind: 'mod', egress }, d.outside);
+    return 'unknown';
+  };
+}
