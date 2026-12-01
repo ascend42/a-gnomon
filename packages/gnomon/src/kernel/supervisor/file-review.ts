@@ -22,7 +22,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { validateKindPayload } from '@a-company/gnomon-contracts';
+import { PARADIGM_TEXT_MAX, validateKindPayload } from '@a-company/gnomon-contracts';
 import { RpcRefusal } from '../socket/rpc.js';
 import type { LiveMark } from './file-marks.js';
 import { sweepGitEnv } from './git-sweep.js';
@@ -46,6 +46,8 @@ export interface FileReviewDeps {
   append(kind: string, payload: Record<string, unknown>, ids: { session?: string; connId: string }): Promise<void>;
   /** raise the review card bound to shownHash and decide it with the asker's press (throws when refused) */
   confirm(decide: unknown, card: { shownHash: string; lines: string[]; requestedBy: string; op: 'file-review' | 'paradigm-review' }): Promise<{ cardId: string }>;
+  /** seam: the entry file of a Paradigm id under a root (tests; default paradigmEntryFile) */
+  paradigmFile?(root: string, id: string): string | null;
   /** seam: the diff of one mark (tests) */
   diffOf?(m: { root: string | null; rel: string; hsid: string; repo: string }): Promise<string>;
 }
@@ -130,8 +132,82 @@ export async function fileMarksRequest(d: FileReviewDeps, asker: Omit<ReviewAske
   const repo = typeof p.repo === 'string' ? p.repo : undefined;
   const files: ShownFile[] = [];
   for (const m of d.marks.list(repo)) files.push(await shownOf(d, m));
-  const paradigm = d.marks.paradigmList(repo);
+  // founder ruling (8.2.4 gaps): each Paradigm entry's text, so the human reads it before marking it reviewed
+  const paradigm = d.marks.paradigmList(repo).map((e) => ({ ...e, ...paradigmTextOf(e.idKnown ? d.marks.rootOf(e.hsid) : null, e.id, e.idKnown, d.paradigmFile) }));
   return { files, paradigm, shownHash: shownHashOf(files) };
+}
+
+/** Entry files are read up to this many bytes (the text is then capped at PARADIGM_TEXT_MAX code points). */
+const PARADIGM_FILE_MAX_BYTES = 256 * 1024;
+
+/**
+ * Where a Paradigm id's entry lives under a root's `.paradigm` (the shapes #paradigm-id-scan extracts): lore L- in
+ * lore/entries/<day>/<id>.lore, decisions TD- in decisions/<id>.yaml, notebooks nb- in notebooks/<owner>/<id>.yaml.
+ * Tasks (T-) and anything else have no file here (not-found). Ids are checked by PARADIGM_ID shape before any join.
+ */
+export function paradigmEntryFile(root: string, id: string): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(id) || id.includes('..')) return null;
+  const base = path.join(root, '.paradigm');
+  const inDirs = (dir: string, name: string): string | null => {
+    let subs: string[] = [];
+    try {
+      subs = fs.readdirSync(dir).sort().reverse().slice(0, 4096);
+    } catch {
+      return null;
+    }
+    for (const s of subs) {
+      const f = path.join(dir, s, name);
+      if (fs.existsSync(f)) return f;
+    }
+    return null;
+  };
+  if (id.startsWith('L-')) {
+    const day = /^L-(\d{4}-\d{2}-\d{2})-/.exec(id)?.[1];
+    const direct = day ? path.join(base, 'lore', 'entries', day, `${id}.lore`) : null;
+    return direct && fs.existsSync(direct) ? direct : inDirs(path.join(base, 'lore', 'entries'), `${id}.lore`);
+  }
+  if (id.startsWith('TD-')) return path.join(base, 'decisions', `${id}.yaml`);
+  if (id.startsWith('nb-')) return inDirs(path.join(base, 'notebooks'), `${id}.yaml`);
+  return null;
+}
+
+/**
+ * request.file.marks{paradigm[].text} (founder ruling, 8.2.4 gaps): the entry's text as OUTSIDE text, read from the
+ * writer's root with O_NOFOLLOW, a regular file whose realpath stays under `<root>/.paradigm`, capped at
+ * PARADIGM_TEXT_MAX code points. No text names why: id-unknown (a write with no id), not-found, unreadable.
+ */
+export function paradigmTextOf(root: string | null, id: string, idKnown: boolean, seam?: (root: string, id: string) => string | null): { text: { frame: 'outside-text'; body: string; truncated: boolean } } | { textWhy: 'not-found' | 'id-unknown' | 'unreadable' } {
+  if (!idKnown) return { textWhy: 'id-unknown' };
+  if (root === null) return { textWhy: 'not-found' };
+  const file = (seam ?? paradigmEntryFile)(root, id);
+  if (file === null) return { textWhy: 'not-found' };
+  let fd: number;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (err) {
+    return { textWhy: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'not-found' : 'unreadable' };
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    const base = (() => {
+      try {
+        return fs.realpathSync(path.join(root, '.paradigm'));
+      } catch {
+        return null;
+      }
+    })();
+    const real = fs.realpathSync(file);
+    if (!st.isFile() || base === null || !real.startsWith(base + path.sep)) return { textWhy: 'unreadable' };
+    const buf = Buffer.alloc(Math.min(st.size, PARADIGM_FILE_MAX_BYTES));
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    const cps = [...buf.subarray(0, n).toString('utf8')];
+    const truncated = cps.length > PARADIGM_TEXT_MAX || st.size > n;
+    return { text: { frame: 'outside-text', body: cps.slice(0, PARADIGM_TEXT_MAX).join(''), truncated } };
+  } catch {
+    return { textWhy: 'unreadable' };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** ^file-review-gate: request.file.review{items, shownHash} — the human reviewed exactly these files as shown. */

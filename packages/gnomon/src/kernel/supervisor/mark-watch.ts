@@ -341,6 +341,12 @@ export class MarkWatch {
     ];
   }
 
+  /** The writer session's root (realpath'd), from its placement, or null (8.2.4 gaps: the review reads entry text there). */
+  rootOf(hsid: string): string | null {
+    this.#load();
+    return this.#places.get(hsid)?.root ?? null;
+  }
+
   /** The writer's anchor HEAD (the review's diff base), or null. */
   anchorOf(hsid: string): string | null {
     this.#load();
