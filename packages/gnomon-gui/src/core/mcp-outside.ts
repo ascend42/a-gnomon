@@ -79,6 +79,13 @@ export interface RepinRow {
   v: string;
 }
 
+/** The kernel's re-pin presence line (`Use the new words takes the root key …`; an older kernel's `Allow takes the root key …`). */
+export const REPIN_PRESENCE = /^(?:Use the new words|Allow) takes the root key\b/;
+/** Mika 824 M4: the re-pin card's presence line, the kernel's own (so it names the key it sits under), or null. */
+export function repinPresence(lines: readonly string[]): string | null {
+  return lines.find((l) => /^Use the new words takes the root key\b/.test(l)) ?? null;
+}
+
 /**
  * Luna §8b: the re-pin card's face from the kernel's lines (kernel #mcp-instructions-pin repinCardLines, title already
  * taken off). The kernel's own words lead; `instructions: …`, each `<tool>: …` and `… N more tools not shown` go in
@@ -92,7 +99,8 @@ export function repinFace(lines: readonly string[], name: string): { lead: strin
   let textHash: string | null = null;
   let inBox = false;
   for (const l of lines) {
-    if (l.startsWith('Allow takes the root key')) continue;
+    // Mika 824 M4: the presence line is the card's own words (lt-presence), never a row in the server's data box
+    if (REPIN_PRESENCE.test(l)) continue;
     if (repinBox(name, [l]).outside.length) {
       outside.push(l);
       continue;

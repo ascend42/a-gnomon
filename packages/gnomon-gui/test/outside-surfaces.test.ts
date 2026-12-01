@@ -12,7 +12,7 @@ import { isTaintCardLine, renderCard, type CardView, type MiniDoc, type MiniEl }
 import { actionsFor, headState, readout, type SheetSession } from '../src/core/session-options.js';
 import { ledgerGroup, outsideVerbs, parseOutsideSmall } from '../src/core/outside.js';
 import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
-import { mcpOutsideRow, mcpOutsideRequest, repinBox } from '../src/core/mcp-outside.js';
+import { mcpOutsideRow, mcpOutsideRequest, repinBox, repinFace, repinPresence } from '../src/core/mcp-outside.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
@@ -232,5 +232,15 @@ describe('§8 the MCP desk (N11)', () => {
     expect(b.label).toBe('data · written by browser');
     expect(b.inside).toEqual(['instructions', 'Use me.', 'navigate', 'Go to a page.', '… 6 more tools not shown']);
     expect(b.outside).toEqual(['tool descriptions: no longer held by Gnomon (open a session that uses it to see them)']);
+  });
+  it('Mika 824 M4: the kernel presence line never lands in the data box; it is the card’s own presence line', () => {
+    const P = 'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing';
+    const lines = ['The browser server’s words changed since you trusted it.', 'instructions: Use me.', 'navigate: Go to a page.', 'text sha256:abc', P];
+    const f = repinFace(lines, 'browser');
+    expect(f.rows.map((r) => r.v).join('\n')).not.toMatch(/root key|presence|Touch ID/);
+    expect(f.lead.join('\n')).not.toMatch(/root key/);
+    expect(f.outside.join('\n')).not.toMatch(/root key/);
+    expect(repinPresence(lines)).toBe(P);
+    expect(repinPresence(['instructions: x'])).toBeNull();
   });
 });

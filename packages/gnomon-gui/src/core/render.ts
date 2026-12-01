@@ -28,7 +28,7 @@ import { BLOCK_SAFE_COMMANDS } from './commands.js';
 import { localHm, sheetClock } from './clock.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
-import { repinFace } from './mcp-outside.js';
+import { repinFace, repinPresence } from './mcp-outside.js';
 import { F8_KEY, F8_LINE, F8_TITLE, NET_RUN_KEYS, REFUSED_NAME_TAIL, REPIN_KEYS, RESUME_CARD, resumeKeys, resumeKLine, resumeTitle, type NetRunFace, type ResumeKey } from './net-guard.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
@@ -1553,7 +1553,8 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
       keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     ),
     scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped, alwaysCost) : null,
-    gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, LOCAL_PRESENCE_LINE) : null,
+    // Mika 824 M4: the re-pin card's presence is the kernel's own line (it names Use the new words, not Allow)
+    gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, (repin ? repinPresence(kernelTextLines(block)) : null) ?? LOCAL_PRESENCE_LINE) : null,
     nr && keys.length ? h(doc, 'div', { class: 'lt-presence' }, v.armed ? NET_RUN_KEYS.presence : NET_RUN_KEYS.presenceTouch) : null,
     // the contentHash line stays on every card: quiet, one line, the full hash in title=
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
