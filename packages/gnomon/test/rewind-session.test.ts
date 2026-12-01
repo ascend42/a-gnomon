@@ -8,6 +8,8 @@
  */
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hsidShort, validateKindPayload } from '@a-company/gnomon-contracts';
@@ -22,6 +24,7 @@ import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { sessionBackRequest, sessionResetRequest, type ResetLogRow, type SessionResetDeps } from '../src/kernel/supervisor/reset-checkpoint.js';
 import { sessionRewindRequest, type SinceGit } from '../src/kernel/supervisor/rewind.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
+import { nativeProcSource } from '../src/platform/darwin/spawn-sweep.js';
 import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
@@ -44,7 +47,7 @@ afterEach(async () => {
 
 type Row = { kind: string; at: string; payload: Record<string, unknown>; session?: string };
 
-function rig() {
+function rig(extra: Partial<ConstructorParameters<typeof SessionSupervisor>[0]> = {}) {
   w = sessionWorld();
   const rows: Row[] = [];
   const log = async (kind: string, payload: Record<string, unknown>, ids?: { session?: string }): Promise<void> => {
@@ -69,6 +72,7 @@ function rig() {
     deskMcp: (servers) => ({ ...servers, paradigm: { type: 'stdio', command: '/usr/bin/true', args: [] } }),
     rewindMode: () => 'cli', rewindRows: asRows, rewindGit: async () => git,
     carryName: async (_p, from, to) => void carried.push([from, to]),
+    ...extra,
   });
   live.push(() => children.stopAll('test-end'));
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
@@ -267,6 +271,56 @@ describe.skipIf(!SANDBOX_OK)('#session-rewind through a session (G-TNT-20/22)', 
     expect(trace(w).filter((t) => t.t === 'fork').map((t) => t.at)).toEqual([U1]);
     expect(r.sup.taintOf(String(done.hsid))).toBeNull();
     expect(await refusalOf(r.reset({ hsid: s.hsid, via: 'rewind' }))).toMatchObject({ code: 'BAD_REQUEST', why: 'already-reset' });
+  }, 90_000);
+
+  it('8.2.4: the netguard-resume card\'s Rewind on a session that ended netguard-failed: request.session.reset preview (no row), then the commit spawns a clean session', async () => {
+    const helperDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-sweep-helper-'));
+    const srv = net.createServer((c) => c.destroy());
+    await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res));
+    live.push(() => new Promise((res) => srv.close(() => res(undefined))));
+    const port = (srv.address() as net.AddressInfo).port;
+    const r = rig({ netGuard: { procSource: nativeProcSource(helperDir), dial: { resolve: async () => '93.184.216.34', connect: () => net.connect({ host: '127.0.0.1', port }) }, verifyMs: 15_000, sweepMs: 2_000, orphanKills: false } });
+    // an unattributed marked orphan (test-spawned, cleaned up here) makes the guarded respawn fail sweep-not-empty
+    const pidFile = path.join(w.stubDir, 'orphan.pid');
+    const orphan = `perl -MPOSIX -e 'exit 0 if fork; setsid; exit 0 if fork; open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 60' ${pidFile}`;
+    setMode(w, { permissionAsk: { steps: [say(U1, 'OK'), { ungated: { tool: 'Bash', input: { command: orphan }, toolUseId: 'toolu_orphan' } }, toolUse('toolu_w1', 'WebFetch', { url: 'https://docs.stripe.com/a' }, U2), toolResult('toolu_w1', U3), toolUse('toolu_b1', 'Bash', { command: 'ls' }, '44444444-4444-4444-8444-444444444444')], hold: true } });
+    const s = await r.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'Totals are off by a cent' });
+    expect(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').length > 0, 10_000)).toBe(true);
+    const opid = Number(fs.readFileSync(pidFile, 'utf8'));
+    live.push(async () => {
+      try {
+        process.kill(opid, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
+    });
+    expect(await waitFor(() => r.pending('outside-text').length === 1, 10_000)).toBe(true);
+    expect(await waitFor(() => r.of('rewind.anchor', s.hsid).length === 1)).toBe(true);
+    await r.approve(r.pending('outside-text')[0]!.cardId, 'continue');
+    expect(await waitFor(() => r.of('session.netguard', s.hsid).some((x) => x.payload.state === 'failed'), 30_000)).toBe(true);
+    expect(await waitFor(() => r.sup.resetStateOf(s.hsid) === undefined && r.pending('netguard-resume').length === 1, 15_000)).toBe(true);
+    // the card offers Rewind (the anchor is folded from the log); choosing it resumes nothing: the page runs the reset
+    const card = r.pending('netguard-resume')[0]!;
+    expect(JSON.stringify(card)).toContain('"rewind"');
+    await r.approve(card.cardId, 'rewind');
+    expect(trace(w).some((t) => t.t === 'resume')).toBe(false);
+    r.writeTranscript(s.hsid);
+    // preview: the since list and its hash, no request row
+    const view = (await r.reset({ hsid: s.hsid, via: 'rewind' })) as Record<string, any>;
+        expect(view).toMatchObject({ hsid: s.hsid, via: 'rewind', rewind: 'available', anchorAt: r.of('rewind.anchor', s.hsid)[0]!.at });
+    expect(r.rows.filter((x) => x.kind === 'request.session.reset')).toEqual([]);
+    // commit bound to the shown list: one press, a clean forked session at the anchor
+    setMode(w, { permissionAsk: { steps: [] } });
+    const done = (await r.reset({ hsid: s.hsid, via: 'rewind', shownHash: view.sinceHash })) as Record<string, any>;
+    expect(done).toMatchObject({ fromHsid: s.hsid, via: 'rewind', sinceHash: view.sinceHash });
+    expect(r.rows.filter((x) => x.kind === 'session.reset').map((x) => x.payload)).toMatchObject([{ fromHsid: s.hsid, toHsid: done.hsid, via: 'rewind' }]);
+    // the anchor here sits before the first message (the orphan step carries no message uuid), so the rewound session
+    // is a fresh spawn with the since note, never a resume of the failed session's uuid
+    expect(await waitFor(() => trace(w).filter((t) => t.t === 'argv').length === 2)).toBe(true);
+    expect(trace(w).some((t) => t.t === 'resume')).toBe(false);
+    expect(r.sup.stateOf(String(done.hsid))).not.toBeNull();
+    expect(r.sup.taintOf(String(done.hsid))).toBeNull();
   }, 90_000);
 
   it('an ended session whose transcript changed previews rewindWhy and refuses the commit with rewind.refused', async () => {
