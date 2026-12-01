@@ -2807,7 +2807,7 @@ export class SessionSupervisor {
    * are released in order through the normal path. Otherwise the guard fails (§2h).
    */
   async #verifyGuard(n: Session, kind: 'respawn' | 'spawn'): Promise<void> {
-    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const pollGap = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
     if (kind === 'respawn') {
       try {
         await this.send(n.owner, { hsid: n.hsid, text: netGuardContinueText(this.#taintView(n)?.host ?? null), origin: 'kernel' });
@@ -2815,10 +2815,10 @@ export class SessionSupervisor {
         return this.#guardFailed(n, n, 'no-init');
       }
     } else {
-      while (n.state === 'running' && n.turns === 0) await sleep(50);
+      while (n.state === 'running' && n.turns === 0) await pollGap(50);
     }
     const end = Date.now() + (this.#o.netGuard?.verifyMs ?? NETGUARD_VERIFY_MS);
-    while (n.state === 'running' && Date.now() < end && !(n.initSeen === true && n.proxy?.claudeConnectSeen === true)) await sleep(25);
+    while (n.state === 'running' && Date.now() < end && !(n.initSeen === true && n.proxy?.claudeConnectSeen === true)) await pollGap(25);
     if (n.state !== 'running') return;
     if (n.initSeen !== true) return this.#guardFailed(n, n, 'no-init');
     if (n.proxy?.claudeConnectSeen !== true) return this.#guardFailed(n, n, 'no-connect');

@@ -153,7 +153,7 @@ export async function sweepSpawn(rec: SpawnRecord, o: { source: ProcSource | nul
   const killed: number[] = [];
   if (!o.source) return { ok: false, killed, unattributed: 0, reason: 'no sweep helper ships with this build' };
   const until = Date.now() + (o.ms ?? NETGUARD_SWEEP_MS);
-  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const gap = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (;;) {
     const r = await sweepCandidates(rec, { source: o.source });
     if (!r.ok) return { ok: false, killed, unattributed: 0, reason: r.reason };
@@ -164,6 +164,6 @@ export async function sweepSpawn(rec: SpawnRecord, o: { source: ProcSource | nul
     if (r.unattributed > 0) return { ok: false, killed, unattributed: r.unattributed, reason: 'unattributed marked processes' };
     if (r.candidates.length === 0) return { ok: true, killed };
     if (Date.now() >= until) return { ok: false, killed, unattributed: 0, reason: 'candidates survived the sweep' };
-    await sleep(100);
+    await gap(100);
   }
 }
