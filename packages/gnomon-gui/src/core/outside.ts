@@ -632,7 +632,7 @@ export interface ResetLinks {
 }
 
 /** The session's links from its rows (session.open{resetFrom}) and every session.reset row (kernel principal only). */
-export function resetLinksOf(hsid: string, own: ReadonlyArray<{ kind: string; payload?: unknown; principal?: string }>, resets: ReadonlyArray<{ kind: string; payload?: unknown; at?: string; principal?: string }>): ResetLinks {
+export function resetLinksOf(hsid: string, own: ReadonlyArray<{ kind: string; payload?: unknown; principal?: string }>, resets: ReadonlyArray<{ kind: string; payload?: unknown; at?: string; principal?: string; session?: string }>): ResetLinks {
   const kernel = (p?: string): boolean => p === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(p);
   const via = (v: unknown): 'rewind' | 'checkpoint' | null => (v === 'rewind' || v === 'checkpoint' ? v : null);
   let from: ResetLinks['from'] = null;
@@ -645,6 +645,13 @@ export function resetLinksOf(hsid: string, own: ReadonlyArray<{ kind: string; pa
     for (const r of resets) if (r.kind === 'session.reset' && kernel(r.principal) && isObj(r.payload) && r.payload.toHsid === hsid && typeof r.payload.fromHsid === 'string' && via(r.payload.via)) from = { hsid: r.payload.fromHsid, via: via(r.payload.via)! };
   }
   let to: ResetLinks['to'] = null;
+  // Mika 824 M2: the new session's open row names this one in resetFrom (the kernel writes it on the NEW session's scope)
+  for (const r of resets) {
+    if (r.kind !== 'session.open' || !kernel(r.principal) || !isObj(r.payload) || !isObj(r.payload.resetFrom)) continue;
+    const rf = r.payload.resetFrom;
+    const toHsid = typeof r.session === 'string' ? r.session : typeof r.payload.hsid === 'string' ? r.payload.hsid : null;
+    if (rf.hsid === hsid && toHsid && toHsid !== hsid && via(rf.via)) to = { hsid: toHsid, via: via(rf.via)!, at: ISO(r.at) };
+  }
   for (const r of resets) if (r.kind === 'session.reset' && kernel(r.principal) && isObj(r.payload) && r.payload.fromHsid === hsid && typeof r.payload.toHsid === 'string' && via(r.payload.via)) to = { hsid: r.payload.toHsid, via: via(r.payload.via)!, at: ISO(r.at) };
   return { from, to };
 }

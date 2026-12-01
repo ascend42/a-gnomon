@@ -3943,9 +3943,9 @@ function choiceSeenOf(hsid: string) {
   for (const r of store.transcript(hsid)) c = choiceRowOf(r) ?? c;
   return c;
 }
-const resetRows = () => store.kernelFeed.filter((r) => r.kind === 'session.reset');
+/** Mika 824 M2: the store's reset feed holds every session.reset and session.open{resetFrom} row, whatever its scope */
 function linksOf(hsid: string) {
-  return resetLinksOf(hsid, store.transcript(hsid), [...resetRows(), ...store.transcript(hsid).filter((r) => r.kind === 'session.reset')]);
+  return resetLinksOf(hsid, store.transcript(hsid), store.resetFeed);
 }
 const nameOfHsid = (h0: string): string => {
   const s = store.sessions.get(h0);
@@ -3960,7 +3960,9 @@ function intakeItemKey(hsid: string, index: number): string | null {
   const ins = sessionIntakes(hsid);
   const v = ins[index] ?? ins[0];
   if (!v) return null;
-  for (const [k, x] of intakeMarks(hsid)) if (x === v) return k;
+  // Mika 824 M1: intakeRowOf builds new objects on every call, so match on the intake's identity, never the object
+  const same = (x: IntakeView): boolean => x.at === v.at && x.cause === v.cause && x.tool === v.tool && x.toolUseId === v.toolUseId && x.src?.host === v.src?.host;
+  for (const [k, x] of intakeMarks(hsid)) if (same(x)) return k;
   return null;
 }
 /** Luna §4d Show what came in: close the sheet, focus the session, unfold the intake's activity line, focus its step */

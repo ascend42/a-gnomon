@@ -195,6 +195,8 @@ export class GuiStore {
   readonly #voiceTexts = new Map<number, string>();
   /** Rows with no session, kept for the kernel feed. */
   readonly kernelFeed: Row[] = [];
+  /** #gui-outside-ledger (Mika 824 M2): every session.reset row and every session.open{resetFrom} row, from ANY scope (the kernel writes them on the NEW session's scope, so the old session finds its link here). */
+  readonly resetFeed: Row[] = [];
   readonly cards = new Map<string, StackCard>();
   /** TD-2026-10-24-447: true while loops are off in this build; loop-trust / loop-choice cards held from an 8.0.0 install are then not shown or counted. The page sets it from status.loops. */
   loopCardsHidden: () => boolean = () => false;
@@ -280,6 +282,7 @@ export class GuiStore {
     this.sessions.clear();
     this.#transcripts.clear();
     this.kernelFeed.length = 0;
+    this.resetFeed.length = 0;
     this.cards.clear();
     this.#hiddenRows.clear(); // #gui-session-hide: the next status read gives the authority again
     this.#hiddenAuthority = { set: new Set(), asOf: -1 };
@@ -315,6 +318,10 @@ export class GuiStore {
       this.loopCards.set(p.cardId, { loopId: p.loopId, ...(typeof p.runId === 'string' ? { runId: p.runId } : {}), ...(typeof p.nodeId === 'string' ? { nodeId: p.nodeId } : {}), ...(typeof p.text === 'string' ? { text: p.text } : {}) });
       if (this.loopCards.size > 256) this.loopCards.delete(this.loopCards.keys().next().value!);
       what.add('cards');
+    }
+    if (r.kind === 'session.reset' || (r.kind === 'session.open' && p.resetFrom && typeof p.resetFrom === 'object')) {
+      this.resetFeed.push(r);
+      what.add('sessions');
     }
     const repo = typeof r.scope?.repo === 'string' ? r.scope.repo : null;
     if (hsid) {

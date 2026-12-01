@@ -186,6 +186,34 @@ describe('§3 held, §5 ◌, §7b links', () => {
     expect(linkSheetLine(lo, nameOf)).toMatchObject({ label: 'restarted' });
     expect(resetLinksOf('old', [], [{ ...resets[0]!, principal: 'p:abcd1234/evil' }]).to).toBeNull();
   });
+
+  it('Mika 824 M2: the old session finds its link though the kernel writes the reset on the NEW scope', async () => {
+    const { GuiStore } = await import('../src/core/store.js');
+    const st = new GuiStore();
+    st.apply([
+      { seq: 1, kind: 'session.open', session: 'old', principal: KP, payload: { hsid: 'old', state: 'open' } },
+      { seq: 2, kind: 'session.open', session: 'neu', principal: KP, at: AT2, payload: { hsid: 'neu', state: 'open', resetFrom: { hsid: 'old', via: 'rewind' } } },
+      { seq: 3, kind: 'session.reset', session: 'neu', principal: KP, at: AT2, payload: { fromHsid: 'old', toHsid: 'neu', via: 'rewind' } },
+    ]);
+    // nothing for the old session in its own scope or the unscoped feed: the reader must use the reset feed
+    expect(st.transcript('old').some((r) => r.kind === 'session.reset')).toBe(false);
+    expect(st.kernelFeed.some((r) => r.kind === 'session.reset')).toBe(false);
+    const lo = resetLinksOf('old', st.transcript('old'), st.resetFeed);
+    expect(lo.to).toEqual({ hsid: 'neu', via: 'rewind', at: AT2 });
+    expect(lo.from).toBeNull();
+    expect(resetLinksOf('neu', st.transcript('neu'), st.resetFeed).from).toEqual({ hsid: 'old', via: 'rewind' });
+    // the open row alone (an older kernel with no reset row) still links the old session
+    const only = resetLinksOf('old', [], st.resetFeed.filter((r) => r.kind === 'session.open'));
+    expect(only.to).toMatchObject({ hsid: 'neu', via: 'rewind' });
+    // a non-kernel open naming resetFrom is ignored
+    expect(resetLinksOf('old', [], [{ kind: 'session.open', session: 'x', principal: 'p:abcd1234/evil', payload: { resetFrom: { hsid: 'old', via: 'rewind' } } }]).to).toBeNull();
+    // the page reads the reset feed, never only the unscoped feed
+    const { readFileSync } = await import('node:fs');
+    const app = readFileSync(new URL('../src/ui/app.ts', import.meta.url), 'utf8');
+    expect(app).toMatch(/resetLinksOf\(hsid, store\.transcript\(hsid\), store\.resetFeed\)/);
+    // M1: Show what came in matches the intake by its identity, not by object identity
+    expect(app).not.toMatch(/if \(x === v\) return k/);
+  });
 });
 
 describe('§7a after a rewind (C7 rewind.since)', () => {
