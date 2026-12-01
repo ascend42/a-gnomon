@@ -58,6 +58,10 @@ describe('§2 the outside-text card (N1)', () => {
     const by = (c: string) => all.find((e) => e.className.split(' ').includes(c));
     expect(by('card-head')!.text).toContain('◇ session · ■ billing · outside text · by gnomon');
     expect(by('card-voice')!.text).toContain('· Continue only');
+    // Mika 824 M7: never the class 'reversible' (Continue is not reversible); the approve phrase then Continue only
+    expect(by('card-voice')!.text).toBe('voice · Continue only');
+    const lab = renderCard({ doc: fdoc }, view({ outsideText: ot(), voice: { eligible: 'reversible', label: 'card 4' } }), block(KLINES)) as FEl;
+    expect(lab.all().find((e) => e.className.split(' ').includes('card-voice'))!.text).toBe('voice · card 4 · Continue only');
     expect(by('card-title')!.text).toBe('Totals are off: outside text came in');
     expect(by('taint-line')!.text).toBe(`This session read a web page from docs.stripe.com at ${HM}.`);
     expect(by('card-body')!.text).toContain('Claude\'s tool requests wait here until you choose.');
@@ -242,5 +246,15 @@ describe('§8 the MCP desk (N11)', () => {
     expect(f.outside.join('\n')).not.toMatch(/root key/);
     expect(repinPresence(lines)).toBe(P);
     expect(repinPresence(['instructions: x'])).toBeNull();
+  });
+});
+
+describe('Mika 824 M8: the in-text key underline', () => {
+  it('is --ink2 (3:1 or better in both themes), never --rule', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../static/styles.css', import.meta.url), 'utf8');
+    const rule = /\.key\.in-text \{[^}]*\}/.exec(css)![0];
+    expect(rule).toMatch(/text-decoration-color: var\(--ink2\)/);
+    expect(rule).not.toMatch(/--rule/);
   });
 });

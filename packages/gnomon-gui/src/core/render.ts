@@ -642,6 +642,8 @@ export function permissionTitleOf(card: Record<string, unknown>, tool: unknown, 
 }
 
 /** S3: the card's voice tag from the kernel's handle, in words: `voice · reversible · card 3`, `voice · gate` + the handle word, or `hand only`. */
+/** Mika 824 M7 (W§2, voice-tag-quotes-the-phrase): the outside-text card's voice tag. */
+export const outsideVoiceTag = (label: string): string => `voice${label ? ` · ${label}` : ''} · ${OUTSIDE_CARD.voiceTag}`;
 export function voiceTagOf(v: CardView['voice']): { text: string; handle: string | null } | null {
   if (!v) return null;
   if (v.eligible === 'reversible') return { text: `voice · reversible${v.label ? ` · ${v.label}` : ''}`, handle: null };
@@ -1718,7 +1720,8 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
   const keys = v.decidable ? v.decisions.filter((d) => d === 'continue' || d === 'rewind' || d === 'checkpoint') : [];
   const k = outsideCardKeys(keys, { at: o.at, before: o.before, atStart: o.atStart, rewindWhy: o.rewindWhy, since: o.since });
   const tag0 = voiceTagOf(v.voice ?? null);
-  const tag = tag0 && tag0.text !== 'hand only' ? `${tag0.text} · ${OUTSIDE_CARD.voiceTag}` : 'hand only';
+  // Mika 824 M7: the approve phrase then 'Continue only', never the class: Continue is not reversible (the rules stay)
+  const tag = tag0 && tag0.text !== 'hand only' ? outsideVoiceTag(v.voice?.label ?? '') : 'hand only';
   const lead = o.refused ? rewindRefusedLines(o.since ?? o.at) : o.spawnFailed ? [`The new session didn’t start: ${o.spawnFailed}. This session is still here, waiting for your choice.`] : [];
   const busyAttrs = (d: string): Record<string, string> => (o.busy ? (o.busy === d ? { 'aria-busy': 'true' } : { 'aria-disabled': 'true' }) : {});
   const keyEl = (x: OutsideCardKey): MiniEl =>

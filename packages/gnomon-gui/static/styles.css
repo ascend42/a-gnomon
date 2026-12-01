@@ -2222,7 +2222,7 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .chead.chip-wrap { padding-bottom: calc(8px + var(--key-h) + 4px); }
 .chead.chip-wrap .head-right > .outside-key { position: absolute; right: calc(20px + var(--more-w, var(--key-h)) + 8px); bottom: 8px; }
 .chead-meta > .chead-link { flex: 2 1 0px; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.key.in-text { display: inline; min-height: 0; height: auto; padding: 0 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.key.in-text { display: inline; min-height: 0; height: auto; padding: 0 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink2); text-decoration-thickness: 1px; text-underline-offset: 3px; } /* Mika 824 M8: 3:1 or better (--ink2 13.4 day, 12.2 night); --rule was 1.3:1 */
 .key.in-text:hover { background: var(--fold); }
 /* the ledger group: the 64px label gutter holds the time for intake rows; rows are quiet pressable rows, not cards */
 .sopt-read .rg-outside dt.rg-h, .sopt-read .rg-outside dd.rg-h { color: var(--sec); }
