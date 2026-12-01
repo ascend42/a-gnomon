@@ -38,6 +38,28 @@ components:
       `test:browser` only.
     path: test/browser-shard.ts
     tags: [testing, ci]
+  gui-session-flags:
+    description: >-
+      #gui-session-flags (8.2.4 GUI chunk A2 + B4, Luna's luna-8.2.4-wording.md
+      §1 and §4; founder T1, T2). src/core/session-flags.ts (pure): the taint
+      cause table (sentence, sheet noun, local hh:mm), the `outside text` header
+      chip after run mode (plain chip, kernel-owned, title + sr-only tail), the
+      session sheet row (core/session-options.ts readout), ONE transcript note
+      per session (store.ts chatItems; replaces the local TAINT_LINE note), the
+      auto-work pause from kernel auto-work.suspended / resumed rows (the run
+      mode key `auto-work · paused ▾`, narrow `‖`, the menu's Resume row that
+      approves the kernel's Resume card, pause and resume notes, cutPaths). Only
+      kernel-principal rows are read. render.ts reads the kernel taint card line
+      as a second k-line and adds `· Touch ID` to each Always choice. modes.ts:
+      auto-work in the menu (never in Shift-Tab), T3 in ONE branch
+      (autoWorkOffer / T3_DISABLED_WITH_REASON), standing grant note.
+      Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
+      Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
+      test/click-identity.test.ts.
+    path: src/core/session-flags.ts
+    type: module
+    signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']
+    tags: [gnomon, gui, approvals, auto-work, '8.2.4']
   gui-click-approvals:
     description: >-
       #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts
@@ -51,7 +73,11 @@ components:
       while asked, restored on a failed password; op 'arm', the app only), the persistent "Touch ID off" mark in the header's
       quiet kernel status (the risk-chip component), and the Rules view's click-made
       mark (made 'click'). Reads status.clickApprovals only; never asks for a click.
-      Tests: test/click-approvals.test.ts.
+      Tests: test/click-approvals.test.ts. 8.2.4 C4 (Luna §5, G-GCA-01): the
+      click-armed row says `on · signed Gnomon app checked` for armedVia
+      app-identity; the password fallback and the locked row name the
+      wrapper.identity{why} reason in words (IDENTITY_REASON, identityWhyOf).
+      Tests: test/click-identity.test.ts.
     path: src/core/click-approvals.ts
     type: module
     tags: [gnomon, gui, approvals, click, '8.2.3']
