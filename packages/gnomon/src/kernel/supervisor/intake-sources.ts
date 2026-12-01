@@ -41,6 +41,16 @@ export function toolOfSrc(src: IntakeSrc): string {
   return src.kind === 'file' ? (src.via === 'paradigm' || src.via === 'context' ? 'Read' : src.via) : src.kind === 'bash' ? 'Bash' : src.kind === 'skill' ? 'Skill' : src.kind === 'mcp' ? `mcp__${src.server}__${src.tool}` : src.kind === 'search' ? 'WebSearch' : 'WebFetch';
 }
 
+/**
+ * inherited-file's source from a #file-marks hit: a file mark names its path and markHash; a Paradigm-id hit (8.2.4
+ * gaps) names the write's op and id, and is always via paradigm.
+ */
+export function fileSrcOf(hit: { repo: string; fromHsid?: string } & ({ path: string; markHash: string } | { op: string; id: string }), via: 'Read' | 'Grep' | 'Bash' | 'paradigm' | 'context'): IntakeSrc {
+  const from = hit.fromHsid ? { fromHsid: hit.fromHsid } : {};
+  if ('op' in hit) return { kind: 'file', repo: hit.repo, op: hit.op, id: hit.id, via: 'paradigm', ...from };
+  return { kind: 'file', repo: hit.repo, path: hit.path, markHash: hit.markHash, via, ...from };
+}
+
 /** bash-network's source: the class and the host when #net-class saw a plain one. */
 export function bashSrcOf(hit: NetHit): IntakeSrc {
   return { kind: 'bash', class: hit.class, ...(hit.host ? { host: hit.host } : {}) };

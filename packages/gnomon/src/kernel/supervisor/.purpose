@@ -1042,7 +1042,9 @@ components:
       portal.yaml. paradigmSteeringLive: a live #file-marks mark on one, or
       an id-unknown write, makes every Paradigm read in the repo taint
       (fail closed). paradigmReadTaint(text, {liveIds, steering}): steering
-      first, then any live id named in the text (ids are global).
+      first, then any live id named in the text (ids are global). An id hit
+      (MarkWatch.paradigmHit: ParadigmIdHit) is the intake src{op, id,
+      via:'paradigm'} (fileSrcOf; 8.2.4 gaps), never a faked .paradigm path.
     path: src/kernel/supervisor/paradigm-id-scan.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]

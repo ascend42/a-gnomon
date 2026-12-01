@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
 import { MarkWatch } from '../src/kernel/supervisor/mark-watch.js';
+import { fileSrcOf } from '../src/kernel/supervisor/intake-sources.js';
 import type { MarkLogRow } from '../src/kernel/supervisor/file-marks.js';
 import { fileMarksRequest, fileReviewRequest, paradigmReviewRequest, seedHashWithTicks, shownHashOf, type FileReviewDeps } from '../src/kernel/supervisor/file-review.js';
 import { checkCardLines } from '../src/kernel/supervisor/work-check-verb.js';
@@ -87,10 +88,15 @@ describe('#file-marks wiring (mark-watch)', () => {
     w.marks.apply('file.written', {}); // not loaded yet: ignored (the log read has it)
     expect(w.marks.any()).toBe(false);
     w.marks.apply('paradigm.written', { hsid: W, op: 'paradigm_lore.record', id: 'L-2026-12-01-ascend-101500-001', tainted: true });
-    expect(w.marks.paradigmHit('see L-2026-12-01-ascend-101500-001', REPO)).toMatchObject({ repo: REPO, path: '.paradigm', fromHsid: W });
+    // 8.2.4 gaps: an id hit names the write's op and id (no faked path or markHash); it is a valid intake src
+    const idHit = w.marks.paradigmHit('see L-2026-12-01-ascend-101500-001', REPO);
+    expect(idHit).toEqual({ repo: REPO, op: 'paradigm_lore.record', id: 'L-2026-12-01-ascend-101500-001', fromHsid: W });
+    const intakeRow = (src: unknown) => ({ hsid: W, uuid: '0b6f0a52-6a0e-4c43-9a43-5a1c2f0e9d11', intakeId: 'intake:01HZZZZZZZZZZZZZZZZZZZZZZD', cause: 'inherited-file', at: '2026-12-01T14:06:00.000Z', via: 'main', src });
+    expect(validateKindPayload('session.intake', intakeRow(fileSrcOf(idHit!, 'paradigm')))).toEqual([]);
     expect(w.marks.paradigmHit('nothing', REPO)).toBeNull();
     w.marks.apply('paradigm.written', { hsid: W, op: 'paradigm_decision.record', tainted: true });
-    expect(w.marks.paradigmHit('nothing', REPO)).not.toBeNull(); // id-unknown ⇒ every read (fail closed)
+    // id-unknown ⇒ every read (fail closed), named by its writer's hsid (its review handle)
+    expect(w.marks.paradigmHit('nothing', REPO)).toEqual({ repo: REPO, op: 'paradigm_decision.record', id: W, fromHsid: W });
     expect(w.marks.paradigmList(REPO).map((x) => [x.op, x.id, x.idKnown])).toEqual([['paradigm_lore.record', 'L-2026-12-01-ascend-101500-001', true], ['paradigm_decision.record', W, false]]);
     w.marks.apply('paradigm.written', { hsid: W, op: 'paradigm_session.checkpoint', tainted: true });
     expect(w.marks.recoveryLive(REPO)).toBe(true);

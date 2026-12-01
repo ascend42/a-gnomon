@@ -139,7 +139,7 @@ import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
 import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_REFUSED_LOGGED, repoHookCard, repoKeyOf, type RepoHook } from './repo-hooks.js';
-import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit } from './mark-watch.js';
+import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
 import type { MarkLogRow } from './file-marks.js';
 import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
 import { gitSweepPaths, hashPaths, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
@@ -159,7 +159,7 @@ import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type Sin
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
-import { bashSrcOf, causeOfSrc, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
+import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
@@ -1762,7 +1762,7 @@ export class SessionSupervisor {
       // sweep baseline now, and each marked context file is an intake row (via 'context': the open's Review banner)
       this.#marks.place(hsid, repoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
       if (s.taint !== null) this.#sweepBaseline(s);
-      for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', { kind: 'file', repo: h.repo, path: h.path, markHash: h.markHash, via: 'context', ...(h.fromHsid ? { fromHsid: h.fromHsid } : {}) });
+      for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', fileSrcOf(h, 'context'));
       // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
       if (proxy) {
         if (!g) await this.#guardRow(s, 'arming');
@@ -2118,7 +2118,7 @@ export class SessionSupervisor {
           s.readUses?.delete(r.toolUseId);
           if (readUse) {
             const hit = this.#readHit(s, readUse.tool, readUse.input, r);
-            if (hit) await this.#intake(s, 'inherited-file', { kind: 'file', repo: hit.repo, path: hit.path, markHash: hit.markHash, via: hit.via, ...(hit.fromHsid ? { fromHsid: hit.fromHsid } : {}) }, { tool: readUse.tool, toolUseId: r.toolUseId });
+            if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
           }
           if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
           else if (held?.kind === 'skill') {
@@ -2477,7 +2477,7 @@ export class SessionSupervisor {
    * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
    * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
    */
-  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): (MarkHit & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | null {
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | null {
     if (s.taint !== null) return null;
     try {
       if (!this.#marks.any()) return null;

@@ -30,7 +30,9 @@ export type IntakeSrc =
   | { kind: 'skill'; plugin: string; skill: string }
   | { kind: 'peer'; from: string }
   // #file-marks (8.2.4 D4): a read of a live mark — the mark's repo, repo-relative path and hash, how it was read, the writer
-  | { kind: 'file'; repo: string; path: string; markHash: string; via: 'Read' | 'Grep' | 'Bash' | 'paradigm' | 'context'; fromHsid?: string };
+  | { kind: 'file'; repo: string; path: string; markHash: string; via: 'Read' | 'Grep' | 'Bash' | 'paradigm' | 'context'; fromHsid?: string }
+  // 8.2.4 gaps: a read that named a live tainted Paradigm entry (no path or hash; op and id, as paradigm.reviewed names it)
+  | { kind: 'file'; repo: string; op: string; id: string; via: 'paradigm'; fromHsid?: string };
 
 /** A URL that has no host the contract accepts (an IPv6 literal, a bad URL) is named by this reserved host (RFC 2606). */
 export const UNKNOWN_HOST = 'unknown.invalid';

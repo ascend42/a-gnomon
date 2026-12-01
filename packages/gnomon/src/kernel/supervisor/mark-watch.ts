@@ -40,6 +40,16 @@ export interface MarkHit {
   markHash: string;
   fromHsid?: string;
 }
+/**
+ * A Paradigm-id hit (8.2.4 gaps): a read that named a live tainted Paradigm entry. It has no path or hash: the write's
+ * op and id, as paradigm.reviewed{repo, op, id} retires it (an id-unknown write: id = its writer's hsid).
+ */
+export interface ParadigmIdHit {
+  repo: string;
+  op: string;
+  id: string;
+  fromHsid?: string;
+}
 
 export interface MarkWatchOptions {
   /** the kernel-signed MARK_WATCH_KINDS rows of the log (read once, on the first lookup) */
@@ -270,20 +280,20 @@ export class MarkWatch {
 
   /**
    * §4b Paradigm reads: (ii) a live steering mark in the repo (a consumed path, or an id-unknown write) taints every
-   * read; (i) a live tainted id named in the text taints. Ids have no path: the hit names `.paradigm` and the hash of
-   * `op\0id` (contract gap noted in the D5 report).
+   * read; (i) a live tainted id named in the text taints. Ids have no path: the hit names the write's op and id
+   * (session.intake{src:{op, id}}, 8.2.4 gaps), the id-unknown write by its writer's hsid (its review handle).
    */
-  paradigmHit(text: string, sessionRepo: string): MarkHit | null {
+  paradigmHit(text: string, sessionRepo: string): MarkHit | ParadigmIdHit | null {
     const fm = this.#load();
     const pm = this.#pmarks();
     const u = pm.unknown.find((w) => w.repo === null || w.repo === sessionRepo);
-    if (u) return { repo: u.repo ?? sessionRepo, path: '.paradigm', markHash: sha(`${u.op}\u0000${u.hsid}`), ...(u.hsid ? { fromHsid: u.hsid } : {}) };
+    if (u) return { repo: u.repo ?? sessionRepo, op: u.op, id: u.hsid, fromHsid: u.hsid };
     const sm = fm.liveFor(sessionRepo).find((m) => paradigmConsumedPath(m.rel));
     if (sm) return { repo: sm.repo, path: sm.rel, markHash: sm.postHash, ...(sm.hsid ? { fromHsid: sm.hsid } : {}) };
     if (typeof text !== 'string' || !text || pm.ids.size === 0) return null;
     for (const [id, w] of pm.ids) {
       if (!containsId(text, id)) continue;
-      return { repo: w.repo ?? sessionRepo, path: '.paradigm', markHash: sha(`${w.op}\u0000${id}`), ...(w.hsid ? { fromHsid: w.hsid } : {}) };
+      return { repo: w.repo ?? sessionRepo, op: w.op, id, ...(w.hsid ? { fromHsid: w.hsid } : {}) };
     }
     return null;
   }
