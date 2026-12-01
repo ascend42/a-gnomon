@@ -90,54 +90,140 @@ export function localHmOf(iso: string): string | null {
 
 /**
  * The latest source a card line names (Aegis requirement 2). A SessionTaint alone names only its cause; #intake's
- * latestView adds the host or server, the subagent and the intake count.
+ * latestView adds the source (host, server, net class, plugin and skill, peer), the subagent, the intake count and the
+ * first intake's time (Luna A6).
  */
 export interface TaintLineSource extends SessionTaint {
   host?: string;
   server?: string;
+  /** bash-network: the net class (contracts NET_CLASSES) */
+  netClass?: string;
+  /** plugin-skill: the plugin and its skill */
+  plugin?: string;
+  skill?: string;
+  /** peer-handoff: who sent it */
+  from?: string;
   subagentType?: string;
   count?: number;
+  /** the first intake's time (the N-form says "since" it) */
+  firstAt?: string;
 }
 
-/** Luna 1 (the one cause table, shared with the GUI chip, note and sheet row): the cause sentence, no full stop. */
+/** Luna §0: a host the contract reserves for "no host" reads as none. */
+const realHost = (h: string | undefined): string | null => (h && h !== 'unknown.invalid' ? h : null);
+
+/**
+ * Luna §0 (the one source table, shared with the GUI's TAINT_CAUSE_WORDS): the PHRASE for what came in, used in the
+ * cause sentence, the card line's "most recently" clause, the up-front line and the outside-text card. Null for the
+ * causes that keep a whole sentence (peer-handoff, loop-origin, inherited).
+ */
+export function intakePhrase(t: TaintLineSource): string | null {
+  const host = realHost(t.host);
+  const from = host ? ` from ${host}` : '';
+  switch (t.cause) {
+    case 'web-fetch': return `a web page${from}`;
+    case 'web-search': return 'web search results';
+    case 'bash-network':
+      switch (t.netClass) {
+        case 'gh-read': return 'text from GitHub through gh';
+        case 'http-client': return `a download${from}`;
+        case 'git-remote': return `a repo fetched${from}`;
+        case 'pkg-registry': return `package details${from}`;
+        default: return `a download${from}`;
+      }
+    case 'mcp-outside': return t.server ? `output from the ${t.server} MCP server` : 'output from an MCP server';
+    case 'plugin-skill': return t.skill && t.plugin ? `the ${t.skill} skill from the ${t.plugin} plugin` : 'a skill from a plugin';
+    case 'local-tool-result': return "a tool's output";
+    case 'skill-template': return "a skill's text";
+    case 'peer-handoff':
+    case 'loop-origin':
+    case 'inherited':
+      return null;
+    default: return 'outside text';
+  }
+}
+
+/** The sentences Luna §0 keeps whole (no phrase): peer, loop, inherited. */
+function keptSentence(t: TaintLineSource): string | null {
+  if (t.cause === 'loop-origin') return 'A loop started this session';
+  if (t.cause === 'inherited') return 'This session continues one that read outside text';
+  if (t.cause === 'peer-handoff') return `This session took a message from ${t.from ?? 'another agent'}`;
+  return null;
+}
+
+/**
+ * Luna §0 / §2 k-line / §4c one-intake rows: the cause sentence of ONE intake, no full stop:
+ * `This session read <phrase> at <hh:mm>`, or `This session's <type> subagent read <phrase> at <hh:mm>`.
+ */
 export function taintCauseSentence(t: TaintLineSource): string {
+  const kept = keptSentence(t);
+  if (kept) return kept;
   const at = localHmOf(t.at);
   const when = at ? ` at ${at}` : '';
-  const from = t.host ? ` from ${t.host}` : '';
-  const where = t.subagentType ? ` in subagent ${t.subagentType}` : '';
-  const of = t.count !== undefined && t.count > 1 ? `, the latest of ${t.count}` : '';
-  const tail = `${when}${where}${of}`;
-  switch (t.cause) {
-    case 'web-fetch': return `This session read a web page${from}${tail}`;
-    case 'web-search': return `This session read web search results${tail}`;
-    case 'peer-handoff': return `This session took a message from another agent${tail}`;
-    case 'loop-origin': return 'A loop started this session';
-    case 'inherited': return 'This session continues one that read outside text';
-    case 'local-tool-result': return `This session read a tool's output${tail}`;
-    case 'skill-template': return `This session read a skill's text${tail}`;
-    case 'bash-network': return `This session read a command's network output${from}${tail}`;
-    case 'mcp-outside': return `This session read ${t.server ? `the ${t.server} server's` : "an MCP server's"} output${tail}`;
-    case 'plugin-skill': return `This session read a plugin skill's text${tail}`;
-    default: return `This session read outside text${tail}`;
-  }
+  const who = t.subagentType ? `This session's ${t.subagentType} subagent` : 'This session';
+  return `${who} read ${intakePhrase(t) ?? 'outside text'}${when}`;
+}
+
+/**
+ * Luna §4c: the card line's lead for the LATEST source. One intake (or a kept sentence): the cause sentence. N intakes:
+ * `This session has read outside text N times since <first hh:mm>, most recently <phrase> at <hh:mm>[ through its <type>
+ * subagent]`.
+ */
+export function taintLineLead(t: TaintLineSource): string {
+  const kept = keptSentence(t);
+  if (kept || t.count === undefined || t.count <= 1) return taintCauseSentence(t);
+  const first = localHmOf(t.firstAt ?? t.at);
+  const at = localHmOf(t.at);
+  const since = first ? ` since ${first}` : '';
+  const when = at ? ` at ${at}` : '';
+  const via = t.subagentType ? ` through its ${t.subagentType} subagent` : '';
+  return `This session has read outside text ${t.count} times${since}, most recently ${intakePhrase(t) ?? 'outside text'}${when}${via}`;
 }
 
 /** What taint changed on one card (Luna 1b). */
 export type TaintCardChange = 'always' | 'read' | 'check' | 'tool' | 'edit';
-// 'edit' (Aegis 3g): a steering file auto-edits would have passed. Words pending Luna's review.
-const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ edit: 'this edit asks first', read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
+// 'edit' (Aegis 3g; Luna directions, steering-file writes): the clause names the file and why it asks, so it goes last
+const CHANGE_WORDS: Readonly<Record<Exclude<TaintCardChange, 'edit'>, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
+
+/** Aegis 3g: the steering edit's clause (`this edit asks first: <file> is read by later sessions in this repo`). */
+export function steeringEditWords(file: string | null | undefined): string {
+  return file ? `this edit asks first: ${file} is read by later sessions in this repo` : 'this edit asks first: the file is read by later sessions in this repo';
+}
 
 /**
- * The kernel's taint line. Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries it, naming
- * the latest source: `<cause sentence>.` on a card taint did not change, and Luna 1b's `<cause sentence>, so <what
- * changed>.` (one or two changes joined by " and ") on one it did. Null only for a clean session.
+ * The kernel's taint line (Luna §4c). Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries
+ * it, naming the latest source: `<lead>.` on a card taint did not change, and `<lead>, so <what changed>.` (8.2.4's
+ * words and order, joined by " and "; the steering edit's clause, which names its file, last) on one it did. Null only
+ * for a clean session.
  */
-export function taintCardLine(t: TaintLineSource | null, changes: readonly TaintCardChange[]): string | null {
+export function taintCardLine(t: TaintLineSource | null, changes: readonly TaintCardChange[], opts: { editFile?: string | null } = {}): string | null {
   if (!t) return null;
-  if (!changes.length) return `${taintCauseSentence(t)}.`;
-  const order: TaintCardChange[] = ['edit', 'read', 'check', 'tool', 'always'];
+  const lead = taintLineLead(t);
+  if (!changes.length) return `${lead}.`;
+  const order: Array<Exclude<TaintCardChange, 'edit'>> = ['read', 'check', 'tool', 'always'];
   const words = order.filter((c) => changes.includes(c)).map((c) => CHANGE_WORDS[c]);
-  return `${taintCauseSentence(t)}, so ${words.join(' and ')}.`;
+  if (changes.includes('edit')) words.push(steeringEditWords(opts.editFile));
+  return `${lead}, so ${words.join(' and ')}.`;
+}
+
+/**
+ * Luna §1 / §2: the stricter rules outside text brings, listing only the passes on now: `Always takes Touch ID or your
+ * password`, then `, and <contained checks> and <reads outside this folder> ask first` (contained checks only in
+ * auto-work; reads outside this folder only while that pass is on).
+ */
+export function taintConsequence(on: { autoWork: boolean; outsideReads: boolean }): string {
+  const asks = [...(on.autoWork ? ['contained checks'] : []), ...(on.outsideReads ? ['reads outside this folder'] : [])];
+  return asks.length ? `Always takes Touch ID or your password, and ${asks.join(' and ')} ask first` : 'Always takes Touch ID or your password';
+}
+
+/**
+ * Luna §1: the up-front line on an intake card (the session is attended, not a loop, has no outside text yet and no
+ * choice was made). MCP adds why its output counts. Allow on the card is Continue; the line never says so.
+ */
+export function upfrontIntakeLine(t: TaintLineSource, on: { autoWork: boolean; outsideReads: boolean }): string {
+  const lead = `Allowing this brings ${intakePhrase(t) ?? 'outside text'} into this session.`;
+  const why = t.cause === 'mcp-outside' && t.server ? ` ${t.server} isn't marked as only reading your machine, so its output counts as outside text.` : '';
+  return `${lead}${why} After that, for the rest of the session, ${taintConsequence(on)}.`;
 }
 
 /** The card's display block with the taint line as the node right after its title (Luna 1b: under the title). */

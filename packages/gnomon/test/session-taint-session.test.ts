@@ -18,7 +18,7 @@ import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { planResume, resumeAfterUpgrade, type ResumeRow } from '../src/kernel/supervisor/resume.js';
 import { SessionSupervisor, TOOL_ID_CAP, WEB_USE_CAP } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
-import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
+import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
 const HUMAN = 'p:abcdefgh/founder';
@@ -76,6 +76,7 @@ function kernel(o: RigOpts = {}) {
     ...(o.workCheck ? { workCheck: o.workCheck as never } : {}),
   });
   live.push(() => children.stopAll('test-end'));
+  live.push(autoContinue(broker as never)); // C5: these tests run after Continue
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
   const approve = (cardId: string, decision: string) => broker.approve(GUI as never, { cardId, decision, decisionSig: sig(cardId, decision) });
   return { rows, sup, broker, gate, approve };
@@ -85,7 +86,7 @@ function rig(o: RigOpts = {}) {
   w = sessionWorld();
   const k = kernel(o);
   const of = (kind: string, hsid?: string) => k.rows.filter((r) => r.kind === kind && (hsid === undefined || r.payload.hsid === hsid));
-  const pending = () => k.broker.cards().filter((c) => c.state === 'pending');
+  const pending = () => k.broker.cards().filter((c) => c.state === 'pending' && c.kind !== 'outside-text');
   const answers = () => trace(w).filter((t) => t.t === 'perm-answer');
   const open = async (steps: unknown[]) => {
     setMode(w, { permissionAsk: { steps, hold: true } });

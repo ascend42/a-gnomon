@@ -3,7 +3,8 @@
  * steer (3b), the Resume card's path cut (4) and the auto-work loosen line (§2).
  */
 import { describe, expect, it } from 'vitest';
-import { localHmOf, taintCardLine, taintCauseSentence, withTaintLine } from '../src/kernel/supervisor/taint.js';
+import { intakePhrase, localHmOf, taintCardLine, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine } from '../src/kernel/supervisor/taint.js';
+import { HELD_RESET_LINE, OUTSIDE_TEXT_VOICE_REFUSED, REWIND_WHY_WORDS, outsideTextAnnounce, outsideTextBody, outsideTextVoiceContinued } from '../src/kernel/supervisor/outside-choice.js';
 import { checkCardLines, cutPaths, STEER_LINE } from '../src/kernel/supervisor/work-check-verb.js';
 import { AUTO_WORK_LOOSEN_LINE, autoWorkLoosenLines } from '../src/kernel/broker/run-mode.js';
 import { controlRig } from './run-mode-helpers.js';
@@ -11,18 +12,53 @@ import { controlRig } from './run-mode-helpers.js';
 const at = '2026-11-30T14:06:00.000Z';
 const hm = localHmOf(at)!;
 
-describe('#session-taint card line (Luna 1b)', () => {
-  it('says the cause and what changed, joined with and; nothing changed ⇒ no line', () => {
+describe('#session-taint card line (Luna 824 taint wording §0, §4c)', () => {
+  const at2 = '2026-11-30T14:21:00.000Z';
+  const hm2 = localHmOf(at2)!;
+  it('one intake: the cause sentence; a changed card says what changed in 8.2.4\'s words and order', () => {
     expect(taintCardLine({ cause: 'web-fetch', at }, ['always', 'read'])).toBe(`This session read a web page at ${hm}, so this read asks first and Always takes Touch ID or your password.`);
     expect(taintCardLine({ cause: 'loop-origin', at }, ['always'])).toBe('A loop started this session, so Always takes Touch ID or your password.');
-    // Aegis requirement 2 (8.2.4 taint arc): every card in a tainted session carries the line, naming the latest source
-    expect(taintCardLine({ cause: 'web-fetch', at }, [])).toBe(`This session read a web page at ${hm}.`);
-    expect(taintCardLine({ cause: 'web-fetch', at, host: 'docs.example.com', subagentType: 'Explore', count: 3 }, ['read'])).toBe(`This session read a web page from docs.example.com at ${hm} in subagent Explore, the latest of 3, so this read asks first.`);
+    // Aegis requirement 2: every card in a tainted session carries the line, naming the latest source
+    expect(taintCardLine({ cause: 'web-fetch', at, host: 'docs.stripe.com', count: 1 }, [])).toBe(`This session read a web page from docs.stripe.com at ${hm}.`);
+    expect(taintCardLine({ cause: 'web-fetch', at, host: 'docs.stripe.com', subagentType: 'Explore', count: 1 }, [])).toBe(`This session's Explore subagent read a web page from docs.stripe.com at ${hm}.`);
     expect(taintCardLine(null, ['always'])).toBeNull();
   });
-  it('every cause has its sentence; an unreadable time drops the clause', () => {
+  it('N intakes: the count since the first, most recently the latest source through its subagent (A6: no "latest of N")', () => {
+    expect(taintCardLine({ cause: 'web-fetch', at: at2, firstAt: at, host: 'docs.example.com', subagentType: 'Explore', count: 3 }, ['read', 'always'])).toBe(`This session has read outside text 3 times since ${hm}, most recently a web page from docs.example.com at ${hm2} through its Explore subagent, so this read asks first and Always takes Touch ID or your password.`);
+    expect(taintCardLine({ cause: 'web-fetch', at: at2, firstAt: at, count: 2 }, [])).not.toContain('latest of');
+  });
+  it('the steering edit names its file and goes last (Aegis 3g; Luna directions)', () => {
+    expect(taintCardLine({ cause: 'web-search', at }, ['edit', 'always'], { editFile: 'CLAUDE.md' })).toBe(`This session read web search results at ${hm}, so Always takes Touch ID or your password and this edit asks first: CLAUDE.md is read by later sessions in this repo.`);
+  });
+  it('§0: one phrase per source; an unknown.invalid host is no host; kept sentences for peer, loop and inherited', () => {
+    const P = (t: Parameters<typeof intakePhrase>[0]) => intakePhrase(t);
+    expect(P({ cause: 'web-fetch', at, host: 'unknown.invalid' })).toBe('a web page');
+    expect(P({ cause: 'web-search', at })).toBe('web search results');
+    expect(P({ cause: 'bash-network', at, netClass: 'gh-read', host: 'github.com' })).toBe('text from GitHub through gh');
+    expect(P({ cause: 'bash-network', at, netClass: 'http-client', host: 'api.example.com' })).toBe('a download from api.example.com');
+    expect(P({ cause: 'bash-network', at, netClass: 'http-client' })).toBe('a download');
+    expect(P({ cause: 'bash-network', at, netClass: 'git-remote', host: 'gitlab.com' })).toBe('a repo fetched from gitlab.com');
+    expect(P({ cause: 'bash-network', at, netClass: 'pkg-registry', host: 'registry.npmjs.org' })).toBe('package details from registry.npmjs.org');
+    expect(P({ cause: 'mcp-outside', at, server: 'browser' })).toBe('output from the browser MCP server');
+    expect(P({ cause: 'mcp-outside', at })).toBe('output from an MCP server');
+    expect(P({ cause: 'plugin-skill', at, plugin: 'acme', skill: 'scrape' })).toBe('the scrape skill from the acme plugin');
     expect(taintCauseSentence({ cause: 'inherited', at })).toBe('This session continues one that read outside text');
+    expect(taintCauseSentence({ cause: 'loop-origin', at })).toBe('A loop started this session');
+    expect(taintCauseSentence({ cause: 'peer-handoff', at, from: 'arky' })).toBe('This session took a message from arky');
     expect(taintCauseSentence({ cause: 'skill-template', at: 'nope' })).toBe("This session read a skill's text");
+  });
+  it('§1: the up-front line lists only the passes on now; MCP says why its output counts', () => {
+    expect(upfrontIntakeLine({ cause: 'web-fetch', at, host: 'docs.stripe.com' }, { autoWork: false, outsideReads: true })).toBe('Allowing this brings a web page from docs.stripe.com into this session. After that, for the rest of the session, Always takes Touch ID or your password, and reads outside this folder ask first.');
+    expect(upfrontIntakeLine({ cause: 'mcp-outside', at, server: 'browser' }, { autoWork: true, outsideReads: true })).toBe("Allowing this brings output from the browser MCP server into this session. browser isn't marked as only reading your machine, so its output counts as outside text. After that, for the rest of the session, Always takes Touch ID or your password, and contained checks and reads outside this folder ask first.");
+    expect(taintConsequence({ autoWork: false, outsideReads: false })).toBe('Always takes Touch ID or your password');
+  });
+  it('§2, §9, §10: the outside-text card body, voice lines and the held-reset line', () => {
+    expect(outsideTextBody('Always takes Touch ID or your password')).toEqual(['If you continue, this session keeps going under stricter rules for the rest of its life: Always takes Touch ID or your password.', "Claude's tool requests wait here until you choose."]);
+    expect(outsideTextAnnounce('billing', 'gnomon', 2)).toBe('billing read outside text. Say “gnomon approve card 2” to continue. To rewind or restart, use the screen.');
+    expect(outsideTextVoiceContinued('billing')).toBe('Continued billing. The stricter rules stay for this session.');
+    expect(OUTSIDE_TEXT_VOICE_REFUSED).toBe('Rewind and restart need your hand on the screen.');
+    expect(HELD_RESET_LINE).toBe("Not run: the human chose to restart this session without the outside text. Don't retry; Gnomon stops this session once the new one starts.");
+    expect(REWIND_WHY_WORDS.off).toBe("this Claude Code can't start a conversation partway");
   });
   it('puts the line right under the title node', () => {
     const b = withTaintLine({ type: 'Box', children: [{ type: 'Text', text: 'T' }, { type: 'Text', text: 'x' }] }, 'L');

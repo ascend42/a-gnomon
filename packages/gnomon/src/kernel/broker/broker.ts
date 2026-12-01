@@ -77,7 +77,7 @@ import {
   type RefusalData,
   type RefusalGate,
 } from '@a-company/gnomon-contracts';
-import { canonicalJson } from '@a-company/gnomon-contracts';
+import { canonicalJson, voiceDecisionCheck } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
 import { answerDigest, decisionMessage, usesDecisionV2, type KeyRing, type Signer } from '../log/signer.js';
 import { consumeBoundPresence, PresenceToken, presenceBindingDigest, requestPresence, type PresenceBinding, type PresencePurpose } from '../identity/presence.js';
@@ -93,6 +93,7 @@ import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from '
 import { SESSION_DISARM_REASON } from './arm-custody.js';
 import { simpleArgv } from '../supervisor/shell-readonly.js';
 import { prefixRefusal, shownPrefixWords } from '../supervisor/prefix-policy.js';
+import { OUTSIDE_TEXT_VOICE_REFUSED } from '../supervisor/outside-choice.js';
 import type { HelperSessionCause } from '../identity/helper.js';
 
 /** A refusal thrown by the broker (reasons are registered refusal reasons; scanned by test/refusal-reasons.test.ts). */
@@ -429,7 +430,8 @@ export const PROMPT_COOLDOWN_MS = 3_000;
 
 /** L2: a prompt refused by the rate limit (nothing was shown); passes through the presence error mapping unchanged. */
 export class PromptRateLimited extends RefusedError {}
-const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token'];
+// #outside-text-choice: the outside-text card never expires (it leaves with its session)
+const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text'];
 
 export interface BrokerOptions {
   kernel: Signer;
@@ -849,7 +851,13 @@ export class ApprovalBroker {
     };
     const voiceHandOnly = (): RefusedError => fail('FORBIDDEN', 'voice-hand-only', 'this card is decided by hand only, never by voice (§14.7: the claude-binary re-pin)', { gate: 'voice' });
     // TD-2026-10-23-939: voice never approves anything, whatever turn raised the card (no voice-origin card variant remains)
-    if (ctx.principalClass === 'voice') throw handOnly() ? voiceHandOnly() : voiceApproveRefusal();
+    // #outside-text-choice (decision 8): the ONE exception, Continue on an outside-text card (it loosens nothing)
+    if (ctx.principalClass === 'voice') {
+      const id = params !== null && typeof params === 'object' ? (params as { cardId?: unknown }).cardId : undefined;
+      const rec = typeof id === 'string' ? this.#cards.get(id) : undefined;
+      if (rec && String(rec.card.kind) === 'outside-text') return this.#voiceOutsideText(ctx, params as Record<string, unknown>, rec);
+      throw handOnly() ? voiceHandOnly() : voiceApproveRefusal();
+    }
     if (ctx.principalClass !== 'human') throw fail('FORBIDDEN', 'matrix', `approve is human-only; a ${ctx.principalClass} principal never decides a card (B4)`);
     if (params === null || typeof params !== 'object' || Array.isArray(params)) throw fail('BAD_REQUEST', 'bad-params', 'approve takes {cardId, decision, note?, decisionSig}');
     const p = params as Record<string, unknown>;
@@ -1177,6 +1185,37 @@ export class ApprovalBroker {
     } finally {
       prepared?.release();
     }
+  }
+
+  /**
+   * #outside-text-choice (decision 8; Luna §9): voice may answer Continue on an outside-text card, and nothing else.
+   * Continue loosens nothing (the held requests then take the normal path), so it takes no presence and no decisionSig;
+   * the row says so (via voice, presence voice-armed, an empty decisionSig). Rewind and Checkpoint restore passes, so
+   * they are refused FORBIDDEN voice-hand-only (Aegis requirement 6). The voice principal must be the session owner's
+   * (same principal root as the card's requester). Log before effect; one terminal outcome, as #approve.
+   */
+  async #voiceOutsideText(ctx: DecideContext, p: Record<string, unknown>, r: CardRecord): Promise<CardV1> {
+    const cardId = r.card.cardId;
+    const decision = typeof p.decision === 'string' ? p.decision : '';
+    const flags = (r.card.flags ?? []) as string[];
+    const ok = voiceDecisionCheck('reversible', 'outside-text', decision, flags);
+    if (!ok.ok || decision !== 'continue') throw fail('FORBIDDEN', 'voice-hand-only', OUTSIDE_TEXT_VOICE_REFUSED, { gate: 'voice', cardId });
+    const rootOf = (x: string): string => x.split('/')[0] ?? x;
+    if (rootOf(ctx.principal) !== rootOf(String(r.card.requestedBy))) throw fail('FORBIDDEN', 'matrix', "voice decides only its own human's cards", { gate: 'voice', cardId });
+    if (r.outcome || r.claim || r.card.state !== 'pending' || !isCardDecidable(r.card, decision)) throw fail('BAD_REQUEST', 'bad-params', `card ${cardId} is no longer pending`, { cardId, state: String(r.card.state) });
+    r.claim = decision;
+    const card = r.card;
+    try {
+      await this.#o.log('approval.decide', { cardId, decision, by: ctx.principal, decisionSig: '', presence: 'voice-armed', via: 'voice', connId: ctx.connId, contentHash: card.contentHash }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) });
+      if (r.effect) await r.effect(decision, { token: null, rootSig: null, connId: ctx.connId, decisionSig: '', presence: 'voice-armed' });
+    } catch (err) {
+      delete r.claim;
+      throw err;
+    }
+    r.card = { ...card, state: 'decided', decidedBy: ctx.principal, decidedAt: new Date(this.#clock()).toISOString(), decisionSig: '', presence: 'voice-armed' as CardV1['presence'], via: 'voice' as CardV1['via'] };
+    delete r.claim;
+    this.#settle(r, decision);
+    return r.card;
   }
 
   async #decideAndApply(

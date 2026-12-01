@@ -18,7 +18,7 @@ import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } fro
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
-import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
+import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
 const HUMAN = 'p:abcdefgh/founder';
@@ -61,10 +61,11 @@ function rig(o: Opts = {}) {
     ...o,
   });
   live.push(() => children.stopAll('test-end'));
+  live.push(autoContinue(broker as never)); // C5: these tests run after Continue
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
   const approve = (cardId: string, decision: string) => broker.approve(GUI as never, { cardId, decision, decisionSig: sig(cardId, decision) });
   const of = (kind: string, hsid: string) => rows.filter((r) => r.kind === kind && r.payload.hsid === hsid);
-  const pending = () => broker.cards().filter((c) => c.state === 'pending');
+  const pending = () => broker.cards().filter((c) => c.state === 'pending' && c.kind !== 'outside-text');
   const open = async (steps: unknown[]) => {
     setMode(w, { permissionAsk: { steps, hold: true } });
     const s = await sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
@@ -170,7 +171,8 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
       ['toolu_s2', { kind: 'skill', plugin: 'other-plug', skill: 'x' }],
     ]);
     // both intakes precede the card the next request raised (FIFO: taint before the next can_use_tool)
-    const idx = (k: string) => r.rows.findIndex((x) => x.kind === k);
+    // (C5: the outside-text card the first intake raised is not "the card the next request raised")
+    const idx = (k: string) => r.rows.findIndex((x) => x.kind === k && (x.payload.card as { kind?: string } | undefined)?.kind !== 'outside-text');
     expect(r.rows.lastIndexOf(r.of('session.intake', s.hsid)[1]!)).toBeLessThan(idx('approval.request'));
   }, 30_000);
 

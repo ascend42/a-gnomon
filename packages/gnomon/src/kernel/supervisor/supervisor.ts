@@ -138,8 +138,9 @@ import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRef
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
 import { ruleRepoKeysOf } from './repo-identity.js';
-import { markTaint, resultTaints, taintCardLine, taintCauseOf, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
-import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
+import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
+import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
+import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
 import { bashSrcOf, causeOfSrc, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
@@ -396,6 +397,11 @@ export interface SupervisorOptions {
    * or a throw ⇒ an empty ledger (the taint itself is priorTaint's).
    */
   priorOutside?: (uuid: string) => FoldedOutside | null;
+  /**
+   * #outside-text-choice (C7 fills it from probe p-rewind-at): the rewind mode the kernel can run. Absent, 'off' or a
+   * throw ⇒ rewind is unavailable (rewindWhy 'off') and the outside-text card leaves its Rewind key out.
+   */
+  rewindMode?: () => 'cli' | 'sdk-fork' | 'replay' | 'off';
   /** #intake (§3b): the HEAD sha of `cwd`, read once at the first intake for rewind.anchor{head}. Absent ⇒ git rev-parse. */
   headOf?: (cwd: string) => Promise<string | null>;
   /** TD-2026-11-29-483 (#first-party-reads): other Gnomon repo roots an outside Read/Glob/Grep may pass under (absent ⇒ the live sessions' roots) */
@@ -641,8 +647,24 @@ interface Session {
    * tainted session carries the line (Aegis requirement 2); only a changed one is counted.
    */
   cardsChanged: number;
-  /** C5 (#outside-text-choice) owns this; #intake only reads it into the ledger (null: never asked) */
+  /**
+   * #outside-text-choice (C5, arky-plan §2): the session's one choice on outside text. null: never asked; pending: the
+   * outside-text card waits and every can_use_tool is held; continue: the session goes on under the stricter rules;
+   * reset: the human chose Rewind or Checkpoint (C6 / C7 run it; requests are denied held-reset meanwhile).
+   */
   taintChoice?: 'pending' | 'continue' | 'reset' | null;
+  /** #outside-text-choice (§2c): can_use_tool requests held while the choice is pending, in arrival order */
+  held?: Array<Extract<AdapterEvent, { kind: 'permission-request' }>>;
+  /** #outside-text-choice: set at Continue until the release task runs, so requests queued before it are held too */
+  heldRelease?: boolean;
+  /** #outside-text-choice: the outside-text card (cardId null while its raise is in flight) */
+  taintCard?: { cardId: string | null; at: string; intakeId: string } | null;
+  /** #outside-text-choice (§2a): up-front intake cards the human allowed, tool_use id → card id (the first Allow wins) */
+  upfrontAllowed?: Map<string, string>;
+  /** #outside-text-choice: the reset the human chose (C6 / C7 read it) */
+  resetVia?: 'rewind' | 'checkpoint';
+  /** #wire's stdout queue: a release of held requests runs in line order */
+  enqueue?: (f: () => Promise<void>) => void;
   /**
    * #mod-tool-bridge: each outstanding turn's kernel-stamped origin, kept in LOCKSTEP with turnIds (pushed, spliced and
    * cleared with it), so a bridge call is stamped `voice` or `bridge` from the turn it runs in.
@@ -784,7 +806,12 @@ interface PendingPermission {
   toolUseId: string | null;
   /** why the entry was closed before its card existed (a cancel / duplicate / exit during the raise): the expire `why` */
   closedWhy?: string;
+  /** #outside-text-choice (§2a): this card carried the up-front line; its Allow is Continue when its result taints */
+  upfront?: true;
 }
+
+/** #outside-text-choice (§2a): the most up-front Allows remembered until one's result taints */
+const UPFRONT_ALLOWED_CAP = 64;
 
 const WIRE: Record<SessionRefusalCode, RefusalCode> = {
   claude_version: 'UNSUPPORTED',
@@ -1618,6 +1645,7 @@ export class SessionSupervisor {
           if (pending < QUEUE_LOW && out?.isPaused() && s.state !== 'exited') out.resume();
         });
     };
+    s.enqueue = queue; // #outside-text-choice: a release of held requests runs in line order
     out?.setEncoding('utf8');
     out?.on('data', (chunk: string) => {
       split.push(chunk, (line) => {
@@ -2154,7 +2182,7 @@ export class SessionSupervisor {
     };
     ledgerAdd(s.outside, row);
     const anchor: RewindAnchor | null = s.rewindAnchor === null ? (s.rewindAnchor = { ...place.point, at: now }) : null;
-    this.#intakeChoice(s, row);
+    const ask = this.#intakeChoice(s, row);
     return (async () => {
       if (first) await this.#taintRow(s, cause, at);
       await this.#o.log('session.intake', row as unknown as Record<string, unknown>, { session: s.hsid }).catch(() => undefined);
@@ -2163,15 +2191,156 @@ export class SessionSupervisor {
         if (head) anchor.head = head;
         await this.#o.log('rewind.anchor', { hsid: s.hsid, uuid: s.uuid, ...(anchor.messageUuid ? { messageUuid: anchor.messageUuid } : {}), chainDigest: anchor.chainDigest, ...(head ? { head } : {}) }, { session: s.hsid }).catch(() => undefined);
       }
+      // #outside-text-choice: the card follows its intake's rows (the hold began synchronously, above)
+      if (ask) await this.#raiseOutsideText(s, row).catch(() => undefined);
     })();
   }
 
   /**
-   * C5 hook (#outside-text-choice, arky-plan §2b): called SYNCHRONOUSLY inside #intake, in the same tick as the flag, so
-   * the choice state (taintChoice = 'pending') is set before the next queued line. A no-op until C5 lands.
+   * #outside-text-choice (arky-plan §2a, §2b): called SYNCHRONOUSLY inside #intake, in the same tick as the flag, so the
+   * choice state is set before the next queued line. At most once per session:
+   *   - loop sessions and sessions tainted at spawn (loop-origin, inherited) are never asked;
+   *   - an intake whose tool_use came from an up-front card the human allowed is Continue (via card, the first Allow's
+   *     card id): taint.choice{continue, via:'card', cardId}, and no prompt follows (G-TNT-15);
+   *   - otherwise taintChoice = 'pending' NOW (requests from here on are held) and true is returned: #intake raises the
+   *     outside-text card right after this intake's rows.
    */
-  #intakeChoice(_s: Session, _row: IntakeRow): void {
-    /* C5 */
+  #intakeChoice(s: Session, row: IntakeRow): boolean {
+    if ((s.taintChoice ?? null) !== null || s.loopOrigin !== undefined) return false;
+    if (s.taint && (s.taint.cause === 'loop-origin' || s.taint.cause === 'inherited')) return false;
+    const up = s.upfrontAllowed;
+    if (up && row.toolUseId !== undefined && up.has(row.toolUseId)) {
+      const cardId = up.values().next().value as string;
+      s.taintChoice = 'continue';
+      s.upfrontAllowed = undefined;
+      void this.#o.log('taint.choice', { hsid: s.hsid, choice: 'continue', via: 'card', cardId }, { session: s.hsid }).catch(() => undefined);
+      return false;
+    }
+    s.taintChoice = 'pending';
+    s.upfrontAllowed = undefined;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    return true;
+  }
+
+  /** #outside-text-choice (§2a): the source an intake-class request would bring in, or null (not intake-class) */
+  #upfrontSrc(s: Session, ev: Extract<AdapterEvent, { kind: 'permission-request' }>): { cause: TaintCause; src: IntakeSrc } | null {
+    const web = taintCauseOf(ev.toolName);
+    if (web) {
+      const src = (ev.toolUseId !== null ? s.intakeSrcs.get(ev.toolUseId) : undefined) ?? webToolSrcOf(ev.toolName, ev.input);
+      return src ? { cause: web, src } : null;
+    }
+    const held = ev.toolUseId !== null ? s.intakeSrcs.get(ev.toolUseId) : undefined;
+    if (ev.toolName === 'Bash' && held?.kind === 'bash') return { cause: 'bash-network', src: held };
+    if (held?.kind === 'skill') return { cause: 'plugin-skill', src: held };
+    const parts = mcpToolParts(ev.toolName);
+    if (parts && this.#mcpOutside(s, parts.server) !== 'no') return { cause: 'mcp-outside', src: mcpSrcOf(parts) };
+    return null;
+  }
+
+  /** #outside-text-choice: rewind's state for the card and status (C7 owns the probe; no anchor ⇒ no-anchor, else off) */
+  #rewindState(s: Session): { rewind: 'available' } | { rewind: 'unavailable'; why: RewindWhy } {
+    if (s.rewindAnchor === null) return { rewind: 'unavailable', why: 'no-anchor' };
+    let mode: string = 'off';
+    try {
+      mode = this.#o.rewindMode?.() ?? 'off';
+    } catch {
+      mode = 'off';
+    }
+    return mode === 'off' ? { rewind: 'unavailable', why: 'off' } : { rewind: 'available' };
+  }
+
+  /**
+   * #outside-text-choice (§2b, Luna §2): raise the outside-text card. Kernel-owned (requested by the session, detail
+   * by:'gnomon'), session-bound, never expires (broker NEVER_EXPIRE). Rewind is left out when unavailable, with rewindWhy.
+   * A raise that fails (no broker) leaves no prompt: the choice goes back to null and the held requests are released,
+   * so the next intake asks again (the taint clamp stays on either way).
+   */
+  async #raiseOutsideText(s: Session, row: IntakeRow): Promise<void> {
+    const b = this.#o.broker;
+    const rw = this.#rewindState(s);
+    const decisions = rw.rewind === 'available' ? (['continue', 'rewind', 'checkpoint'] as const) : (['continue', 'checkpoint'] as const);
+    const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+    const mode = this.#modeTransition(s, repoKey);
+    const lines = [OUTSIDE_TEXT_TITLE, `${taintCauseSentence(viewOfRow(row))}.`, ...outsideTextBody(taintConsequence({ autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' })), ...(rw.rewind === 'unavailable' ? [`Rewind isn't available here: ${REWIND_WHY_WORDS[rw.why]}.`] : [])];
+    const detail = { op: 'outside-text', hsid: s.hsid, intakeId: row.intakeId, cause: row.cause, at: row.at, by: 'gnomon', rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), voice: 'continue-only' };
+    let cardId: string | null = null;
+    try {
+      if (b && typeof b.decisionOf === 'function') cardId = (await b.raise({ kind: 'outside-text', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, decisions: decisions as never })).cardId;
+    } catch {
+      cardId = null;
+    }
+    if (s.taintChoice !== 'pending' || s.taintCard?.intakeId !== row.intakeId) {
+      if (cardId) await b?.expire?.(cardId, 'answered').catch(() => false);
+      return;
+    }
+    if (!cardId || !b) {
+      s.taintChoice = null;
+      s.taintCard = null;
+      this.#releaseHeld(s);
+      return;
+    }
+    s.taintCard.cardId = cardId;
+    const id = cardId;
+    void b.decisionOf!(id).then(
+      (d) => this.#decideOutsideText(s, id, d),
+      () => undefined,
+    ).catch(() => undefined);
+  }
+
+  /**
+   * #outside-text-choice (§2b–2d): the human's (or voice's Continue) decision on the outside-text card. Continue writes
+   * taint.choice{continue, via:'prompt'} and releases the held requests in order through #onPermission. Rewind or
+   * Checkpoint writes taint.choice{rewind|checkpoint, via:'prompt'}, denies the held requests (HELD_RESET_LINE, why
+   * held-reset) and hands the session to the C6 / C7 hooks; the session stays held. Anything else (expired with the
+   * session) changes nothing.
+   */
+  async #decideOutsideText(s: Session, cardId: string, d: string): Promise<void> {
+    if (s.taintChoice !== 'pending' || s.taintCard?.cardId !== cardId) return;
+    if (d === 'continue') {
+      s.taintChoice = 'continue';
+      s.taintCard = null;
+      await this.#o.log('taint.choice', { hsid: s.hsid, choice: 'continue', via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
+      this.#releaseHeld(s);
+      return;
+    }
+    if (d === 'rewind' || d === 'checkpoint') {
+      s.taintChoice = 'reset';
+      s.taintCard = null;
+      s.resetVia = d;
+      await this.#o.log('taint.choice', { hsid: s.hsid, choice: d, via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
+      const held = (s.held ?? []).splice(0);
+      for (const ev of held) await this.#write(s, drv.denyLine(ev.requestId, HELD_RESET_LINE), { answer: 'deny', requestId: ev.requestId, why: HELD_RESET_WHY });
+      if (d === 'rewind') await this.#resetRewind(s);
+      else await this.#resetCheckpoint(s);
+    }
+  }
+
+  /** #outside-text-choice (§2c): release the held requests in order, through the normal #onPermission, in line order */
+  #releaseHeld(s: Session): void {
+    s.heldRelease = true;
+    const run = async (): Promise<void> => {
+      s.heldRelease = false;
+      const held = (s.held ?? []).splice(0);
+      for (const ev of held) await this.#onPermission(s, ev);
+    };
+    if (s.enqueue) s.enqueue(run);
+    else void run().catch(() => undefined);
+  }
+
+  /**
+   * C7 hook (#outside-text-choice → rewind, arky-plan §3): the human chose `Rewind to before it came in`. The session
+   * stays held (taintChoice 'reset'; new requests are denied held-reset) until C7 forks it and stops this one.
+   */
+  async #resetRewind(s: Session): Promise<void> {
+    process.emitWarning(`TODO(C7): rewind is not built yet; session ${s.hsid} stays held`, { code: 'GNOMON_TODO_RESET' });
+  }
+
+  /**
+   * C6 hook (#outside-text-choice → checkpoint, arky-plan §4): the human chose `Restart from a checkpoint`. The session
+   * stays held until C6 asks for the checkpoint, raises the session-reset card and starts the new session.
+   */
+  async #resetCheckpoint(s: Session): Promise<void> {
+    process.emitWarning(`TODO(C6): restart from a checkpoint is not built yet; session ${s.hsid} stays held`, { code: 'GNOMON_TODO_RESET' });
   }
 
   /** #intake (§3b): the HEAD sha, read once per first intake; unreadable ⇒ null (the anchor row leaves head out) */
@@ -2248,6 +2417,27 @@ export class SessionSupervisor {
       await this.#o.broker?.suspect?.('duplicate-request-id', { hsid: s.hsid, requestId, cardId: dup.cardId }, s.hsid).catch(() => undefined);
       if (dup.cardId) await this.#o.broker?.expire?.(dup.cardId, 'duplicate-request-id').catch(() => false);
       await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
+      return;
+    }
+    // #outside-text-choice (§2c, ^outside-text-choice): while the choice waits, EVERY request is held in order: no pass is
+    // evaluated, no card raised (auto-edits, read-only Bash, rules, kernel verbs and gnomon_check included)
+    const heldIdx = s.held?.findIndex((h) => h.requestId === requestId) ?? -1;
+    if (heldIdx >= 0) {
+      // a requestId reused while held: deny both, never pick one
+      s.held!.splice(heldIdx, 1);
+      await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
+      return;
+    }
+    if (s.taintChoice === 'pending' || s.heldRelease === true) {
+      if ((s.held?.length ?? 0) >= MAX_PENDING_PERMISSIONS) {
+        await this.#write(s, drv.denyLine(requestId, 'Denied: no approval surface could take this request.'), { answer: 'deny', requestId, why: 'pending-cap' });
+        return;
+      }
+      (s.held ??= []).push(ev);
+      return;
+    }
+    if (s.taintChoice === 'reset') {
+      await this.#write(s, drv.denyLine(requestId, HELD_RESET_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY });
       return;
     }
     // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result
@@ -2499,12 +2689,18 @@ export class SessionSupervisor {
     const taintChanges: TaintCardChange[] = [...(steerHeld && autoEdits ? (['edit'] as const) : []), ...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
     // Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries the line, naming the latest source;
     // the "so this read asks first" words stay where taint changed the card, and only those cards are counted
-    const taintLine = taintCardLine(this.#taintView(s), taintChanges);
+    const editFile = steerHeld && editPass0?.ok && editPass0.path !== undefined && editPass0.root !== undefined ? path.relative(editPass0.root, editPass0.path).split(path.sep).join('/') : null;
+    const taintLine = taintCardLine(this.#taintView(s), taintChanges, { editFile });
     if (taintLine && taintChanges.length) {
       s.cardsChanged++;
       s.outside.cardsChanged[plan.cardKind] = (s.outside.cardsChanged[plan.cardKind] ?? 0) + 1;
     }
-    const carded = taintLine ? { ...raised, lines: [raised.lines[0] ?? '', taintLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, taintLine) } : raised;
+    // #outside-text-choice (§2a, Luna §1): an intake-class card on a clean, attended, non-loop session with no choice yet
+    // carries the up-front line; its Allow is Continue (written when its result taints, in #intakeChoice)
+    const upSrc = taintLine === null && loopBy === null && s.taint === null && (s.taintChoice ?? null) === null && plan.cardKind === 'permission' ? this.#upfrontSrc(s, ev) : null;
+    const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), { autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' }) : null);
+    if (upSrc) entry.upfront = true;
+    const carded = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -2560,6 +2756,11 @@ export class SessionSupervisor {
       }
     }
     if (e.cardKind === 'plan' && decision === 'approve-plan') s.planApproved = true; // manual: writes and exec may now raise cards
+    // #outside-text-choice (§2a): an up-front card's Allow is Continue once its result taints (the first Allow wins)
+    if (e.upfront && e.cardId && e.toolUseId !== null && (decision === 'allow' || decision === 'always') && (s.taintChoice ?? null) === null) {
+      const m = (s.upfrontAllowed ??= new Map());
+      if (m.size < UPFRONT_ALLOWED_CAP) m.set(e.toolUseId, e.cardId);
+    }
     const a = e.cardKind ? answerFor(e.cardKind, decision, note) : { behavior: 'deny' as const, message: 'Denied.' };
     const line = a.behavior === 'allow' ? drv.allowLine(requestId, e.input) : drv.denyLine(requestId, a.message);
     await this.#write(s, line, { answer: a.behavior, requestId, cardId: e.cardId, decision });
@@ -2587,6 +2788,11 @@ export class SessionSupervisor {
     s.pending.clear();
     for (const e of all) e.closedWhy = why;
     for (const e of all) if (e.cardId) await this.#o.broker?.expire?.(e.cardId, why).catch(() => false);
+    // #outside-text-choice: the outside-text card is session-bound; held requests die with the session (nothing written)
+    const oc = s.taintCard?.cardId ?? null;
+    s.taintCard = null;
+    s.held = [];
+    if (oc) await this.#o.broker?.expire?.(oc, why).catch(() => false);
   }
 
   async #watch(s: Session): Promise<void> {
@@ -3198,13 +3404,19 @@ export class SessionSupervisor {
   /** #intake (8.2.4 taint arc §5): a live session's small ledger for status.runModes.sessions[].outside (null: clean) */
   outsideOf(hsid: string): Record<string, unknown> | null {
     const s = this.#sessions.get(hsid);
-    return s ? smallOutside(s.outside, s.taint, { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0 }) : null;
+    return s ? smallOutside(s.outside, s.taint, this.#outsideExtras(s)) : null;
   }
 
   /** #intake: a live session's full ledger (request.session.outside); undefined when the session is not live here */
   outsideLedgerOf(hsid: string): Record<string, unknown> | undefined {
     const s = this.#sessions.get(hsid);
-    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0 }) : undefined;
+    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, this.#outsideExtras(s)) : undefined;
+  }
+
+  /** #outside-text-choice: the ledger's choice facts (status shows `waiting for your choice` from choice + held) */
+  #outsideExtras(s: Session): OutsideExtras {
+    const rw = this.#rewindState(s);
+    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' ? { held: s.held?.length ?? 0 } : {}) };
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {

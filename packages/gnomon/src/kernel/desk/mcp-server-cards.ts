@@ -89,13 +89,14 @@ export const MCP_OUTSIDE_CARD_TTL_MS = 10 * 60_000;
 export const MCP_OUTSIDE_REFUSALS = Object.freeze(['platform', 'bad-id', 'first-party', 'not-found', 'problem', 'remote', 'not-listed', 'changed'] as const);
 export type McpOutsideRefusal = (typeof MCP_OUTSIDE_REFUSALS)[number];
 const OUTSIDE_REFUSAL_TEXT: Readonly<Record<McpOutsideRefusal, string>> = Object.freeze({
-  platform: 'marking a server local-only is not offered on Windows yet',
+  platform: 'marking a server is not on Windows yet',
   'bad-id': 'its id cannot be recorded',
   'first-party': 'the Paradigm MCP is first-party: it never counts as outside text',
   'not-found': 'no such server in your Claude Code config now (status.mcp lists them)',
   problem: 'its declaration has a problem',
   remote: 'a remote (http or sse) server reads from the network by definition, so it can never be marked local-only',
-  'not-listed': 'Gnomon has not listed its tools since it started, so it cannot bind what you would mark: open a local session that uses it, then ask again',
+  // Luna 824 taint wording §8a
+  'not-listed': "Gnomon hasn't listed its tools since it started, so there's nothing to bind a mark to yet. Open a session that uses it, then mark it.",
   changed: 'the server changed while the card was open: ask again',
 });
 /** #mcp-outside: the mark card's words. */

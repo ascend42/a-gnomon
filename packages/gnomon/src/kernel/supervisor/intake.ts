@@ -243,22 +243,36 @@ export interface TaintView {
   at: string;
   host?: string;
   server?: string;
+  netClass?: string;
+  plugin?: string;
+  skill?: string;
+  from?: string;
   subagentType?: string;
-  /** intakes so far (the card says "the latest of N" past one) */
+  /** intakes so far (the card line's N-form past one) */
   count?: number;
+  /** the first intake's time */
+  firstAt?: string;
 }
 
-export function latestView(l: OutsideLedgerState, fallback: { cause: TaintCause; at: string } | null): TaintView | null {
-  const row = l.lastRow;
-  if (!row) return fallback ? { cause: fallback.cause, at: fallback.at } : null;
+/** Luna §0 (A6): one intake row as the words' source (the src kind's names; never the query or a URL). */
+export function viewOfRow(row: Pick<IntakeRow, 'cause' | 'at' | 'subagentType' | 'src'>): TaintView {
   const s = row.src;
   return {
     cause: row.cause, at: row.at,
     ...(s.kind === 'web' && s.host !== UNKNOWN_HOST ? { host: s.host } : s.kind === 'bash' && s.host ? { host: s.host } : {}),
     ...(s.kind === 'mcp' ? { server: s.server } : {}),
+    ...(s.kind === 'bash' ? { netClass: s.class } : {}),
+    ...(s.kind === 'skill' ? { plugin: s.plugin, skill: s.skill } : {}),
+    ...(s.kind === 'peer' ? { from: s.from } : {}),
     ...(row.subagentType ? { subagentType: row.subagentType } : {}),
-    count: l.count,
   };
+}
+
+export function latestView(l: OutsideLedgerState, fallback: { cause: TaintCause; at: string } | null): TaintView | null {
+  const row = l.lastRow;
+  if (!row) return fallback ? { cause: fallback.cause, at: fallback.at } : null;
+  const first = l.rows[0]?.at ?? fallback?.at;
+  return { ...viewOfRow(row), count: l.count, ...(first ? { firstAt: first } : {}) };
 }
 
 /** Extra facts other chunks fill (C4 written/steers, C5 choice, C7 rewind); absent ⇒ the 8.2.4 C2 defaults. */
@@ -267,6 +281,10 @@ export interface OutsideExtras {
   steers?: number;
   choice?: 'pending' | 'continue' | 'reset' | null;
   rewind?: 'available' | 'unavailable' | 'refused';
+  /** #outside-text-choice (Luna A2): why rewind is unavailable or refused */
+  rewindWhy?: 'off' | 'no-anchor' | 'transcript-changed';
+  /** #outside-text-choice: requests held while the choice is pending (present only then) */
+  held?: number;
 }
 
 /** status.runModes.sessions[].outside: the small shape (validateSessionOutside). Null for a clean session. */
@@ -282,6 +300,8 @@ export function smallOutside(l: OutsideLedgerState, taint: { at: string } | null
     steers: x.steers ?? 0,
     choice: x.choice ?? null,
     rewind: x.rewind ?? 'unavailable',
+    ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
+    ...(x.choice === 'pending' && x.held !== undefined ? { held: x.held } : {}),
   };
 }
 
@@ -298,6 +318,8 @@ export function fullOutside(hsid: string, l: OutsideLedgerState, taint: { cause:
     steers: [],
     choice: x.choice ?? null,
     rewind: x.rewind ?? 'unavailable',
+    ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
+    ...(x.choice === 'pending' && x.held !== undefined ? { held: x.held } : {}),
   };
 }
 

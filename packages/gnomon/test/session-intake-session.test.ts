@@ -17,7 +17,7 @@ import { KeyRing, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
-import { sessionWorld, setMode, waitFor, type SessionWorld } from './session-helpers.js';
+import { autoContinue, sessionWorld, setMode, waitFor, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
 const HUMAN = 'p:abcdefgh/founder';
@@ -57,8 +57,9 @@ function rig() {
     },
   });
   live.push(() => children.stopAll('test-end'));
+  live.push(autoContinue(broker as never)); // C5: these tests run after Continue
   const of = (kind: string, hsid: string) => rows.filter((r) => r.kind === kind && r.payload.hsid === hsid);
-  const pending = () => broker.cards().filter((c) => c.state === 'pending');
+  const pending = () => broker.cards().filter((c) => c.state === 'pending' && c.kind !== 'outside-text');
   const open = async (steps: unknown[]) => {
     setMode(w, { permissionAsk: { steps, hold: true } });
     const s = await sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
@@ -110,7 +111,7 @@ describe.skipIf(!SANDBOX_OK)('#intake: the Claude lane (G-TNT-14, the anchor, th
     // the small ledger is the contract's shape
     const small = r.sup.outsideOf(s.hsid)!;
     expect(validateSessionOutside(small)).toEqual([]);
-    expect(small).toMatchObject({ intakes: 3, first: [{ cause: 'web-fetch', host: 'docs.example.com', via: 'main' }, { cause: 'web-fetch', host: 'docs.example.com', via: 'main' }, { cause: 'web-search', via: 'main' }], choice: null });
+    expect(small).toMatchObject({ intakes: 3, first: [{ cause: 'web-fetch', host: 'docs.example.com', via: 'main' }, { cause: 'web-fetch', host: 'docs.example.com', via: 'main' }, { cause: 'web-search', via: 'main' }], choice: 'continue' }); // C5: autoContinue answered the outside-text card
     const full = r.sup.outsideLedgerOf(s.hsid)!;
     expect((full.intakes as unknown[]).length).toBe(3);
   }, 30_000);
@@ -159,9 +160,9 @@ describe.skipIf(!SANDBOX_OK)('#intake: the Claude lane (G-TNT-14, the anchor, th
     const askCard = r.pending().find((c) => c.kind === 'ask-user')!;
     const writeCard = r.pending().find((c) => c.kind === 'permission')!;
     const askText = JSON.stringify(askCard.block);
-    expect(askText).toMatch(/This session read a web page from api\.example\.org at \d\d:\d\d, the latest of 2\./);
+    expect(askText).toMatch(/This session has read outside text 2 times since \d\d:\d\d, most recently a web page from api\.example\.org at \d\d:\d\d\./); // Luna §4c
     expect(askText).not.toContain(', so ');
-    expect(JSON.stringify(writeCard.block)).toMatch(/from api\.example\.org at \d\d:\d\d, the latest of 2, so Always takes Touch ID or your password\./);
+    expect(JSON.stringify(writeCard.block)).toMatch(/most recently a web page from api\.example\.org at \d\d:\d\d, so Always takes Touch ID or your password\./);
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ intakes: 2, cards: 1 });
     expect(r.sup.outsideLedgerOf(s.hsid)!.cards).toEqual({ total: 1, byKind: { permission: 1 } });
   }, 30_000);
