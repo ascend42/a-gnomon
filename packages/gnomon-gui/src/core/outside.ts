@@ -34,6 +34,8 @@ export interface IntakeSrcView {
   skill?: string;
   from?: string;
   path?: string;
+  /** 8.2.4 gaps: a Paradigm-id intake (src kind file, via paradigm) names the entry's id, never a path */
+  id?: string;
 }
 
 /** An intake as the words need it. */
@@ -90,6 +92,7 @@ export function causePhrase(cause: string, src: IntakeSrcView = {}): string | nu
     case 'skill-template':
       return 'a skill’s text';
     case 'inherited-file':
+      if (src.id) return `the Paradigm entry ${src.id}, which an earlier session wrote after outside text came in`;
       return src.path ? `${src.path}, which an earlier session wrote after outside text came in` : 'a file an earlier session wrote after outside text came in';
     case 'peer-handoff':
     case 'loop-origin':
@@ -200,7 +203,7 @@ const ISO = (v: unknown): string | null => (typeof v === 'string' && Number.isFi
 function srcOf(v: unknown): IntakeSrcView {
   if (!isObj(v)) return {};
   const out: IntakeSrcView = {};
-  for (const k of ['kind', 'host', 'server', 'tool', 'class', 'query', 'plugin', 'skill', 'from', 'path'] as const) {
+  for (const k of ['kind', 'host', 'server', 'tool', 'class', 'query', 'plugin', 'skill', 'from', 'path', 'id'] as const) {
     const s = str(v[k], k === 'query' ? 512 : 256);
     if (s !== undefined) out[k] = s;
   }
@@ -296,6 +299,7 @@ export function intakeSource(v: IntakeView): { shown: string; title: string } {
     case 'peer':
       return { shown: `from ${cut(s.from ?? 'another agent', 40)}`, title: `from ${s.from ?? 'another agent'}` };
     case 'file':
+      if (s.id) return { shown: cut(s.id, 48), title: `Paradigm entry ${s.id}` };
       return { shown: cut(s.path ?? 'a file', 48), title: s.path ?? 'a file' };
     default:
       return { shown: '', title: '' };

@@ -661,7 +661,7 @@ export function raisedLine(raisedAt: string | null | undefined, now: number): st
  * template (supervisor/permission.ts composePermission); the requester's question text starts at line 3 (askLines),
  * so it stays kernel-titled.
  */
-export const KERNEL_TITLED_KINDS: ReadonlySet<string> = new Set(['permission', 'ask-user', 'plan', 'gate-class', 'strictness', 'daemon-stop', 'api-token', 'fallback', 'install', 'grant', 'loop-trust', 'loop-choice', 'outside-text', 'session-reset']);
+export const KERNEL_TITLED_KINDS: ReadonlySet<string> = new Set(['permission', 'ask-user', 'plan', 'gate-class', 'strictness', 'daemon-stop', 'api-token', 'fallback', 'install', 'grant', 'loop-trust', 'loop-choice', 'outside-text', 'session-reset', 'file-review', 'netguard-resume']);
 
 /**
  * Aegis S4 low (1): the stamp names the decision the kernel accepted (never always APPROVED). A closed map over the
