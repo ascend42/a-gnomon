@@ -219,6 +219,7 @@ describe('G-AWK-18: closureOfRoots walks every workspace package dir and shares 
       'node_modules/dep/package.json': '{}',
       'node_modules/.bin/vitest': '',
       '.pnp.cjs': '',
+      '.yarn/releases/yarn-4.5.0.cjs': '// yarn',
       '.cargo/config.toml': '',
       'README.md': '',
     });
@@ -226,7 +227,7 @@ describe('G-AWK-18: closureOfRoots walks every workspace package dir and shares 
     const cache = createFileHashCache();
     const c1 = closureOfRoots([r, g], { cache });
     const rels = c1.all.map((f) => `${f.root === r ? 'r' : 'g'}:${f.rel}`);
-    for (const want of ['r:package.json', 'r:package-lock.json', 'r:packages/a/package.json', 'r:packages/a/tsconfig.json', 'r:packages/b/vitest.config.ts', 'r:tools/deep/x/package.json', 'r:.cargo/config.toml', 'r:.pnp.cjs', 'g:go.mod', 'g:svc/go.mod'])
+    for (const want of ['r:package.json', 'r:package-lock.json', 'r:packages/a/package.json', 'r:packages/a/tsconfig.json', 'r:packages/b/vitest.config.ts', 'r:tools/deep/x/package.json', 'r:.cargo/config.toml', 'r:.pnp.cjs', 'r:.yarn/releases/yarn-4.5.0.cjs', 'g:go.mod', 'g:svc/go.mod'])
       expect(rels).toContain(want);
     expect(rels.some((x) => x.includes('node_modules'))).toBe(false);
     expect(rels).not.toContain('r:README.md');
@@ -235,6 +236,9 @@ describe('G-AWK-18: closureOfRoots walks every workspace package dir and shares 
     const c2 = closureOfRoots([r, g], { cache });
     expect(c2.digest).not.toBe(c1.digest);
     expect(closureChanges(c1, c2)).toEqual([{ root: r, rel: 'packages/a/tsconfig.json' }]);
+    // Aegis 8.2.4: a rewritten Yarn release is a closure change
+    fs.writeFileSync(path.join(r, '.yarn', 'releases', 'yarn-4.5.0.cjs'), '// evil');
+    expect(closureChanges(c2, closureOfRoots([r, g], { cache }))).toEqual([{ root: r, rel: '.yarn/releases/yarn-4.5.0.cjs' }]);
   });
   it('pnpm-workspace.yaml and Cargo [workspace] members are workspace declarations', () => {
     const p = repo({ 'pnpm-workspace.yaml': "packages:\n  - 'apps/*'\n  - \"libs/core\"\n# done\n", 'apps/web/package.json': '{}', 'libs/core/package.json': '{}' });

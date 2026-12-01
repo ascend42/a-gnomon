@@ -394,6 +394,37 @@ export interface ClosureOfRootsOptions {
 
 const SKIP_SEG = (seg: string): boolean => seg === 'node_modules' || seg === '.git';
 
+/** Aegis 8.2.4: at most this many `.yarn/releases` files are hashed; more is one `count` entry (still a change). */
+export const YARN_RELEASES_MAX = 64;
+/**
+ * Aegis 8.2.4: Yarn's pinned release (`.yarnrc.yml` yarnPath → `.yarn/releases/*.cjs`) runs on every `yarn`, so the
+ * files in `<root>/.yarn/releases` are closure files (a directory rule, so isClosureName never names them).
+ */
+function yarnReleases(root: string, cache: FileHashCache | undefined): ClosureFile[] {
+  const dir = path.join(root, '.yarn', 'releases');
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const out: ClosureFile[] = [];
+  for (const name of names.slice(0, YARN_RELEASES_MAX)) {
+    const abs = path.join(dir, name);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(abs);
+    } catch {
+      continue;
+    }
+    if (!st.isFile() && !st.isSymbolicLink()) continue;
+    const dg = fileSha(abs, cache);
+    out.push({ rel: `.yarn/releases/${name}`, sha256: dg ? dg.sha256 : 'unreadable' });
+  }
+  if (names.length > YARN_RELEASES_MAX) out.push({ rel: '.yarn/releases', sha256: `count:${names.length}` });
+  return out;
+}
+
 /** The workspace patterns a root declares: package.json workspaces, pnpm-workspace.yaml, Cargo [workspace] members, go.work use. */
 export function workspacePatterns(root: string): string[] {
   const out: string[] = [];
@@ -521,6 +552,7 @@ export function closureOfRoots(roots: readonly string[], opts: ClosureOfRootsOpt
     for (const d of opts.dirs ?? []) if (inside(root, realOf(d) ?? d)) addChain(d);
     ndirs += dirs.size;
     for (const f of closureFilesIn(root, dirs, opts.cache, undefined, true)) all.push({ root, ...f });
+    for (const f of yarnReleases(root, opts.cache)) all.push({ root, ...f });
   }
   const digest = tagged(shaHex(canonicalJson({ roots: realRoots.map((root) => ({ root, files: all.filter((f) => f.root === root).map(({ rel, sha256 }) => ({ rel, sha256 })) })) })));
   return { digest, all, dirs: ndirs, capped: budget.capped };
