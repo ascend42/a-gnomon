@@ -25,8 +25,10 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v13)', () => {
-  it('session SBPL bytes for a rich fixed input are the v13 bytes', () => {
+describe('the session profile bytes (golden; session profile v14)', () => {
+  it('session SBPL bytes for a rich fixed input are the v14 bytes', () => {
+    // v14 (p-tasks-writes): the golden input carries claudeTasks; tasks/<uuid> joins the file-write allow and tasks +
+    // tasks/<uuid> the literal re-deny (v13: 15629 bytes, sha256 dc10e34d…fe73)
     // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
     // session's <enc>/<uuid>.jsonl (literal), <enc>/<uuid> and <enc>/memory, and projects + <enc> are literal re-denied
     // (v12: 14558 bytes, sha256 be71d0e6…10e4)
@@ -39,9 +41,9 @@ describe('the session profile bytes (golden; session profile v13)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(13);
-    expect(sb.length).toBe(15629);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('dc10e34d81d1efc951624ac20b670dbdf42414772baa929664470489d71cfe73');
+    expect(SESSION_PROFILE_VERSION).toBe(14);
+    expect(sb.length).toBe(16166);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('28637e60bdea080c6becc7f35b2279c05a379b00af05794b984876796b7e98c4');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });
@@ -51,14 +53,14 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   const neutral = '/gnomon-golden-nonexistent/home/.gnomon/sessions/abc-mcp';
   it('drops claude\'s own carve-backs and the session dir, keeps the roots writable', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
-    expect(p.allowWrite.some((a) => a.class === 'transcripts' || a.class === 'session-env')).toBe(false);
+    expect(p.allowWrite.some((a) => a.class === 'transcripts' || a.class === 'session-env' || a.class === 'tasks')).toBe(false);
     expect(p.allowRead.map((a) => a.path)).toEqual([neutral]);
     expect(p.writeAllow.some((a) => a.class === 'root' && a.path === '/gnomon-golden-nonexistent/repo')).toBe(true);
     expect(p.denyWrite.some((d) => d.path === neutral && d.match === 'subpath')).toBe(true);
   });
   it('the plain form equals the local-session mcpPolicy it replaced (no write roots, no temp denies)', () => {
-    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeTranscriptScope: undefined, claudeSessionEnv: undefined, claudeTmp: undefined } as SessionPolicyInput;
-    for (const k of ['claudeTranscripts', 'claudeTranscriptScope', 'claudeSessionEnv', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
+    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeTranscriptScope: undefined, claudeSessionEnv: undefined, claudeTasks: undefined, claudeTmp: undefined } as SessionPolicyInput;
+    for (const k of ['claudeTranscripts', 'claudeTranscriptScope', 'claudeSessionEnv', 'claudeTasks', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
     const before = buildSessionPolicy({ ...local, homeReadable: [{ path: neutral, match: 'subpath' }], extraDenyWrite: [...(local.extraDenyWrite ?? []), { path: neutral, match: 'subpath', class: 'binary' }] });
     expect(buildSessionPolicy(modMcpPolicyInput(local, { neutralCwd: neutral }))).toEqual(before);
   });

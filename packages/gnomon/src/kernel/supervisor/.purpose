@@ -218,6 +218,16 @@ components:
       win32 passes no scope (the whole-projects carve). Tests:
       test/session-profile.test.ts (data, pre-create), G-SBX-10 in
       test/session-sandbox.test.ts (enforced).
+    tasks-carve: >-
+      Session profile v14 (probe p-tasks-writes; spec §16 "Session denies
+      v14"). transcript-dir.ts claudeTasksInput(platform, userClaudeDir,
+      uuid, onWithheld) is spread into the darwin spawn's policy input in
+      #spawnClaudeAt (one line): ensureTasksDir pre-creates tasks and
+      tasks/<uuid> at 0700 where nothing is (lstat-refusing a symlink, a
+      non-dir, a foreign uid or a group/world-writable dir) and returns
+      {claudeTasks: uuid}; a refusal returns {} (carve withheld, fail
+      closed) and logs session.sandbox{phase:'tasks-withheld'}. Other
+      platforms: {}. Test: G-SBX-11 in test/session-sandbox.test.ts.
     mod-tool-bridge: >-
       S1.4-P2 (#mod-tool-bridge, the supervisor half; SupervisorOptions.
       modBridge). mcp.json: after the desk merge and the kernel's own entry,

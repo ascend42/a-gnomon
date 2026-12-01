@@ -1,0 +1,105 @@
+{
+  "probe": "p-tasks-writes",
+  "os": "darwin",
+  "claudeCodeVersion": "2.1.333 (Claude Code)",
+  "sessionProfileVersion": 14,
+  "model": "haiku",
+  "at": "2026-12-01T16:37:10.217Z",
+  "env": "CLAUDE_CODE_TASK_LIST_ID unset (the session env allowlist never passes it)",
+  "notes": [
+    "The task list is per session id: tasks/<session-id>/ holds .lock (empty, the lock file) and <n>.json per task (TaskCreate creates, TaskUpdate rewrites in place, TaskList reads). Nothing else under tasks/ is written or read; no shared file.",
+    "Without the carve (s0) TaskCreate fails with ENOENT on lstat tasks/<id>/.lock and writes nothing.",
+    "A fork (--fork-session --session-id N) gets its own empty list at tasks/<N>/: it neither reads nor copies A's list (Claude Code's own behaviour, sandbox or not).",
+    ".highwatermark (seen in real dirs) was not written by create/update/list here; it lives in the same per-session dir."
+  ],
+  "runs": [
+    {
+      "label": "s0 new session Z: TaskCreate WITHOUT the tasks carve (v13 shape)",
+      "ms": 6636,
+      "exit": 0,
+      "tasksCarve": [],
+      "tasksRefused": null,
+      "sessionId": "<Z>",
+      "reply": "ENOENT: no such file or directory, lstat '~/.claude/tasks/<Z>/.lock'",
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [],
+        "removed": [],
+        "otherTasksTopLevelChanged": []
+      },
+      "files": {}
+    },
+    {
+      "label": "s1 new session A: TaskCreate (v14)",
+      "ms": 5131,
+      "exit": 0,
+      "tasksCarve": [
+        "subpath:~/.claude/tasks/<A>"
+      ],
+      "tasksRefused": null,
+      "sessionId": "<A>",
+      "reply": "OK",
+      "stderrTail": "",
+      "writes": {
+        "created": [
+          "tasks/<A>/.lock (file 644)",
+          "tasks/<A>/1.json (file 644)"
+        ],
+        "modified": [],
+        "removed": [],
+        "otherTasksTopLevelChanged": []
+      },
+      "files": {
+        "tasks/<A>/.lock": "",
+        "tasks/<A>/1.json": "{\n  \"id\": \"1\",\n  \"subject\": \"alpha\",\n  \"description\": \"probe\",\n  \"status\": \"pending\",\n  \"blocks\": [],\n  \"blockedBy\": []\n}"
+      }
+    },
+    {
+      "label": "s2 --resume A: TaskUpdate + TaskList (v14)",
+      "ms": 5992,
+      "exit": 0,
+      "tasksCarve": [
+        "subpath:~/.claude/tasks/<A>"
+      ],
+      "tasksRefused": null,
+      "sessionId": "<A>",
+      "reply": "```\n#1 [in_progress] alpha\n```",
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [
+          "tasks/<A>/1.json (121→125)"
+        ],
+        "removed": [],
+        "otherTasksTopLevelChanged": []
+      },
+      "files": {
+        "tasks/<A>/.lock": "",
+        "tasks/<A>/1.json": "{\n  \"id\": \"1\",\n  \"subject\": \"alpha\",\n  \"description\": \"probe\",\n  \"status\": \"in_progress\",\n  \"blocks\": [],\n  \"blockedBy\": []\n}"
+      }
+    },
+    {
+      "label": "s3 --resume A --fork-session --session-id N: TaskList (v14)",
+      "ms": 5534,
+      "exit": 0,
+      "tasksCarve": [
+        "subpath:~/.claude/tasks/<N>"
+      ],
+      "tasksRefused": null,
+      "sessionId": "<N>",
+      "reply": "EMPTY",
+      "stderrTail": "",
+      "writes": {
+        "created": [],
+        "modified": [],
+        "removed": [],
+        "otherTasksTopLevelChanged": []
+      },
+      "files": {
+        "tasks/<A>/.lock": "",
+        "tasks/<A>/1.json": "{\n  \"id\": \"1\",\n  \"subject\": \"alpha\",\n  \"description\": \"probe\",\n  \"status\": \"in_progress\",\n  \"blocks\": [],\n  \"blockedBy\": []\n}"
+      }
+    }
+  ]
+}

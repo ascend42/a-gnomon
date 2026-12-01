@@ -246,6 +246,12 @@ components:
       (a tainted session can plant auto-memory a sibling loads; the taint
       arc's file.written memory rows cover it later). win32 keeps the
       whole-projects carve (no scope).
+      TASKS (profile v14, probe p-tasks-writes; spec §16 "Session denies
+      v14"; test G-SBX-11): darwin carves ONLY ~/.claude/tasks/<uuid>/**
+      (class tasks, input claudeTasks), where Claude Code 2.1.333's
+      TaskCreate/TaskUpdate/TaskList keep the session's list; tasks and
+      tasks/<uuid> literal re-denied and pre-created 0700; a sibling's list
+      is write-denied (still readable, stated residual).
       SESSION-ENV (hooks fix 2026-10-21; Aegis H1/M1 rework, profile v8): a
       second carve-back scoped to THIS session only, ~/.claude/session-env/<uuid>
       (subpath, class session-env), supervisor input claudeSessionEnv: <uuid>

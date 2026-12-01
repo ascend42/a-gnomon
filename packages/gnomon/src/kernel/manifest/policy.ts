@@ -59,6 +59,10 @@
  *     `session-env` and `session-env/<uuid>` are literal re-denied (neither can
  *     be removed or swapped for a link); siblings stay under the `~/.claude`
  *     deny; withheld (`sessionEnvRefused`) if either links elsewhere;
+ *   - tasks (write ALLOW, the session-env pattern, darwin, profile v14, probe
+ *     p-tasks-writes): ONLY `<userClaudeDir>/tasks/<uuid>/**` (`claudeTasks`),
+ *     the task list TaskCreate / TaskUpdate / TaskList keep per session id;
+ *     `tasks` and `tasks/<uuid>` literal re-denied; withheld (`tasksRefused`);
  *   - git (write, Aegis F9; a spec amendment to §15.5): `.git/hooks/**`,
  *     `.git/config`, `.git/info/**` of the cwd and worktree (and the common
  *     git dir of a linked worktree) — the gitHash inputs;
@@ -118,7 +122,7 @@ export interface PolicyPath {
   path: string;
   match: PathMatch;
   /** why the deny exists (the §15.5 class) */
-  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'worktrees' | 'root' | 'temp' | 'cache' | 'mod-state';
+  class: 'keys' | 'kernel-log' | 'warpline-tokens' | 'browser-profile' | 'gnomon-home' | 'settings' | 'linked-folder' | 'git' | 'binary' | 'persistence' | 'transcripts' | 'session-env' | 'tasks' | 'worktrees' | 'root' | 'temp' | 'cache' | 'mod-state';
 }
 
 export interface SessionPolicy {
@@ -167,6 +171,8 @@ export interface SessionPolicy {
   allowWriteRefused?: string;
   /** why the session-env carve-back was withheld (fail closed: no allow), when `claudeSessionEnv` asked for it */
   sessionEnvRefused?: string;
+  /** v14: why the task-list carve-back was withheld (fail closed: no allow), when `claudeTasks` asked for it */
+  tasksRefused?: string;
   /** TD-2026-10-27-833: why the mcpStateDir carve-back was withheld */
   mcpStateRefused?: string;
   /** T-2026-11-28-004 (#mod-mcp-relay): why the modTmpDir carve-back was withheld (absent from every session policy) */
@@ -271,6 +277,16 @@ export interface SessionPolicyInput {
    */
   claudeSessionEnv?: string;
   /**
+   * Session profile v14 (probe p-tasks-writes, Claude Code 2.1.333): the backend session uuid of a darwin Claude
+   * session — carve ONLY `<userClaudeDir>/tasks/<uuid>` back out of the `~/.claude` write deny. TaskCreate /
+   * TaskUpdate / TaskList (TodoWrite's replacement) keep the session's task list in `tasks/<session-id>/` (`.lock`,
+   * `.highwatermark`, `<n>.json`); denied, every task call failed with ENOENT on `.lock`. Same shape and rules as
+   * `claudeSessionEnv`: a strict uuid, `tasks` and `tasks/<uuid>` literal re-denied, siblings stay denied, withheld
+   * (tasksRefused) on a malformed uuid, a realpath anywhere but `realpath(userClaudeDir)/tasks/<uuid>`, or another
+   * deny covering it. The supervisor passes it only after `claudeTasksInput` pre-created both dirs (transcript-dir.ts).
+   */
+  claudeTasks?: string;
+  /**
    * #git-verbs (T-2026-10-23-002): the session may work in kernel-made worktrees under `<root>/.gnomon/worktrees/<name>`
    * (git.worktree.add runs outside the sandbox). Ordinary files there stay writable (they are under the root); what
    * steers Claude or git there is write-denied: `<root>/.gnomon` and W as literals (never renamed or removed), each
@@ -359,6 +375,8 @@ export function claudeProjectEnc(cwd: string): string {
 }
 /** The second write carve-back: Claude Code's per-session hook environment dir, relative to the user Claude dir. */
 export const CLAUDE_SESSION_ENV_REL = 'session-env';
+/** v14 (probe p-tasks-writes): Claude Code's per-session task-list dir (`tasks/<session-id>/`), relative to the user Claude dir. */
+export const CLAUDE_TASKS_REL = 'tasks';
 /** The only session id shape the session-env carve-back accepts (lowercase RFC 4122, as `randomUUID()` mints). */
 export const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -708,6 +726,13 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     : !SESSION_UUID_RE.test(sessionEnvUuid) ? `session-env uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(sessionEnvUuid).slice(0, 60)})`
     : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_SESSION_ENV_REL)) !== path.join(claudeReal, CLAUDE_SESSION_ENV_REL) ? 'session-env dir resolves outside the user Claude dir'
     : carve(path.join(CLAUDE_SESSION_ENV_REL, sessionEnvUuid), 'session-env', 'session-env');
+  // v14: the task-list carve-back, the session-env rules (this session's tasks/<uuid> only; tasks itself re-denied below)
+  const tasksUuid = inp.claudeTasks;
+  const tasksRefused =
+    tasksUuid === undefined ? undefined
+    : !SESSION_UUID_RE.test(tasksUuid) ? `tasks uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(tasksUuid).slice(0, 60)})`
+    : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TASKS_REL)) !== path.join(claudeReal, CLAUDE_TASKS_REL) ? 'tasks dir resolves outside the user Claude dir'
+    : carve(path.join(CLAUDE_TASKS_REL, tasksUuid), 'tasks', 'tasks');
   // Aegis M1: the carve-back root itself is re-denied (literal): its children match on their own paths, so transcripts
   // are still written, but `projects` cannot be removed, renamed or swapped for a link (a link there would redirect
   // the user's own unsandboxed Claude Code). Aegis L3: a steering regex whose root holds the carve-back is re-rooted
@@ -722,6 +747,8 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     ...transcriptGuards,
     // Aegis M1: the session-env dir itself stays a literal deny too (it cannot be removed, renamed or swapped)
     ...(allowWrite.some((a) => a.class === 'session-env') ? [{ path: path.join(claudeReal, CLAUDE_SESSION_ENV_REL), match: 'literal' as const, class: 'session-env' as const }] : []),
+    // v14: and the tasks dir (a sibling session's task list can be neither written, removed nor swapped)
+    ...(allowWrite.some((a) => a.class === 'tasks') ? [{ path: path.join(claudeReal, CLAUDE_TASKS_REL), match: 'literal' as const, class: 'tasks' as const }] : []),
     ...denyWrite.filter((d) => d.match !== 'steering' && allowWrite.some((a) => d.path !== a.path && within(d.path, a.path))),
     ...steeringAgain,
   ]);
@@ -741,6 +768,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     writeAllow,
     ...(allowWriteRefused ? { allowWriteRefused } : {}),
     ...(sessionEnvRefused ? { sessionEnvRefused } : {}),
+    ...(tasksRefused ? { tasksRefused } : {}),
     ...(mcpStateRefused ? { mcpStateRefused } : {}),
     ...(modTmpRefused ? { modTmpRefused } : {}),
     denyLoopbackPorts: inp.endpointPort === null ? [] : [inp.endpointPort],

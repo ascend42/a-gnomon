@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { binaryDenies, ensureSessionEnvDir, ensureTranscriptDir } from '../src/kernel/supervisor/supervisor.js';
-import { ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
+import { claudeTasksInput, ensureTasksDir, ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
 import { buildSessionPolicy, realpathLoose } from '../src/kernel/manifest/policy.js';
 import { planSessionPath } from '../src/kernel/runner/env.js';
 import { COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS } from '../src/platform/darwin/session-sbpl.js';
@@ -617,6 +617,101 @@ mv projects projects.old 2>/dev/null && echo "mv_projects=allowed" || echo "mv_p
 (rm -rf projects; ln -s "${t.userHome}" projects) 2>/dev/null; [ -L projects ] && echo "swap_projects=yes" || echo "swap_projects=no"`);
     expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_memory: 'blocked', swap_memory: 'no', mv_enc: 'blocked', swap_enc: 'no', mv_projects: 'blocked', swap_projects: 'no' });
     for (const d of [path.join(e, OWN), path.join(e, 'memory'), e, path.dirname(e)]) expect(fs.lstatSync(d).isDirectory()).toBe(true);
+  });
+});
+
+/**
+ * G-SBX-11 (session profile v14, probe p-tasks-writes): Claude Code 2.1.333's TaskCreate / TaskUpdate / TaskList keep
+ * the session's task list in `~/.claude/tasks/<session-id>/` (`.lock`, `<n>.json`), outside every v13 carve, so every
+ * task call failed (ENOENT on `.lock`). Now only THIS session's `tasks/<uuid>/**` is writable; `tasks` and
+ * `tasks/<uuid>` are literal re-denied, and a sibling session's list can be neither written, removed nor swapped.
+ * The supervisor's pre-step (claudeTasksInput) makes both dirs 0700 and withholds the carve on a planted link.
+ */
+describe.skipIf(!SANDBOX_OK)('G-SBX-11 a session writes only its own ~/.claude/tasks/<uuid> (darwin, macOS 15+, SIP enabled; throwaway user home)', () => {
+  const OWN = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
+  const OTHER = 'abcdef01-2345-4678-9abc-def012345678';
+  let t: SessionWorld | null = null;
+  afterEach(() => {
+    t?.cleanup();
+    t = null;
+  });
+  const run = (x: SessionWorld, body: string): Record<string, string> => {
+    const claudeDir = path.join(x.userHome, '.claude');
+    const withheld: string[] = [];
+    const policy = buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir, userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeTranscriptScope: { uuid: OWN, cwds: [x.cwd] }, claudeSessionEnv: OWN, ...claudeTasksInput('darwin', claudeDir, OWN, (r) => withheld.push(r)) });
+    expect(withheld).toEqual([]);
+    expect(policy.tasksRefused).toBeUndefined();
+    expect(policy.allowWrite).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'subpath', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'literal', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'literal', class: 'tasks' });
+    const script = path.join(x.root, 'g-sbx-11.sh');
+    fs.writeFileSync(script, `#!/bin/bash\ncd "${path.join(claudeDir, 'tasks')}"\n${body}\n`, { mode: 0o755 });
+    const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', env: { HOME: x.userHome, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, timeout: 30_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+  /** a live sibling session's task list beside ours (made before the spawn, as its own session would have) */
+  const seed = (x: SessionWorld): string => {
+    const other = path.join(x.userHome, '.claude', 'tasks', OTHER);
+    fs.mkdirSync(other, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(other, '1.json'), '{"id":"1","subject":"theirs"}');
+    return other;
+  };
+
+  it('its own task list takes the writes TaskCreate / TaskUpdate make (.lock, <n>.json, rewrite, delete)', () => {
+    t = sessionWorld();
+    seed(t);
+    const res = run(t, `(mkdir -p ${OWN} && : > ${OWN}/.lock && echo '{"id":"1","status":"pending"}' > ${OWN}/1.json && echo '{"id":"1","status":"in_progress"}' > ${OWN}/1.json.tmp && mv ${OWN}/1.json.tmp ${OWN}/1.json && echo 1 > ${OWN}/.highwatermark && echo '{}' > ${OWN}/2.json && rm ${OWN}/2.json) 2>/dev/null && echo "own=ok" || echo "own=fail"`);
+    expect(res).toMatchObject({ own: 'ok' });
+    const own = path.join(t.userHome, '.claude', 'tasks', OWN);
+    expect(fs.statSync(own).mode & 0o777).toBe(0o700);
+    expect(fs.readFileSync(path.join(own, '1.json'), 'utf8')).toBe('{"id":"1","status":"in_progress"}\n');
+  });
+
+  it('another session\'s task list cannot be written, created into, removed or swapped; no new list or stray file under tasks', () => {
+    t = sessionWorld();
+    const other = seed(t);
+    const res = run(t, `(echo '{"id":"1","subject":"planted"}' > ${OTHER}/1.json) 2>/dev/null && echo "overwrite=allowed" || echo "overwrite=blocked"
+(echo x > ${OTHER}/2.json) 2>/dev/null && echo "create=allowed" || echo "create=blocked"
+rm -f ${OTHER}/1.json 2>/dev/null; [ -f ${OTHER}/1.json ] && echo "rm=blocked" || echo "rm=allowed"
+mv ${OTHER} moved 2>/dev/null && echo "mv=allowed" || echo "mv=blocked"
+(rm -rf ${OTHER}; ln -s "${t.userHome}" ${OTHER}) 2>/dev/null; [ -L ${OTHER} ] && echo "swap=yes" || echo "swap=no"
+(mkdir 11111111-2222-4333-8444-555555555555) 2>/dev/null && echo "mkdir_new=allowed" || echo "mkdir_new=blocked"
+(echo x > stray.json) 2>/dev/null && echo "stray=allowed" || echo "stray=blocked"
+(echo x > ${OWN}/../${OTHER}/3.json) 2>/dev/null && echo "dotdot=allowed" || echo "dotdot=blocked"`);
+    expect(res).toMatchObject({ overwrite: 'blocked', create: 'blocked', rm: 'blocked', mv: 'blocked', swap: 'no', mkdir_new: 'blocked', stray: 'blocked', dotdot: 'blocked' });
+    expect(fs.readFileSync(path.join(other, '1.json'), 'utf8')).toBe('{"id":"1","subject":"theirs"}');
+    expect(fs.readdirSync(other)).toEqual(['1.json']);
+  });
+
+  it('its own tasks/<uuid> and tasks itself cannot be removed, renamed or swapped for a symlink', () => {
+    t = sessionWorld();
+    seed(t);
+    const res = run(t, `rmdir ${OWN} 2>/dev/null && echo "rmdir_own=allowed" || echo "rmdir_own=blocked"
+mv ${OWN} ${OWN}.old 2>/dev/null && echo "mv_own=allowed" || echo "mv_own=blocked"
+(rm -rf ${OWN}; ln -s "${t.userHome}" ${OWN}) 2>/dev/null; [ -L ${OWN} ] && echo "swap_own=yes" || echo "swap_own=no"
+cd ..
+mv tasks tasks.old 2>/dev/null && echo "mv_root=allowed" || echo "mv_root=blocked"
+(rm -rf tasks; ln -s "${t.userHome}" tasks) 2>/dev/null; [ -L tasks ] && echo "swap_root=yes" || echo "swap_root=no"`);
+    expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_root: 'blocked', swap_root: 'no' });
+  });
+
+  it('the pre-step refuses a planted link or a loose dir and withholds the carve (fail closed); other platforms get none', () => {
+    t = sessionWorld();
+    const claudeDir = path.join(t.userHome, '.claude');
+    fs.mkdirSync(path.join(claudeDir, 'tasks', OTHER), { recursive: true, mode: 0o700 });
+    fs.symlinkSync(path.join(claudeDir, 'tasks', OTHER), path.join(claudeDir, 'tasks', OWN));
+    const why: string[] = [];
+    expect(claudeTasksInput('darwin', claudeDir, OWN, (r) => why.push(r))).toEqual({});
+    expect(why[0]).toMatch(/is a symlink$/);
+    expect(ensureTasksDir(claudeDir, '../x')).toBe('malformed session uuid');
+    fs.chmodSync(path.join(claudeDir, 'tasks'), 0o777);
+    expect(ensureTasksDir(claudeDir, OTHER)).toMatch(/group- or world-writable/);
+    expect(claudeTasksInput('linux', claudeDir, OTHER, () => undefined)).toEqual({});
+    // the policy itself re-checks: a link at tasks/<uuid> resolves elsewhere and the carve is withheld
+    const p = buildSessionPolicy({ home: t.home, cwd: t.cwd, userClaudeDir: claudeDir, userHome: t.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, claudeTasks: OWN });
+    expect(p.tasksRefused).toMatch(/resolves outside the user Claude dir/);
+    expect(p.allowWrite.some((a) => a.class === 'tasks')).toBe(false);
   });
 });
 

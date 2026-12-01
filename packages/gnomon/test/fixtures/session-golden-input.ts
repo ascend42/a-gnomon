@@ -23,6 +23,7 @@ export const GOLDEN_INPUT: SessionPolicyInput = {
   claudeTranscripts: true,
   claudeTranscriptScope: { uuid: '01234567-89ab-cdef-0123-456789abcdef', cwds: [`${G}/repo`] }, // v13 (T-2026-10-21-013): the darwin supervisor's shape
   claudeSessionEnv: '01234567-89ab-cdef-0123-456789abcdef',
+  claudeTasks: '01234567-89ab-cdef-0123-456789abcdef', // v14 (p-tasks-writes): the darwin supervisor's shape
   tmpdir: `${G}/tmp/T`,
   sessionCache: `${G}/cache`,
   claudeTmp: { uid: 501, uuid: '01234567-89ab-cdef-0123-456789abcdef', cwds: [`${G}/repo`] },

@@ -15,6 +15,15 @@ context:
     re-denies only SUBPATH allows, so the transcript file stays writable).
     Without the scope (win32) the whole-projects carve is unchanged.
   - >-
+    Session profile v14 (probe p-tasks-writes; spec §16 "Session denies
+    v14"): buildSessionPolicy takes claudeTasks: <uuid> (strict
+    SESSION_UUID_RE) and carves ONLY <userClaudeDir>/tasks/<uuid> (subpath,
+    class tasks; CLAUDE_TASKS_REL), the per-session task list Claude Code
+    2.1.333's TaskCreate/TaskUpdate/TaskList keep; tasks and tasks/<uuid>
+    are literal re-denied; withheld (tasksRefused) on a bad uuid, a linked
+    path or another covering deny. mod-mcp.ts strips claudeTasks with the
+    other Claude carves.
+  - >-
     8.2.4 D4 (#session-egress): egress.ts holds GUARD_API_HOSTS
     (api.anthropic.com, platform.claude.com; exact, no wildcards; claude.ai
     only if a probe shows it is needed), the only hosts the claude process

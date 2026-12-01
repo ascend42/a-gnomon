@@ -76,7 +76,7 @@ export function extendedDenies(base: SessionPolicyInput): PolicyPath[] {
 
 export function modMcpPolicyInput(base: SessionPolicyInput, o: ModMcpPolicyOptions): SessionPolicyInput {
   // claude's own carve-backs are never the server's
-  const { claudeTranscripts: _t, claudeTranscriptScope: _s, claudeSessionEnv: _e, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
+  const { claudeTranscripts: _t, claudeTranscriptScope: _s, claudeSessionEnv: _e, claudeTasks: _k, claudeTmp: _c, testWriteAllow: _w, homeReadable: _h, mcpStateDir: _m, modWriteRoots: _r, modTmpDir: _d, ...rest } = base;
   const temp = o.extended ? extendedDenies(base) : [];
   return {
     ...rest,
