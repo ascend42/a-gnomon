@@ -37,8 +37,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 taint arc: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:9a250707…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8');
+  it('pins: clientApiId is sha256:7d061dec…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the taint arc gives back the pre-taint 8.2.4 id (sha256:cb783a06…)', () => {
@@ -186,7 +186,9 @@ describe('8.2.4 taint arc: closed payloads (no full URL, no page text)', () => {
     ok('request.session.reset', { hsid: HSID, via: 'rewind' });
     ok('request.session.reset', { hsid: HSID, via: 'checkpoint' });
     ok('request.session.reset', { hsid: HSID, via: 'checkpoint', notes: { goal: 'ship C0', next: 'C1' }, include: ['messages', 'files'], shownHash: H('4') });
-    bad('request.session.reset', { hsid: HSID, via: 'rewind', shownHash: H('4') });
+    // C7: a rewind's shownHash binds the since list (ended sessions); notes stay out
+    ok('request.session.reset', { hsid: HSID, via: 'rewind', shownHash: H('4') });
+    bad('request.session.reset', { hsid: HSID, via: 'rewind', notes: { goal: 'x' }, shownHash: H('4') });
     bad('request.session.reset', { hsid: HSID, via: 'checkpoint', notes: { goal: 'x' } });
     bad('request.session.reset', { hsid: HSID, via: 'checkpoint', notes: { goal: 'x'.repeat(601) }, shownHash: H('4') });
     bad('request.session.reset', { hsid: HSID, via: 'checkpoint', notes: { mood: 'x' }, shownHash: H('4') });

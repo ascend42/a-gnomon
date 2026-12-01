@@ -64,6 +64,6 @@ describe('8.0:rules-view kinds', () => {
     expect(RULES_BATCH_PATTERN.test(`batch:${ULID}`)).toBe(true);
     expect((CLIENT_API_DESCRIPTOR as unknown as Record<string, unknown>).rulesView).toEqual({ request: 'request.rules.apply', max: 64, ops: ['remove', 'off', 'on'], offMaxMs: RULE_OFF_MAX_MS, untilManual: 'manual', enableCauses: ['human', 'expired'], batchPattern: RULES_BATCH_PATTERN.source, cardOp: 'rules.apply' });
     // moved again after this one by 8.0:git-verbs (merged later): the live pin is m1-1-reservations' PINNED_CLIENT_API_ID
-    expect(CLIENT_API_ID).toBe('sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8');
+    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
   });
 });

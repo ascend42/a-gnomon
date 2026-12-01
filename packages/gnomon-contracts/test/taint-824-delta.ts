@@ -13,6 +13,8 @@
  *     file.reviewed, paradigm.reviewed, file.mark.retired and the request kinds request.file.marks, request.file.review,
  *     request.paradigm.review; and, inside the arc's own keys (file.written, outsideText), file.written{repo, root,
  *     tool:'sweep'}, src kind file, ledger netGuard and outsideText{netGuard, marks}.
+ *   - C7 (rewind): the kinds rewind.since and request.session.back (outsideText.rewind{sinceRow, …} and
+ *     outsideText.reset.back go with outsideText).
  * Removing it gives back the 8.2.4:approvals id as it stood before the taint arc (sha256:cb783a06…), so this delta is
  * the taint arc and nothing else. withoutApprovals824Delta strips it first.
  */
@@ -42,6 +44,9 @@ const NEW_KINDS = [
   'request.file.marks',
   'request.file.review',
   'request.paradigm.review',
+  // C7
+  'rewind.since',
+  'request.session.back',
 ];
 export const TAINT_824_NEW_KINDS: readonly string[] = Object.freeze([...NEW_KINDS]);
 export const TAINT_824_NEW_CAUSES: readonly string[] = Object.freeze(['bash-network', 'mcp-outside', 'plugin-skill', 'inherited-file']);

@@ -409,7 +409,10 @@ const TABLE: Row[] = [
   ['taint', 'kernel', 'choice', APPROVALS_824],
   // rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} — the clean point frozen at the first intake (absent
   // messageUuid: the session start). rewind.refused{hsid, why} — the transcript prefix no longer matches the digest.
-  ['rewind', 'kernel', 'anchor refused', APPROVALS_824],
+  // C7: rewind.since{hsid, fromHsid, anchor?, anchorAt, note, flagged, sinceHash} — the kernel-written "since" list of the
+  // NEW session (files, commits, commands, Paradigm writes and cards after the anchor in the old one), sanitised and
+  // flagged; the GUI draws the divider and the note from it, and Claude gets the same list with the human's next turn.
+  ['rewind', 'kernel', 'anchor refused since', APPROVALS_824],
   // checkpoint.written{hsid, hash, bytes} / checkpoint.reviewed{hsid, seedHash, edited, flagged} — HASH-ONLY, sensitive.
   ['checkpoint', 'kernel', 'written reviewed', APPROVALS_824],
   // file.written{hsid, path, tool, postHash, tainted} / paradigm.written{hsid, op, id?, tainted} — recorded only (D4 slot).
@@ -424,7 +427,8 @@ const TABLE: Row[] = [
   // request.session.outside{hsid} (the full ledger), request.session.reset{hsid, via, notes?, include?, shownHash?},
   // request.mcp.outside{id, op} — the human's asks, written by the kernel on a first-party human connection.
   // D4: request.file.marks{repo?} (list live marks), request.file.review{items, shownHash}, request.paradigm.review{items}.
-  ['request', 'kernel', 'session.outside session.reset mcp.outside file.marks file.review paradigm.review', APPROVALS_824],
+  // C7: request.session.back{hsid} — Back from the reset review: the choice returns to pending (narrows only; no presence).
+  ['request', 'kernel', 'session.outside session.reset mcp.outside file.marks file.review paradigm.review session.back', APPROVALS_824],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -451,6 +455,8 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   // 8.2.4 taint arc: checkpoint rows are hash-only digests of model and human text (the checkpoint and its seed)
   'checkpoint.written': 'sensitive',
   'checkpoint.reviewed': 'sensitive',
+  // 8.2.4 C7: the since list carries paths, commit subjects and command words of the old session
+  'rewind.since': 'sensitive',
   // 8.2.4 D4: the gnomon_run argv digest is of model-chosen arguments (work.check precedent)
   'net.run': 'sensitive',
 };
@@ -765,6 +771,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // hash-only (never the checkpoint text)
   'checkpoint.written': Object.freeze(['hsid', 'hash', 'bytes']),
   'checkpoint.reviewed': Object.freeze(['hsid', 'seedHash', 'edited', 'flagged']),
+  'rewind.since': Object.freeze(['hsid', 'fromHsid', 'anchor', 'anchorAt', 'note', 'flagged', 'sinceHash']),
   'file.written': Object.freeze(['hsid', 'path', 'tool', 'postHash', 'tainted', 'repo', 'root']),
   'paradigm.written': Object.freeze(['hsid', 'op', 'id', 'tainted']),
   // 8.2.4 D4: closed; hashes, closed values, DNS names and repo-relative paths only (never content, argv text or a URL)
@@ -782,6 +789,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'mcp.pin.changed': Object.freeze(['serverId', 'was', 'now']),
   'request.session.outside': Object.freeze(['hsid']),
   'request.session.reset': Object.freeze(['hsid', 'via', 'notes', 'include', 'shownHash']),
+  'request.session.back': Object.freeze(['hsid']),
   'request.mcp.outside': Object.freeze(['id', 'op']),
 });
 
@@ -813,6 +821,7 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'paradigm.written': Object.freeze(['id']),
   'mcp.outside.mark': Object.freeze(['launchHash', 'textHash', 'pluginVersion']),
   'request.session.reset': Object.freeze(['notes', 'include', 'shownHash']),
+  'rewind.since': Object.freeze(['anchor']),
   // 8.2.4 D4: file.written{repo, root} are optional until the D5 writer fills them (the C4 writer leaves them out)
   'file.written': Object.freeze(['repo', 'root']),
   'session.netguard': Object.freeze(['profileHash', 'proxyPort', 'why']),
@@ -1033,6 +1042,11 @@ export const OUTSIDE_REWIND_STATES = ['available', 'unavailable', 'refused'] as 
  * transcript-changed = the saved conversation changed after the anchor.
  */
 export const OUTSIDE_REWIND_WHYS = ['off', 'no-anchor', 'transcript-changed'] as const;
+/** rewind.since{note}'s keys (CLOSED, C7): each list is capped at REWIND_SINCE_LIST_MAX with its `…More` count. */
+export const REWIND_SINCE_NOTE_KEYS = ['files', 'filesMore', 'commits', 'commitsMore', 'commands', 'commandsMore', 'paradigm', 'paradigmMore', 'cards'] as const;
+export const REWIND_SINCE_LIST_MAX = 50;
+/** The note Claude gets with the human's next turn after a rewind: `<gnomon-note kind="since-rewind" source="kernel">`. */
+export const REWIND_SINCE_NOTE_TAG = Object.freeze({ tag: 'gnomon-note', kind: 'since-rewind', source: 'kernel' });
 export type OutsideRewindWhy = (typeof OUTSIDE_REWIND_WHYS)[number];
 /** The outside-text card's decisions (#outside-text-choice): Continue, Rewind to before it came in, Restart from a checkpoint. */
 export const OUTSIDE_TEXT_DECISIONS = ['continue', 'rewind', 'checkpoint'] as const;
@@ -1171,6 +1185,25 @@ function checkpointNotes(c: Checker, notes: unknown): void {
     if (!(k in notes)) continue;
     const s = notes[k];
     if (typeof s !== 'string' || [...s].length > CHECKPOINT_NOTE_CAPS[k]) c.fail(`notes/${k}`, `must be a string of at most ${CHECKPOINT_NOTE_CAPS[k]} code points`);
+  }
+}
+
+/**
+ * rewind.since{note} (C7): closed keys; each list is an array of at most REWIND_SINCE_LIST_MAX objects, each `…More` and
+ * `cards` a count. Item shapes are the kernel's (sanitised texts with their flagged spans); only their container is checked.
+ */
+function rewindSinceNote(c: Checker, note: unknown): void {
+  if (!c.obj('note', note)) return;
+  c.closed('note', note, REWIND_SINCE_NOTE_KEYS);
+  for (const k of ['files', 'commits', 'commands', 'paradigm'] as const) {
+    if (!(k in note)) continue;
+    const l = note[k];
+    if (!Array.isArray(l) || l.length > REWIND_SINCE_LIST_MAX || l.some((x) => x === null || typeof x !== 'object' || Array.isArray(x))) c.fail(`note/${k}`, `must be at most ${REWIND_SINCE_LIST_MAX} objects`);
+  }
+  for (const k of ['filesMore', 'commitsMore', 'commandsMore', 'paradigmMore', 'cards'] as const) {
+    if (!(k in note)) continue;
+    const n = note[k];
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) c.fail(`note/${k}`, 'must be a count');
   }
 }
 
@@ -1991,6 +2024,18 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('chainDigest' in v) c.str('chainDigest', v.chainDigest, SHA256_TAGGED, 'sha256:<hex>');
       if ('head' in v) c.str('head', v.head, GIT_COMMIT_PATTERN, 'a 40-hex commit');
       break;
+    case 'rewind.since':
+      for (const k of ['hsid', 'fromHsid'] as const) if (k in v) c.str(k, v[k], HSID_PATTERN, 'an hsid');
+      if ('anchor' in v) c.str('anchor', v.anchor, UUID_PATTERN, 'a lowercase uuid (the rewind anchor message)');
+      if ('anchorAt' in v && (typeof v.anchorAt !== 'string' || Number.isNaN(Date.parse(v.anchorAt)))) c.fail('anchorAt', 'must be an ISO time');
+      if ('sinceHash' in v) c.str('sinceHash', v.sinceHash, SHA256_TAGGED, 'sha256:<hex> (the note text Claude gets)');
+      if ('flagged' in v && (typeof v.flagged !== 'number' || !Number.isSafeInteger(v.flagged) || v.flagged < 0)) c.fail('flagged', 'must be a count');
+      if ('note' in v) rewindSinceNote(c, v.note);
+      if ('fromHsid' in v && v.fromHsid === v.hsid) c.fail('fromHsid', 'the since list belongs to the new session');
+      break;
+    case 'request.session.back':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      break;
     case 'rewind.refused':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('why' in v) c.closedEnum('why', v.why, REWIND_REFUSAL_REASONS);
@@ -2138,7 +2183,8 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
         if (new Set(inc).size !== inc.length) c.fail('include', 'names each section once');
       }
       if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the seed the human was shown)');
-      if (v.via === 'rewind' && ('notes' in v || 'include' in v || 'shownHash' in v)) c.fail('via', 'a rewind carries no notes, include or shownHash');
+      // C7: a rewind carries no notes or include; its shownHash binds the since list the human was shown (an ended session)
+      if (v.via === 'rewind' && ('notes' in v || 'include' in v)) c.fail('via', 'a rewind carries no notes or include');
       if (('notes' in v || 'include' in v) && !('shownHash' in v)) c.fail('shownHash', 'edited notes or sections commit against the seed shown (shownHash)');
       break;
     case 'request.mcp.outside':

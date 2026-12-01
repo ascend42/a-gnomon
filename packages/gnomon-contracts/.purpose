@@ -85,6 +85,18 @@ components:
       inverse via test/d4-824-delta.ts giving back sha256:0bdfbda8…, the chained
       taint inverse still giving sha256:cb783a06…, an 8.2.4-early client's opaque
       reading, payloads).
+    c7-824-contract: >-
+      The 8.2.4 C7 contract (rewind, arky-plan §3c–3d; Luna §7, A1), folded into the same
+      8.2.4:approvals move: sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8
+      -> sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4. Kernel-owned kind rewind.since{hsid (the NEW session),
+      fromHsid, anchor?, anchorAt, note, flagged, sinceHash} (sensitive; note keys closed:
+      REWIND_SINCE_NOTE_KEYS, lists capped at REWIND_SINCE_LIST_MAX) and the request kind
+      request.session.back{hsid} (Back from the reset review; narrows, no presence).
+      request.session.reset{via:'rewind'} may carry shownHash (the since list shown).
+      Descriptor: outsideText.rewind{sinceRow, sinceKeys, sinceListMax, note:{tag:
+      gnomon-note, kind: since-rewind, source: kernel}} and outsideText.reset.back.
+      Tests: test/c7-824-contracts.test.ts (pin, chained inverse via
+      test/c7-824-delta.ts; D4's inverse strips C7 first; the taint arc's strips it too).
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065

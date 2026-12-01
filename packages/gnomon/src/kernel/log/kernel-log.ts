@@ -2240,6 +2240,8 @@ const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set([
   // and the human's mark and review requests (hashes, closed values, DNS names and repo-relative paths only)
   'session.netguard', 'net.refused', 'net.window', 'net.run', 'file.reviewed', 'paradigm.reviewed', 'file.mark.retired',
   'request.file.marks', 'request.file.review', 'request.paradigm.review',
+  // 8.2.4 C7 (rewind): the new session's since list and the human's Back
+  'rewind.since', 'request.session.back',
 ]);
 
 function checkPayload(kind: string, payload: unknown): void {

@@ -225,6 +225,7 @@
     "request.offer.mute",
     "request.paradigm.review",
     "request.presence.mode",
+    "request.session.back",
     "request.session.hide",
     "request.session.model",
     "request.session.outside",
@@ -236,6 +237,7 @@
     "request.voice.narrow",
     "rewind.anchor",
     "rewind.refused",
+    "rewind.since",
     "schedule.automation.due",
     "schedule.dropped",
     "schedule.due",
@@ -452,6 +454,7 @@
     "request.offer.mute": "8.0:TD-2026-10-20-812",
     "request.paradigm.review": "8.2.4:approvals",
     "request.presence.mode": "8.2:click",
+    "request.session.back": "8.2.4:approvals",
     "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
     "request.session.outside": "8.2.4:approvals",
@@ -463,6 +466,7 @@
     "request.voice.narrow": "M1.1:P8-D58",
     "rewind.anchor": "8.2.4:approvals",
     "rewind.refused": "8.2.4:approvals",
+    "rewind.since": "8.2.4:approvals",
     "session.anomaly": "8.0:T-2026-10-21-008",
     "session.context": "8.0:local-lane",
     "session.context.threshold": "8.0:TD-2026-10-20-812",
@@ -1250,6 +1254,15 @@
       "edited",
       "flagged"
     ],
+    "rewind.since": [
+      "hsid",
+      "fromHsid",
+      "anchor",
+      "anchorAt",
+      "note",
+      "flagged",
+      "sinceHash"
+    ],
     "file.written": [
       "hsid",
       "path",
@@ -1347,6 +1360,9 @@
       "notes",
       "include",
       "shownHash"
+    ],
+    "request.session.back": [
+      "hsid"
     ],
     "request.mcp.outside": [
       "id",
