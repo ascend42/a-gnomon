@@ -159,10 +159,13 @@ describe.skipIf(!SANDBOX_OK)('#net-guard: the guarded respawn (G-TNT-28, 29, 31)
     // the session ended; no resume happened
     expect(await waitFor(() => r.sup.liveStateOf(s.hsid) === 'exited')).toBe(true);
     expect(trace(w).some((t) => t.t === 'resume')).toBe(false);
-    // G-TNT-29: the resume-with-network card is a session-reset card (cached, hand-only); allowing it resumes the same uuid
-    expect(await waitFor(() => r.pending('session-reset').length === 1)).toBe(true);
-    const card = r.pending('session-reset')[0]!;
+    // G-TNT-29: the resume-with-network card is its own kind, netguard-resume (cached, hand-only); allowing it resumes the
+    // same uuid. Founder ruling: it also offers Restart from a checkpoint (and Rewind when available) and Leave it stopped
+    expect(await waitFor(() => r.pending('netguard-resume').length === 1)).toBe(true);
+    expect(r.pending('session-reset')).toEqual([]);
+    const card = r.pending('netguard-resume')[0]!;
     expect(card.hsid).toBe(s.hsid);
+    expect(JSON.stringify(card)).toContain('"checkpoint"');
     expect(JSON.stringify(card)).toContain(NETGUARD_RESUME_TITLE);
     // a voice principal can never decide it (hand-only)
     expect(r.broker.cards().find((c) => c.cardId === card.cardId)?.state).toBe('pending');

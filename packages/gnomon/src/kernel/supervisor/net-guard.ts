@@ -52,14 +52,14 @@ export function netGuardContinueText(host: string | null): string {
   return `Gnomon restarted this session without network because outside text came in${host ? ` from ${host}` : ''}. Commands now run without network; use gnomon_run when one needs it. Carry on with the task.`;
 }
 
-/** §2h: the resume-with-network card (session-reset kind: cached presence, hand-only, never standing, never voice). */
+/** §2h: the netguard-resume card (cached presence, hand-only, never standing, never voice; 8.2.4 gaps: its own kind). */
 export const NETGUARD_RESUME_TITLE = 'Resume with network under the stricter rules';
 export function netGuardResumeLines(why: NetGuardFailWhy): string[] {
   return [
     NETGUARD_RESUME_TITLE,
     `Gnomon couldn't restart this session without network (${NETGUARD_FAIL_WORDS[why]}), so it stopped it.`,
     'Resuming runs it with network again. Outside text stays in, so every tool request still asks you.',
-    'Rewind or a checkpoint restart from the session list give you a clean session instead.',
+    'Rewind or Restart from a checkpoint give you a clean session instead.',
   ];
 }
 export const NETGUARD_FAIL_WORDS: Readonly<Record<NetGuardFailWhy, string>> = Object.freeze({

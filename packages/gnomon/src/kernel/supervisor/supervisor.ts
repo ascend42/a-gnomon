@@ -3146,11 +3146,17 @@ export class SessionSupervisor {
     await this.#raiseGuardResume(s, why).catch(() => undefined);
   }
 
-  /** §2h: the card that offers `Resume with network under the stricter rules` (allow) for a failed guard's session */
+  /**
+   * §2h (founder ruling, 8.2.4 gaps): the netguard-resume card for a failed guard's session. `allow` = Resume with network
+   * under the stricter rules (the main key); `rewind` (only when available) and `checkpoint` = the clean ways back (the
+   * GUI then runs the reset review: request.session.reset on the ended session); `deny` = Leave it stopped (quiet).
+   */
   async #raiseGuardResume(s: Session, why: NetGuardFailWhy): Promise<void> {
     const b = this.#o.broker;
     if (!b || typeof b.decisionOf !== 'function') return;
-    const card = await b.raise({ kind: 'session-reset', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why }, lines: netGuardResumeLines(why), decisions: ['allow', 'deny'] as never });
+    const rw = this.#rewindState(s);
+    const decisions = rw.rewind === 'available' ? ['allow', 'rewind', 'checkpoint', 'deny'] : ['allow', 'checkpoint', 'deny'];
+    const card = await b.raise({ kind: 'netguard-resume', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), main: 'allow' }, lines: netGuardResumeLines(why), decisions: decisions as never });
     void b.decisionOf(card.cardId).then(
       (d) => (d === 'allow' ? this.#resumeOpen(s.hsid) : undefined),
       () => undefined,

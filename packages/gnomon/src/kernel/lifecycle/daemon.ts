@@ -2012,7 +2012,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           marks: supervisor.marks,
           append: (k, p, ids) => log.append({ kind: k, principal: kernelPrincipal, payload: { ...p }, ...(ids.session ? { session: ids.session } : {}), connId: ids.connId }).then(() => undefined),
           confirm: async (decide, c) => {
-            const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, attended: true, handOnly: true, detail: { op: c.op, shownHash: c.shownHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+            const card = await broker.raise({ kind: 'file-review', requestedBy: c.requestedBy, attended: true, handOnly: true, detail: { op: c.op, shownHash: c.shownHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
             try {
               await broker.approve(decide as Parameters<typeof broker.approve>[0], { cardId: card.cardId, decision: 'allow' });
             } catch (err) {

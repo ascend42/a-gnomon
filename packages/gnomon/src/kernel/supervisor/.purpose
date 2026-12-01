@@ -1227,7 +1227,9 @@ components:
       hash, init, a claude-pid CONNECT) then session.netguard{on} and the kernel-origin continue turn naming
       gnomon_run. Failure ends the session netguard-failed with a hand-only resume-with-network card. D7: the
       first-party Paradigm read pass and the Tier A gnomon_check steer and auto pass come back ONLY at `on`, and
-      a tainted session's pass row says approval.auto{guarded: true} (8.2.4 gaps).
+      a tainted session's pass row says approval.auto{guarded: true} (8.2.4 gaps). The failed
+      guard's card is its own kind netguard-resume: Resume with network (allow, main), Rewind (when
+      available), Restart from a checkpoint, Leave it stopped (deny).
     path: src/kernel/supervisor/net-guard.ts
     type: module
     aspects: [~no-egress-when-tainted]
