@@ -61,6 +61,10 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   `stop` is deny-direction: the cached unlock carries it (voice-eligible in the spec, deferred to 8.1).
   'loop-trust': { allow: 'root', deny: 'fresh' },
   'loop-choice': { continue: 'fresh', stop: 'cached' },
+  // ── 8.2.4 taint arc (contract move only): no decision is valid on these kinds until the choice and checkpoint chunks
+  // class them (outside-text: Continue / Rewind / Checkpoint; session-reset: the reset presence card bound to seedHash)
+  'outside-text': {},
+  'session-reset': {},
 });
 
 /** Kinds the M1.6 broker raises (the rest are classed for their milestones, never raised here). */

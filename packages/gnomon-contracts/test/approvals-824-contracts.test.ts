@@ -34,9 +34,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4:approvals: the one contract move', () => {
-  it('pins: clientApiId is sha256:cb783a06…; kitId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:3ed12850…; kitId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.2.4:approvals');
-    expect(CLIENT_API_ID).toBe('sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597');
+    expect(CLIENT_API_ID).toBe('sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
@@ -81,7 +81,7 @@ describe('8.2.4:approvals: an 8.2.3 client reads the new values opaquely', () =>
   });
   it('the taint causes are an additive enum: new to an 8.2.3 client, rendered opaquely by a future one', () => {
     expect(old.additiveEnums['session.tainted.cause']).toBeUndefined();
-    expect(TAINT_CAUSES).toEqual(['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template']);
+    expect(TAINT_CAUSES).toEqual(['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template', 'bash-network', 'mcp-outside', 'plugin-skill']);
     expect(renderEnumValue('session.tainted.cause', 'web-fetch')).toEqual({ known: true, value: 'web-fetch' });
     expect(renderEnumValue('session.tainted.cause', 'mcp-web')).toEqual({ known: false, opaque: 'mcp-web' });
   });

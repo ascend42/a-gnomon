@@ -52,6 +52,7 @@ import {
 import { CLICK_ARMED_VIAS, CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS, APPROVE_SCOPE_KINDS, APPROVE_SCOPE_PREFIX_MAX_WORDS, APPROVE_SIG_DOMAIN, DECISION_SIG_V2_DECISIONS, DECISION_SIG_V2_MARKER, DECISION_SIG_V2_SCOPED_DECISIONS, decisionMessageV2, scopeDigest } from './card.js';
 import { JSON_RPC_CODES, MODEL_SWITCH_REASON_ROUTES } from './refusal.js';
 import { CONTEXT_SOURCES, OFFER_BLOCK_KEYS, OFFER_BLOCK_MAX, OFFER_DECISIONS, OFFER_LIMITS, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_REACHES, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_TEXT_MAX, OFFERS_PER_MOD_MAX } from './offer.js';
+import { CHECKPOINT_NOTE_CAPS, CHECKPOINT_SECTIONS, INTAKE_SRC_KINDS, INTAKE_VIAS, MCP_OUTSIDE_MARKS, MCP_OUTSIDE_OPS, MCP_OUTSIDE_WHYS, NET_CLASSES, OUTSIDE_CHOICE_STATES, OUTSIDE_FIRST_MAX, OUTSIDE_LEDGER_KEYS, OUTSIDE_REWIND_STATES, REWIND_MODES, REWIND_REFUSAL_REASONS, SESSION_RESET_VIAS, TAINT_CHOICES, TAINT_CHOICE_VIAS } from './event.js';
 import { AUTO_WORK_SUSPEND_MAX_PATHS, AUTO_WORK_SUSPEND_REASONS, WORK_CHECK_FAMILIES, WORK_CHECK_PHASES, WORK_CHECK_REASONS, WRAPPER_IDENTITY_REASONS, CHECKPOINT_REF_PATTERN, KIND_PAYLOAD_OPTIONAL, MOD_INSTALL_LIMITS, MOD_INSTALL_SOURCES, MOD_INSTALL_URL_PATTERN, OFFER_MUTE_SCOPES, MODEL_SWITCH_CONTEXT_GUARD, SESSION_MODEL_OUTCOMES, STANDING_GRANT_MAX_MS, STANDING_PRESENCE_PREFIX, STANDING_REPO_TUPLES, STANDING_REVOKE_REASONS, STANDING_TUPLES, TURN_RESULT_PAIRING, OFFER_RETIRE_REASONS, SESSION_ANOMALY_REASONS, SESSION_NAME_MAX, SESSION_NAME_INPUT_MAX, RULES_APPLY_MAX, RULE_OFF_MAX_MS, RULE_CHANGE_OPS, RULE_ENABLE_CAUSES, RULES_BATCH_PATTERN, GIT_VERBS, GIT_VERB_PHASES, GIT_VERB_REASONS, GIT_VERB_HOST_PATTERN, TOOL_BROKER_CLASSES, TOOL_BROKERED_DECISIONS, TOOL_BROKERED_AUTHORS, APPROVAL_AUTO_AUTHORS, TOOL_CALL_ID_PATTERN, TOOL_RESULT_POLICIES, TOOL_RESULT_SENT_POLICIES, SKILL_NAME_PATTERN, SKILL_RUN_VIAS, SKILL_RUN_DECISIONS, TOOL_BROKER_SERVER_PATTERN, TOOL_BROKER_TOOL_PATTERN, TOOL_SELECTION_TRIGGERS, TOOL_SELECTION_ID_PATTERN, TOOL_SELECTION_MAX_IDS, SESSION_MCP_STATES, SESSION_MCP_FITS, SESSION_MCP_ERROR_MAX, TOOL_TRUST_OPS, TOOL_TRUST_WHYS, TOOL_TRUST_ID_PATTERN, TOOL_TRUST_LAUNCH_PATTERN, SESSION_MEMORY_OPS, SESSION_MEMORY_KINDS, SESSION_MEMORY_REFUSALS, SESSION_MEMORY_SOURCE_PATTERN, SESSION_MEMORY_ID_PATTERN } from './event.js';
 import { CONTRACT_SCHEMAS } from './schemas.js';
 import { DIM_BY_CLASSES, DIM_CORE_KINDS, DIM_FALLBACK_LEAD, DIM_HASH_VECTOR_HASH, DIM_HASH_VECTOR_ROWS, DIM_ID_PATTERN, DIM_KIND_PATTERN, DIM_KINDS, DIM_LIMITS, DIM_MOD_ID, DIM_NODE_ID_PATTERN, DIM_NODE_KEYS, DIM_NODE_REQUIRED, DIM_OP_KEYS, DIM_OP_TYPES, DIM_OPENED, DIM_REF_PATTERN, DIM_REF_SCHEMES, DIM_REFUSAL_CODES, DIM_REL_PATTERN, DIM_ROW_VERSION, DIM_SHAPE_V1, DIM_SURFACES, DIM_WRITABLE_OP_TYPES, DIM_Z_PATTERN } from './dim.js';
@@ -197,6 +198,29 @@ export const CLIENT_API_DESCRIPTOR = deepFreeze({
     suspended: { row: 'auto-work.suspended', resumed: 'auto-work.resumed', whys: [...AUTO_WORK_SUSPEND_REASONS], maxPaths: AUTO_WORK_SUSPEND_MAX_PATHS },
   },
   wrapperIdentity: { row: 'wrapper.identity', whys: [...WRAPPER_IDENTITY_REASONS] },
+  // 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals; arky-plan §5): outside text, the choice and the reset.
+  // prompt: one session.intake row per intake (src closed by kind), the outside-text card and taint.choice; the small
+  // ledger in status.sessions[].outside, the full one through request.session.outside. rewind: which mode the kernel runs
+  // is status.sessions[].outside.rewind's business; these are the closed values. checkpoint: the one-shot kernel verb,
+  // its capped fields, the sections the human can leave out, and the session-reset card bound to the seed hash.
+  outsideText: {
+    prompt: {
+      card: 'outside-text',
+      intakeRow: 'session.intake',
+      srcKinds: [...INTAKE_SRC_KINDS],
+      netClasses: [...NET_CLASSES],
+      vias: [...INTAKE_VIAS],
+      choiceRow: 'taint.choice',
+      choices: [...TAINT_CHOICES],
+      choiceVias: [...TAINT_CHOICE_VIAS],
+      ledger: { status: 'status.sessions[].outside', keys: [...OUTSIDE_LEDGER_KEYS], firstMax: OUTSIDE_FIRST_MAX, choices: [...OUTSIDE_CHOICE_STATES], rewind: [...OUTSIDE_REWIND_STATES], request: 'request.session.outside' },
+      mcp: { request: 'request.mcp.outside', ops: [...MCP_OUTSIDE_OPS], row: 'mcp.outside.mark', marks: [...MCP_OUTSIDE_MARKS], whys: [...MCP_OUTSIDE_WHYS], pinRow: 'mcp.pin.changed' },
+    },
+    rewind: { modes: [...REWIND_MODES], anchorRow: 'rewind.anchor', refusedRow: 'rewind.refused', refusals: [...REWIND_REFUSAL_REASONS] },
+    checkpoint: { tool: 'gnomon_checkpoint', fields: CHECKPOINT_NOTE_CAPS, sections: [...CHECKPOINT_SECTIONS], written: 'checkpoint.written', reviewed: 'checkpoint.reviewed', card: 'session-reset' },
+    reset: { request: 'request.session.reset', row: 'session.reset', vias: [...SESSION_RESET_VIAS], openField: 'session.open.resetFrom' },
+    provenance: { fileRow: 'file.written', paradigmRow: 'paradigm.written' },
+  },
   // 8.0:git-verbs (T-2026-10-23-002): git.verb{verb, phase, why}'s closed values and the host rule
   gitVerbs: { verbs: [...GIT_VERBS], phases: [...GIT_VERB_PHASES], reasons: [...GIT_VERB_REASONS], hostPattern: GIT_VERB_HOST_PATTERN.source },
   // 8.0:local-lane (TD-2026-10-27-833 slice C1): tool.brokered{class, decision}'s closed values and the name rules

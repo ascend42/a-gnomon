@@ -266,7 +266,7 @@ const COVERAGE: Record<string, Entry> = {
 // Moved again by 8.0:local-lane (TD-2026-10-27-833 slice C6'a1: session.mcp, descriptor sessionMcp): was sha256:f2b45e1b…156a.
 // Moved again by 8.0:local-lane (Aegis C6'a1 L1: session.mcp fit disabled): was sha256:58e12025…e405.
 // Moved again by 8.0:local-lane (TD-2026-10-28-956 / -969 slice C6'a2-3: tool.result.sent policy once, descriptor toolResult.sentPolicies): was sha256:ef710386…e6c3.
-const PINNED_CLIENT_API_ID = 'sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597';
+const PINNED_CLIENT_API_ID = 'sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7';
 
 const EXPECTED_GAPS = ['permit.log', 'brief:v1', 'cowork.msg:v1', 'gnomon-link:v1', 'linkApiId'];
 
@@ -629,6 +629,10 @@ describe('event labels and payload docs (round 2)', () => {
       'session.mcp': { error: 'sensitive' },
       // 8.2.4:approvals: the changed gate-class paths are project detail
       'auto-work.suspended': { paths: 'sensitive' },
+      // 8.2.4 taint arc: src carries the search query (top-level redaction labels the whole src); the reset's notes; a written path
+      'session.intake': { src: 'sensitive' },
+      'request.session.reset': { notes: 'sensitive' },
+      'file.written': { path: 'sensitive' },
     });
   });
   it('incident kinds carry no free-text field, so no sensitive field label is needed', () => {

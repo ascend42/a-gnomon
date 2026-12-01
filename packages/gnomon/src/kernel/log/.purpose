@@ -36,7 +36,12 @@ components:
       validateSessionCompactedPayload (closed, typed) else bad-payload; replay
       folds its summaryHash as a RECORDED host hash. 8.2.4:approvals: session.tainted,
       auto-work.suspended, auto-work.resumed, work.check and wrapper.identity are
-      closed at append too (APPROVALS_824_CLOSED, contracts validateKindPayload). Signer seam
+      closed at append too (APPROVALS_824_CLOSED, contracts validateKindPayload); the
+      8.2.4 taint arc adds session.intake, taint.choice, rewind.anchor, rewind.refused,
+      session.reset, checkpoint.written, checkpoint.reviewed, file.written,
+      paradigm.written, mcp.outside.mark, mcp.pin.changed and the request kinds
+      request.session.outside / request.session.reset / request.mcp.outside to that set
+      (no row carries a full URL or page text). Signer seam
       (signer.ts): Signer.sign(domain, message) prepends the §3.1 domain
       (gnomon:event-sig:v1 etc.), key classes limited to their domains;
       SoftwareEd25519Signer = the in-memory kernel key (keyId

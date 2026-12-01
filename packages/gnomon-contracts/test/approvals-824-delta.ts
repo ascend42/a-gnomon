@@ -7,8 +7,11 @@
  *   - approval.request{to} (Aegis H2: a mode.loosen request row names its target, so replay refuses a click into auto-work),
  *   - run mode auto-work, the session.tainted.cause additive enum, the standing tuple mode.loosen:auto-work,
  *   - the autoWork / wrapperIdentity descriptor keys and the reservation tag.
+ *   - the 8.2.4 taint arc (TD-2026-12-01-726), folded into this move: test/taint-824-delta.ts, stripped first.
  * Removing it gives back the 8.2:rule-rekey clientApiId, so this delta is the approvals move and nothing else.
  */
+import { withoutTaint824Delta } from './taint-824-delta.js';
+
 const TAG = '8.2.4:approvals';
 const NEW_KINDS = ['auto-work.suspended', 'auto-work.resumed', 'work.check', 'wrapper.identity'];
 /** Values the move added to existing closed or additive lists (each string is new in this move only). */
@@ -17,6 +20,7 @@ const TAINT_FIELDS_824 = ['hsid', 'uuid', 'cause', 'tool', 'toolUseId'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutApprovals824Delta(d: any): any {
+  withoutTaint824Delta(d);
   delete d.autoWork;
   delete d.wrapperIdentity;
   delete d.additiveEnums['session.tainted.cause'];

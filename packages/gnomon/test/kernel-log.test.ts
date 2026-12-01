@@ -401,6 +401,36 @@ describe('#kernel-log labels (L6, §9.1, G-LOG-09)', () => {
       expect((await rejection(log.append({ kind, principal: KERNEL, session: HSID, payload: { ...payload, text: 'page text' } }))).reason).toBe('bad-payload');
     }
   });
+
+  it('8.2.4 taint arc: intake, choice, rewind, reset, checkpoint, provenance, MCP mark and pin and the request rows are closed at append', async () => {
+    const log = openLog(tmpHome());
+    const H = sha256Tagged('x');
+    const UUID = '0b6f0a52-6a0e-4c43-9a43-5a1c2f0e9d11';
+    const HSID2 = 'hsid:v1:01JABCDEFGHJKMNPQRSTVWXYZ9';
+    const good: Array<[string, Record<string, unknown>]> = [
+      ['session.intake', { hsid: HSID, uuid: UUID, intakeId: 'intake:01JABCDEFGHJKMNPQRSTVWXYZ2', cause: 'bash-network', tool: 'Bash', toolUseId: 'toolu_01Ab', at: '2026-12-01T14:06:00.000Z', via: 'main', src: { kind: 'bash', class: 'gh-read' } }],
+      ['taint.choice', { hsid: HSID, choice: 'continue', via: 'card', cardId: 'card:01JABCDEFGHJKMNPQRSTVWXYZ1' }],
+      ['rewind.anchor', { hsid: HSID, uuid: UUID, messageUuid: UUID, chainDigest: H }],
+      ['rewind.refused', { hsid: HSID, why: 'transcript-changed' }],
+      ['session.reset', { fromHsid: HSID, toHsid: HSID2, via: 'checkpoint', seedHash: H }],
+      ['checkpoint.written', { hsid: HSID, hash: H, bytes: 100 }],
+      ['checkpoint.reviewed', { hsid: HSID, seedHash: H, edited: false, flagged: 0 }],
+      ['file.written', { hsid: HSID, path: 'src/a.ts', tool: 'Write', postHash: H, tainted: true }],
+      ['paradigm.written', { hsid: HSID, op: 'lore.record', tainted: true }],
+      ['mcp.outside.mark', { id: 'user:me:notion', outside: 'unknown', why: 'human' }],
+      ['mcp.pin.changed', { serverId: 'user:me:notion', was: H, now: sha256Tagged('y') }],
+      ['request.session.outside', { hsid: HSID }],
+      ['request.session.reset', { hsid: HSID, via: 'rewind' }],
+      ['request.mcp.outside', { id: 'user:me:notion', op: 'clear' }],
+    ];
+    for (const [kind, payload] of good) expect((await ev(log, { kind, principal: KERNEL, session: HSID, payload })).kind).toBe(kind);
+    expect((await ev(log, { kind: 'checkpoint.written', principal: KERNEL, session: HSID, payload: good[5]![1] })).sensitivity).toBe('sensitive');
+    for (const [kind, payload] of good) {
+      expect((await rejection(log.append({ kind, principal: KERNEL, session: HSID, payload: { ...payload, text: 'page text' } }))).reason).toBe('bad-payload');
+    }
+    const web = { ...good[0]![1], cause: 'web-fetch', tool: 'WebFetch', src: { kind: 'web', host: 'https://example.com/a', urlHash: H } };
+    expect((await rejection(log.append({ kind: 'session.intake', principal: KERNEL, session: HSID, payload: web }))).reason).toBe('bad-payload');
+  });
 });
 
 describe('#kernel-log read projection (§9.3, ~ample-internal-logs)', () => {

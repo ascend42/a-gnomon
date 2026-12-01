@@ -25,7 +25,7 @@ components:
     approvals-824-contract: >-
       8.2.4:approvals (TD-2026-11-30-560, the 8.2.4 batch's SECOND clientApiId move,
       after 8.2:rule-rekey: sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003
-      -> sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597; kitId
+      -> sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7; kitId
       unchanged). Contracts only (no kernel behaviour): run mode auto-work in RUN_MODES
       (manual < ask < auto-edits < auto-work; unknown still reads manual);
       TAINT_CAUSES and the additive enum session.tainted.cause; session.tainted's
@@ -42,6 +42,27 @@ components:
       Tests: test/approvals-824-contracts.test.ts (pin, inverse via
       test/approvals-824-delta.ts, an 8.2.3 client's opaque reading, payloads); every
       older inverse test strips this delta first.
+    taint-824-contract: >-
+      The 8.2.4 taint arc contract (TD-2026-12-01-726: ships in 8.2.4, so it extends the
+      unreleased 8.2.4:approvals reservation; arky-plan §5), folded into that move:
+      sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597 ->
+      sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7. Contracts
+      only. TAINT_CAUSES gains bash-network, mcp-outside, plugin-skill. Kernel-owned
+      kinds closed at append: session.intake{hsid, uuid, intakeId, cause, tool?,
+      toolUseId?, at, via, subagentType?, src} (src closed by kind web|search|mcp|bash|
+      skill|peer; a host and url hash, never a full URL or page text; src a sensitive
+      field for the search query), taint.choice, rewind.anchor, rewind.refused,
+      session.reset, checkpoint.written and checkpoint.reviewed (hash-only, sensitive
+      kinds), file.written (path a sensitive field), paradigm.written, mcp.outside.mark,
+      mcp.pin.changed, and the request kinds request.session.outside,
+      request.session.reset{via, notes?, include?, shownHash?} (notes a sensitive field)
+      and request.mcp.outside{id, op}. Card kinds outside-text and session-reset
+      (hand-only in VOICE_ALLOWLIST). session.open{resetFrom} (validateResetFrom),
+      status.sessions[].outside (validateSessionOutside), descriptor key outsideText
+      {prompt, rewind, checkpoint, reset, provenance}. Tests:
+      test/taint-824-contracts.test.ts (pin, inverse via test/taint-824-delta.ts, which
+      withoutApprovals824Delta strips first; a pre-taint client's opaque reading;
+      payloads).
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065

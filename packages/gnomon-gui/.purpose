@@ -62,6 +62,9 @@ components:
       hashes to the card's contentHash; anything else is null and the card
       renders as a plain permission card. RESUME_KEYS names the Resume card's
       keys (Resume / Keep paused; the wire stays allow / deny).
+      8.2.4 taint arc contract move (TD-2026-12-01-726): the new causes
+      bash-network, mcp-outside and plugin-skill read with the unknown-cause words
+      (`outside text`) until the GUI chunk brings Luna's.
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
       test/click-identity.test.ts.

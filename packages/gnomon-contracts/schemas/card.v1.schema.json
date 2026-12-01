@@ -38,7 +38,9 @@
         "incident",
         "daemon-stop",
         "loop-trust",
-        "loop-choice"
+        "loop-choice",
+        "outside-text",
+        "session-reset"
       ],
       "x-gnomon-additive": true
     },

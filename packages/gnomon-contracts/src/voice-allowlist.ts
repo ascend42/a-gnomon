@@ -90,6 +90,10 @@ export const VOICE_ALLOWLIST: Readonly<Record<CardKind, VoiceAllowRow>> = Object
   // loop-choice: `continue` is hand-only fresh presence; `stop` is voice-eligible in the spec (§3.3), but voice on
   // loop-choice is deferred to 8.1 (founder scope, docs/plans/gnomon-loops-build.md), so it is hand-only in 8.0.
   'loop-choice': row({}, []),
+  // ── 8.2.4 taint arc (contract only): hand-only until the choice chunk (decision 8 may let voice answer Continue on
+  // outside-text; a reset is never by voice: it restores passes, Aegis requirement 6)
+  'outside-text': row({}, []),
+  'session-reset': row({}, []),
 });
 
 /** Refusal reasons this module can name (all reserved in refusal.ts VOICE_REFUSAL_REASONS). */

@@ -2230,7 +2230,13 @@ function truncatedRefusal(t: TruncationReport, tipSeq: number) {
 /* ── payload checks (G-LOG-03: an inject row must say what was injected) ─── */
 
 /** 8.2.4:approvals: the move's kinds whose closed payload is checked at append (contracts validateKindPayload). */
-const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set(['session.tainted', 'auto-work.suspended', 'auto-work.resumed', 'work.check', 'wrapper.identity']);
+const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set([
+  'session.tainted', 'auto-work.suspended', 'auto-work.resumed', 'work.check', 'wrapper.identity',
+  // 8.2.4 taint arc (TD-2026-12-01-726): intake, choice, rewind, reset, checkpoint (hash-only), provenance, MCP mark and pin,
+  // and the human's request rows; no row carries a full URL or page text (contracts validateKindPayload)
+  'session.intake', 'taint.choice', 'rewind.anchor', 'rewind.refused', 'session.reset', 'checkpoint.written', 'checkpoint.reviewed',
+  'file.written', 'paradigm.written', 'mcp.outside.mark', 'mcp.pin.changed', 'request.session.outside', 'request.session.reset', 'request.mcp.outside',
+]);
 
 function checkPayload(kind: string, payload: unknown): void {
   if (kind === 'session.inject') {

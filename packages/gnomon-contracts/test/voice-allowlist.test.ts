@@ -56,6 +56,9 @@ const EXPECTED: Record<string, Record<Cls, string[]>> = {
   // voice-eligible in the spec but deferred to 8.1 (founder scope), so both are fully hand-only in 8.0
   'loop-trust': { reversible: [], gate: [], judgment: [] },
   'loop-choice': { reversible: [], gate: [], judgment: [] },
+  // 8.2.4 taint arc (contract move only): hand-only until the choice chunk
+  'outside-text': { reversible: [], gate: [], judgment: [] },
+  'session-reset': { reversible: [], gate: [], judgment: [] },
 };
 
 /** Approving decisions take the hold; deny-direction and withdraw do not (§14.7 Hold, echo, undo; D66). */

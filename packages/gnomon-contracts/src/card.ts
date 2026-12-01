@@ -50,6 +50,12 @@ export const CARD_KINDS = [
   // loop-choice: a loop's decide node (`notify as: card`): continue (fresh, hand-only) or stop (deny-direction).
   'loop-trust',
   'loop-choice',
+  // ── 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals) ──────────────────────────────────────────────────
+  // outside-text: the post-intake prompt (Continue, Rewind to before it came in, Restart from a checkpoint); session-bound,
+  //               kernel-owned, never expires.
+  // session-reset: the presence card for a reset; it binds the reviewed seed's seedHash.
+  'outside-text',
+  'session-reset',
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 

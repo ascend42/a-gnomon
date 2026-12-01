@@ -116,6 +116,10 @@ components:
     tests:
       - test/standing-grant.test.ts
   approval-broker:
+    taint-824-card-kinds: >-
+      8.2.4 taint arc (contract move only, TD-2026-12-01-726): classes.ts KIND_DECISIONS
+      carries the card kinds outside-text and session-reset with no decision classed, so
+      neither is decidable until the choice and checkpoint chunks class them.
     cached-always: >-
       TD-2026-11-29-483 (8.2.3 slice A; amends S25-C2, B8, G-BRK-05): a
       permission `always` is cached class on its base (classes.ts); the one

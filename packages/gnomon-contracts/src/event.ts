@@ -45,8 +45,12 @@ export const SESSION_TAINTS = ['none', 'peer', 'peer-teammate'] as const;
  *   inherited          a resume or fork of a conversation uuid that already had a session.tainted row
  *   local-tool-result  a local-lane brokered tool result carrying outside content
  *   skill-template     a local-lane skill template carrying outside content
+ * 8.2.4 taint arc (TD-2026-12-01-726, folded into the unreleased 8.2.4:approvals move):
+ *   bash-network       a Bash result of a network class (NET_CLASSES: gh-read, http-client, git-remote, pkg-registry)
+ *   mcp-outside        a tool result of a third-party MCP server marked outside (yes) or not marked (unknown)
+ *   plugin-skill       a Claude-lane Skill of a third-party plugin
  */
-export const TAINT_CAUSES = ['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template'] as const;
+export const TAINT_CAUSES = ['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template', 'bash-network', 'mcp-outside', 'plugin-skill'] as const;
 export type TaintCause = (typeof TAINT_CAUSES)[number];
 
 /**
@@ -117,6 +121,11 @@ const RULE_REKEY = '8.2:rule-rekey' as const;
  * 8.2.4 approvals (TD-2026-11-30-560; T-2026-11-29-009/-011, T-2026-11-30-001): session.tainted's closed payload,
  * auto-work.suspended / auto-work.resumed, work.check, wrapper.identity, approval.click.armed{via:'app-identity',
  * wrapperCdhash}, run mode auto-work and the standing tuple mode.loosen:auto-work. ONE clientApiId move.
+ * The 8.2.4 taint arc contract (TD-2026-12-01-726: ships in 8.2.4, so it extends this reservation rather than a new
+ * tag): the taint causes bash-network / mcp-outside / plugin-skill, the kinds session.intake, taint.choice,
+ * rewind.anchor, rewind.refused, session.reset, checkpoint.written, checkpoint.reviewed, file.written,
+ * paradigm.written, mcp.outside.mark, mcp.pin.changed, the request kinds request.session.outside,
+ * request.session.reset, request.mcp.outside, session.open{resetFrom} and status.sessions[].outside.
  */
 const APPROVALS_824 = '8.2.4:approvals' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
@@ -377,6 +386,28 @@ const TABLE: Row[] = [
   // wrapper.identity{ok, identifier?, teamId?, cdhash?, pid?, why?} — the signed helper's check of the wrapper's code
   // identity over the inherited channel (#wrapper-identity): ok carries identifier, teamId, cdhash and pid; not ok carries why.
   ['wrapper', 'kernel', 'identity', APPROVALS_824],
+  // ── 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals; arky-plan §5) ─────────────────────────────────────────
+  // session.intake{hsid, uuid, intakeId, cause, tool?, toolUseId?, at, via, subagentType?, src} — ONE row per intake of
+  // outside text (session.tainted stays the transition record). src is closed by kind (INTAKE_SRC_KINDS): a host and a
+  // url hash, never a full URL; never page text. src is a sensitive FIELD (a search query rides in it).
+  // session.reset{fromHsid, toHsid, via, anchor?, seedHash?} — a reset session (rewind or checkpoint) replaced fromHsid.
+  ['session', 'kernel', 'intake reset', APPROVALS_824],
+  // taint.choice{hsid, choice, via, cardId?} — the human's one choice on outside text: continue, rewind or checkpoint.
+  ['taint', 'kernel', 'choice', APPROVALS_824],
+  // rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} — the clean point frozen at the first intake (absent
+  // messageUuid: the session start). rewind.refused{hsid, why} — the transcript prefix no longer matches the digest.
+  ['rewind', 'kernel', 'anchor refused', APPROVALS_824],
+  // checkpoint.written{hsid, hash, bytes} / checkpoint.reviewed{hsid, seedHash, edited, flagged} — HASH-ONLY, sensitive.
+  ['checkpoint', 'kernel', 'written reviewed', APPROVALS_824],
+  // file.written{hsid, path, tool, postHash, tainted} / paradigm.written{hsid, op, id?, tainted} — recorded only (D4 slot).
+  ['file', 'kernel', 'written', APPROVALS_824],
+  ['paradigm', 'kernel', 'written', APPROVALS_824],
+  // mcp.outside.mark{id, outside, why, launchHash?, textHash?, pluginVersion?} — a server's outside-text mark, folded like
+  // TrustBook (kernel-signed only). mcp.pin.changed{serverId, was, now} — a server's instructions text hash changed.
+  ['mcp', 'kernel', 'outside.mark pin.changed', APPROVALS_824],
+  // request.session.outside{hsid} (the full ledger), request.session.reset{hsid, via, notes?, include?, shownHash?},
+  // request.mcp.outside{id, op} — the human's asks, written by the kernel on a first-party human connection.
+  ['request', 'kernel', 'session.outside session.reset mcp.outside', APPROVALS_824],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -400,6 +431,9 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   'skill.run': 'sensitive',
   // 8.2.4:approvals: the argv digest is of model-chosen arguments (git.verb precedent)
   'work.check': 'sensitive',
+  // 8.2.4 taint arc: checkpoint rows are hash-only digests of model and human text (the checkpoint and its seed)
+  'checkpoint.written': 'sensitive',
+  'checkpoint.reviewed': 'sensitive',
 };
 
 /** Field-level labels stricter than the event's (§9.1 / §9.3 redaction matrix). */
@@ -437,6 +471,13 @@ const FIELD_LABELS: Record<string, Record<string, Sensitivity>> = {
   'loop.request': { repo: 'sensitive' },
   // 8.2.4:approvals: the changed gate-class paths are project detail (loop.landed precedent)
   'auto-work.suspended': { paths: 'sensitive' },
+  // 8.2.4 taint arc: session.intake.src.query (a web search query) is sensitive. Field labels redact top-level fields, so
+  // the whole src is labelled (a limited reader also loses the host; the human class reads it all)
+  'session.intake': { src: 'sensitive' },
+  // the reviewed checkpoint notes are model and human text (the commit row is hash-only, checkpoint.reviewed)
+  'request.session.reset': { notes: 'sensitive' },
+  // a written file's path is project detail (approval.auto precedent)
+  'file.written': { path: 'sensitive' },
 };
 
 function build(): Readonly<Record<string, EventKindSpec>> {
@@ -479,7 +520,8 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // 8.0:loops: a loop session opens with origin:'loop' (the origin clamp, gnomon-loops.md §3.4) and names its run
   // 8.2:session-panel (K1): the git branch the session's folder (its worktree, else its cwd) was on at spawn; left out
   // when it is not a branch (detached, no repo) or not a plain ref name (display text, never a capability)
-  'session.open': Object.freeze({ runMode: D86, resume: D98, principalClass: D98, origin: LOOPS, loopRun: LOOPS, branch: SESSION_PANEL }),
+  // 8.2.4 taint arc: a reset session opens with resetFrom{hsid, via} (the session it replaced; via SESSION_RESET_VIAS)
+  'session.open': Object.freeze({ runMode: D86, resume: D98, principalClass: D98, origin: LOOPS, loopRun: LOOPS, branch: SESSION_PANEL, resetFrom: APPROVALS_824 }),
   // 8.2:session-panel (K2): a usage row splits its tokens into input (input + cache read + cache creation) and output
   // when the backend reported the split (a claude turn.result, a local agent end); the fuse sums them per session
   'budget.usage': Object.freeze({ input: SESSION_PANEL, output: SESSION_PANEL }),
@@ -691,6 +733,22 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'work.check': Object.freeze(['phase', 'hsid', 'family', 'argvHash', 'closureHash', 'profileHash', 'exitCode', 'ms', 'why']),
   // 8.2.4:approvals: closed; ok carries the verified identity, not ok carries why
   'wrapper.identity': Object.freeze(['ok', 'identifier', 'teamId', 'cdhash', 'pid', 'why']),
+  // 8.2.4 taint arc: closed; a host and a url hash, never a full URL or page text (src closed by its kind)
+  'session.intake': Object.freeze(['hsid', 'uuid', 'intakeId', 'cause', 'tool', 'toolUseId', 'at', 'via', 'subagentType', 'src']),
+  'taint.choice': Object.freeze(['hsid', 'choice', 'via', 'cardId']),
+  'rewind.anchor': Object.freeze(['hsid', 'uuid', 'messageUuid', 'chainDigest', 'head']),
+  'rewind.refused': Object.freeze(['hsid', 'why']),
+  'session.reset': Object.freeze(['fromHsid', 'toHsid', 'via', 'anchor', 'seedHash']),
+  // hash-only (never the checkpoint text)
+  'checkpoint.written': Object.freeze(['hsid', 'hash', 'bytes']),
+  'checkpoint.reviewed': Object.freeze(['hsid', 'seedHash', 'edited', 'flagged']),
+  'file.written': Object.freeze(['hsid', 'path', 'tool', 'postHash', 'tainted']),
+  'paradigm.written': Object.freeze(['hsid', 'op', 'id', 'tainted']),
+  'mcp.outside.mark': Object.freeze(['id', 'outside', 'why', 'launchHash', 'textHash', 'pluginVersion']),
+  'mcp.pin.changed': Object.freeze(['serverId', 'was', 'now']),
+  'request.session.outside': Object.freeze(['hsid']),
+  'request.session.reset': Object.freeze(['hsid', 'via', 'notes', 'include', 'shownHash']),
+  'request.mcp.outside': Object.freeze(['id', 'op']),
 });
 
 /** Keys of a KIND_PAYLOADS entry that may be absent (every other key is required). */
@@ -713,6 +771,14 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'session.tainted': Object.freeze(['tool', 'toolUseId', 'taint']),
   'work.check': Object.freeze(['exitCode', 'ms', 'why']),
   'wrapper.identity': Object.freeze(['identifier', 'teamId', 'cdhash', 'pid', 'why']),
+  // 8.2.4 taint arc
+  'session.intake': Object.freeze(['tool', 'toolUseId', 'subagentType']),
+  'taint.choice': Object.freeze(['cardId']),
+  'rewind.anchor': Object.freeze(['messageUuid', 'head']),
+  'session.reset': Object.freeze(['anchor', 'seedHash']),
+  'paradigm.written': Object.freeze(['id']),
+  'mcp.outside.mark': Object.freeze(['launchHash', 'textHash', 'pluginVersion']),
+  'request.session.reset': Object.freeze(['notes', 'include', 'shownHash']),
 });
 
 /** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
@@ -782,6 +848,170 @@ export function isRepoRelPath(p: unknown): boolean {
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f\\]/.test(p) || p.startsWith('/') || /^[A-Za-z]:/.test(p)) return false;
   return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+}
+
+/* ── 8.2.4 taint arc (TD-2026-12-01-726; arky-plan §5; under the 8.2.4:approvals reservation) ───────────────────────── */
+
+/** session.intake{src.class} for kind bash (CLOSED): the network classes the Bash classifier names (net-class.ts). */
+export const NET_CLASSES = ['gh-read', 'http-client', 'git-remote', 'pkg-registry'] as const;
+export type NetClass = (typeof NET_CLASSES)[number];
+/**
+ * session.intake{src.kind} (CLOSED): where the outside text came from. Each kind has its own closed keys:
+ *   web     {kind, host, urlHash}          the host and a hash of the URL (the full URL stays in the transcript)
+ *   search  {kind, queryHash, query}       the query is human-class text (src is a sensitive field)
+ *   mcp     {kind, server, tool}           the session's MCP server name and the tool
+ *   bash    {kind, class, host?}           a NET_CLASSES value and, when the classifier found one, the host
+ *   skill   {kind, plugin, skill}          a third-party plugin's skill
+ *   peer    {kind, from}                   the peer principal that sent into the session
+ */
+export const INTAKE_SRC_KINDS = ['web', 'search', 'mcp', 'bash', 'skill', 'peer'] as const;
+export type IntakeSrcKind = (typeof INTAKE_SRC_KINDS)[number];
+const INTAKE_SRC_KEYS: Readonly<Record<IntakeSrcKind, { keys: readonly string[]; optional: readonly string[] }>> = Object.freeze({
+  web: { keys: ['kind', 'host', 'urlHash'], optional: [] },
+  search: { keys: ['kind', 'queryHash', 'query'], optional: [] },
+  mcp: { keys: ['kind', 'server', 'tool'], optional: [] },
+  bash: { keys: ['kind', 'class', 'host'], optional: ['host'] },
+  skill: { keys: ['kind', 'plugin', 'skill'], optional: [] },
+  peer: { keys: ['kind', 'from'], optional: [] },
+});
+/** session.intake{via} (CLOSED): the main chain, or a subagent (subagentType names it when the Task input did). */
+export const INTAKE_VIAS = ['main', 'subagent'] as const;
+/** session.intake{intakeId}: intake:<ULID>. */
+export const INTAKE_ID_PATTERN = /^intake:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+/** session.intake{subagentType}: the Task tool_use input's subagent_type. */
+export const SUBAGENT_TYPE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+/** session.intake{src.query}: at most this many code units, no control characters and no URL. */
+export const INTAKE_QUERY_MAX = 512;
+/** session.intake{src.server}: the session's MCP server name (McpServerDecl.sessionName). */
+export const INTAKE_SERVER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** session.intake{src.plugin, src.skill}: a plugin name and its skill name. */
+export const INTAKE_PLUGIN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/;
+export const INTAKE_SKILL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+/** A scheme followed by `://`: no intake row carries a full URL. */
+const URL_LIKE = /[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+/** taint.choice{choice} (CLOSED): the human's one choice on outside text. */
+export const TAINT_CHOICES = ['continue', 'rewind', 'checkpoint'] as const;
+export type TaintChoice = (typeof TAINT_CHOICES)[number];
+/** taint.choice{via} (CLOSED): card = Allow on an up-front intake card (Continue only); prompt = the outside-text card. */
+export const TAINT_CHOICE_VIAS = ['card', 'prompt'] as const;
+/** rewind.refused{why} (CLOSED): transcript-changed = the old transcript up to the anchor no longer hashes to chainDigest. */
+export const REWIND_REFUSAL_REASONS = ['transcript-changed'] as const;
+/** session.reset{via}, session.open{resetFrom.via}, request.session.reset{via} (CLOSED). */
+export const SESSION_RESET_VIAS = ['rewind', 'checkpoint'] as const;
+export type SessionResetVia = (typeof SESSION_RESET_VIAS)[number];
+/** The descriptor's outsideText.rewind modes: the probe decides which one the kernel runs (status says which). */
+export const REWIND_MODES = ['cli', 'sdk-fork', 'replay', 'off'] as const;
+/** file.written{tool} (CLOSED): the editing tools whose results the kernel hashes. */
+export const FILE_WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'] as const;
+/** paradigm.written{op, id}: a Paradigm write op name and the id it wrote. */
+export const PARADIGM_OP_PATTERN = /^[a-z][a-z0-9_.:-]{0,63}$/;
+export const PARADIGM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+/** mcp.outside.mark{outside} (CLOSED): yes and unknown taint on a result; no (local-only) binds its launch and text. */
+export const MCP_OUTSIDE_MARKS = ['yes', 'no', 'unknown'] as const;
+/** mcp.outside.mark{why} (CLOSED): the human's mark or clear, or the kernel dropping a no mark whose binding changed. */
+export const MCP_OUTSIDE_WHYS = ['human', 'launch-changed', 'text-changed', 'plugin-changed'] as const;
+/** request.mcp.outside{op} (CLOSED): mark = `This server only reads my machine` (no); clear = back to unknown. */
+export const MCP_OUTSIDE_OPS = ['mark', 'clear'] as const;
+/** mcp.outside.mark{id}, mcp.pin.changed{serverId}, request.mcp.outside{id}: a desk MCP server id (<source>:<owner>:<name>). */
+export const MCP_SERVER_ID_PATTERN = /^(?:user|local|project|plugin):[\x21-\x7e]{0,255}:[\x21-\x7e]{1,128}$/;
+/** mcp.outside.mark{pluginVersion}: the plugin's version the mark was bound to. */
+export const PLUGIN_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+/** The checkpoint notes (gnomon_checkpoint and request.session.reset{notes}): field → its cap in code points. */
+export const CHECKPOINT_NOTE_CAPS = Object.freeze({ goal: 600, done: 1500, state: 1500, next: 1000, open_questions: 600 } as const);
+/** request.session.reset{include} (CLOSED): the kernel-built sections the human kept in the seed. */
+export const CHECKPOINT_SECTIONS = ['messages', 'files', 'tasks', 'steering'] as const;
+/** checkpoint.written{bytes}: at most this. */
+export const CHECKPOINT_BYTES_MAX = 65536;
+/** status.sessions[].outside{rewind} (CLOSED). */
+export const OUTSIDE_REWIND_STATES = ['available', 'unavailable', 'refused'] as const;
+/** status.sessions[].outside{choice} (CLOSED, or null before any intake asked): the session's taintChoice. */
+export const OUTSIDE_CHOICE_STATES = ['pending', 'continue', 'reset'] as const;
+/** status.sessions[].outside{first}: at most this many intake rows (the rest via request.session.outside). */
+export const OUTSIDE_FIRST_MAX = 3;
+/** status.sessions[].outside's keys (kept small; the full ledger is request.session.outside). */
+export const OUTSIDE_LEDGER_KEYS = ['since', 'intakes', 'first', 'cards', 'written', 'steers', 'choice', 'rewind'] as const;
+/** One status.sessions[].outside{first[]} row: at, cause, via and exactly one of host | server | class. */
+export const OUTSIDE_FIRST_KEYS = ['at', 'cause', 'host', 'server', 'class', 'via'] as const;
+
+/** status.sessions[].outside (8.2.4 taint arc): the small ledger shape. Causes are additive (an unknown one is accepted). */
+export function validateSessionOutside(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, OUTSIDE_LEDGER_KEYS);
+  c.required('', value, OUTSIDE_LEDGER_KEYS);
+  const v = value as Record<string, unknown>;
+  if ('since' in v) c.str('since', v.since, ISO_DATE_TIME, 'an ISO date-time');
+  for (const k of ['intakes', 'cards', 'written', 'steers'] as const) if (k in v) c.int(k, v[k], 0);
+  if ('choice' in v && v.choice !== null) c.closedEnum('choice', v.choice, OUTSIDE_CHOICE_STATES);
+  if ('rewind' in v) c.closedEnum('rewind', v.rewind, OUTSIDE_REWIND_STATES);
+  if ('first' in v && c.arr('first', v.first)) {
+    const rows = v.first as unknown[];
+    if (rows.length > OUTSIDE_FIRST_MAX) c.fail('first', `at most ${OUTSIDE_FIRST_MAX}`);
+    rows.forEach((r, i) => {
+      const p = `first/${i}`;
+      if (!c.obj(p, r)) return;
+      c.closed(p, r, OUTSIDE_FIRST_KEYS);
+      c.required(p, r, ['at', 'cause', 'via']);
+      if ('at' in r) c.str(`${p}/at`, r.at, ISO_DATE_TIME, 'an ISO date-time');
+      if ('cause' in r) c.str(`${p}/cause`, r.cause, KEBAB_64, 'a taint cause');
+      if ('via' in r) c.closedEnum(`${p}/via`, r.via, INTAKE_VIAS);
+      if ('host' in r) c.str(`${p}/host`, r.host, GIT_VERB_HOST_PATTERN, 'a DNS name (never a URL)');
+      if ('server' in r) c.str(`${p}/server`, r.server, INTAKE_SERVER_PATTERN, 'an MCP server name');
+      if ('class' in r) c.closedEnum(`${p}/class`, r.class, NET_CLASSES);
+      if (['host', 'server', 'class'].filter((k) => k in r).length > 1) c.fail(p, 'names at most one of host, server or class');
+    });
+  }
+  return c.errors;
+}
+
+/** session.open{resetFrom} (8.2.4 taint arc): {hsid, via} — the session this one replaced, and how. */
+export function validateResetFrom(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, ['hsid', 'via']);
+  c.required('', value, ['hsid', 'via']);
+  if ('hsid' in value) c.str('hsid', value.hsid, HSID_PATTERN, 'an hsid');
+  if ('via' in value) c.closedEnum('via', value.via, SESSION_RESET_VIAS);
+  return c.errors;
+}
+
+function intakeSrc(c: Checker, src: unknown): void {
+  if (!c.obj('src', src)) return;
+  const kind = src.kind;
+  if (!(INTAKE_SRC_KINDS as readonly unknown[]).includes(kind)) {
+    c.closedEnum('src/kind', kind, INTAKE_SRC_KINDS);
+    return;
+  }
+  const shape = INTAKE_SRC_KEYS[kind as IntakeSrcKind];
+  c.closed('src', src, shape.keys);
+  c.required('src', src, shape.keys.filter((k) => !shape.optional.includes(k)));
+  if ('host' in src) c.str('src/host', src.host, GIT_VERB_HOST_PATTERN, 'a DNS name (never a URL)');
+  if ('urlHash' in src) c.str('src/urlHash', src.urlHash, SHA256_TAGGED, 'sha256:<hex>');
+  if ('queryHash' in src) c.str('src/queryHash', src.queryHash, SHA256_TAGGED, 'sha256:<hex>');
+  if ('query' in src && c.str('src/query', src.query)) {
+    const q = src.query;
+    // eslint-disable-next-line no-control-regex
+    if (q.length === 0 || q.length > INTAKE_QUERY_MAX || /[\u0000-\u001f\u007f-\u009f]/.test(q)) c.fail('src/query', `must be 1..${INTAKE_QUERY_MAX} with no control characters`);
+    else if (URL_LIKE.test(q)) c.fail('src/query', 'must not carry a URL');
+  }
+  if ('server' in src) c.str('src/server', src.server, INTAKE_SERVER_PATTERN, 'an MCP server name');
+  if ('tool' in src) c.str('src/tool', src.tool, TOOL_BROKER_TOOL_PATTERN, 'a tool name');
+  if ('class' in src) c.closedEnum('src/class', src.class, NET_CLASSES);
+  if ('plugin' in src) c.str('src/plugin', src.plugin, INTAKE_PLUGIN_PATTERN, 'a plugin name');
+  if ('skill' in src) c.str('src/skill', src.skill, INTAKE_SKILL_PATTERN, 'a skill name');
+  if ('from' in src) c.str('src/from', src.from, ANY_PRINCIPAL_PATTERN, 'a principal');
+}
+
+/** request.session.reset{notes}: the checkpoint notes, each a string within its cap; at least one key. */
+function checkpointNotes(c: Checker, notes: unknown): void {
+  if (!c.obj('notes', notes)) return;
+  const keys = Object.keys(CHECKPOINT_NOTE_CAPS) as Array<keyof typeof CHECKPOINT_NOTE_CAPS>;
+  c.closed('notes', notes, keys);
+  for (const k of keys) {
+    if (!(k in notes)) continue;
+    const s = notes[k];
+    if (typeof s !== 'string' || [...s].length > CHECKPOINT_NOTE_CAPS[k]) c.fail(`notes/${k}`, `must be a string of at most ${CHECKPOINT_NOTE_CAPS[k]} code points`);
+  }
 }
 
 /** git.verb{verb} (CLOSED, 8.0:git-verbs): the kernel-run git verbs a session may ask for. */
@@ -1572,6 +1802,108 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if (v.ok === false && (!('why' in v) || idKeys.some((k) => k in v))) c.fail('ok', 'a not-ok row carries why and no identity');
       break;
     }
+    // ── 8.2.4 taint arc ──
+    case 'session.intake':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('uuid' in v) c.str('uuid', v.uuid, UUID_PATTERN, 'a lowercase uuid (the conversation)');
+      if ('intakeId' in v) c.str('intakeId', v.intakeId, INTAKE_ID_PATTERN, 'intake:<ULID>');
+      if ('cause' in v) c.closedEnum('cause', v.cause, TAINT_CAUSES);
+      if ('tool' in v) c.str('tool', v.tool, TOOL_NAME, 'a tool name');
+      if ('toolUseId' in v) c.str('toolUseId', v.toolUseId, TAINT_TOOL_USE_ID_PATTERN, 'a tool_use id');
+      if ('toolUseId' in v && !('tool' in v)) c.fail('toolUseId', 'names the tool it belongs to (tool)');
+      if ('at' in v) c.str('at', v.at, ISO_DATE_TIME, 'an ISO date-time');
+      if ('via' in v) c.closedEnum('via', v.via, INTAKE_VIAS);
+      if ('subagentType' in v) c.str('subagentType', v.subagentType, SUBAGENT_TYPE_PATTERN, 'a subagent type');
+      if ('subagentType' in v && v.via !== 'subagent') c.fail('subagentType', 'only a subagent intake names its subagent type');
+      if ('src' in v) intakeSrc(c, v.src);
+      break;
+    case 'taint.choice':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('choice' in v) c.closedEnum('choice', v.choice, TAINT_CHOICES);
+      if ('via' in v) c.closedEnum('via', v.via, TAINT_CHOICE_VIAS);
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID>');
+      if (v.via === 'card' && (v.choice !== 'continue' || !('cardId' in v))) c.fail('via', 'an up-front card choice is continue and names its card');
+      break;
+    case 'rewind.anchor':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('uuid' in v) c.str('uuid', v.uuid, UUID_PATTERN, 'a lowercase uuid (the conversation)');
+      if ('messageUuid' in v) c.str('messageUuid', v.messageUuid, UUID_PATTERN, 'a lowercase uuid (the main-chain message)');
+      if ('chainDigest' in v) c.str('chainDigest', v.chainDigest, SHA256_TAGGED, 'sha256:<hex>');
+      if ('head' in v) c.str('head', v.head, GIT_COMMIT_PATTERN, 'a 40-hex commit');
+      break;
+    case 'rewind.refused':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('why' in v) c.closedEnum('why', v.why, REWIND_REFUSAL_REASONS);
+      break;
+    case 'session.reset':
+      for (const k of ['fromHsid', 'toHsid'] as const) if (k in v) c.str(k, v[k], HSID_PATTERN, 'an hsid');
+      if ('via' in v) c.closedEnum('via', v.via, SESSION_RESET_VIAS);
+      if ('anchor' in v) c.str('anchor', v.anchor, UUID_PATTERN, 'a lowercase uuid (the rewind anchor message)');
+      if ('seedHash' in v) c.str('seedHash', v.seedHash, SHA256_TAGGED, 'sha256:<hex>');
+      if (v.via === 'checkpoint' && (!('seedHash' in v) || 'anchor' in v)) c.fail('via', 'a checkpoint reset names its seedHash and no anchor');
+      if (v.via === 'rewind' && 'seedHash' in v) c.fail('via', 'a rewind reset carries no seedHash');
+      if ('fromHsid' in v && v.fromHsid === v.toHsid) c.fail('toHsid', 'a reset is a new session');
+      break;
+    case 'checkpoint.written':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('hash' in v) c.str('hash', v.hash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('bytes' in v && (typeof v.bytes !== 'number' || !Number.isSafeInteger(v.bytes) || v.bytes < 0 || v.bytes > CHECKPOINT_BYTES_MAX)) c.fail('bytes', `must be an integer 0..${CHECKPOINT_BYTES_MAX}`);
+      break;
+    case 'checkpoint.reviewed':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('seedHash' in v) c.str('seedHash', v.seedHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('edited' in v) c.bool('edited', v.edited);
+      if ('flagged' in v) c.int('flagged', v.flagged, 0);
+      break;
+    case 'file.written':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('path' in v && !isRepoRelPath(v.path)) c.fail('path', `must be a repo-relative path (≤ ${AUTO_WORK_PATH_MAX}, no '..', no leading '/')`);
+      if ('tool' in v) c.closedEnum('tool', v.tool, FILE_WRITE_TOOLS);
+      if ('postHash' in v) c.str('postHash', v.postHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('tainted' in v) c.bool('tainted', v.tainted);
+      break;
+    case 'paradigm.written':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('op' in v) c.str('op', v.op, PARADIGM_OP_PATTERN, 'a Paradigm op name');
+      if ('id' in v) c.str('id', v.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
+      if ('tainted' in v) c.bool('tainted', v.tainted);
+      break;
+    case 'mcp.outside.mark':
+      if ('id' in v) c.str('id', v.id, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');
+      if ('outside' in v) c.closedEnum('outside', v.outside, MCP_OUTSIDE_MARKS);
+      if ('why' in v) c.closedEnum('why', v.why, MCP_OUTSIDE_WHYS);
+      if ('launchHash' in v) c.str('launchHash', v.launchHash, TOOL_TRUST_LAUNCH_PATTERN, 'hmac-sha256:<hex>');
+      if ('textHash' in v) c.str('textHash', v.textHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('pluginVersion' in v) c.str('pluginVersion', v.pluginVersion, PLUGIN_VERSION_PATTERN, 'a plugin version');
+      if (v.outside === 'no' && !('launchHash' in v && 'textHash' in v && v.why === 'human')) c.fail('outside', 'a no (local-only) mark is the human\'s and binds launchHash and textHash');
+      if (v.outside !== 'no' && ('launchHash' in v || 'textHash' in v || 'pluginVersion' in v)) c.fail('outside', 'only a no mark carries a binding');
+      if (v.why !== 'human' && v.outside !== 'unknown') c.fail('why', 'a dropped mark reads unknown');
+      break;
+    case 'mcp.pin.changed':
+      if ('serverId' in v) c.str('serverId', v.serverId, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');
+      for (const k of ['was', 'now'] as const) if (k in v) c.str(k, v[k], SHA256_TAGGED, 'sha256:<hex>');
+      if ('was' in v && v.was === v.now) c.fail('now', 'a pin change names a different text hash');
+      break;
+    case 'request.session.outside':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      break;
+    case 'request.session.reset':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('via' in v) c.closedEnum('via', v.via, SESSION_RESET_VIAS);
+      if ('notes' in v) checkpointNotes(c, v.notes);
+      if ('include' in v && c.arr('include', v.include)) {
+        const inc = v.include as unknown[];
+        inc.forEach((s, i) => c.closedEnum(`include/${i}`, s, CHECKPOINT_SECTIONS));
+        if (new Set(inc).size !== inc.length) c.fail('include', 'names each section once');
+      }
+      if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the seed the human was shown)');
+      if (v.via === 'rewind' && ('notes' in v || 'include' in v || 'shownHash' in v)) c.fail('via', 'a rewind carries no notes, include or shownHash');
+      if (('notes' in v || 'include' in v) && !('shownHash' in v)) c.fail('shownHash', 'edited notes or sections commit against the seed shown (shownHash)');
+      break;
+    case 'request.mcp.outside':
+      if ('id' in v) c.str('id', v.id, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');
+      if ('op' in v) c.closedEnum('op', v.op, MCP_OUTSIDE_OPS);
+      break;
     case 'approval.click.revoked':
       if ('keyId' in v) c.str('keyId', v.keyId, CLICK_KEY_ID, 'click:<32 hex>');
       if ('cause' in v) c.closedEnum('cause', v.cause, CLICK_REVOKE_CAUSES);

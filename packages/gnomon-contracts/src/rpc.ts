@@ -186,6 +186,10 @@ export const STATUS_RESERVED_FIELDS = deepFreeze({
   // 8.2:session-panel (K2, T-2026-11-29-005): status.sessions.list[] = {hsid, usage: {tokens, input, output}}, THIS human's
   // sessions only, from the fuse's own accounting (budget.usage rows, restored from the chain); status.sessions.n unchanged
   'sessions.list': { reserved: '8.2:session-panel', section: '§5' },
+  // 8.2.4 taint arc (TD-2026-12-01-726): status.sessions[].outside = {since, intakes, first: [≤3 {at, cause,
+  // host|server|class, via}], cards, written, steers, choice, rewind} (event.ts validateSessionOutside); the full ledger
+  // is request.session.outside{hsid}
+  'sessions.outside': { reserved: '8.2.4:approvals', section: '§3.4.5' },
 });
 
 /** The client-callable surface: 12 kernel verbs + 3 human-device verbs + 2 relays (§5, P8-D98). */
