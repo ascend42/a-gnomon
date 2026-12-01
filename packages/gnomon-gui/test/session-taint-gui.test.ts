@@ -67,6 +67,9 @@ describe('G-GTN-01: the outside text chip, sheet row and note (Luna §1a, 1c, 1d
   it('status first, else the first kernel session.tainted row', () => {
     const st = { sessions: [{ hsid: H, tainted: { cause: 'web-fetch', at: AT } }] };
     expect(statusTaintOf(st, H)).toEqual({ cause: 'web-fetch', at: AT });
+    // Mika S6: the human status carries it on status.runModes.sessions[] (sessions there is {n, list}, not an array)
+    expect(statusTaintOf({ sessions: { n: 1, list: [] }, runModes: { sessions: [{ hsid: H, tainted: { cause: 'web-search', at: AT } }] } }, H)).toEqual({ cause: 'web-search', at: AT });
+    expect(sessionTaintOf({ runModes: { sessions: [{ hsid: H, tainted: { cause: 'web-search', at: AT } }] } }, H, [])).toEqual({ cause: 'web-search', at: AT });
     const rows: Row[] = [{ seq: 1, kind: 'session.tainted', session: H, principal: KERNEL, at: AT, payload: { hsid: H, cause: 'peer-handoff' } }];
     expect(sessionTaintOf({}, H, rows)).toEqual({ cause: 'peer-handoff', at: AT });
     expect(sessionTaintOf({}, H, [{ ...rows[0]!, principal: 'p:0123abcd/somebody' }])).toBeNull();

@@ -275,6 +275,8 @@ export interface RunModeDeps {
   level?: (repoKey: string) => StrictnessLevel | null;
   /** write the kernel-signed request.mode.set row (must reject if it was not written) */
   logRequest: (payload: { repo: string; hsid: string | null; to: RunMode }, ids: { connId: string; session?: string }) => Promise<void>;
+  /** Mika S6: a live session's taint (status.runModes.sessions[].tainted); absent ⇒ never reported */
+  taintOf?: (hsid: string) => { cause: string; at: string } | null;
   /** a repo key for an absolute path (repo-hooks.ts repoKeyOf([path])) */
   repoKeyOfPath: (abs: string) => string;
   timeoutMs?: number;
@@ -575,7 +577,13 @@ export class RunModeControl {
         const v = this.view(s.hsid, s.repoKey);
         // Aegis H1: only where the ceiling allows auto-edits does a repo-edits rule apply, so only there does the chip say so
         const rule = v.effective === 'ask' && MODE_RANK[v.ceiling] >= MODE_RANK['auto-edits'] ? this.#editRuleOf(s.repoKey) : null;
-        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, ...(rule ? { editsByRule: rule } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
+        let tainted: { cause: string; at: string } | null = null;
+        try {
+          tainted = this.#d.taintOf?.(s.hsid) ?? null;
+        } catch {
+          tainted = null;
+        }
+        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
       }),
     };
   }

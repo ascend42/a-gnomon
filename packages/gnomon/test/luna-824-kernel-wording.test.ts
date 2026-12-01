@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { localHmOf, taintCardLine, taintCauseSentence, withTaintLine } from '../src/kernel/supervisor/taint.js';
 import { checkCardLines, cutPaths, STEER_LINE } from '../src/kernel/supervisor/work-check-verb.js';
 import { AUTO_WORK_LOOSEN_LINE, autoWorkLoosenLines } from '../src/kernel/broker/run-mode.js';
+import { controlRig } from './run-mode-helpers.js';
 
 const at = '2026-11-30T14:06:00.000Z';
 const hm = localHmOf(at)!;
@@ -56,5 +57,20 @@ describe('Mika M6: the loosen-to-auto-work card', () => {
     expect(autoWorkLoosenLines('/Users/me/code/billing', true, 'auto-edits')).toEqual(['Loosen billing to auto-work', AUTO_WORK_LOOSEN_LINE, 'scope: this session only · in /Users/me/code/billing', 'Allow needs Touch ID; deny or no answer keeps auto-edits']);
     expect(autoWorkLoosenLines('/Users/me/code/billing', false, 'auto-edits')[2]).toBe('scope: every new session in this folder · in /Users/me/code/billing');
     expect(autoWorkLoosenLines(null, false, 'auto-edits').slice(0, 3)).toEqual(['Loosen this folder to auto-work', AUTO_WORK_LOOSEN_LINE, 'scope: every new session in this folder']);
+  });
+});
+
+describe('Mika S6: status.runModes.sessions[] carries a live session\'s taint', () => {
+  it('tainted{cause, at} only on a tainted session; a throwing source reports none', () => {
+    const A = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
+    const B = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZB';
+    const at = '2026-11-30T14:06:00.000Z';
+    const sessions = [{ hsid: A, repoKey: 'sha256:' + 'a'.repeat(64), cwd: '/w/a' }, { hsid: B, repoKey: 'sha256:' + 'a'.repeat(64), cwd: '/w/a' }];
+    const r = controlRig({ sessions, taintOf: (h) => (h === A ? { cause: 'web-fetch', at } : null) });
+    const ss = r.control.status().sessions as Array<Record<string, unknown>>;
+    expect(ss.find((s) => s.hsid === A)!.tainted).toEqual({ cause: 'web-fetch', at });
+    expect('tainted' in ss.find((s) => s.hsid === B)!).toBe(false);
+    const t = controlRig({ sessions, taintOf: () => { throw new Error('x'); } });
+    expect((t.control.status().sessions as Array<Record<string, unknown>>).some((s) => 'tainted' in s)).toBe(false);
   });
 });

@@ -1147,6 +1147,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // the run-mode emergency brake on a repo reaches its running loops too (gnomon-loops.md §3.3)
     onRepoTighten: (repo) => loopsBrake(repo),
     sessions: { scope: (hsid) => supervisor.scopeOf(hsid), live: () => supervisor.liveScopes() },
+    // Mika S6: the chip reads a session's taint from status.runModes, not only from its transcript's first rows
+    taintOf: (hsid) => supervisor.taintOf(hsid),
     logRequest: (payload, ids) => log.append({ kind: 'request.mode.set', principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     ...(seams.supervisor?.userHome ? { userHome: seams.supervisor.userHome } : {}),

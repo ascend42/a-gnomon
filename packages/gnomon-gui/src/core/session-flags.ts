@@ -88,11 +88,15 @@ const KERNEL_PRINCIPAL = /^p:[0-9a-z]{8}\/kernel$/;
 type FlagRow = { kind: string; payload?: unknown; at?: string; principal?: string };
 const kernelRow = (r: FlagRow): boolean => r.principal === undefined || KERNEL_PRINCIPAL.test(r.principal);
 
-/** status.sessions[] (or status.history[]) entry `hsid`'s tainted{cause, at}, or null. */
+/**
+ * A session's tainted{cause, at} from status, or null. Mika S6: the human status carries it on
+ * status.runModes.sessions[] (the kernel's RunModeControl.status, every live session); a status.sessions[] or
+ * status.history[] array is read too where a kernel sends one. The transcript's session.tainted row stays the fallback.
+ */
 export function statusTaintOf(status: unknown, hsid: string | null): SessionTaintView | null {
   if (!hsid || !isObj(status)) return null;
-  for (const k of ['sessions', 'history']) {
-    const list = status[k];
+  const rm = isObj(status.runModes) ? status.runModes : {};
+  for (const list of [rm.sessions, status.sessions, status.history]) {
     if (!Array.isArray(list)) continue;
     for (const s of list) {
       if (!isObj(s) || s.hsid !== hsid || !isObj(s.tainted)) continue;
