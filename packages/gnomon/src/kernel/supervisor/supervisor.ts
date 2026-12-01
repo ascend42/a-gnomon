@@ -2792,7 +2792,7 @@ export class SessionSupervisor {
       s.resetVia = d;
       await this.#o.log('taint.choice', { hsid: s.hsid, choice: d, via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
       const held = (s.held ?? []).splice(0);
-      for (const ev of held) await this.#write(s, drv.denyLine(ev.requestId, HELD_RESET_LINE), { answer: 'deny', requestId: ev.requestId, why: HELD_RESET_WHY });
+      for (const ev of held) await this.#write(s, drv.denyLine(ev.requestId, HELD_RESET_LINE), { answer: 'deny', requestId: ev.requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
       if (d === 'rewind') await this.#resetRewind(s);
       else await this.#resetCheckpoint(s);
     }
@@ -3321,10 +3321,10 @@ export class SessionSupervisor {
           await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
           return;
         }
-        await this.#write(s, drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY });
+        await this.#write(s, drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
         return;
       }
-      await this.#write(s, drv.denyLine(requestId, HELD_RESET_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY });
+      await this.#write(s, drv.denyLine(requestId, HELD_RESET_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY, ...(ev.toolUseId !== null ? { toolUseId: ev.toolUseId } : {}) });
       return;
     }
     // ^checkpoint-verb: gnomon_checkpoint outside reset:checkpoint is never allowed

@@ -200,6 +200,10 @@ describe.skipIf(!SANDBOX_OK)('#outside-text-choice: the prompt, the hold and voi
     expect(r.answers().find((a) => a.id === 'req-late')).toMatchObject({ behavior: 'deny', message: CHECKPOINT_DENY_LINE });
     expect(r.answers().slice(2).every((a) => a.behavior === 'deny' && a.message === CHECKPOINT_DENY_LINE)).toBe(true);
     expect(r.rows.filter((x) => x.kind === 'session.inject' && x.payload.why === 'held-reset').length).toBeGreaterThanOrEqual(3);
+    // 8.2.4 gaps: a held-reset deny names its step (the tool_use id of the held request)
+    const heldRows = r.rows.filter((x) => x.kind === 'session.inject' && x.payload.why === 'held-reset');
+    expect(heldRows.find((x) => x.payload.requestId === 'req-w')?.payload.toolUseId).toBe('toolu_reqw');
+    expect(typeof heldRows.find((x) => x.payload.requestId === 'req-ls')?.payload.toolUseId).toBe('string');
     expect(r.rows.filter((x) => x.kind === 'approval.auto')).toEqual([]);
     expect(r.of('taint.choice', s.hsid).map((x) => x.payload)).toEqual([{ hsid: s.hsid, choice: 'checkpoint', via: 'prompt', cardId: card.cardId }]);
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ choice: 'reset' });
