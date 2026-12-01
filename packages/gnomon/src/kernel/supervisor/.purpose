@@ -979,6 +979,9 @@ components:
       - test/file-marks.test.ts
   file-review:
     description: >
+      request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or
+      textWhy) from the writer's root (paradigmTextOf; founder ruling, 8.2.4 gaps); the
+      confirm card is kind file-review.
       #file-review (8.2.4 D6 §4c-4d, decision F6; spec §3.4.7) in
       src/kernel/supervisor/file-review.ts. ^file-review-gate:
       request.file.marks{repo?} lists the live marks with diffs against the
