@@ -17,6 +17,29 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  reset-checkpoint:
+    description: >-
+      #reset-checkpoint (taint arc §4a/§4b/§4d, spec §3.4.4, G-TNT-19 builder
+      part, G-TNT-24): PURE builders in checkpoint.ts; the supervisor wiring
+      (gnomon_checkpoint verb, storage, request.session.reset, spawn) is a
+      later chunk. buildCheckpointFacts({humanTurns, gitDiff, untracked,
+      fileWrittenRows, firstIntakeAt, todos, paradigmTaskIds, steeringWrites,
+      repoRoot?}) verifies each human turn against turn.sent{contentHash}
+      (a mismatch is dropped with a note; templated or kernel turns are left
+      out), marks each file written after / before outside text or changed
+      by a command or elsewhere, marks todos and steering writes changed
+      after the first intake, and sanitizes and flags every kernel string.
+      validateCheckpointNotes() applies CHECKPOINT_NOTE_CAPS (code points).
+      composeSeed({facts, notes, include}) returns the exact framed seed and
+      seedHash = sha256(seed); framing tags in carried strings are defused;
+      the human's messages are never sanitized or flagged. Also
+      CHECKPOINT_PROMPT, CHECKPOINT_DENY_LINE, CHECKPOINT_WAIT_MS (180000),
+      reviewNotes(), notesEdited().
+    path: src/kernel/supervisor/checkpoint.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/checkpoint-builder.test.ts
   instruction-like:
     description: >-
       #instruction-like (taint arc §4c, G-TNT-24): PURE classifier for model
