@@ -814,7 +814,7 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.presence.mode')) {
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.session.outside' || kind === 'request.mcp.outside' || kind === 'request.presence.mode')) {
           // 8.2:click (#click-approvals): request.presence.mode is served for the human too
           // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
@@ -873,6 +873,34 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
     await settle();
     expect(rows(r.home).slice(before).every((x) => x.kind.startsWith('socket.'))).toBe(true);
   }, 60_000);
+
+  it('8.2.4 taint arc (#intake) request.session.outside: the human device reads its own session\'s ledger, folded from the log (it survives a kernel restart); another\'s is NOT_FOUND; agent, mod and voice are FORBIDDEN{kernel-owned}; session and read token by the matrix', async () => {
+    const r = await rig();
+    const K = r.d.kernelPrincipal;
+    const human = r.creds.get('human')!.principalId;
+    const mine = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ1';
+    const theirs = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZ2';
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    await r.d.log.append({ kind: 'session.open', principal: K, session: mine, payload: { hsid: mine, by: human, cwd: '/tmp/x', backend: 'claude-code' } });
+    await r.d.log.append({ kind: 'session.open', principal: K, session: theirs, payload: { hsid: theirs, by: 'p:zzzzzzzz/other', cwd: '/tmp/y', backend: 'claude-code' } });
+    await r.d.log.append({ kind: 'session.tainted', principal: K, session: mine, payload: { hsid: mine, uuid, cause: 'web-fetch', tool: 'WebFetch', toolUseId: 'toolu_1' } });
+    await r.d.log.append({ kind: 'session.intake', principal: K, session: mine, payload: { hsid: mine, uuid, intakeId: 'intake:01HZZZZZZZZZZZZZZZZZZZZZZ1', cause: 'web-fetch', tool: 'WebFetch', toolUseId: 'toolu_1', at: new Date().toISOString(), via: 'main', src: { kind: 'web', host: 'docs.example.com', urlHash: `sha256:${'a'.repeat(64)}` } } });
+    const m = mintReadToken(r.home, r.root, { principalId: `p:${r.root.ns}/console`, ttlMs: 60_000 });
+    const payload = { hsid: mine };
+    for (const cls of ['agent', 'mod', 'voice'] as const) {
+      const s = await asDevice(r, cls);
+      expect(errOf(await s.conn.call('log.append', { kind: 'request.session.outside', payload })), cls).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
+      await s.conn.close();
+    }
+    for (const s of [await asDevice(r, 'session'), await asToken(r, m.token)]) {
+      expect(errOf(await s.conn.call('log.append', { kind: 'request.session.outside', payload }))).toMatchObject({ c: 'FORBIDDEN', reason: 'matrix' });
+    }
+    const h = await asDevice(r, 'human');
+    expect(errOf(await h.conn.call('log.append', { kind: 'request.session.outside', payload: { hsid: theirs } }))).toMatchObject({ c: 'NOT_FOUND' });
+    const out = ok(await h.conn.call('log.append', { kind: 'request.session.outside', payload })) as Record<string, unknown>;
+    expect(out).toMatchObject({ hsid: mine, count: 1, tainted: { cause: 'web-fetch' }, intakes: [{ toolUseId: 'toolu_1', src: { host: 'docs.example.com' } }] });
+    await h.conn.close();
+  });
 
   it('8.0:session-rename request.session.rename: the human device names its own session (request row, then session.renamed, normalised), status.sessionNames shows it, \'\' resets, and the name survives a kernel restart; agent, mod and voice are FORBIDDEN{kernel-owned}; session and read token by the matrix', async () => {
     const r = await rig();

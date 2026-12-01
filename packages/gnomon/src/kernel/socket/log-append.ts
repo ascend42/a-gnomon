@@ -69,7 +69,6 @@ export const HUMAN_REQUEST_KINDS: readonly string[] = Object.freeze([
   'request.offer.mute',
   'request.session.rename',
   'request.session.hide', // 8.2:session-hide: served by #session-names before this gate, like the rename
-  'request.session.outside', // 8.2.4 taint arc (#intake): served by the outside-text ledger read before this gate
   // #loops-gate: with loops off, dispatch refuses these before this gate (loops-disabled); a direct append reaches nothing either way
   // ── 8.0:loops (gnomon-loops.md §5 "Human ops"): the human's loop asks; refused here until a first-party route
   // serves them (build steps 3 and 5); pause{all:true} is the kill switch ──
