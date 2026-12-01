@@ -258,6 +258,9 @@ describe('item 1: the per-tool Always for Claude Code MCP tools (first-party, no
     expect(ruleWords(rule!)).toBe('any call of paradigm_lore op record on the paradigm MCP server (any other arguments)');
     expect(book.match([REPO], tool, inputHash({ op: 'delete' }), { op: 'delete' }, ctx)).toBeNull();
     expect(book.match([REPO], tool, inputHash({ op: 'record', title: 'other' }), { op: 'record', title: 'other' }, { ...ctx, ccMcpTrusted: false })).toBeNull();
+    // G-TNT-08 (Aegis 8.2.4 H3, F6 carve-out): a tool-scope rule never matches on a tainted session
+    expect(book.match([REPO], tool, inputHash({ op: 'record', title: 'other' }), { op: 'record', title: 'other' }, { ...ctx, tainted: true })).toBeNull();
+    expect(book.match([REPO], tool, inputHash({ op: 'record', title: 'other' }), { op: 'record', title: 'other' }, { ...ctx, tainted: false })?.ruleId).toBe(c.cardId);
     // the tool scope on a card the supervisor did not offer it on is refused
     const bare = await r.broker.raise({ kind: 'permission', requestedBy: AGENT, attended: true, detail: { tool }, lines: [tool], tool, toolInput: input, ruleScope: { repoKey: REPO } });
     expect(await refused(r.broker.approve(H(), { cardId: bare.cardId, decision: 'always', scope, decisionSig: r.scopedSig(bare.cardId, bare.contentHash, scope) }))).toMatchObject({ code: 'BAD_REQUEST' });

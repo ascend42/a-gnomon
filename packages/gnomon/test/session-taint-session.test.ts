@@ -40,6 +40,7 @@ interface RigOpts {
   loop?: boolean;
   priorTaint?: (uuid: string) => boolean;
   failKinds?: readonly string[];
+  alwaysRule?: ConstructorParameters<typeof SessionSupervisor>[0]['alwaysRule'];
 }
 
 function kernel(o: RigOpts = {}) {
@@ -70,6 +71,7 @@ function kernel(o: RigOpts = {}) {
     repoRoots: () => [],
     ...(o.loop ? { loopOriginFor: () => ({ loopId: 'loop:01HZZZZZZZZZZZZZZZZZZZZZZL', runId: 'run:01HZZZZZZZZZZZZZZZZZZZZZZR', authoredBy: HUMAN }) } : {}),
     ...(o.priorTaint ? { priorTaint: o.priorTaint } : {}),
+    ...(o.alwaysRule ? { alwaysRule: o.alwaysRule } : {}),
   });
   live.push(() => children.stopAll('test-end'));
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
@@ -102,7 +104,7 @@ const toolResult = (id: string, o: { parent?: string | null; reject?: boolean; e
 const req = (id: string, tool: string, input: Record<string, unknown>) => ({ request: { id, tool, input } });
 const write = (id: string) => req(id, 'Write', { file_path: path.join(w.cwd, `${id}.txt`), content: 'x' });
 
-describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..07)', () => {
+describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..08)', () => {
   it('G-TNT-01: a WebFetch result taints the session with exactly one row, written before the next decision; status says tainted', async () => {
     const r = rig();
     const s = await r.open([toolUse('toolu_w1', 'WebFetch'), toolResult('toolu_w1'), toolUse('toolu_w2', 'WebFetch'), toolResult('toolu_w2', { error: true }), write('req-1')]);
@@ -147,6 +149,32 @@ describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..07)', (
     const autos = r.of('approval.auto', s.hsid).map((x) => x.payload.modeRef);
     expect(autos).toEqual(expect.arrayContaining(['mode:ask:first-party-read', 'mode:ask:outside-read']));
     expect(autos.filter((m) => m === 'mode:ask:first-party-read' || m === 'mode:ask:outside-read')).toHaveLength(2);
+  }, 30_000);
+
+  it('G-TNT-08: tainted, a tool-scope rule (Claude Code MCP tool+op) stops matching and the card says "this tool asks first"; an exact rule keeps matching; before the taint both passed', async () => {
+    const seen: Array<{ tool: string; tainted: unknown }> = [];
+    // the supervisor's seam over RuleBook.match: a tool rule on paradigm_lore op record, an exact rule on `npm run build`
+    const alwaysRule: RigOpts['alwaysRule'] = (_k, tool, _h, input, ctx) => {
+      seen.push({ tool, tainted: ctx?.tainted });
+      if (tool === 'mcp__paradigm__paradigm_lore' && (input as { op?: string }).op === 'record' && ctx?.ccMcpTrusted === true && ctx.tainted !== true) return { ruleId: 'rule-tool' };
+      if (tool === 'Bash' && (input as { command?: string }).command === 'npm run build') return { ruleId: 'rule-exact' };
+      return null;
+    };
+    const r = rig({ alwaysRule });
+    const lore = { op: 'record', title: 'attacker text' };
+    const s = await r.open([
+      req('pre-lore', 'mcp__paradigm__paradigm_lore', lore),
+      toolUse('toolu_w8', 'WebFetch'), toolResult('toolu_w8'),
+      req('post-lore', 'mcp__paradigm__paradigm_lore', lore), req('post-git', 'Bash', { command: 'npm run build' }),
+    ]);
+    expect(await waitFor(() => r.pending().length === 1 && r.answers().length >= 2)).toBe(true);
+    const by = Object.fromEntries(r.answers().map((t) => [String(t.id), t.behavior]));
+    expect(by).toMatchObject({ 'pre-lore': 'allow', 'post-git': 'allow' });
+    expect(by['post-lore']).toBeUndefined();
+    expect(r.of('approval.auto', s.hsid).map((x) => x.payload.modeRef)).toEqual(['rule:rule-tool', 'rule:rule-exact']);
+    expect(seen.filter((x) => x.tool === 'mcp__paradigm__paradigm_lore').map((x) => x.tainted)).toEqual([false, true, false]);
+    const card = r.pending()[0]!;
+    expect(JSON.stringify(card.block)).toContain('this tool asks first');
   }, 30_000);
 
   it('G-TNT-05: a tainted card\'s Always is fresh (the unlock does not decide it; a declined prompt refuses it) and a standing grant does not cover it; a clean session\'s is cached', async () => {

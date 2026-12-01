@@ -740,7 +740,7 @@ components:
   session-taint:
     description: >-
       #session-taint (8.2.4 plan §A, T-2026-11-29-011, TD-2026-11-30-560
-      F5-F7; spec §3.4 "Session taint (both lanes)", G-TNT-01..07;
+      F5-F7; spec §3.4 "Session taint (both lanes)", G-TNT-01..08;
       ^session-taint-clamp) in src/kernel/supervisor/taint.ts. TAINT_TOOLS
       (WebFetch, WebSearch), taintCauseOf, resultTaints (a rejected call does
       not taint; an error result does), markTaint (the flag set synchronously,
@@ -756,8 +756,11 @@ components:
       broker/classes.ts keeps a standing grant off it), verbSession.tainted
       is set and status carries tainted{cause, at}. local-session.ts writes
       the same row for local-tool-result and skill-template (#taintLocal).
-      Unchanged: read-only Bash, one-off cards, auto-edits, learned rules,
-      the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
+      Aegis 8.2.4 H3 (F6 carve-out): the alwaysRule ctx carries tainted, and
+      tool-scope rules (rules.ts #matchOne, the Claude Code MCP branch and
+      the mcp: branch) never match while tainted; the card says "this tool
+      asks first" (G-TNT-08). Unchanged: read-only Bash, one-off cards,
+      auto-edits, exact, prefix, file and repo-edits rules, the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
       table, local HH:MM) and taintCardLine put "<cause>, so <what
       changed>." under the title (withTaintLine) of a permission card taint
       changed: an outside or Paradigm read that would have passed ("this

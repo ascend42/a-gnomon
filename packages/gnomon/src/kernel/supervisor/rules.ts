@@ -177,6 +177,12 @@ export interface PrefixMatchContext {
   toolClass?: 'mutate' | 'destructive';
   /** TD-2026-11-29-483: the Claude Code MCP call's server is the verified one its tool rules were learned on (absent ⇒ none match) */
   ccMcpTrusted?: boolean;
+  /**
+   * Aegis 8.2.4 H3 (F6 carve-out, ^session-taint-clamp): the session is tainted (or its taint is unknown). Tool-scope rules
+   * (`match:'tool'`, the Claude Code MCP branch and the brokered `mcp:` branch) never match while true: their input is
+   * unbounded and model-written. Exact, prefix, file and repo-edits rules keep matching.
+   */
+  tainted?: boolean;
 }
 
 /** The tools a scoped edit rule covers (the auto-edits tools). */
@@ -612,14 +618,14 @@ export class RuleBook {
   #matchOne(repoKey: string, tool: string, hash: string, toolInput: unknown, ctx: PrefixMatchContext | undefined, now: number): AlwaysRule | null {
     const live = [...this.#rules.values()].filter((r) => r.repoKey === repoKey && this.isOn(r.ruleId, now));
     // TD-2026-11-29-483: a Claude Code MCP tool rule: same tool, same op, the server still the verified one, never in manual
-    if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true) {
+    if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true && ctx.tainted !== true) {
       const op = toolInput !== null && typeof toolInput === 'object' && !Array.isArray(toolInput) && typeof (toolInput as Record<string, unknown>).op === 'string' ? String((toolInput as Record<string, unknown>).op) : null;
       for (const r of live) if (r.match === 'tool' && r.tool === tool && r.op !== undefined && r.op === op) return r;
     }
     // 8.0:local-lane C5'a2 (^local-tool-grant): a brokered MCP tool matches only a tool rule with the call's bindHash NOW,
     // never in manual mode; a rule whose binding differs is dormant (it stands, it does not match)
     if (tool.startsWith('mcp:')) {
-      if (!ctx || !ctx.prefixRules || typeof ctx.bindHash !== 'string' || !BIND_HASH.test(ctx.bindHash)) return null;
+      if (!ctx || !ctx.prefixRules || ctx.tainted === true || typeof ctx.bindHash !== 'string' || !BIND_HASH.test(ctx.bindHash)) return null;
       // 8.0:local-lane C6'a2-1: a destructive call matches only a destructive rule, any other call only a mutate rule
       const destructive = ctx.toolClass === 'destructive';
       for (const r of live) if (r.match === 'tool' && r.repoKey === repoKey && r.tool === tool && r.bindHash === ctx.bindHash && (r.destructive === true) === destructive) return r;

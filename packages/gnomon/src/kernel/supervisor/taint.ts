@@ -103,13 +103,13 @@ export function taintCauseSentence(t: SessionTaint): string {
 }
 
 /** What taint changed on one card (Luna 1b); a card taint changed nothing on gets no line. */
-export type TaintCardChange = 'always' | 'read' | 'check';
-const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', always: 'Always takes Touch ID or your password' });
+export type TaintCardChange = 'always' | 'read' | 'check' | 'tool';
+const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
 
 /** Luna 1b: `<cause sentence>, so <what changed>.` (one or two changes joined by " and "), or null when nothing changed. */
 export function taintCardLine(t: SessionTaint | null, changes: readonly TaintCardChange[]): string | null {
   if (!t || !changes.length) return null;
-  const order: TaintCardChange[] = ['read', 'check', 'always'];
+  const order: TaintCardChange[] = ['read', 'check', 'tool', 'always'];
   const words = order.filter((c) => changes.includes(c)).map((c) => CHANGE_WORDS[c]);
   return `${taintCauseSentence(t)}, so ${words.join(' and ')}.`;
 }

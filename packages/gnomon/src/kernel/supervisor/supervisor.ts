@@ -319,7 +319,7 @@ export interface SupervisorOptions {
   /** P8-D94: the human's per-hook decisions for (repoKey, setHash), read back from KERNEL-signed gate-class.decided rows; absent ⇒ none (no repo hook runs) */
   repoHookDecisions?: (repoKey: string, setHash: string) => ReadonlyMap<string, 'allow' | 'deny'>;
   /** S-L1: the standing `always` rule an exact (repoKey, tool, inputHash) matches, DERIVED from kernel-signed rows only (rules.ts RuleBook); absent ⇒ none */
-  alwaysRule?: (repoKey: string | readonly string[], tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive'; ccMcpTrusted?: boolean }) => { ruleId: string } | null;
+  alwaysRule?: (repoKey: string | readonly string[], tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; editPath?: string | null; repoEdits?: boolean; bindHash?: string | null; toolClass?: 'mutate' | 'destructive'; ccMcpTrusted?: boolean; tainted?: boolean }) => { ruleId: string } | null;
   /**
    * TD-2026-11-29-483 (#first-party-reads): is THIS session's `paradigm` MCP server the kernel's own first-party entry
    * (#mcp-servers)? Absent or false ⇒ no first-party read passes and no per-tool Always is offered (a lookalike).
@@ -2087,14 +2087,25 @@ export class SessionSupervisor {
     }
     // TD-2026-11-29-483: rules key on the repo (git common dir), and pre-8.2.3 rules on the root set still match
     const ruleKeys = (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]));
+    // Aegis 8.2.4 H3: a tool-scope rule that would have passed this call untainted (only so the card can say so)
+    let taintTool = false;
     if (plan.cardKind === 'permission' && mayAuto('rule:') && b && typeof b.auto === 'function') {
       // S-L1: an exact (repo, tool, inputHash) match of a kernel-derived `always` rule ⇒ allow with no card, approval.auto first
       let rule: { ruleId: string } | null = null;
+      // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots;
+      // Aegis 8.2.4 H3 (F6 carve-out): tool-scope rules never match on a tainted session
+      const ruleCtx = { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, tainted: s.taint !== null, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty() } : {}) };
       try {
-        // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots
-        rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty() } : {}) }) ?? null;
+        rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, ruleCtx) ?? null;
       } catch {
         rule = null; // an unreadable rule source never allows
+      }
+      if (!rule && s.taint !== null && ev.toolName.startsWith('mcp__')) {
+        try {
+          taintTool = (this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, { ...ruleCtx, tainted: false }) ?? null) !== null;
+        } catch {
+          taintTool = false;
+        }
       }
       if (rule) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
@@ -2140,7 +2151,7 @@ export class SessionSupervisor {
     }
     // Luna 1b: the kernel's taint line, only on a card taint changed (an outside or Paradigm read that would have
     // passed, or an Always offer that is now fresh); a loop session's Always was fresh anyway
-    const taintChanges: TaintCardChange[] = [...(taintRead ? (['read'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
+    const taintChanges: TaintCardChange[] = [...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
     const taintLine = plan.cardKind === 'permission' ? taintCardLine(s.taint, taintChanges) : null;
     const carded = taintLine ? { ...raised, lines: [raised.lines[0] ?? '', taintLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, taintLine) } : raised;
     s.pending.set(requestId, entry);

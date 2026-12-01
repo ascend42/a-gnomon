@@ -845,9 +845,10 @@ export class LocalToolBroker {
     let offerAlways = bound !== null && ruleName !== null;
     if (offerAlways && ruleClass === 'destructive') offerAlways = typeof o.broker?.rootTableReady === 'function' && (await o.broker.rootTableReady('permission', {}).catch(() => false));
     let ruleId: string | null = null;
-    // INJECTION PAUSE (founder, TD-2026-10-28-969): in a turn that took in sent tool results or skill text, a destructive
-    // rule never passes a MODEL call (it takes the card); the human's "/" runs are unaffected
-    const paused = ruleClass === 'destructive' && !human && o.tainted?.() === true;
+    // INJECTION PAUSE (founder, TD-2026-10-28-969): in a turn that took in sent tool results or skill text, a tool rule
+    // never passes a MODEL call (it takes the card); the human's "/" runs are unaffected. Aegis 8.2.4 H3 (F6 carve-out):
+    // mutate tool rules pause too, not only destructive ones (their arguments are model-written and unbounded)
+    const paused = ruleClass !== null && !human && o.tainted?.() === true;
     if (bound && ruleName && ruleClass && !paused && typeof o.broker?.auto === 'function') {
       try {
         ruleId = o.rules!.match(bound.repoKey, ruleName, bound.bindHash, ruleClass)?.ruleId ?? null;
