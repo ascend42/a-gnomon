@@ -1297,9 +1297,6 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     append: (row) => log.append({ kind: row.kind, principal: row.principal, payload: row.payload, session: row.session, as: 'userland', ...(row.causes ? { causes: row.causes } : {}) }),
     ...(seams.modBridge?.foldWindowMs !== undefined ? { foldWindowMs: seams.modBridge.foldWindowMs } : {}),
   }, { ...(seams.modBridge?.allow ? { allow: seams.modBridge.allow } : {}), ...(seams.modBridge?.currentPin ? { currentPin: seams.modBridge.currentPin } : {}) });
-  const supervisor: SessionSupervisor = new SessionSupervisor({
-    // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
-    modRelay: {
   // #intake (8.2.4 taint arc §5): the full views of the rows the outside-text ledger folds (a forged row only adds intakes)
   const outsideRows = (): Array<{ kind: string; at: string; payload: unknown }> => {
     const out: Array<{ kind: string; at: string; payload: unknown }> = [];
@@ -1308,6 +1305,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     }
     return out;
   };
+  const supervisor: SessionSupervisor = new SessionSupervisor({
+    // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
+    modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
       // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
       // T-2026-11-29-008: the row and the session bar say the kernel's reason (a start clears it; a failure keeps its cause)
@@ -1381,11 +1381,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
     // #session-taint (8.2.4): a resume of a conversation that already carries a session.tainted row inherits the taint
     priorTaint: (uuid) => taintedUuidsOf(log).has(uuid),
+    // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart
+    priorOutside: (uuid) => foldOutside(outsideRows(), { uuid }),
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
-    // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart
-    priorOutside: (uuid) => foldOutside(outsideRows(), { uuid }),
     workCheck,
     modBridge,
     ...(() => {
@@ -1911,9 +1911,6 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           return rulesStatus(syncRuleBook(), { pendingCardId: rulesApply.pendingCardId(), repoName, skipped: rulesApply.lastSkipped(), paused: (r) => toolRulePaused(r, src) });
         },
       },
-      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
-      loops: loops.port,
-      // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // 8.2.4 taint arc (#intake): request.session.outside{hsid}, the full ledger (live: the supervisor; else the log fold)
       sessionOutside: (asker: Parameters<typeof sessionOutsideRequest>[1], payload: unknown) => sessionOutsideRequest({
         ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
@@ -1921,6 +1918,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         fold: (hsid) => foldOutside(outsideRows(), { hsid }),
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
       }, asker, payload),
+      sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
+      loops: loops.port,
+      // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)
       folders: { choose: (asker: FolderAsker, payload: unknown) => folderPicker.choose(asker, payload), check: (asker: FolderAsker, payload: unknown) => folderPicker.check(asker, payload), recent: (asker: FolderAsker, payload: unknown) => folderPicker.recent(asker, payload), status: () => folderPicker.status(), connectionClosed: (connId: string) => folderPicker.connectionClosed(connId) },
       mcp: { request: (asker: Parameters<McpServers['request']>[0], kind: string, payload: unknown) => mcpServers.request(asker, kind, payload), status: () => mcpServers.status() },
