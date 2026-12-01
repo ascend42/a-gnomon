@@ -54,6 +54,15 @@ describe('#work-check SBPL (pure)', () => {
     expect(ls[session]).not.toContain('(subpath "/Users/u/.claude")');
     // no later rule re-allows writes inside a root
     for (const l of ls.slice(gate + 1)) if (/^\(allow [^)]*file-write\*/.test(l)) expect(l).not.toContain(ROOT);
+    // Aegis B1: hard links denied everywhere, re-allowed only where writes are, re-denied with every write deny
+    const linkDeny = idx(ls, (l) => l === '(deny file-link)');
+    const linkAllow = idx(ls, (l) => l.startsWith('(allow file-link') && l.includes(`(subpath "${ROOT}")`));
+    expect(linkDeny).toBeGreaterThan(0);
+    expect(linkAllow).toBe(linkDeny + 1);
+    expect(gate).toBeGreaterThan(linkAllow);
+    expect(ls[gate]!.startsWith('(deny file-write* file-link ')).toBe(true);
+    expect(ls[session]!.startsWith('(deny file-write* file-link ')).toBe(true);
+    for (const l of ls.slice(linkAllow + 1)) if (/^\(allow [^)]*file-link/.test(l)) expect(l).not.toContain(ROOT);
   });
 
   it('gate-class regexes agree with gateClassPathRule, any case and depth', () => {
@@ -91,12 +100,12 @@ describe('#work-check SBPL (pure)', () => {
   it('denies the credential stores and persistence paths LAST, after the private dir re-allow', () => {
     const ls = lines(workCheckProfileSbpl(input()));
     const last = ls[ls.length - 1]!;
-    expect(last.startsWith('(deny file-read* file-write*')).toBe(true);
+    expect(last.startsWith('(deny file-read* file-write* file-link')).toBe(true);
     for (const c of LOOP_CHECK_CREDENTIAL_STORES) expect(last).toContain(`(subpath "${UH}/${c}")`);
     for (const p of PERSISTENCE_PATHS) expect(last).toContain(`(subpath "${UH}/${p.rel}")`);
     expect(last).toContain(`(subpath "${HOME}/keys")`);
-    const homeDeny = idx(ls, (l) => l === `(deny file-read* file-write* (subpath "${HOME}"))`);
-    const reallow = idx(ls, (l) => l === `(allow file-read* file-write* (subpath "${HOME}/sessions/abcd1234-wc1"))`);
+    const homeDeny = idx(ls, (l) => l === `(deny file-read* file-write* file-link (subpath "${HOME}"))`);
+    const reallow = idx(ls, (l) => l === `(allow file-read* file-write* file-link (subpath "${HOME}/sessions/abcd1234-wc1"))`);
     expect(homeDeny).toBeGreaterThan(0);
     expect(reallow).toBe(homeDeny + 1);
     expect(ls.length - 1).toBeGreaterThan(reallow);

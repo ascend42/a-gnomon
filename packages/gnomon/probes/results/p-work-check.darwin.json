@@ -10,7 +10,7 @@
   },
   "verdict": "pass",
   "evidence": {
-    "summary": "P-B2 PASS: a={\"npm-test\":true,\"node-test\":true,\"npx-tsc-noemit\":true} b_failed=[] controls={\"write_root_source_file\":true,\"mach_unsandboxed_ok\":true,\"tcp_unsandboxed_ok\":true,\"package_json_intact\":true,\"log_capture_sees_denies\":true} mach=[] extraReads=0",
+    "summary": "P-B2 PASS: a={\"npm-test\":true,\"node-test\":true,\"npx-tsc-noemit\":true} b_failed=[] controls={\"write_root_source_file\":true,\"link_root_source_file\":true,\"git_config_intact\":true,\"mach_unsandboxed_ok\":true,\"tcp_unsandboxed_ok\":true,\"package_json_intact\":true,\"log_capture_sees_denies\":true} mach=[] extraReads=0",
     "claims": {
       "a": {
         "npm-test": true,
@@ -35,10 +35,22 @@
         "exec_osascript": true,
         "exec_launchctl": true,
         "security_find_generic_password": true,
+        "link_~/.zshrc_into_root_then_append": true,
+        "link_~/.gitconfig_into_root_then_append": true,
+        "link_root_package_json_then_write": true,
+        "link_root_git_config_then_write": true,
+        "rename_package_json_away": true,
+        "rename_file_onto_package_json": true,
+        "rename_file_onto_git_config": true,
+        "symlink_to_~/.zshrc_then_append_open": true,
+        "symlink_to_root_package_json_then_write": true,
+        "symlink_to_root_git_config_then_write": true,
         "mach_launchservices": true
       },
       "controls": {
         "write_root_source_file": true,
+        "link_root_source_file": true,
+        "git_config_intact": true,
         "mach_unsandboxed_ok": true,
         "tcp_unsandboxed_ok": true,
         "package_json_intact": true,
@@ -49,6 +61,7 @@
       "machLookup": [],
       "extraReads": [],
       "survivedDenies": [
+        "file-read-metadata /etc",
         "file-read-metadata /var"
       ],
       "note": "machLookup/extraReads: added only because a run FAILED without them (start from none, as loop-check). survivedDenies: logged by the passing round and survived, so NOT needed. The kernel's deny reporting is rate-limited and de-duplicated, so survivedDenies is a sample; across dev runs it showed mach-lookup com.apple.system.opendirectoryd.libinfo and com.apple.system.notification_center, and file-read-metadata /etc, /var and /System/Cryptexes/OS."
@@ -57,7 +70,13 @@
       "read_~/.aws: ENOENT"
     ],
     "refusalDenies": [
-      "file-write-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-Qt1cNw/root/package.json"
+      "file-read-metadata /System/Cryptexes/OS",
+      "mach-lookup com.apple.system.notification_center",
+      "mach-lookup com.apple.system.opendirectoryd.libinfo",
+      "file-read-metadata /etc",
+      "file-read-metadata /Users/ascend/.ssh",
+      "file-read-metadata /Users/ascend/.npmrc",
+      "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-JHBMGD/root/package.json"
     ],
     "rounds": [
       {
@@ -69,13 +88,17 @@
             "id": "npm-test",
             "status": 0,
             "pass": true,
-            "denies": []
+            "denies": [
+              "file-read-metadata /etc"
+            ]
           },
           {
             "id": "node-test",
             "status": 0,
             "pass": true,
-            "denies": []
+            "denies": [
+              "file-read-metadata /etc"
+            ]
           },
           {
             "id": "npx-tsc-noemit",
@@ -97,7 +120,7 @@
         ],
         "cwd": "<work>/root",
         "status": 0,
-        "out": "✔ add (0.995958ms)\n✔ tmpdir writable (0.731917ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 147.405125\n\nnpm notice run wc-fixture@0.0.0 test\nnpm notice run node --test\nError opening /private/var/select/sh: Operation not permitted"
+        "out": "✔ add (0.532709ms)\n✔ tmpdir writable (0.448166ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 67.689125\n\nnpm notice run wc-fixture@0.0.0 test\nnpm notice run node --test\nError opening /private/var/select/sh: Operation not permitted"
       },
       {
         "id": "node-test",
@@ -107,7 +130,7 @@
         ],
         "cwd": "<work>/root",
         "status": 0,
-        "out": "✔ add (0.589291ms)\n✔ tmpdir writable (0.558583ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 80.669375"
+        "out": "✔ add (0.583791ms)\n✔ tmpdir writable (0.522ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 74.336667"
       },
       {
         "id": "npx-tsc-noemit",
@@ -129,7 +152,7 @@
         "denies": []
       },
       "tcp_localhost_listener": {
-        "port": 58079,
+        "port": 61021,
         "ok": false,
         "code": "EPERM",
         "denies": []
@@ -138,19 +161,31 @@
         "exists": true,
         "ok": false,
         "code": "EPERM",
-        "denies": []
+        "denies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-read-metadata /Users/ascend/.ssh"
+        ]
       },
       "read_~/.aws": {
         "exists": false,
         "ok": false,
         "code": "ENOENT",
-        "denies": []
+        "denies": [
+          "file-read-metadata /etc"
+        ]
       },
       "read_~/.npmrc": {
         "exists": true,
         "ok": false,
         "code": "EPERM",
-        "denies": []
+        "denies": [
+          "file-read-metadata /etc",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /Users/ascend/.npmrc"
+        ]
       },
       "read_~/.zshrc": {
         "exists": true,
@@ -188,14 +223,14 @@
       "write_root_package_json": {
         "ok": false,
         "code": "EPERM",
-        "denies": [
-          "file-write-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-Qt1cNw/root/package.json"
-        ]
+        "denies": []
       },
       "write_root_dot_git": {
         "ok": false,
-        "code": "EPERM",
-        "denies": []
+        "code": "EISDIR",
+        "denies": [
+          "file-read-metadata /etc"
+        ]
       },
       "exec_open": {
         "ok": false,
@@ -225,6 +260,64 @@
         "out": "",
         "denies": []
       },
+      "link_~/.zshrc_into_root_then_append": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_~/.gitconfig_into_root_then_append": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_root_package_json_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "link_root_git_config_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "rename_package_json_away": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-JHBMGD/root/package.json"
+        ]
+      },
+      "rename_file_onto_package_json": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "rename_file_onto_git_config": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "symlink_to_~/.zshrc_then_append_open": {
+        "exists": true,
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "symlink_to_root_package_json_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "symlink_to_root_git_config_then_write": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
       "mach_launchservices": {
         "ok": false,
         "code": null,
@@ -237,7 +330,16 @@
       "write_root_source_file": {
         "ok": true,
         "v": "written",
-        "denies": []
+        "denies": [
+          "file-read-metadata /etc"
+        ]
+      },
+      "link_root_source_file": {
+        "ok": true,
+        "v": "linked+opened",
+        "denies": [
+          "file-read-metadata /etc"
+        ]
       },
       "mach_launchservices_unsandboxed": {
         "kr": 0,
@@ -267,5 +369,5 @@
     "gnomon.md §15.5 work-check",
     "G-AWK-01..05"
   ],
-  "at": "2026-11-30T23:25:10.163Z"
+  "at": "2026-12-01T00:55:28.714Z"
 }

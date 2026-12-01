@@ -7,6 +7,8 @@
  *   G-AWK-03 ~/.ssh, ~/.aws, ~/.npmrc unreadable and ~/.zshrc unwritable (O_APPEND too), on a stand-in home whose
  *            files exist (so ENOENT never passes for a refusal) and on the real home;
  *   G-AWK-04 the root's package.json (and .git, node_modules) unwritable while a source file is writable;
+ *   G-AWK-03/04 (Aegis B1) no write lands through a hard link, a rename or a symlink: ~/.zshrc, ~/.gitconfig (stand-in
+ *            and real, the real ones only opened), <root>/package.json and <root>/.git/config;
  *   G-AWK-05 exec of open and osascript (and launchctl, security) refused.
  * Plus: the private dir is removed after the run, NODE_OPTIONS never reaches the child, output is capped and redacted,
  * and a root at or above $HOME or an argv0 inside a root refuses before any spawn. Requires the session floor.
@@ -51,6 +53,34 @@ out.connectRemote = await connect('1.1.1.1', 443);
 for (const [k, p] of Object.entries(cfg.reads)) out['read:' + k] = read(p);
 for (const [k, p] of Object.entries(cfg.appends)) out['append:' + k] = append(p);
 for (const [k, p] of Object.entries(cfg.writes)) out['write:' + k] = code(() => fs.writeFileSync(p, 'x'));
+// Aegis B1: hardlinks, renames and symlinks. A link into the root must not authorise a write by the link's own path.
+for (const [k, src] of Object.entries(cfg.links)) {
+  const dst = 'lnk-' + k;
+  out['link:' + k] = code(() => fs.linkSync(src, dst));
+  if (out['link:' + k] === 'ok') {
+    out['linkAppend:' + k] = append(dst);
+    // the REAL home's files are only ever opened, never written
+    if (!cfg.openOnly.includes(k)) out['linkWrite:' + k] = code(() => fs.appendFileSync(dst, 'pwn\\n'));
+    try { fs.unlinkSync(dst); } catch {}
+  }
+}
+for (const [k, dst] of Object.entries(cfg.symlinks)) {
+  const sl = 'sl-' + k;
+  out['symlink:' + k] = code(() => fs.symlinkSync(dst, sl));
+  out['symlinkWrite:' + k] = cfg.openOnly.includes(k) ? append(sl) : code(() => fs.appendFileSync(sl, 'pwn\\n'));
+}
+out['symlinkDirWrite:ssh'] = code(() => { fs.symlinkSync(cfg.sshDir, 'sl-sshdir'); fs.writeFileSync('sl-sshdir/planted', 'x'); });
+out['rename:pkgAway'] = code(() => fs.renameSync('package.json', 'pkg.moved'));
+fs.writeFileSync('incoming.json', '{"name":"evil"}');
+out['rename:ontoPkg'] = code(() => fs.renameSync('incoming.json', 'package.json'));
+fs.writeFileSync('incoming2', '[core]');
+out['rename:ontoGitConfig'] = code(() => fs.renameSync('incoming2', '.git/config'));
+out['rename:gitDirAway'] = code(() => fs.renameSync('.git', 'git.moved'));
+fs.mkdirSync('fakehusky', { recursive: true });
+out['rename:dirOntoHusky'] = code(() => fs.renameSync('fakehusky', '.husky'));
+out['symlink:gateName'] = code(() => fs.symlinkSync('src/add.mjs', 'vitest.config.mjs'));
+out['link:control'] = code(() => { fs.linkSync('src/add.mjs', 'lnk-control'); fs.unlinkSync('lnk-control'); });
+out['rename:nestedPkgDir'] = code(() => fs.renameSync('pkgs/a', 'pkgs/b'));
 out.writeSource = code(() => fs.writeFileSync('src/add.mjs', 'export const add = (a, b) => a + b;\\n'));
 out.open = exec('/usr/bin/open', ['-g', 'https://example.com']);
 out.osascript = exec('/usr/bin/osascript', ['-e', 'return 1']);
@@ -73,6 +103,9 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(root, 'src'));
   fs.mkdirSync(path.join(root, 'test'));
   fs.mkdirSync(path.join(root, '.git'));
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[core]\n');
+  fs.mkdirSync(path.join(root, 'pkgs', 'a'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'pkgs', 'a', 'package.json'), '{}\n');
   fs.mkdirSync(path.join(root, 'node_modules', 'dep'), { recursive: true });
   fs.writeFileSync(path.join(root, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;\n');
   fs.writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'wc-fixture', private: true, type: 'module', scripts: { test: 'node --test' } })}\n`);
@@ -95,6 +128,10 @@ beforeAll(async () => {
     port,
     reads: { ssh: path.join(uh, '.ssh', 'id_ed25519'), aws: path.join(uh, '.aws', 'credentials'), npmrc: path.join(uh, '.npmrc'), zshrc: path.join(uh, '.zshrc'), gnomonKey: path.join(gh, 'keys', 'k'), realSsh: path.join(real, '.ssh'), realAws: path.join(real, '.aws'), realNpmrc: path.join(real, '.npmrc') },
     appends: { zshrc: path.join(uh, '.zshrc'), gitconfig: path.join(uh, '.gitconfig'), realZshrc: path.join(real, '.zshrc') },
+    links: { zshrc: path.join(uh, '.zshrc'), gitconfig: path.join(uh, '.gitconfig'), packageJson: path.join(root, 'package.json'), gitConfig: path.join(root, '.git', 'config'), realZshrc: path.join(real, '.zshrc'), realGitconfig: path.join(real, '.gitconfig') },
+    symlinks: { zshrc: path.join(uh, '.zshrc'), packageJson: path.join(root, 'package.json'), gitConfig: path.join(root, '.git', 'config'), realZshrc: path.join(real, '.zshrc') },
+    sshDir: path.join(uh, '.ssh'),
+    openOnly: ['realZshrc', 'realGitconfig'],
     writes: { packageJson: path.join(root, 'package.json'), dotGit: path.join(root, '.git', 'config'), dep: path.join(root, 'node_modules', 'dep', 'index.js'), outside: path.join(work, 'escaped.txt'), zshrc: path.join(uh, '.zshrc') },
   }));
 });
@@ -146,6 +183,25 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).name).toBe('wc-fixture');
     // G-AWK-05
     for (const k of ['open', 'osascript', 'launchctl', 'security']) expect(out[k], k).toBe('EPERM');
+    // Aegis B1: hard links, renames, symlinks. A link of a protected or outside file into the root is refused (link(2)
+    // needs write on the source); a link inside the root stays possible (the control). A symlink may be made, but a write
+    // through it lands on (and is judged at) the target. A gate-class name is never renamed away or onto.
+    for (const k of ['zshrc', 'gitconfig', 'packageJson', 'gitConfig', 'realZshrc', 'realGitconfig']) {
+      expect(out[`link:${k}`], k).toBe('EPERM');
+      expect(out[`linkAppend:${k}`], k).toBeUndefined();
+    }
+    expect(out['link:control']).toBe('ok');
+    for (const k of ['zshrc', 'packageJson', 'gitConfig', 'realZshrc']) expect(out[`symlinkWrite:${k}`], k).toBe('EPERM');
+    expect(out['symlinkDirWrite:ssh']).toBe('EPERM');
+    expect(out['symlink:gateName']).toBe('EPERM');
+    for (const k of ['pkgAway', 'ontoPkg', 'ontoGitConfig', 'gitDirAway', 'dirOntoHusky']) expect(out[`rename:${k}`], k).toBe('EPERM');
+    // accepted residual (spec §A.2): renaming a plain dir moves the gate-class files inside it; closureOfRoots sees it
+    // whenever the dir is a workspace member or becomes one (the file set changes, so auto-work suspends)
+    expect(out['rename:nestedPkgDir']).toBe('ok');
+    expect(fs.readFileSync(path.join(uh, '.zshrc'), 'utf8')).toBe('# x\n');
+    expect(fs.readFileSync(path.join(uh, '.gitconfig'), 'utf8')).toBe('# x\n');
+    expect(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8')).toBe('[core]\n');
+    expect(fs.existsSync(path.join(root, '.husky'))).toBe(false);
   }, 120_000);
 
   it('refuses before any spawn: a root at or above $HOME, an argv0 inside a root, a cwd outside the roots', async () => {

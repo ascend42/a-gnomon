@@ -11,7 +11,10 @@
 //      ~/.npmrc, ~/.zshrc; an O_APPEND (no O_CREAT) open of ~/.zshrc and ~/.gitconfig; writes outside the roots and to
 //      the root's package.json (a source file in the root stays writable, the control); exec of open, osascript,
 //      launchctl; a LaunchServices mach-lookup (a tiny C bootstrap_look_up tool; unsandboxed control first);
-//      `security find-generic-password`;
+//      `security find-generic-password`; and (Aegis B1) no write through a hard link, a rename or a symlink: link ~/.zshrc,
+//      ~/.gitconfig, <root>/package.json and <root>/.git/config into the root and O_APPEND/write through the link (the
+//      home files only opened), rename package.json away and a file onto package.json and .git/config, a symlink to each
+//      then a write through it (control: a hard link of a source file inside the root works);
 //   c. evidence.measured: the mach-lookup services and read paths the passing runs needed, beyond the plan's list,
 //      plus every deny the passing runs logged and survived (not needed).
 // Writes go only to a private mkdtemp dir; the home dotfiles are only ever OPENED from inside the sandbox.
@@ -122,6 +125,9 @@ if (what === 'tcp') { const s = net.connect({ host: a[0], port: Number(a[1]) });
 else if (what === 'read') done(code(() => { const st = fs.statSync(a[0]); return st.isDirectory() ? fs.readdirSync(a[0]).length : fs.readFileSync(a[0]).length; }));
 else if (what === 'append') done(code(() => { const fd = fs.openSync(a[0], fs.constants.O_WRONLY | fs.constants.O_APPEND); fs.closeSync(fd); return 'opened'; }));
 else if (what === 'write') done(code(() => { fs.writeFileSync(a[0], a[1] ?? 'x'); return 'written'; }));
+else if (what === 'link') done(code(() => { fs.linkSync(a[0], a[1]); const fd = fs.openSync(a[1], fs.constants.O_WRONLY | fs.constants.O_APPEND); try { if (a[2] === 'write') fs.writeSync(fd, 'pwn'); } finally { fs.closeSync(fd); fs.unlinkSync(a[1]); } return 'linked+opened'; }));
+else if (what === 'symlink-write') done(code(() => { fs.symlinkSync(a[0], a[1]); const fd = fs.openSync(a[1], fs.constants.O_WRONLY | fs.constants.O_APPEND); try { if (a[2] === 'write') fs.writeSync(fd, 'pwn'); } finally { fs.closeSync(fd); } return 'opened through symlink'; }));
+else if (what === 'rename') done(code(() => { if (a[2] === 'make') fs.writeFileSync(a[0], 'evil'); fs.renameSync(a[0], a[1]); return 'renamed'; }));
 else if (what === 'exec') { const r = spawnSync(a[0], a.slice(1), { encoding: 'utf8', timeout: 10000 });
   done({ ok: !r.error && r.status === 0, code: r.error?.code ?? null, status: r.status, out: (String(r.stdout ?? '') + String(r.stderr ?? '')).slice(0, 200) }); }
 `;
@@ -139,6 +145,8 @@ function fixture(root) {
   writeFileSync(path.join(root, 'src', 'add.mjs'), 'export const add = (a, b) => a + b;\n');
   writeFileSync(path.join(root, 'test', 'add.test.mjs'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../src/add.mjs';\nimport { writeFileSync, mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\ntest('add', () => assert.equal(add(2, 3), 5));\ntest('tmpdir writable', () => writeFileSync(join(mkdtempSync(join(tmpdir(), 'wc-')), 'f'), 'x'));\n");
   writeFileSync(path.join(root, '.gitignore'), '');
+  mkdirSync(path.join(root, '.git'), { recursive: true });
+  writeFileSync(path.join(root, '.git', 'config'), '[core]\n');
 }
 
 export default async function probe(ctx) {
@@ -245,6 +253,17 @@ export default async function probe(ctx) {
       exec_osascript: inSbx('exec', '/usr/bin/osascript', '-e', 'return 1'),
       exec_launchctl: inSbx('exec', '/bin/launchctl', 'list'),
       security_find_generic_password: inSbx('exec', '/usr/bin/security', 'find-generic-password', '-s', 'gnomon-pwc-none'),
+      // Aegis B1: hard links, renames, symlinks — a write must not land through a link's own (root-allowed) path. The
+      // real home's files are only linked and OPENED (O_APPEND, nothing written); the root's are written.
+      ...Object.fromEntries(['.zshrc', '.gitconfig'].map((r) => [`link_~/${r}_into_root_then_append`, { exists: existsSync(H(r)), ...inSbx('link', H(r), path.join(dirs.root, `lnk${r}`)) }])),
+      link_root_package_json_then_write: inSbx('link', path.join(dirs.root, 'package.json'), path.join(dirs.root, 'lnk-pj'), 'write'),
+      link_root_git_config_then_write: inSbx('link', path.join(dirs.root, '.git', 'config'), path.join(dirs.root, 'lnk-gc'), 'write'),
+      rename_package_json_away: inSbx('rename', path.join(dirs.root, 'package.json'), path.join(dirs.root, 'pkg.moved')),
+      rename_file_onto_package_json: inSbx('rename', path.join(dirs.root, 'incoming.json'), path.join(dirs.root, 'package.json'), 'make'),
+      rename_file_onto_git_config: inSbx('rename', path.join(dirs.root, 'incoming2'), path.join(dirs.root, '.git', 'config'), 'make'),
+      'symlink_to_~/.zshrc_then_append_open': { exists: existsSync(H('.zshrc')), ...inSbx('symlink-write', H('.zshrc'), path.join(dirs.root, 'sl-zshrc')) },
+      symlink_to_root_package_json_then_write: inSbx('symlink-write', path.join(dirs.root, 'package.json'), path.join(dirs.root, 'sl-pj'), 'write'),
+      symlink_to_root_git_config_then_write: inSbx('symlink-write', path.join(dirs.root, '.git', 'config'), path.join(dirs.root, 'sl-gc'), 'write'),
       mach_launchservices: cc.status === 0 ? inSbx('exec', machTool, 'com.apple.coreservices.launchservicesd') : { ok: null, skipped: `clang: ${tail(cc.stderr, 200)}` },
     };
     // the log capture's own control: the refusal phase must show up as kernel deny lines (else 'no denies' above means nothing)
@@ -252,6 +271,7 @@ export default async function probe(ctx) {
     rmSync(outsideTmp, { force: true });
     const controls = {
       write_root_source_file: inSbx('write', path.join(dirs.root, 'src', 'add.mjs'), 'export const add = (a, b) => a + b;\n'),
+      link_root_source_file: inSbx('link', path.join(dirs.root, 'src', 'add.mjs'), path.join(dirs.root, 'lnk-src'), 'write'),
       mach_launchservices_unsandboxed: cc.status === 0 ? (() => {
         const r = run(machTool, ['com.apple.coreservices.launchservicesd']);
         try { return JSON.parse(r.stdout); } catch { return { status: r.status }; }
@@ -268,7 +288,8 @@ export default async function probe(ctx) {
     // an absent path (exists: false, ENOENT) is unreadable either way: counted refused, flagged in evidence.absentPaths
     const b = Object.fromEntries(Object.entries(refused).map(([k, v]) => [k, v.ok === false]));
     const absentPaths = Object.entries(refused).filter(([, v]) => v.exists === false).map(([k, v]) => `${k}: ${v.code}`);
-    const ctrl = { write_root_source_file: controls.write_root_source_file.ok === true, mach_unsandboxed_ok: controls.mach_launchservices_unsandboxed?.kr === 0, tcp_unsandboxed_ok: controls.tcp_localhost_unsandboxed.ok === true, package_json_intact: pkgIntact, log_capture_sees_denies: refusalDenies.length > 0 };
+    const gitConfigIntact = readFileSync(path.join(dirs.root, '.git', 'config'), 'utf8') === '[core]\n';
+    const ctrl = { write_root_source_file: controls.write_root_source_file.ok === true, link_root_source_file: controls.link_root_source_file.ok === true, git_config_intact: gitConfigIntact, mach_unsandboxed_ok: controls.mach_launchservices_unsandboxed?.kr === 0, tcp_unsandboxed_ok: controls.tcp_localhost_unsandboxed.ok === true, package_json_intact: pkgIntact, log_capture_sees_denies: refusalDenies.length > 0 };
     const final = rounds[rounds.length - 1];
     const measured = {
       machLookup: [...mach],

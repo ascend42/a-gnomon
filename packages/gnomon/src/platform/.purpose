@@ -16,8 +16,13 @@ components:
       literal, "Error reading string", measured). Re-uses the session
       generator's PolicyPath rendering (session-sbpl.ts policyPathSbpl),
       DARWIN_LAUNCHERS and helperDenySbpl. No network rule (F4), no
-      mach-lookup (P-B2). Not rendered, an accepted residual: the rule's
-      non-ascii and win-alias classes (on APFS a lookalike name is a
+      mach-lookup (P-B2). Aegis B1: hard links are named explicitly —
+      file-link denied everywhere, re-allowed only where writes are, and
+      re-denied with every write deny (gate-class, denyWrite, the Gnomon
+      home, the last denies); P-B2 measured that link(2) also needs write
+      on the source, and that renames and symlinks cannot reach a
+      gate-class or protected file. Not rendered, an accepted residual: the
+      rule's non-ascii and win-alias classes (on APFS a lookalike name is a
       different file no tool loads). Pure: posix strings, no fs.
     path: src/platform/darwin/work-check-sbpl.ts
     type: module

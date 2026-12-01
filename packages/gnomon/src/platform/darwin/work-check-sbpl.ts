@@ -9,6 +9,8 @@
  *   1. allows — exec: the system dirs, the toolchain dirs and the roots; read: the Node runtime, /usr/lib,
  *      /System/Library, /bin, /usr/bin, the toolchain, the roots, the session cache and the run's private dir (its
  *      HOME and TMPDIR); write: the roots, the private dir, the session cache, /dev/null;
+ *      hard links (Aegis B1): file-link denied everywhere, re-allowed only where writes are, re-denied with every
+ *      write deny below (link(2) also needs write on the source: P-B2 measured both);
  *   2. write re-denies inside the roots: the session policy's denyWrite (git control files, steering files, worktree
  *      guards) and every gate-class name (manifest/layers.ts gateClassPathRule, any case, any depth) plus
  *      node_modules — a contained run cannot change what the next contained run executes;
@@ -147,21 +149,26 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     `(allow file-read-metadata ${meta.map(lit).join(' ')})`,
     `(allow file-write* ${[...roots, ...own].map(sub).join(' ')} (literal "/dev/null"))`,
     '(allow file-ioctl (literal "/dev/null"))',
+    // Aegis B1: hard links. P-B2 measured that link(2) needs write on the SOURCE and create on the target, so a link of a
+    // protected or outside file into a root is refused already; file-link is named explicitly anyway (it is matched on
+    // both paths): denied everywhere, re-allowed only where writes are, and re-denied with every write deny below
+    '(deny file-link)',
+    `(allow file-link ${[...roots, ...own].map(sub).join(' ')})`,
     // 2. inside the roots: the session's denyWrite, then every gate-class name (the next run's closure stays fixed)
-    ...(denyWrite.length ? [`(deny file-write* ${denyWrite.join(' ')})`] : []),
-    ...roots.map((r) => `(deny file-write* ${workCheckGateClassRegexes(r).map(rx).join(' ')})`),
+    ...(denyWrite.length ? [`(deny file-write* file-link ${denyWrite.join(' ')})`] : []),
+    ...roots.map((r) => `(deny file-write* file-link ${workCheckGateClassRegexes(r).map(rx).join(' ')})`),
     // 3. exec denies: launchers + the keychain CLI, the helper (and its bundle unreadable), the keychain git helper
     `(deny process-exec* ${uniq(i.execDenyReal ?? WORK_CHECK_EXEC_DENY).map(lit).join(' ')})`,
     ...helperDenySbpl(),
     '(deny process-exec* (regex #"/git-credential-osxkeychain$"))',
     '(deny file-read* (regex #"/git-credential-osxkeychain$"))',
     // 4. the Gnomon home, then the run's own private dir (inside it) re-allowed
-    `(deny file-read* file-write* ${sub(i.homeReal)})`,
-    `(allow file-read* file-write* ${sub(i.privateReal)})`,
+    `(deny file-read* file-write* file-link ${sub(i.homeReal)})`,
+    `(allow file-read* file-write* file-link ${sub(i.privateReal)})`,
     `(allow file-read-metadata ${ancestors(i.privateReal).map(lit).join(' ')})`,
   ];
   // 5. last: keys, credential stores and persistence paths (no earlier allow can re-open them)
-  if (i.lastDenyReal.length) lines.push(`(deny file-read* file-write* ${uniq(i.lastDenyReal).map(sub).join(' ')})`);
+  if (i.lastDenyReal.length) lines.push(`(deny file-read* file-write* file-link ${uniq(i.lastDenyReal).map(sub).join(' ')})`);
   lines.push('');
   return lines.join('\n');
 }

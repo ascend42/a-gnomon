@@ -163,7 +163,11 @@ components:
       (arky-8.2.4-plan.md): p-work-check (P-B2, #work-check) carries a first-cut
       default-deny work-check SBPL and measures npm test, node --test and npx
       --no-install tsc --noEmit with no mach-lookup and no extra read (pass),
-      plus every plan refusal; p-nested-sbx (P-B1) records sandbox nesting
+      plus every plan refusal and (Aegis B1) the hard-link, rename and
+      symlink rows: link ~/.zshrc, ~/.gitconfig, package.json and .git/config
+      into the root then write, rename package.json away and files onto
+      package.json and .git/config, symlink then write — all refused, a
+      source-file hard link inside the root works (pass); p-nested-sbx (P-B1) records sandbox nesting
       refused (rc 71, sandbox_apply EPERM); p-taint-stream (P-A1, real claude,
       haiku) finds subagent tool_use/tool_result lines carry
       parent_tool_use_id and tool_use_id and WebSearch emits a tool_result, with
