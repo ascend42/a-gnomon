@@ -175,3 +175,33 @@ export async function hashPaths(root: string, rels: readonly string[]): Promise<
   }
   return out;
 }
+
+/** Aegis 8.2.4 H1: the most files a memory-dir sweep lists (a dir past it is listed up to the cap, in name order). */
+export const MEMORY_SWEEP_CAP = 2000;
+
+/**
+ * Aegis 8.2.4 H1: the dir-relative ('/'-separated) regular files under a Claude memory dir, for the sweep to hash
+ * (a memory dir is not a git worktree). Symlinks are not followed (lstat); a missing dir is empty. Bounded by `cap`
+ * and a depth of 8; sorted.
+ */
+export async function memoryDirFiles(root: string, cap = MEMORY_SWEEP_CAP): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (rel: string, depth: number): Promise<void> => {
+    if (depth > 8 || out.length >= cap) return;
+    let names: fs.Dirent[];
+    try {
+      names = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    names.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const d of names) {
+      if (out.length >= cap) return;
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isFile()) out.push(r);
+      else if (d.isDirectory()) await walk(r, depth + 1);
+    }
+  };
+  await walk('', 0);
+  return out.sort();
+}

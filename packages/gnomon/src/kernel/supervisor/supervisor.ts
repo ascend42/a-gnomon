@@ -142,7 +142,7 @@ import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_R
 import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
 import type { MarkLogRow } from './file-marks.js';
 import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
-import { gitSweepPaths, hashPaths, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
+import { gitSweepPaths, hashPaths, memoryDirFiles, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
 import { paradigmWriteIdOf } from './paradigm-id-scan.js';
 import { buildRepoContext, memoryChainOf, REPO_CONTEXT_ENV, REPO_CONTEXT_SETTINGS, repoContextLines, repoContextRow, repoSettingsInfo, repoSettingsLines, type RepoContext } from './repo-context.js';
 import type { LocalLaneConfig } from '../local/config.js';
@@ -1133,7 +1133,7 @@ export class SessionSupervisor {
   /** #file-marks (8.2.4 D5): the live marks on what tainted sessions wrote, and the read checks */
   readonly #marks: MarkWatch;
   /** #git-sweep (§4a): per tainted session, the baseline (root → path → hash) and the sweep chain; kept across a guarded respawn */
-  readonly #sweeps = new Map<string, { base: Map<string, Map<string, string | null>>; ready: Promise<void>; chain: Promise<void> }>();
+  readonly #sweeps = new Map<string, { base: Map<string, Map<string, string | null>>; mem: Map<string, Map<string, string | null>>; ready: Promise<void>; chain: Promise<void> }>();
   readonly #identity: SessionIdentity | null;
   readonly #sessionPath: string | null;
   /** Aegis M: the in-home node dir on the session PATH is write-denied in every session profile */
@@ -2576,10 +2576,13 @@ export class SessionSupervisor {
   /** #git-sweep (§4a): take the baseline at first taint (the worktree's dirty files then are pre-taint content) */
   #sweepBaseline(s: Session): void {
     if (this.#sweeps.has(s.hsid)) return;
-    const st = { base: new Map<string, Map<string, string | null>>(), ready: Promise.resolve(), chain: Promise.resolve() };
+    const st = { base: new Map<string, Map<string, string | null>>(), mem: new Map<string, Map<string, string | null>>(), ready: Promise.resolve(), chain: Promise.resolve() };
     this.#sweeps.set(s.hsid, st);
     const roots = [...new Set([s.cwd, ...(s.worktree ? [s.worktree] : [])].map(realLoose))];
     st.ready = (async () => {
+      // Aegis 8.2.4 H1: the cwd's Claude memory dirs (shared by every session in this cwd) are hashed too: a Bash write
+      // there leaves a mark like an Edit does (repo memory:<dir>)
+      for (const m of [...new Set(claudeMemoryDirs(s.cwd, this.#userHome()).map(realLoose))]) st.mem.set(m, await hashPaths(m, await memoryDirFiles(m)));
       for (const root of roots) {
         const paths = await gitSweepPaths(root, { timeoutMs: SWEEP_GIT_TIMEOUT_MS });
         if (paths === 'timeout') await this.#o.log('session.anomaly', { hsid: s.hsid, why: SWEEP_TIMEOUT_WHY }, { session: s.hsid }).catch(() => undefined);
@@ -2612,6 +2615,16 @@ export class SessionSupervisor {
           s.writtenAfter = (s.writtenAfter ?? 0) + 1;
           if (steeringPath(c.path)) s.steersAfter = (s.steersAfter ?? 0) + 1;
           await this.#markLog('file.written', { hsid: s.hsid, path: c.path, tool: 'sweep', postHash: c.postHash, tainted: true, repo: this.#repoKey(s), root }, { session: s.hsid });
+        }
+      }
+      // Aegis 8.2.4 H1: a memory dir is its own repo, memory:<dir>; every new file there steers a later session
+      for (const [root, base] of st.mem) {
+        const { changed, next } = sweepDiff(base, await hashPaths(root, await memoryDirFiles(root)));
+        st.mem.set(root, next);
+        for (const c of changed) {
+          s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+          s.steersAfter = (s.steersAfter ?? 0) + 1;
+          await this.#markLog('file.written', { hsid: s.hsid, path: c.path, tool: 'sweep', postHash: c.postHash, tainted: true, repo: `memory:${root}`, root }, { session: s.hsid });
         }
       }
     }).catch(() => undefined);

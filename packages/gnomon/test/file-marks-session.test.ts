@@ -217,4 +217,24 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     const swept = r.of('file.written', s.hsid).filter((x) => x.payload.tool === 'sweep').map((x) => x.payload);
     expect(swept).toEqual([{ hsid: s.hsid, path: 'new.txt', tool: 'sweep', postHash: sha('written by the tainted session'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) }]);
   }, 60_000);
+
+  it('G-TNT-63 (Aegis 8.2.4 H1): a Bash write into the cwd\'s Claude memory dir after the taint is swept as file.written{repo: memory:<dir>}; a memory file there before the taint is not', async () => {
+    const r = rig();
+    fs.rmSync(path.join(w.cwd, '.git'), { recursive: true, force: true });
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: w.cwd, stdio: 'ignore' });
+    g('init', '-q');
+    g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base');
+    const mem = path.join(w.userHome, '.claude', 'projects', fs.realpathSync(w.cwd).replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+    fs.mkdirSync(mem, { recursive: true });
+    fs.writeFileSync(path.join(mem, 'old.md'), 'before the taint');
+    const s = await r.open([toolUse('toolu_wf', 'WebFetch', { url: 'https://example.com/x' }), toolResult('toolu_wf'), { waitFile: 'go' }, toolUse('toolu_b1', 'Bash', { command: 'echo x >> memory' }), res('toolu_b1', 'ok')]);
+    expect(await waitFor(() => r.of('session.tainted', s.hsid).length === 1)).toBe(true);
+    await new Promise((f) => setTimeout(f, 500)); // the baseline is taken at first taint
+    fs.mkdirSync(path.join(mem, 'sub'));
+    fs.writeFileSync(path.join(mem, 'sub', 'MEMORY.md'), 'planted by the tainted session');
+    fs.writeFileSync(path.join(w.stubDir, 'go'), '');
+    expect(await waitFor(() => r.of('file.written', s.hsid).some((x) => x.payload.tool === 'sweep'), 10_000)).toBe(true);
+    const swept = r.of('file.written', s.hsid).filter((x) => x.payload.tool === 'sweep').map((x) => x.payload);
+    expect(swept).toEqual([{ hsid: s.hsid, path: 'sub/MEMORY.md', tool: 'sweep', postHash: sha('planted by the tainted session'), tainted: true, repo: `memory:${fs.realpathSync(mem)}`, root: fs.realpathSync(mem) }]);
+  }, 60_000);
 });

@@ -1077,13 +1077,19 @@ components:
       HEAD for content the session committed; hashPaths reads the files. It
       never kills or signals anything (no timeout). Gitignored files are not
       swept (Aegis risk 9); memory dirs are hashed by the caller and fed to
-      sweepDiff the same way.
+      sweepDiff the same way. Aegis 8.2.4 H1: memoryDirFiles(root) lists a
+      Claude memory dir's regular files (no symlinks followed, depth 8,
+      MEMORY_SWEEP_CAP 2000); the supervisor baselines the cwd's
+      claudeMemoryDirs at first taint and each sweep writes
+      file.written{repo:'memory:<dir>', tool:'sweep'} for a new hash there
+      (G-TNT-63).
     path: src/kernel/supervisor/git-sweep.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
     signals: ['!file.written']
     tests:
       - test/git-sweep.test.ts
+      - test/file-marks-session.test.ts
   outside-text-choice:
     description: >-
       #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
