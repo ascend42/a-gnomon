@@ -217,6 +217,8 @@ describe('G-AWK-18: closureOfRoots walks every workspace package dir and shares 
       'packages/b/vitest.config.ts': '',
       'tools/deep/x/package.json': '{}',
       'node_modules/dep/package.json': '{}',
+      'node_modules/.bin/vitest': '',
+      '.pnp.cjs': '',
       '.cargo/config.toml': '',
       'README.md': '',
     });
@@ -224,7 +226,7 @@ describe('G-AWK-18: closureOfRoots walks every workspace package dir and shares 
     const cache = createFileHashCache();
     const c1 = closureOfRoots([r, g], { cache });
     const rels = c1.all.map((f) => `${f.root === r ? 'r' : 'g'}:${f.rel}`);
-    for (const want of ['r:package.json', 'r:package-lock.json', 'r:packages/a/package.json', 'r:packages/a/tsconfig.json', 'r:packages/b/vitest.config.ts', 'r:tools/deep/x/package.json', 'r:.cargo/config.toml', 'g:go.mod', 'g:svc/go.mod'])
+    for (const want of ['r:package.json', 'r:package-lock.json', 'r:packages/a/package.json', 'r:packages/a/tsconfig.json', 'r:packages/b/vitest.config.ts', 'r:tools/deep/x/package.json', 'r:.cargo/config.toml', 'r:.pnp.cjs', 'g:go.mod', 'g:svc/go.mod'])
       expect(rels).toContain(want);
     expect(rels.some((x) => x.includes('node_modules'))).toBe(false);
     expect(rels).not.toContain('r:README.md');

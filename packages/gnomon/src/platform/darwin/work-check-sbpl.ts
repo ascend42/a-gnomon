@@ -35,7 +35,7 @@ export const WORK_CHECK_PROFILE_VERSION = 1;
 export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', '/usr/bin', '/usr/sbin', '/usr/libexec']);
 /** Execs denied after every allow (the plan's launchers + the keychain CLI); helper and osxkeychain go by regex. */
 export const WORK_CHECK_EXEC_DENY: readonly string[] = Object.freeze([...DARWIN_LAUNCHERS, '/usr/bin/security']);
-/** Write-denied below every root beyond gateClassPathRule: a run never rewrites the deps the next run executes. */
+/** Write-denied below every root beyond gateClassPathRule: a run never rewrites the deps the next run executes (node_modules is gate-class since Aegis 8.2.4 M3; kept here so the deny never depends on that list). */
 export const WORK_CHECK_EXTRA_DENY_DIRS: readonly string[] = Object.freeze(['node_modules']);
 
 export interface WorkCheckProfileInput {
@@ -93,7 +93,7 @@ export function workCheckGateClassRegexes(rootReal: string): string[] {
   q(rootReal);
   const r = `^${reEscape(rootReal)}/(.*/)?`;
   const end = '[. ]*$';
-  const dirs = [...GATE_CLASS_NAMES.dirs, ...WORK_CHECK_EXTRA_DENY_DIRS].map(ci).join('|');
+  const dirs = uniq([...GATE_CLASS_NAMES.dirs, ...WORK_CHECK_EXTRA_DENY_DIRS]).map(ci).join('|');
   // the SBPL reader refuses a long string literal ("Error reading string", measured near 3.5k): the file names go in chunks
   const files: string[] = [];
   for (let k = 0; k < GATE_CLASS_NAMES.files.length; k += WORK_CHECK_REGEX_NAMES) files.push(GATE_CLASS_NAMES.files.slice(k, k + WORK_CHECK_REGEX_NAMES).map(ci).join('|'));

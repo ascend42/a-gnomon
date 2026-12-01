@@ -301,6 +301,9 @@ const GATE_DIRS: ReadonlySet<string> = new Set([
   '.claude', '.gnomon', '.git', '.github', '.gitlab', '.circleci', '.husky', '.buildkite',
   // Aegis H2: editor/devcontainer/toolchain dirs that run code or steer an agent (tasks.json, launch configs, plugins, hooks)
   '.vscode', '.idea', '.cursor', '.devcontainer', '.yarn', '.cargo', '.paradigm', '.lefthook',
+  // Aegis 8.2.4 M3: installed deps run on the human's next `npm test` / `yarn` in their own terminal (node_modules/.bin,
+  // a package's code); the work-check profile already write-denied it, auto-edits now cards on it too
+  'node_modules',
 ]);
 const GATE_FILES: ReadonlySet<string> = new Set([
   // loops step 11 (Aegis L8): portal.yaml is the repo's gate and route authority (Paradigm portal protocol)
@@ -310,6 +313,8 @@ const GATE_FILES: ReadonlySet<string> = new Set([
   '.npmrc', '.yarnrc', '.yarnrc.yml', '.mcp.json', 'pytest.ini', 'tox.ini', 'conftest.py', 'noxfile.py',
   // Aegis H2: hook runners, build/task runners, package build scripts, env loaders and other agents' steering files
   '.pnpmfile.cjs', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml',
+  // Aegis 8.2.4 M3: Yarn Plug'n'Play's resolver and loader, run by every `yarn` / `node` the repo starts
+  '.pnp.cjs', '.pnp.loader.mjs', '.pnp.data.json',
   'makefile', 'gnumakefile', 'justfile', 'taskfile.yml', 'taskfile.yaml',
   'setup.py', 'setup.cfg', 'pyproject.toml', 'build.rs', 'cargo.toml', 'mise.toml', '.mise.toml', '.tool-versions', '.envrc',
   'agents.md', 'gemini.md', '.cursorrules', '.windsurfrules',

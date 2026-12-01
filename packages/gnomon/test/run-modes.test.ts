@@ -29,7 +29,9 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
   });
 
   it('Aegis H2: code-executing and steering files and dirs are gate-class, in any letter case; non-ASCII and win32 aliases card', () => {
-    const dirs = ['.vscode/tasks.json', '.VSCode/settings.json', '.idea/workspace.xml', '.cursor/rules/x.mdc', '.devcontainer/devcontainer.json', '.yarn/plugins/p.cjs', '.cargo/config.toml', '.paradigm/config.yaml', '.lefthook/pre-commit/x.sh', 'sub/.vscode/launch.json'];
+    const dirs = ['.vscode/tasks.json', '.VSCode/settings.json', '.idea/workspace.xml', '.cursor/rules/x.mdc', '.devcontainer/devcontainer.json', '.yarn/plugins/p.cjs', '.cargo/config.toml', '.paradigm/config.yaml', '.lefthook/pre-commit/x.sh', 'sub/.vscode/launch.json',
+      // Aegis 8.2.4 M3: installed deps
+      'node_modules/.bin/vitest', 'node_modules/dep/index.js', 'packages/a/node_modules/x/y.js', 'Node_Modules/.bin/tsc'];
     const files = [
       'eslint.config.js', 'eslint.config.mjs', 'pkg/ESLint.config.ts', '.eslintrc', '.eslintrc.json', '.eslintrc.cjs', 'prettier.config.js', '.prettierrc', '.prettierrc.yaml',
       '.pnpmfile.cjs', '.pre-commit-config.yaml', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook-local.yml', '.lintstagedrc', '.lintstagedrc.json', 'lint-staged.config.js',
@@ -42,9 +44,14 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
       'Gemfile', 'Gemfile.lock', 'Rakefile', '.irbrc', '.gemrc', 'bunfig.toml', 'deno.json', 'deno.jsonc', '.babelrc', '.swcrc',
       'build.gradle', 'build.gradle.kts', 'settings.gradle', 'gradlew', 'pom.xml', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zshenv', '.zprofile', '.inputrc',
       '.env', '.env.local', 'web/.env.production',
+      // Aegis 8.2.4 M3: Yarn PnP
+      '.pnp.cjs', '.pnp.loader.mjs', '.pnp.data.json', 'sub/.PNP.cjs',
     ];
     for (const p of [...dirs, ...files]) expect(gateClassPathRule(p), p).not.toBeNull();
     expect(gateClassPathRule('.VSCode/x')).toBe('dir:.vscode');
+    expect(gateClassPathRule('node_modules/.bin/vitest')).toBe('dir:node_modules');
+    expect(gateClassPathRule('.pnp.cjs')).toBe('file:.pnp.cjs');
+    for (const p of ['src/node_modules.ts', 'docs/pnp.md', '.pnp.js.md']) expect(gateClassPathRule(p), p).toBeNull();
     expect(gateClassPathRule('Makefile')).toBe('file:makefile');
     expect(gateClassPathRule('.gitconfig')).toBe('file:.gitconfig');
     expect(gateClassPathRule('.env.local')).toBe('env-file');
@@ -137,6 +144,9 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
       expect(autoEditPass('Edit', { file_path: root }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'outside-root' });
       expect(autoEditPass('Edit', { file_path: path.join(root, '.claude', 'settings.json') }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'gate-class' });
       expect(autoEditPass('Write', { file_path: path.join(root, 'CLAUDE.md') }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'gate-class' });
+      // Aegis 8.2.4 M3: installed deps and the Yarn PnP files card in auto-edits (and so in auto-work)
+      expect(autoEditPass('Edit', { file_path: path.join(root, 'node_modules', '.bin', 'vitest') }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'gate-class' });
+      expect(autoEditPass('Write', { file_path: path.join(root, '.pnp.cjs') }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'gate-class' });
       expect(autoEditPass('Edit', { file_path: '' }, [root], ['e'], 'linux')).toMatchObject({ ok: false, why: 'no-path' });
       // a card whose lines carry a bidi override is shown, never passed
       expect(autoEditPass('Edit', { file_path: path.join(root, 'src', 'a.ts') }, [root], ['new: if (x‮) {'], 'linux')).toMatchObject({ ok: false, why: 'flagged' });
