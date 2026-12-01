@@ -14,6 +14,7 @@
  * Display only: nothing here is a capability; the kernel refuses what a caller may not do.
  */
 import { taintSheetRow, type SessionTaintView } from './session-flags.js';
+import { HELD, type LedgerLine, type OutsideVerb, type OutsideVerbId } from './outside.js';
 import { stateWord } from './store.js';
 import { sheetClock } from './clock.js';
 
@@ -42,7 +43,7 @@ export const ORPHAN_SENTENCE = 'May still be running. Gnomon lost track of it wh
 /** Mika D: the orphan's next step, on its own line (never a pid). */
 export const ORPHAN_NEXT = 'next: nothing here can stop it. If it’s still working, quit its claude process in Activity Monitor.';
 
-export type ActionId = 'open-chat' | 'open-board' | 'tools' | 'rename' | 'stop' | 'stopping' | 'stop-remove' | 'remove' | 'restore';
+export type ActionId = 'open-chat' | 'open-board' | 'tools' | 'rename' | 'stop' | 'stopping' | 'stop-remove' | 'remove' | 'restore' | OutsideVerbId;
 export interface SheetAction {
   id: ActionId;
   name: string;
@@ -51,6 +52,25 @@ export interface SheetAction {
   /** the danger group (after the rule) */
   danger?: boolean;
   busy?: boolean;
+  /** #gui-outside-ledger: shown, aria-disabled, its note says why */
+  disabled?: boolean;
+  /** #gui-outside-ledger: the outside-text verbs end with a rule before the sheet's usual actions */
+  ruleAfter?: boolean;
+}
+
+/** #gui-outside-ledger (Luna 824 §4b–§4d, §7b): the ledger group, its verbs and the reset link, built in ui/app.ts. */
+export interface SheetOutside {
+  lines: LedgerLine[];
+  verbs: OutsideVerb[];
+  /** a choice waits (the session is held) */
+  held: boolean;
+}
+export interface SheetLink {
+  label: string;
+  value: string;
+  title: string;
+  quiet?: string;
+  hsid: string;
 }
 
 /** What the sheet knows of one session (ui/app.ts builds it from the store, status and the dim store, every paint). */
@@ -84,11 +104,16 @@ export interface SheetSession {
   tools: boolean;
   /** #gui-session-flags (Luna 8.2.4 §1c): the session's taint, or null/absent when clean */
   taint?: SessionTaintView | null;
+  /** #gui-outside-ledger: the ledger group (replaces the one-row taint readout), or null/absent when clean */
+  outside?: SheetOutside | null;
+  /** #gui-outside-ledger §7b: `from <name> · rewound|checkpoint` or `restarted <name>` */
+  link?: SheetLink | null;
 }
 
 /** The head's state: its mark, its word and its tone (fail: --fail; warn: --warn-ink). */
-export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 'hidden'>): { mark: string; word: string; tone: 'plain' | 'fail' | 'warn' } {
+export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 'hidden'> & { outside?: SheetOutside | null }): { mark: string; word: string; tone: 'plain' | 'fail' | 'warn' } {
   const removed = s.hidden ? ' · removed' : '';
+  if (s.live && s.outside?.held) return { mark: '●', word: HELD.sheetState, tone: 'plain' }; // Luna 824 §3
   if (s.live && s.stopping) return { mark: '◐', word: 'stopping', tone: 'plain' }; // Mika fix 9: never "idle" over "Stopping…"
   if (s.state === 'open') return { mark: '◐', word: stateWord('open'), tone: 'plain' };
   if (s.live) return { mark: '●', word: stateWord(s.state), tone: 'plain' };
@@ -99,6 +124,13 @@ export function headState(s: Pick<SheetSession, 'state' | 'live' | 'stopping' | 
 
 /** The verbs by state (Luna "Actions by state", Mika fixes 2 and 12). Resume is not drawn until status.verbs offers one. */
 export function actionsFor(s: SheetSession): SheetAction[] {
+  const base = baseActions(s);
+  const out = s.outside?.verbs ?? [];
+  if (!out.length) return base;
+  // Luna 824 §4d: the outside-text verbs sit right under the ledger, before the usual actions, set off by a rule
+  return [...out.map((v, i): SheetAction => ({ id: v.id, name: v.name, note: v.note, ...(v.disabled ? { disabled: true } : {}), ...(i === out.length - 1 ? { ruleAfter: true } : {}) })), ...base];
+}
+function baseActions(s: SheetSession): SheetAction[] {
   const chat: SheetAction = { id: 'open-chat', name: 'Open chat', note: 'show it in the centre' };
   const board: SheetAction = { id: 'open-board', name: 'Open board', note: s.boardTitle ? `opens ${s.boardTitle} › board` : 'starts a new dimension' };
   const tools: SheetAction = { id: 'tools', name: 'Tools and memory…', note: 'this local session’s tools, servers, pins and memory' };
@@ -159,6 +191,8 @@ export interface ReadLine {
   title?: string;
   /** the part of the value in --sec (after the main words) */
   quiet?: string;
+  /** #gui-outside-ledger §7b: the value is a quiet in-text key that opens this session */
+  link?: string;
 }
 /** The readout's groups (where · how it runs · when and how much); a line the kernel did not give is left out. */
 export function readout(s: SheetSession, now: number): ReadLine[][] {
@@ -173,8 +207,10 @@ export function readout(s: SheetSession, now: number): ReadLine[][] {
   if (s.tier !== null) how.push({ label: 'tools', value: `tier ${s.tier}` });
   if (s.live && s.runMode) how.push({ label: 'run mode', value: s.runMode });
   // Luna §1c: `outside text` after run mode: `<noun> · <hh:mm>`, the full cause sentence in title=
-  const tr = taintSheetRow(s.taint ?? null);
+  // (8.2.4 C8: the ledger group replaces this one row when the kernel gives the ledger)
+  const tr = s.outside ? null : taintSheetRow(s.taint ?? null);
   if (tr) how.push({ label: tr.label, value: tr.value, title: tr.title });
+  if (s.link) how.push({ label: s.link.label, value: s.link.value, title: s.link.title, ...(s.link.quiet ? { quiet: s.link.quiet } : {}), link: s.link.hsid });
   const when: ReadLine[] = [];
   if (s.openedAt) {
     const ran = !s.live && s.lastAt ? Date.parse(s.lastAt) - Date.parse(s.openedAt) : NaN;

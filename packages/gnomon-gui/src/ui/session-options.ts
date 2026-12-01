@@ -14,7 +14,8 @@
  *   - Stop and Stop and remove take no press in the first STOP_GUARD_MS (Mika Q6).
  */
 import { h, type MiniDoc } from '../core/render.js';
-import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetSession } from '../core/session-options.js';
+import { LEDGER_LABEL, SHOW_ALL } from '../core/outside.js';
+import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetOutside, type SheetSession } from '../core/session-options.js';
 import { trapTab } from './tier-picker.js';
 
 export interface SessionSheetDeps {
@@ -26,6 +27,8 @@ export interface SessionSheetDeps {
   model: (hsid: string) => SheetSession | null;
   /** run a verb (the event is the person's own press or key) */
   act: (id: ActionId, hsid: string, event: Event) => void;
+  /** #gui-outside-ledger: an intake row (open its step), Show all / Show fewer, or a reset link (open that session) */
+  outside?: (op: 'intake' | 'all' | 'link', hsid: string, event: Event, arg: string) => void;
   say: (text: string) => void;
   now: () => number;
 }
@@ -92,7 +95,8 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     );
     const groups = readout(m, d.now());
     const read = h(doc, 'dl', { class: 'sopt-read' },
-      ...groups.map((g) => h(doc, 'div', { class: 'rg' }, ...g.flatMap((l) => [h(doc, 'dt', null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.value, l.quiet ? h(doc, 'span', { class: 'q' }, l.quiet) : null)]))),
+      ...groups.map((g) => h(doc, 'div', { class: 'rg' }, ...g.flatMap((l) => [h(doc, 'dt', null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.link ? h(doc, 'button', { class: 'key quiet in-text sopt-link', type: 'button', 'data-sheet-key': 'link', 'data-link': l.link, 'aria-label': `open ${l.title ?? l.value}` }, l.value) : l.value, l.quiet ? h(doc, 'span', { class: 'q' }, l.quiet) : null)]))),
+      m.outside ? ledgerEl(doc, m.outside) : null,
       m.orphanMaybeRunning && m.state === 'orphaned' ? h(doc, 'div', { class: 'rg' }, h(doc, 'dt', null, ''), h(doc, 'dd', { class: 'why' }, h(doc, 'span', { class: 'why-l' }, ORPHAN_SENTENCE), h(doc, 'span', { class: 'why-l why-next' }, ORPHAN_NEXT))) : null,
       h(doc, 'div', { class: 'rg rg-id' }, h(doc, 'dt', null, 'id'), h(doc, 'dd', { class: 'id' },
         h(doc, 'span', { class: 'idv', title: m.hsid, 'data-idv': '' }, shortHsid(m.hsid)),
@@ -106,10 +110,12 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
         list.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }));
       }
       list.appendChild(h(doc, 'button', {
-        class: 'mode-item', type: 'button', 'data-act': a.id, 'aria-label': a.name, 'aria-describedby': `sopt-n-${a.id}`,
+        class: `mode-item${a.id.startsWith('outside-') ? ' outside-verb' : ''}`, type: 'button', 'data-act': a.id, 'aria-label': a.name, 'aria-describedby': `sopt-n-${a.id}`,
         ...(a.kbd ? { 'aria-keyshortcuts': a.kbd } : {}),
-        ...(a.busy ? { 'aria-busy': 'true', 'aria-disabled': 'true' } : {}),
+        ...(a.busy || a.disabled ? { 'aria-disabled': 'true' } : {}),
+        ...(a.busy ? { 'aria-busy': 'true' } : {}),
       }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note' }, a.note), `sopt-n-${a.id}`)));
+      if (a.ruleAfter) list.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }));
     }
     sheet.append(head as unknown as Node, h(doc, 'div', { class: 'sopt-body' }, read) as unknown as Node, list as unknown as Node, h(doc, 'div', { class: 'sopt-tab', 'aria-hidden': 'true' }) as unknown as Node);
     if (cur) {
@@ -211,9 +217,26 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     if (!key || d.doc.activeElement !== key) d.rail.querySelector<HTMLElement>(rowSel(t))?.focus({ preventScroll: true });
   }
 
+  /**
+   * #gui-outside-ledger (Luna 824 §4b): the ledger group, after the permissions group, no box. Intake rows are quiet
+   * pressable rows with the time in the gutter (the source in <code>, never a key); `and N more · Show all` unfolds in
+   * place; what changed and where it went are plain readout lines.
+   */
+  function ledgerEl(doc: MiniDoc, o: SheetOutside) {
+    return h(doc, 'div', { class: 'rg rg-outside', role: 'group', 'aria-label': LEDGER_LABEL },
+      h(doc, 'dt', { class: 'rg-h' }, LEDGER_LABEL), h(doc, 'dd', { class: 'rg-h' }, ''),
+      ...o.lines.flatMap((l) => {
+        if (l.kind === 'intake') return [h(doc, 'dt', { class: 'oi-t' }, l.time), h(doc, 'dd', { class: 'oi' }, h(doc, 'button', { class: 'oi-row', type: 'button', 'data-sheet-key': 'intake', 'data-intake': String(l.index), 'aria-label': l.name }, h(doc, 'span', { class: 'oi-noun' }, l.noun), ' ', h(doc, 'code', { class: 'oi-src', title: l.sourceTitle }, l.source), l.via ? h(doc, 'span', { class: 'q' }, l.via) : null))];
+        if (l.kind === 'more') return [h(doc, 'dt', null, ''), h(doc, 'dd', { class: 'oi-more' }, l.open ? '' : `and ${l.more} more · `, h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-sheet-key': 'outside-all', ...(l.busy ? { 'aria-busy': 'true' } : {}), 'aria-expanded': String(l.open) }, l.busy ? SHOW_ALL.busy : l.open ? SHOW_ALL.open : SHOW_ALL.closed))];
+        return [h(doc, 'dt', l.labelTitle ? { title: l.labelTitle } : null, l.label), h(doc, 'dd', l.title ? { title: l.title } : null, l.value)];
+      }),
+    );
+  }
+
   const guarded = (id: ActionId): boolean => (id === 'stop' || id === 'stop-remove') && !!cur && d.now() - cur.at < STOP_GUARD_MS;
   function run(id: ActionId, e: Event): void {
     if (!cur || id === 'stopping' || guarded(id)) return;
+    if (actionEl(id)?.getAttribute('aria-disabled') === 'true') return; // #gui-outside-ledger: a verb that isn't available
     d.act(id, cur.hsid, e);
   }
 
@@ -251,6 +274,10 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
     const k = (t.closest('[data-sheet-key]') as HTMLElement | null)?.dataset.sheetKey;
     if (k === 'close') return close(true);
     if (k === 'copy') return void copy();
+    if (cur && (k === 'intake' || k === 'outside-all' || k === 'link')) {
+      const el = t.closest('[data-sheet-key]') as HTMLElement;
+      return d.outside?.(k === 'outside-all' ? 'all' : k, cur.hsid, e, el.dataset.intake ?? el.dataset.link ?? '');
+    }
     const a = (t.closest('[data-act]') as HTMLElement | null)?.dataset.act as ActionId | undefined;
     if (a && (e as MouseEvent).detail <= 1) run(a, e);
   });

@@ -25,7 +25,8 @@
  */
 import { BIDI_GLYPHS, canonicalJson, checkCap, hex, PRINCIPAL_ID_PATTERN, sanitizeDisplayText, sha256, type Cap } from '@a-company/gnomon-contracts';
 import { BLOCK_SAFE_COMMANDS } from './commands.js';
-import { sheetClock } from './clock.js';
+import { localHm, sheetClock } from './clock.js';
+import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
@@ -410,6 +411,28 @@ export interface CardView {
   brokered?: boolean;
   /** C5'b: the brokered card's tool scope from its contentHash-verified tool-scope node (toolScopesOf); null => no Always */
   toolScope?: ToolScopeView | null;
+  /** #gui-outside-ledger (Luna 824 §2): an outside-text card's face (session name, times, rewind state, the press in flight) */
+  outsideText?: OutsideTextView | null;
+  /** #gui-checkpoint-review (Luna 824 §6): a session-reset card's short face in the pile */
+  sessionReset?: { title: string; kLine: string } | null;
+}
+
+/** #gui-outside-ledger: what the outside-text card's face needs beyond the kernel's lines (display only). */
+export interface OutsideTextView {
+  sessionName: string;
+  at: string | null;
+  /** `back to 14:05` (local) or '' */
+  before: string;
+  atStart: boolean;
+  rewindWhy: 'off' | 'no-anchor' | 'transcript-changed' | null;
+  since: string | null;
+  held: number | null;
+  /** the last rewind was refused (transcript-changed): the card came back */
+  refused: boolean;
+  /** the new session didn't start: its reason */
+  spawnFailed: string | null;
+  /** the key pressed and not yet answered */
+  busy: 'continue' | 'rewind' | 'checkpoint' | null;
 }
 
 /** C5'b: what a brokered card's scoped Always names (display text: a server's own words are untrusted). */
@@ -637,7 +660,7 @@ export function raisedLine(raisedAt: string | null | undefined, now: number): st
  * template (supervisor/permission.ts composePermission); the requester's question text starts at line 3 (askLines),
  * so it stays kernel-titled.
  */
-export const KERNEL_TITLED_KINDS: ReadonlySet<string> = new Set(['permission', 'ask-user', 'plan', 'gate-class', 'strictness', 'daemon-stop', 'api-token', 'fallback', 'install', 'grant', 'loop-trust', 'loop-choice']);
+export const KERNEL_TITLED_KINDS: ReadonlySet<string> = new Set(['permission', 'ask-user', 'plan', 'gate-class', 'strictness', 'daemon-stop', 'api-token', 'fallback', 'install', 'grant', 'loop-trust', 'loop-choice', 'outside-text', 'session-reset']);
 
 /**
  * Aegis S4 low (1): the stamp names the decision the kernel accepted (never always APPROVED). A closed map over the
@@ -1348,6 +1371,8 @@ function argEl(doc: MiniDoc, arg: string): MiniEl {
  */
 export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl {
   const { doc } = ctx;
+  if (v.kind === 'outside-text' && v.outsideText) return renderOutsideTextCard(ctx, v, v.outsideText, block);
+  if (v.kind === 'session-reset' && v.sessionReset) return renderSessionResetCard(ctx, v, v.sessionReset);
   // Aegis M1: root-capable = verified rows, ANY root-rows node (even a bad one), or a kind the table makes root
   const rootGated = v.rootRows !== undefined && (v.rootRows !== null || hasRootNode(block) || (ROOT_CLASS_BY_KIND[v.kind] ?? []).some((d) => v.decisions.includes(d)));
   const keys0 = v.decidable && v.decisions.length ? (rootGated ? rootSafeDecisions(v.kind, v.decisions, v.rootRows ?? null) : v.decisions) : [];
@@ -1497,7 +1522,11 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
 
 /** Luna 8.2.4 §1b: the kernel's taint card line (`<cause sentence>, so <what changed>.`; kernel taint.ts taintCardLine). */
 const TAINT_CHANGE = '(?:this read asks first|this check asks first|Always takes Touch ID or your password)';
-const TAINT_CARD_LINE = new RegExp(`^(?:This session [^\n]{1,120}|A loop started this session), so ${TAINT_CHANGE}(?: and ${TAINT_CHANGE})?\\.$`);
+// Luna 824 §4c (N6): every card in a session with outside text carries the line; the full stop form names the latest
+// source, the `, so <what changed>.` form a card it changed. Subagent and `has read outside text N times` forms too.
+const FREE = (n: number): string => `(?:(?!, so )[^\\n]){1,${n}}`;
+const TAINT_SUBJECT = `(?:This session(?:’|')s [A-Za-z0-9_.:-]{1,64} subagent read ${FREE(200)}|One of this session(?:’|')s subagents read ${FREE(200)}|This session (?:read|has read outside text|took a message from) ${FREE(240)}|This session continues one that read outside text|A loop started this session)`;
+const TAINT_CARD_LINE = new RegExp(`^${TAINT_SUBJECT}(?:, so ${TAINT_CHANGE}(?: and ${TAINT_CHANGE})?)?\\.$`);
 export const TAINT_ALWAYS_WORDS = 'Always takes Touch ID or your password';
 export const TOUCH_ID_COST = ' · Touch ID';
 export function isTaintCardLine(l: string): boolean {
@@ -1607,4 +1636,91 @@ export function mdBlocks(doc: MiniDoc, src: string): MiniEl[] {
   }
   flushPara();
   return out;
+}
+
+/* ── #gui-outside-ledger: the outside-text card (Luna 824 §2) ──────────────────────────────────────────────────── */
+
+const OUTSIDE_CAUSE_LINE = /^(?:This session|One of this session|A loop started this session)/;
+const REWIND_GONE_LINE = /^Rewind isn[’']t available here: /;
+
+/**
+ * Luna 824 §2 (N1): the kernel-owned outside-text card. Head `◇ session · ■ <project> · outside text · by gnomon` and
+ * the voice tag `· Continue only`; title `<session name>: outside text came in`; the kernel's cause sentence as the
+ * k-line; its two body lines on the face; `raised 14:06 · 2 requests waiting`. Keys: Continue (primary), then the
+ * `always-choices` layout without its ▾ opener: `or start again without it:`, one decision key per row, its note under
+ * it. Rewind left out ⇒ one `--sec` line in its row. Never amber; it never expires (no countdown).
+ */
+function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, block: unknown): MiniEl {
+  const { doc } = ctx;
+  const lines = kernelTextLines(block);
+  const cause = lines.find((l) => OUTSIDE_CAUSE_LINE.test(l)) ?? null;
+  const body = lines.filter((l) => l !== cause && !REWIND_GONE_LINE.test(l) && l !== lines[0]);
+  const keys = v.decidable ? v.decisions.filter((d) => d === 'continue' || d === 'rewind' || d === 'checkpoint') : [];
+  const k = outsideCardKeys(keys, { at: o.at, before: o.before, atStart: o.atStart, rewindWhy: o.rewindWhy, since: o.since });
+  const tag0 = voiceTagOf(v.voice ?? null);
+  const tag = tag0 && tag0.text !== 'hand only' ? `${tag0.text} · ${OUTSIDE_CARD.voiceTag}` : 'hand only';
+  const lead = o.refused ? rewindRefusedLines(o.since ?? o.at) : o.spawnFailed ? [`The new session didn’t start: ${o.spawnFailed}. This session is still here, waiting for your choice.`] : [];
+  const busyAttrs = (d: string): Record<string, string> => (o.busy ? (o.busy === d ? { 'aria-busy': 'true' } : { 'aria-disabled': 'true' }) : {});
+  const keyEl = (x: OutsideCardKey): MiniEl =>
+    h(doc, 'button', { class: `key${x.pri ? ' pri' : ''} key-words`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}` } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (OUTSIDE_CARD.busy[x.decision] ?? x.text) : x.text);
+  const noteEl = (x: OutsideCardKey): MiniEl => {
+    const n = h(doc, 'span', { class: 'always-note' }, x.note ?? '');
+    n.setAttribute('id', `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}`); // the allowlist takes no id: set here, a constant shape
+    return n;
+  };
+  const cont = k.keys.find((x) => x.decision === 'continue');
+  const resets = k.keys.filter((x) => x.decision !== 'continue');
+  const refusedRow = o.refused ? `Rewind isn’t available here: the saved conversation changed after ${localHm(o.since ?? o.at) || 'the outside text came in'}.` : k.rewindGone;
+  return h(
+    doc,
+    'section',
+    { class: `card kind-outside-text${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': 'outside-text card' },
+    h(doc, 'header', { class: 'card-head k', title: `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}` },
+      h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ',
+      v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
+      v.project ? ' · ' : null,
+      h(doc, 'span', { class: 'card-kind' }, 'outside text'), ' · ',
+      h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
+      h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag, tag0?.handle ? ' ' : null, tag0?.handle ? h(doc, 'span', { class: 'handle' }, tag0.handle) : null)),
+    h(doc, 'p', { class: 'card-title', title: `${o.sessionName}: outside text came in` }, `${o.sessionName}: outside text came in`),
+    cause ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, cause) : null,
+    h(doc, 'div', { class: 'card-body kernel-owned' }, ...lead.map((l, i) => h(doc, 'p', { class: i === 0 ? 'ot-lead' : 'ot-next' }, l)), ...body.map((l) => h(doc, 'p', null, l))),
+    h(doc, 'small', { class: 'meta card-raised' }, outsideRaised(o.at, o.held)),
+    h(doc, 'div', { class: 'card-keys' }, cont ? keyEl(cont) : null, keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`)),
+    resets.length || refusedRow
+      ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': OUTSIDE_CARD.group },
+          h(doc, 'span', { class: 'always-h' }, OUTSIDE_CARD.group),
+          ...k.keys.filter((x) => x.decision === 'rewind' && !o.refused).map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))),
+          refusedRow ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, refusedRow)) : null,
+          ...k.keys.filter((x) => x.decision === 'checkpoint').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))))
+      : null,
+    h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
+    h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
+    h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
+  );
+}
+
+/**
+ * Luna 824 §6 (N7): the session-reset card's short face in the pile: `Restart <name> from a checkpoint`, the k-line
+ * (`ready to review · 2 flagged` or `Claude is writing its notes…`) and ONE key, Review, which unfolds the review view
+ * over the chat (ui/checkpoint-review.ts). Restart itself is in the view (one press, Luna A4); Back is the card's deny.
+ */
+function renderSessionResetCard(ctx: RenderCtx, v: CardView, r: { title: string; kLine: string }): MiniEl {
+  const { doc } = ctx;
+  return h(
+    doc,
+    'section',
+    { class: `card kind-session-reset${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': 'session-reset card' },
+    h(doc, 'header', { class: 'card-head k', title: `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}` },
+      h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ',
+      v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
+      v.project ? ' · ' : null,
+      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by you'), ' ',
+      h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
+    h(doc, 'p', { class: 'card-title', title: r.title }, r.title),
+    h(doc, 'span', { class: 'k-line kernel-owned' }, r.kLine),
+    h(doc, 'div', { class: 'card-keys' }, h(doc, 'button', { class: 'key pri', type: 'button', 'data-reset-review': v.hsid ?? '', 'data-card-id': v.cardId }, 'Review')),
+    h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
+    h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
+  );
 }

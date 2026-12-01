@@ -16,6 +16,7 @@
  */
 import { TAINT_CAUSES, type TaintCause } from '@a-company/gnomon-contracts';
 import { localHm } from './clock.js';
+import { causeNoun, causeSentence, CONSEQUENCE, consequenceOf, parseOutsideSmall, type IntakeSrcView } from './outside.js';
 
 export { TAINT_CAUSES, type TaintCause };
 
@@ -26,48 +27,36 @@ export interface SessionTaintView {
   cause: string;
   /** ISO instant, or null when unknown */
   at: string | null;
+  /** 8.2.4 C8 (Luna §0): the first intake's source (host, server, class, plugin, skill), when the kernel gives it */
+  src?: IntakeSrcView;
+  via?: string;
+  subagentType?: string;
 }
 
-/** Luna §1: the one cause table (chip title, card line, transcript note) and the sheet noun. `{t}` is ` at hh:mm`. */
-export const TAINT_CAUSE_WORDS: Readonly<Record<TaintCause, { sentence: string; noun: string }>> = Object.freeze({
-  'web-fetch': { sentence: 'This session read a web page{t}', noun: 'web page' },
-  'web-search': { sentence: 'This session read web search results{t}', noun: 'web search' },
-  'peer-handoff': { sentence: 'This session took a message from another agent{t}', noun: 'agent message' },
-  'loop-origin': { sentence: 'A loop started this session', noun: 'loop start' },
-  inherited: { sentence: 'This session continues one that read outside text', noun: 'earlier session' },
-  'local-tool-result': { sentence: 'This session read a tool’s output{t}', noun: 'tool output' },
-  'skill-template': { sentence: 'This session read a skill’s text{t}', noun: 'skill text' },
-  // 8.2.4 taint arc (contract move only): the unknown-cause words until the GUI chunk brings Luna's
-  'bash-network': { sentence: 'This session read outside text{t}', noun: 'outside text' },
-  'mcp-outside': { sentence: 'This session read outside text{t}', noun: 'outside text' },
-  'plugin-skill': { sentence: 'This session read outside text{t}', noun: 'outside text' },
-  // 8.2.4 D4 (contract move only): the unknown-cause words until the GUI chunk (D9) brings Luna's
-  'inherited-file': { sentence: 'This session read outside text{t}', noun: 'outside text' },
-});
-const UNKNOWN_CAUSE = { sentence: 'This session read outside text{t}', noun: 'outside text' };
-
-/** The local-lane causes (the injection pause); every other cause is the Claude lane's consequence. */
-const LOCAL_CAUSES: ReadonlySet<string> = new Set(['local-tool-result', 'skill-template']);
+/**
+ * Luna 824 §0 (A7): the one cause table (key title, card line, transcript note) and the sheet noun, from
+ * core/outside.ts. `{t}` is ` at hh:mm`. With a source the sentence names it (`a web page from docs.stripe.com`).
+ */
+const sentenceWords = (c: TaintCause): string => causeSentence({ cause: c, at: null }) + (c === 'loop-origin' || c === 'inherited' ? '' : '{t}');
+export const TAINT_CAUSE_WORDS: Readonly<Record<TaintCause, { sentence: string; noun: string }>> = Object.freeze(
+  Object.fromEntries(TAINT_CAUSES.map((c) => [c, { sentence: sentenceWords(c), noun: causeNoun(c) }])) as Record<TaintCause, { sentence: string; noun: string }>,
+);
 
 /** Luna §1 consequence sentences, by lane. */
-export const TAINT_CONSEQUENCE = Object.freeze({
-  claude: 'Always takes Touch ID or your password, and contained checks and reads outside this folder ask first',
-  local: 'Always rules for tools that can’t be undone are paused for the model; your / runs are not affected',
-});
+export const TAINT_CONSEQUENCE = CONSEQUENCE;
 export const TAINT_CHIP_TEXT = 'outside text';
 export const TAINT_SHEET_LABEL = 'outside text';
 const STAYS = 'It stays for the rest of this session.';
 
-const words = (cause: string) => (TAINT_CAUSES as readonly string[]).includes(cause) ? TAINT_CAUSE_WORDS[cause as TaintCause] : UNKNOWN_CAUSE;
+const known = (cause: string): boolean => (TAINT_CAUSES as readonly string[]).includes(cause);
 
 /** The cause sentence, no full stop (` at hh:mm` in local time when the time is known). */
 export function taintSentence(t: SessionTaintView): string {
-  const hm = localHm(t.at);
-  return words(t.cause).sentence.replace('{t}', hm ? ` at ${hm}` : '');
+  return causeSentence({ cause: known(t.cause) ? t.cause : 'unknown', at: t.at, ...(t.src ? { src: t.src } : {}), ...(t.via ? { via: t.via } : {}), ...(t.subagentType ? { subagentType: t.subagentType } : {}) });
 }
 
 export function taintConsequence(t: SessionTaintView): string {
-  return LOCAL_CAUSES.has(t.cause) ? TAINT_CONSEQUENCE.local : TAINT_CONSEQUENCE.claude;
+  return consequenceOf(t.cause);
 }
 
 /** The header chip (1a): face `outside text`, title and sr-only tail `<cause>. <consequence>. It stays …`. */
@@ -84,8 +73,8 @@ export function taintNote(t: SessionTaintView): string {
 /** The session sheet readout (1c): `outside text` · `<noun> · <hh:mm>`, the full cause sentence in title=. */
 export function taintSheetRow(t: SessionTaintView | null): { label: string; value: string; title: string } | null {
   if (!t) return null;
-  const hm = words(t.cause).sentence.includes('{t}') ? localHm(t.at) : '';
-  return { label: TAINT_SHEET_LABEL, value: `${words(t.cause).noun}${hm ? ` · ${hm}` : ''}`, title: `${taintSentence(t)}.` };
+  const hm = t.cause !== 'loop-origin' && t.cause !== 'inherited' ? localHm(t.at) : '';
+  return { label: TAINT_SHEET_LABEL, value: `${causeNoun(known(t.cause) ? t.cause : 'unknown', t.src)}${hm ? ` · ${hm}` : ''}`, title: `${taintSentence(t)}.` };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -107,7 +96,11 @@ export function statusTaintOf(status: unknown, hsid: string | null): SessionTain
     for (const s of list) {
       if (!isObj(s) || s.hsid !== hsid || !isObj(s.tainted)) continue;
       const t = s.tainted;
-      if (typeof t.cause === 'string') return { cause: t.cause.slice(0, 40), at: typeof t.at === 'string' ? t.at : null };
+      if (typeof t.cause !== 'string') continue;
+      // 8.2.4 C8: the small ledger's first intake names the source (Luna §0)
+      const f = isObj(s.outside) ? parseOutsideSmall(s.outside)?.first[0] : undefined;
+      const src = f && f.cause === t.cause ? { ...(f.src ? { src: f.src } : {}), ...(f.via ? { via: f.via } : {}) } : {};
+      return { cause: t.cause.slice(0, 40), at: typeof t.at === 'string' ? t.at : null, ...src };
     }
   }
   return null;
