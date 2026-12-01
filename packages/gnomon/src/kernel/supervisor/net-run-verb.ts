@@ -110,6 +110,22 @@ export interface NetRunVerbOptions {
   exec?: NetRunExec;
   /** TEST SEAM: kill a process group (default process.kill(-pgid, 'SIGKILL')) */
   killGroup?: (pgid: number) => void;
+  /**
+   * Aegis 824 H7: the argv operands (relative to the session cwd) that carry live unreviewed file marks. The supervisor
+   * wires it to #file-marks; absent = no marks line.
+   */
+  marksFor?: (cwd: string, argv: readonly string[]) => readonly string[];
+}
+
+/** Aegis 824 H7: refuse a run whose operands carry live marks. A founder decision is pending: OFF (the card names them). */
+export const REFUSE_RUN_ON_MARKED_OPERANDS = false;
+
+/** Aegis 824 H7: the card line naming operands written after outside text came in (exported for the test). */
+export function netRunMarksLine(marked: readonly string[]): string | null {
+  if (!marked.length) return null;
+  const shown = marked.slice(0, 8);
+  const more = marked.length > shown.length ? ` and ${marked.length - shown.length} more` : '';
+  return `this command may run code written after outside text came in, not yet reviewed: ${andList(shown)}${more}`;
 }
 
 const real = (p: string): string => {
@@ -137,7 +153,8 @@ export function unguardedEnv(env: Readonly<Record<string, string | undefined>>):
  * Luna-register (flagged for Luna): the Run with network card. Title, the k-line, the command (every line, whole),
  * the hosts #net-class names, the hosts the session tried and was refused, then the taint line.
  */
-export function netRunCardLines(o: { command: string; relCwd: string; hit: NetHit | null; refused: readonly string[]; taint: SessionTaint | null }): string[] {
+export function netRunCardLines(o: { command: string; relCwd: string; hit: NetHit | null; refused: readonly string[]; taint: SessionTaint | null; marked?: readonly string[] }): string[] {
+  const marks = netRunMarksLine(o.marked ?? []);
   const noun = o.hit ? (NET_CLASS_NOUN[o.hit.class] ?? o.hit.class) : null;
   const reach = o.hit ? (o.hit.host ? `reaches ${o.hit.host}` : `reaches the network: ${noun}`) : "Gnomon can't tell which hosts this reaches";
   const refused = o.refused.length ? [`this session tried ${andList(o.refused)} without network and was refused`] : [];
@@ -148,6 +165,7 @@ export function netRunCardLines(o: { command: string; relCwd: string; hit: NetHi
     ...o.command.split('\n'),
     reach,
     ...refused,
+    ...(marks ? [marks] : []),
     ...(taint ? [taint] : []),
   ];
 }
@@ -267,7 +285,13 @@ export class NetRunVerb {
     // ^net-run-gate: ALWAYS a card (F3): no auto pass, no Always, hand-only, cached presence
     const b = this.#o.broker;
     if (!b || typeof b.decisionOf !== 'function') return this.#refuse(s, h, "Not run: Gnomon couldn't show the human a card.");
-    const lines = netRunCardLines({ command, relCwd, hit, refused, taint: (s.taint as SessionTaint | null | undefined) ?? null });
+    let marked: readonly string[] = [];
+    try {
+      marked = this.#o.marksFor?.(cwd, command.split(/\s+/).filter(Boolean)) ?? [];
+    } catch (err) {
+      this.#o.logger?.component('#net-run-verb').warn('marks lookup failed: the card names no marked operands', { err: (err as Error).message.slice(0, 200) });
+    }
+    const lines = netRunCardLines({ command, relCwd, hit, refused, taint: (s.taint as SessionTaint | null | undefined) ?? null, marked });
     const detail = { op: 'net.run', command, cwd, hosts: hit?.host ? [hit.host] : [], ...(hit ? { netClass: hit.class } : {}), refused: [...refused], inputHash: h, timeoutMs };
     let cardId: string;
     try {
