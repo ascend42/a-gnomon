@@ -259,6 +259,10 @@ export interface TaintView {
   plugin?: string;
   skill?: string;
   from?: string;
+  /** inherited-file (Luna D9 A4): the file's path or the Paradigm id, and how it was read */
+  path?: string;
+  id?: string;
+  via?: string;
   subagentType?: string;
   /** intakes so far (the card line's N-form past one) */
   count?: number;
@@ -276,6 +280,7 @@ export function viewOfRow(row: Pick<IntakeRow, 'cause' | 'at' | 'subagentType' |
     ...(s.kind === 'bash' ? { netClass: s.class } : {}),
     ...(s.kind === 'skill' ? { plugin: s.plugin, skill: s.skill } : {}),
     ...(s.kind === 'peer' ? { from: s.from } : {}),
+    ...(s.kind === 'file' ? { via: s.via, ...('id' in s ? { id: s.id } : { path: s.path }) } : {}),
     ...(row.subagentType ? { subagentType: row.subagentType } : {}),
   };
 }

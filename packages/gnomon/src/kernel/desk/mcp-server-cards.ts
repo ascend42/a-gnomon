@@ -153,11 +153,11 @@ export const REPIN_TEXT_SHOWN = 1500;
 export function repinCardLines(name: string, now: string, instructions: string | null, tools: ReadonlyArray<Record<string, unknown>> | null): string[] {
   const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n)}… (${t.length - n} more characters not shown)` : t);
   const lines = [
-    `${name} changed what it tells the agent`,
-    `Gnomon left ${name} out of new sessions until you look at its new words. Allow uses them from the next session; deny keeps it out.`,
+    `${name} changed what it tells Claude`,
+    `Gnomon left ${name} out of new sessions until you decide. Use the new words takes them from the next session; Keep it out leaves it out.`,
     `instructions: ${instructions ? cut(instructions.replace(/\s+/g, ' '), REPIN_TEXT_SHOWN) : '(none)'}`,
   ];
-  if (!tools) lines.push('tool descriptions: no longer held by Gnomon (open a local session that uses it to see them)');
+  if (!tools) lines.push('tool descriptions: no longer held by Gnomon (open a session that uses it to see them)');
   else {
     let budget = REPIN_TEXT_SHOWN;
     const sorted = [...tools].filter((t) => typeof t.name === 'string').sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -172,7 +172,7 @@ export function repinCardLines(name: string, now: string, instructions: string |
       lines.push(`${String(t.name)}: ${shown}`);
     }
   }
-  lines.push(`text ${now}`, 'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing');
+  lines.push(`text ${now}`, 'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing');
   return lines;
 }
 
@@ -390,7 +390,7 @@ export function mcpEnableCardLines(r: McpServerRow, f: McpCardFacts): string[] {
     `Turn on MCP server ${r.name} ${whereWords(f.scope)}`,
     askedLine(f.via, f.at),
     ...mcpServerFactLines(r, f),
-    'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
+    'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
   ];
 }
 
@@ -745,7 +745,7 @@ export class McpServers {
       askedLine(via, now),
       outsideMarkNotice(f.d.name),
       `launch ${f.launchHash} · text ${f.textHash}${f.pluginVersion ? ` · plugin ${f.pluginVersion}` : ''}`,
-      'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
+      'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
     ];
     const same = (): typeof f => {
       const again = facts();
@@ -1178,7 +1178,7 @@ export class McpServers {
       askedLine(via, now),
       trustNotice(d.name, reads),
       `launch ${l.launchHash} · tools ${l.toolsHash}`,
-      'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
+      'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
     ];
     const shown = batchCardBlock(lines);
     const sameListing = (): ListedIndex & { tools: Array<Record<string, unknown>> } => {

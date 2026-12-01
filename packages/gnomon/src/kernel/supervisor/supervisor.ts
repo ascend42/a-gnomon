@@ -150,7 +150,7 @@ import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRef
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
 import { ruleRepoKeyOf, ruleRepoKeysOf } from './repo-identity.js';
-import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
+import { intakePhrase, markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
 import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, tasksOfToolUse, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow, type TaskItem } from './reset-checkpoint.js';
@@ -3110,7 +3110,7 @@ export class SessionSupervisor {
     const pollGap = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
     if (kind === 'respawn') {
       try {
-        await this.send(n.owner, { hsid: n.hsid, text: netGuardContinueText(this.#taintView(n)?.host ?? null), origin: 'kernel' });
+        await this.send(n.owner, { hsid: n.hsid, text: netGuardContinueText(((v) => (v ? intakePhrase(v) : null))(this.#taintView(n))), origin: 'kernel' });
       } catch {
         return this.#guardFailed(n, n, 'no-init');
       }
@@ -3160,7 +3160,7 @@ export class SessionSupervisor {
     if (!b || typeof b.decisionOf !== 'function') return;
     const rw = this.#rewindState(s);
     const decisions = rw.rewind === 'available' ? ['allow', 'rewind', 'checkpoint', 'deny'] : ['allow', 'checkpoint', 'deny'];
-    const card = await b.raise({ kind: 'netguard-resume', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), main: 'allow' }, lines: netGuardResumeLines(why), decisions: decisions as never });
+    const card = await b.raise({ kind: 'netguard-resume', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), main: 'allow' }, lines: netGuardResumeLines(why, { at: new Date().toISOString() }), decisions: decisions as never });
     void b.decisionOf(card.cardId).then(
       (d) => (d === 'allow' ? this.#resumeOpen(s.hsid) : undefined),
       () => undefined,

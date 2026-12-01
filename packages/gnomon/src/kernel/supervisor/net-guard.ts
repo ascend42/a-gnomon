@@ -24,6 +24,7 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { localHmOf } from './taint.js';
 import { sweepCandidates, type ProcSource, type SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
 
 export type NetGuardState = 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
@@ -31,7 +32,7 @@ export type NetGuardState = 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
 export type NetGuardFailWhy = 'sweep-not-empty' | 'proxy-failed' | 'spawn-failed' | 'profile-mismatch' | 'no-init' | 'no-connect' | 'resume-changed';
 
 /** §2c step 2 (Luna's register: what happened, plainly): the line every held request is denied with at the respawn. */
-export const NETGUARD_RESPAWN_LINE = 'Denied: Gnomon is restarting this session without network.';
+export const NETGUARD_RESPAWN_LINE = 'Not run: Gnomon is restarting this session without network. Wait for the next message; then use gnomon_run for anything that needs network.';
 /** The kernel reason code on those denials (session.inject{why}) and on the old process's stop (session.exited{reason}). */
 export const NETGUARD_RESPAWN_WHY = 'netguard-respawn';
 /** §2h: the stop reason of a session whose guard failed (session.exited{reason}). */
@@ -45,31 +46,33 @@ export const PROVENANCE_ENV = 'PARADIGM_PROVENANCE';
 export const PROVENANCE_OUTSIDE = 'outside-text';
 
 /**
- * §2c step 8: the kernel-origin continue turn after `on` (Luna's register; the plan's words). `host` is the latest
- * intake's host when it has one. D4: the guarded spawn serves gnomon_run (#net-run-verb), so the turn names it.
+ * §2c step 8 (Luna D9 §2, A3): the kernel-origin continue turn after `on`. `phrase` is the latest intake's phrase
+ * (taint.ts intakePhrase), so a file or a search reads right; with none (a kept-sentence cause) the parenthesis goes.
  */
-export function netGuardContinueText(host: string | null): string {
-  return `Gnomon restarted this session without network because outside text came in${host ? ` from ${host}` : ''}. Commands now run without network; use gnomon_run when one needs it. Carry on with the task.`;
+export function netGuardContinueText(phrase: string | null): string {
+  return `Gnomon restarted this session without network because outside text came in${phrase ? ` (${phrase})` : ''}. The conversation is the same. Commands now run with no network: when one needs it (an install, a download, git fetch or push, gh), call gnomon_run with the command and the human decides. Any command that was running before the restart was stopped; run it again if you still need it. Carry on with the task.`;
 }
 
-/** §2h: the netguard-resume card (cached presence, hand-only, never standing, never voice; 8.2.4 gaps: its own kind). */
-export const NETGUARD_RESUME_TITLE = 'Resume with network under the stricter rules';
-export function netGuardResumeLines(why: NetGuardFailWhy): string[] {
+/** §2h (Luna D9 §5): the netguard-resume card's title tail (its own kind; the GUI labels the keys by op). */
+export const NETGUARD_RESUME_TITLE = "couldn't restart without network";
+/** Luna D9 §5 kernel lines: `[title, k-line, body]`. `name` is the session's name when the kernel knows it. */
+export function netGuardResumeLines(why: NetGuardFailWhy, o: { name?: string | null; at?: string | null } = {}): string[] {
+  const hm = o.at ? localHmOf(o.at) : null;
   return [
-    NETGUARD_RESUME_TITLE,
-    `Gnomon couldn't restart this session without network (${NETGUARD_FAIL_WORDS[why]}), so it stopped it.`,
-    'Resuming runs it with network again. Outside text stays in, so every tool request still asks you.',
-    'Rewind or Restart from a checkpoint give you a clean session instead.',
+    `${o.name || 'This session'} ${NETGUARD_RESUME_TITLE}`,
+    `stopped${hm ? ` ${hm}` : ''} · ${NETGUARD_FAIL_WORDS[why]}`,
+    'Gnomon stopped the session so nothing would run with network after outside text came in. Nothing runs until you choose.',
   ];
 }
+/** Luna D9 §1c: why a restart without network failed (the GUI's `<why>`). */
 export const NETGUARD_FAIL_WORDS: Readonly<Record<NetGuardFailWhy, string>> = Object.freeze({
-  'sweep-not-empty': "a process from the old session didn't end",
-  'proxy-failed': "the session's network gate didn't start",
-  'spawn-failed': "the restart didn't start",
-  'profile-mismatch': "the restart's sandbox wasn't the no-network one",
-  'no-init': "the restart didn't answer",
-  'no-connect': "the restart didn't reach Claude through the gate",
-  'resume-changed': 'settings or git changed while it restarted',
+  'sweep-not-empty': 'a process from before the restart was still running',
+  'proxy-failed': "Claude's connection to Anthropic couldn't be set up",
+  'spawn-failed': "the restarted session didn't start",
+  'profile-mismatch': "the restarted session didn't have the no-network sandbox",
+  'no-init': "the restarted session didn't answer within a minute",
+  'no-connect': "the restarted session didn't reach Anthropic",
+  'resume-changed': "settings or the repo's git state changed during the restart",
 });
 
 /** §2a: whether this host has a guard backend (darwin at or above the sandbox floor). Others are `unavailable`. */

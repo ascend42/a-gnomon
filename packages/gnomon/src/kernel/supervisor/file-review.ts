@@ -232,8 +232,8 @@ export async function fileReviewRequest(d: FileReviewDeps, asker: ReviewAsker, p
   if (shownHashOf(shown) !== payload.shownHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', 'Not reviewed: what you see changed before Gnomon recorded it', { why: 'changed-since-shown' });
   await d.append('request.file.review', row, { connId: asker.connId });
   const lines = [
-    items.length === 1 ? `Mark ${items[0]!.path} reviewed` : `Mark ${items.length} files reviewed`,
-    'files written after outside text · reading them no longer brings the outside text back',
+    items.length === 1 ? `Review ${items[0]!.path}` : `Review ${items.length} files`,
+    "written after outside text · once reviewed, reading them won't bring the outside text in",
   ];
   const { cardId } = await d.confirm(asker.decide, { shownHash: payload.shownHash, lines, requestedBy: by, op: 'file-review' });
   for (const it of items) {
@@ -258,7 +258,7 @@ export async function paradigmReviewRequest(d: FileReviewDeps, asker: ReviewAske
   }
   await d.append('request.paradigm.review', row, { connId: asker.connId });
   const shownHash = sha(JSON.stringify(items.map((i) => [i.repo, i.op, i.id]).sort()));
-  const lines = [items.length === 1 ? `Mark ${items[0]!.id} reviewed` : `Mark ${items.length} Paradigm entries reviewed`, 'entries written after outside text · reading them no longer brings the outside text back'];
+  const lines = [items.length === 1 ? `Review ${items[0]!.id}` : `Review ${items.length} Paradigm entries`, "written after outside text · once reviewed, reading entries won't bring the outside text in"];
   const { cardId } = await d.confirm(asker.decide, { shownHash, lines, requestedBy: by, op: 'paradigm-review' });
   for (const it of items) {
     const p = { repo: it.repo, op: it.op, id: it.id, by, cardId };

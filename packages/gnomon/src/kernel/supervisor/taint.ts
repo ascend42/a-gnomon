@@ -103,6 +103,10 @@ export interface TaintLineSource extends SessionTaint {
   skill?: string;
   /** peer-handoff: who sent it */
   from?: string;
+  /** inherited-file (Luna D9 §9, A4): the file's path, or the Paradigm entry's id, and how it was read */
+  path?: string;
+  id?: string;
+  via?: string;
   subagentType?: string;
   count?: number;
   /** the first intake's time (the N-form says "since" it) */
@@ -133,6 +137,9 @@ export function intakePhrase(t: TaintLineSource): string | null {
       }
     case 'mcp-outside': return t.server ? `output from the ${t.server} MCP server` : 'output from an MCP server';
     case 'plugin-skill': return t.skill && t.plugin ? `the ${t.skill} skill from the ${t.plugin} plugin` : 'a skill from a plugin';
+    case 'inherited-file':
+      if (t.id) return `an entry written after outside text (${t.id})`;
+      return t.path ? `a file written after outside text (${t.path})` : 'a file written after outside text';
     case 'local-tool-result': return "a tool's output";
     case 'skill-template': return "a skill's text";
     case 'peer-handoff':
@@ -148,6 +155,8 @@ function keptSentence(t: TaintLineSource): string | null {
   if (t.cause === 'loop-origin') return 'A loop started this session';
   if (t.cause === 'inherited') return 'This session continues one that read outside text';
   if (t.cause === 'peer-handoff') return `This session took a message from ${t.from ?? 'another agent'}`;
+  // Luna D9 §9: a marked file in the starting context (via context) was never read by a tool
+  if (t.cause === 'inherited-file' && t.via === 'context') return `This session started with ${intakePhrase(t) ?? 'a file written after outside text'}`;
   return null;
 }
 

@@ -74,8 +74,13 @@ describe('#net-guard helpers', () => {
     expect(netGuardBackend('darwin', false)).toBe(false);
     expect(netGuardBackend('win32', true)).toBe(false);
     expect(netGuardBackend('linux', true)).toBe(false);
-    expect(netGuardContinueText('docs.stripe.com')).toBe('Gnomon restarted this session without network because outside text came in from docs.stripe.com. Commands now run without network; use gnomon_run when one needs it. Carry on with the task.');
+    // Luna D9 §2: the phrase (not the host); with none the parenthesis goes
+    expect(netGuardContinueText('a web page from docs.stripe.com')).toBe('Gnomon restarted this session without network because outside text came in (a web page from docs.stripe.com). The conversation is the same. Commands now run with no network: when one needs it (an install, a download, git fetch or push, gh), call gnomon_run with the command and the human decides. Any command that was running before the restart was stopped; run it again if you still need it. Carry on with the task.');
+    expect(netGuardContinueText(null)).toContain('because outside text came in. The conversation');
+    // Luna D9 §5: [title, k-line, body]; the k-line names the why
     for (const why of Object.keys(NETGUARD_FAIL_WORDS)) expect(netGuardResumeLines(why as never)[1]).toContain(NETGUARD_FAIL_WORDS[why as keyof typeof NETGUARD_FAIL_WORDS]);
+    expect(netGuardResumeLines('no-init', { name: 'Fix rounding' })[0]).toBe("Fix rounding couldn't restart without network");
+    expect(netGuardResumeLines('no-init')[2]).toBe('Gnomon stopped the session so nothing would run with network after outside text came in. Nothing runs until you choose.');
   });
 
   it('Addendum 2: the shipped helper source IS the attributed source; the kernel only finds a prebuilt binary of it', () => {

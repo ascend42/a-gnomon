@@ -16,7 +16,7 @@ import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
-import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
+import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
@@ -184,8 +184,8 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
     expect(await waitFor(() => r.of('file.written', s.hsid).length === 2)).toBe(true);
     const sha = `sha256:${createHash('sha256').update('x').digest('hex')}`;
-    // D5: the row names its repo (repoKeyOf) and the realpath root it was written under
-    const place = { repo: repoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) };
+    // D5: the row names its repo (ruleRepoKeyOf: the git common dir, so worktrees share it) and the realpath root it was written under
+    const place = { repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) };
     expect(r.of('file.written', s.hsid).filter((x) => x.payload.tool !== 'sweep').map((x) => x.payload)).toEqual([
       { hsid: s.hsid, path: 'a.txt', tool: 'Write', postHash: sha, tainted: false, ...place },
       { hsid: s.hsid, path: 'README.md', tool: 'Write', postHash: sha, tainted: true, ...place },

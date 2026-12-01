@@ -36,7 +36,7 @@ export const WEBFETCH_WINDOW_MS = 120_000;
 /** net.refused rows are aggregated per (host, by) over this window. */
 export const NET_REFUSED_WINDOW_MS = 60_000;
 /** The proxy's refusal body (Arky §2e; Luna words): a proxy-aware child prints it, which steers the model. */
-export const NET_GUARD_DENY_BODY = 'Gnomon: this session has no network (outside text came in). Use gnomon_run to ask for a command with network.';
+export const NET_GUARD_DENY_BODY = 'Gnomon: this session has no network (outside text came in). To run this with network, call gnomon_run with the whole command; the human decides.';
 /** The Proxy-Authorization user name; the password is the per-proxy nonce. */
 export const PROXY_USER = 'gnomon';
 
