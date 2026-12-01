@@ -81,8 +81,10 @@ describe.skipIf(!SANDBOX_OK)('8.2:session-hide: the live check is the supervisor
     expect(atOpen).toEqual(['/own', w.cwd]);
     expect(r.sup.liveRoots()).toEqual([w.cwd]); // registered now: counted through #sessions
     await r.sup.stop(HUMAN, { hsid: o.hsid });
-    expect(await waitFor(() => r.sup.stateOf(o.hsid) === 'exited', 10_000)).toBe(true);
+    // stateOf reads 'exited' as soon as the child exits, but the session leaves #sessions only at the END of its
+    // settle (after the proxy, bridge and relay close): wait for the settle itself, never a timing guess
     const own = path.join(w.home, 'own');
+    expect(await waitFor(() => r.sup.stateOf(o.hsid) === 'exited' && r.sup.liveRoots([own]).length === 1, 10_000)).toBe(true);
     expect(r.sup.liveRoots([own])).toEqual([own]); // settled and exited: no roots left behind
   }, 60_000);
 
