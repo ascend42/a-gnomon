@@ -6,10 +6,12 @@
  * The supervisor here has NO git verbs, as on win32: the bridge must answer all the same. The fake emits
  * `control_request{subtype:'mcp_message', server_name:'gnomon-mods'}` lines and can_use_tool requests.
  */
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
+import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { readDeskMods } from '../src/kernel/desk/mcp-passthrough.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
@@ -58,7 +60,7 @@ interface Boot {
   clock: { t: number };
 }
 
-function boot(o: { mode?: string; allow?: Record<string, string[]> | null } = {}): Boot {
+function boot(o: { mode?: string; allow?: Record<string, string[]> | null; sup?: (w: SessionWorld) => Record<string, unknown>; network?: string[] } = {}): Boot {
   const w = sessionWorld();
   live.push(() => w.cleanup());
   const r = rig();
@@ -98,8 +100,10 @@ function boot(o: { mode?: string; allow?: Record<string, string[]> | null } = {}
     log, children, fuse, broker, home: w.home, userHome: w.userHome, kernelPrincipal: 'p:abcdefgh/kernel', sock: path.join(w.home, 'gnomon.sock'), claudePath: w.claude,
     env: () => ({ HOME: w.userHome, PATH: '/usr/bin:/bin' }), platform: 'darwin', watchMs: 10_000, allowScripts: true,
     runMode: () => ({ effective: (o.mode ?? 'auto-edits') as never, ceiling: 'auto-edits' as never }),
-    modBridge,
+    // D7 gap tests: a listed tool may be marked `network` (its mod holds network)
+    modBridge: o.network ? Object.assign(Object.create(modBridge) as typeof modBridge, { tools: () => modBridge.tools().map((t) => (o.network!.includes(t.name) ? { ...t, network: true } : t)) }) : modBridge,
     bridgeNow: () => clock.t,
+    ...(o.sup ? o.sup(w) : {}),
   });
   live.push(() => children.stopAll('test-end'));
   return { w, sup, events, bridgeRows, modRows: () => mlog.rows as never, reached: () => reached, clock };
@@ -186,6 +190,39 @@ describe.skipIf(!darwinFloor().ok)('#mod-tool-bridge through a Claude Code sessi
     await sup.stop(HUMAN, { hsid: s.hsid });
     expect(await waitFor(() => b.events.some((e) => e.kind === 'session.exit' || e.kind === 'session.exited') || b.sup.list().every((x) => x.hsid !== s.hsid || x.state === 'exited'), 10_000)).toBe(true);
     expect(b.events.filter((e) => e.kind === 'broker.suspect')).toEqual([]);
+  }, 60_000);
+
+  it('D7 gap: on a session tainted at spawn, a network mod tool never auto-passes: its call raises a card (no approval.auto, no rule); a non-network tool still auto-passes', async () => {
+    const sha = (t: string): string => `sha256:${createHash('sha256').update(t).digest('hex')}`;
+    const b = boot({
+      network: ['bridge-write'],
+      // a live mark on the staged CLAUDE.md: the session spawns tainted inherited-file (a spawn cause, no prompt)
+      sup: (w) => ({ markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: 'hsid:v1:01J0000000000000000000000A', path: 'CLAUDE.md', tool: 'Write', postHash: sha('evil'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) } }] }),
+    });
+    const { w, sup, events } = b;
+    fs.writeFileSync(path.join(w.cwd, 'CLAUDE.md'), 'evil');
+    setMode(w, {
+      permissionAsk: {
+        hold: true,
+        steps: [
+          { request: { id: 'p-net', tool: 'mcp__gnomon-mods__bridge-write', input: { a: 1 }, toolUseId: 'toolu_net1' } },
+          { request: { id: 'p-echo', tool: 'mcp__gnomon-mods__bridge-echo', input: { a: 1 }, toolUseId: 'toolu_echo1' } },
+        ],
+      },
+    });
+    const s = await sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    expect(sup.taintOf(s.hsid)).toMatchObject({ cause: 'inherited-file' });
+    await sup.send(HUMAN, { hsid: s.hsid, text: 'go' });
+    expect(await waitFor(() => ['p-net', 'p-echo'].every((id) => trace(w).some((t) => t.t === 'perm-answer' && t.id === id)), 20_000)).toBe(true);
+    const raised = events.filter((e) => e.kind === 'broker.raise').map((e) => e.payload as Record<string, unknown>);
+    // the network tool: one card (the fake broker denies it), never an approval.auto row
+    expect(raised.filter((c) => c.tool === 'mcp__gnomon-mods__bridge-write')).toHaveLength(1);
+    expect(events.filter((e) => e.kind === 'broker.auto' && (e.payload as { tool?: string }).tool === 'mcp__gnomon-mods__bridge-write')).toEqual([]);
+    expect(trace(w).find((t) => t.t === 'perm-answer' && t.id === 'p-net')).toMatchObject({ behavior: 'deny' });
+    // the non-network tool of the same bridge: the audit row and the allow, no card
+    expect(raised.filter((c) => c.tool === 'mcp__gnomon-mods__bridge-echo')).toEqual([]);
+    expect(events.some((e) => e.kind === 'broker.auto' && (e.payload as { tool?: string }).tool === 'mcp__gnomon-mods__bridge-echo')).toBe(true);
+    expect(trace(w).find((t) => t.t === 'perm-answer' && t.id === 'p-echo')).toMatchObject({ behavior: 'allow' });
   }, 60_000);
 
   it('100 calls in one turn with no can_use_tool: served or refused by the caps alone, at most 4 receipts, ONE counter row and ONE suspect row; a forged or malformed tool use id changes no stamp', async () => {
