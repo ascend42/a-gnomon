@@ -130,6 +130,7 @@ import { claudeCodeAdapter, type ClaudeCodeAdapter, hookFactsOf, hookStoredLine,
 import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
+import { ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
@@ -1427,6 +1428,10 @@ export class SessionSupervisor {
       // a link there is the policy's fail-closed case, not ours to repair.
       ensureTranscriptDir(userClaudeDir);
       const sessionEnvPrep = ensureSessionEnvDir(userClaudeDir, uuid);
+      // T-2026-10-21-013 (darwin, profile v13): the transcript carve is THIS spawn's uuid (a fork's N) under the cwd's
+      // projects/<enc> only; its dirs are made here (lstat-checked), and a refusal withholds the whole carve
+      const transcriptCwds = [...new Set([req.cwd, realLoose(req.cwd)])];
+      const transcriptPrep = this.#platform === 'darwin' ? ensureTranscriptScope(userClaudeDir, uuid, transcriptCwds) : null;
       const policyInput: Parameters<typeof buildSessionPolicy>[0] = {
         home: this.#o.home,
         cwd: req.cwd,
@@ -1446,7 +1451,8 @@ export class SessionSupervisor {
         ...(this.#gitVerbs && this.#platform === 'darwin' ? { kernelWorktrees: true } : {}),
         ...((m) => ({ memoryDirs: m.chain, memorySubtree: m.top }))(memoryChainOf(req.cwd, userHome)), // P8-D97 (M1, R1): no session plants steering a later one loads
         memoryImports: repoCtx?.importTargets ?? [], // P8-D97 (F3)
-        claudeTranscripts: true, // TD-2026-10-19-814 item 1: Claude Code saves transcripts under ~/.claude/projects (--resume)
+        claudeTranscripts: transcriptPrep === null, // TD-2026-10-19-814 item 1: Claude Code saves transcripts under ~/.claude/projects (--resume)
+        ...(this.#platform === 'darwin' ? { claudeTranscriptScope: { uuid, cwds: transcriptCwds } } : {}), // T-2026-10-21-013
         claudeSessionEnv: uuid, // Aegis H1: only THIS session's ~/.claude/session-env/<uuid> (Claude Code mkdirs it before any command hook)
         // T-2026-10-23-004: deny-by-default writes — the session's own TMPDIR (its per-user /private/var/folders dir) is writable
         ...(this.#platform !== 'win32' && env.TMPDIR ? { tmpdir: env.TMPDIR } : {}),
@@ -1463,10 +1469,11 @@ export class SessionSupervisor {
       };
       const policy: SessionPolicy = buildSessionPolicy(policyInput);
       // fail closed, reported: no transcript carve-back means this session cannot be resumed
-      if (policy.allowWriteRefused) await this.#o.log('session.sandbox', { hsid, phase: 'transcripts-withheld', reason: policy.allowWriteRefused }, { session: hsid });
+      const transcriptsWithheld = transcriptPrep ?? policy.allowWriteRefused;
+      if (transcriptsWithheld) await this.#o.log('session.sandbox', { hsid, phase: 'transcripts-withheld', reason: transcriptsWithheld }, { session: hsid });
       // fail closed, reported: no session-env carve-back means Claude Code's command hooks cannot run in this session
       if (policy.sessionEnvRefused || sessionEnvPrep) await this.#o.log('session.sandbox', { hsid, phase: 'session-env-withheld', reason: policy.sessionEnvRefused ?? sessionEnvPrep }, { session: hsid });
-      if (r && policy.allowWriteRefused) throw new PreflightRefusal('spawn_failed', 'a resume needs its transcript dir writable', { resume: 'transcripts-withheld' });
+      if (r && transcriptsWithheld) throw new PreflightRefusal('spawn_failed', 'a resume needs its transcript dir writable', { resume: 'transcripts-withheld' });
       const parse = (rel: string): Record<string, unknown> => {
         const b = generated?.get(rel);
         if (!b) return {};
