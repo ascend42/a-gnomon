@@ -7,7 +7,15 @@
  *   G-TNT-28  between the intake and `on` nothing passes and every request is held; the old tree is gone before `on`
  *   G-TNT-29  a failed guard ends the session and only a human can resume it with network (open profile, no lifts)
  *   G-TNT-31  a WebFetch window opens only for the approved tool_use's host and closes at its result
- *   plus: an unattributed marked process fails the guard and is NOT killed; a spawn-time cause spawns guarded.
+ *   G-TNT-69  (Aegis 824 Q1) orphan kills on: a marked orphan (setsid + double fork, out of the tree and the group) is
+ *             killed inside the helper, every kill writes session.anomaly{why:'sweep-kill', pid, startUs, killKind}, and
+ *             the guard reaches `on`. Falsifier: drop the row loop and no sweep-kill orphan row is written.
+ *   G-TNT-70  (Aegis 824 H2, the kernel part) at session exit the kernel scrubs the carved dirs: a symlink planted in
+ *             the transcript <uuid>/ dir is removed (its target untouched), a hard-linked task file is reported, and
+ *             session.anomaly{why:'carve-link', removed, multiLinked} counts them. Falsifier: drop #scrubCarves and the
+ *             link survives the exit.
+ *   plus: with orphan kills off, an unattributed marked process fails the guard and is NOT killed; a spawn-time cause
+ *   spawns guarded.
  */
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -23,7 +31,8 @@ import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { NETGUARD_RESPAWN_LINE, NETGUARD_RESUME_TITLE } from '../src/kernel/supervisor/net-guard.js';
-import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
+import { SessionSupervisor, sessionCarvePaths } from '../src/kernel/supervisor/supervisor.js';
+import { claudeProjectEnc } from '../src/kernel/manifest/policy.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { nativeProcSource } from '../src/platform/darwin/spawn-sweep.js';
 import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
@@ -32,7 +41,7 @@ const SANDBOX_OK = darwinFloor().ok && fs.existsSync('/usr/bin/xcrun');
 const HUMAN = 'p:abcdefgh/founder';
 const KERNEL = 'p:abcdefgh/kernel';
 const GUI = { connId: 'conn:gui', principal: HUMAN, principalClass: 'human', surface: 'browser', credential: 'gui' } as const;
-const CHECKED = new Set(['session.netguard', 'net.window', 'net.refused', 'session.intake', 'taint.choice']);
+const CHECKED = new Set(['session.netguard', 'net.window', 'net.refused', 'session.intake', 'taint.choice', 'session.anomaly']);
 const HELPER_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-sweep-helper-'));
 
 let w: SessionWorld;
@@ -53,7 +62,7 @@ async function sink(): Promise<number> {
   return (srv.address() as net.AddressInfo).port;
 }
 
-async function rig(o: Opts = {}) {
+async function rig(o: Opts = {}, ng: { orphanKills?: boolean } = {}) {
   w = sessionWorld();
   const port = await sink();
   const rows: Row[] = [];
@@ -75,7 +84,7 @@ async function rig(o: Opts = {}) {
     repoRoots: () => [],
     headOf: async () => 'c0ffee'.padEnd(40, '0'),
     remotesOf: async () => ({}),
-    netGuard: { procSource: nativeProcSource(HELPER_DIR), dial: { resolve: async () => '93.184.216.34', connect: () => net.connect({ host: '127.0.0.1', port }) }, verifyMs: 15_000, sweepMs: 2_000 },
+    netGuard: { procSource: nativeProcSource(HELPER_DIR), dial: { resolve: async () => '93.184.216.34', connect: () => net.connect({ host: '127.0.0.1', port }) }, verifyMs: 15_000, sweepMs: 2_000, ...ng },
     ...o,
   });
   live.push(() => children.stopAll('test-end'));
@@ -142,8 +151,49 @@ describe.skipIf(!SANDBOX_OK)('#net-guard: the guarded respawn (G-TNT-28, 29, 31)
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ netGuard: 'on', choice: 'continue' });
   }, 60_000);
 
-  it('an unattributed marked process (setsid + double fork, outside the tree and group) fails the guard sweep-not-empty and is NOT signalled; G-TNT-29: the session ends and only a human resumes it with network', async () => {
+  it('G-TNT-69: orphan kills on: a marked orphan is killed in the helper, each kill writes a sweep-kill row, and the guard reaches on', async () => {
     const r = await rig();
+    const pidFile = path.join(w.stubDir, 'orphan.pid');
+    const orphan = `perl -MPOSIX -e 'exit 0 if fork; setsid; exit 0 if fork; open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 60' ${pidFile}`;
+    const s = await r.open([{ ungated: { tool: 'Bash', input: { command: orphan }, toolUseId: 'toolu_orphan' } }, ...webIntake, req('req-ls', 'Bash', { command: 'ls' })]);
+    expect(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').length > 0, 10_000)).toBe(true);
+    const opid = Number(fs.readFileSync(pidFile, 'utf8'));
+    live.push(async () => void (alive(opid) && process.kill(opid, 'SIGKILL'))); // test-spawned: this test cleans it up
+    expect(await waitFor(() => r.pending('outside-text').length === 1, 10_000)).toBe(true);
+    await r.approve(r.pending('outside-text')[0]!.cardId, 'continue');
+    expect(await waitFor(() => r.guardStates(s.hsid).includes('on'), 30_000)).toBe(true);
+    expect(await waitFor(() => !alive(opid), 5_000)).toBe(true);
+    const kills = r.of('session.anomaly', s.hsid).filter((x) => x.payload.why === 'sweep-kill').map((x) => x.payload);
+    expect(kills.filter((k) => k.killKind === 'orphan').map((k) => k.pid)).toEqual([opid]);
+    for (const k of kills) expect(k).toEqual({ hsid: s.hsid, why: 'sweep-kill', pid: expect.any(Number), startUs: expect.any(Number), killKind: expect.stringMatching(/^(attributed|orphan)$/) });
+    expect(r.guardStates(s.hsid)).toEqual(['arming', 'on']);
+  }, 60_000);
+
+  it('G-TNT-70: at exit the kernel removes a link planted in the carved transcript dir and reports a multi-linked task file', async () => {
+    const r = await rig();
+    const s = await r.open([]);
+    expect(await waitFor(() => trace(w).some((t) => t.t === 'argv'), 10_000)).toBe(true);
+    const args = trace(w).find((t) => t.t === 'argv')!.args as string[];
+    const uuid = args[args.indexOf('--session-id') + 1]!;
+    const claudeDir = path.join(w.userHome, '.claude');
+    const target = path.join(w.root, 'zshrc-stand-in');
+    fs.writeFileSync(target, 'keep\n');
+    const tdir = path.join(claudeDir, 'projects', claudeProjectEnc(w.cwd), uuid);
+    fs.mkdirSync(tdir, { recursive: true });
+    fs.symlinkSync(target, path.join(tdir, 'planted'));
+    const tasks = path.join(claudeDir, 'tasks', uuid);
+    fs.mkdirSync(tasks, { recursive: true });
+    fs.linkSync(target, path.join(tasks, '1.json'));
+    expect(sessionCarvePaths(claudeDir, uuid, [w.cwd])).toEqual(expect.arrayContaining([tdir, tasks, path.join(claudeDir, 'session-env', uuid)]));
+    await r.sup.stop(HUMAN, { hsid: s.hsid });
+    expect(await waitFor(() => r.of('session.anomaly', s.hsid).some((x) => x.payload.why === 'carve-link'), 10_000)).toBe(true);
+    expect(fs.existsSync(path.join(tdir, 'planted'))).toBe(false);
+    expect(fs.readFileSync(target, 'utf8')).toBe('keep\n');
+    expect(r.of('session.anomaly', s.hsid).find((x) => x.payload.why === 'carve-link')!.payload).toEqual({ hsid: s.hsid, why: 'carve-link', removed: 1, multiLinked: 1 });
+  }, 60_000);
+
+  it('orphan kills off: an unattributed marked process (setsid + double fork, outside the tree and group) fails the guard sweep-not-empty and is NOT signalled; G-TNT-29: the session ends and only a human resumes it with network', async () => {
+    const r = await rig({}, { orphanKills: false });
     const pidFile = path.join(w.stubDir, 'orphan.pid');
     const orphan = `perl -MPOSIX -e 'exit 0 if fork; setsid; exit 0 if fork; open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 60' ${pidFile}`;
     const s = await r.open([{ ungated: { tool: 'Bash', input: { command: orphan }, toolUseId: 'toolu_orphan' } }, ...webIntake, req('req-ls', 'Bash', { command: 'ls' })]);

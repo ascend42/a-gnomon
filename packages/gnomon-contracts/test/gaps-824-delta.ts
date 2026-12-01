@@ -5,6 +5,8 @@
  *   - session.inject{toolUseId} (reserved payload field; a held-reset deny names its step) and
  *     outsideText.prompt.held.toolUseIdField,
  *   - session.anomaly{why:'sweep-timeout'} (SESSION_ANOMALY_REASONS),
+ *   - (Aegis 8.2.4 Q1 (6), H2) session.anomaly{why:'sweep-kill', pid, startUs, killKind} and {why:'carve-link', removed,
+ *     multiLinked}: the reasons, the payload keys, their reservation and descriptor sessionAnomaly.{fields, killKinds},
  *   - request.session.reset{reviewed} and checkpoint.reviewed{reviewed} (payload keys and their optional entries) and
  *     outsideText.checkpoint.reviewedTicks,
  *   - the card kinds file-review and netguard-resume (registry, voice rows) and outsideText.marks.{review,
@@ -16,7 +18,7 @@
  * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
  */
 export const GAPS_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['file-review', 'netguard-resume']);
-export const GAPS_824_NEW_ANOMALY_REASONS: readonly string[] = Object.freeze(['sweep-timeout']);
+export const GAPS_824_NEW_ANOMALY_REASONS: readonly string[] = Object.freeze(['sweep-timeout', 'sweep-kill', 'carve-link']);
 const NEW_VALUES = [...GAPS_824_NEW_CARD_KINDS, ...GAPS_824_NEW_ANOMALY_REASONS];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,7 +31,15 @@ export function withoutGaps824Delta(d: any): any {
   for (const k of ['checkpoint.reviewed', 'request.session.reset']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'reviewed');
   // Aegis 8.2.4 M3 (folded into the gaps move): the Paradigm review binds the text as shown
   for (const k of ['paradigm.reviewed', 'request.paradigm.review']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'shownHash');
+  // Aegis 8.2.4 Q1 (6), H2 (folded into the gaps move): session.anomaly's sweep-kill and carve-link fields
+  if (rf['session.anomaly']) delete rf['session.anomaly'];
+  if (kp['session.anomaly']) kp['session.anomaly'] = kp['session.anomaly'].filter((x: string) => x === 'hsid' || x === 'why');
+  if (d.sessionAnomaly) {
+    delete d.sessionAnomaly.fields;
+    delete d.sessionAnomaly.killKinds;
+  }
   const opt = d.desk.optionalPayloadKeys;
+  delete opt['session.anomaly'];
   delete opt['checkpoint.reviewed'];
   if (opt['request.session.reset']) opt['request.session.reset'] = opt['request.session.reset'].filter((x: string) => x !== 'reviewed');
   if (d.approvalAuto) delete d.approvalAuto.guarded;

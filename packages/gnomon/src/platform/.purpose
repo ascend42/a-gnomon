@@ -61,9 +61,10 @@ components:
       SWEEP_REQUIREMENT (team SW4BMQ8PNL, identifier gnomon.sweep), a dev
       build the sha256 tsup bakes in (__GNOMON_SWEEP_SHA256__). The
       execPath/dist fallback applies only in a SEA. attributeSweep also
-      returns start-bounded orphans; orphan kills stay off
-      (ORPHAN_KILLS_ENABLED = false) until the supervisor writes a ledger
-      row per KillRecord; more than ORPHAN_MAX (64) unattributed fails with
+      returns start-bounded orphans; orphan kills are on
+      (ORPHAN_KILLS_ENABLED = true): the supervisor writes
+      session.anomaly{why:'sweep-kill', pid, startUs, killKind} per
+      KillRecord; more than ORPHAN_MAX (64) unattributed fails with
       nothing killed.
     path: src/platform/darwin/spawn-sweep.ts
     type: module

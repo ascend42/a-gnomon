@@ -106,7 +106,7 @@ import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUA
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_SESSION_ENV_REL, CLAUDE_TRANSCRIPTS_REL, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
@@ -133,7 +133,7 @@ import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
-import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
+import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
 import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal, skillRunTemplate, SlashSkillsProbe, stagedSkillForRun, type SlashProbeRun, type StagedSkills } from './skill-run.js';
 import { sendTokens } from '../local/result-policy.js';
@@ -195,6 +195,10 @@ export const TOOL_ID_CAP = 1024;
 
 /** #git-sweep (8.2.4 gaps): a sweep's git call killed past its bound is session.anomaly{why} (contracts SESSION_ANOMALY_REASONS) */
 const SWEEP_TIMEOUT_WHY: SessionAnomalyReason = 'sweep-timeout';
+/** Aegis 824 Q1 (6): one row per process the guarded respawn's sweep killed. */
+const SWEEP_KILL_WHY: SessionAnomalyReason = 'sweep-kill';
+/** Aegis 824 H2: the exit scrub of the carved dirs removed links or found multi-linked files. */
+const CARVE_LINK_WHY: SessionAnomalyReason = 'carve-link';
 /** #git-sweep (§4a): the kernel verbs whose result runs a sweep in a tainted session (gnomon_check, gnomon_run). */
 function isSweepVerb(tool: string | undefined): boolean {
   return tool === kernelToolName(WORK_CHECK_TOOL) || tool === kernelToolName(NET_RUN_TOOL);
@@ -437,7 +441,7 @@ export interface SupervisorOptions {
    * seams: `procSource` the sweep's native source (default: the PREBUILT helper; none = the guard fails closed), `peer`
    * the proxy's peer-pid source (default lsof), `dial` the proxy's resolve+connect, `verifyMs` the respawn's verify bound.
    */
-  netGuard?: { available?: boolean; procSource?: ProcSource | null; peer?: PeerPidSource; dial?: EgressDial; verifyMs?: number; sweepMs?: number; windowMs?: number };
+  netGuard?: { available?: boolean; procSource?: ProcSource | null; peer?: PeerPidSource; dial?: EgressDial; verifyMs?: number; sweepMs?: number; windowMs?: number; /** TEST SEAM: overrides ORPHAN_KILLS_ENABLED */ orphanKills?: boolean };
   /** #session-rewind (§3d): the kernel rows the since list is built from (REWIND_SINCE_KINDS; kernel-signed only). Absent ⇒ none. */
   rewindRows?: () => Iterable<ResetLogRow>;
   /**
@@ -1104,6 +1108,20 @@ export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourc
   return out;
 }
 
+/**
+ * Aegis 824 H2: the carved dirs of one darwin session (exported for the test): per cwd encoding, the transcript
+ * `<uuid>.jsonl`, `<uuid>/` and the project `memory/`; then `tasks/<uuid>` and `session-env/<uuid>`.
+ */
+export function sessionCarvePaths(userClaudeDir: string, uuid: string, cwds: readonly string[]): string[] {
+  const projects = path.join(userClaudeDir, CLAUDE_TRANSCRIPTS_REL);
+  const encs = [...new Set(cwds.filter((c) => path.isAbsolute(c)).map(claudeProjectEnc))];
+  return [
+    ...encs.flatMap((e) => [path.join(projects, e, `${uuid}.jsonl`), path.join(projects, e, uuid), path.join(projects, e, CLAUDE_MEMORY_REL)]),
+    path.join(userClaudeDir, CLAUDE_TASKS_REL, uuid),
+    path.join(userClaudeDir, CLAUDE_SESSION_ENV_REL, uuid),
+  ];
+}
+
 export class SessionSupervisor {
   readonly #o: SupervisorOptions;
   readonly #sessions = new Map<string, Session>();
@@ -1178,7 +1196,7 @@ export class SessionSupervisor {
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
-    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}) }) : undefined;
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv) }) : undefined;
     this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
@@ -1218,6 +1236,31 @@ export class SessionSupervisor {
    */
   async emptySessionEnvFor(hsid: string | null, uuid: string): Promise<void> {
     await this.#emptySessionEnv(hsid, uuid);
+  }
+
+  /**
+   * Aegis 824 H2 (the kernel part): the darwin session's carve-backs (its transcript `<uuid>.jsonl` and `<uuid>/`, the
+   * project memory dir, `tasks/<uuid>` and `session-env/<uuid>`), under every cwd encoding the spawn carved. The
+   * profile denies link creation there (v15); this catches what got in anyway, so a later `claude --resume` outside
+   * Gnomon cannot write through a planted link. Symlinks are removed; multi-linked regular files are reported, never
+   * removed. Records session.anomaly{why:'carve-link', removed, multiLinked} (counts) and logs the paths. Never throws.
+   */
+  async #scrubCarves(s: Session): Promise<void> {
+    if (this.#platform !== 'darwin' || !SESSION_UUID_RE.test(s.uuid)) return;
+    const row = claudeCodePlatform(this.#platform);
+    if (!row) return;
+    const claudeDir = path.join(this.#userHome(), row.userClaudeDir);
+    const paths = sessionCarvePaths(claudeDir, s.uuid, [s.cwd, realLoose(s.cwd)]);
+    let r: ReturnType<typeof scrubCarvedLinks>;
+    try {
+      r = scrubCarvedLinks(paths);
+    } catch (err) {
+      this.#o.logger?.component('#session-sbpl').warn('carve link scrub threw', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    if (!r.removed.length && !r.multiLinked.length && !r.errors.length) return;
+    this.#o.logger?.component('#session-sbpl').warn('carve link scrub', { hsid: s.hsid, removed: r.removed, multiLinked: r.multiLinked, errors: r.errors });
+    if (r.removed.length || r.multiLinked.length) await this.#o.log('session.anomaly', { hsid: s.hsid, why: CARVE_LINK_WHY, removed: r.removed.length, multiLinked: r.multiLinked.length }, { session: s.hsid }).catch(() => undefined);
   }
 
   async #emptySessionEnv(hsid: string | null, uuid: string): Promise<void> {
@@ -1916,7 +1959,9 @@ export class SessionSupervisor {
     if (s.state === 'exited') return;
     s.state = 'exited';
     if (this.#o.exitHold) await this.#o.exitHold().catch(() => undefined);
-    // Aegis M-B: every exit path (exited, drained, killed) empties this session's session-env/<uuid>, links never followed
+    // Aegis 824 H2: scrub links out of this session's carved dirs first (so the row says what was planted), then empty
+    // session-env (Aegis M-B: every exit path, links never followed)
+    await this.#scrubCarves(s);
     await this.#emptySessionEnv(s.hsid, s.uuid);
     if (this.#platform === 'win32') this.#releaseWin32(s.hsid);
     if (s.watch) clearInterval(s.watch);
@@ -2474,6 +2519,33 @@ export class SessionSupervisor {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Aegis 824 H7: the gnomon_run argv operands (flags skipped; `--opt=value` checks the value) that carry a live mark:
+   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. Throws
+   * through to NetRunVerb, which logs and names none.
+   */
+  #markedOperands(cwd: string, argv: readonly string[]): string[] {
+    if (!this.#marks.any()) return [];
+    const out: string[] = [];
+    for (const a of argv) {
+      const op = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a;
+      if (!op || op.length > 4096) continue;
+      const abs = path.resolve(cwd, op);
+      let dir = false;
+      try {
+        dir = fs.statSync(abs).isDirectory();
+      } catch {
+        dir = false;
+      }
+      const hit = dir ? this.#marks.scopeHit(abs) : this.#marks.readHit(abs, null);
+      if (!hit) continue;
+      const rel = path.relative(cwd, abs) || '.';
+      if (!out.includes(rel)) out.push(rel);
+      if (out.length >= 16) break;
+    }
+    return out;
   }
 
   /** #file-marks (F8): the repo's live marks on non-doc files (never throws) */
@@ -3114,8 +3186,10 @@ export class SessionSupervisor {
     if (!(await this.#until(() => this.#sessions.get(hsid) !== s, 15_000))) return this.#guardFailed(s, null, 'sweep-not-empty');
     const gp = this.#o.netGuard ?? {};
     const sw = s.spawnRec
-      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource({ roots: () => this.liveRoots() }), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}) })
-      : ({ ok: false, killed: [], unattributed: 0, reason: 'no spawn record' } as const);
+      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource({ roots: () => this.liveRoots() }), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}), ...(gp.orphanKills !== undefined ? { orphanKills: gp.orphanKills } : {}) })
+      : ({ ok: false, killed: [], kills: [], unattributed: 0, reason: 'no spawn record' } as const);
+    // Aegis 824 Q1 (6): a ledger row per kill, attributed or orphan, ok or not
+    for (const k of 'kills' in sw ? sw.kills : []) await this.#o.log('session.anomaly', { hsid, why: SWEEP_KILL_WHY, pid: k.pid, startUs: k.startUs, killKind: k.kind }, { session: hsid }).catch(() => undefined);
     if (!sw.ok) {
       this.#o.logger?.component('#net-guard').warn('sweep not empty: nothing unattributed was signalled', { hsid, unattributed: sw.unattributed, reason: sw.reason, killed: sw.killed.length });
       return this.#guardFailed(s, null, 'sweep-not-empty');

@@ -135,11 +135,11 @@ describe('#net-guard kill inside the helper and the orphan conditions (Aegis 824
     return { src, asked };
   };
 
-  it('orphan kills are OFF: the constant, and an orphan is never asked for', async () => {
-    expect(ORPHAN_KILLS_ENABLED).toBe(false);
+  it('orphan kills are ON (the supervisor writes a row per kill); turned off, an orphan is never asked for', async () => {
+    expect(ORPHAN_KILLS_ENABLED).toBe(true);
     const { src, asked } = fake([row(5000, 1, 5000, 1000), row(7777, 1, 7777, 1002)]);
     const plain: number[] = [];
-    const out = await sweepSpawn(rec(), { source: src, kill: (p) => plain.push(p), sleep: async () => undefined });
+    const out = await sweepSpawn(rec(), { source: src, kill: (p) => plain.push(p), sleep: async () => undefined, orphanKills: false });
     expect(out).toMatchObject({ ok: false, unattributed: 1, kills: [{ pid: 5000, kind: 'attributed' }] });
     expect(asked).toEqual([[{ pid: 5000, startUs: 1000 * 1_000_000, kind: 'attributed' }]]);
     expect(plain).toEqual([]); // the helper's kill op is used, never a plain pid kill

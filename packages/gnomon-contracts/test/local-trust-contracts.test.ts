@@ -80,6 +80,6 @@ describe('the tool scope and rule match (^local-tool-grant contract half)', () =
     expect(validateKindPayload('approval.rule.revoked', { ruleId, repoKey: H, tool: 'mcp:neurons/../x', connId }).length).toBeGreaterThan(0);
   });
   it('the move is pinned', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0af735877f9b2294c05bf79b3de76f5f92543950b771038d46da72629b89bbf5');
+    expect(CLIENT_API_ID).toBe('sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518');
   });
 });

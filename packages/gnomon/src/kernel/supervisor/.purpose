@@ -1269,11 +1269,16 @@ components:
       http/sse hosts of servers with no user allow rule (serversWithoutUserAllow); an untainted session whose
       human auto-allows one of its servers (allowBypass) is interrupted at its first intake while the choice is
       pending (G-TNT-60..62).
+      Aegis 8.2.4 Q1: orphan kills are on; every KillRecord of the respawn's sweep (attributed or orphan) writes
+      session.anomaly{why:'sweep-kill', pid, startUs, killKind} (G-TNT-69). Aegis 8.2.4 H2 (kernel part): at
+      every session exit the supervisor scrubs the session's carved dirs (sessionCarvePaths: transcript
+      <uuid>.jsonl and <uuid>/, the project memory dir, tasks/<uuid>, session-env/<uuid>) with scrubCarvedLinks
+      and writes session.anomaly{why:'carve-link', removed, multiLinked} when it found anything (G-TNT-70).
     path: src/kernel/supervisor/net-guard.ts
     type: module
     aspects: [~no-egress-when-tainted]
     flows: [$tainted-egress-guard]
-    signals: ['!session.netguard', '!net.refused', '!net.window']
+    signals: ['!session.netguard', '!net.refused', '!net.window', '!session.anomaly']
     tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
     tests:
       - test/net-guard.test.ts
@@ -1291,6 +1296,9 @@ components:
       s.env minus the proxy vars, detached, DaemonChildren kind net-run, group killed at exit, timeout and session
       close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
       session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
+      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): argv operands and --opt=value values
+      carrying a live #file-marks mark (a file by path or content, or a dir holding one), relative to the cwd,
+      are named on the card (G-TNT-71).
     path: src/kernel/supervisor/net-run-verb.ts
     gates: ['^net-run-gate']
     type: module

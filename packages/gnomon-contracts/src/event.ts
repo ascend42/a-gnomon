@@ -586,6 +586,8 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   'approval.decide': Object.freeze({ scope: PREFIX_RULES, device: EDIT_RULES, clickKeyId: CLICK, cardKind: CLICK, cardClass: CLICK }),
   // T-2026-10-20-007: the digest of the ANCHORED command the kernel actually ran (the rewritten updatedInput)
   'approval.auto': Object.freeze({ anchoredInputHash: STANDING, guarded: APPROVALS_824 }),
+  // Aegis 8.2.4 Q1 (6), H2 (8.2.4 gaps): a sweep kill names the process; the exit link scrub counts what it found
+  'session.anomaly': Object.freeze({ pid: APPROVALS_824, startUs: APPROVALS_824, killKind: APPROVALS_824, removed: APPROVALS_824, multiLinked: APPROVALS_824 }),
   // P8-D98 (TD-2026-10-19-528 F4, §2.4 rule 11): approval.expire{why:'session-drained'} (CARD_EXPIRY_WHYS).
   'approval.expire': Object.freeze({ why: D98 }),
   // P8-D89 (M1.4 slice 3): the read-token file's untrusted diagnostic names the file and why (§9.1 `{line}` stays for the registry).
@@ -721,7 +723,8 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'offer.suppressed': Object.freeze(['hsid', 'turn', 'why', 'name', 'offerKind']),
   // T-2026-10-21-008: ids and closed reasons only
   'offer.retired': Object.freeze(['offerId', 'hsid', 'why']),
-  'session.anomaly': Object.freeze(['hsid', 'why']),
+  // Aegis 8.2.4 Q1 (6), H2: pid, startUs and killKind ride why 'sweep-kill'; removed and multiLinked ride why 'carve-link'
+  'session.anomaly': Object.freeze(['hsid', 'why', 'pid', 'startUs', 'killKind', 'removed', 'multiLinked']),
   // source 'git' carries url (https only) and optionally commit (40 hex), 'folder' carries path (absolute); the other keys are refused
   'request.mod.install': Object.freeze(['source', 'url', 'path', 'commit']),
   'request.session.restart': Object.freeze(['hsid', 'checkpointRef']),
@@ -834,6 +837,8 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'session.netguard': Object.freeze(['profileHash', 'proxyPort', 'why']),
   'net.run': Object.freeze(['cardId', 'exitCode', 'ms']),
   'request.file.marks': Object.freeze(['repo']),
+  // Aegis 8.2.4 Q1 (6), H2: present only with their reason (SESSION_ANOMALY_FIELDS)
+  'session.anomaly': Object.freeze(['pid', 'startUs', 'killKind', 'removed', 'multiLinked']),
 });
 
 /** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
@@ -1492,8 +1497,19 @@ export type OfferRetireReason = (typeof OFFER_RETIRE_REASONS)[number];
  * 'sweep-timeout' (8.2.4 gaps, #git-sweep) = the kernel's git call of a tainted session's sweep ran past its bound and
  * was killed (no file.written rows from that sweep).
  */
-export const SESSION_ANOMALY_REASONS = ['result-without-turn', 'sweep-timeout'] as const;
+export const SESSION_ANOMALY_REASONS = ['result-without-turn', 'sweep-timeout', 'sweep-kill', 'carve-link'] as const;
 export type SessionAnomalyReason = (typeof SESSION_ANOMALY_REASONS)[number];
+/**
+ * Aegis 8.2.4 Q1 (6) and H2 (folded into the gaps move): two more session.anomaly reasons, each with its own closed fields.
+ *   'sweep-kill' = the guarded respawn's sweep killed one process: {pid, startUs, killKind} (one row per kill; killKind
+ *     'attributed' = in the spawn's tree or group, 'orphan' = marker identity only, start-bounded).
+ *   'carve-link' = the exit scrub of the session's carved dirs removed links or found multi-linked files: {removed,
+ *     multiLinked} (counts only, never paths).
+ * Every other reason carries none of these fields.
+ */
+export const SWEEP_KILL_KINDS = ['attributed', 'orphan'] as const;
+export type SweepKillKind = (typeof SWEEP_KILL_KINDS)[number];
+export const SESSION_ANOMALY_FIELDS = Object.freeze({ 'sweep-kill': Object.freeze(['pid', 'startUs', 'killKind']), 'carve-link': Object.freeze(['removed', 'multiLinked']) } as const);
 
 export const TURN_RESULT_PAIRING = Object.freeze({ key: 'turn', pattern: TURN_ID_PATTERN.source, closesThrough: true, absent: 'fifo' } as const);
 
@@ -1819,10 +1835,20 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('why' in v) c.closedEnum('why', v.why, OFFER_RETIRE_REASONS);
       break;
-    case 'session.anomaly':
+    case 'session.anomaly': {
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('why' in v) c.closedEnum('why', v.why, SESSION_ANOMALY_REASONS);
+      const own: readonly string[] = (SESSION_ANOMALY_FIELDS as Record<string, readonly string[]>)[v.why as string] ?? [];
+      for (const k of ['pid', 'startUs', 'killKind', 'removed', 'multiLinked']) {
+        if (own.includes(k) && !(k in v)) c.fail(k, `session.anomaly{why:${String(v.why)}} needs it`);
+        if (!own.includes(k) && k in v) c.fail(k, `session.anomaly{why:${String(v.why)}} never carries it`);
+      }
+      if ('pid' in v && !(Number.isSafeInteger(v.pid) && (v.pid as number) > 1)) c.fail('pid', 'must be an integer > 1');
+      if ('startUs' in v && !(Number.isSafeInteger(v.startUs) && (v.startUs as number) >= 0)) c.fail('startUs', 'must be a non-negative integer');
+      if ('killKind' in v) c.closedEnum('killKind', v.killKind, SWEEP_KILL_KINDS);
+      for (const k of ['removed', 'multiLinked'] as const) if (k in v && !(Number.isSafeInteger(v[k]) && (v[k] as number) >= 0)) c.fail(k, 'must be a non-negative integer');
       break;
+    }
     case 'tool.brokered':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('server' in v) c.str('server', v.server, TOOL_BROKER_SERVER_PATTERN, 'an MCP server name');

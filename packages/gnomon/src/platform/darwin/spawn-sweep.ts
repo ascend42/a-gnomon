@@ -86,12 +86,11 @@ export type SweepResult =
   | { ok: false; reason: string; candidates: []; targets: []; orphans: []; unattributed: 0; scanned: 0 };
 
 /**
- * Aegis 824 Q1: orphan kills (marker-identity processes that left the tree and the group) stay OFF. Every condition
- * but one has landed here (the start-time bound, the kill inside the helper, the integrity check, the 64 cap, one
- * KillRecord per kill, the spawnMarker test); the ledger row per orphan kill is the supervisor's call site. Turn on
- * only once that row is written.
+ * Aegis 824 Q1: orphan kills (marker-identity processes that left the tree and the group) are ON. Every condition has
+ * landed: the start-time bound, the kill inside the helper, the integrity check, the 64 cap, the spawnMarker test, and
+ * one KillRecord per kill, which the supervisor writes as session.anomaly{why:'sweep-kill', pid, startUs, killKind}.
  */
-export const ORPHAN_KILLS_ENABLED = false;
+export const ORPHAN_KILLS_ENABLED = true;
 
 /** Aegis 824 Q1 (5): more marker-identity orphans than this fails the sweep, and nothing is killed. */
 export const ORPHAN_MAX = 64;

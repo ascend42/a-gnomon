@@ -33,8 +33,8 @@ const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).le
 const intake = (src: Record<string, unknown>) => ({ hsid: HSID, uuid: UUID, intakeId: 'intake:01HZZZZZZZZZZZZZZZZZZZZZZD', cause: 'inherited-file', at: AT, via: 'main', src });
 
 describe('8.2.4 gaps: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:0af73587…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0af735877f9b2294c05bf79b3de76f5f92543950b771038d46da72629b89bbf5');
+  it('pins: clientApiId is sha256:0596184f…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the gaps gives back the post-C7 id (sha256:7d061dec…); the chain below still holds', () => {
@@ -62,6 +62,35 @@ describe('8.2.4 gaps: folded into the 8.2.4:approvals move', () => {
     expect(RESERVED_PAYLOAD_FIELDS['approval.auto']!.guarded).toBe('8.2.4:approvals');
     expect(CLIENT_API_DESCRIPTOR.approvalAuto.guarded).toEqual({ value: true, modeRefs: [...APPROVAL_AUTO_GUARDED_MODE_REFS] });
     expect(APPROVAL_AUTO_GUARDED_MODE_REFS).toEqual(['mode:ask:first-party-read', 'mode:auto-work:check']);
+  });
+  it('Aegis 824 Q1 (6), H2: session.anomaly{sweep-kill} names the process; {carve-link} counts; each field rides only its reason', () => {
+    ok('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 4242, startUs: 1764600000000000, killKind: 'orphan' });
+    ok('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 4242, startUs: 0, killKind: 'attributed' });
+    ok('session.anomaly', { hsid: HSID, why: 'carve-link', removed: 2, multiLinked: 0 });
+    bad('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 4242, startUs: 1 });
+    bad('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 4242, startUs: 1, killKind: 'stray' });
+    bad('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 1, startUs: 1, killKind: 'orphan' });
+    bad('session.anomaly', { hsid: HSID, why: 'sweep-kill', pid: 4242, startUs: 1, killKind: 'orphan', removed: 0 });
+    bad('session.anomaly', { hsid: HSID, why: 'carve-link', removed: 1 });
+    bad('session.anomaly', { hsid: HSID, why: 'carve-link', removed: -1, multiLinked: 0 });
+    bad('session.anomaly', { hsid: HSID, why: 'sweep-timeout', pid: 4242 });
+    bad('session.anomaly', { hsid: HSID, why: 'carve-link', removed: 1, multiLinked: 0, paths: ['/x'] });
+    expect(RESERVED_PAYLOAD_FIELDS['session.anomaly']!.killKind).toBe('8.2.4:approvals');
+    expect(CLIENT_API_DESCRIPTOR.sessionAnomaly.fields).toEqual({ 'sweep-kill': ['pid', 'startUs', 'killKind'], 'carve-link': ['removed', 'multiLinked'] });
+  });
+  it('INVERSE: leaving the sweep-kill or carve-link part in moves the id away from the post-C7 id', () => {
+    const parts: Array<(d: any) => void> = [
+      (d) => d.sessionAnomaly.reasons.push('sweep-kill'),
+      (d) => d.sessionAnomaly.reasons.push('carve-link'),
+      (d) => (d.sessionAnomaly.killKinds = ['attributed', 'orphan']),
+      (d) => d.schemas['event.v1.schema.json']['x-gnomon-kind-payloads']['session.anomaly'].push('pid'),
+      (d) => (d.desk.optionalPayloadKeys['session.anomaly'] = ['removed']),
+    ];
+    for (const add of parts) {
+      const d = withoutGaps824Delta(copy());
+      add(d);
+      expect(computeClientApiId(d)).not.toBe(CLIENT_API_ID_8_2_4_PRE_GAPS);
+    }
   });
   it('session.anomaly{why:sweep-timeout} is closed and checked', () => {
     expect(SESSION_ANOMALY_REASONS).toContain('sweep-timeout');

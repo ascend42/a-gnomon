@@ -8,8 +8,11 @@
  *   G-TNT-49 (plan G-TNT-30)  gnomon_run always raises a card (no auto pass, no Always, hand-only); it runs the exact
  *            input under the un-guarded profile as a kernel child (no proxy env, loopback reachable), its group is
  *            killed at exit; voice and peer never decide it, a loop is refused with no card; a network Bash is steered
+ *   G-TNT-71 (Aegis 824 H7) the supervisor wires marksFor: an operand (or a --opt=value) carrying a live mark is named on
+ *            the card, relative to the cwd; an unmarked operand is not. Falsifier: drop the marksFor wiring and the
+ *            card has no "not yet reviewed" line.
  */
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
@@ -24,6 +27,7 @@ import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { NET_RUN_STEER_LINE, NET_RUN_TOOL } from '../src/kernel/supervisor/net-run-verb.js';
+import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { nativeProcSource } from '../src/platform/darwin/spawn-sweep.js';
@@ -160,6 +164,26 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
     expect(await waitFor(() => r.answers().some((a) => a.id === 'req-curl'))).toBe(true);
     const curl = r.answers().find((a) => a.id === 'req-curl')!;
     expect([curl.behavior, curl.message]).toEqual(['deny', NET_RUN_STEER_LINE('curl -sS https://example.com/x')]);
+  }, 90_000);
+
+  it('G-TNT-71: operands carrying live marks are named on the card (relative to the cwd); unmarked ones are not', async () => {
+    const sha = (t: string): string => `sha256:${createHash('sha256').update(t).digest('hex')}`;
+    const r = await rig({
+      markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: 'hsid:v1:01J0000000000000000000000A', path: 'tools/build.sh', tool: 'Write', postHash: sha('evil'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) } }] as never,
+      markAnchorBlob: () => null,
+    });
+    fs.mkdirSync(path.join(w.cwd, 'tools'), { recursive: true });
+    fs.writeFileSync(path.join(w.cwd, 'tools', 'build.sh'), 'evil');
+    fs.writeFileSync(path.join(w.cwd, 'clean.txt'), 'fine');
+    const s = await r.guarded([call('mcp-run', { command: 'sh tools/build.sh clean.txt --in=tools/build.sh' })]);
+    expect(await waitFor(() => r.pending('permission').some((c) => JSON.stringify(c).includes('Run with network')), 10_000)).toBe(true);
+    const card = r.pending('permission').find((c) => JSON.stringify(c).includes('Run with network'))!;
+    const shown = JSON.stringify(card);
+    expect(shown).toContain('not yet reviewed: tools/build.sh');
+    expect(shown).not.toContain('reviewed: tools/build.sh and clean.txt');
+    expect(shown).not.toMatch(/not yet reviewed:[^"]*clean\.txt/);
+    await r.approve(card.cardId, 'deny');
+    expect(await waitFor(() => r.of('net.run', s.hsid).length === 2)).toBe(true);
   }, 90_000);
 
   it('G-TNT-49: a deny runs nothing; a loop session is refused with no card', async () => {

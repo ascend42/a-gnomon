@@ -574,6 +574,13 @@
       "anchoredInputHash": "8.0:TD-2026-10-20-086",
       "guarded": "8.2.4:approvals"
     },
+    "session.anomaly": {
+      "pid": "8.2.4:approvals",
+      "startUs": "8.2.4:approvals",
+      "killKind": "8.2.4:approvals",
+      "removed": "8.2.4:approvals",
+      "multiLinked": "8.2.4:approvals"
+    },
     "approval.expire": {
       "why": "8.0:P8-D98"
     },
@@ -1019,7 +1026,12 @@
     ],
     "session.anomaly": [
       "hsid",
-      "why"
+      "why",
+      "pid",
+      "startUs",
+      "killKind",
+      "removed",
+      "multiLinked"
     ],
     "request.mod.install": [
       "source",
