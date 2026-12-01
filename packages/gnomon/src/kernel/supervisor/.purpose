@@ -1303,6 +1303,11 @@ components:
       - test/taint-allow-bypass-session.test.ts
   net-run-verb:
     description: >-
+      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) names the argv
+      operands that carry live unreviewed marks; netRunMarksLine puts them on the card (a lookup failure logs and names
+      none). REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
+      a group that answered ESRCH is never signalled again (#kill, and execContained in #work-check). M6 open: a
+      per-run marker and exit sweepSpawn need NetRunExtra.launch to carry a spawn marker (supervisor wiring).
       #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec
       §3.4.6) in src/kernel/supervisor/net-run-verb.ts. Served by #kernel-mcp only to a guarded spawn. Input
       {command, cwd? inside the roots, timeoutMs? <= 600000}. The tool permission passes as a kernel verb, then
