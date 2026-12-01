@@ -112,7 +112,8 @@ export function ceilingOf(level: StrictnessLevel | null): RunMode {
 export function autoWorkLoosenLines(folder: string | null, session: boolean, from: RunMode): string[] {
   const name = folder ? path.basename(folder) || folder : null;
   return [
-    `Loosen ${name ?? 'this folder'} to auto-work`,
+    // Mika M6 (re-check): the verb first, the folder last, so a long folder name never cuts "to auto-work"
+    name ? `Loosen to auto-work: ${name}` : 'Loosen this folder to auto-work',
     AUTO_WORK_LOOSEN_LINE,
     `scope: ${session ? 'this session only' : 'every new session in this folder'}${folder ? ` · in ${folder}` : ''}`,
     `Allow needs Touch ID; deny or no answer keeps ${from}`,

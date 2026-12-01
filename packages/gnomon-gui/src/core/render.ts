@@ -516,6 +516,9 @@ const PATH_FIELDS: Readonly<Record<string, string>> = Object.freeze({ Edit: 'fil
  * line, and is capped only for huge commands; a capped arg says so and the card then shows the kernel's body VISIBLY.
  */
 export const TITLE_ARG_MAX = 4000;
+/** Mika M6 (re-check): the kernel's loosen-to-auto-work title (run-mode.ts autoWorkLoosenLines) and its face verb. */
+export const LOOSEN_AUTO_WORK_VERB = 'Loosen to auto-work';
+export const LOOSEN_AUTO_WORK_TITLE = `${LOOSEN_AUTO_WORK_VERB}: `;
 /** design-system card.body-scroll: the accessible name of a card's body when it scrolls (then it is a tab stop). */
 export const CARD_BODY_LABEL = 'what the card says (scrolls)';
 /** The cue under a body that scrolls (macOS hides scrollbars at rest, so the cut alone does not say "more"). */
@@ -1378,7 +1381,10 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   const wc = loud ? null : (v.workCheck ?? null);
   const wcLine = wc ? (kernelTextLines(block).find((l) => l.startsWith(wc.op === 'work.check' ? 'contained: ' : 'paused ')) ?? null) : null;
   const wcWhy = wc?.op === 'work.check' ? (kernelTextLines(block).find((l) => l.startsWith('asks because ')) ?? null) : null;
-  const kLine = gnomonFam ? (kernelTextLines(block).find((l) => /^asked from (Settings|the terminal) · /.test(l)) ?? null) : brokered && !loud ? (kernelTextLines(block).find((l) => l.startsWith('server: ')) ?? null) : v.gitVerb && !loud ? gitVerbLine(v.gitVerb) : wcLine;
+  // Mika M6 (re-check): a strictness card's k-line is its 'scope: …' line (this session vs every new session asks
+  // different consent, so it shows on the face, never folded under details)
+  const scopeLine = !loud && v.kind === 'strictness' ? (kernelTextLines(block).find((l) => l.startsWith('scope: ')) ?? null) : null;
+  const kLine = gnomonFam ? (kernelTextLines(block).find((l) => /^asked from (Settings|the terminal) · /.test(l)) ?? null) : brokered && !loud ? (kernelTextLines(block).find((l) => l.startsWith('server: ')) ?? null) : v.gitVerb && !loud ? gitVerbLine(v.gitVerb) : (wcLine ?? scopeLine);
   const gitWarn = v.gitVerb && !loud ? gitVerbWarning(v.gitVerb) : null;
   // #gui-session-flags (Luna 8.2.4 §1b): the kernel's taint line (only on a card taint changed) is a second k-line, after
   // any other; it never folds under details. Its "Always takes Touch ID" puts the cost on each Always choice key.
@@ -1390,7 +1396,10 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   const who = `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}${v.repo ? ` · ${v.repo}` : ''}`;
   // Mika S4: the check card's title is composed as Bash's is: the verb, then the command in <code>
   const ct = loud ? null : wc?.op === 'work.check' ? { verb: 'Allow contained check', arg: wc.shown.slice(0, TITLE_ARG_MAX), ...(wc.shown.length > TITLE_ARG_MAX ? { truncated: true } : {}) } : (v.composedTitle ?? null);
-  const titleText = ct ? `${ct.verb}${ct.arg ? ` ${ct.arg}` : ''}` : title;
+  // Mika M6 (re-check): the kernel's 'Loosen to auto-work: <folder>' title shows the verb, then the folder in <code>;
+  // the title stays one line, so the ellipsis falls on the folder, never on the verb (the full path is on the scope line)
+  const loosenArg = !loud && !ct && v.kind === 'strictness' && title.startsWith(LOOSEN_AUTO_WORK_TITLE) ? title.slice(LOOSEN_AUTO_WORK_TITLE.length) : null;
+  const titleText = ct ? `${ct.verb}${ct.arg ? ` ${ct.arg}` : ''}` : loosenArg !== null ? `${LOOSEN_AUTO_WORK_VERB} ${loosenArg}` : title;
   const capped = !!ct?.truncated;
   // #gui-mcp-servers (Mika 2026-10-23): turning on an MCP server signs only its decision row, so the face would say
   // nothing about the server; its kernel lines (what runs, where, the shell, fetch and repo warnings) ARE the decision,
@@ -1405,7 +1414,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // Mika: a brokered card with no scoped key drops the kernel's "Always: any call of …" line too
   const noAlwaysLine = brokered && !(scoped === 'tool' && keys.includes('always'));
   const shownBody0 = mcpFace ? withoutLines(body, (l) => l === kLine || l.startsWith('Allow takes the root key') || (!!hashLine && l === hashLine)) : body;
-  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!taintLine && l === taintLine) || (!!wcLine && l === wcLine) || (!!wcWhy && l === wcWhy));
+  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!taintLine && l === taintLine) || (!!wcLine && l === wcLine) || (!!scopeLine && l === scopeLine) || (!!wcWhy && l === wcWhy));
   // C6'b2-2: a destructive tool's key shows the kernel's Always line as its visible note: not twice
   const alwaysOnFace = scoped === 'tool' && keys.includes('always') && !!toolScope?.destructive && !!toolScope.alwaysLine;
   const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody1, (l) => l.startsWith('Always: any call of ')) : shownBody1;
@@ -1439,7 +1448,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
       tag ? ' ' : null,
       tag ? h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag.text, tag.handle ? ' ' : null, tag.handle ? h(doc, 'span', { class: 'handle' }, tag.handle) : null) : null,
     ),
-    h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : [title])),
+    h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : loosenArg !== null ? [LOOSEN_AUTO_WORK_VERB, ' ', h(doc, 'code', { class: 'card-arg' }, loosenArg)] : [title])),
     kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
     taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
     capped ? h(doc, 'small', { class: 'meta card-arg-capped' }, `the command is longer than ${TITLE_ARG_MAX} characters: the kernel's card below`) : null,

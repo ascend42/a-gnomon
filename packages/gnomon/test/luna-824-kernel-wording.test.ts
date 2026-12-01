@@ -54,7 +54,7 @@ describe('#auto-work card and steer words (Luna 3, 4, §2)', () => {
 
 describe('Mika M6: the loosen-to-auto-work card', () => {
   it('names the folder, keeps the scope line (the two scopes ask different consent) and the full path', () => {
-    expect(autoWorkLoosenLines('/Users/me/code/billing', true, 'auto-edits')).toEqual(['Loosen billing to auto-work', AUTO_WORK_LOOSEN_LINE, 'scope: this session only · in /Users/me/code/billing', 'Allow needs Touch ID; deny or no answer keeps auto-edits']);
+    expect(autoWorkLoosenLines('/Users/me/code/billing', true, 'auto-edits')).toEqual(['Loosen to auto-work: billing', AUTO_WORK_LOOSEN_LINE, 'scope: this session only · in /Users/me/code/billing', 'Allow needs Touch ID; deny or no answer keeps auto-edits']);
     expect(autoWorkLoosenLines('/Users/me/code/billing', false, 'auto-edits')[2]).toBe('scope: every new session in this folder · in /Users/me/code/billing');
     expect(autoWorkLoosenLines(null, false, 'auto-edits').slice(0, 3)).toEqual(['Loosen this folder to auto-work', AUTO_WORK_LOOSEN_LINE, 'scope: every new session in this folder']);
   });

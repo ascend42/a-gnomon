@@ -2883,6 +2883,12 @@ export class SessionSupervisor {
     return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.stateOf(hsid));
   }
 
+  /** Mika S6 (#session-taint): a live session's taint for status.runModes.sessions[].tainted (the GUI's chip reads it). */
+  taintOf(hsid: string): { cause: string; at: string } | null {
+    const s = this.#sessions.get(hsid);
+    return s?.taint ? { cause: s.taint.cause, at: s.taint.at } : null;
+  }
+
   /**
    * 8.2:session-hide: whether a process may run for this hsid, for the hide's live check only. stateOf is unchanged
    * ('exited' there means the exit path is DONE: permits released, verbs closed; callers wait on it). Here:
@@ -2890,12 +2896,6 @@ export class SessionSupervisor {
    *   - Aegis I-2: 'exited' once the child process is gone, even before the queued exit path ran (DaemonChildren commits
    *     session.exited off that same exit).
    */
-  /** Mika S6 (#session-taint): a live session's taint for status.runModes.sessions[].tainted (the GUI's chip reads it). */
-  taintOf(hsid: string): { cause: string; at: string } | null {
-    const s = this.#sessions.get(hsid);
-    return s?.taint ? { cause: s.taint.cause, at: s.taint.at } : null;
-  }
-
   liveStateOf(hsid: string): string | null {
     const s = this.#sessions.get(hsid);
     if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
