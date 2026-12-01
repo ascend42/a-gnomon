@@ -31,8 +31,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 D4: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:437415fc…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73');
+  it('pins: clientApiId is sha256:0af73587…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:0af735877f9b2294c05bf79b3de76f5f92543950b771038d46da72629b89bbf5');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly D4 gives back the post-choice 8.2.4 id (sha256:0bdfbda8…)', () => {
@@ -152,7 +152,7 @@ describe('8.2.4 D4: closed payloads', () => {
     ok('file.reviewed', { repo: REPO, root: '/Users/x/repo', path: 'src/a.ts', postHash: H('c'), by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: H('f') });
     bad('file.reviewed', { repo: REPO, root: '/Users/x/repo', path: 'src/a.ts', postHash: H('c'), by: 'p:a1b2c3d4/me', cardId: CARD });
     bad('file.reviewed', { repo: REPO, root: '/Users/x/repo', path: 'src/a.ts', postHash: H('c'), by: 'p:a1b2c3d4/me@0123abcd', cardId: CARD, shownHash: H('f') });
-    ok('paradigm.reviewed', { repo: REPO, op: 'lore.record', id: 'L-2026-12-01-ascend-1', by: 'p:a1b2c3d4/me', cardId: CARD });
+    ok('paradigm.reviewed', { repo: REPO, op: 'lore.record', id: 'L-2026-12-01-ascend-1', by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: `sha256:${'d'.repeat(64)}` });
     ok('file.mark.retired', { repo: REPO, path: 'src/a.ts', postHash: H('c'), why: 'reverted' });
     bad('file.mark.retired', { repo: REPO, path: 'src/a.ts', postHash: H('c'), why: 'edited' });
   });
@@ -166,8 +166,10 @@ describe('8.2.4 D4: closed payloads', () => {
     bad('request.file.review', { items: [item, item], shownHash: H('f') });
     bad('request.file.review', { items: [{ ...item, diff: 'x' }], shownHash: H('f') });
     bad('request.file.review', { items: Array.from({ length: 257 }, (_, i) => ({ ...item, path: `f${i}` })), shownHash: H('f') });
-    ok('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record', id: 'L-1' }] });
-    bad('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record' }] });
+    bad('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record', id: 'L-1' }] }); // M3: shownHash required
+    ok('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record', id: 'L-1' }], shownHash: `sha256:${'d'.repeat(64)}` });
+    bad('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record', id: 'L-1' }], shownHash: 'nope' });
+    bad('request.paradigm.review', { items: [{ repo: REPO, op: 'lore.record' }], shownHash: `sha256:${'d'.repeat(64)}` });
   });
   it('status.sessions[].outside{netGuard}: closed; an arming guard may hold requests after Continue', () => {
     const ledger = { since: AT, intakes: 1, first: [], cards: 0, written: 0, steers: 0, choice: 'continue', rewind: 'available' };

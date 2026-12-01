@@ -1323,7 +1323,8 @@
       "op",
       "id",
       "by",
-      "cardId"
+      "cardId",
+      "shownHash"
     ],
     "file.mark.retired": [
       "repo",
@@ -1339,7 +1340,8 @@
       "shownHash"
     ],
     "request.paradigm.review": [
-      "items"
+      "items",
+      "shownHash"
     ],
     "mcp.outside.mark": [
       "id",

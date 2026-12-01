@@ -191,7 +191,16 @@ export async function fileMarksRequest(d: FileReviewDeps, asker: Omit<ReviewAske
   for (const m of d.marks.list(repo)) files.push(await shownOf(d, m));
   // founder ruling (8.2.4 gaps): each Paradigm entry's text, so the human reads it before marking it reviewed
   const paradigm = d.marks.paradigmList(repo).map((e) => ({ ...e, ...paradigmTextOf(e.idKnown ? d.marks.rootOf(e.hsid) : null, e.id, e.idKnown, d.paradigmFile) }));
-  return { files, paradigm, shownHash: shownHashOf(files) };
+  return { files, paradigm, shownHash: shownHashOf(files), paradigmShownHash: paradigmShownHashOf(paradigm) };
+}
+
+/**
+ * Aegis 8.2.4 M3: the hash that binds a Paradigm review to the entries as shown: sha256 of the sorted
+ * [repo, op, id, text body or null, textWhy or null] rows (the GUI computes the same over what it displayed).
+ */
+export function paradigmShownHashOf(entries: ReadonlyArray<{ repo: string | null; op: string; id: string; text?: { body: string } ; textWhy?: string }>): string {
+  const rows = entries.map((e) => [e.repo, e.op, e.id, e.text?.body ?? null, e.text ? null : (e.textWhy ?? null)] as const).sort((a, b) => (`${a[0]}\u0000${a[1]}\u0000${a[2]}` < `${b[0]}\u0000${b[1]}\u0000${b[2]}` ? -1 : 1));
+  return sha(JSON.stringify(rows));
 }
 
 /** Entry files are read up to this many bytes (the text is then capped at PARADIGM_TEXT_MAX code points). */
@@ -307,21 +316,31 @@ export async function fileReviewRequest(d: FileReviewDeps, asker: ReviewAsker, p
 /** ^file-review-gate: request.paradigm.review{items} — Paradigm entries (an id-unknown write: id = its writer's hsid). */
 export async function paradigmReviewRequest(d: FileReviewDeps, asker: ReviewAsker, payload: unknown): Promise<Record<string, unknown>> {
   const by = human(asker, 'request.paradigm.review');
-  if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items') || !Array.isArray(payload.items)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.paradigm.review takes {items}');
-  const row = { items: payload.items };
+  if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items' && k !== 'shownHash') || !Array.isArray(payload.items) || typeof payload.shownHash !== 'string') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.paradigm.review takes {items, shownHash}');
+  const row = { items: payload.items, shownHash: payload.shownHash };
   const errs = validateKindPayload('request.paradigm.review', row);
   if (errs.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.paradigm.review: ${errs.slice(0, 3).join('; ')}`);
   const items = payload.items as Array<{ repo: string; op: string; id: string }>;
   const live = d.marks.paradigmList();
+  // Aegis 8.2.4 M3: each entry's text is read again now; the list must give the shownHash the human was shown
+  const shown: Array<{ repo: string; op: string; id: string; text?: { body: string }; textWhy?: string }> = [];
   for (const it of items) {
-    if (!live.some((w) => w.op === it.op && w.id === it.id)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `not a live Paradigm mark: ${it.id}`, { why: 'not-live', id: it.id });
+    const w = live.find((x) => x.op === it.op && x.id === it.id);
+    if (!w) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `not a live Paradigm mark: ${it.id}`, { why: 'not-live', id: it.id });
+    shown.push({ repo: it.repo, op: it.op, id: it.id, ...paradigmTextOf(w.idKnown ? d.marks.rootOf(w.hsid) : null, w.id, w.idKnown, d.paradigmFile) });
   }
+  const shownHash = payload.shownHash;
+  if (paradigmShownHashOf(shown) !== shownHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', 'Not reviewed: an entry changed since it was shown', { why: 'changed-since-shown' });
   await d.append('request.paradigm.review', row, { connId: asker.connId });
-  const shownHash = sha(JSON.stringify(items.map((i) => [i.repo, i.op, i.id]).sort()));
-  const lines = [items.length === 1 ? `Review ${items[0]!.id}` : `Review ${items.length} Paradigm entries`, "written after outside text · once reviewed, reading entries won't bring the outside text in"];
+  const unshown = shown.filter((e) => !e.text).length;
+  const lines = [
+    items.length === 1 ? `Review ${items[0]!.id}` : `Review ${items.length} Paradigm entries`,
+    "written after outside text · once reviewed, reading entries won't bring the outside text in",
+    ...(unshown ? [unshown === 1 && items.length === 1 ? "Its text can't be shown: the write named no entry Gnomon can read" : `${unshown} of them can't be shown: the write named no entry Gnomon can read`] : []),
+  ];
   const { cardId } = await d.confirm(asker.decide, { shownHash, lines, requestedBy: by, op: 'paradigm-review' });
   for (const it of items) {
-    const p = { repo: it.repo, op: it.op, id: it.id, by, cardId };
+    const p = { repo: it.repo, op: it.op, id: it.id, by, cardId, shownHash };
     await d.append('paradigm.reviewed', p, { connId: asker.connId });
     d.marks.apply('paradigm.reviewed', p);
   }

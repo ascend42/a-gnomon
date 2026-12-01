@@ -27,6 +27,8 @@ export function withoutGaps824Delta(d: any): any {
   if (rf['session.inject']) delete rf['session.inject'].toolUseId;
   const kp = ev['x-gnomon-kind-payloads'];
   for (const k of ['checkpoint.reviewed', 'request.session.reset']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'reviewed');
+  // Aegis 8.2.4 M3 (folded into the gaps move): the Paradigm review binds the text as shown
+  for (const k of ['paradigm.reviewed', 'request.paradigm.review']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'shownHash');
   const opt = d.desk.optionalPayloadKeys;
   delete opt['checkpoint.reviewed'];
   if (opt['request.session.reset']) opt['request.session.reset'] = opt['request.session.reset'].filter((x: string) => x !== 'reviewed');

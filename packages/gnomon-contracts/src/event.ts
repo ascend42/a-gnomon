@@ -785,11 +785,11 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'net.window': Object.freeze(['hsid', 'toolUseId', 'host', 'phase']),
   'net.run': Object.freeze(['phase', 'hsid', 'argvHash', 'cardId', 'exitCode', 'ms']),
   'file.reviewed': Object.freeze(['repo', 'root', 'path', 'postHash', 'by', 'cardId', 'shownHash']),
-  'paradigm.reviewed': Object.freeze(['repo', 'op', 'id', 'by', 'cardId']),
+  'paradigm.reviewed': Object.freeze(['repo', 'op', 'id', 'by', 'cardId', 'shownHash']),
   'file.mark.retired': Object.freeze(['repo', 'path', 'postHash', 'why']),
   'request.file.marks': Object.freeze(['repo']),
   'request.file.review': Object.freeze(['items', 'shownHash']),
-  'request.paradigm.review': Object.freeze(['items']),
+  'request.paradigm.review': Object.freeze(['items', 'shownHash']),
   'mcp.outside.mark': Object.freeze(['id', 'outside', 'why', 'launchHash', 'textHash', 'pluginVersion']),
   'mcp.pin.changed': Object.freeze(['serverId', 'was', 'now']),
   'request.session.outside': Object.freeze(['hsid']),
@@ -2198,6 +2198,8 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('id' in v) c.str('id', v.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
       if ('by' in v) c.str('by', v.by, PRINCIPAL_ID_PATTERN, 'a local principal (the human)');
       if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID> (the presence card)');
+      // Aegis 8.2.4 M3: the entries' text as shown (paradigmShownHashOf)
+      if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the entries and text the human was shown)');
       break;
     case 'file.mark.retired':
       if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
@@ -2218,6 +2220,7 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
         if ('op' in r) c.str(`${p}/op`, r.op, PARADIGM_OP_PATTERN, 'a Paradigm op name');
         if ('id' in r) c.str(`${p}/id`, r.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
       });
+      if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the entries and text the human was shown)');
       break;
     case 'mcp.outside.mark':
       if ('id' in v) c.str('id', v.id, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');

@@ -101,7 +101,7 @@ components:
       The 8.2.4 gaps contract (the last 8.2.4 contract move: the kernel gaps D4–D7 left),
       folded into the same 8.2.4:approvals move:
       sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4 ->
-      sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73.
+      sha256:0af735877f9b2294c05bf79b3de76f5f92543950b771038d46da72629b89bbf5.
       approval.auto{guarded?: true} (D7: a tainted session's pass at netGuard on;
       APPROVAL_AUTO_GUARDED_MODE_REFS, descriptor approvalAuto.guarded);
       session.intake{src:file{op, id, via:'paradigm'}} for a Paradigm-id hit (no path or

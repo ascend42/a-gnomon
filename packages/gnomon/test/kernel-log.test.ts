@@ -442,11 +442,11 @@ describe('#kernel-log labels (L6, §9.1, G-LOG-09)', () => {
       ['net.window', { hsid: HSID, toolUseId: 'toolu_01Ab', host: 'example.com', phase: 'opened' }],
       ['net.run', { phase: 'ran', hsid: HSID, argvHash: H, cardId: CARD, exitCode: 0, ms: 10 }],
       ['file.reviewed', { repo: H, root: '/Users/x/repo', path: 'src/a.ts', postHash: H, by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: H }],
-      ['paradigm.reviewed', { repo: H, op: 'lore.record', id: 'L-1', by: 'p:a1b2c3d4/me', cardId: CARD }],
+      ['paradigm.reviewed', { repo: H, op: 'lore.record', id: 'L-1', by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: H }],
       ['file.mark.retired', { repo: H, path: 'src/a.ts', postHash: H, why: 'deleted' }],
       ['request.file.marks', { repo: H }],
       ['request.file.review', { items: [{ repo: H, root: '/Users/x/repo', path: 'src/a.ts', postHash: H }], shownHash: H }],
-      ['request.paradigm.review', { items: [{ repo: H, op: 'lore.record', id: 'L-1' }] }],
+      ['request.paradigm.review', { items: [{ repo: H, op: 'lore.record', id: 'L-1' }], shownHash: `sha256:${'d'.repeat(64)}` }],
       // the C4 writer's keys stay valid; D5 adds repo, root and the sweep tool
       ['file.written', { hsid: HSID, path: 'src/a.ts', tool: 'sweep', postHash: H, tainted: true, repo: H, root: '/Users/x/repo' }],
     ];
