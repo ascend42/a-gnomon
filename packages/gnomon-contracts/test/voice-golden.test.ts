@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLIENT_API_DESCRIPTOR, CLIENT_API_ID, computeClientApiId, KIT_ID, STATUS_RESERVED_FIELDS, VOICE_ALLOWLIST, VOICE_CLOSED_VALUES, VOICE_DISARM_REASONS } from '../src/index.js';
 
-const GOLDEN_CLIENT_API_ID = 'sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51';
+const GOLDEN_CLIENT_API_ID = 'sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8';
 
 describe('voice golden: clientApiId is unchanged by every voice slice', () => {
   it('CLIENT_API_ID equals the pre-voice literal and recomputes to it', () => {

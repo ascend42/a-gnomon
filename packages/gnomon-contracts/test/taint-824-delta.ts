@@ -8,7 +8,11 @@
  *   - the card kinds outside-text and session-reset,
  *   - session.open{resetFrom}, status.sessions[].outside and the outsideText descriptor key,
  *   - C5 (#outside-text-choice): the card decisions rewind and checkpoint (CARD_DECISIONS; continue already existed),
- *     outsideText.prompt{decisions, voiceDecisions, held, ledger.optionalKeys, ledger.rewindWhys} (inside outsideText).
+ *     outsideText.prompt{decisions, voiceDecisions, held, ledger.optionalKeys, ledger.rewindWhys} (inside outsideText),
+ *   - D4 (arky-d4-plan §7): the cause inherited-file; the kinds session.netguard, net.refused, net.window, net.run,
+ *     file.reviewed, paradigm.reviewed, file.mark.retired and the request kinds request.file.marks, request.file.review,
+ *     request.paradigm.review; and, inside the arc's own keys (file.written, outsideText), file.written{repo, root,
+ *     tool:'sweep'}, src kind file, ledger netGuard and outsideText{netGuard, marks}.
  * Removing it gives back the 8.2.4:approvals id as it stood before the taint arc (sha256:cb783a06…), so this delta is
  * the taint arc and nothing else. withoutApprovals824Delta strips it first.
  */
@@ -27,9 +31,20 @@ const NEW_KINDS = [
   'request.session.outside',
   'request.session.reset',
   'request.mcp.outside',
+  // D4
+  'session.netguard',
+  'net.refused',
+  'net.window',
+  'net.run',
+  'file.reviewed',
+  'paradigm.reviewed',
+  'file.mark.retired',
+  'request.file.marks',
+  'request.file.review',
+  'request.paradigm.review',
 ];
 export const TAINT_824_NEW_KINDS: readonly string[] = Object.freeze([...NEW_KINDS]);
-export const TAINT_824_NEW_CAUSES: readonly string[] = Object.freeze(['bash-network', 'mcp-outside', 'plugin-skill']);
+export const TAINT_824_NEW_CAUSES: readonly string[] = Object.freeze(['bash-network', 'mcp-outside', 'plugin-skill', 'inherited-file']);
 export const TAINT_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['outside-text', 'session-reset']);
 /** C5: the card decisions the arc added (array values only: other keys named rewind or checkpoint are not touched). */
 export const TAINT_824_NEW_DECISIONS: readonly string[] = Object.freeze(['rewind', 'checkpoint']);

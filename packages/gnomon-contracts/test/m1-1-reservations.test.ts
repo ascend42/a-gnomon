@@ -266,7 +266,7 @@ const COVERAGE: Record<string, Entry> = {
 // Moved again by 8.0:local-lane (TD-2026-10-27-833 slice C6'a1: session.mcp, descriptor sessionMcp): was sha256:f2b45e1b…156a.
 // Moved again by 8.0:local-lane (Aegis C6'a1 L1: session.mcp fit disabled): was sha256:58e12025…e405.
 // Moved again by 8.0:local-lane (TD-2026-10-28-956 / -969 slice C6'a2-3: tool.result.sent policy once, descriptor toolResult.sentPolicies): was sha256:ef710386…e6c3.
-const PINNED_CLIENT_API_ID = 'sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51';
+const PINNED_CLIENT_API_ID = 'sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8';
 
 const EXPECTED_GAPS = ['permit.log', 'brief:v1', 'cowork.msg:v1', 'gnomon-link:v1', 'linkApiId'];
 
@@ -632,7 +632,11 @@ describe('event labels and payload docs (round 2)', () => {
       // 8.2.4 taint arc: src carries the search query (top-level redaction labels the whole src); the reset's notes; a written path
       'session.intake': { src: 'sensitive' },
       'request.session.reset': { notes: 'sensitive' },
-      'file.written': { path: 'sensitive' },
+      'file.written': { path: 'sensitive', root: 'sensitive' },
+      // 8.2.4 D4: mark paths and roots, and the review request's items (paths)
+      'file.reviewed': { path: 'sensitive', root: 'sensitive' },
+      'file.mark.retired': { path: 'sensitive' },
+      'request.file.review': { items: 'sensitive' },
     });
   });
   it('incident kinds carry no free-text field, so no sensitive field label is needed', () => {

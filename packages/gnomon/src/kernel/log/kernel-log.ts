@@ -2236,6 +2236,10 @@ const APPROVALS_824_CLOSED: ReadonlySet<string> = new Set([
   // and the human's request rows; no row carries a full URL or page text (contracts validateKindPayload)
   'session.intake', 'taint.choice', 'rewind.anchor', 'rewind.refused', 'session.reset', 'checkpoint.written', 'checkpoint.reviewed',
   'file.written', 'paradigm.written', 'mcp.outside.mark', 'mcp.pin.changed', 'request.session.outside', 'request.session.reset', 'request.mcp.outside',
+  // 8.2.4 D4 (arky-d4-plan §7): the net guard, its refusals, windows and gnomon_run (hash-only), mark review and retirement,
+  // and the human's mark and review requests (hashes, closed values, DNS names and repo-relative paths only)
+  'session.netguard', 'net.refused', 'net.window', 'net.run', 'file.reviewed', 'paradigm.reviewed', 'file.mark.retired',
+  'request.file.marks', 'request.file.review', 'request.paradigm.review',
 ]);
 
 function checkPayload(kind: string, payload: unknown): void {

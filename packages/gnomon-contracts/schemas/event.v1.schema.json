@@ -83,6 +83,8 @@
     "decay.writeback",
     "detector.event",
     "digest.consumed",
+    "file.mark.retired",
+    "file.reviewed",
     "file.written",
     "flow.event",
     "gate-class.decided",
@@ -179,6 +181,9 @@
     "model.fallback.requested",
     "model.probe",
     "model.repair",
+    "net.refused",
+    "net.run",
+    "net.window",
     "neurons.event",
     "offer.decided",
     "offer.kept",
@@ -190,6 +195,7 @@
     "oracle.run",
     "paradigm.dimension.exported",
     "paradigm.event",
+    "paradigm.reviewed",
     "paradigm.written",
     "permit.deny",
     "permit.grant",
@@ -198,6 +204,8 @@
     "permit.reserve",
     "request.brief.send",
     "request.cowork.allow",
+    "request.file.marks",
+    "request.file.review",
     "request.grant",
     "request.grant.standing",
     "request.grant.standing.revoke",
@@ -215,6 +223,7 @@
     "request.mode.set",
     "request.offer.decide",
     "request.offer.mute",
+    "request.paradigm.review",
     "request.presence.mode",
     "request.session.hide",
     "request.session.model",
@@ -248,6 +257,7 @@
     "session.mcp",
     "session.memory",
     "session.model",
+    "session.netguard",
     "session.open",
     "session.orphaned",
     "session.refused",
@@ -355,6 +365,8 @@
     "contract.review.restarted": "M1.1:P8-D86-D88",
     "contract.review.returned": "M1.1:P8-D86-D88",
     "daemon.log.quarantined": "M1.4:P8-D89",
+    "file.mark.retired": "8.2.4:approvals",
+    "file.reviewed": "8.2.4:approvals",
     "file.written": "8.2.4:approvals",
     "git.verb": "8.0:git-verbs",
     "grant.standing": "8.0:TD-2026-10-20-086",
@@ -405,16 +417,22 @@
     "mcp.pin.changed": "8.2.4:approvals",
     "merge.ref.rewritten": "M1.1:P8-D86-D88",
     "merge.reverted": "M1.1:P8-D86-D88",
+    "net.refused": "8.2.4:approvals",
+    "net.run": "8.2.4:approvals",
+    "net.window": "8.2.4:approvals",
     "offer.decided": "8.0:TD-2026-10-20-812",
     "offer.kept": "8.0:TD-2026-10-20-812",
     "offer.muted": "8.0:TD-2026-10-20-812",
     "offer.retired": "8.0:T-2026-10-21-008",
     "offer.shown": "8.0:TD-2026-10-20-812",
     "offer.suppressed": "8.0:T-2026-10-21-006",
+    "paradigm.reviewed": "8.2.4:approvals",
     "paradigm.written": "8.2.4:approvals",
     "permit.reattributed": "8.0:P8-D98",
     "request.brief.send": "M1.1:P8-R9",
     "request.cowork.allow": "M1.1:P8-R9",
+    "request.file.marks": "8.2.4:approvals",
+    "request.file.review": "8.2.4:approvals",
     "request.grant": "M1.1:P8-D58",
     "request.grant.standing": "8.0:TD-2026-10-20-086",
     "request.grant.standing.revoke": "8.0:TD-2026-10-20-086",
@@ -432,6 +450,7 @@
     "request.mode.set": "M1.1:P8-D86-D88",
     "request.offer.decide": "8.0:TD-2026-10-20-812",
     "request.offer.mute": "8.0:TD-2026-10-20-812",
+    "request.paradigm.review": "8.2.4:approvals",
     "request.presence.mode": "8.2:click",
     "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
@@ -453,6 +472,7 @@
     "session.mcp": "8.0:local-lane",
     "session.memory": "8.0:local-lane",
     "session.model": "8.0:model-switch",
+    "session.netguard": "8.2.4:approvals",
     "session.renamed": "8.0:session-rename",
     "session.reset": "8.2.4:approvals",
     "skill.run": "8.0:local-lane",
@@ -1235,13 +1255,75 @@
       "path",
       "tool",
       "postHash",
-      "tainted"
+      "tainted",
+      "repo",
+      "root"
     ],
     "paradigm.written": [
       "hsid",
       "op",
       "id",
       "tainted"
+    ],
+    "session.netguard": [
+      "hsid",
+      "state",
+      "profileHash",
+      "proxyPort",
+      "why"
+    ],
+    "net.refused": [
+      "hsid",
+      "host",
+      "by",
+      "why",
+      "count"
+    ],
+    "net.window": [
+      "hsid",
+      "toolUseId",
+      "host",
+      "phase"
+    ],
+    "net.run": [
+      "phase",
+      "hsid",
+      "argvHash",
+      "cardId",
+      "exitCode",
+      "ms"
+    ],
+    "file.reviewed": [
+      "repo",
+      "root",
+      "path",
+      "postHash",
+      "by",
+      "cardId",
+      "shownHash"
+    ],
+    "paradigm.reviewed": [
+      "repo",
+      "op",
+      "id",
+      "by",
+      "cardId"
+    ],
+    "file.mark.retired": [
+      "repo",
+      "path",
+      "postHash",
+      "why"
+    ],
+    "request.file.marks": [
+      "repo"
+    ],
+    "request.file.review": [
+      "items",
+      "shownHash"
+    ],
+    "request.paradigm.review": [
+      "items"
     ],
     "mcp.outside.mark": [
       "id",

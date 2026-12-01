@@ -431,6 +431,33 @@ describe('#kernel-log labels (L6, §9.1, G-LOG-09)', () => {
     const web = { ...good[0]![1], cause: 'web-fetch', tool: 'WebFetch', src: { kind: 'web', host: 'https://example.com/a', urlHash: H } };
     expect((await rejection(log.append({ kind: 'session.intake', principal: KERNEL, session: HSID, payload: web }))).reason).toBe('bad-payload');
   });
+
+  it('8.2.4 D4: the net guard, net rows, mark review and retirement and the review requests are closed at append', async () => {
+    const log = openLog(tmpHome());
+    const H = sha256Tagged('x');
+    const CARD = 'card:01JABCDEFGHJKMNPQRSTVWXYZ1';
+    const good: Array<[string, Record<string, unknown>]> = [
+      ['session.netguard', { hsid: HSID, state: 'on', profileHash: H, proxyPort: 51234 }],
+      ['net.refused', { hsid: HSID, host: 'example.com', by: 'child', why: 'not-allowed', count: 2 }],
+      ['net.window', { hsid: HSID, toolUseId: 'toolu_01Ab', host: 'example.com', phase: 'opened' }],
+      ['net.run', { phase: 'ran', hsid: HSID, argvHash: H, cardId: CARD, exitCode: 0, ms: 10 }],
+      ['file.reviewed', { repo: H, root: '/Users/x/repo', path: 'src/a.ts', postHash: H, by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: H }],
+      ['paradigm.reviewed', { repo: H, op: 'lore.record', id: 'L-1', by: 'p:a1b2c3d4/me', cardId: CARD }],
+      ['file.mark.retired', { repo: H, path: 'src/a.ts', postHash: H, why: 'deleted' }],
+      ['request.file.marks', { repo: H }],
+      ['request.file.review', { items: [{ repo: H, root: '/Users/x/repo', path: 'src/a.ts', postHash: H }], shownHash: H }],
+      ['request.paradigm.review', { items: [{ repo: H, op: 'lore.record', id: 'L-1' }] }],
+      // the C4 writer's keys stay valid; D5 adds repo, root and the sweep tool
+      ['file.written', { hsid: HSID, path: 'src/a.ts', tool: 'sweep', postHash: H, tainted: true, repo: H, root: '/Users/x/repo' }],
+    ];
+    for (const [kind, payload] of good) expect((await ev(log, { kind, principal: KERNEL, session: HSID, payload })).kind).toBe(kind);
+    expect((await ev(log, { kind: 'net.run', principal: KERNEL, session: HSID, payload: good[3]![1] })).sensitivity).toBe('sensitive');
+    for (const [kind, payload] of good) {
+      expect((await rejection(log.append({ kind, principal: KERNEL, session: HSID, payload: { ...payload, text: 'page text' } }))).reason).toBe('bad-payload');
+    }
+    const url = { ...good[1]![1], host: 'https://example.com/a' };
+    expect((await rejection(log.append({ kind: 'net.refused', principal: KERNEL, session: HSID, payload: url }))).reason).toBe('bad-payload');
+  });
 });
 
 describe('#kernel-log read projection (§9.3, ~ample-internal-logs)', () => {

@@ -41,6 +41,8 @@ export const TAINT_CAUSE_WORDS: Readonly<Record<TaintCause, { sentence: string; 
   'bash-network': { sentence: 'This session read outside text{t}', noun: 'outside text' },
   'mcp-outside': { sentence: 'This session read outside text{t}', noun: 'outside text' },
   'plugin-skill': { sentence: 'This session read outside text{t}', noun: 'outside text' },
+  // 8.2.4 D4 (contract move only): the unknown-cause words until the GUI chunk (D9) brings Luna's
+  'inherited-file': { sentence: 'This session read outside text{t}', noun: 'outside text' },
 });
 const UNKNOWN_CAUSE = { sentence: 'This session read outside text{t}', noun: 'outside text' };
 

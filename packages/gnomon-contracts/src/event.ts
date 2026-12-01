@@ -14,7 +14,7 @@
 
 import { Checker, ISO_DATE_TIME, SHA256_TAGGED, type ValidateOptions } from './internal.js';
 import { ID_PATTERNS, HSID_PATTERN, KEY_ID_PATTERN, REPO_SCOPE_PATTERN, CONTRACT_ID_PATTERN, TURN_ID_PATTERN } from './ids.js';
-import { ANY_PRINCIPAL_PATTERN, DEVICE_ID_PATTERN } from './principal.js';
+import { ANY_PRINCIPAL_PATTERN, DEVICE_ID_PATTERN, PRINCIPAL_ID_PATTERN } from './principal.js';
 import { validateRefV1 } from './ref.js';
 import { CLICK_ARMED_VIAS, CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS } from './card.js';
 import { isClaudeModel } from './claude-model.js';
@@ -49,8 +49,10 @@ export const SESSION_TAINTS = ['none', 'peer', 'peer-teammate'] as const;
  *   bash-network       a Bash result of a network class (NET_CLASSES: gh-read, http-client, git-remote, pkg-registry)
  *   mcp-outside        a tool result of a third-party MCP server marked outside (yes) or not marked (unknown)
  *   plugin-skill       a Claude-lane Skill of a third-party plugin
+ * 8.2.4 D4 (arky-d4-plan §4, same reservation):
+ *   inherited-file     a read of a file (or Paradigm entry) a tainted session wrote and nobody has reviewed (a live mark)
  */
-export const TAINT_CAUSES = ['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template', 'bash-network', 'mcp-outside', 'plugin-skill'] as const;
+export const TAINT_CAUSES = ['web-fetch', 'web-search', 'peer-handoff', 'loop-origin', 'inherited', 'local-tool-result', 'skill-template', 'bash-network', 'mcp-outside', 'plugin-skill', 'inherited-file'] as const;
 export type TaintCause = (typeof TAINT_CAUSES)[number];
 
 /**
@@ -126,6 +128,10 @@ const RULE_REKEY = '8.2:rule-rekey' as const;
  * rewind.anchor, rewind.refused, session.reset, checkpoint.written, checkpoint.reviewed, file.written,
  * paradigm.written, mcp.outside.mark, mcp.pin.changed, the request kinds request.session.outside,
  * request.session.reset, request.mcp.outside, session.open{resetFrom} and status.sessions[].outside.
+ * 8.2.4 D4 (arky-d4-plan §7, same reservation): the cause inherited-file and session.intake{src.kind:'file'}, the kinds
+ * session.netguard, net.refused, net.window, net.run, file.reviewed, paradigm.reviewed, file.mark.retired, the request
+ * kinds request.file.marks, request.file.review, request.paradigm.review, file.written{repo?, root?, tool:'sweep'} and
+ * status.sessions[].outside{netGuard?}.
  */
 const APPROVALS_824 = '8.2.4:approvals' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
@@ -391,7 +397,14 @@ const TABLE: Row[] = [
   // outside text (session.tainted stays the transition record). src is closed by kind (INTAKE_SRC_KINDS): a host and a
   // url hash, never a full URL; never page text. src is a sensitive FIELD (a search query rides in it).
   // session.reset{fromHsid, toHsid, via, anchor?, seedHash?} — a reset session (rewind or checkpoint) replaced fromHsid.
-  ['session', 'kernel', 'intake reset', APPROVALS_824],
+  // session.netguard{hsid, state, profileHash?, proxyPort?, why?} (D4) — the no-network guard of a tainted session: arming,
+  // then on (the guarded profile's hash and the proxy port) or failed (why); off (why?) when it stands down.
+  ['session', 'kernel', 'intake reset netguard', APPROVALS_824],
+  // ── 8.2.4 D4 (arky-d4-plan §2, §7; under 8.2.4:approvals) ──
+  // net.refused{hsid, host, by, why, count} — the session proxy refused a CONNECT (aggregated per host and by, per minute);
+  // net.window{hsid, toolUseId, host, phase} — a WebFetch window for one host; net.run{phase, hsid, argvHash, cardId?,
+  // exitCode?, ms?} — the gnomon_run verb, HASH-ONLY like work.check (never argv text or output). A host is a DNS name.
+  ['net', 'kernel', 'refused window run', APPROVALS_824],
   // taint.choice{hsid, choice, via, cardId?} — the human's one choice on outside text: continue, rewind or checkpoint.
   ['taint', 'kernel', 'choice', APPROVALS_824],
   // rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} — the clean point frozen at the first intake (absent
@@ -400,14 +413,18 @@ const TABLE: Row[] = [
   // checkpoint.written{hsid, hash, bytes} / checkpoint.reviewed{hsid, seedHash, edited, flagged} — HASH-ONLY, sensitive.
   ['checkpoint', 'kernel', 'written reviewed', APPROVALS_824],
   // file.written{hsid, path, tool, postHash, tainted} / paradigm.written{hsid, op, id?, tainted} — recorded only (D4 slot).
-  ['file', 'kernel', 'written', APPROVALS_824],
-  ['paradigm', 'kernel', 'written', APPROVALS_824],
+  // D4: file.written gains repo?, root? and tool 'sweep'. file.reviewed{repo, root, path, postHash, by, cardId, shownHash}
+  // and paradigm.reviewed{repo, op, id, by, cardId} — the human reviewed a mark; file.mark.retired{repo, path, postHash,
+  // why} — the kernel retired a mark (reverted to its pre-taint content, or deleted). Paths are repo-relative, never content.
+  ['file', 'kernel', 'written reviewed mark.retired', APPROVALS_824],
+  ['paradigm', 'kernel', 'written reviewed', APPROVALS_824],
   // mcp.outside.mark{id, outside, why, launchHash?, textHash?, pluginVersion?} — a server's outside-text mark, folded like
   // TrustBook (kernel-signed only). mcp.pin.changed{serverId, was, now} — a server's instructions text hash changed.
   ['mcp', 'kernel', 'outside.mark pin.changed', APPROVALS_824],
   // request.session.outside{hsid} (the full ledger), request.session.reset{hsid, via, notes?, include?, shownHash?},
   // request.mcp.outside{id, op} — the human's asks, written by the kernel on a first-party human connection.
-  ['request', 'kernel', 'session.outside session.reset mcp.outside', APPROVALS_824],
+  // D4: request.file.marks{repo?} (list live marks), request.file.review{items, shownHash}, request.paradigm.review{items}.
+  ['request', 'kernel', 'session.outside session.reset mcp.outside file.marks file.review paradigm.review', APPROVALS_824],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -434,6 +451,8 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   // 8.2.4 taint arc: checkpoint rows are hash-only digests of model and human text (the checkpoint and its seed)
   'checkpoint.written': 'sensitive',
   'checkpoint.reviewed': 'sensitive',
+  // 8.2.4 D4: the gnomon_run argv digest is of model-chosen arguments (work.check precedent)
+  'net.run': 'sensitive',
 };
 
 /** Field-level labels stricter than the event's (§9.1 / §9.3 redaction matrix). */
@@ -477,7 +496,11 @@ const FIELD_LABELS: Record<string, Record<string, Sensitivity>> = {
   // the reviewed checkpoint notes are model and human text (the commit row is hash-only, checkpoint.reviewed)
   'request.session.reset': { notes: 'sensitive' },
   // a written file's path is project detail (approval.auto precedent)
-  'file.written': { path: 'sensitive' },
+  'file.written': { path: 'sensitive', root: 'sensitive' },
+  // 8.2.4 D4: mark paths and roots are project detail, as file.written's (net.* hosts are DNS names: normal)
+  'file.reviewed': { path: 'sensitive', root: 'sensitive' },
+  'file.mark.retired': { path: 'sensitive' },
+  'request.file.review': { items: 'sensitive' },
 };
 
 function build(): Readonly<Record<string, EventKindSpec>> {
@@ -742,8 +765,19 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // hash-only (never the checkpoint text)
   'checkpoint.written': Object.freeze(['hsid', 'hash', 'bytes']),
   'checkpoint.reviewed': Object.freeze(['hsid', 'seedHash', 'edited', 'flagged']),
-  'file.written': Object.freeze(['hsid', 'path', 'tool', 'postHash', 'tainted']),
+  'file.written': Object.freeze(['hsid', 'path', 'tool', 'postHash', 'tainted', 'repo', 'root']),
   'paradigm.written': Object.freeze(['hsid', 'op', 'id', 'tainted']),
+  // 8.2.4 D4: closed; hashes, closed values, DNS names and repo-relative paths only (never content, argv text or a URL)
+  'session.netguard': Object.freeze(['hsid', 'state', 'profileHash', 'proxyPort', 'why']),
+  'net.refused': Object.freeze(['hsid', 'host', 'by', 'why', 'count']),
+  'net.window': Object.freeze(['hsid', 'toolUseId', 'host', 'phase']),
+  'net.run': Object.freeze(['phase', 'hsid', 'argvHash', 'cardId', 'exitCode', 'ms']),
+  'file.reviewed': Object.freeze(['repo', 'root', 'path', 'postHash', 'by', 'cardId', 'shownHash']),
+  'paradigm.reviewed': Object.freeze(['repo', 'op', 'id', 'by', 'cardId']),
+  'file.mark.retired': Object.freeze(['repo', 'path', 'postHash', 'why']),
+  'request.file.marks': Object.freeze(['repo']),
+  'request.file.review': Object.freeze(['items', 'shownHash']),
+  'request.paradigm.review': Object.freeze(['items']),
   'mcp.outside.mark': Object.freeze(['id', 'outside', 'why', 'launchHash', 'textHash', 'pluginVersion']),
   'mcp.pin.changed': Object.freeze(['serverId', 'was', 'now']),
   'request.session.outside': Object.freeze(['hsid']),
@@ -779,6 +813,11 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'paradigm.written': Object.freeze(['id']),
   'mcp.outside.mark': Object.freeze(['launchHash', 'textHash', 'pluginVersion']),
   'request.session.reset': Object.freeze(['notes', 'include', 'shownHash']),
+  // 8.2.4 D4: file.written{repo, root} are optional until the D5 writer fills them (the C4 writer leaves them out)
+  'file.written': Object.freeze(['repo', 'root']),
+  'session.netguard': Object.freeze(['profileHash', 'proxyPort', 'why']),
+  'net.run': Object.freeze(['cardId', 'exitCode', 'ms']),
+  'request.file.marks': Object.freeze(['repo']),
 });
 
 /** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
@@ -863,8 +902,10 @@ export type NetClass = (typeof NET_CLASSES)[number];
  *   bash    {kind, class, host?}           a NET_CLASSES value and, when the classifier found one, the host
  *   skill   {kind, plugin, skill}          a third-party plugin's skill
  *   peer    {kind, from}                   the peer principal that sent into the session
+ *   file    {kind, repo, path, markHash, via, fromHsid?}  (8.2.4 D4) a read of a live mark: the repo key, the
+ *           repo-relative path (never content), the mark's postHash, how it was read (FILE_INTAKE_VIAS), and the writer
  */
-export const INTAKE_SRC_KINDS = ['web', 'search', 'mcp', 'bash', 'skill', 'peer'] as const;
+export const INTAKE_SRC_KINDS = ['web', 'search', 'mcp', 'bash', 'skill', 'peer', 'file'] as const;
 export type IntakeSrcKind = (typeof INTAKE_SRC_KINDS)[number];
 const INTAKE_SRC_KEYS: Readonly<Record<IntakeSrcKind, { keys: readonly string[]; optional: readonly string[] }>> = Object.freeze({
   web: { keys: ['kind', 'host', 'urlHash'], optional: [] },
@@ -873,6 +914,7 @@ const INTAKE_SRC_KEYS: Readonly<Record<IntakeSrcKind, { keys: readonly string[];
   bash: { keys: ['kind', 'class', 'host'], optional: ['host'] },
   skill: { keys: ['kind', 'plugin', 'skill'], optional: [] },
   peer: { keys: ['kind', 'from'], optional: [] },
+  file: { keys: ['kind', 'repo', 'path', 'markHash', 'via', 'fromHsid'], optional: ['fromHsid'] },
 });
 /** session.intake{via} (CLOSED): the main chain, or a subagent (subagentType names it when the Task input did). */
 export const INTAKE_VIAS = ['main', 'subagent'] as const;
@@ -901,8 +943,69 @@ export const SESSION_RESET_VIAS = ['rewind', 'checkpoint'] as const;
 export type SessionResetVia = (typeof SESSION_RESET_VIAS)[number];
 /** The descriptor's outsideText.rewind modes: the probe decides which one the kernel runs (status says which). */
 export const REWIND_MODES = ['cli', 'sdk-fork', 'replay', 'off'] as const;
-/** file.written{tool} (CLOSED): the editing tools whose results the kernel hashes. */
-export const FILE_WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'] as const;
+/**
+ * file.written{tool} (CLOSED): the editing tools whose results the kernel hashes; sweep (8.2.4 D4) = the kernel's
+ * git-status diff after a tainted command result, and at stop, drain and exit.
+ */
+export const FILE_WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'sweep'] as const;
+
+/* ── 8.2.4 D4 (arky-d4-plan §2, §4, §7; under the 8.2.4:approvals reservation) ───────────────────────────────────── */
+
+/**
+ * A file mark's repo: the repo key (#always-rules' `sha256:<hex>` of the git common dir), or `memory:<abs dir>` for a
+ * memory file written outside the roots (its path is then relative to that dir).
+ */
+export function isFileMarkRepo(v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  if (SHA256_TAGGED.test(v)) return true;
+  return v.startsWith('memory:') && isInstallPath(v.slice('memory:'.length));
+}
+/** session.intake{src.via} for kind file (CLOSED): how the session read the marked file. */
+export const FILE_INTAKE_VIAS = ['Read', 'Grep', 'Bash', 'paradigm', 'context'] as const;
+export type FileIntakeVia = (typeof FILE_INTAKE_VIAS)[number];
+/** session.netguard{state} (CLOSED): arming at the first intake, then on or failed; off when it stands down. */
+export const NET_GUARD_ROW_STATES = ['arming', 'on', 'failed', 'off'] as const;
+export type NetGuardRowState = (typeof NET_GUARD_ROW_STATES)[number];
+/**
+ * status.sessions[].outside{netGuard} (CLOSED): the row states plus unavailable (no guard backend on this platform:
+ * win32, linux, or the darwin floor not met; the session keeps the clamps and gets no lifts).
+ */
+export const NET_GUARD_STATES = ['off', 'arming', 'on', 'failed', 'unavailable'] as const;
+export type NetGuardState = (typeof NET_GUARD_STATES)[number];
+/**
+ * session.netguard{why} (CLOSED): why the guard failed, or stood down.
+ *   sweep-not-empty   the old process tree did not end (a marked process survived the sweep)
+ *   proxy-failed      the session proxy did not start
+ *   spawn-failed      the guarded respawn did not start
+ *   profile-mismatch  the launch plan's profile hash is not the guarded render
+ *   no-init           the respawn sent no init
+ *   no-connect        no API CONNECT came from the claude pid
+ *   resume-changed    the layers or git state changed across the respawn (rule 11)
+ *   ended             off: the session ended
+ */
+export const NET_GUARD_REASONS = ['sweep-not-empty', 'proxy-failed', 'spawn-failed', 'profile-mismatch', 'no-init', 'no-connect', 'resume-changed', 'ended'] as const;
+/** net.refused{by} (CLOSED): the CONNECT came from the claude pid, or from anything else (a child, or no owner found). */
+export const NET_REFUSED_BY = ['claude', 'child'] as const;
+/**
+ * net.refused{why} (CLOSED).
+ *   not-allowed   no rule allows this host for this peer (not an API host, an MCP host or an open window)
+ *   peer-unknown  the peer pid could not be found (fail closed)
+ *   not-443       a port other than 443
+ *   non-public    the host resolves to a non-public address
+ *   redirect      a WebFetch window's request went to another host
+ */
+export const NET_REFUSED_REASONS = ['not-allowed', 'peer-unknown', 'not-443', 'non-public', 'redirect'] as const;
+/** net.window{phase} (CLOSED): opened on the WebFetch Allow; closed at its result; expired after the window's bound. */
+export const NET_WINDOW_PHASES = ['opened', 'closed', 'expired'] as const;
+/** net.run{phase} (CLOSED): requested before the card, then one of refused | ran | failed (work.check's shape). */
+export const NET_RUN_PHASES = ['requested', 'refused', 'ran', 'failed'] as const;
+/** net.run{ms}: at most this (gnomon_run's timeout is ≤ 600000 ms; the bound leaves room for the kill). */
+export const NET_RUN_MS_MAX = 900_000;
+/** file.mark.retired{why} (CLOSED): the file is back to its pre-taint content, or gone. */
+export const FILE_MARK_RETIRE_REASONS = ['reverted', 'deleted'] as const;
+/** request.file.review{items} / request.paradigm.review{items}: at most this many per request (one presence binds the list). */
+export const FILE_REVIEW_MAX_ITEMS = 256;
+const TCP_PORT_MAX = 65535;
 /** paradigm.written{op, id}: a Paradigm write op name and the id it wrote. */
 export const PARADIGM_OP_PATTERN = /^[a-z][a-z0-9_.:-]{0,63}$/;
 export const PARADIGM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -949,9 +1052,10 @@ export const OUTSIDE_FIRST_MAX = 3;
 export const OUTSIDE_LEDGER_KEYS = ['since', 'intakes', 'first', 'cards', 'written', 'steers', 'choice', 'rewind'] as const;
 /**
  * status.sessions[].outside's optional keys (#outside-text-choice): rewindWhy beside an unavailable or refused rewind;
- * held = the tool requests waiting while the choice is pending (present only then).
+ * held = the tool requests waiting while the choice is pending (present only then); netGuard (8.2.4 D4) = the session's
+ * no-network guard (NET_GUARD_STATES).
  */
-export const OUTSIDE_LEDGER_OPTIONAL_KEYS = ['rewindWhy', 'held'] as const;
+export const OUTSIDE_LEDGER_OPTIONAL_KEYS = ['rewindWhy', 'held', 'netGuard'] as const;
 /** One status.sessions[].outside{first[]} row: at, cause, via and exactly one of host | server | class. */
 export const OUTSIDE_FIRST_KEYS = ['at', 'cause', 'host', 'server', 'class', 'via'] as const;
 
@@ -972,8 +1076,10 @@ export function validateSessionOutside(value: unknown): string[] {
   }
   if ('held' in v) {
     c.int('held', v.held, 0);
-    if (v.choice !== 'pending') c.fail('held', 'only a pending choice holds requests');
+    // D4 (arky-d4-plan §2b): an arming guard holds requests too, whatever the choice
+    if (v.choice !== 'pending' && v.netGuard !== 'arming') c.fail('held', 'only a pending choice or an arming guard holds requests');
   }
+  if ('netGuard' in v) c.closedEnum('netGuard', v.netGuard, NET_GUARD_STATES);
   if ('first' in v && c.arr('first', v.first)) {
     const rows = v.first as unknown[];
     if (rows.length > OUTSIDE_FIRST_MAX) c.fail('first', `at most ${OUTSIDE_FIRST_MAX}`);
@@ -1030,6 +1136,30 @@ function intakeSrc(c: Checker, src: unknown): void {
   if ('plugin' in src) c.str('src/plugin', src.plugin, INTAKE_PLUGIN_PATTERN, 'a plugin name');
   if ('skill' in src) c.str('src/skill', src.skill, INTAKE_SKILL_PATTERN, 'a skill name');
   if ('from' in src) c.str('src/from', src.from, ANY_PRINCIPAL_PATTERN, 'a principal');
+  if (kind === 'file') {
+    if ('repo' in src && !isFileMarkRepo(src.repo)) c.fail('src/repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+    if ('path' in src && !isRepoRelPath(src.path)) c.fail('src/path', `must be a repo-relative path (≤ ${AUTO_WORK_PATH_MAX}, no '..', no leading '/')`);
+    if ('markHash' in src) c.str('src/markHash', src.markHash, SHA256_TAGGED, 'sha256:<hex> (the mark\'s postHash)');
+    if ('via' in src) c.closedEnum('src/via', src.via, FILE_INTAKE_VIAS);
+    if ('fromHsid' in src) c.str('src/fromHsid', src.fromHsid, HSID_PATTERN, 'an hsid (the writer)');
+  }
+}
+
+/** request.file.review{items[]} / request.paradigm.review{items[]}: 1..FILE_REVIEW_MAX_ITEMS closed rows, none twice. */
+function reviewItems(c: Checker, items: unknown, keys: readonly string[], row: (p: string, r: Record<string, unknown>) => void): void {
+  if (!c.arr('items', items)) return;
+  if (items.length === 0 || items.length > FILE_REVIEW_MAX_ITEMS) c.fail('items', `must hold 1..${FILE_REVIEW_MAX_ITEMS} items`);
+  const seen = new Set<string>();
+  items.forEach((r, i) => {
+    const p = `items/${i}`;
+    if (!c.obj(p, r)) return;
+    c.closed(p, r, keys);
+    c.required(p, r, keys);
+    row(p, r);
+    const k = JSON.stringify(keys.map((x) => r[x]));
+    if (seen.has(k)) c.fail(p, 'names each item once');
+    seen.add(k);
+  });
 }
 
 /** request.session.reset{notes}: the checkpoint notes, each a string within its cap; at least one key. */
@@ -1891,12 +2021,93 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('tool' in v) c.closedEnum('tool', v.tool, FILE_WRITE_TOOLS);
       if ('postHash' in v) c.str('postHash', v.postHash, SHA256_TAGGED, 'sha256:<hex>');
       if ('tainted' in v) c.bool('tainted', v.tainted);
+      // D4: repo and root are optional until the D5 writer fills them; when present they are checked
+      if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+      if ('root' in v && !isInstallPath(v.root)) c.fail('root', 'must be an absolute path (the realpath of the root)');
       break;
     case 'paradigm.written':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('op' in v) c.str('op', v.op, PARADIGM_OP_PATTERN, 'a Paradigm op name');
       if ('id' in v) c.str('id', v.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
       if ('tainted' in v) c.bool('tainted', v.tainted);
+      break;
+    // ── 8.2.4 D4 ──
+    case 'session.netguard':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('state' in v) c.closedEnum('state', v.state, NET_GUARD_ROW_STATES);
+      if ('profileHash' in v) c.str('profileHash', v.profileHash, SHA256_TAGGED, 'sha256:<hex> (the guarded profile)');
+      if ('proxyPort' in v && (typeof v.proxyPort !== 'number' || !Number.isInteger(v.proxyPort) || v.proxyPort < 1 || v.proxyPort > TCP_PORT_MAX)) c.fail('proxyPort', `must be a port 1..${TCP_PORT_MAX}`);
+      if ('why' in v) c.closedEnum('why', v.why, NET_GUARD_REASONS);
+      if (v.state === 'on' && (!('profileHash' in v && 'proxyPort' in v) || 'why' in v)) c.fail('state', 'an on row carries profileHash and proxyPort, and no why');
+      if (v.state === 'failed' && !('why' in v)) c.fail('why', 'a failed row names why');
+      if (v.state !== 'on' && ('profileHash' in v || 'proxyPort' in v)) c.fail('state', 'only an on row carries profileHash or proxyPort');
+      if (v.state === 'arming' && 'why' in v) c.fail('why', 'an arming row carries no why');
+      if ('why' in v && (v.why === 'ended') !== (v.state === 'off')) c.fail('why', 'ended is the off reason, and off says only ended');
+      break;
+    case 'net.refused':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('host' in v) c.str('host', v.host, GIT_VERB_HOST_PATTERN, 'a DNS name (never a URL)');
+      if ('by' in v) c.closedEnum('by', v.by, NET_REFUSED_BY);
+      if ('why' in v) c.closedEnum('why', v.why, NET_REFUSED_REASONS);
+      if ('count' in v) c.int('count', v.count, 1);
+      if (v.why === 'peer-unknown' && v.by !== 'child') c.fail('by', 'an unknown peer is never the claude pid');
+      break;
+    case 'net.window':
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('toolUseId' in v) c.str('toolUseId', v.toolUseId, TAINT_TOOL_USE_ID_PATTERN, 'a tool_use id');
+      if ('host' in v) c.str('host', v.host, GIT_VERB_HOST_PATTERN, 'a DNS name (never a URL)');
+      if ('phase' in v) c.closedEnum('phase', v.phase, NET_WINDOW_PHASES);
+      break;
+    case 'net.run':
+      if ('phase' in v) c.closedEnum('phase', v.phase, NET_RUN_PHASES);
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if ('argvHash' in v) c.str('argvHash', v.argvHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID>');
+      if ('exitCode' in v && (typeof v.exitCode !== 'number' || !Number.isInteger(v.exitCode) || v.exitCode < -1 || v.exitCode > 255)) c.fail('exitCode', 'must be an integer exit code (-1 = killed)');
+      if ('ms' in v && (typeof v.ms !== 'number' || !Number.isSafeInteger(v.ms) || v.ms < 0 || v.ms > NET_RUN_MS_MAX)) c.fail('ms', `must be an integer 0..${NET_RUN_MS_MAX}`);
+      if (v.phase === 'ran' && !('exitCode' in v && 'ms' in v && 'cardId' in v)) c.fail('exitCode', 'a ran command names its card and carries exitCode and ms');
+      if ((v.phase === 'requested' || v.phase === 'refused') && ('exitCode' in v || 'ms' in v)) c.fail('exitCode', 'only a ran or failed command carries exitCode or ms');
+      if (v.phase === 'requested' && 'cardId' in v) c.fail('cardId', 'a requested row comes before its card');
+      break;
+    case 'file.reviewed':
+      if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+      if ('root' in v && !isInstallPath(v.root)) c.fail('root', 'must be an absolute path (the realpath of the root)');
+      if ('path' in v && !isRepoRelPath(v.path)) c.fail('path', `must be a repo-relative path (≤ ${AUTO_WORK_PATH_MAX}, no '..', no leading '/')`);
+      for (const k of ['postHash', 'shownHash'] as const) if (k in v) c.str(k, v[k], SHA256_TAGGED, 'sha256:<hex>');
+      if ('by' in v) c.str('by', v.by, PRINCIPAL_ID_PATTERN, 'a local principal (the human)');
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID> (the presence card)');
+      break;
+    case 'paradigm.reviewed':
+      if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+      if ('op' in v) c.str('op', v.op, PARADIGM_OP_PATTERN, 'a Paradigm op name');
+      if ('id' in v) c.str('id', v.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
+      if ('by' in v) c.str('by', v.by, PRINCIPAL_ID_PATTERN, 'a local principal (the human)');
+      if ('cardId' in v) c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID> (the presence card)');
+      break;
+    case 'file.mark.retired':
+      if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+      if ('path' in v && !isRepoRelPath(v.path)) c.fail('path', `must be a repo-relative path (≤ ${AUTO_WORK_PATH_MAX}, no '..', no leading '/')`);
+      if ('postHash' in v) c.str('postHash', v.postHash, SHA256_TAGGED, 'sha256:<hex>');
+      if ('why' in v) c.closedEnum('why', v.why, FILE_MARK_RETIRE_REASONS);
+      break;
+    case 'request.file.marks':
+      if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+      break;
+    case 'request.file.review':
+      if ('items' in v) reviewItems(c, v.items, ['repo', 'root', 'path', 'postHash'], (p, r) => {
+        if ('repo' in r && !isFileMarkRepo(r.repo)) c.fail(`${p}/repo`, 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+        if ('root' in r && !isInstallPath(r.root)) c.fail(`${p}/root`, 'must be an absolute path');
+        if ('path' in r && !isRepoRelPath(r.path)) c.fail(`${p}/path`, 'must be a repo-relative path');
+        if ('postHash' in r) c.str(`${p}/postHash`, r.postHash, SHA256_TAGGED, 'sha256:<hex>');
+      });
+      if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the list and diffs the human was shown)');
+      break;
+    case 'request.paradigm.review':
+      if ('items' in v) reviewItems(c, v.items, ['repo', 'op', 'id'], (p, r) => {
+        if ('repo' in r && !isFileMarkRepo(r.repo)) c.fail(`${p}/repo`, 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+        if ('op' in r) c.str(`${p}/op`, r.op, PARADIGM_OP_PATTERN, 'a Paradigm op name');
+        if ('id' in r) c.str(`${p}/id`, r.id, PARADIGM_ID_PATTERN, 'a Paradigm id');
+      });
       break;
     case 'mcp.outside.mark':
       if ('id' in v) c.str('id', v.id, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');

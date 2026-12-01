@@ -25,7 +25,7 @@ components:
     approvals-824-contract: >-
       8.2.4:approvals (TD-2026-11-30-560, the 8.2.4 batch's SECOND clientApiId move,
       after 8.2:rule-rekey: sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003
-      -> sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51; kitId
+      -> sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8; kitId
       unchanged). Contracts only (no kernel behaviour): run mode auto-work in RUN_MODES
       (manual < ask < auto-edits < auto-work; unknown still reads manual);
       TAINT_CAUSES and the additive enum session.tainted.cause; session.tainted's
@@ -46,7 +46,7 @@ components:
       The 8.2.4 taint arc contract (TD-2026-12-01-726: ships in 8.2.4, so it extends the
       unreleased 8.2.4:approvals reservation; arky-plan §5), folded into that move:
       sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597 ->
-      sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51. Contracts
+      sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8. Contracts
       only. TAINT_CAUSES gains bash-network, mcp-outside, plugin-skill. Kernel-owned
       kinds closed at append: session.intake{hsid, uuid, intakeId, cause, tool?,
       toolUseId?, at, via, subagentType?, src} (src closed by kind web|search|mcp|bash|
@@ -63,6 +63,28 @@ components:
       test/taint-824-contracts.test.ts (pin, inverse via test/taint-824-delta.ts, which
       withoutApprovals824Delta strips first; a pre-taint client's opaque reading;
       payloads).
+    d4-824-contract: >-
+      The 8.2.4 D4 contract (arky-d4-plan §7: net guard, file marks, review), folded into
+      the same 8.2.4:approvals move: sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51
+      -> sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8. Contracts
+      only. TAINT_CAUSES gains inherited-file; session.intake src kind file{repo, path
+      (repo-relative, never content), markHash, via: Read|Grep|Bash|paradigm|context,
+      fromHsid?}. Kernel-owned kinds closed at append: session.netguard{hsid, state:
+      arming|on|failed|off, profileHash?, proxyPort?, why?}, net.refused{hsid, host, by:
+      claude|child, why, count}, net.window{hsid, toolUseId, host, phase}, net.run{phase,
+      hsid, argvHash, cardId?, exitCode?, ms?} (hash-only, sensitive kind),
+      file.reviewed{repo, root, path, postHash, by, cardId, shownHash},
+      paradigm.reviewed{repo, op, id, by, cardId}, file.mark.retired{repo, path,
+      postHash, why: reverted|deleted}, and the request kinds request.file.marks{repo?},
+      request.file.review{items, shownHash} (items a sensitive field),
+      request.paradigm.review{items}. file.written gains repo? and root? (optional until
+      the D5 writer fills them; root a sensitive field) and tool sweep. Hosts are DNS
+      names (normal); file paths are sensitive fields. status.sessions[].outside gains
+      netGuard? (off|arming|on|failed|unavailable; an arming guard may hold requests);
+      descriptor outsideText{netGuard, marks}. Tests: test/d4-824-contracts.test.ts (pin,
+      inverse via test/d4-824-delta.ts giving back sha256:0bdfbda8…, the chained
+      taint inverse still giving sha256:cb783a06…, an 8.2.4-early client's opaque
+      reading, payloads).
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065
