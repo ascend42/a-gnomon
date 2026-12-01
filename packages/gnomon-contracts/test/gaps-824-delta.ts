@@ -15,11 +15,15 @@
  *   - status.sessions[].outside{contextMarks} (ledger optionalKeys and contextMarksKeys),
  *   - (founder rulings) outsideText.netGuard.resume{decisions, main, quiet} and outsideText.marks.paradigmText.
  *   - (Aegis 8.2.4 M6) net.run{orphans} (the payload key and its optional entry).
+ *   - REFUSAL_REASONS gains changed-since-shown, seed-changed and unavailable (REVIEW_RESET_REFUSAL_REASONS: what the
+ *     review, reset and rewind verbs send), in additiveEnums['refusal.reason'] and the refusal schema's reason enum.
  * Removing it gives back the id as it stood after C7 (sha256:7d061dec…), so this delta is the gaps and nothing else.
  * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
  */
 export const GAPS_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['file-review', 'netguard-resume']);
 export const GAPS_824_NEW_ANOMALY_REASONS: readonly string[] = Object.freeze(['sweep-timeout', 'sweep-kill', 'carve-link']);
+// stripped from the two refusal-reason lists only: `unavailable` is a legitimate value in other closed enums
+export const GAPS_824_NEW_REFUSAL_REASONS: readonly string[] = Object.freeze(['changed-since-shown', 'seed-changed', 'unavailable']);
 const NEW_VALUES = [...GAPS_824_NEW_CARD_KINDS, ...GAPS_824_NEW_ANOMALY_REASONS];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,6 +51,11 @@ export function withoutGaps824Delta(d: any): any {
   if (opt['net.run']) opt['net.run'] = opt['net.run'].filter((x: string) => x !== 'orphans');
   if (opt['request.session.reset']) opt['request.session.reset'] = opt['request.session.reset'].filter((x: string) => x !== 'reviewed');
   if (d.approvalAuto) delete d.approvalAuto.guarded;
+  // the review, reset and rewind verbs' refusal reasons (folded into the gaps move)
+  const notNew = (x: string): boolean => !GAPS_824_NEW_REFUSAL_REASONS.includes(x);
+  if (d.additiveEnums?.['refusal.reason']) d.additiveEnums['refusal.reason'] = d.additiveEnums['refusal.reason'].filter(notNew);
+  const rs = d.schemas['refusal.v1.schema.json']?.properties?.data?.properties?.reason;
+  if (rs?.enum) rs.enum = rs.enum.filter(notNew);
   // idempotent, and safe on a copy an earlier inverse already trimmed (the taint arc's inverse runs it again)
   const o = d.outsideText;
   if (o) {

@@ -297,6 +297,15 @@ export const OTHER_REFUSAL_REASONS = ['presence'] as const;
 export const RULES_VIEW_REFUSAL_REASONS = ['already-on', 'would-loosen', 'until-past', 'until-too-far', 'too-many', 'too-large', 'card-pending', 'partial'] as const;
 /** 8.2:session-hide: request.session.hide{hidden:true} on a live session (UNSUPPORTED; stop it first). */
 export const SESSION_HIDE_REFUSAL_REASONS = ['live'] as const;
+/**
+ * 8.2.4 gaps (folded into the 8.2.4:approvals move): what the review, reset and rewind verbs send.
+ *   - `changed-since-shown`: CAS_LOST on request.file.review, request.paradigm.review and request.session.reset{reviewed}
+ *     (a file or entry changed between what the human was shown and the answer).
+ *   - `seed-changed`: CAS_LOST on request.session.reset (checkpoint seed) and its rewind (since text): what the human
+ *     was shown changed before Gnomon sent it.
+ *   - `unavailable`: UNSUPPORTED on request.session.reset{via:'rewind'} where the kernel does not serve the rewind.
+ */
+export const REVIEW_RESET_REFUSAL_REASONS = ['changed-since-shown', 'seed-changed', 'unavailable'] as const;
 /** Additive: a client renders an unknown reason opaquely. */
 export const REFUSAL_REASONS = [
   ...VOICE_REFUSAL_REASONS,
@@ -311,6 +320,7 @@ export const REFUSAL_REASONS = [
   ...MODEL_SWITCH_REFUSAL_REASONS,
   ...RULES_VIEW_REFUSAL_REASONS,
   ...SESSION_HIDE_REFUSAL_REASONS,
+  ...REVIEW_RESET_REFUSAL_REASONS,
 ] as readonly string[];
 
 /** Which gate (and code) each reserved P8-D86–D88 reason rides on (§4.11). */
