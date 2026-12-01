@@ -6,7 +6,7 @@ import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { validateKindPayload } from '@a-company/gnomon-contracts';
+import { validateKindPayload, validateSessionOutside } from '@a-company/gnomon-contracts';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
@@ -177,6 +177,10 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     expect(fileIntakes(r, s.hsid)).toEqual(['context']);
     expect(r.of('session.tainted', s.hsid).map((x) => x.payload.cause)).toEqual(['inherited-file']);
     expect(r.sup.taintOf(s.hsid)).toMatchObject({ cause: 'inherited-file' });
+    // 8.2.4 gaps: the spawn banner's count rides status (outside.contextMarks{n}), a valid small ledger
+    const o = r.sup.outsideOf(s.hsid)!;
+    expect(o.contextMarks).toEqual({ n: 1 });
+    expect(validateSessionOutside(o)).toEqual([]);
   }, 30_000);
 
   it('G-TNT-57: writes after the taint are swept into file.written{tool:sweep}; files dirty before the taint are not', async () => {

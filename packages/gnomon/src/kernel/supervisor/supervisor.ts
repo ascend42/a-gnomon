@@ -4350,7 +4350,7 @@ export class SessionSupervisor {
   /** #outside-text-choice: the ledger's choice facts (status shows `waiting for your choice` from choice + held) */
   #outsideExtras(s: Session): OutsideExtras {
     const rw = this.#rewindState(s);
-    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard };
+    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard, ...(s.contextMarks?.length ? { contextMarks: { n: s.contextMarks.length } } : {}) };
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {

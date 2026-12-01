@@ -299,6 +299,8 @@ export interface OutsideExtras {
   held?: number;
   /** #net-guard (8.2.4 D3): the session's guard state (status.sessions[].outside.netGuard) */
   netGuard?: 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
+  /** 8.2.4 gaps: the live marks the session loaded as context at spawn (the spawn banner's count; n ≥ 1) */
+  contextMarks?: { n: number };
 }
 
 /** status.runModes.sessions[].outside: the small shape (validateSessionOutside). Null for a clean session. */
@@ -317,6 +319,7 @@ export function smallOutside(l: OutsideLedgerState, taint: { at: string } | null
     ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
     ...((x.choice === 'pending' || x.netGuard === 'arming') && x.held !== undefined ? { held: x.held } : {}),
     ...(x.netGuard !== undefined ? { netGuard: x.netGuard } : {}),
+    ...(x.contextMarks && x.contextMarks.n > 0 ? { contextMarks: { n: x.contextMarks.n } } : {}),
   };
 }
 
@@ -336,6 +339,7 @@ export function fullOutside(hsid: string, l: OutsideLedgerState, taint: { cause:
     ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
     ...((x.choice === 'pending' || x.netGuard === 'arming') && x.held !== undefined ? { held: x.held } : {}),
     ...(x.netGuard !== undefined ? { netGuard: x.netGuard } : {}),
+    ...(x.contextMarks && x.contextMarks.n > 0 ? { contextMarks: { n: x.contextMarks.n } } : {}),
   };
 }
 

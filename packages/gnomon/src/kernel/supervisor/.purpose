@@ -952,6 +952,8 @@ components:
       - test/session-taint-sources-session.test.ts
   file-marks:
     description: >-
+      A session spawned with marked context reports status outside.contextMarks{n}
+      (the spawn banner's count; 8.2.4 gaps).
       #file-marks (8.2.4 D4 §4a, arky-d4-plan; decision F5 path-sticky; spec
       §3.4.7) in src/kernel/supervisor/file-marks.ts (pure). foldFileMarks
       folds !file.written / !file.reviewed / !file.mark.retired rows into the
