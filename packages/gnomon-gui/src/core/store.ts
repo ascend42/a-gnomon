@@ -1282,6 +1282,10 @@ function spokenFold(r: Row, p: Record<string, unknown> | null, open: SpokenGroup
 }
 
 /** A kernel row's chat item, or null when it is noise in the chat view. */
+/** Mika 824 M6: the chat line's word for a card kind (the rest show their kind, which reads as words already). */
+export const CARD_KIND_WORDS: Readonly<Record<string, string>> = Object.freeze({ 'outside-text': 'outside text', 'netguard-resume': 'restart', 'session-reset': 'restart', 'file-review': 'review', 'paradigm-review': 'review' });
+/** Mika 824 M6: kernel cards raised for this session that the chat pins right under their line. */
+const PINNED_BELOW: ReadonlySet<string> = new Set(['outside-text', 'netguard-resume']);
 function kernelItem(r: Row): (Pick<ChatItem, 'role' | 'text'> & { cardId?: string; tone?: ChatItem['tone'] }) | null {
   if (r.view === 'stub' || r.view === 'oversize' || r.payload === undefined) return null;
   const p = objOf(r.payload) ?? {};
@@ -1306,8 +1310,14 @@ function kernelItem(r: Row): (Pick<ChatItem, 'role' | 'text'> & { cardId?: strin
     }
     case 'approval.request': {
       const card = objOf(p.card) ?? {};
-      return { role: 'card', text: `needs you · ${typeof card.kind === 'string' ? card.kind : 'card'} (decide it in the stack)` };
+      const kind = typeof card.kind === 'string' ? card.kind : 'card';
+      // Mika 824 M6: a readable word per kind (never a kind id); the session's own kernel cards are pinned under the line
+      return { role: 'card', text: `needs you · ${CARD_KIND_WORDS[kind] ?? kind} (${PINNED_BELOW.has(kind) ? 'decide it below' : 'decide it in the stack'})` };
     }
+    // Mika 824 M5: protection working, never a raw red row: the ledger's refused line and the card highlight carry it
+    case 'net.refused':
+    case 'session.netguard':
+      return null;
     case 'approval.decide':
       return { role: 'card', text: `decided · ${typeof p.decision === 'string' ? p.decision : '?'}`, ...(typeof p.cardId === 'string' ? { cardId: p.cardId } : {}) };
     case 'approval.expire':

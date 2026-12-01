@@ -216,6 +216,27 @@ describe('§3 held, §5 ◌, §7b links', () => {
   });
 });
 
+describe('Mika 824 M5 M6: the chat has no raw kernel kinds', () => {
+  it('net.refused rows are not chat rows; card lines name their kind in words', async () => {
+    const { chatItems } = await import('../src/core/store.js');
+    const S = { session: 'h', principal: KP };
+    const rows = [
+      ...[1, 2, 3].map((n) => ({ seq: n, kind: 'net.refused', view: 'full' as const, at: AT, ...S, payload: { hsid: 'h', host: 'github.com', by: 'child', count: n } })),
+      { seq: 4, kind: 'session.netguard', view: 'full' as const, at: AT, ...S, payload: { hsid: 'h', state: 'on' } },
+      { seq: 5, kind: 'approval.request', view: 'full' as const, at: AT, ...S, payload: { card: { cardId: 'c1', kind: 'outside-text', hsid: 'h' } } },
+      { seq: 6, kind: 'approval.request', view: 'full' as const, at: AT, ...S, payload: { card: { cardId: 'c2', kind: 'netguard-resume', hsid: 'h' } } },
+      { seq: 7, kind: 'approval.request', view: 'full' as const, at: AT, ...S, payload: { card: { cardId: 'c3', kind: 'permission', hsid: 'h' } } },
+    ];
+    const { items } = chatItems(rows as never, { live: false });
+    const text = items.map((i) => `${i.role}: ${i.text}`);
+    expect(text.join('\n')).not.toMatch(/net\.refused|netguard|outside-text|child|guard/);
+    expect(items.some((i) => i.role === 'error')).toBe(false);
+    expect(text).toEqual(['card: needs you · outside text (decide it below)', 'card: needs you · restart (decide it below)', 'card: needs you · permission (decide it in the stack)']);
+    // the raw view still shows every row
+    expect(chatItems(rows as never, { live: false, raw: true }).items.filter((i) => /net\.refused/.test(i.text))).toHaveLength(3);
+  });
+});
+
 describe('§7a after a rewind (C7 rewind.since)', () => {
   it('the divider, the since note and the history above it', async () => {
     const { sinceNoteOf, earlierRows } = await import('../src/core/outside.js');
