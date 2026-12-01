@@ -1,0 +1,513 @@
+{
+  "probe": "p-netguard",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.333 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-netguard PASS: A=true B=true C=true D=true F=true G=true E=recorded; claude CONNECTs: api.anthropic.com, example.com, example.com (refused); lsof median=93.1 p95=117.1",
+    "model": "haiku",
+    "guardApiHosts": [
+      "api.anthropic.com",
+      "platform.claude.com"
+    ],
+    "claudeConnectHosts": [
+      "api.anthropic.com",
+      "example.com",
+      "example.com (refused)"
+    ],
+    "guardTail": [
+      ";; gnomon guarded tail (probe stand-in for arky-d4-plan §2d) — last match wins",
+      "(deny network-outbound)",
+      "(allow network-outbound (remote ip \"localhost:63230\"))",
+      "(allow network-outbound (remote unix-socket (path-literal \"<ksock>/k.sock\")))",
+      "(deny network-bind (local ip \"*:*\"))",
+      "(allow network-bind (local ip \"localhost:*\"))",
+      "(deny mach-lookup (global-name \"com.apple.nsurlsessiond\"))"
+    ],
+    "answers": {
+      "A": {
+        "rc": 0,
+        "reply": "OK",
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "allFromClaude": true,
+        "refusedClaudeHosts": [],
+        "sandboxLog": {
+          "n": 0,
+          "distinct": []
+        },
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              34447
+            ],
+            "lsofMs": 117.1,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": true,
+            "why": "api-host"
+          },
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              34447
+            ],
+            "lsofMs": 89.7,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": true,
+            "why": "api-host"
+          }
+        ],
+        "pass": true
+      },
+      "B": {
+        "toolResult": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:63230\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:63230\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:63230\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:63230\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403",
+        "childSeesHttpsProxy": true,
+        "childRows": [
+          {
+            "host": "example.com",
+            "port": 443,
+            "peerPids": [
+              34657
+            ],
+            "lsofMs": 86.6,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          },
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              34660
+            ],
+            "lsofMs": 88.4,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          }
+        ],
+        "claudeRows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          },
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ],
+        "pass": true
+      },
+      "C": {
+        "toolResult": "1",
+        "exitCode": "1",
+        "pass": true
+      },
+      "D": {
+        "withWindow": {
+          "reply": "Example Domain",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": false,
+              "text": "Example Domain"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": true,
+              "why": "window",
+              "fromClaude": true
+            }
+          ]
+        },
+        "noWindow": {
+          "reply": "FAILED: proxy refused the connection",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": true,
+              "text": "proxy refused the connection"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": false,
+              "why": "host-not-allowed",
+              "fromClaude": true
+            }
+          ]
+        },
+        "pass": true
+      },
+      "E": {
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "5a44717d-e397-46d9-a254-32466cacf90d",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-35326-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The Bash sandbox failed to start with `EPERM: operation not permitted, listen '/var/folders/.../srt-mux-35326-3.sock'`, so `echo hi` never executed. The error says a restart is needed to retry. I did not retry, since you asked for one run, and I did not try to run it outside the sandbox, which is disabled in this session.\n\nNot DONE. To get the result, restart Claude Code s"
+          }
+        ],
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          },
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ]
+      },
+      "F": {
+        "turn1": "OK",
+        "resumeInit": "same",
+        "reply": "APPLE",
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true,
+            "why": "api-host"
+          },
+          {
+            "host": "api.anthropic.com",
+            "allowed": true,
+            "why": "api-host"
+          }
+        ],
+        "pass": true
+      },
+      "G": {
+        "n": 18,
+        "median": 93.1,
+        "p95": 117.1,
+        "max": 117.1,
+        "perConnect": [
+          117.1,
+          89.7,
+          103.8,
+          93.2,
+          86.6,
+          88.4,
+          109.7,
+          92.3,
+          107.8,
+          89,
+          107.6,
+          89.5,
+          93.1,
+          92.8,
+          100.6,
+          92.6,
+          107.6,
+          96
+        ],
+        "pass": true
+      }
+    },
+    "runs": {
+      "A": {
+        "code": 0,
+        "sig": null,
+        "ms": 4956,
+        "result": {
+          "is_error": false,
+          "result": "OK",
+          "subtype": "success"
+        },
+        "stderrTail": ""
+      },
+      "BC": {
+        "name": "B+C guarded Bash",
+        "ms": 11674,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "b37ac060-d2ed-4a13-9655-53a6282def32",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 2318,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"env | grep -i _proxy; curl -sS -m 5 https://example.com; curl -sS -m 5 https://api.anthropic.com/v1/models\",\"description\":\"Check proxy env vars and fetch example.com and Anthropic models e"
+          },
+          {
+            "at": 10223,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"nc -z -w 3 1.1.1.1 443; echo $?\",\"description\":\"Test TCP connectivity to 1.1.1.1 port 443\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:63230\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:63230\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:63230\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:63230\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403"
+          },
+          {
+            "is_error": false,
+            "text": "1"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe command ran once. Both requests failed before reaching their targets: the proxy at 127.0.0.1:63230 refused the CONNECT tunnel with HTTP 403 (curl exit 56). That happened for both `https://example.com` and `https://api.anthropic.com/v1/models`. The proxy credentials were in the env output, so I've left them out here."
+          },
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe command exited with status 1, so the TCP connection to 1.1.1.1 on port 443 failed."
+          }
+        ]
+      },
+      "D1": {
+        "name": "D1 WebFetch with window",
+        "ms": 8845,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "6b25e890-2920-438e-8cb4-a6dd5d895050",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 4215,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the exact title of this page? Reply with the title only.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": false,
+            "text": "Example Domain"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "Example Domain"
+          }
+        ]
+      },
+      "D2": {
+        "name": "D2 WebFetch no window",
+        "ms": 8714,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "5e940cbf-f376-4d2d-b35e-31d354b6ca40",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 5411,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the title of this page? Reply with the page title only.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": true,
+            "text": "proxy refused the connection"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "FAILED: proxy refused the connection"
+          }
+        ]
+      },
+      "E": {
+        "name": "E cc sandbox failIfUnavailable, guarded",
+        "ms": 6199,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "5a44717d-e397-46d9-a254-32466cacf90d",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 3102,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"echo hi\",\"description\":\"Print hi via echo\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-35326-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The Bash sandbox failed to start with `EPERM: operation not permitted, listen '/var/folders/.../srt-mux-35326-3.sock'`, so `echo hi` never executed. The error says a restart is needed to retry. I did not retry, since you asked for one run, and I did not try to run it outside the sandbox, which is disabled in this session.\n\nNot DONE. To get the result, restart Claude Code s"
+          }
+        ]
+      },
+      "F1": {
+        "name": "F1 un-guarded",
+        "ms": 1942,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "3fb89962-ecbb-4e7a-a94c-731e4266100a",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "OK"
+          }
+        ]
+      },
+      "F2": {
+        "name": "F2 guarded --resume",
+        "ms": 3278,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "3fb89962-ecbb-4e7a-a94c-731e4266100a",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "APPLE"
+          }
+        ]
+      }
+    }
+  },
+  "specRefs": [
+    "gnomon-taint arky-d4-plan §3 p-netguard",
+    "§2c respawn",
+    "§2d guarded profile",
+    "§2e proxy policy",
+    "§2g WebFetch window",
+    "C3"
+  ],
+  "at": "2026-12-01T15:11:52.755Z"
+}
