@@ -99,6 +99,9 @@ describe('G-TNT-11 #mcp-outside desk request', () => {
     expect(c.attended).toBe(true);
     expect(c.detail).toMatchObject({ action: 'mcp.outside', id: ID, outside: 'no' });
     expect(c.lines.join('\n')).toContain('only reading your machine');
+    // Aegis 824 L6: the mark card's keys are Allow · Deny, not the re-pin card's words
+    expect(c.lines.join('\n')).toContain('Allow takes the root key');
+    expect(c.lines.join('\n')).not.toContain('Use the new words');
     // a repeat ask returns the open card
     expect(((await w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })) as { cardId: string }).cardId).toBe(c.cardId);
     expect(w.raised).toHaveLength(1);

@@ -390,7 +390,7 @@ export function mcpEnableCardLines(r: McpServerRow, f: McpCardFacts): string[] {
     `Turn on MCP server ${r.name} ${whereWords(f.scope)}`,
     askedLine(f.via, f.at),
     ...mcpServerFactLines(r, f),
-    'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
+    'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
   ];
 }
 
@@ -745,7 +745,7 @@ export class McpServers {
       askedLine(via, now),
       outsideMarkNotice(f.d.name),
       `launch ${f.launchHash} · text ${f.textHash}${f.pluginVersion ? ` · plugin ${f.pluginVersion}` : ''}`,
-      'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
+      'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
     ];
     const same = (): typeof f => {
       const again = facts();
@@ -1178,7 +1178,7 @@ export class McpServers {
       askedLine(via, now),
       trustNotice(d.name, reads),
       `launch ${l.launchHash} · tools ${l.toolsHash}`,
-      'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing',
+      'Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; deny changes nothing',
     ];
     const shown = batchCardBlock(lines);
     const sameListing = (): ListedIndex & { tools: Array<Record<string, unknown>> } => {
