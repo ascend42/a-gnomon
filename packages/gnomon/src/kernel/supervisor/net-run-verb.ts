@@ -193,6 +193,8 @@ export class NetRunVerb {
   readonly #inflight = new Map<string, number>();
   /** hsid → the process groups of its live runs (killed at closeSession) */
   readonly #groups = new Map<string, Set<number>>();
+  /** Aegis 824 L4: groups that answered ESRCH (bounded: cleared when it passes 256) */
+  readonly #gone = new Set<number>();
 
   constructor(o: NetRunVerbOptions) {
     this.#o = o;
@@ -210,10 +212,12 @@ export class NetRunVerb {
   }
 
   #kill(pgid: number): void {
+    // Aegis 824 L4: one signal per group; a group that answered ESRCH is never signalled again (pid-reuse window)
+    if (this.#gone.has(pgid)) return;
     try {
       (this.#o.killGroup ?? ((p: number) => process.kill(-p, 'SIGKILL')))(pgid);
-    } catch {
-      /* ESRCH: gone already */
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') this.#gone.add(pgid);
     }
   }
 
@@ -343,6 +347,7 @@ export class NetRunVerb {
       return { ok: false, cardId, text: "Not run: Gnomon couldn't start the command." };
     } finally {
       if (pgid !== undefined) this.#groups.get(s.hsid)?.delete(pgid);
+      if (this.#gone.size > 256) this.#gone.clear();
     }
     const ms = clampMs(Date.now() - t0);
     const out = { stdout: redactOutput(r.stdout, WORK_CHECK_OUTPUT_MAX), stderr: redactOutput(r.stderr, WORK_CHECK_OUTPUT_MAX) };

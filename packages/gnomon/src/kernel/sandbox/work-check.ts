@@ -312,12 +312,14 @@ export function execContained(bin: string, args: readonly string[], o: Contained
       return;
     }
     const pgid = child.pid;
+    // Aegis 824 L4: once the group answered ESRCH it is empty; a later signal to that pgid could reach a reused group
+    let groupGone = false;
     const killGroup = (): void => {
-      if (pgid === undefined) return;
+      if (pgid === undefined || groupGone) return;
       try {
         process.kill(-pgid, 'SIGKILL');
-      } catch {
-        /* ESRCH: the group is gone already */
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') groupGone = true;
       }
     };
     let grace: NodeJS.Timeout | undefined;
