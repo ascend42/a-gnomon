@@ -76,7 +76,8 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   file.reviewed / paradigm.reviewed rows. #net-guard (§2h) netguard-resume: `allow` resumes the failed-guard session
   //   WITH network. Both ride the cached unlock, hand-only (contracts VOICE_ALLOWLIST), never standing.
   'file-review': { allow: 'cached', deny: 'cached' },
-  'netguard-resume': { allow: 'cached', deny: 'cached' },
+  // founder ruling: it also offers Rewind and Restart from a checkpoint (the GUI then runs the reset review)
+  'netguard-resume': { allow: 'cached', rewind: 'cached', checkpoint: 'cached', deny: 'cached' },
 });
 
 /** Kinds the M1.6 broker raises (the rest are classed for their milestones, never raised here). */

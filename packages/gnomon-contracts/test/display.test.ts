@@ -162,7 +162,7 @@ describe('conformance catalog (\u00a712.8, G-CLI-02)', () => {
 describe('additive only: clientApiId did not move (\u00a712.8)', () => {
   it('the pin still equals the computed id', () => {
     expect(JSON.parse(read('../schemas/client-api.ids.json')).clientApiId).toBe(CLIENT_API_ID);
-    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
+    expect(CLIENT_API_ID).toBe('sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73');
   });
 
   it('client-types cover exactly the 12 verbs + 3 human-device verbs + 2 relays', () => {

@@ -1022,6 +1022,20 @@ export const NET_RUN_PHASES = ['requested', 'refused', 'ran', 'failed'] as const
 export const NET_RUN_MS_MAX = 900_000;
 /** file.mark.retired{why} (CLOSED): the file is back to its pre-taint content, or gone. */
 export const FILE_MARK_RETIRE_REASONS = ['reverted', 'deleted'] as const;
+/**
+ * The netguard-resume card's decisions (8.2.4 gaps, founder ruling): allow = Resume with network under the stricter
+ * rules (the MAIN key), rewind / checkpoint = the clean ways back (the GUI then runs the reset review), deny = Leave it
+ * stopped (quiet). Rewind is offered only when the session's rewind is available.
+ */
+export const NETGUARD_RESUME_DECISIONS = ['allow', 'rewind', 'checkpoint', 'deny'] as const;
+/**
+ * request.file.marks{paradigm[].text} (8.2.4 gaps, founder ruling): each tainted Paradigm entry's text, so the human
+ * reads it before marking it reviewed. Outside text: shown framed as such, never as the kernel's words; at most
+ * PARADIGM_TEXT_MAX code points (truncated says so). Absent text names why (PARADIGM_TEXT_WHYS).
+ */
+export const PARADIGM_TEXT_MAX = 8000;
+/** not-found = no entry file for the id in the writer's root; id-unknown = a write with no id; unreadable = not a plain file. */
+export const PARADIGM_TEXT_WHYS = ['not-found', 'id-unknown', 'unreadable'] as const;
 /** request.file.review{items} / request.paradigm.review{items}: at most this many per request (one presence binds the list). */
 export const FILE_REVIEW_MAX_ITEMS = 256;
 const TCP_PORT_MAX = 65535;

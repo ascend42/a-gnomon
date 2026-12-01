@@ -10,7 +10,8 @@
  *   - the card kinds file-review and netguard-resume (registry, voice rows) and outsideText.marks.{review,
  *     paradigmReview}.card, outsideText.netGuard.resumeCard,
  *   - session.intake{src:file{op, id}} (outsideText.marks.idSrcKeys),
- *   - status.sessions[].outside{contextMarks} (ledger optionalKeys and contextMarksKeys).
+ *   - status.sessions[].outside{contextMarks} (ledger optionalKeys and contextMarksKeys),
+ *   - (founder rulings) outsideText.netGuard.resume{decisions, main, quiet} and outsideText.marks.paradigmText.
  * Removing it gives back the id as it stood after C7 (sha256:7d061dec…), so this delta is the gaps and nothing else.
  * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
  */
@@ -39,11 +40,15 @@ export function withoutGaps824Delta(d: any): any {
       delete o.prompt.ledger.contextMarksKeys;
     }
     if (o.checkpoint) delete o.checkpoint.reviewedTicks;
-    if (o.netGuard) delete o.netGuard.resumeCard;
+    if (o.netGuard) {
+      delete o.netGuard.resumeCard;
+      delete o.netGuard.resume;
+    }
     if (o.marks) {
       delete o.marks.review.card;
       delete o.marks.paradigmReview.card;
       delete o.marks.idSrcKeys;
+      delete o.marks.paradigmText;
     }
   }
   const walk = (x: unknown): void => {

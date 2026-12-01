@@ -402,7 +402,7 @@ export const RECONSIDER_ONLY_DECISIONS: readonly string[] = Object.freeze(['exte
 /** 8.0:loops: `continue` and `stop` are valid only on a `loop-choice` card (gnomon-loops.md §3.3). */
 export const LOOP_CHOICE_ONLY_DECISIONS: readonly string[] = Object.freeze(['continue', 'stop']);
 
-/** 8.2.4 taint arc (#outside-text-choice): `rewind` and `checkpoint` are valid only on an `outside-text` card. */
+/** 8.2.4 taint arc (#outside-text-choice): `rewind` and `checkpoint` are valid only on an `outside-text` card (and, 8.2.4 gaps, a `netguard-resume` card). */
 export const OUTSIDE_TEXT_ONLY_DECISIONS: readonly string[] = Object.freeze(['rewind', 'checkpoint']);
 
 /**
@@ -413,7 +413,8 @@ function onlyKindsOf(decision: string): readonly string[] | undefined {
   if (RECONSIDER_ONLY_DECISIONS.includes(decision)) return ['reconsider'];
   if (decision === 'continue') return ['loop-choice', 'outside-text'];
   if (LOOP_CHOICE_ONLY_DECISIONS.includes(decision)) return ['loop-choice'];
-  if (OUTSIDE_TEXT_ONLY_DECISIONS.includes(decision)) return ['outside-text'];
+  // 8.2.4 gaps (founder ruling): the failed guard's netguard-resume card also offers Rewind and Restart from a checkpoint
+  if (OUTSIDE_TEXT_ONLY_DECISIONS.includes(decision)) return ['outside-text', 'netguard-resume'];
   return undefined;
 }
 

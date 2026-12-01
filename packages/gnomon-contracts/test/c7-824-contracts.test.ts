@@ -19,8 +19,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 C7 (rewind): folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:19ca24f9…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
+  it('pins: clientApiId is sha256:437415fc…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly C7 gives back the post-D4 id (sha256:9a250707…); the chain below still holds', () => {

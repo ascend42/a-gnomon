@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APPROVAL_AUTO_GUARDED_MODE_REFS,
   CARD_KINDS,
+  isCardDecidable,
   CLIENT_API_DESCRIPTOR,
   CLIENT_API_ID,
   computeClientApiId,
@@ -32,8 +33,8 @@ const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).le
 const intake = (src: Record<string, unknown>) => ({ hsid: HSID, uuid: UUID, intakeId: 'intake:01HZZZZZZZZZZZZZZZZZZZZZZD', cause: 'inherited-file', at: AT, via: 'main', src });
 
 describe('8.2.4 gaps: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:19ca24f9…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
+  it('pins: clientApiId is sha256:437415fc…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the gaps gives back the post-C7 id (sha256:7d061dec…); the chain below still holds', () => {
@@ -103,6 +104,14 @@ describe('8.2.4 gaps: folded into the 8.2.4:approvals move', () => {
     ok('checkpoint.reviewed', { ...row, reviewed: 2 });
     bad('checkpoint.reviewed', { ...row, reviewed: 0 });
     bad('checkpoint.reviewed', { ...row, reviewed: FILE_REVIEW_MAX_ITEMS + 1 });
+  });
+  it('founder rulings: the netguard-resume card takes Resume (main), Rewind, Checkpoint and Leave it stopped; the review shows Paradigm text', () => {
+    expect(CLIENT_API_DESCRIPTOR.outsideText.netGuard.resume).toEqual({ card: 'netguard-resume', decisions: ['allow', 'rewind', 'checkpoint', 'deny'], main: 'allow', quiet: 'deny' });
+    for (const d of ['rewind', 'checkpoint']) {
+      expect(isCardDecidable({ state: 'pending', kind: 'netguard-resume' }, d)).toBe(true);
+      expect(isCardDecidable({ state: 'pending', kind: 'file-review' }, d)).toBe(false);
+    }
+    expect(CLIENT_API_DESCRIPTOR.outsideText.marks.paradigmText).toEqual({ field: 'text', frame: 'outside-text', maxChars: 8000, whys: ['not-found', 'id-unknown', 'unreadable'] });
   });
   it('session.inject{toolUseId} is reserved; the held descriptor names the field', () => {
     expect(RESERVED_PAYLOAD_FIELDS['session.inject']!.toolUseId).toBe('8.2.4:approvals');

@@ -101,7 +101,7 @@ components:
       The 8.2.4 gaps contract (the last 8.2.4 contract move: the kernel gaps D4–D7 left),
       folded into the same 8.2.4:approvals move:
       sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4 ->
-      sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c.
+      sha256:437415fcb14e17ee577ffc94f5d851dc3b95331c743101a4915510f20f098c73.
       approval.auto{guarded?: true} (D7: a tainted session's pass at netGuard on;
       APPROVAL_AUTO_GUARDED_MODE_REFS, descriptor approvalAuto.guarded);
       session.intake{src:file{op, id, via:'paradigm'}} for a Paradigm-id hit (no path or
@@ -110,7 +110,9 @@ components:
       and checkpoint.reviewed{reviewed?: count}; card kinds file-review (the review confirm)
       and netguard-resume (the failed guard's resume with network), hand-only, never
       standing; session.inject{toolUseId?} on a held-reset deny; status.sessions[].outside
-      {contextMarks?: {n}}. Tests: test/gaps-824-contracts.test.ts (pin, inverse via
+      {contextMarks?: {n}}. Founder rulings: netguard-resume takes allow (Resume, main) | rewind |
+      checkpoint | deny (Leave it stopped); request.file.marks paradigm[].text (outside text,
+      PARADIGM_TEXT_MAX). Tests: test/gaps-824-contracts.test.ts (pin, inverse via
       test/gaps-824-delta.ts; C7's and D4's inverses strip it first; the taint arc's too).
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
