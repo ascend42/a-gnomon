@@ -754,6 +754,8 @@ components:
       Tainted: the first-party and outside-read passes are skipped,
       alwaysFresh is set on every card (standingMayCover in
       broker/classes.ts keeps a standing grant off it), verbSession.tainted
+      (gnomon_check auto-passes only when work.permitted: its own permission
+      was allowed here, tool_use id spent from checkAllowed, Aegis M4, G-AWK-12)
       is set and status carries tainted{cause, at}. local-session.ts writes
       the same row for local-tool-result and skill-template (#taintLocal).
       Aegis 8.2.4 H3 (F6 carve-out): the alwaysRule ctx carries tainted, and

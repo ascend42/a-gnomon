@@ -96,7 +96,7 @@ function rig(o: { decide?: (card: Record<string, unknown>) => string; real?: boo
   });
   const session = (root: string, over: Partial<WorkSession> = {}): WorkSession => ({
     hsid: HSID, principalId: 'p:abcdefgh/sess', cwd: root, repoKey: repoKeyOf([root]), mode: 'auto-work', planApproved: false, loop: false, tainted: false, worktreesGuarded: true,
-    work: { pathDirs: (process.env.PATH ?? '').split(path.delimiter).filter(Boolean), sessionCache: cache, denyWrite: [] }, ...over,
+    work: { pathDirs: (process.env.PATH ?? '').split(path.delimiter).filter(Boolean), sessionCache: cache, denyWrite: [], permitted: true }, ...over,
   });
   const kinds = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.payload);
   const decide = (cardId: string, d: string) => decisions.get(cardId)?.(d);
@@ -136,6 +136,18 @@ describe('gnomon_check: ^auto-work-gate', () => {
     const res = await v.call(WORK_CHECK_TOOL, { command: 'test' }, s);
     expect(res.ok).toBe(false);
     expect(res.text).toContain('did not approve');
+  });
+
+  it('G-AWK-12 (Aegis 8.2.4 M4): a call whose permission the kernel did not approve gets a card (no auto row)', async () => {
+    const r = rig({ decide: () => 'allow' });
+    const s = r.session(repo());
+    for (const work of [{ ...s.work!, permitted: false }, { ...s.work!, permitted: undefined }]) {
+      const res = await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...s, work });
+      expect(res.ok).toBe(true);
+      expect(res.text).toContain('approved by the human');
+    }
+    expect(r.kinds('approval.auto')).toHaveLength(0);
+    expect(r.cards.length).toBe(2);
   });
 
   it('G-AWK-07: a tainted session gets a card (no auto row); an allow still runs it contained', async () => {

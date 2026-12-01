@@ -41,6 +41,7 @@ interface RigOpts {
   priorTaint?: (uuid: string) => boolean;
   failKinds?: readonly string[];
   alwaysRule?: ConstructorParameters<typeof SessionSupervisor>[0]['alwaysRule'];
+  workCheck?: unknown;
 }
 
 function kernel(o: RigOpts = {}) {
@@ -72,6 +73,7 @@ function kernel(o: RigOpts = {}) {
     ...(o.loop ? { loopOriginFor: () => ({ loopId: 'loop:01HZZZZZZZZZZZZZZZZZZZZZZL', runId: 'run:01HZZZZZZZZZZZZZZZZZZZZZZR', authoredBy: HUMAN }) } : {}),
     ...(o.priorTaint ? { priorTaint: o.priorTaint } : {}),
     ...(o.alwaysRule ? { alwaysRule: o.alwaysRule } : {}),
+    ...(o.workCheck ? { workCheck: o.workCheck as never } : {}),
   });
   live.push(() => children.stopAll('test-end'));
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
@@ -193,6 +195,36 @@ describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..09)', (
     expect(seen.filter((x) => x.tool === 'mcp__paradigm__paradigm_lore').map((x) => x.tainted)).toEqual([false, true, false]);
     const card = r.pending()[0]!;
     expect(JSON.stringify(card.block)).toContain('this tool asks first');
+  }, 30_000);
+
+  it('G-AWK-12 (Aegis 8.2.4 M4): gnomon_check is "permitted" only for a call whose own permission the kernel allowed; a WebFetch result and an unasked call in one chunk reach the verb tainted and unpermitted', async () => {
+    const seen: Array<{ id: unknown; tainted: unknown; permitted: unknown }> = [];
+    const workCheck = {
+      tools: () => [{ name: 'gnomon_check', description: 'check', inputSchema: { type: 'object' } }],
+      call: async (_n: string, args: Record<string, unknown>, vs: { tainted?: boolean; work?: { permitted?: boolean } }) => {
+        seen.push({ id: args.id, tainted: vs.tainted, permitted: vs.work?.permitted });
+        return { ok: true, text: 'ok' };
+      },
+      steerLine: () => null,
+      closeSession: async () => undefined,
+      suspendForGateClass: async () => undefined,
+    };
+    const r = rig({ workCheck });
+    const mcp = (rid: string, id: number, toolUseId: string | null) => ({ line: { type: 'control_request', request_id: rid, request: { subtype: 'mcp_message', server_name: 'gnomon', message: { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'gnomon_check', arguments: { id: rid }, ...(toolUseId ? { _meta: { 'claudecode/toolUseId': toolUseId } } : {}) } } } } });
+    await r.open([
+      { request: { id: 'p-c1', tool: 'mcp__gnomon__gnomon_check', input: { id: 'm-1' }, toolUseId: 'toolu_c1' } },
+      mcp('m-1', 1, 'toolu_c1'),
+      mcp('m-1b', 2, 'toolu_c1'), // the same id again: spent
+      toolUse('toolu_wm4', 'WebFetch'), toolResult('toolu_wm4'),
+      mcp('m-2', 3, 'toolu_c2'), // never asked: no permission request precedes it
+      write('req-m4'),
+    ]);
+    expect(await waitFor(() => seen.length === 3 && r.pending().length === 1)).toBe(true);
+    expect(seen).toEqual([
+      { id: 'm-1', tainted: false, permitted: true },
+      { id: 'm-1b', tainted: false, permitted: false },
+      { id: 'm-2', tainted: true, permitted: false },
+    ]);
   }, 30_000);
 
   it('G-TNT-05: a tainted card\'s Always is fresh (the unlock does not decide it; a declined prompt refuses it) and a standing grant does not cover it; a clean session\'s is cached', async () => {

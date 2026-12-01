@@ -578,6 +578,8 @@ interface Session {
   bridgeRate: BridgeRate;
   /** #mod-tool-bridge detector: tool_use ids of bridge-tool can_use_tool requests the kernel ALLOWED (bounded; matching only) */
   bridgeAllowed: Set<string>;
+  /** Aegis 8.2.4 M4: tool_use ids of gnomon_check permission requests the kernel ALLOWED (bounded; spent on the call) */
+  checkAllowed: Set<string>;
   /** #mod-tool-bridge detector: the fold of this session's suspect rows (one row per window, with a count) */
   bridgeSuspect?: RowFold;
   /** #mod-tool-bridge detector: suspect appends in flight (awaited, bounded, when the fold is closed) */
@@ -1370,7 +1372,7 @@ export class SessionSupervisor {
       await this.#o.children.track({ kind: 'session', child: c, hsid, intent });
       tracked = true;
       const s: Session = {
-        hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), consumedTurns: 0, replayLive: false,
+        hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
         watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
@@ -1801,7 +1803,14 @@ export class SessionSupervisor {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
     }
-    const answer = await kernelMcpAnswer(ev.message, verbs, () => (s.state === 'running' ? this.#verbSession(s) : null));
+    // Aegis 8.2.4 M4: a gnomon_check call is "permitted" only when its own can_use_tool request was allowed here (its
+    // tool_use id spent from checkAllowed); the verb gives no auto pass otherwise
+    const permitted = this.#checkPermitted(s, ev.message);
+    const answer = await kernelMcpAnswer(ev.message, verbs, () => {
+      if (s.state !== 'running') return null;
+      const vs = this.#verbSession(s);
+      return vs.work ? { ...vs, work: { ...vs.work, permitted } } : vs;
+    });
     await this.#write(s, drv.mcpResponseLine(ev.requestId, answer), { answer: 'mcp', requestId: ev.requestId, channel: 'kernel-mcp' });
   }
 
@@ -1920,6 +1929,17 @@ export class SessionSupervisor {
     }
   }
 
+  /** Aegis 8.2.4 M4: a tools/call of gnomon_check whose _meta tool_use id the kernel allowed (spent here), else false. */
+  #checkPermitted(s: Session, message: unknown): boolean {
+    const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+    if (!obj(message) || message.method !== 'tools/call') return false;
+    const params = Object.hasOwn(message, 'params') && obj(message.params) ? message.params : {};
+    if (params.name !== WORK_CHECK_TOOL) return false;
+    const meta = Object.hasOwn(params, '_meta') && obj(params._meta) ? params._meta : null;
+    const raw: unknown = meta !== null && Object.hasOwn(meta, BRIDGE_TOOL_USE_ID_KEY) ? meta[BRIDGE_TOOL_USE_ID_KEY] : undefined;
+    return typeof raw === 'string' && BRIDGE_TOOL_USE_ID.test(raw) && s.checkAllowed.delete(raw);
+  }
+
   #verbSession(s: Session): WorkSession {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
@@ -2003,6 +2023,7 @@ export class SessionSupervisor {
           logged = false;
         }
       }
+      if (logged && kernelTool === WORK_CHECK_TOOL && ev.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(ev.toolUseId)) boundedSet(s.checkAllowed, ev.toolUseId);
       await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, loopBy !== null ? 'Denied: loop sessions never run kernel verbs.' : 'Denied: no approval surface could take this request.'), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
       return;
     }

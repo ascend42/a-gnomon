@@ -105,6 +105,12 @@ export interface WorkSessionExtra {
   sessionCache?: string;
   /** the session policy's denyWrite (re-denied in the profile) */
   denyWrite: readonly PolicyPath[];
+  /**
+   * Aegis 8.2.4 M4: this call's tool permission was approved through the supervisor's #onPermission, matched by its
+   * tool_use id (`_meta["claudecode/toolUseId"]`). Only then is the taint read here ordered after every earlier result
+   * line; absent or false ⇒ no auto pass (the check gets a card).
+   */
+  permitted?: boolean;
 }
 export type WorkSession = VerbSession & { work?: WorkSessionExtra };
 
@@ -387,7 +393,8 @@ export class WorkCheckVerb {
       let cardId: string | undefined;
       const b = this.#o.broker;
       let auto = false;
-      if (s.mode === 'auto-work' && !s.loop && s.tainted !== true && !s.local && !st.suspended && b && typeof b.auto === 'function') {
+      // Aegis 8.2.4 M4: and only for a call whose own permission request the kernel approved (taint ordering)
+      if (s.mode === 'auto-work' && !s.loop && s.tainted !== true && !s.local && !st.suspended && s.work?.permitted === true && b && typeof b.auto === 'function') {
         try {
           // log before effect: no approval.auto row ⇒ no auto pass (the card is raised instead)
           await b.auto({ hsid: s.hsid, tool: WORK_CHECK_TOOL, path: v.cwd, inputHash: hc.argvHash, modeRef: AUTO_WORK_CHECK_MODE_REF });
