@@ -87,7 +87,7 @@ import { cardHasFocus } from './card-focus.js';
 import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip, type SessionTaintView } from '../core/session-flags.js';
 import { causeSentence, rewindWhyWords, earlierRows, sinceNoteOf, linkNoteParts, type LinkNote, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
 import { shortCard } from '../core/checkpoint-review.js';
-import { failedNote, guardFactsOf, headKey, NET_WORDS, netRunFaceOf, networkLines, onNote, armingWorking, railNote, refusedHighlight, RESUME_CARD, resumedNote, spawnBanner, SPAWN_BANNER_KEY, type GuardFacts, type NetGuardState } from '../core/net-guard.js';
+import { guardFactsOf, guardNotesOf, headKey, NET_WORDS, netRunFaceOf, networkLines, armingWorking, railNote, refusedHighlight, RESUME_CARD, resumedNote, spawnBanner, SPAWN_BANNER_KEY, type GuardFacts, type NetGuardState } from '../core/net-guard.js';
 import { SINCE_NOT_REVIEWED, SINCE_REVIEW_KEY } from '../core/file-review.js';
 import { mountFileReview, type FileReview } from './file-review.js';
 import { mountCheckpointReview, type CheckpointReview } from './checkpoint-review.js';
@@ -1618,7 +1618,7 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
         outsideText: c.kind === 'outside-text' && c.hsid ? outsideTextView(c.hsid, c.cardId, c.card) : null, // #gui-outside-ledger (Luna §2)
         sessionReset: c.kind === 'session-reset' && c.hsid ? shortCard(nameOfHsid(c.hsid), resetPhaseOf(c.card)) : null, // #gui-checkpoint-review
         netGuardResume: c.kind === 'netguard-resume' && c.hsid ? netGuardResumeView(c.hsid, c.cardId, c.card) : null, // #gui-net-guard (Luna D9 §5)
-        netRun: c.kind === 'permission' ? netRunFaceOf(c.card.block, (cwd) => relCwdOf(c.hsid, cwd)) : null, // Luna D9 §3
+        netRun: c.kind === 'permission' ? netRunFaceOf(c.card, (cwd) => relCwdOf(c.hsid, cwd)) : null, // Luna D9 §3; Mika S16: contentHash-verified
         refusedLine: c.hsid ? refusedLineFor(c.hsid, c.raisedAt ?? null) : null, // Luna D9 §11
         armed: clickApprovalsOf(status).armed,
         localNs: localNsOf(session?.principal),
@@ -4346,13 +4346,14 @@ async function resetAfterGuard(hsid: string, via: 'rewind' | 'checkpoint'): Prom
  * row of a session that started with files written after outside text). Kernel facts only; display only.
  */
 function withGuardNotes(hsid: string, items: ChatItem[], rows: readonly Row[]): ChatItem[] {
-  const notes: ChatItem[] = [];
-  for (const r of rows) {
-    if (r.kind !== 'session.netguard' || (r.principal !== undefined && !/^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) continue;
-    const p = (r.payload ?? {}) as Record<string, unknown>;
-    const text = p.state === 'arming' ? NET_WORDS.armingNote : p.state === 'on' ? onNote(r.at ?? null) : p.state === 'failed' ? failedNote(typeof p.why === 'string' ? p.why : null) : null;
-    if (text) notes.push({ key: `ng:${r.seq}`, seq: r.seq, role: 'system', text });
-  }
+  // Mika S8: guardNotesOf says "Restarted without network" only after an arming row (a real restart)
+  const guardRows = rows
+    .filter((r) => r.kind === 'session.netguard' && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal)))
+    .map((r) => {
+      const p = (r.payload ?? {}) as Record<string, unknown>;
+      return { seq: r.seq, at: r.at ?? null, state: p.state, why: p.why };
+    });
+  const notes: ChatItem[] = guardNotesOf(guardRows).map((n) => ({ key: `ng:${n.seq}`, seq: n.seq, role: 'system', text: n.text }));
   const resumed = resumedAtOf(hsid);
   if (resumed) notes.push({ key: 'ng:resumed', seq: rows.find((r) => r.at === resumed)?.seq ?? Number.MAX_SAFE_INTEGER, role: 'system', text: resumedNote(resumed) });
   const o = outsideNow(hsid);

@@ -84,6 +84,11 @@ components:
       the spawn banner, the re-pin keys (Use the new words / Keep it out) and the refused-network highlight.
       Display only; the kernel decides. Mika 824: net.refused / session.netguard are never chat rows (M5);
       the long head faces wrap to their own row (M3); the re-pin presence line is the kernel's (M4).
+      Mika S16: netRunFaceOf(card) reads the face ONLY from the card's one net-run node whose detail
+      hashes to the card's contentHash (as workCheckOf / gitVerbOf; cardContentHash now lives in the
+      leaf src/core/card-hash.ts, re-exported by render.ts). Mika S8: guardNotesOf says "Restarted
+      without network" only for an on row an arming row precedes (a session that started guarded gets
+      no on note; the spawn banner says it).
       Spec: G-GNG-01, G-GNG-02. Tests: test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
       test/outside-surfaces.test.ts.
     path: src/core/net-guard.ts

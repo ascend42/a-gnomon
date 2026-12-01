@@ -25,6 +25,7 @@
  */
 import { BIDI_GLYPHS, canonicalJson, checkCap, hex, PRINCIPAL_ID_PATTERN, sanitizeDisplayText, sha256, type Cap } from '@a-company/gnomon-contracts';
 import { BLOCK_SAFE_COMMANDS } from './commands.js';
+import { cardContentHash } from './card-hash.js';
 import { localHm, sheetClock } from './clock.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
@@ -1279,11 +1280,8 @@ export function rowsDigestCheck(shown: RootRowsView, decision: string, logged: u
   return logged === shown.rowsDigest ? 'ok' : 'mismatch';
 }
 
-/** contentHash exactly as the kernel's broker computes it (card.ts contentHashOf): sha256 over canonical {kind, requestedBy, hsid, detail, flags}. */
-export function cardContentHash(card: { kind?: unknown; requestedBy?: unknown; hsid?: unknown; flags?: unknown }, detail: unknown): string {
-  const flags = Array.isArray(card.flags) ? [...(card.flags as string[])].sort() : [];
-  return `sha256:${hex(sha256(canonicalJson({ kind: card.kind, requestedBy: card.requestedBy, hsid: card.hsid ?? null, detail, flags })))}`;
-}
+/** contentHash exactly as the kernel's broker computes it (card.ts contentHashOf); lives in card-hash.ts (Mika S16). */
+export { cardContentHash };
 
 /**
  * Aegis C1: the ask-user picker's questions come ONLY from the card block's

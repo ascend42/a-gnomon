@@ -18,6 +18,7 @@
  * net.run). Display only: nothing here is a capability; the kernel decides. GUI copy never says taint, guard, proxy or
  * mark (§0). Never amber. Every time is LOCAL.
  */
+import { cardContentHash } from './card-hash.js';
 import { localHm } from './clock.js';
 import type { LedgerLine } from './outside.js';
 
@@ -170,6 +171,31 @@ export function railNote(state: NetGuardState | null, live: boolean, cardWaiting
 /** Luna §1b / §1c: the transcript notes. */
 export const onNote = (at: string | null): string => `Restarted without network${localHm(at) ? ` at ${localHm(at)}` : ''}. Claude asks you when a command needs network.`;
 export const failedNote = (why: string | null): string => `Gnomon couldn’t restart this session without network: ${failWords(why)}. It stopped the session so nothing runs with network. Choose how to go on in the card.`;
+
+/**
+ * Luna D9 §1 the transcript notes, one per kernel session.netguard state row, in log order. Mika S8: "Restarted
+ * without network" is said only for an `on` row that an `arming` row precedes (a real restart); a session that started
+ * without network gets no `on` note (the spawn banner already says it).
+ */
+export function guardNotesOf(rows: ReadonlyArray<{ seq: number; at: string | null; state: unknown; why?: unknown }>): Array<{ seq: number; text: string }> {
+  const out: Array<{ seq: number; text: string }> = [];
+  let arming = false;
+  for (const r of rows) {
+    let text: string | null = null;
+    if (r.state === 'arming') {
+      arming = true;
+      text = NET_WORDS.armingNote;
+    } else if (r.state === 'on') {
+      if (arming) text = onNote(r.at);
+      arming = false;
+    } else if (r.state === 'failed') {
+      arming = false;
+      text = failedNote(typeof r.why === 'string' ? r.why : null);
+    }
+    if (text) out.push({ seq: r.seq, text });
+  }
+  return out;
+}
 export const resumedNote = (at: string | null): string => `Resumed with network${localHm(at) ? ` at ${localHm(at)}` : ''}. Tool requests ask you, and Always takes Touch ID or your password.`;
 
 export const WITH_NET_TITLE = 'Commands you let run with network in this session.';
@@ -212,11 +238,18 @@ export interface NetRunFace {
 const CLASS_NOUN: Readonly<Record<string, string>> = Object.freeze({ 'gh-read': 'gh read', 'http-client': 'download', 'git-remote': 'git fetch', 'pkg-registry': 'registry' });
 
 /** A card's verified `{type:'net-run', detail}` node as the face (null when the node is missing or malformed). */
-export function netRunFaceOf(block: unknown, relCwd: (cwd: string) => string): NetRunFace | null {
+export function netRunFaceOf(card: Record<string, unknown>, relCwd: (cwd: string) => string): NetRunFace | null {
+  // Mika S16: the face comes ONLY from the card's ONE `{type:'net-run', detail}` node whose detail hashes to the card's
+  // contentHash (as workCheckOf and gitVerbOf): the card promises exactly the bytes that run
+  if (card.kind !== 'permission') return null;
+  const block = card.block;
   const kids = isObj(block) && Array.isArray(block.children) ? block.children : [];
-  const node = kids.find((k) => isObj(k) && k.type === 'net-run');
+  const nodes = kids.filter((k) => isObj(k) && k.type === 'net-run');
+  if (nodes.length !== 1) return null;
+  const node = nodes[0];
   const d = isObj(node) && isObj(node.detail) ? node.detail : null;
-  if (!d || d.op !== 'net.run' || typeof d.command !== 'string' || !d.command) return null;
+  if (!d || typeof card.contentHash !== 'string' || cardContentHash(card, d) !== card.contentHash) return null;
+  if (d.op !== 'net.run' || typeof d.command !== 'string' || !d.command) return null;
   const hosts = Array.isArray(d.hosts) ? d.hosts.filter((x): x is string => typeof x === 'string' && HOST.test(x)) : [];
   const cls = typeof d.netClass === 'string' ? (CLASS_NOUN[d.netClass] ?? null) : null;
   const refused = Array.isArray(d.refused) ? [...new Set(d.refused.filter((x): x is string => typeof x === 'string' && HOST.test(x)))] : [];
