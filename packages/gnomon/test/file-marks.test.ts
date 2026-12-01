@@ -66,6 +66,25 @@ describe('#file-marks: the fold', () => {
     expect(foldFileMarks([c4], { placeOf: (h) => (h === HSID ? { repo: REPO, root: ROOT } : null) })[0]).toMatchObject({ repo: REPO, root: ROOT });
   });
 
+  it('Aegis 824 Q9: a row whose repo is not the writer\'s common-dir key is re-placed by hsid; memory rows and unplaced writers keep theirs', () => {
+    const LEGACY = `sha256:${'c'.repeat(64)}`; // an older key form (the 8.2.3 bare-path or the root-set key)
+    const placeOf = (h: string) => (h === HSID ? { repo: REPO, root: ROOT } : null);
+    const legacy = written('src/a.ts', H1, true, { repo: LEGACY });
+    expect(foldFileMarks([legacy], { placeOf })).toMatchObject([{ repo: REPO, root: ROOT, rel: 'src/a.ts' }]);
+    // the re-placed mark is the same mark a current-form row extends (path-sticky), not a second one
+    expect(foldFileMarks([legacy, written('src/a.ts', H2)], { placeOf })).toMatchObject([{ repo: REPO, hashes: [H1, H2] }]);
+    // a legacy-keyed review of the same root and path still ends it
+    expect(foldFileMarks([legacy, reviewed('src/a.ts', H1, LEGACY)], { placeOf })).toEqual([]);
+    // a memory dir is its own repo, never re-placed
+    expect(foldFileMarks([written('MEMORY.md', H1, true, { repo: `memory:${MEM}`, root: MEM })], { placeOf })).toMatchObject([{ repo: `memory:${MEM}` }]);
+    // a writer with no place keeps the row's repo (nothing to re-place by)
+    expect(foldFileMarks([legacy])).toMatchObject([{ repo: LEGACY }]);
+    // the lookups see it under the common-dir key
+    const fm = FileMarks.fromRows([legacy], { placeOf });
+    expect(fm.liveFor(REPO).map((m) => m.rel)).toEqual(['src/a.ts']);
+    expect(fm.liveFor(LEGACY)).toEqual([]);
+  });
+
   it('the D5 rows are valid closed payloads (sweep tool, memory repo)', () => {
     const hsid = 'hsid:v1:01J0000000000000000000000A';
     expect(validateKindPayload('file.written', { ...(written('a.ts', H1, true, { tool: 'sweep' }).payload as object), hsid })).toEqual([]);

@@ -73,7 +73,7 @@ export interface FileMarksOptions {
   onRetire?: (r: Retirement) => void;
 }
 
-interface MutMark { repo: string; root: string | null; rel: string; hashes: string[]; postHash: string; hsid: string; at: string; lastAt: string; deleted?: true }
+interface MutMark { repo: string; root: string | null; rel: string; hashes: string[]; postHash: string; hsid: string; at: string; lastAt: string; deleted?: true; aliases?: string[] }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const keyOf = (repo: string, rel: string): string => `${repo}\u0000${rel}`;
@@ -84,6 +84,21 @@ export function normRel(rel: string): string {
   while (s.startsWith('./')) s = s.slice(2);
   s = s.replace(/\/+/g, '/').replace(/\/$/, '');
   return s === '.' ? '' : s;
+}
+
+/** A memory dir's repo key prefix (memory:<abs dir>): its own repo, never re-placed by the writer session. */
+const MEMORY_REPO_PREFIX = 'memory:';
+
+/**
+ * The live key a review or retirement ends: (repo, rel) itself, else (Aegis 824 Q9) the mark at the same root and
+ * path that a re-placed row moved under the writer's common-dir key FROM this row's older key (its aliases). Another
+ * repo's key (a re-clone at the same path) never ends it.
+ */
+function endKeyOf(live: Map<string, MutMark>, repo: string, root: string | null, rel: string): string {
+  const k = keyOf(repo, rel);
+  if (live.has(k) || root === null) return k;
+  for (const [key, m] of live) if (m.root === root && m.rel === rel && m.aliases?.includes(repo)) return key;
+  return k;
 }
 
 /** One fold step: apply a row (log order) to the live map. Pure apart from the map it is given. */
@@ -98,9 +113,14 @@ function stepMarks(live: Map<string, MutMark>, r: MarkLogRow, o: Pick<FileMarksO
   switch (r.kind) {
     case 'file.written': {
       if (p.tainted !== true || typeof p.postHash !== 'string') return;
-      if (repo === null && typeof p.hsid === 'string' && o.placeOf) {
+      // a C4 row with no repo is placed by its writer session; Aegis 824 Q9: so is a row whose repo is not the
+      // writer's common-dir key (an older key form), so its mark folds with the current-form rows. A memory dir is its
+      // own repo and is never re-placed.
+      let alias: string | null = null;
+      if (typeof p.hsid === 'string' && o.placeOf && (repo === null || !repo.startsWith(MEMORY_REPO_PREFIX))) {
         const at = o.placeOf(p.hsid);
-        if (at) {
+        if (at && at.repo !== repo) {
+          alias = repo;
           repo = at.repo;
           root = root ?? at.root;
         }
@@ -108,6 +128,7 @@ function stepMarks(live: Map<string, MutMark>, r: MarkLogRow, o: Pick<FileMarksO
       if (repo === null) return;
       const k = keyOf(repo, rel);
       const m = live.get(k);
+      if (m && alias !== null && !(m.aliases ??= []).includes(alias)) m.aliases.push(alias);
       if (m) {
         // sticky (F5): a later tainted write adds its content to the same mark
         if (p.postHash !== EMPTY_SHA256) {
@@ -120,27 +141,31 @@ function stepMarks(live: Map<string, MutMark>, r: MarkLogRow, o: Pick<FileMarksO
         return;
       }
       if (p.postHash === EMPTY_SHA256) return;
-      live.set(k, { repo, root, rel, hashes: [p.postHash], postHash: p.postHash, hsid: typeof p.hsid === 'string' ? p.hsid : '', at: r.at, lastAt: r.at });
+      live.set(k, { repo, root, rel, hashes: [p.postHash], postHash: p.postHash, hsid: typeof p.hsid === 'string' ? p.hsid : '', at: r.at, lastAt: r.at, ...(alias !== null ? { aliases: [alias] } : {}) });
       return;
     }
-    case 'file.mark.retired':
+    case 'file.mark.retired': {
       // Aegis 8.2.4 H4: a deleted path keeps its hashes (hash-only) until a human reviews them; reverted ends the mark
-      if (repo !== null && p.why === 'deleted') {
-        const m = live.get(keyOf(repo, rel));
+      const k = repo !== null ? endKeyOf(live, repo, root, rel) : null;
+      if (k !== null && p.why === 'deleted') {
+        const m = live.get(k);
         if (m) m.deleted = true;
         return;
       }
-      if (repo !== null) live.delete(keyOf(repo, rel));
+      if (k !== null) live.delete(k);
       return;
-    case 'file.reviewed':
+    }
+    case 'file.reviewed': {
       // the human reviewed the file as it stood (the RPC bound the current hash), or its deleted content: the mark
       // ends whatever content it collected; a later tainted write starts a new one
-      if (repo !== null) live.delete(keyOf(repo, rel));
+      const k = repo !== null ? endKeyOf(live, repo, root, rel) : null;
+      if (k !== null) live.delete(k);
       return;
+    }
   }
 }
 
-const freeze = (m: MutMark): LiveMark => ({ ...m, hashes: Object.freeze([...m.hashes]) });
+const freeze = ({ aliases: _aliases, ...m }: MutMark): LiveMark => ({ ...m, hashes: Object.freeze([...m.hashes]) });
 
 /** Is a fold result a path mark (not a hash-only deleted one)? */
 const pathLive = (m: { deleted?: true }): boolean => m.deleted !== true;

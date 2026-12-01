@@ -970,7 +970,11 @@ components:
       is lazy: an injected RetireCheck says reverted (equal to the anchor
       blob) or deleted, and onRetire hands the kernel the !file.mark.retired
       payload once. Memory dirs are their own repo, memory:<abs dir>. A C4
-      row with no repo is placed by placeOf(hsid) or skipped. The wiring
+      row with no repo is placed by placeOf(hsid) or skipped. Aegis 824 Q9:
+      a row whose repo is not its writer's common-dir key (an older key
+      form) is re-placed by hsid too (never a memory: row); the older key is
+      kept as the mark's alias, so a review or retirement under it (same
+      root and path) still ends the mark, and another repo's key never does. The wiring
       (D5/D6) is in the supervisor; review is ^file-review-gate.
       Aegis 8.2.4 H4: a `deleted` retirement retires the path only; the
       mark stays hash-only (LiveMark.deleted, deletedFor(repo)) so a copy
