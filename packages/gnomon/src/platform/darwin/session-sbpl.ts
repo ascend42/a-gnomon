@@ -86,7 +86,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { realpathLoose, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 
-export const SESSION_PROFILE_VERSION = 14; // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
+export const SESSION_PROFILE_VERSION = 15; // 15: Aegis 824 H2 — no symlink and no hard link may be CREATED in the carve-backs (probe p-guard-sbpl symlink step, macOS 15.7.3);  // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
 
 /** macOS major from which a relocated Apple platform binary is SIGKILLed (launch constraints; observed 15 yes, 14 no). */
 export const COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS = 15;
@@ -291,6 +291,58 @@ export function extraGitDenies(roots: readonly string[]): { filters: string[]; p
   return { filters: [...new Set(filters)], paths: [...new Set(paths)] };
 }
 
+/** v15 (Aegis 824 H2): the link-create denies for the carve-backs (exported for the test). */
+export function carveLinkDenySbpl(carves: readonly PolicyPath[]): string[] {
+  if (!carves.length) return [];
+  const each = carves.map(filter);
+  return [
+    `(deny file-write-create ${each.map((f) => `(require-all (vnode-type SYMLINK) ${f})`).join(' ')})`,
+    `(deny file-link ${each.join(' ')})`,
+  ];
+}
+
+/**
+ * Aegis 824 H2: the kernel's scrub of the carved dirs at session exit. Walks each path WITHOUT following links (lstat
+ * first) and unlinks only symbolic links; regular files, dirs and anything else are left. Returns what it removed and
+ * the regular files with more than one link (reported, never removed). A missing path is skipped.
+ */
+export function scrubCarvedLinks(paths: readonly string[]): { removed: string[]; multiLinked: string[]; errors: string[] } {
+  const removed: string[] = [];
+  const multiLinked: string[] = [];
+  const errors: string[] = [];
+  const walk = (p: string, depth: number): void => {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) {
+      try {
+        fs.unlinkSync(p);
+        removed.push(p);
+      } catch (err) {
+        errors.push(`${p}: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+      }
+      return;
+    }
+    if (st.isFile()) {
+      if (st.nlink > 1) multiLinked.push(p);
+      return;
+    }
+    if (!st.isDirectory() || depth > 64) return;
+    let names: string[];
+    try {
+      names = fs.readdirSync(p);
+    } catch {
+      return;
+    }
+    for (const n of names) walk(path.join(p, n), depth + 1);
+  };
+  for (const p of paths) walk(p, 0);
+  return { removed, multiLinked, errors };
+}
+
 export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras, guard?: SessionGuard): string {
   if (guard && !guard.markerPath) throw new SbplError('a guarded profile needs its spawn marker');
   const marker = guard ? guard.markerPath : x.spawnMarker;
@@ -321,6 +373,11 @@ export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras
     lines.push(`(allow file-write* ${allowWrite.map(filter).join(' ')})`);
     const again = [...(policy.denyWriteAlways ?? []).map(filter), ...git.filters];
     if (again.length) lines.push(`(deny file-write* ${again.join(' ')})`);
+    // v15 (Aegis 824 H2): nothing in the carve-backs may become a link, so an outside `claude --resume` writing there
+    // never writes through to ~/.zshrc and the like. SBPL ANDs filters only inside require-all (a bare second filter
+    // is an OR and would deny every create). Measured: a symlink create or rename-in and a hard link are refused;
+    // a DIRECTORY renamed in with a symlink inside is not, so the kernel scrubs the carves at exit (scrubCarvedLinks)
+    lines.push(...carveLinkDenySbpl(allowWrite));
   }
   for (const port of policy.denyLoopbackPorts) lines.push(`(deny network-outbound (remote ip "localhost:${port}"))`);
   if (policy.processInfo === 'deny-others') {

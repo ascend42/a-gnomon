@@ -23,7 +23,7 @@ import { binaryDenies, ensureSessionEnvDir, ensureTranscriptDir } from '../src/k
 import { claudeTasksInput, ensureTasksDir, ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
 import { buildSessionPolicy, realpathLoose } from '../src/kernel/manifest/policy.js';
 import { planSessionPath } from '../src/kernel/runner/env.js';
-import { COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS } from '../src/platform/darwin/session-sbpl.js';
+import { COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS, scrubCarvedLinks } from '../src/platform/darwin/session-sbpl.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 
@@ -412,7 +412,8 @@ echo pwned >> .claude/projects/x/j 2>/dev/null; echo "done=1"`);
     const res = run(t, `ln -s "${path.join(t.userHome, '.claude')}" .claude/projects/x 2>/dev/null && echo "mklink=ok" || echo "mklink=fail"
 (echo pwned > .claude/projects/x/settings.json) 2>/dev/null && echo "via_link=allowed" || echo "via_link=blocked"
 (echo pwned > .claude/projects/../settings.json) 2>/dev/null && echo "dotdot=allowed" || echo "dotdot=blocked"`);
-    expect(res).toMatchObject({ mklink: 'ok', via_link: 'blocked', dotdot: 'blocked' });
+    // v15 (Aegis 824 H2): the link itself can no longer be made in the carve; were it made, it would still write nothing
+    expect(res).toMatchObject({ mklink: 'fail', via_link: 'blocked', dotdot: 'blocked' });
     expect(fs.readFileSync(settings, 'utf8')).toBe('{"orig":true}\n');
   });
 });
@@ -596,7 +597,9 @@ mv ${OTHER}.jsonl ${OTHER}.old 2>/dev/null && echo "mv=allowed" || echo "mv=bloc
     const res = run(t, `ln ${OTHER}.jsonl ${OWN}.jsonl 2>/dev/null && echo "hardlink=allowed" || echo "hardlink=blocked"
 ln -s ${OTHER}.jsonl ${OWN}.jsonl 2>/dev/null && echo "symlink=made" || echo "symlink=refused"
 (echo '{"planted":1}' >> ${OWN}.jsonl) 2>/dev/null && echo "through=allowed" || echo "through=blocked"`);
-    expect(res).toMatchObject({ hardlink: 'blocked', through: 'blocked' });
+    // v15 (Aegis 824 H2): the symlink is refused, so the append lands in its own plain transcript, never the sibling's
+    expect(res).toMatchObject({ hardlink: 'blocked', symlink: 'refused', through: 'allowed' });
+    expect(fs.lstatSync(path.join(path.dirname(sibling), `${OWN}.jsonl`)).isSymbolicLink()).toBe(false);
     expect(fs.readFileSync(sibling, 'utf8')).toBe('{"type":"user","sibling":true}\n');
     expect(fs.statSync(sibling).nlink).toBe(1);
   });
@@ -694,6 +697,25 @@ cd ..
 mv tasks tasks.old 2>/dev/null && echo "mv_root=allowed" || echo "mv_root=blocked"
 (rm -rf tasks; ln -s "${t.userHome}" tasks) 2>/dev/null; [ -L tasks ] && echo "swap_root=yes" || echo "swap_root=no"`);
     expect(res).toMatchObject({ rmdir_own: 'blocked', mv_own: 'blocked', swap_own: 'no', mv_root: 'blocked', swap_root: 'no' });
+  });
+
+  it('Aegis 824 H2 (v15): no symlink or hard link can be created in its own tasks/<uuid>; plain files still can; the exit scrub removes a link a renamed-in dir carried', () => {
+    t = sessionWorld();
+    seed(t);
+    fs.mkdirSync(path.join(t.cwd, 'stage'), { recursive: true });
+    const res = run(t, `mkdir -p ${OWN}
+(ln -s "${t.userHome}/.zshrc" ${OWN}/link.json) 2>/dev/null && echo "symlink=allowed" || echo "symlink=blocked"
+(echo x > "${t.cwd}/f" && ln "${t.cwd}/f" ${OWN}/hard.json) 2>/dev/null && echo "hardlink=allowed" || echo "hardlink=blocked"
+(ln -s "${t.userHome}/.zshrc" "${t.cwd}/l" && mv "${t.cwd}/l" ${OWN}/moved.json) 2>/dev/null && echo "mv_link=allowed" || echo "mv_link=blocked"
+(echo '{}' > ${OWN}/9.json) 2>/dev/null && echo "file=allowed" || echo "file=blocked"
+(mkdir -p "${t.cwd}/stage/d" && ln -s "${t.userHome}/.zshrc" "${t.cwd}/stage/d/x" && mv "${t.cwd}/stage/d" ${OWN}/d) 2>/dev/null && echo "mv_dir=allowed" || echo "mv_dir=blocked"`);
+    expect(res).toMatchObject({ symlink: 'blocked', hardlink: 'blocked', mv_link: 'blocked', file: 'allowed' });
+    const own = path.join(t.userHome, '.claude', 'tasks', OWN);
+    // measured residual: a directory renamed in carries its symlink; the kernel's exit scrub removes only the link
+    const scrub = scrubCarvedLinks([own]);
+    if (res.mv_dir === 'allowed') expect(scrub.removed).toEqual([path.join(own, 'd', 'x')]);
+    expect(fs.readFileSync(path.join(own, '9.json'), 'utf8')).toBe('{}\n');
+    expect(fs.existsSync(path.join(own, 'link.json')) || fs.existsSync(path.join(own, 'hard.json'))).toBe(false);
   });
 
   it('the pre-step refuses a planted link or a loose dir and withholds the carve (fail closed); other platforms get none', () => {

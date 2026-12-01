@@ -5,10 +5,13 @@
  * read-denied after every read allow. The plan reports its network class `full`. Enforcement: session-guard-sandbox.test.ts.
  */
 // @gnomon-platform: darwin, linux
+import * as fs from 'node:fs';
 import { existsSync } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildSessionPolicy } from '../src/kernel/manifest/policy.js';
-import { guardSbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
+import { carveLinkDenySbpl, guardSbpl, SbplError, scrubCarvedLinks, sessionProfileSbpl, SESSION_PROFILE_VERSION, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
 import { NETWORK_EGRESS_PARTIAL, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
@@ -20,18 +23,18 @@ const lines = (sb: string): string[] => sb.split('\n');
 
 describe('#net-guard the guarded session profile (text)', () => {
   it('v14 (v13 + the p-tasks-writes tasks carve); the un-guarded profile carries no guard rule and no marker', () => {
-    expect(SESSION_PROFILE_VERSION).toBe(14);
+    expect(SESSION_PROFILE_VERSION).toBe(15);
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS);
     expect(sb).not.toContain('(deny network-outbound)\n');
     expect(sb).not.toContain('nsurlsessiond');
     expect(sb).not.toContain('file-read-data');
-    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v14 \(spec/);
+    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v15 \(spec/);
   });
 
   it('the only outbound allows are the proxy port and the kernel socket, after every other network line', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     const L = lines(sb);
-    expect(L[0]).toMatch(/^;; gnomon session profile v14 guarded /);
+    expect(L[0]).toMatch(/^;; gnomon session profile v15 guarded /);
     const allows = L.filter((l) => l.startsWith('(allow network'));
     expect(allows).toEqual([`(allow network-outbound (remote ip "localhost:51234"))`, `(allow network-outbound (remote unix-socket (path-literal "${guard.kernelSock}")))`]);
     const blanket = L.indexOf('(deny network-outbound)');
@@ -90,5 +93,51 @@ describe('#net-guard the guarded session profile (text)', () => {
     expect(() => sessionLaunchPlan({ ...base, guard, hsid: 'h1' }, 'win32')).toThrow(LifecycleRefusal);
     // an inexpressible guard path refuses the launch sandbox-unavailable (never a weaker profile)
     expect(() => sessionLaunchPlan({ ...base, guard: { ...guard, kernelSock: '/x"y' } }, 'darwin', () => 15, () => true)).toThrow(LifecycleRefusal);
+  });
+});
+
+describe('Aegis 824 H2: no links in the carve-backs (v15)', () => {
+  it('every carve-back gets a symlink-create deny (require-all: an OR would deny every create) and a file-link deny, after the carve allow', () => {
+    const policy = buildSessionPolicy(GOLDEN_INPUT);
+    const L = sessionProfileSbpl(policy, GOLDEN_EXTRAS).split('\n');
+    const allow = L.findIndex((l) => l.startsWith('(allow file-write* ') && l.includes('.jsonl'));
+    const sym = L.findIndex((l) => l.startsWith('(deny file-write-create '));
+    const link = L.findIndex((l) => l.startsWith('(deny file-link '));
+    expect(allow).toBeGreaterThan(0);
+    expect(sym).toBeGreaterThan(allow);
+    expect(link).toBe(sym + 1);
+    expect(L.slice(sym + 2).some((l) => l.startsWith('(allow file-write'))).toBe(false); // nothing later re-opens a create
+    const carves = policy.allowWrite ?? [];
+    expect(carves.length).toBeGreaterThanOrEqual(4); // transcript, <uuid>/**, memory/**, session-env, tasks/<uuid>
+    expect(L[sym]!.match(/\(require-all \(vnode-type SYMLINK\) /g)).toHaveLength(carves.length);
+    expect(carveLinkDenySbpl([])).toEqual([]);
+  });
+
+  it('scrubCarvedLinks unlinks only symlinks (lstat first, never followed), reports multi-linked files, skips a missing path', () => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-scrub-')));
+    try {
+      const outside = path.join(d, 'outside');
+      fs.mkdirSync(path.join(outside, 'deep'), { recursive: true });
+      fs.writeFileSync(path.join(outside, 'zshrc'), 'keep');
+      const carve = path.join(d, 'carve');
+      fs.mkdirSync(path.join(carve, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(carve, 'a.jsonl'), 'x');
+      fs.symlinkSync(path.join(outside, 'zshrc'), path.join(carve, 'b.jsonl'));
+      fs.symlinkSync(outside, path.join(carve, 'sub', 'dirlink')); // a dir link is removed, its target never walked
+      fs.linkSync(path.join(outside, 'zshrc'), path.join(carve, 'sub', 'hard'));
+      const r = scrubCarvedLinks([carve, path.join(d, 'missing')]);
+      expect(r.removed.sort()).toEqual([path.join(carve, 'b.jsonl'), path.join(carve, 'sub', 'dirlink')]);
+      expect(r.multiLinked).toEqual([path.join(carve, 'sub', 'hard')]);
+      expect(r.errors).toEqual([]);
+      expect(fs.readFileSync(path.join(outside, 'zshrc'), 'utf8')).toBe('keep');
+      expect(fs.existsSync(path.join(outside, 'deep'))).toBe(true);
+      expect(fs.readFileSync(path.join(carve, 'a.jsonl'), 'utf8')).toBe('x');
+      // a carve path that IS a link is itself removed (never followed)
+      fs.symlinkSync(outside, path.join(d, 'carve2'));
+      expect(scrubCarvedLinks([path.join(d, 'carve2')]).removed).toEqual([path.join(d, 'carve2')]);
+      expect(fs.existsSync(outside)).toBe(true);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
   });
 });

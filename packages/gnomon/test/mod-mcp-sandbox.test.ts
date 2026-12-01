@@ -25,8 +25,8 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v14)', () => {
-  it('session SBPL bytes for a rich fixed input are the v14 bytes', () => {
+describe('the session profile bytes (golden; session profile v15)', () => {
+  it('session SBPL bytes for a rich fixed input are the v15 bytes', () => {
     // v14 (p-tasks-writes): the golden input carries claudeTasks; tasks/<uuid> joins the file-write allow and tasks +
     // tasks/<uuid> the literal re-deny (v13: 15629 bytes, sha256 dc10e34d…fe73)
     // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
@@ -41,9 +41,13 @@ describe('the session profile bytes (golden; session profile v14)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(14);
-    expect(sb.length).toBe(16166);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('28637e60bdea080c6becc7f35b2279c05a379b00af05794b984876796b7e98c4');
+    expect(SESSION_PROFILE_VERSION).toBe(15);
+    expect(sb.length).toBe(17752);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('f2dbf9c6768b51a9f4c62f7d55ef828c21ccf2a7441b7afab6f5bf43d94596dc');
+    // v15 = v14 (16166 bytes, sha256 28637e60…98c4) + the header digit + the two carve link-create denies (Aegis 824 H2)
+    const v14 = sb.split('\n').filter((l) => !/^\(deny file-write-create \(require-all \(vnode-type SYMLINK\)|^\(deny file-link /.test(l)).join('\n').replace(';; gnomon session profile v15', ';; gnomon session profile v14');
+    expect(v14.length).toBe(16166);
+    expect(createHash('sha256').update(v14).digest('hex')).toBe('28637e60bdea080c6becc7f35b2279c05a379b00af05794b984876796b7e98c4');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });

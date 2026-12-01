@@ -34,7 +34,7 @@ components:
       #net-guard platform half (8.2.4 D4 chunk D2; arky-d4-plan §2c step 4,
       §2d and the Addendum; spec §3.4.6, §15.5 row session-guarded).
       darwin/session-sbpl.ts sessionProfileSbpl(policy, x, guard?) renders
-      the guarded variant (SESSION_PROFILE_VERSION 12, 13 with the T-2026-10-21-013 scoped transcript carve, now 14 with the p-tasks-writes tasks/<uuid> carve; guardSbpl): blanket
+      the guarded variant (SESSION_PROFILE_VERSION 12, 13 with the T-2026-10-21-013 scoped transcript carve, 14 with the p-tasks-writes tasks/<uuid> carve, now 15 with the Aegis 824 H2 carve link denies: carveLinkDenySbpl renders `(deny file-write-create (require-all (vnode-type SYMLINK) <carve>…))` and `(deny file-link <carve>…)` after the carve allow, and scrubCarvedLinks(paths) is the kernel's exit scrub (lstat first, unlinks only symlinks, reports multi-linked files); guardSbpl): blanket
       network-outbound deny, allow only localhost:<proxyPort> and the
       realpath'd kernel socket, a blanket IP-bind deny with NO allow
       (Addendum 1: SBPL localhost on network-bind admits 0.0.0.0), the
