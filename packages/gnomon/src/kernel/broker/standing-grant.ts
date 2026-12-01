@@ -52,6 +52,8 @@ export const NEVER_STANDING_KINDS: ReadonlySet<string> = new Set([
   // hand-only fresh presence) is never standing either (defence in depth, Aegis LP1 review) ──
   'loop-trust',
   'loop-choice',
+  // 8.2.4 taint arc (#outside-text-choice): the outside-text choice is never covered by a standing grant
+  'outside-text',
 ]);
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);

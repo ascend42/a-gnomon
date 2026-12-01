@@ -61,9 +61,13 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   `stop` is deny-direction: the cached unlock carries it (voice-eligible in the spec, deferred to 8.1).
   'loop-trust': { allow: 'root', deny: 'fresh' },
   'loop-choice': { continue: 'fresh', stop: 'cached' },
-  // ── 8.2.4 taint arc (contract move only): no decision is valid on these kinds until the choice and checkpoint chunks
-  // class them (outside-text: Continue / Rewind / Checkpoint; session-reset: the reset presence card bound to seedHash)
-  'outside-text': {},
+  // ── 8.2.4 taint arc ─────────────────────────────────────────────────────────────────────────────────────────────
+  // outside-text (#outside-text-choice, C5): Continue, Rewind to before it came in, Restart from a checkpoint. All three
+  //   ride the cached unlock (TD-2026-12-01-726: a reset costs what Allow on a permission card costs); never standing
+  //   (NEVER_STANDING_KINDS). Voice may take Continue only, through the broker's narrow voice path (contracts
+  //   VOICE_ALLOWLIST); a reset is the human's hand on a gui or device connection.
+  // session-reset: the reset presence card bound to seedHash (C6 classes it).
+  'outside-text': { continue: 'cached', rewind: 'cached', checkpoint: 'cached' },
   'session-reset': {},
 });
 

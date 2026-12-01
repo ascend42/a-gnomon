@@ -25,7 +25,7 @@ components:
     approvals-824-contract: >-
       8.2.4:approvals (TD-2026-11-30-560, the 8.2.4 batch's SECOND clientApiId move,
       after 8.2:rule-rekey: sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003
-      -> sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7; kitId
+      -> sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51; kitId
       unchanged). Contracts only (no kernel behaviour): run mode auto-work in RUN_MODES
       (manual < ask < auto-edits < auto-work; unknown still reads manual);
       TAINT_CAUSES and the additive enum session.tainted.cause; session.tainted's
@@ -46,7 +46,7 @@ components:
       The 8.2.4 taint arc contract (TD-2026-12-01-726: ships in 8.2.4, so it extends the
       unreleased 8.2.4:approvals reservation; arky-plan §5), folded into that move:
       sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597 ->
-      sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7. Contracts
+      sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51. Contracts
       only. TAINT_CAUSES gains bash-network, mcp-outside, plugin-skill. Kernel-owned
       kinds closed at append: session.intake{hsid, uuid, intakeId, cause, tool?,
       toolUseId?, at, via, subagentType?, src} (src closed by kind web|search|mcp|bash|

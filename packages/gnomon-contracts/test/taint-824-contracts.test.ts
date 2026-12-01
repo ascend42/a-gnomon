@@ -17,8 +17,14 @@ import {
   validateKindPayload,
   validateResetFrom,
   validateSessionOutside,
+  CARD_DECISIONS,
+  OUTSIDE_HELD_REASONS,
+  OUTSIDE_REWIND_WHYS,
+  VOICE_ALLOWLIST,
+  voiceDecisionCheck,
+  isCardDecidable,
 } from '../src/index.js';
-import { CLIENT_API_ID_8_2_4_PRE_TAINT, TAINT_824_NEW_CARD_KINDS, TAINT_824_NEW_CAUSES, TAINT_824_NEW_KINDS, withoutTaint824Delta } from './taint-824-delta.js';
+import { CLIENT_API_ID_8_2_4_PRE_TAINT, TAINT_824_NEW_CARD_KINDS, TAINT_824_NEW_DECISIONS, TAINT_824_NEW_CAUSES, TAINT_824_NEW_KINDS, withoutTaint824Delta } from './taint-824-delta.js';
 
 const copy = (): any => JSON.parse(JSON.stringify(CLIENT_API_DESCRIPTOR));
 const HSID = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
@@ -31,8 +37,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 taint arc: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:3ed12850…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:3ed128501a49796358da96b220aaadbd23e0b682ac37c721fabbae23f9bbaaf7');
+  it('pins: clientApiId is sha256:0bdfbda8…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:0bdfbda8ff001f209b68680eb9164bec7db41b1404ea1d06ffa6a0ec23d54b51');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the taint arc gives back the pre-taint 8.2.4 id (sha256:cb783a06…)', () => {
@@ -197,5 +203,46 @@ describe('8.2.4 taint arc: closed payloads (no full URL, no page text)', () => {
     expect(validateSessionOutside({ ...outside, first: [...outside.first, ...outside.first] }).length).toBeGreaterThan(0);
     expect(validateSessionOutside({ ...outside, first: [{ at: AT, cause: 'web-fetch', host: 'https://example.com/x', via: 'main' }] }).length).toBeGreaterThan(0);
     expect(validateSessionOutside({ ...outside, url: 'https://example.com/x' }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('8.2.4 taint arc C5 (#outside-text-choice): the card decisions, voice, rewindWhy and the held reason', () => {
+  const ledger = { since: AT, intakes: 1, first: [], cards: 0, written: 0, steers: 0, choice: 'pending', rewind: 'unavailable' };
+  it('rewind and checkpoint are card decisions; the descriptor names the decisions, voice\'s Continue and the held reason', () => {
+    for (const d of TAINT_824_NEW_DECISIONS) expect(CARD_DECISIONS).toContain(d);
+    expect(CLIENT_API_DESCRIPTOR.outsideText.prompt.decisions).toEqual(['continue', 'rewind', 'checkpoint']);
+    expect(CLIENT_API_DESCRIPTOR.outsideText.prompt.voiceDecisions).toEqual(['continue']);
+    expect(CLIENT_API_DESCRIPTOR.outsideText.prompt.held).toEqual({ row: 'session.inject', field: 'why', reasons: ['held-reset'] });
+    expect(OUTSIDE_HELD_REASONS).toEqual(['held-reset']);
+    expect(OUTSIDE_REWIND_WHYS).toEqual(['off', 'no-anchor', 'transcript-changed']);
+  });
+  it('INVERSE: leaving the new decisions in moves the id away from the pre-taint id', () => {
+    const d = withoutTaint824Delta(copy());
+    expect(JSON.stringify(d)).not.toMatch(/"rewind"|"checkpoint"/);
+    d.decisions = ['rewind'];
+    expect(computeClientApiId(d)).not.toBe(CLIENT_API_ID_8_2_4_PRE_TAINT);
+  });
+  it('continue is decidable on outside-text and loop-choice; rewind and checkpoint only on outside-text; stop never on it', () => {
+    expect(isCardDecidable({ state: 'pending', kind: 'outside-text' }, 'continue')).toBe(true);
+    expect(isCardDecidable({ state: 'pending', kind: 'loop-choice' }, 'continue')).toBe(true);
+    for (const d of ['rewind', 'checkpoint']) {
+      expect(isCardDecidable({ state: 'pending', kind: 'outside-text' }, d)).toBe(true);
+      expect(isCardDecidable({ state: 'pending', kind: 'permission' }, d)).toBe(false);
+      expect(isCardDecidable({ state: 'pending' }, d)).toBe(false);
+    }
+    expect(isCardDecidable({ state: 'pending', kind: 'outside-text' }, 'stop')).toBe(false);
+  });
+  it('voice may take Continue only on an outside-text card; Rewind and Checkpoint are hand-only, no deny row', () => {
+    expect(VOICE_ALLOWLIST['outside-text']).toEqual({ approve: { reversible: ['continue'] }, deny: [] });
+    expect(voiceDecisionCheck('reversible', 'outside-text', 'continue', [])).toMatchObject({ ok: true });
+    for (const d of ['rewind', 'checkpoint', 'deny']) expect(voiceDecisionCheck('judgment', 'outside-text', d, [])).toEqual({ ok: false, reason: 'voice-hand-only' });
+  });
+  it('status.sessions[].outside: rewindWhy is closed and only beside an unavailable or refused rewind; held only while pending', () => {
+    expect(validateSessionOutside({ ...ledger, rewindWhy: 'no-anchor', held: 2 })).toEqual([]);
+    expect(validateSessionOutside({ ...ledger, rewind: 'refused', rewindWhy: 'transcript-changed' })).toEqual([]);
+    expect(validateSessionOutside({ ...ledger, rewindWhy: 'nope' }).length).toBeGreaterThan(0);
+    expect(validateSessionOutside({ ...ledger, rewind: 'available', rewindWhy: 'off' }).length).toBeGreaterThan(0);
+    expect(validateSessionOutside({ ...ledger, choice: 'continue', held: 1 }).length).toBeGreaterThan(0);
+    expect(validateSessionOutside({ ...ledger, held: -1 }).length).toBeGreaterThan(0);
   });
 });

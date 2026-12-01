@@ -6,7 +6,9 @@
  *     checkpoint.reviewed, file.written, paradigm.written, mcp.outside.mark, mcp.pin.changed and the request kinds
  *     request.session.outside, request.session.reset, request.mcp.outside (registry, payloads, labels),
  *   - the card kinds outside-text and session-reset,
- *   - session.open{resetFrom}, status.sessions[].outside and the outsideText descriptor key.
+ *   - session.open{resetFrom}, status.sessions[].outside and the outsideText descriptor key,
+ *   - C5 (#outside-text-choice): the card decisions rewind and checkpoint (CARD_DECISIONS; continue already existed),
+ *     outsideText.prompt{decisions, voiceDecisions, held, ledger.optionalKeys, ledger.rewindWhys} (inside outsideText).
  * Removing it gives back the 8.2.4:approvals id as it stood before the taint arc (sha256:cb783a06…), so this delta is
  * the taint arc and nothing else. withoutApprovals824Delta strips it first.
  */
@@ -29,8 +31,12 @@ const NEW_KINDS = [
 export const TAINT_824_NEW_KINDS: readonly string[] = Object.freeze([...NEW_KINDS]);
 export const TAINT_824_NEW_CAUSES: readonly string[] = Object.freeze(['bash-network', 'mcp-outside', 'plugin-skill']);
 export const TAINT_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['outside-text', 'session-reset']);
+/** C5: the card decisions the arc added (array values only: other keys named rewind or checkpoint are not touched). */
+export const TAINT_824_NEW_DECISIONS: readonly string[] = Object.freeze(['rewind', 'checkpoint']);
 /** Values the arc added to existing lists (each string is new in this arc only). */
 const NEW_VALUES = [...NEW_KINDS, ...TAINT_824_NEW_CAUSES, ...TAINT_824_NEW_CARD_KINDS];
+/** Strings filtered from arrays only (never deleted as keys). */
+const NEW_ARRAY_VALUES = [...NEW_VALUES, ...TAINT_824_NEW_DECISIONS];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutTaint824Delta(d: any): any {
@@ -42,7 +48,7 @@ export function withoutTaint824Delta(d: any): any {
     if (!o || typeof o !== 'object') return;
     for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
       if (NEW_VALUES.includes(k)) delete (o as Record<string, unknown>)[k];
-      else if (Array.isArray(v) && v.some((x) => NEW_VALUES.includes(x as string))) (o as Record<string, unknown>)[k] = v.filter((x) => !NEW_VALUES.includes(x as string));
+      else if (Array.isArray(v) && v.some((x) => NEW_ARRAY_VALUES.includes(x as string))) (o as Record<string, unknown>)[k] = v.filter((x) => !NEW_ARRAY_VALUES.includes(x as string));
       else walk(v);
     }
   };

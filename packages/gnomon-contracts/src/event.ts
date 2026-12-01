@@ -924,12 +924,34 @@ export const CHECKPOINT_SECTIONS = ['messages', 'files', 'tasks', 'steering'] as
 export const CHECKPOINT_BYTES_MAX = 65536;
 /** status.sessions[].outside{rewind} (CLOSED). */
 export const OUTSIDE_REWIND_STATES = ['available', 'unavailable', 'refused'] as const;
+/**
+ * status.sessions[].outside{rewindWhy} (CLOSED; Luna A2): why rewind is not offered, beside rewind 'unavailable' or
+ * 'refused'. off = this Claude Code can't start a conversation partway; no-anchor = no clean point was recorded;
+ * transcript-changed = the saved conversation changed after the anchor.
+ */
+export const OUTSIDE_REWIND_WHYS = ['off', 'no-anchor', 'transcript-changed'] as const;
+export type OutsideRewindWhy = (typeof OUTSIDE_REWIND_WHYS)[number];
+/** The outside-text card's decisions (#outside-text-choice): Continue, Rewind to before it came in, Restart from a checkpoint. */
+export const OUTSIDE_TEXT_DECISIONS = ['continue', 'rewind', 'checkpoint'] as const;
+/** The outside-text card's decisions voice may take (decision 8): Continue only. */
+export const OUTSIDE_TEXT_VOICE_DECISIONS = ['continue'] as const;
+/**
+ * session.inject{why} on a held request the kernel denied (CLOSED; Luna A5): held-reset = the session was held for the
+ * outside-text choice and the human chose a reset. The GUI shows `not run: restarting` from this, never from the text.
+ */
+export const OUTSIDE_HELD_REASONS = ['held-reset'] as const;
+export type OutsideHeldReason = (typeof OUTSIDE_HELD_REASONS)[number];
 /** status.sessions[].outside{choice} (CLOSED, or null before any intake asked): the session's taintChoice. */
 export const OUTSIDE_CHOICE_STATES = ['pending', 'continue', 'reset'] as const;
 /** status.sessions[].outside{first}: at most this many intake rows (the rest via request.session.outside). */
 export const OUTSIDE_FIRST_MAX = 3;
 /** status.sessions[].outside's keys (kept small; the full ledger is request.session.outside). */
 export const OUTSIDE_LEDGER_KEYS = ['since', 'intakes', 'first', 'cards', 'written', 'steers', 'choice', 'rewind'] as const;
+/**
+ * status.sessions[].outside's optional keys (#outside-text-choice): rewindWhy beside an unavailable or refused rewind;
+ * held = the tool requests waiting while the choice is pending (present only then).
+ */
+export const OUTSIDE_LEDGER_OPTIONAL_KEYS = ['rewindWhy', 'held'] as const;
 /** One status.sessions[].outside{first[]} row: at, cause, via and exactly one of host | server | class. */
 export const OUTSIDE_FIRST_KEYS = ['at', 'cause', 'host', 'server', 'class', 'via'] as const;
 
@@ -937,13 +959,21 @@ export const OUTSIDE_FIRST_KEYS = ['at', 'cause', 'host', 'server', 'class', 'vi
 export function validateSessionOutside(value: unknown): string[] {
   const c = new Checker('strict');
   if (!c.obj('', value)) return c.errors;
-  c.closed('', value, OUTSIDE_LEDGER_KEYS);
+  c.closed('', value, [...OUTSIDE_LEDGER_KEYS, ...OUTSIDE_LEDGER_OPTIONAL_KEYS]);
   c.required('', value, OUTSIDE_LEDGER_KEYS);
   const v = value as Record<string, unknown>;
   if ('since' in v) c.str('since', v.since, ISO_DATE_TIME, 'an ISO date-time');
   for (const k of ['intakes', 'cards', 'written', 'steers'] as const) if (k in v) c.int(k, v[k], 0);
   if ('choice' in v && v.choice !== null) c.closedEnum('choice', v.choice, OUTSIDE_CHOICE_STATES);
   if ('rewind' in v) c.closedEnum('rewind', v.rewind, OUTSIDE_REWIND_STATES);
+  if ('rewindWhy' in v) {
+    c.closedEnum('rewindWhy', v.rewindWhy, OUTSIDE_REWIND_WHYS);
+    if (v.rewind === 'available') c.fail('rewindWhy', 'only an unavailable or refused rewind says why');
+  }
+  if ('held' in v) {
+    c.int('held', v.held, 0);
+    if (v.choice !== 'pending') c.fail('held', 'only a pending choice holds requests');
+  }
   if ('first' in v && c.arr('first', v.first)) {
     const rows = v.first as unknown[];
     if (rows.length > OUTSIDE_FIRST_MAX) c.fail('first', `at most ${OUTSIDE_FIRST_MAX}`);

@@ -84,6 +84,10 @@ export const CARD_DECISIONS = [
   // ── 8.0:loops: the loop-choice card's two decisions (valid only on a loop-choice card) ──
   'continue',
   'stop',
+  // ── 8.2.4 taint arc (TD-2026-12-01-726, under 8.2.4:approvals; #outside-text-choice): the outside-text card's two reset
+  // decisions (valid only on an outside-text card; `continue` is the loop-choice decision reused)
+  'rewind',
+  'checkpoint',
 ] as const;
 export type CardDecision = (typeof CARD_DECISIONS)[number];
 
@@ -390,10 +394,18 @@ export const RECONSIDER_ONLY_DECISIONS: readonly string[] = Object.freeze(['exte
 /** 8.0:loops: `continue` and `stop` are valid only on a `loop-choice` card (gnomon-loops.md §3.3). */
 export const LOOP_CHOICE_ONLY_DECISIONS: readonly string[] = Object.freeze(['continue', 'stop']);
 
-/** The card kind a kind-scoped decision needs, or undefined (any kind). */
-function onlyKindOf(decision: string): string | undefined {
-  if (RECONSIDER_ONLY_DECISIONS.includes(decision)) return 'reconsider';
-  if (LOOP_CHOICE_ONLY_DECISIONS.includes(decision)) return 'loop-choice';
+/** 8.2.4 taint arc (#outside-text-choice): `rewind` and `checkpoint` are valid only on an `outside-text` card. */
+export const OUTSIDE_TEXT_ONLY_DECISIONS: readonly string[] = Object.freeze(['rewind', 'checkpoint']);
+
+/**
+ * The card kinds a kind-scoped decision needs, or undefined (any kind). `continue` is shared: loop-choice (8.0:loops)
+ * and outside-text (#outside-text-choice); `stop` stays loop-choice only.
+ */
+function onlyKindsOf(decision: string): readonly string[] | undefined {
+  if (RECONSIDER_ONLY_DECISIONS.includes(decision)) return ['reconsider'];
+  if (decision === 'continue') return ['loop-choice', 'outside-text'];
+  if (LOOP_CHOICE_ONLY_DECISIONS.includes(decision)) return ['loop-choice'];
+  if (OUTSIDE_TEXT_ONLY_DECISIONS.includes(decision)) return ['outside-text'];
   return undefined;
 }
 
@@ -409,8 +421,8 @@ export function isCardDecidable(
 ): boolean {
   // extend/restart only on a card KNOWN to be a reconsider card, continue/stop only on a KNOWN loop-choice card
   // (unknown/omitted kind ⇒ no).
-  const only = decision !== undefined ? onlyKindOf(decision) : undefined;
-  if (only !== undefined && card.kind !== only) return false;
+  const only = decision !== undefined ? onlyKindsOf(decision) : undefined;
+  if (only !== undefined && (card.kind === undefined || !only.includes(card.kind))) return false;
   // fail-safe: a value this release does not know in a fail-safe field ⇒ render, never decide.
   if (hasUnknownFailSafeValue(card)) return false;
   if (card.state === 'pending') return decision !== 'withdraw';
@@ -480,9 +492,11 @@ export function validateCardV1(value: unknown, opts: ValidateOptions = {}): stri
     if (typeof v.heldDecision === 'string' && RECONSIDER_ONLY_DECISIONS.includes(v.heldDecision) && v.kind !== 'reconsider') {
       c.fail('heldDecision', `${v.heldDecision} is valid only on a reconsider card`);
     }
-    // 8.0:loops: continue/stop only on loop-choice (also as a held decision).
-    if (typeof v.heldDecision === 'string' && LOOP_CHOICE_ONLY_DECISIONS.includes(v.heldDecision) && v.kind !== 'loop-choice') {
-      c.fail('heldDecision', `${v.heldDecision} is valid only on a loop-choice card`);
+    // 8.0:loops: continue/stop only on loop-choice; 8.2.4 (#outside-text-choice): continue also on outside-text, and
+    // rewind/checkpoint only there (also as a held decision).
+    const heldOnly = typeof v.heldDecision === 'string' && !RECONSIDER_ONLY_DECISIONS.includes(v.heldDecision) ? onlyKindsOf(v.heldDecision) : undefined;
+    if (heldOnly !== undefined && !heldOnly.includes(String(v.kind))) {
+      c.fail('heldDecision', `${String(v.heldDecision)} is valid only on a ${heldOnly.join(' or ')} card`);
     }
     // Producer cross-field checks on the change note (§3.4; G-CHG-01, G-CHG-04).
     const n = v.note as { agentClaims?: any; kernel?: any } | undefined;

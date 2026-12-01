@@ -150,7 +150,9 @@
         "extend",
         "restart",
         "continue",
-        "stop"
+        "stop",
+        "rewind",
+        "checkpoint"
       ],
       "x-gnomon-additive": true
     },
