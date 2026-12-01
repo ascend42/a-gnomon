@@ -916,6 +916,30 @@ components:
     gates: ['^file-review-gate']
     tests:
       - test/file-marks.test.ts
+  read-detect:
+    description: >-
+      #read-detect (8.2.4 D4 §4b, decision F7; spec §3.4.7) in
+      src/kernel/supervisor/read-detect.ts (pure): which paths a tool result
+      may carry the text of; the supervisor resolves them and asks
+      #file-marks. grepContentPaths(output, input): content mode only; every
+      path:/path-N- prefix a line could have is a candidate, plus the single
+      searched file, plus a fail-closed scope when no line parses.
+      bashReaderOperands(command, {home?}): the file operands of cat head
+      tail less more bat nl sed awk grep rg jq yq xxd od strings sort uniq
+      cut column diff (and kin) through #shell-readonly's parser, following
+      cd, wrappers, sh -c, eval and substitutions; a glob gives its literal
+      directory; a variable operand, xargs or find -exec into a reader, or an
+      unknown cd makes it opaque. gitContentScope(command, {isPath?}): git
+      diff, show, log -p/--patch/-L, blame, stash show, grep, cat-file -p,
+      diff-tree/-index/-files, format-patch, with the cwd (cd, -C; null for
+      --git-dir/--work-tree), cwd-relative pathspecs, repo-top paths
+      (rev:path, :(top)) or repoWide. A command the parser refuses is
+      token-scanned. Residual: arbitrary programs that print file text.
+    path: src/kernel/supervisor/read-detect.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    tests:
+      - test/read-detect.test.ts
   outside-text-choice:
     description: >-
       #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
