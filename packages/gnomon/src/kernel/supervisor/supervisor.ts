@@ -98,11 +98,11 @@
  *   slice 2.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { claudeModelProblem, hsidShort, mintHsid, MODEL_SWITCH_CONTEXT_GUARD, MODEL_SWITCH_REASON_ROUTES, refuse, RefusedError, turnId, validateKindPayload, type RefusalCode, type DrainExitReason, type ResumeRefusal, type SessionModelOutcome } from '@a-company/gnomon-contracts';
+import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUARD, MODEL_SWITCH_REASON_ROUTES, refuse, RefusedError, turnId, validateKindPayload, type RefusalCode, type DrainExitReason, type ResumeRefusal, type SessionModelOutcome } from '@a-company/gnomon-contracts';
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
@@ -139,6 +139,7 @@ import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
 import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
+import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
@@ -180,6 +181,18 @@ function bounded(m: Map<string, string>, k: string, v: string): void {
  * returned, and the caller taints the session for it (fail closed).
  */
 export const WEB_USE_CAP = 256;
+/** #intake: a web tool_use's source waits for its result in a map bounded like webUses (the oldest dropped) */
+function boundedSrc(m: Map<string, IntakeSrc>, k: string, v: IntakeSrc): void {
+  m.delete(k);
+  m.set(k, v);
+  while (m.size > WEB_USE_CAP) m.delete(m.keys().next().value as string);
+}
+/** #intake (§3b): `git rev-parse HEAD` in `cwd` (2 s cap; no repo or no commit ⇒ null) */
+function gitHead(cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'rev-parse', '--verify', '-q', 'HEAD'], { timeout: 2000, windowsHide: true }, (err, out) => resolve(err ? null : String(out).trim() || null));
+  });
+}
 function boundedWeb(m: Map<string, string>, k: string, v: string): Array<[string, string]> {
   m.set(k, v);
   const dropped: Array<[string, string]> = [];
@@ -346,6 +359,14 @@ export interface SupervisorOptions {
    * log)? A resume of it is tainted `inherited`. Absent ⇒ only this process's own taint rows are known. A throw ⇒ tainted.
    */
   priorTaint?: (uuid: string) => boolean;
+  /**
+   * #intake (8.2.4 taint arc §5): the intake rows and rewind anchor the log already holds for a resumed conversation uuid
+   * (the daemon folds session.intake / rewind.anchor), so a resumed session's ledger survives a kernel restart. Absent
+   * or a throw ⇒ an empty ledger (the taint itself is priorTaint's).
+   */
+  priorOutside?: (uuid: string) => FoldedOutside | null;
+  /** #intake (§3b): the HEAD sha of `cwd`, read once at the first intake for rewind.anchor{head}. Absent ⇒ git rev-parse. */
+  headOf?: (cwd: string) => Promise<string | null>;
   /** TD-2026-11-29-483 (#first-party-reads): other Gnomon repo roots an outside Read/Glob/Grep may pass under (absent ⇒ the live sessions' roots) */
   repoRoots?: () => readonly string[];
   /**
@@ -569,6 +590,21 @@ interface Session {
   taint: SessionTaint | null;
   /** #session-taint: the causes that already have their one session.tainted row */
   taintRows?: Set<TaintCause>;
+  /** #intake (8.2.4 taint arc §5): every intake of outside text, in order (session.intake rows) and the cards it changed */
+  outside: OutsideLedgerState;
+  /** #intake (§3b): the main chain's uuids and rolling chainDigest; tool_use id → its clean point */
+  chain: ChainTracker;
+  /** #intake: a web tool_use's source (host + url hash, or the query), held until its result (bounded like webUses) */
+  intakeSrcs: Map<string, IntakeSrc>;
+  /** #intake (§3b): the clean point frozen at the first intake (rewind.anchor); null before it */
+  rewindAnchor: RewindAnchor | null;
+  /**
+   * #intake (§5 card counter): the cards the taint line said taint changed (`so this read asks first`). Every card in a
+   * tainted session carries the line (Aegis requirement 2); only a changed one is counted.
+   */
+  cardsChanged: number;
+  /** C5 (#outside-text-choice) owns this; #intake only reads it into the ledger (null: never asked) */
+  taintChoice?: 'pending' | 'continue' | 'reset' | null;
   /**
    * #mod-tool-bridge: each outstanding turn's kernel-stamped origin, kept in LOCKSTEP with turnIds (pushed, spliced and
    * cleared with it), so a bridge call is stamped `voice` or `bridge` from the turn it runs in.
@@ -1373,7 +1409,7 @@ export class SessionSupervisor {
       tracked = true;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
       };
@@ -1422,6 +1458,8 @@ export class SessionSupervisor {
       const taintAtSpawn: TaintCause[] = [];
       if (s.loopOrigin && markTaint(s, 'loop-origin')) taintAtSpawn.push('loop-origin');
       if (r && this.#inheritsTaint(uuid) && markTaint(s, 'inherited')) taintAtSpawn.push('inherited');
+      // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
+      if (r) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
       live = s;
       this.#wire(s); // round 3: wired BEFORE any further await — a failing row below still cleans up through the exit path
@@ -1643,11 +1681,15 @@ export class SessionSupervisor {
         await usage('turn.usage', s.meter.charge(ev));
         return;
       case 'message':
+        // #intake (§3b): the anchor chain first, so a tool_use below already knows its clean point
+        s.chain.onLine(ev, s.turns);
         for (const t of ev.toolUses) {
           if (t.id !== null) bounded(s.toolNames, t.id, t.name);
           // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
           if (t.id !== null && taintCauseOf(t.name) !== null) {
-            for (const [id, name] of boundedWeb(s.webUses, t.id, t.name)) await this.#taint(s, taintCauseOf(name)!, { tool: name, toolUseId: id });
+            const src = webToolSrcOf(t.name, t.input);
+            if (src) boundedSrc(s.intakeSrcs, t.id, src);
+            for (const [id, name] of boundedWeb(s.webUses, t.id, t.name)) await this.#intakeOfTool(s, name, id);
           }
           // item 3: plan text for an ExitPlanMode request that arrives with input:{} (2.1.302) — display only, bounded
           const inp = t.input !== null && typeof t.input === 'object' && !Array.isArray(t.input) ? (t.input as Record<string, unknown>) : null;
@@ -1712,12 +1754,14 @@ export class SessionSupervisor {
         }
         // #session-taint: a WebFetch/WebSearch result (a subagent's too: no parent filter) taints before the next line is
         // handled (FIFO), unless Claude reports the call rejected; an error result counts (its body can carry page text)
+        // #intake (§3b): a main-chain user line moves the chain (a subagent's does not)
+        s.chain.onLine({ uuid: ev.uuid ?? null, parentToolUseId: ev.parentToolUseId ?? null, content: ev.content }, s.turns);
         for (const r of ev.toolResults) {
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
           const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
           s.webUses.delete(r.toolUseId);
-          const cause = taintCauseOf(tool);
-          if (cause !== null && resultTaints(tool, r.decision)) await this.#taint(s, cause, { tool: tool!, toolUseId: r.toolUseId });
+          if (resultTaints(tool, r.decision)) await this.#intakeOfTool(s, tool!, r.toolUseId);
+          else s.intakeSrcs.delete(r.toolUseId);
         }
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
@@ -1905,12 +1949,81 @@ export class SessionSupervisor {
   }
 
   /** #git-verbs: what a verb needs to know about the session, read now (the effective mode at this call). */
+  /** #intake: a built-in web tool's result (or its evicted id): its source from the tool_use input, else a bare host */
+  #intakeOfTool(s: Session, tool: string, toolUseId: string): Promise<void> {
+    const cause = taintCauseOf(tool)!;
+    const src = s.intakeSrcs.get(toolUseId) ?? webToolSrcOf(tool, null)!;
+    s.intakeSrcs.delete(toolUseId);
+    return this.#intake(s, cause, src, { tool, toolUseId });
+  }
+
   /**
-   * #session-taint: taint `s` NOW (synchronously), then write the cause's one session.tainted row. A row that fails to
-   * append keeps the flag (the session stays tainted; Aegis: the flag is the boundary, the row the record).
+   * #intake (8.2.4 taint arc §1, §3b, §5): the ONE entry point every source of outside text calls (web here and in C3's
+   * sources; peer in send()). Its synchronous prefix (run before the caller's first await) marks the taint (markTaint),
+   * notes the intake in the session's ledger, freezes the rewind anchor at the first intake and runs the choice hook
+   * (C5). Then it writes the cause's one session.tainted row, this intake's session.intake row and, at the first intake,
+   * rewind.anchor (with the HEAD sha, read once). A row that fails to append keeps the flag and the ledger entry.
+   *
+   * `src` is closed by kind (never page text, never a full URL); `at` names the tool_use the outside text came back on.
+   * Spawn causes (loop-origin, inherited) are not intakes (no src kind exists for them) and keep markTaint at spawn.
    */
-  async #taint(s: Session, cause: TaintCause, at?: { tool: string; toolUseId: string }): Promise<void> {
-    if (markTaint(s, cause)) await this.#taintRow(s, cause, at);
+  #intake(s: Session, cause: TaintCause, src: IntakeSrc, at?: { tool: string; toolUseId: string }): Promise<void> {
+    const now = new Date().toISOString();
+    const first = markTaint(s, cause, now);
+    const place = s.chain.placeOf(at?.toolUseId);
+    const row: IntakeRow = {
+      hsid: s.hsid, uuid: s.uuid, intakeId: `intake:${ulid()}`, cause, ...(at ? { tool: at.tool, toolUseId: at.toolUseId } : {}), at: now, via: place.via,
+      ...(place.subagentType ? { subagentType: place.subagentType } : {}), src,
+    };
+    ledgerAdd(s.outside, row);
+    const anchor: RewindAnchor | null = s.rewindAnchor === null ? (s.rewindAnchor = { ...place.point, at: now }) : null;
+    this.#intakeChoice(s, row);
+    return (async () => {
+      if (first) await this.#taintRow(s, cause, at);
+      await this.#o.log('session.intake', row as unknown as Record<string, unknown>, { session: s.hsid }).catch(() => undefined);
+      if (anchor) {
+        const head = await this.#headOf(s.worktree ?? s.cwd);
+        if (head) anchor.head = head;
+        await this.#o.log('rewind.anchor', { hsid: s.hsid, uuid: s.uuid, ...(anchor.messageUuid ? { messageUuid: anchor.messageUuid } : {}), chainDigest: anchor.chainDigest, ...(head ? { head } : {}) }, { session: s.hsid }).catch(() => undefined);
+      }
+    })();
+  }
+
+  /**
+   * C5 hook (#outside-text-choice, arky-plan §2b): called SYNCHRONOUSLY inside #intake, in the same tick as the flag, so
+   * the choice state (taintChoice = 'pending') is set before the next queued line. A no-op until C5 lands.
+   */
+  #intakeChoice(_s: Session, _row: IntakeRow): void {
+    /* C5 */
+  }
+
+  /** #intake (§3b): the HEAD sha, read once per first intake; unreadable ⇒ null (the anchor row leaves head out) */
+  async #headOf(cwd: string): Promise<string | null> {
+    try {
+      const h = this.#o.headOf ? await this.#o.headOf(cwd) : await gitHead(cwd);
+      return h !== null && /^[0-9a-f]{40}$/.test(h) ? h : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** #intake: a resumed conversation's ledger and anchor, folded from the log (a fold that throws ⇒ nothing carried) */
+  #seedOutside(s: Session): void {
+    let f: FoldedOutside | null = null;
+    try {
+      f = this.#o.priorOutside?.(s.uuid) ?? null;
+    } catch {
+      f = null;
+    }
+    if (!f) return;
+    for (const r of f.ledger.rows) ledgerAdd(s.outside, r);
+    s.outside.count = Math.max(s.outside.count, f.ledger.count);
+    if (f.anchor) s.rewindAnchor = { ...f.anchor };
+  }
+
+  /** #intake: the latest source a card line names (Aegis requirement 2) */
+  #taintView(s: Session): TaintView | null {
+    return latestView(s.outside, s.taint);
   }
 
   /** #session-taint: the one row for `cause` (names and ids only, never page text); this process remembers the uuid */
@@ -1944,7 +2057,7 @@ export class SessionSupervisor {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
     const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: s.taint, worktreesGuarded: this.#platform === 'darwin', work };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -2197,7 +2310,13 @@ export class SessionSupervisor {
     // Luna 1b: the kernel's taint line, only on a card taint changed (an outside or Paradigm read that would have
     // passed, or an Always offer that is now fresh); a loop session's Always was fresh anyway
     const taintChanges: TaintCardChange[] = [...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
-    const taintLine = plan.cardKind === 'permission' ? taintCardLine(s.taint, taintChanges) : null;
+    // Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries the line, naming the latest source;
+    // the "so this read asks first" words stay where taint changed the card, and only those cards are counted
+    const taintLine = taintCardLine(this.#taintView(s), taintChanges);
+    if (taintLine && taintChanges.length) {
+      s.cardsChanged++;
+      s.outside.cardsChanged[plan.cardKind] = (s.outside.cardsChanged[plan.cardKind] ?? 0) + 1;
+    }
     const carded = taintLine ? { ...raised, lines: [raised.lines[0] ?? '', taintLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, taintLine) } : raised;
     s.pending.set(requestId, entry);
     let cardId: string;
@@ -2516,9 +2635,10 @@ export class SessionSupervisor {
     if (s.switching) throw this.#switchRefusal('model-switching', 'the session\'s model is switching: send once the switch answers');
     // #session-taint (local-lane rule N1): a peer's text taints the session BEFORE any await of the send path
     const peer = p.origin === 'peer' || p.principalKind === 'peer';
-    const peerRow = peer && markTaint(s, 'peer-handoff');
+    // #intake: the flag is set in #intake's synchronous prefix (before this line returns); the rows are awaited below
+    const peerIntake = peer ? this.#intake(s, 'peer-handoff', { kind: 'peer', from: principal }) : null;
     const hits = law7Scan(s.env, law7Layers(s.layerInput));
-    if (peerRow) await this.#taintRow(s, 'peer-handoff');
+    if (peerIntake) await peerIntake;
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
       throw refused('BILLING_REFUSED', 'an API-billing path appeared in a layer this session reads (law 7)', { session: 'api_billing_refused' });
@@ -2884,6 +3004,18 @@ export class SessionSupervisor {
   }
 
   /** Mika S6 (#session-taint): a live session's taint for status.runModes.sessions[].tainted (the GUI's chip reads it). */
+  /** #intake (8.2.4 taint arc §5): a live session's small ledger for status.runModes.sessions[].outside (null: clean) */
+  outsideOf(hsid: string): Record<string, unknown> | null {
+    const s = this.#sessions.get(hsid);
+    return s ? smallOutside(s.outside, s.taint, { choice: s.taintChoice ?? null }) : null;
+  }
+
+  /** #intake: a live session's full ledger (request.session.outside); undefined when the session is not live here */
+  outsideLedgerOf(hsid: string): Record<string, unknown> | undefined {
+    const s = this.#sessions.get(hsid);
+    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, { choice: s.taintChoice ?? null }) : undefined;
+  }
+
   taintOf(hsid: string): { cause: string; at: string } | null {
     const s = this.#sessions.get(hsid);
     return s?.taint ? { cause: s.taint.cause, at: s.taint.at } : null;

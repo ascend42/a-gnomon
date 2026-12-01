@@ -172,6 +172,8 @@ import { toolRulePaused, type ToolRulePauseSource } from '../local/tool-broker.j
 import { McpTrust, trustSourceOf } from '../local/trust-book.js';
 import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/result-policy.js';
 import { taintedUuidsOf } from '../supervisor/taint.js';
+import { foldOutside } from '../supervisor/intake.js';
+import { sessionOutsideRequest } from '../supervisor/outside-request.js';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
 import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
@@ -1149,6 +1151,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     sessions: { scope: (hsid) => supervisor.scopeOf(hsid), live: () => supervisor.liveScopes() },
     // Mika S6: the chip reads a session's taint from status.runModes, not only from its transcript's first rows
     taintOf: (hsid) => supervisor.taintOf(hsid),
+    // #intake (8.2.4 taint arc §5): status.runModes.sessions[].outside, the small ledger beside tainted
+    outsideOf: (hsid) => supervisor.outsideOf(hsid),
     logRequest: (payload, ids) => log.append({ kind: 'request.mode.set', principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     ...(seams.supervisor?.userHome ? { userHome: seams.supervisor.userHome } : {}),
@@ -1270,6 +1274,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const supervisor: SessionSupervisor = new SessionSupervisor({
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
     modRelay: {
+  // #intake (8.2.4 taint arc §5): the full views of the rows the outside-text ledger folds (a forged row only adds intakes)
+  const outsideRows = (): Array<{ kind: string; at: string; payload: unknown }> => {
+    const out: Array<{ kind: string; at: string; payload: unknown }> = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: ['session.intake', 'rewind.anchor', 'session.tainted'] })) {
+      if (v.view === 'full') out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
+    }
+    return out;
+  };
       specs: (hsid) => deskRelayed.get(hsid) ?? [],
       // a server's stderr tail stays in the home's private relay file; the event on stderr (the app's kernel.log) names it only
       // T-2026-11-29-008: the row and the session bar say the kernel's reason (a start clears it; a failure keeps its cause)
@@ -1346,6 +1358,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
+    // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart
+    priorOutside: (uuid) => foldOutside(outsideRows(), { uuid }),
     workCheck,
     modBridge,
     ...(() => {
@@ -1874,6 +1888,13 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
+      // 8.2.4 taint arc (#intake): request.session.outside{hsid}, the full ledger (live: the supervisor; else the log fold)
+      sessionOutside: (asker: Parameters<typeof sessionOutsideRequest>[1], payload: unknown) => sessionOutsideRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        live: (hsid) => supervisor.outsideLedgerOf(hsid),
+        fold: (hsid) => foldOutside(outsideRows(), { hsid }),
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+      }, asker, payload),
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)
       folders: { choose: (asker: FolderAsker, payload: unknown) => folderPicker.choose(asker, payload), check: (asker: FolderAsker, payload: unknown) => folderPicker.check(asker, payload), recent: (asker: FolderAsker, payload: unknown) => folderPicker.recent(asker, payload), status: () => folderPicker.status(), connectionClosed: (connId: string) => folderPicker.connectionClosed(connId) },
       mcp: { request: (asker: Parameters<McpServers['request']>[0], kind: string, payload: unknown) => mcpServers.request(asker, kind, payload), status: () => mcpServers.status() },

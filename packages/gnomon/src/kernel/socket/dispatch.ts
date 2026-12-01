@@ -474,6 +474,11 @@ export interface HumanRequestPort {
     /** status.rules (the human class only): every standing rule, its state on the kernel clock, the presets */
     status?(): Record<string, unknown>;
   };
+  /**
+   * 8.2.4 taint arc (#intake, §3.4.5): request.session.outside{hsid} from the human on a gui or device connection ONLY
+   * (the asker stamped here): the full outside-text ledger of a session the asker owns. Dispatcher-only.
+   */
+  sessionOutside?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown) => Promise<unknown>;
   sessionNames?: {
     rename(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     namesFor(principal: string): Array<{ hsid: string; name: string }>;
@@ -1091,6 +1096,16 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.sessionNames.rename({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 taint arc (#intake): the human reads a session's outside-text ledger (gui/device human connections only)
+      if (pa?.kind === 'request.session.outside' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionOutside) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.sessionOutside({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

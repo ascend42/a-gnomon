@@ -278,6 +278,8 @@ export interface RunModeDeps {
   logRequest: (payload: { repo: string; hsid: string | null; to: RunMode }, ids: { connId: string; session?: string }) => Promise<void>;
   /** Mika S6: a live session's taint (status.runModes.sessions[].tainted); absent ⇒ never reported */
   taintOf?: (hsid: string) => { cause: string; at: string } | null;
+  /** #intake (8.2.4 taint arc §5): a live session's small outside-text ledger (validateSessionOutside), null when clean */
+  outsideOf?: (hsid: string) => Record<string, unknown> | null;
   /** a repo key for an absolute path (repo-hooks.ts repoKeyOf([path])) */
   repoKeyOfPath: (abs: string) => string;
   timeoutMs?: number;
@@ -584,7 +586,13 @@ export class RunModeControl {
         } catch {
           tainted = null;
         }
-        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
+        let outside: Record<string, unknown> | null = null;
+        try {
+          outside = tainted ? (this.#d.outsideOf?.(s.hsid) ?? null) : null;
+        } catch {
+          outside = null;
+        }
+        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(outside ? { outside } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
       }),
     };
   }

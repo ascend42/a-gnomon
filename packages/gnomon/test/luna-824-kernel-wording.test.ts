@@ -15,7 +15,9 @@ describe('#session-taint card line (Luna 1b)', () => {
   it('says the cause and what changed, joined with and; nothing changed ⇒ no line', () => {
     expect(taintCardLine({ cause: 'web-fetch', at }, ['always', 'read'])).toBe(`This session read a web page at ${hm}, so this read asks first and Always takes Touch ID or your password.`);
     expect(taintCardLine({ cause: 'loop-origin', at }, ['always'])).toBe('A loop started this session, so Always takes Touch ID or your password.');
-    expect(taintCardLine({ cause: 'web-fetch', at }, [])).toBeNull();
+    // Aegis requirement 2 (8.2.4 taint arc): every card in a tainted session carries the line, naming the latest source
+    expect(taintCardLine({ cause: 'web-fetch', at }, [])).toBe(`This session read a web page at ${hm}.`);
+    expect(taintCardLine({ cause: 'web-fetch', at, host: 'docs.example.com', subagentType: 'Explore', count: 3 }, ['read'])).toBe(`This session read a web page from docs.example.com at ${hm} in subagent Explore, the latest of 3, so this read asks first.`);
     expect(taintCardLine(null, ['always'])).toBeNull();
   });
   it('every cause has its sentence; an unreadable time drops the clause', () => {

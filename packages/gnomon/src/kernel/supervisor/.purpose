@@ -842,7 +842,11 @@ components:
       changed: an outside or Paradigm read that would have passed ("this
       read asks first") or an Always offer now fresh ("Always takes Touch
       ID or your password"); a contained-check card says "this check asks
-      first". A card taint changed nothing on gets no line.
+      first". Aegis requirement 2 (8.2.4 taint arc): EVERY card in a
+      tainted session now carries the line, naming the latest source
+      (TaintLineSource: host or server, subagent, "the latest of N"):
+      "<cause>." on a card taint did not change, "<cause>, so <what
+      changed>." on one it did (counted in Session.cardsChanged).
     path: src/kernel/supervisor/taint.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -853,6 +857,46 @@ components:
       - test/session-taint-session.test.ts
       - test/luna-824-kernel-wording.test.ts
       - test/always-standing-rules.test.ts
+  intake:
+    description: >-
+      #intake (8.2.4 taint arc, arky-plan §1, §3b, §5; spec §3.4.5, G-TNT-14)
+      in src/kernel/supervisor/intake.ts and outside-request.ts. The
+      supervisor's ONE intake entry point #intake(s, cause, src, at?) runs a
+      synchronous prefix (markTaint, the ledger entry, the rewind anchor
+      frozen at the first intake, the C5 choice hook #intakeChoice) and then
+      writes the cause's one !session.tainted row, one !session.intake row
+      per intake {hsid, uuid, intakeId, cause, tool?, toolUseId?, at, via
+      main|subagent, subagentType?, src} and, at the first intake,
+      !rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} (HEAD read
+      once with git). src is closed by kind: web = host + urlHash (never the
+      URL, never page text; an unreadable host is unknown.invalid), search =
+      query (control characters and URLs taken out, capped) + queryHash,
+      peer = from; C3 adds mcp, bash and skill. Web tool_use inputs are read
+      into Session.intakeSrcs at the tool_use (bounded like webUses).
+      ChainTracker keeps the main chain's uuids and the rolling chainDigest
+      (chainStep = sha256(prev || canonicalJson(message.content))), maps
+      each tool_use id to the main-chain message before the first line of
+      its assistant message, and a subagent's tool_use through
+      parent_tool_use_id to the Agent/Task call whose input names
+      subagent_type (probe p-taint-sources d, e). Spawn causes (loop-origin,
+      inherited) are not intakes (no src kind) and keep markTaint at spawn.
+      Ledger: Supervisor.outsideOf(hsid) feeds
+      status.runModes.sessions[].outside (smallOutside,
+      validateSessionOutside) through RunModeDeps.outsideOf;
+      request.session.outside{hsid} (human, gui or device; owner only, else
+      NOT_FOUND; any other class FORBIDDEN) writes its request row and
+      answers the full ledger (fullOutside) from the live session or a
+      foldOutside of the log; SupervisorOptions.priorOutside folds a resumed
+      uuid's rows so the ledger and anchor survive a kernel restart.
+    path: src/kernel/supervisor/intake.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!session.intake', '!rewind.anchor', '!request.session.outside']
+    gates: ['^session-taint-clamp']
+    tests:
+      - test/session-intake-session.test.ts
+      - test/session-intake.test.ts
+      - test/luna-824-kernel-wording.test.ts
   auto-work:
     description: >-
       #auto-work classifier (8.2.4 plan §B, TD-2026-11-30-560 F3; spec

@@ -141,6 +141,11 @@ export class SessionNames {
     return this.#names.get(hsid) ?? null;
   }
 
+  /** #intake (request.session.outside): the principal that opened `hsid`, or undefined (never seen, or fallen out) */
+  ownerOf(hsid: string): string | undefined {
+    return this.#owners.get(hsid);
+  }
+
   /** status.sessionNames: the names of the sessions `principal` owns, newest rename last. */
   namesFor(principal: string): Array<{ hsid: string; name: string }> {
     return [...this.#names].filter(([h]) => this.#owners.get(h) === principal).map(([hsid, name]) => ({ hsid, name }));

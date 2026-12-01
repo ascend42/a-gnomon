@@ -88,29 +88,52 @@ export function localHmOf(iso: string): string | null {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/**
+ * The latest source a card line names (Aegis requirement 2). A SessionTaint alone names only its cause; #intake's
+ * latestView adds the host or server, the subagent and the intake count.
+ */
+export interface TaintLineSource extends SessionTaint {
+  host?: string;
+  server?: string;
+  subagentType?: string;
+  count?: number;
+}
+
 /** Luna 1 (the one cause table, shared with the GUI chip, note and sheet row): the cause sentence, no full stop. */
-export function taintCauseSentence(t: SessionTaint): string {
+export function taintCauseSentence(t: TaintLineSource): string {
   const at = localHmOf(t.at);
   const when = at ? ` at ${at}` : '';
+  const from = t.host ? ` from ${t.host}` : '';
+  const where = t.subagentType ? ` in subagent ${t.subagentType}` : '';
+  const of = t.count !== undefined && t.count > 1 ? `, the latest of ${t.count}` : '';
+  const tail = `${when}${where}${of}`;
   switch (t.cause) {
-    case 'web-fetch': return `This session read a web page${when}`;
-    case 'web-search': return `This session read web search results${when}`;
-    case 'peer-handoff': return `This session took a message from another agent${when}`;
+    case 'web-fetch': return `This session read a web page${from}${tail}`;
+    case 'web-search': return `This session read web search results${tail}`;
+    case 'peer-handoff': return `This session took a message from another agent${tail}`;
     case 'loop-origin': return 'A loop started this session';
     case 'inherited': return 'This session continues one that read outside text';
-    case 'local-tool-result': return `This session read a tool's output${when}`;
-    case 'skill-template': return `This session read a skill's text${when}`;
-    default: return `This session read outside text${when}`;
+    case 'local-tool-result': return `This session read a tool's output${tail}`;
+    case 'skill-template': return `This session read a skill's text${tail}`;
+    case 'bash-network': return `This session read a command's network output${from}${tail}`;
+    case 'mcp-outside': return `This session read ${t.server ? `the ${t.server} server's` : "an MCP server's"} output${tail}`;
+    case 'plugin-skill': return `This session read a plugin skill's text${tail}`;
+    default: return `This session read outside text${tail}`;
   }
 }
 
-/** What taint changed on one card (Luna 1b); a card taint changed nothing on gets no line. */
+/** What taint changed on one card (Luna 1b). */
 export type TaintCardChange = 'always' | 'read' | 'check' | 'tool';
 const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
 
-/** Luna 1b: `<cause sentence>, so <what changed>.` (one or two changes joined by " and "), or null when nothing changed. */
-export function taintCardLine(t: SessionTaint | null, changes: readonly TaintCardChange[]): string | null {
-  if (!t || !changes.length) return null;
+/**
+ * The kernel's taint line. Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries it, naming
+ * the latest source: `<cause sentence>.` on a card taint did not change, and Luna 1b's `<cause sentence>, so <what
+ * changed>.` (one or two changes joined by " and ") on one it did. Null only for a clean session.
+ */
+export function taintCardLine(t: TaintLineSource | null, changes: readonly TaintCardChange[]): string | null {
+  if (!t) return null;
+  if (!changes.length) return `${taintCauseSentence(t)}.`;
   const order: TaintCardChange[] = ['read', 'check', 'tool', 'always'];
   const words = order.filter((c) => changes.includes(c)).map((c) => CHANGE_WORDS[c]);
   return `${taintCauseSentence(t)}, so ${words.join(' and ')}.`;

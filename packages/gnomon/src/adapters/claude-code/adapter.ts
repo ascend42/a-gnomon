@@ -338,8 +338,10 @@ export type AdapterEvent =
    * message_stop after an end_turn delta, TD-2026-10-20 voice drops fix).
    */
   | { kind: 'partial'; type: string; bytes: number; usage?: { messageId: string | null; tokens: number }; parentToolUseId: string | null; stopReason: string | null }
-  | { kind: 'message'; type: string; messageId: string | null; tokens: number | null; toolUses: Array<{ id: string | null; name: string; input: unknown }>; quota: boolean; model: string | null; parentToolUseId: string | null; stopReason: string | null }
-  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[] }
+  // #intake (8.2.4 taint arc §3b): uuid is the line's own uuid (main-chain lines carry it: probe p-taint-sources e) and
+  // content the parsed message.content, for the kernel's anchor chain (never logged from here)
+  | { kind: 'message'; type: string; messageId: string | null; tokens: number | null; toolUses: Array<{ id: string | null; name: string; input: unknown }>; quota: boolean; model: string | null; parentToolUseId: string | null; stopReason: string | null; uuid?: string | null; content?: unknown }
+  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[]; uuid?: string | null; parentToolUseId?: string | null; content?: unknown }
   | { kind: 'result'; type: string; subtype: string | null; isError: boolean; tokens: number | null; split: UsageSplit | null; costUsd: number | null; permissionDenials: number; quota: boolean }
   | { kind: 'control'; type: string; subtype: string | null; requestId: string | null; error: string | null; errorCode: string | null }
   | { kind: 'permission-request'; type: 'control_request.can_use_tool'; requestId: string; toolName: string; toolUseId: string | null; input: Record<string, unknown> }
@@ -421,7 +423,7 @@ export function parseStreamLine(line: string): AdapterEvent {
       const content = Array.isArray(m?.content) ? (m!.content as unknown[]) : [];
       const toolUses = content.map(obj).filter((c): c is Record<string, unknown> => c !== null && c.type === 'tool_use').map((c) => ({ id: str(c.id), name: str(c.name) ?? '', input: c.input }));
       const quota = str(o.error) !== null && QUOTA.test(String(o.error));
-      return { kind: 'message', type: 'assistant', messageId: str(m?.id), tokens: usageTokens(m?.usage), toolUses, quota, model: str(m?.model), parentToolUseId: str(o.parent_tool_use_id), stopReason: str(m?.stop_reason) };
+      return { kind: 'message', type: 'assistant', messageId: str(m?.id), tokens: usageTokens(m?.usage), toolUses, quota, model: str(m?.model), parentToolUseId: str(o.parent_tool_use_id), stopReason: str(m?.stop_reason), uuid: str(o.uuid), content: m?.content ?? null };
     }
     case 'user': {
       // Aegis detector (P8-D96): the tool_result ids, with Claude's own permission decision when it reports one
@@ -432,7 +434,7 @@ export function parseStreamLine(line: string): AdapterEvent {
         const meta = metas.find((x) => x !== null && x.id === c.tool_use_id);
         return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision) };
       });
-      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults };
+      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults, uuid: str(o.uuid), parentToolUseId: str(o.parent_tool_use_id), content: m?.content ?? null };
     }
     case 'result': {
       const isError = o.is_error === true;
