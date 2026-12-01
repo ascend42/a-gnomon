@@ -24,7 +24,7 @@ import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { sessionProfileSbpl } from '../src/platform/darwin/session-sbpl.js';
 import { SessionEgressProxy, NET_GUARD_DENY_BODY, type NetRefusedRow } from '../src/kernel/sandbox/session-egress.js';
 import { peerPids } from '../src/platform/darwin/peer-pid.js';
-import { sweepCandidates } from '../src/platform/darwin/spawn-sweep.js';
+import { nativeProcSource, sweepCandidates } from '../src/platform/darwin/spawn-sweep.js';
 import { sessionWorld, worldPolicy, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
@@ -178,6 +178,14 @@ describe.runIf(SANDBOX_OK)('#net-guard the guarded profile and the session proxy
         const pg = Number(spawnSync('/bin/ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
         expect(pg, `pid ${pid}`).toBe(root);
       }
+      // Aegis 824 M5: the helper's kill op re-checks right before kill(2): a wrong start time is skipped, the exact
+      // (pid, start) of the spawned root is killed; the orphan is never asked for
+      const src = nativeProcSource(path.join(w.home, 'bin'));
+      const rootRow = r.targets.find((t) => t.pid === root)!;
+      const [wrong] = await src.kill!(marker, control, [{ pid: root, startUs: rootRow.startUs + 1 }]);
+      expect(wrong).toMatchObject({ pid: root, killed: false, why: 'start' });
+      const [right] = await src.kill!(fs.realpathSync.native(marker), fs.realpathSync.native(control), [rootRow]);
+      expect(right).toMatchObject({ pid: root, startUs: rootRow.startUs, killed: true });
     } finally {
       // only what this test spawned: its own group, and the orphan whose pid IT wrote (checked by its unique token)
       try {

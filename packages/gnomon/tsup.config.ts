@@ -59,7 +59,7 @@ const bundleGnomonLocal = {
 // found). darwin with xcrun only; elsewhere none ships and a guard there is `unavailable` anyway. A RELEASE build
 // fails without it (release-darwin.mjs then signs it beside the voice addons). No helper = the guard fails closed.
 const SWEEP_C = path.resolve(process.cwd(), 'src', 'platform', 'darwin', 'native', 'gnomon-sweep.c');
-function sweepHelper(): { name: string; bin: string } | null {
+function sweepHelper(): { name: string; bin: string; sha256: string } | null {
   if (process.platform !== 'darwin' || !existsSync(SWEEP_C) || !existsSync('/usr/bin/xcrun')) {
     if (process.env.GNOMON_RELEASE_MANIFEST && process.platform === 'darwin') throw new Error(`tsup: a release build needs the sweep helper (${SWEEP_C}, xcrun clang)`);
     return null;
@@ -75,9 +75,12 @@ function sweepHelper(): { name: string; bin: string } | null {
     process.stderr.write('tsup: the sweep helper did not build (xcrun clang): this kernel build carries none, so its net guard fails closed\n');
     return null;
   }
-  return { name, bin };
+  // Aegis 824 H6: a dev kernel runs the helper only when it hashes to what this build compiled (baked in below as
+  // __GNOMON_SWEEP_SHA256__); a release kernel checks the code signature instead (release-darwin.mjs signs it after)
+  return { name, bin, sha256: createHash('sha256').update(readFileSync(bin)).digest('hex') };
 }
 const sweep = sweepHelper();
+const sweepDefine: Record<string, string> = sweep ? { __GNOMON_SWEEP_SHA256__: JSON.stringify(sweep.sha256) } : {};
 const shipSweepHelper = {
   name: 'ship-sweep-helper',
   setup(b: { initialOptions: { outdir?: string }; onEnd(cb: () => void): void }): void {
@@ -117,6 +120,6 @@ export default defineConfig({
   // Keep the `node:` prefix on built-ins (tsup strips it by default), so the
   // G-KRN-02 dist scan can tell a built-in from a bare package import.
   removeNodeProtocol: false,
-  define: { ...releaseDefine(), ...local.define },
+  define: { ...releaseDefine(), ...local.define, ...sweepDefine },
   esbuildPlugins: [bundleGnomonLocal, shipSweepHelper],
 });

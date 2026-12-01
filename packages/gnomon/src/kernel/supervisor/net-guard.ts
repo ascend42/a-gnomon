@@ -25,7 +25,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { localHmOf } from './taint.js';
-import { sweepCandidates, type ProcSource, type SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
+import { ORPHAN_KILLS_ENABLED, ORPHAN_MAX, sweepCandidates, type KillAnswer, type KillTarget, type ProcSource, type SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
 
 export type NetGuardState = 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
 /** session.netguard{why} for a failed guard (contracts NET_GUARD_REASONS minus `ended`, the off reason) */
@@ -145,28 +145,73 @@ export function webFetchHost(input: Record<string, unknown>): string | null {
   }
 }
 
-export type SweepOutcome = { ok: true; killed: number[] } | { ok: false; killed: number[]; unattributed: number; reason: string };
+/** One process the sweep killed (Aegis 824 Q1 (6)): the caller writes one ledger row per record. */
+export interface KillRecord {
+  pid: number;
+  startUs: number;
+  /** attributed = in the spawn's tree or group; orphan = marker identity only (ORPHAN_KILLS_ENABLED) */
+  kind: 'attributed' | 'orphan';
+}
+
+export type SweepOutcome =
+  | { ok: true; killed: number[]; kills: KillRecord[] }
+  | { ok: false; killed: number[]; kills: KillRecord[]; unattributed: number; reason: string };
 
 /**
  * §2c step 4 (Addendum 2, the incident rule): sweep until no attributed candidate is left or `ms` passes. Each round
  * kills ONLY `sweepCandidates`' candidates (pids proven to be this spawn's), then fails when any marker-matching
  * process could not be attributed (`unattributed > 0`): those are never signalled. A source that fails is a failure.
+ *
+ * Aegis 824 M5: when the source carries the helper's kill op, the kill happens INSIDE the helper, which re-checks
+ * start time and both sandbox_check answers right before kill(2). `o.kill` (a plain pid kill) is used only for a
+ * source with no kill op (test fakes), and never for an orphan.
+ * Aegis 824 Q1: more than ORPHAN_MAX unattributed processes fails with nothing killed. Orphans (start-bounded,
+ * marker identity) are killed only when ORPHAN_KILLS_ENABLED (`orphanKills` overrides it for the test).
  */
-export async function sweepSpawn(rec: SpawnRecord, o: { source: ProcSource | null; kill: (pid: number) => void; ms?: number; sleep?: (ms: number) => Promise<void> }): Promise<SweepOutcome> {
+export async function sweepSpawn(
+  rec: SpawnRecord,
+  o: { source: ProcSource | null; kill?: (pid: number) => void; ms?: number; sleep?: (ms: number) => Promise<void>; orphanKills?: boolean },
+): Promise<SweepOutcome> {
   const killed: number[] = [];
-  if (!o.source) return { ok: false, killed, unattributed: 0, reason: 'no sweep helper ships with this build' };
+  const kills: KillRecord[] = [];
+  const fail = (reason: string, unattributed = 0): SweepOutcome => ({ ok: false, killed, kills, unattributed, reason });
+  if (!o.source) return fail('no sweep helper ships with this build');
+  const source = o.source;
+  const orphanKills = o.orphanKills ?? ORPHAN_KILLS_ENABLED;
   const until = Date.now() + (o.ms ?? NETGUARD_SWEEP_MS);
   const gap = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (;;) {
-    const r = await sweepCandidates(rec, { source: o.source });
-    if (!r.ok) return { ok: false, killed, unattributed: 0, reason: r.reason };
-    for (const pid of r.candidates) {
-      o.kill(pid);
-      killed.push(pid);
+    const r = await sweepCandidates(rec, { source });
+    if (!r.ok) return fail(r.reason);
+    if (r.unattributed > ORPHAN_MAX) return fail('too many unattributed marked processes', r.unattributed);
+    const takeOrphans = orphanKills && r.unattributed > 0 && r.orphans.length === r.unattributed && source.kill !== undefined;
+    const want: Array<KillTarget & { kind: KillRecord['kind'] }> = [...r.targets.map((t) => ({ ...t, kind: 'attributed' as const })), ...(takeOrphans ? r.orphans.map((t) => ({ ...t, kind: 'orphan' as const })) : [])];
+    if (want.length) {
+      if (source.kill) {
+        let answers: KillAnswer[];
+        try {
+          answers = await source.kill(fs.realpathSync.native(rec.markerPath), fs.realpathSync.native(rec.controlPath), want);
+        } catch (err) {
+          return fail(`sweep helper kill failed: ${(err as Error).message.slice(0, 200)}`);
+        }
+        for (const a of answers) {
+          if (!a.killed) continue;
+          const w = want.find((x) => x.pid === a.pid && x.startUs === a.startUs);
+          if (!w) continue;
+          killed.push(a.pid);
+          kills.push({ pid: a.pid, startUs: a.startUs, kind: w.kind });
+        }
+      } else if (o.kill) {
+        for (const t of r.targets) {
+          o.kill(t.pid);
+          killed.push(t.pid);
+          kills.push({ pid: t.pid, startUs: t.startUs, kind: 'attributed' });
+        }
+      } else return fail('the sweep source has no kill op');
     }
-    if (r.unattributed > 0) return { ok: false, killed, unattributed: r.unattributed, reason: 'unattributed marked processes' };
-    if (r.candidates.length === 0) return { ok: true, killed };
-    if (Date.now() >= until) return { ok: false, killed, unattributed: 0, reason: 'candidates survived the sweep' };
+    if (r.unattributed > 0 && !takeOrphans) return fail('unattributed marked processes', r.unattributed);
+    if (want.length === 0) return { ok: true, killed, kills };
+    if (Date.now() >= until) return fail('candidates survived the sweep');
     await gap(100);
   }
 }

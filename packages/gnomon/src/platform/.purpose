@@ -51,6 +51,20 @@ components:
       marker and control files must be readable by the session profile
       except the marker (the Gnomon home is read-denied: a control there is
       denied too and nothing is attributed, fail closed).
+      Aegis 824 H6/L5/M5/Q1: the helper has two ops, `list` and `kill`; the
+      kill op re-reads start time and both sandbox_check answers right
+      before kill(2) and kills only on an exact match (KillAnswer per
+      target). verifySweepHelper refuses a helper whose realpath is not a
+      uid-owned regular file, is group/other-writable (or its dir is), or
+      lies inside any live or starting session root (HelperTrust.roots);
+      a release build then checks the code signature against
+      SWEEP_REQUIREMENT (team SW4BMQ8PNL, identifier gnomon.sweep), a dev
+      build the sha256 tsup bakes in (__GNOMON_SWEEP_SHA256__). The
+      execPath/dist fallback applies only in a SEA. attributeSweep also
+      returns start-bounded orphans; orphan kills stay off
+      (ORPHAN_KILLS_ENABLED = false) until the supervisor writes a ledger
+      row per KillRecord; more than ORPHAN_MAX (64) unattributed fails with
+      nothing killed.
     path: src/platform/darwin/spawn-sweep.ts
     type: module
     tags: [gnomon, platform, darwin, sandbox, net-guard, taint, 8.2.4]
@@ -58,6 +72,7 @@ components:
     tests:
       - test/session-sbpl-guarded.test.ts
       - test/spawn-sweep.test.ts
+      - test/spawn-sweep-integrity.test.ts
       - test/session-guard-sandbox.test.ts
       - test/settings-guard.test.ts
     oracles: [G-TNT-41, G-TNT-42]

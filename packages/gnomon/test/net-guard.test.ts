@@ -40,7 +40,7 @@ describe('#net-guard sweepSpawn (the never-kill rule)', () => {
     let round = 0;
     const killed: number[] = [];
     const ok = await sweepSpawn(rec(), { source: async () => (round++ === 0 ? [row(5000, 1, 5000, 1000)] : []), kill: (p) => killed.push(p), sleep: async () => undefined });
-    expect(ok).toEqual({ ok: true, killed: [5000] });
+    expect(ok).toEqual({ ok: true, killed: [5000], kills: [{ pid: 5000, startUs: 1000 * 1_000_000, kind: 'attributed' }] });
     expect(await sweepSpawn(rec(), { source: null, kill: () => killed.push(-1) })).toMatchObject({ ok: false, killed: [] });
     expect(await sweepSpawn(rec(), { source: async () => Promise.reject(new Error('boom')), kill: () => killed.push(-1) })).toMatchObject({ ok: false, killed: [] });
     expect(killed).not.toContain(-1);
