@@ -8,8 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { GUI_COMMANDS } from '../src/core/commands.js';
+import { settingsModel } from '../src/core/settings.js';
 import { FF_COPY } from '../src/core/folder-field.js';
-import { AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, homeShaped, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
+import { AUTO_WORK_FROM_AUTO_EDITS, AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, homeShaped, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
 import { autoWorkPausedOf, cutPaths, pausedNote, RESUMED_NOTE, resumeRow } from '../src/core/session-flags.js';
 import { chatItems, type Row } from '../src/core/store.js';
 
@@ -47,6 +48,21 @@ describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
     expect(homeShaped('/home/me')).toBe(true);
     expect(homeShaped('/Users/me/code')).toBe(false);
   });
+  it('Mika M5: from manual or ask (the scope\'s own mode) the row is disabled: the kernel enters auto-work from auto-edits only', () => {
+    for (const from of ['manual', 'ask'] as const) {
+      const v = view({ chosen: from, repoMode: from, effective: from });
+      expect(menuEntries(v, 'repo', { autoWork: autoWorkOffer(v, true) })[3]).toMatchObject({ mode: 'auto-work', disabled: true, note: AUTO_WORK_FROM_AUTO_EDITS });
+      // the session scope measures from the session's own mode
+      expect(menuEntries(view({ chosen: from }), 'session', { autoWork: { kind: 'shown' } })[3]).toMatchObject({ disabled: true, note: AUTO_WORK_FROM_AUTO_EDITS });
+    }
+    expect(AUTO_WORK_FROM_AUTO_EDITS).toBe('from auto-edits only · choose auto-edits first');
+    // T3's reasons come first: they hold whatever the mode
+    const home = view({ cwd: '/Users/me', chosen: 'ask', repoMode: 'ask' });
+    expect(menuEntries(home, 'repo', { autoWork: autoWorkOffer(home, true) })[3]!.note).toBe(AUTO_WORK_OFF_HOME);
+    // Settings › Run mode · this folder says the same
+    const rows = settingsModel({ theme: 'auto', motion: 'system', prefersDark: false, prefersReduced: false, layout: { name: 'desk', visible: { sessions: true, stack: true, workshop: true }, workshop: 'footer' } as never, status: null, mode: view({ chosen: 'ask', repoMode: 'ask', effective: 'ask' }), autoWork: { kind: 'shown' }, dictationDelayMs: null, connection: null, gui: { name: 'g', version: '1' }, unlock: { state: 'none', at: null, reason: null } }).flatMap((x) => x.rows).find((r) => r.id === 'folder-mode') as unknown as { options: Array<{ label: string; disabled: boolean; note: string }> };
+    expect(rows.options.find((o) => o.label === 'auto-work')).toMatchObject({ disabled: true, note: AUTO_WORK_FROM_AUTO_EDITS });
+  });
   it('status.autoWork.available is fail safe', () => {
     expect(autoWorkAvailable({ autoWork: { available: true } })).toBe(true);
     expect(autoWorkAvailable({ autoWork: { available: 'yes' } })).toBe(false);
@@ -75,7 +91,7 @@ describe('G-GAW-02: auto-work paused (Luna §4, founder T2)', () => {
   });
   it('the Resume row: name, note (an edit leads with its path), every path in title', () => {
     const p = autoWorkPausedOf([sus(1, ['package.json', 'tsconfig.json', 'a', 'b'])])!;
-    expect(resumeRow(p)).toEqual({ name: 'resume auto-work', note: 'paused: package.json, tsconfig.json, a and 1 more changed · checks ask first until you resume · raises a card', title: 'package.json\ntsconfig.json\na\nb' });
+    expect(resumeRow(p)).toEqual({ name: 'resume auto-work', note: 'paused: package.json, tsconfig.json, a and 1 more changed · checks ask first until you resume', title: 'package.json\ntsconfig.json\na\nb' });
     expect(resumeRow(autoWorkPausedOf([sus(1, ['.claude/settings.json'], 'gate-class-edit')])!).note).toMatch(/^paused: an edit to \.claude\/settings\.json asked for a card · /);
   });
   it('one transcript note per pause and per resume', () => {

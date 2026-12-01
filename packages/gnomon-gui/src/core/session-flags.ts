@@ -164,7 +164,7 @@ export const RESUME_ROW_BUSY = 'busy · card waiting';
 /** The menu's top row (Luna §4): name, note and title (every path). */
 export function resumeRow(p: AutoWorkPaused): { name: string; note: string; title: string } {
   const lead = p.why === 'gate-class-edit' && p.paths[0] ? `paused: an edit to ${p.paths[0]} asked for a card` : `paused: ${p.paths.length ? cutPaths(p.paths) : 'protected files'} changed`;
-  return { name: RESUME_ROW_NAME, note: `${lead} · checks ask first until you resume · raises a card`, title: p.paths.join('\n') };
+  return { name: RESUME_ROW_NAME, note: `${lead} · checks ask first until you resume`, title: p.paths.join('\n') };
 }
 
 /** The transcript notes (role-system, one per pause and one per resume). */

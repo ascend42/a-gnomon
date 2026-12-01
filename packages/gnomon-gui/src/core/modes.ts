@@ -185,6 +185,16 @@ export function autoWorkOffer(v: Pick<SessionModeView, 'cwd' | 'level'>, availab
   return T3_DISABLED_WITH_REASON ? { kind: 'disabled', note: why } : { kind: 'hidden' };
 }
 
+/**
+ * Mika M5 (menu.run_mode_824 auto_work_disabled): the kernel enters auto-work from auto-edits only (run-mode.ts
+ * autoWorkStepRefusal, measured from the scope's own chosen mode), so from manual or ask the row is disabled and says
+ * why; it is never offered as a loosen the kernel always refuses. The T3 reasons (home, level) come first.
+ */
+export const AUTO_WORK_FROM_AUTO_EDITS = 'from auto-edits only · choose auto-edits first';
+export function autoWorkStepOff(from: RunMode): string | null {
+  return from === 'manual' || from === 'ask' ? AUTO_WORK_FROM_AUTO_EDITS : null;
+}
+
 /** Luna §2: a loosen note when today's standing grant already covers the step. */
 export const GRANT_COVERS = 'today’s grant covers it';
 
@@ -200,7 +210,7 @@ export function menuEntries(v: SessionModeView, scope: ModeScope = defaultScope(
   return MENU_MODES.filter((m) => m !== 'auto-work' || aw.kind !== 'hidden' || v.chosen === 'auto-work').map((mode) => {
     const c = planFor(v, mode, scope);
     // T3: the folder rules auto-work out (home, above L0): its own reason, not the ceiling's
-    const off = mode === 'auto-work' && aw.kind === 'disabled' && c.kind !== 'same' ? aw.note : null;
+    const off = mode === 'auto-work' && c.kind !== 'same' ? (aw.kind === 'disabled' ? aw.note : autoWorkStepOff(scope === 'repo' ? v.repoMode : v.chosen)) : null;
     const covered = c.kind === 'loosen' && o.grantCovers?.has(`mode.loosen:${mode}`) === true;
     return {
       mode,
