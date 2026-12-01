@@ -830,7 +830,10 @@ components:
       offered), profile available, and approval.auto{modeRef:
       'mode:auto-work:check'} written before the spawn; else a cached-class
       allow/deny permission card, no Always. ALWAYS contained (runWorkCheck);
-      the classification is re-run and compared before the spawn.
+      the classification is re-run and compared before the spawn. Aegis M1:
+      each run's leader is tracked in DaemonChildren (kind work-check, the
+      daemon passes `children`); Aegis H1: closeSession removes the
+      session's checks' cache `<home>/sessions/<x>-wccache`.
       Suspension: closureOfRoots snapshot at the first check, recomputed
       before each; a change writes auto-work.suspended{gate-class-changed}
       and raises ONE Resume card (allow re-snapshots, writes

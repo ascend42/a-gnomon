@@ -26,6 +26,9 @@ context:
     listed member is in state Z; any doubt keeps the signal-0 answer (fail
     closed). children.ts treats 'zombie' as not alive and never signals it.
     Tests: test/daemon-children.test.ts, test/daemon-children-tree.test.ts.
+    8.2.4 Aegis M1: ChildKind 'work-check' — a contained gnomon_check run
+    (detached, its own group), tracked like a mod (no session.spawned row,
+    holds no idle) and stopped as a group at daemon stop.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.

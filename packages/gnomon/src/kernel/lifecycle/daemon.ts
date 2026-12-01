@@ -1215,6 +1215,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     home,
     userHome: () => supSeams.userHome ?? osUserHome(),
     toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
+    // Aegis M1: each contained run is a tracked child (its group is killed at daemon stop)
+    children,
     // Mika M2: the Resume card names the session as the rail does (sessionNames is built below; read at card time)
     sessionName: (hsid) => sessionNames.nameOf(hsid),
   });

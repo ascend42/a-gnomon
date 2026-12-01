@@ -103,8 +103,14 @@ components:
       (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry
       WORK_CHECK_BACKENDS: darwin only, under darwinFloor; workCheckAvailable
       feeds status.autoWork.available (false on linux and win32). API for the
-      #auto-work verb (B3): runWorkCheck(input, {exec?}) ->
-      {exitCode, timedOut, ms, stdout, stderr, profileHash}. Residual (§A.2):
+      #auto-work verb (B3): runWorkCheck(input, {exec?, onSpawn?}) ->
+      {exitCode, timedOut, ms, stdout, stderr, profileHash}. Aegis M1: the
+      default runner execContained spawns detached (own process group),
+      resolves on the leader's exit plus WORK_CHECK_EXIT_GRACE_MS (or on
+      close), SIGKILLs the group at exit and at the timeout and destroys the
+      pipes, so a grandchild holding stdout neither holds the run nor
+      outlives it; onSpawn hands the leader to DaemonChildren (kind
+      work-check). Residual: a setsid'd process outlives the run, contained. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.
     path: src/kernel/sandbox/work-check.ts
     type: module

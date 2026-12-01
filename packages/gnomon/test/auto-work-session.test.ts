@@ -333,3 +333,30 @@ describe('G-AWK-11: the auto-work mode', () => {
     expect(await r.control.request(ASK_GUI, { hsid: HSID_A, to: 'ask' })).toMatchObject({ changed: true, presence: 'none' });
   });
 });
+
+describe('gnomon_check: Aegis M1/H1 kernel wiring', () => {
+  it('each run leader is tracked as a work-check child; closeSession removes the checks\' cache', async () => {
+    const r = rig();
+    const tracked: Array<{ kind: string; hsid?: string }> = [];
+    const envs: Array<Record<string, string>> = [];
+    const v = new WorkCheckVerb({
+      log: async () => undefined,
+      broker: { raise: async () => ({ cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZY' }) as never, decisionOf: async () => 'allow', auto: async () => undefined, expire: async () => true } as never,
+      home: gh, userHome: () => os.homedir(), available: () => true,
+      children: { track: async (i) => void tracked.push({ kind: i.kind, ...(i.hsid ? { hsid: i.hsid } : {}) }) },
+      run: async (i, ro) => {
+        envs.push(i.env);
+        ro?.onSpawn?.({ pid: 4242 } as never);
+        return { exitCode: 0, timedOut: false, ms: 1, stdout: '', stderr: '', profileHash: `sha256:${'a'.repeat(64)}` };
+      },
+    });
+    const res = await v.call(WORK_CHECK_TOOL, { command: 'test' }, r.session(repo()));
+    expect(res.ok).toBe(true);
+    expect(tracked).toEqual([{ kind: 'work-check', hsid: HSID }]);
+    const wcc = path.dirname(envs[0]!.npm_config_cache!);
+    expect(path.basename(wcc)).toMatch(/-wccache$/);
+    fs.mkdirSync(path.join(wcc, 'npm'), { recursive: true, mode: 0o700 });
+    await v.closeSession(HSID);
+    expect(fs.existsSync(wcc)).toBe(false);
+  });
+});

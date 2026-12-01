@@ -20,8 +20,13 @@
  *   - grants are checked like the other profiles' (assertNoProtectedGrant, Aegis C2): no root, toolchain dir or cache
  *     may equal or contain $HOME, the Gnomon home or a credential store, nor lie inside the keys dir, the Gnomon home or
  *     a credential store; a root at or above $HOME is refused outright;
- *   - output is capped (EXEC_OUTPUT_CAP) and redacted (redactOutput) before it reaches the agent; it is never logged.
+ *   - output is capped (EXEC_OUTPUT_CAP) and redacted (redactOutput) before it reaches the agent; it is never logged;
+ *   - Aegis M1: the run leads its own process group (spawned detached); it resolves on the leader's `exit` plus a short
+ *     grace (WORK_CHECK_EXIT_GRACE_MS), never waiting on a grandchild that holds the pipes, and the whole group is
+ *     SIGKILLed at exit and at the timeout, so nothing the check started outlives it (execContained). A process that
+ *     calls setsid leaves the group: it stays inside the profile but can outlive the run (spec §A.2 vii).
  */
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -29,7 +34,7 @@ import path from 'node:path';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { childNodePath } from '../lifecycle/sea.js';
 import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manifest/policy.js';
-import { execTool, redactOutput, type Exec } from '../git/verb-exec.js';
+import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../git/verb-exec.js';
 import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { darwinFloor } from './session.js';
@@ -42,6 +47,8 @@ export const WORK_CHECK_DIR_RE = /^[A-Za-z0-9_-]{1,64}-wc[0-9]{1,9}$/;
 export const WORK_CHECK_CACHE_RE = /^[A-Za-z0-9_-]{1,64}-wccache$/;
 /** Plan §B Limits: 15 minutes. */
 export const WORK_CHECK_TIMEOUT_MS = 15 * 60_000;
+/** Aegis M1: after the leader exits, how long the pipes may still drain before the run resolves anyway. */
+export const WORK_CHECK_EXIT_GRACE_MS = 500;
 /** What reaches the agent of a run's stdout and stderr, each (the tail, redacted). */
 export const WORK_CHECK_OUTPUT_MAX = 16_000;
 
@@ -266,8 +273,91 @@ export interface WorkCheckRunOptions {
   platform?: string;
   probe?: MacosProbe;
   sip?: SipProbe;
-  /** test seam: the runner (default execTool: argv, no shell, capped, SIGKILL at the timeout) */
+  /** test seam: the runner (default execContained: argv, no shell, its own group, capped, group SIGKILL at exit and timeout) */
   exec?: Exec;
+  /** Aegis M1: the spawned leader, for the kernel's DaemonChildren (kind 'work-check'), so a daemon stop kills its group */
+  onSpawn?: (child: ChildProcess) => void;
+}
+
+export interface ContainedExecOptions {
+  cwd: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  /** default WORK_CHECK_EXIT_GRACE_MS */
+  graceMs?: number;
+  onSpawn?: (child: ChildProcess) => void;
+}
+
+/**
+ * Aegis M1: the work-check runner. argv only (no shell), spawned `detached` so the check leads its own process group.
+ * Resolves on the leader's `exit` (plus graceMs for the pipes to drain), or earlier on `close`; the group is SIGKILLed
+ * when the leader exits and at the timeout, and the pipes are destroyed at resolve, so a background grandchild that
+ * holds stdout can neither keep the run (and its repo's busy slot) open nor keep running after it. Output capped at
+ * EXEC_OUTPUT_CAP. Fail closed: a failed group kill falls back to killing the leader.
+ */
+export function execContained(bin: string, args: readonly string[], o: ContainedExecOptions): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    let out = '';
+    let err = '';
+    let timedOut = false;
+    let done = false;
+    let code: number | null = null;
+    let child: ChildProcess;
+    try {
+      child = spawn(bin, [...args], { cwd: o.cwd, env: o.env, shell: false, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      resolve({ code: -1, stdout: '', stderr: String((e as Error).message ?? e), timedOut: false });
+      return;
+    }
+    const pgid = child.pid;
+    const killGroup = (): void => {
+      if (pgid === undefined) return;
+      try {
+        process.kill(-pgid, 'SIGKILL');
+      } catch {
+        /* ESRCH: the group is gone already */
+      }
+    };
+    let grace: NodeJS.Timeout | undefined;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      killGroup();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({ code: code ?? -1, stdout: out, stderr: err, timedOut });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }, o.timeoutMs);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => {
+      if (out.length < EXEC_OUTPUT_CAP) out += d.slice(0, EXEC_OUTPUT_CAP - out.length);
+    });
+    child.stderr?.on('data', (d: string) => {
+      if (err.length < EXEC_OUTPUT_CAP) err += d.slice(0, EXEC_OUTPUT_CAP - err.length);
+    });
+    child.on('error', (e) => {
+      err += String(e.message ?? e);
+      finish();
+    });
+    child.on('exit', (c) => {
+      code = typeof c === 'number' ? c : -1;
+      // the leader is done: whatever it left in its group dies now; the pipes get graceMs to drain what was written
+      killGroup();
+      grace = setTimeout(finish, o.graceMs ?? WORK_CHECK_EXIT_GRACE_MS);
+    });
+    child.on('close', () => {
+      if (code === null) code = typeof child.exitCode === 'number' ? child.exitCode : -1;
+      finish();
+    });
+    if (pgid !== undefined) o.onSpawn?.(child);
+  });
 }
 
 /**
@@ -296,7 +386,8 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
       refuse('a work-check path moved between the plan and the spawn');
     }
     const t0 = Date.now();
-    const r = await (o.exec ?? execTool)(plan.command, plan.args, { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS });
+    const runOpts = { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS };
+    const r = await (o.exec ? o.exec(plan.command, plan.args, runOpts) : execContained(plan.command, plan.args, { ...runOpts, ...(o.onSpawn ? { onSpawn: o.onSpawn } : {}) }));
     const max = outputMax ?? WORK_CHECK_OUTPUT_MAX;
     return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash };
   } finally {

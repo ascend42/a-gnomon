@@ -99,9 +99,11 @@ async function stillOurs(control: ProcessControl, desc: readonly ProcRow[]): Pro
 /**
  * `mcp-server` (TD-2026-10-27-833 slice C2', Aegis M3): an MCP server a local session spawned; like a mod it writes no
  * session.spawned row, and DaemonChildren stops it with the daemon. Its session reaps it by process group at exit.
+ * `work-check` (8.2.4 Aegis M1): a contained `gnomon_check` run, spawned detached (its own group); no session.spawned
+ * row (its work.check rows are the record), stopped as a group with the daemon; its runner kills the group itself.
  */
-export type ChildKind = 'session' | 'local-runner' | 'mod' | 'mcp-server';
-export type SessionChildKind = Exclude<ChildKind, 'mod' | 'mcp-server'>;
+export type ChildKind = 'session' | 'local-runner' | 'mod' | 'mcp-server' | 'work-check';
+export type SessionChildKind = Exclude<ChildKind, 'mod' | 'mcp-server' | 'work-check'>;
 const isSessionKind = (k: ChildKind): k is SessionChildKind => k === 'session' || k === 'local-runner';
 
 export interface SpawnIntent {

@@ -10,7 +10,8 @@
  *   G-AWK-03/04 (Aegis B1) no write lands through a hard link, a rename or a symlink: ~/.zshrc, ~/.gitconfig (stand-in
  *            and real, the real ones only opened), <root>/package.json and <root>/.git/config;
  *   G-AWK-05 exec of open and osascript (and launchctl, security) refused.
- * Plus: the private dir is removed after the run, NODE_OPTIONS never reaches the child, output is capped and redacted,
+ * Plus (Aegis M1): the run leads its own group, resolves on exit while a grandchild holds stdout, and the group is
+ * killed at exit and at the timeout. And: the private dir is removed after the run, NODE_OPTIONS never reaches the child, output is capped and redacted,
  * and a root at or above $HOME or an argv0 inside a root refuses before any spawn. Requires the session floor.
  */
 import * as fs from 'node:fs';
@@ -234,6 +235,43 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     expect(st.isSymbolicLink()).toBe(false);
     expect(st.isDirectory()).toBe(true);
     expect(fs.readdirSync(path.join(uh, '.ssh'))).toEqual(['id_ed25519']);
+  }, 60_000);
+
+  // Aegis M1: a background grandchild that keeps stdout open neither holds the run open nor outlives it
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const GRANDCHILD = "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); c.unref(); process.stdout.write('gc:' + c.pid + '\\n');";
+
+  it('Aegis M1: the run resolves on exit while a grandchild holds stdout, and the grandchild is killed with the group', async () => {
+    const spawned: number[] = [];
+    const t0 = Date.now();
+    const r = await runWorkCheck(base({ argv: [node, '-e', GRANDCHILD], timeoutMs: 60_000 }), { onSpawn: (c) => spawned.push(c.pid!) });
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(r.timedOut).toBe(false);
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(spawned).toHaveLength(1);
+    const gc = Number(/gc:(\d+)/.exec(r.stdout)?.[1]);
+    expect(gc).toBeGreaterThan(0);
+    await new Promise((res) => setTimeout(res, 200));
+    expect(alive(gc)).toBe(false);
+  }, 60_000);
+
+  it('Aegis M1: at the timeout the whole group is killed, the grandchild included', async () => {
+    const hang = `${GRANDCHILD} setInterval(() => {}, 1000);`;
+    const t0 = Date.now();
+    const r = await runWorkCheck(base({ argv: [node, '-e', hang], timeoutMs: 3_000 }));
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(r.timedOut).toBe(true);
+    const gc = Number(/gc:(\d+)/.exec(r.stdout)?.[1]);
+    expect(gc).toBeGreaterThan(0);
+    await new Promise((res) => setTimeout(res, 200));
+    expect(alive(gc)).toBe(false);
   }, 60_000);
 
   it('refuses before any spawn: a root at or above $HOME, an argv0 inside a root, a cwd outside the roots', async () => {

@@ -37,7 +37,9 @@ import { wrappedBlock } from '../manifest/install.js';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { closureChanges, closureOfRoots, createFileHashCache, type RootsClosure } from '../loops/hash.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
-import { runWorkCheck, workCheckAvailable, WORK_CHECK_PROFILE, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
+import { runWorkCheck, workCheckAvailable, workCheckCachePath, WORK_CHECK_PROFILE, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
+import type { ChildProcess } from 'node:child_process';
+import type { DaemonChildren } from '../lifecycle/children.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { inputHash } from './permission.js';
 import { AUTO_WORK_COMMANDS, bashCheckOf, classifyAutoWork, NPX_TOOLS, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
@@ -133,6 +135,8 @@ export interface WorkCheckVerbOptions {
   /** TEST SEAMS */
   run?: (i: WorkCheckRunInput, o?: WorkCheckRunOptions) => Promise<WorkCheckResult>;
   runOptions?: WorkCheckRunOptions;
+  /** Aegis M1: the kernel's DaemonChildren; each run's leader is tracked (kind 'work-check') so a daemon stop kills its group */
+  children?: Pick<DaemonChildren, 'track'>;
   /** Mika M2: the session's name as the rail shows it (the SessionNames fold); the Resume card names it, never an hsid prefix */
   sessionName?: (hsid: string) => string | null;
 }
@@ -429,8 +433,8 @@ export class WorkCheckVerb {
       const t0 = Date.now();
       try {
         r = await (this.#o.run ?? runWorkCheck)(
-          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, ...(s.work?.sessionCache ? { sessionCache: s.work.sessionCache } : {}), denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain() },
-          this.#o.runOptions ?? {},
+          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain() },
+          { ...(this.#o.runOptions ?? {}), ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
         );
       } catch (e) {
         const why: WorkCheckReason = e instanceof LifecycleRefusal ? 'unavailable' : 'spawn-failed';
