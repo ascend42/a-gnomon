@@ -128,6 +128,12 @@ export type ConnectVerdict =
   | { allow: true; host: string; tag?: string }
   | { allow: false; host: string; why: string; status?: string; body?: string; headers?: readonly string[] };
 
+/**
+ * Aegis 824 L2: at most this many peer lookups (an lsof run each, on darwin) at once. A CONNECT arriving while all are
+ * busy is refused `peer-busy` with no lookup: fail closed, never queue an unbounded number of lsof processes.
+ */
+export const PEER_LOOKUPS_MAX = 4;
+
 export interface ConnectLimits {
   headMs: number;
   maxConnections: number;
@@ -159,6 +165,7 @@ export class ConnectProxy {
   readonly #sockets = new Set<net.Socket>();
   readonly #tagged = new Map<string, Set<net.Socket>>();
   readonly #refused = new WeakSet<net.Socket>();
+  #peerRuns = 0;
   #port = 0;
   tunnels = 0;
 
@@ -255,10 +262,14 @@ export class ConnectProxy {
     const clientPort = s.remotePort ?? 0;
     let peerPids: readonly number[] = [];
     if (this.#o.peer) {
+      if (this.#peerRuns >= PEER_LOOKUPS_MAX) return this.#refuse(s, '503 Service Unavailable', rawHost.replace(/^\[|\]$/g, ''), 'peer-busy');
+      this.#peerRuns++;
       try {
         peerPids = await this.#o.peer(clientPort);
       } catch {
         peerPids = []; // fail closed: the policy sees no owner
+      } finally {
+        this.#peerRuns--;
       }
       if (s.destroyed) return;
     }
