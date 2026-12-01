@@ -121,6 +121,39 @@ components:
       - test/work-check-sbpl.test.ts
       - test/work-check-sandbox.test.ts
     oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05]
+  session-egress:
+    description: >-
+      #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;
+      spec §3.4.6): SessionEgressProxy, one per guarded session on
+      127.0.0.1:<ephemeral>, built on the modhost ConnectProxy core (CONNECT
+      only, head timeout, resolve-then-check, tunnels closed with it).
+      Policy sessionEgressDecide (pure), in order: Proxy-Authorization
+      Basic gnomon:<nonce> (407 auth), port 443 only, a plain host name;
+      then every peer pid must be the claude pid (setClaudePid) and the host
+      in GUARD_API_HOSTS (api), an http/sse MCP host of the composed
+      mcp.json (mcp, decision F4), or a live WebFetch window (window;
+      openWindow(toolUseId, host) / closeWindow(toolUseId), 120 s at most,
+      closing destroys the window's tunnels); everything else 403 with
+      NET_GUARD_DENY_BODY. Peer pids through a PeerPidSource seam
+      (platform/darwin/peer-pid.ts: lsof -Fp minus the kernel pid, fail
+      closed; the libproc seam for Addendum 6). net.refused{hsid, host, by,
+      why, count, windowMs} aggregated per (host, by) per minute through an
+      injected append (first at once, repeats at the window end or close).
+      claudeConnectSeen feeds the respawn's verification (§2c step 7).
+      guardedProxyEnv gives the spawn env (proxy URL with the nonce, empty
+      NO_PROXY, the Artifact tool and claude.ai connectors off);
+      GUARD_PROXY_ENV_NAMES is what gnomon_run strips. Limits: 64
+      connections, 60 s idle.
+    path: src/kernel/sandbox/session-egress.ts
+    type: module
+    tags: [gnomon, kernel, sandbox, net-guard, taint, 8.2.4]
+    aspects: ["~no-egress-when-tainted"]
+    signals: ['!net.refused']
+    tests:
+      - test/session-egress.test.ts
+      - test/peer-pid.test.ts
+      - test/session-guard-sandbox.test.ts
+    oracles: [G-TNT-43]
   oracle-sandbox:
     description: >-
       #oracle-sandbox (spec §15.5) — the kernel's sandbox profiles. M1.4
@@ -163,3 +196,26 @@ components:
       - test/web-sandbox.test.ts
       - test/web-units.test.ts
     oracles: [G-WEB-07]
+aspects:
+  ~no-egress-when-tainted:
+    description: >-
+      ~no-egress-when-tainted (8.2.4 D4, arky-d4-plan §2; spec §3.4.6): once
+      outside text has come in, no process of the session reaches the
+      network except the claude process itself to GUARD_API_HOSTS, the
+      composed http/sse MCP hosts and an approved WebFetch window, through
+      the session egress proxy, under the OS-enforced guarded profile
+      (outbound only to the proxy port and the kernel socket, every IP bind
+      denied, nsurlsessiond denied). Anything else needs the human: the
+      gnomon_run card (D4). Applied by #session-egress (the proxy policy) and
+      #net-guard (the guarded profile and the respawn sweep); #net-run-verb
+      joins in D4.
+    category: security
+    severity: high
+    tags: [gnomon, sandbox, net-guard, taint, 8.2.4]
+    anchors:
+      - src/kernel/sandbox/session-egress.ts
+      - src/platform/darwin/session-sbpl.ts
+      - src/platform/darwin/spawn-sweep.ts
+    applies-to:
+      - "#session-egress"
+      - "#net-guard"

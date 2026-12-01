@@ -29,3 +29,35 @@ components:
     tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]
     tests:
       - test/work-check-sbpl.test.ts
+  net-guard:
+    description: >-
+      #net-guard platform half (8.2.4 D4 chunk D2; arky-d4-plan §2c step 4,
+      §2d and the Addendum; spec §3.4.6, §15.5 row session-guarded).
+      darwin/session-sbpl.ts sessionProfileSbpl(policy, x, guard?) renders
+      the guarded variant (SESSION_PROFILE_VERSION 12; guardSbpl): blanket
+      network-outbound deny, allow only localhost:<proxyPort> and the
+      realpath'd kernel socket, a blanket IP-bind deny with NO allow
+      (Addendum 1: SBPL localhost on network-bind admits 0.0.0.0), the
+      nsurlsessiond mach-lookup deny, and the per-spawn marker read-denied
+      (guard.markerPath, or extras.spawnMarker on an un-guarded spawn).
+      darwin/spawn-sweep.ts sweepCandidates(spawnRecord, {source | helperDir})
+      returns ONLY pids with kernel-spawn ancestry (the claude pid at its
+      recorded start, a descendant through a ppid chain with monotone start
+      times, or the recorded group while its leader is verified or gone)
+      AND marker-denied + control-allowed by sandbox_check; orphans are
+      counted (unattributed), never named; it never signals. The native
+      source is a small libproc + libsandbox C helper built once with xcrun
+      clang into a kernel-owned dir (a GnomonHelper op can replace it). The
+      marker and control files must be readable by the session profile
+      except the marker (the Gnomon home is read-denied: a control there is
+      denied too and nothing is attributed, fail closed).
+    path: src/platform/darwin/spawn-sweep.ts
+    type: module
+    tags: [gnomon, platform, darwin, sandbox, net-guard, taint, 8.2.4]
+    aspects: ["~no-egress-when-tainted"]
+    tests:
+      - test/session-sbpl-guarded.test.ts
+      - test/spawn-sweep.test.ts
+      - test/session-guard-sandbox.test.ts
+      - test/settings-guard.test.ts
+    oracles: [G-TNT-41, G-TNT-42]

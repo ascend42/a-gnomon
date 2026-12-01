@@ -6,6 +6,16 @@ description: >-
   when the binary changes (repin-card.ts).
 context:
   - >-
+    G-TNT-41 (8.2.4 D4, #session-runner / #net-guard): settings-guard.ts.
+    Gnomon never writes sandbox.enabled into Claude settings, and law7Scan
+    (preflight.ts) also returns a `sandbox.enabled` hit for any settings
+    layer that turns Claude Code's own sandbox on (any value but absent or
+    false; a non-object sandbox too), so the spawn and the mid-session watch
+    refuse it where they refuse a law-7 hit (today under the
+    api_billing_refused code; a dedicated code needs the supervisor).
+    Claude Code's sandbox cannot nest under the session profile and falls
+    back to running commands unsandboxed (p-cc-sandbox).
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:

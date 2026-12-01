@@ -5,6 +5,11 @@ description: >-
   egress policy, layers, install snapshots, and the user MCP server manifest.
 context:
   - >-
+    8.2.4 D4 (#session-egress): egress.ts holds GUARD_API_HOSTS
+    (api.anthropic.com, platform.claude.com; exact, no wildcards; claude.ai
+    only if a probe shows it is needed), the only hosts the claude process
+    may reach through a guarded session's egress proxy.
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:

@@ -6,6 +6,13 @@ description: >-
   slice, and the GUI Mods panel admin (mods-admin.ts).
 context:
   - >-
+    8.2.4 D4 chunk D2 (#mod-host, #session-egress): egress-proxy.ts is a
+    ConnectProxy core (CONNECT only, head timeout, decide(peerPids, host, req)
+    policy, resolve-then-check, tagged tunnels for closeTunnels(tag)) with
+    EgressProxy as the mod policy over it (modEgressDecide: effect, port,
+    checkEgressHost, allowlist; behaviour unchanged, test/mod-host.test.ts)
+    and kernel/sandbox/session-egress.ts as the guarded session's policy.
+  - >-
     The CLI half of mod install (#mod-cli) lives in src/cli/.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
