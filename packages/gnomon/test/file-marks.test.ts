@@ -38,7 +38,7 @@ describe('#file-marks: the fold', () => {
   it('a review or a retirement ends the mark; a later tainted write starts a new one', () => {
     expect(foldFileMarks([written('a.ts', H1), reviewed('a.ts', H1)])).toEqual([]);
     expect(foldFileMarks([written('a.ts', H1), retired('a.ts', H1, 'reverted')])).toEqual([]);
-    expect(foldFileMarks([written('a.ts', H1), retired('a.ts', H1, 'deleted')])).toEqual([]);
+    expect(foldFileMarks([written('a.ts', H1), retired('a.ts', H1, 'deleted')])).toEqual([]); // no PATH mark (H4: hash-only)
     const again = foldFileMarks([written('a.ts', H1), reviewed('a.ts', H1), written('a.ts', H2)]);
     expect(again.map((x) => x.hashes)).toEqual([[H2]]);
     // a review of another repo's path leaves this one live
@@ -117,9 +117,27 @@ describe('#file-marks: the lookups', () => {
     expect(f.isLive(ROOT, 'a.ts')).toBe(false);
     expect(f.isLive(ROOT, 'a.ts')).toBe(false);
     gone.add('b.ts');
-    expect(f.hashLive(REPO, H2)).toBeNull();
+    // Aegis 8.2.4 H4: deleted retires the path, the hashes stay (hash-only) until reviewed
+    expect(f.hashLive(REPO, H2)).toMatchObject({ rel: 'b.ts', deleted: true });
+    expect(f.isLive(ROOT, 'b.ts')).toBe(false);
     expect(out).toEqual([{ repo: REPO, path: 'a.ts', postHash: H1, why: 'reverted' }, { repo: REPO, path: 'b.ts', postHash: H2, why: 'deleted' }]);
     expect(f.liveFor(REPO)).toEqual([]);
+    expect(f.deletedFor(REPO).map((m) => m.rel)).toEqual(['b.ts']);
+    expect(f.hashLive(REPO, H1)).toBeNull(); // reverted ends the mark
+  });
+
+  it('G-TNT-65 (Aegis 8.2.4 H4): a deleted mark is hash-only until reviewed, in the fold and from the log; a tainted write marks the path again', () => {
+    const f = FileMarks.fromRows([written('a.ts', H1), retired('a.ts', H1, 'deleted')]);
+    expect(f.isLive(ROOT, 'a.ts')).toBe(false);
+    expect(f.hashLive(REPO, H1)).toMatchObject({ rel: 'a.ts', deleted: true });
+    expect(f.repos()).toEqual([REPO]);
+    f.apply(written('a.ts', H2));
+    expect(f.isLive(ROOT, 'a.ts')).toBe(true);
+    expect(f.hashLive(REPO, H1)?.deleted).toBeUndefined();
+    f.apply(retired('a.ts', H2, 'deleted'));
+    f.apply(reviewed('a.ts', H2));
+    expect(f.hashLive(REPO, H1)).toBeNull();
+    expect(f.deletedFor(REPO)).toEqual([]);
   });
 
   it('a content change is not a retirement (path-sticky): the hook only answers revert or delete', () => {

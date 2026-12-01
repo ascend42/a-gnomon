@@ -215,7 +215,10 @@ export class MarkWatch {
       st = fs.lstatSync(abs);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      return code === 'ENOENT' || code === 'ENOTDIR' ? 'deleted' : null;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+      // Aegis 8.2.4 H4: a vanished root (a removed worktree, an unmounted volume) is not a deletion: the mark stays
+      // and the review list says root-gone
+      return rootGone(m.root) ? null : 'deleted';
     }
     if (!st.isFile() || m.repo.startsWith('memory:')) return null;
     const head = this.#anchors.get(m.hsid);
@@ -333,11 +336,11 @@ export class MarkWatch {
     return this.#fm!.liveFor(repo).filter((m) => !docPath(m.rel)).length;
   }
 
-  /** §4c the review list: the live marks (one repo, or every repo). */
+  /** §4c the review list: the live marks, then the hash-only deleted ones (Aegis 8.2.4 H4) (one repo, or every repo). */
   list(repo?: string): LiveMark[] {
     const fm = this.#load();
     const repos = repo !== undefined ? [repo] : fm.repos();
-    return repos.flatMap((r) => fm.liveFor(r));
+    return repos.flatMap((r) => [...fm.liveFor(r), ...fm.deletedFor(r)]);
   }
 
   /** §4c the id-unknown and id'd Paradigm writes still live (the Paradigm half of the review list). */
@@ -360,6 +363,16 @@ export class MarkWatch {
   anchorOf(hsid: string): string | null {
     this.#load();
     return this.#anchors.get(hsid) ?? null;
+  }
+}
+
+/** Aegis 8.2.4 H4: is a mark's root gone (not a dir any more)? A root that can't be checked is not gone. */
+export function rootGone(root: string): boolean {
+  try {
+    return !fs.statSync(root).isDirectory();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
   }
 }
 

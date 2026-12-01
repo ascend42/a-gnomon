@@ -13,6 +13,11 @@
  *             content anywhere in the repo (and a landing in another worktree of it)
  *   memory    a memory dir written under taint is its own repo, `memory:<abs dir>` (contracts isFileMarkRepo)
  *
+ * Aegis 8.2.4 H4: a `deleted` retirement retires the PATH only. The mark stays as hash-only (LiveMark.deleted): its
+ * hashes still catch a copy or a move of the content anywhere in the repo (an ignored path, another worktree) until a
+ * human reviews it (file.reviewed ends it); it is listed for review but no path lookup sees it. A later tainted write
+ * to the path makes it a path mark again. `reverted` ends the mark as before.
+ *
  * Retirement (revert or delete) is checked lazily on lookup through an injected `RetireCheck` (the impure half reads
  * the file and the anchor blob); a retirement it finds is dropped from the view and handed to `onRetire` once, so the
  * kernel can write file.mark.retired. No filesystem, no process here.
@@ -50,6 +55,8 @@ export interface LiveMark {
   at: string;
   /** the latest tainted row's time */
   lastAt: string;
+  /** Aegis 8.2.4 H4: the path was retired `deleted`; only the hashes are live (until reviewed) */
+  deleted?: true;
 }
 
 export type RetireWhy = 'reverted' | 'deleted';
@@ -66,7 +73,7 @@ export interface FileMarksOptions {
   onRetire?: (r: Retirement) => void;
 }
 
-interface MutMark { repo: string; root: string | null; rel: string; hashes: string[]; postHash: string; hsid: string; at: string; lastAt: string }
+interface MutMark { repo: string; root: string | null; rel: string; hashes: string[]; postHash: string; hsid: string; at: string; lastAt: string; deleted?: true }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const keyOf = (repo: string, rel: string): string => `${repo}\u0000${rel}`;
@@ -109,16 +116,25 @@ function stepMarks(live: Map<string, MutMark>, r: MarkLogRow, o: Pick<FileMarksO
         }
         m.lastAt = r.at;
         if (m.root === null && root !== null) m.root = root;
+        delete m.deleted; // a tainted write to a deleted path marks the path again
         return;
       }
       if (p.postHash === EMPTY_SHA256) return;
       live.set(k, { repo, root, rel, hashes: [p.postHash], postHash: p.postHash, hsid: typeof p.hsid === 'string' ? p.hsid : '', at: r.at, lastAt: r.at });
       return;
     }
-    case 'file.reviewed':
     case 'file.mark.retired':
-      // the human reviewed the file as it stood (the RPC bound the current hash), or the kernel saw it reverted or
-      // gone: the path mark ends whatever content it collected; a later tainted write starts a new one
+      // Aegis 8.2.4 H4: a deleted path keeps its hashes (hash-only) until a human reviews them; reverted ends the mark
+      if (repo !== null && p.why === 'deleted') {
+        const m = live.get(keyOf(repo, rel));
+        if (m) m.deleted = true;
+        return;
+      }
+      if (repo !== null) live.delete(keyOf(repo, rel));
+      return;
+    case 'file.reviewed':
+      // the human reviewed the file as it stood (the RPC bound the current hash), or its deleted content: the mark
+      // ends whatever content it collected; a later tainted write starts a new one
       if (repo !== null) live.delete(keyOf(repo, rel));
       return;
   }
@@ -126,11 +142,14 @@ function stepMarks(live: Map<string, MutMark>, r: MarkLogRow, o: Pick<FileMarksO
 
 const freeze = (m: MutMark): LiveMark => ({ ...m, hashes: Object.freeze([...m.hashes]) });
 
+/** Is a fold result a path mark (not a hash-only deleted one)? */
+const pathLive = (m: { deleted?: true }): boolean => m.deleted !== true;
+
 /** Fold the rows (log order) into the live marks. Pure. */
 export function foldFileMarks(rows: Iterable<MarkLogRow>, o: Pick<FileMarksOptions, 'kernelPrincipal' | 'placeOf'> = {}): LiveMark[] {
   const live = new Map<string, MutMark>();
   for (const r of rows) stepMarks(live, r, o);
-  return [...live.values()].map(freeze);
+  return [...live.values()].filter(pathLive).map(freeze);
 }
 
 /**
@@ -144,6 +163,8 @@ export class FileMarks {
   #byRoot = new Map<string, Map<string, LiveMark>>();
   #byRepo = new Map<string, LiveMark[]>();
   #byRepoHash = new Map<string, Set<string>>();
+  /** Aegis 8.2.4 H4: the hash-only (deleted) marks per repo */
+  #hashOnly = new Map<string, LiveMark[]>();
 
   constructor(o: FileMarksOptions = {}) {
     this.#o = o;
@@ -168,11 +189,21 @@ export class FileMarks {
     this.#byRoot.clear();
     this.#byRepo.clear();
     this.#byRepoHash.clear();
+    this.#hashOnly.clear();
     for (const m of this.#live.values()) this.#index(freeze(m));
   }
 
   #index(m: LiveMark): void {
     this.#marks.set(keyOf(m.repo, m.rel), m);
+    let h = this.#byRepoHash.get(m.repo);
+    if (!h) this.#byRepoHash.set(m.repo, (h = new Set()));
+    for (const x of m.hashes) h.add(x);
+    if (!pathLive(m)) {
+      let d = this.#hashOnly.get(m.repo);
+      if (!d) this.#hashOnly.set(m.repo, (d = []));
+      d.push(m);
+      return;
+    }
     if (m.root !== null) {
       let r = this.#byRoot.get(m.root);
       if (!r) this.#byRoot.set(m.root, (r = new Map()));
@@ -181,16 +212,15 @@ export class FileMarks {
     let l = this.#byRepo.get(m.repo);
     if (!l) this.#byRepo.set(m.repo, (l = []));
     l.push(m);
-    let h = this.#byRepoHash.get(m.repo);
-    if (!h) this.#byRepoHash.set(m.repo, (h = new Set()));
-    for (const x of m.hashes) h.add(x);
   }
 
   /** Lazy retirement: ask the hook; a retired mark leaves the view and is reported once (the kernel writes the row). */
   #stillLive(m: LiveMark): boolean {
     const why = this.#o.retireCheck?.(m) ?? null;
     if (why === null) return true;
-    this.#live.delete(keyOf(m.repo, m.rel));
+    const k = keyOf(m.repo, m.rel);
+    if (why === 'deleted') this.#live.get(k)!.deleted = true; // H4: hash-only until reviewed
+    else this.#live.delete(k);
     this.#rebuild();
     this.#o.onRetire?.({ repo: m.repo, path: m.rel, postHash: m.postHash, why });
     return false;
@@ -211,7 +241,14 @@ export class FileMarks {
   hashLive(repo: string, hash: string): LiveMark | null {
     if (!this.#byRepoHash.get(repo)?.has(hash)) return null;
     for (const m of [...(this.#byRepo.get(repo) ?? [])]) if (m.hashes.includes(hash) && this.#stillLive(m)) return m;
+    // H4: a deleted path's content is still marked wherever it lands (until reviewed)
+    for (const m of this.#hashOnly.get(repo) ?? []) if (m.hashes.includes(hash)) return m;
     return null;
+  }
+
+  /** Aegis 8.2.4 H4: the repo's hash-only (deleted) marks, for the review list. */
+  deletedFor(repo: string): LiveMark[] {
+    return [...(this.#hashOnly.get(repo) ?? [])];
   }
 
   /** The repo's live marks (the review list; the "does this repo have any" gate). */
@@ -231,9 +268,9 @@ export class FileMarks {
     return null;
   }
 
-  /** The repos holding any live mark (as folded; retirement is checked by the per-repo lookups). */
+  /** The repos holding any live mark, path or hash-only (as folded; retirement is checked by the per-repo lookups). */
   repos(): string[] {
-    return [...this.#byRepo.keys()];
+    return [...new Set([...this.#byRepo.keys(), ...this.#hashOnly.keys()])];
   }
 
   /** The marked root holding an absolute path (longest root first), with its repo-relative path; else null. */

@@ -26,7 +26,7 @@ import { PARADIGM_TEXT_MAX, validateKindPayload } from '@a-company/gnomon-contra
 import { RpcRefusal } from '../socket/rpc.js';
 import type { LiveMark } from './file-marks.js';
 import { sweepGitEnv } from './git-sweep.js';
-import type { MarkWatch } from './mark-watch.js';
+import { rootGone, type MarkWatch } from './mark-watch.js';
 
 /** A diff shown to the human is cut past this many code units (the cut is part of what shownHash binds). */
 export const REVIEW_DIFF_CAP = 256 * 1024;
@@ -65,6 +65,12 @@ export interface ShownFile {
   lastAt: string;
   diff: string;
   untracked: boolean;
+  /**
+   * Aegis 8.2.4 H4: `live` (the path is marked), `deleted` (the path is gone; its content's hashes are still marked
+   * until reviewed) or `root-gone` (the root it was written under vanished; the mark is kept). The last two show no
+   * diff and bind the mark's hash as postHash.
+   */
+  state: 'live' | 'deleted' | 'root-gone';
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -114,10 +120,12 @@ export function shownHashOf(items: ReadonlyArray<{ repo: string; root: string | 
 }
 
 async function shownOf(d: FileReviewDeps, m: LiveMark): Promise<ShownFile> {
+  const state = m.deleted ? 'deleted' : m.root !== null && rootGone(m.root) ? 'root-gone' : 'live';
+  if (state !== 'live') return { repo: m.repo, root: m.root, path: m.rel, postHash: m.postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: '', untracked: false, state };
   const abs = m.root !== null ? path.join(m.root, ...m.rel.split('/')) : null;
   const postHash = abs ? d.marks.hashFile(abs) : null;
   const df = d.diffOf ? { diff: await d.diffOf({ root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo }), untracked: false } : await defaultDiff(d.marks, { root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo });
-  return { repo: m.repo, root: m.root, path: m.rel, postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: df.diff, untracked: df.untracked };
+  return { repo: m.repo, root: m.root, path: m.rel, postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: df.diff, untracked: df.untracked, state };
 }
 
 /** ^file-review-gate: request.file.marks{repo?} — the live marks with their diffs, and the hash that binds the list. */
@@ -279,7 +287,7 @@ export function checkpointMarks(marks: MarkWatch, root: string): Array<{ repo: s
   } catch {
     /* the root as given */
   }
-  return marks.list().filter((m) => m.root === real).map((m) => ({ repo: m.repo, root: real, path: m.rel, postHash: marks.hashFile(path.join(real, ...m.rel.split('/'))) }));
+  return marks.list().filter((m) => m.root === real && !m.deleted).map((m) => ({ repo: m.repo, root: real, path: m.rel, postHash: marks.hashFile(path.join(real, ...m.rel.split('/'))) }));
 }
 
 /** seedHash with the reviewed ticks folded in (no ticks ⇒ the seed hash unchanged). */

@@ -970,6 +970,14 @@ components:
       payload once. Memory dirs are their own repo, memory:<abs dir>. A C4
       row with no repo is placed by placeOf(hsid) or skipped. The wiring
       (D5/D6) is in the supervisor; review is ^file-review-gate.
+      Aegis 8.2.4 H4: a `deleted` retirement retires the path only; the
+      mark stays hash-only (LiveMark.deleted, deletedFor(repo)) so a copy
+      or a move of its content (an ignored path, another worktree) is still
+      caught by hashLive, until file.reviewed ends it; a later tainted write
+      marks the path again. A vanished root is not a deletion (MarkWatch
+      rootGone): the mark is kept and request.file.marks lists it
+      state 'root-gone'; deleted ones are listed state 'deleted' (no diff,
+      postHash bound to the mark's hash) (G-TNT-65, G-TNT-66).
     path: src/kernel/supervisor/file-marks.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -977,6 +985,7 @@ components:
     gates: ['^file-review-gate']
     tests:
       - test/file-marks.test.ts
+      - test/file-review.test.ts
   file-review:
     description: >
       request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or

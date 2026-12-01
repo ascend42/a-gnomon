@@ -74,12 +74,38 @@ describe('#file-marks wiring (mark-watch)', () => {
     expect(w.marks.readHit(path.join(dir, 'c.ts'), REPO)).not.toBeNull();
     fs.rmSync(path.join(dir, 'a.ts'));
     fs.writeFileSync(path.join(dir, 'b.ts'), 'orig');
-    expect(w.marks.list(REPO).map((m) => m.rel)).toEqual(['c.ts']);
+    // Aegis 8.2.4 H4: the deleted a.ts stays listed (hash-only) until reviewed; the reverted b.ts is gone
+    expect(w.marks.list(REPO).map((m) => [m.rel, m.deleted ?? false])).toEqual([['c.ts', false], ['a.ts', true]]);
     expect(w.retired).toEqual([
       { repo: REPO, path: 'a.ts', postHash: sha('evil()'), why: 'deleted' },
       { repo: REPO, path: 'b.ts', postHash: sha('evil2()'), why: 'reverted' },
     ]);
     for (const r of w.retired) expect(validateKindPayload('file.mark.retired', r as Record<string, unknown>)).toEqual([]);
+  });
+
+  it('G-TNT-66 (Aegis 8.2.4 H4): removing the worktree keeps its marks, listed root-gone; a move into an ignored path is still caught by hash and the deleted item is reviewable', async () => {
+    const w = world({ 'a.ts': 'evil()', 'b.ts': 'evil2()' });
+    // a move of b.ts into a gitignored path: the path retires deleted, its content is still marked wherever it lands
+    fs.mkdirSync(path.join(dir, 'build'));
+    fs.renameSync(path.join(dir, 'b.ts'), path.join(dir, 'build', 'b.ts'));
+    expect(w.marks.readHit(path.join(dir, 'b.ts'), REPO)).toBeNull();
+    expect(w.marks.readHit(path.join(dir, 'build', 'b.ts'), REPO)).toMatchObject({ path: 'b.ts', markHash: sha('evil2()') });
+    expect(w.retired).toEqual([{ repo: REPO, path: 'b.ts', postHash: sha('evil2()'), why: 'deleted' }]);
+    const listed = (await fileMarksRequest(w.deps, GUI, {})) as { files: Array<{ path: string; state: string; postHash: string; diff: string }>; shownHash: string };
+    expect(listed.files.map((f) => [f.path, f.state])).toEqual([['a.ts', 'live'], ['b.ts', 'deleted']]);
+    const del = listed.files.find((f) => f.path === 'b.ts')!;
+    expect(del).toMatchObject({ postHash: sha('evil2()'), diff: '' });
+    // the worktree is removed: not a deletion; a.ts keeps its mark and is listed root-gone
+    const root = dir;
+    fs.rmSync(root, { recursive: true, force: true });
+    expect(w.marks.list(REPO).map((m) => m.rel)).toEqual(['a.ts', 'b.ts']);
+    expect(w.retired).toHaveLength(1);
+    const after = (await fileMarksRequest(w.deps, GUI, {})) as { files: Array<{ path: string; state: string; postHash: string; root: string; repo: string }>; shownHash: string };
+    expect(after.files.map((f) => [f.path, f.state])).toEqual([['a.ts', 'root-gone'], ['b.ts', 'deleted']]);
+    // a human review of the shown items ends both
+    await fileReviewRequest(w.deps, GUI, { items: after.files.map((f) => ({ repo: f.repo, root: f.root, path: f.path, postHash: f.postHash })), shownHash: after.shownHash });
+    expect(w.marks.list(REPO)).toEqual([]);
+    expect(w.marks.any()).toBe(false);
   });
 
   it('Paradigm: a live id in the text, or a steering mark, taints a read; an id-unknown write is listed under its writer hsid', () => {
