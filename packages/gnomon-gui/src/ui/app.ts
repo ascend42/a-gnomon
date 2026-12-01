@@ -3831,6 +3831,8 @@ function paintModeMenu(): void {
     const r = resumeRow(paused);
     const busy = resumeBusy === focused;
     menu.appendChild(h(doc, 'button', { class: 'mode-item', type: 'button', role: 'menuitem', 'data-resume-auto-work': '', title: r.title, 'aria-disabled': String(busy) }, h(doc, 'span', { class: 'mode-name' }, r.name), h(doc, 'span', { class: 'mode-note' }, busy ? RESUME_ROW_BUSY : r.note)) as unknown as Node);
+    // Mika S5: a rule after Resume, so it never reads as one of the folder's choices below it
+    menu.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }) as unknown as Node);
   }
   menu.appendChild(h(doc, 'div', { class: 'mode-note mode-scope-head' }, sc.heading) as unknown as Node);
   const st = standingStatusOf(status);
