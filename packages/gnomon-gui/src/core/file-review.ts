@@ -174,7 +174,17 @@ export function fileReviewPayload(files: readonly MarkFile[], shownHash: string)
   if (files.some((f) => f.root === null || f.postHash === null)) return null;
   return { items: files.map((f) => ({ repo: f.repo, root: f.root!, path: f.path, postHash: f.postHash! })), shownHash };
 }
-export const paradigmReviewPayload = (entries: readonly MarkEntry[]): { items: Array<{ repo: string; op: string; id: string }> } => ({ items: entries.map((e) => ({ repo: e.repo, op: e.op, id: e.id })) });
+export const paradigmReviewPayload = (entries: readonly MarkEntry[], shownHash: string): { items: Array<{ repo: string; op: string; id: string }>; shownHash: string } => ({ items: entries.map((e) => ({ repo: e.repo, op: e.op, id: e.id })), shownHash });
+
+/**
+ * Aegis 8.2.4 M3: the kernel's paradigmShownHashOf (file-review.ts) over the entries as displayed: sha256 of the
+ * sorted [repo, op, id, text body or null, textWhy or null] rows. The kernel reads each text again and refuses a change.
+ */
+export async function paradigmShownHashOf(entries: readonly MarkEntry[]): Promise<string> {
+  const rows = entries.map((e) => [e.repo, e.op, e.id, e.text?.body ?? null, e.text ? null : (e.textWhy ?? null)] as const).sort((a, b) => (`${a[0]}\u0000${a[1]}\u0000${a[2]}` < `${b[0]}\u0000${b[1]}\u0000${b[2]}` ? -1 : 1));
+  const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rows)));
+  return `sha256:${[...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
 
 /* ── §6b the checkpoint review's ticks ────────────────────────────────────────────────────────────────────────── */
 

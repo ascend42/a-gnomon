@@ -13,7 +13,7 @@
  * core/file-review.ts holds the words and the model. Display only: the kernel re-hashes and refuses.
  */
 import { h, type MiniDoc, type MiniEl } from '../core/render.js';
-import { byWords, doneToast, emptyLine, entriesHead, entryReviewable, entryWords, filesHead, fileReviewPayload, fileStatWords, FR, headMeta, paradigmReviewPayload, parseMarks, refusalLine, reviewAllKey, shownHashOf, type MarkEntry, type MarkFile, type Marks } from '../core/file-review.js';
+import { byWords, doneToast, emptyLine, entriesHead, entryReviewable, entryWords, filesHead, fileReviewPayload, fileStatWords, FR, headMeta, paradigmReviewPayload, paradigmShownHashOf, parseMarks, refusalLine, reviewAllKey, shownHashOf, type MarkEntry, type MarkFile, type Marks } from '../core/file-review.js';
 
 export interface FileReviewDeps {
   doc: Document;
@@ -155,7 +155,7 @@ export function mountFileReview(d: FileReviewDeps): FileReview {
         n += files.length;
       }
       if (entries.length) {
-        await d.call('request.paradigm.review', paradigmReviewPayload(entries));
+        await d.call('request.paradigm.review', paradigmReviewPayload(entries, await paradigmShownHashOf(entries)));
         n += entries.length;
       }
       if (cur !== at) return;

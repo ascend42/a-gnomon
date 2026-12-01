@@ -151,6 +151,20 @@ describe('#gui-file-review (Luna D9 §6)', () => {
     const want = `sha256:${createHash('sha256').update(JSON.stringify([[f.repo, f.root, f.path, f.postHash, f.diff]])).digest('hex')}`;
     expect(await shownHashOf([f])).toBe(want);
   });
+  it('Aegis 824 M3: a Paradigm review sends shownHash, the kernel paradigmShownHashOf of the entries as shown', async () => {
+    const { createHash } = await import('node:crypto');
+    const { paradigmReviewPayload, paradigmShownHashOf } = await import('../src/core/file-review.js');
+    const e = (id: string, text: string | null, textWhy: string | null) => ({ repo: 'sha256:r', op: 'lore', id, idKnown: true, hsid: 'h', at: null, text: text === null ? null : { body: text, truncated: false }, textWhy });
+    const entries = [e('L-2', null, 'id-unknown'), e('L-1', 'the lore body', null)];
+    // the kernel's rows: [repo, op, id, text body or null, textWhy or null], sorted by repo/op/id
+    const want = `sha256:${createHash('sha256').update(JSON.stringify([['sha256:r', 'lore', 'L-1', 'the lore body', null], ['sha256:r', 'lore', 'L-2', null, 'id-unknown']])).digest('hex')}`;
+    const got = await paradigmShownHashOf(entries);
+    expect(got).toBe(want);
+    expect(paradigmReviewPayload(entries, got)).toEqual({ items: [{ repo: 'sha256:r', op: 'lore', id: 'L-2' }, { repo: 'sha256:r', op: 'lore', id: 'L-1' }], shownHash: want });
+    // the view sends it with the request
+    const { readFileSync } = await import('node:fs');
+    expect(readFileSync(new URL('../src/ui/file-review.ts', import.meta.url), 'utf8')).toMatch(/d\.call\('request\.paradigm\.review', paradigmReviewPayload\(entries, await paradigmShownHashOf\(entries\)\)\)/);
+  });
   it('§6b the checkpoint ticks ride the reset request', () => {
     const t = tickMarksOf({ marks: [{ repo: 'sha256:r', root: '/r', path: 'a.ts', postHash: 'sha256:1', reviewed: false }, { repo: 'sha256:r', root: '/r', path: 'gone.ts', postHash: null }] });
     expect(t).toEqual([{ repo: 'sha256:r', root: '/r', path: 'a.ts', postHash: 'sha256:1' }]);
