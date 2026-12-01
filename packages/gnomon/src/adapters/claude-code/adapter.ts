@@ -341,7 +341,8 @@ export type AdapterEvent =
   // #intake (8.2.4 taint arc §3b): uuid is the line's own uuid (main-chain lines carry it: probe p-taint-sources e) and
   // content the parsed message.content, for the kernel's anchor chain (never logged from here)
   | { kind: 'message'; type: string; messageId: string | null; tokens: number | null; toolUses: Array<{ id: string | null; name: string; input: unknown }>; quota: boolean; model: string | null; parentToolUseId: string | null; stopReason: string | null; uuid?: string | null; content?: unknown }
-  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[]; uuid?: string | null; parentToolUseId?: string | null; content?: unknown }
+  // synthetic: Claude's isSynthetic user line (a skill body, probe p-taint-sources a; hook feedback)
+  | { kind: 'user'; type: string; replay: boolean; toolResults: ToolResultSeen[]; uuid?: string | null; parentToolUseId?: string | null; content?: unknown; synthetic?: boolean }
   | { kind: 'result'; type: string; subtype: string | null; isError: boolean; tokens: number | null; split: UsageSplit | null; costUsd: number | null; permissionDenials: number; quota: boolean }
   | { kind: 'control'; type: string; subtype: string | null; requestId: string | null; error: string | null; errorCode: string | null }
   | { kind: 'permission-request'; type: 'control_request.can_use_tool'; requestId: string; toolName: string; toolUseId: string | null; input: Record<string, unknown> }
@@ -434,7 +435,7 @@ export function parseStreamLine(line: string): AdapterEvent {
         const meta = metas.find((x) => x !== null && x.id === c.tool_use_id);
         return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision) };
       });
-      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults, uuid: str(o.uuid), parentToolUseId: str(o.parent_tool_use_id), content: m?.content ?? null };
+      return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults, uuid: str(o.uuid), parentToolUseId: str(o.parent_tool_use_id), content: m?.content ?? null, ...(o.isSynthetic === true ? { synthetic: true } : {}) };
     }
     case 'result': {
       const isError = o.is_error === true;

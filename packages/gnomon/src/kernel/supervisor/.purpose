@@ -857,6 +857,41 @@ components:
       - test/session-taint-session.test.ts
       - test/luna-824-kernel-wording.test.ts
       - test/always-standing-rules.test.ts
+  intake-sources:
+    description: >-
+      #intake-sources (8.2.4 taint arc C3 wiring and C4; arky-plan §1a-1c, §5;
+      Aegis 3g; spec §3.4.2, G-TNT-10/11/12/25/26) in
+      src/kernel/supervisor/intake-sources.ts (pure) and the supervisor's
+      stream reader and permission path. bash-network: every Bash
+      can_use_tool is classified by #net-class with the repo origin and
+      remotes (git remote -v, once per session); a hit is held in
+      Session.intakeSrcs (bounded, an evicted bash or skill id taints at
+      once) and taints on its tool_result unless rejected (an error counts).
+      mcp-outside: a tool_result of mcp__<server>__<tool> whose
+      SupervisorOptions.mcpOutsideOf (the daemon's mcpOutsidePort) answers
+      yes or unknown taints with src {kind mcp, server, tool}; gnomon and
+      gnomon-mods never ask. plugin-skill: a Skill tool_use of
+      <plugin>:<name> (not paradigm, not a skill the kernel staged under
+      the repo plugin `project`) fires on the next synthetic user line (the
+      body, probe p-taint-sources a), or on whatever line comes first;
+      Session.skillTainted is retired. C4 (recorded only): accepted Edit,
+      Write, MultiEdit and NotebookEdit results write !file.written{hsid,
+      path (repo-relative), tool, postHash (hashed after the result),
+      tainted}; accepted first-party Paradigm write ops write
+      !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
+      steers count those after the first intake. Aegis 3g: on a tainted
+      session an edit to a steering path (.purpose, README*, docs/**/*.md,
+      CLAUDE.md, AGENTS.md, .claude/**, skills/<name>/...) never passes
+      auto-edits or a scoped edit rule; it is a card with the taint change
+      `edit` (this edit asks first).
+    path: src/kernel/supervisor/intake-sources.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!session.intake', '!file.written', '!paradigm.written']
+    gates: ['^session-taint-clamp']
+    tests:
+      - test/intake-sources.test.ts
+      - test/session-taint-sources-session.test.ts
   intake:
     description: >-
       #intake (8.2.4 taint arc, arky-plan §1, §3b, §5; spec §3.4.5, G-TNT-14)

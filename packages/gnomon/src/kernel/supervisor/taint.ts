@@ -123,8 +123,9 @@ export function taintCauseSentence(t: TaintLineSource): string {
 }
 
 /** What taint changed on one card (Luna 1b). */
-export type TaintCardChange = 'always' | 'read' | 'check' | 'tool';
-const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
+export type TaintCardChange = 'always' | 'read' | 'check' | 'tool' | 'edit';
+// 'edit' (Aegis 3g): a steering file auto-edits would have passed. Words pending Luna's review.
+const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ edit: 'this edit asks first', read: 'this read asks first', check: 'this check asks first', tool: 'this tool asks first', always: 'Always takes Touch ID or your password' });
 
 /**
  * The kernel's taint line. Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries it, naming
@@ -134,7 +135,7 @@ const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ 
 export function taintCardLine(t: TaintLineSource | null, changes: readonly TaintCardChange[]): string | null {
   if (!t) return null;
   if (!changes.length) return `${taintCauseSentence(t)}.`;
-  const order: TaintCardChange[] = ['read', 'check', 'tool', 'always'];
+  const order: TaintCardChange[] = ['edit', 'read', 'check', 'tool', 'always'];
   const words = order.filter((c) => changes.includes(c)).map((c) => CHANGE_WORDS[c]);
   return `${taintCauseSentence(t)}, so ${words.join(' and ')}.`;
 }

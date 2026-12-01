@@ -1379,6 +1379,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => rekeyRuleOnLegacyMatch(syncRuleBook(), rulesRekeying, (kind, payload) => appendRow(kind, payload), repoKey, tool, hash, input, ctx),
     // TD-2026-11-29-483 (#first-party-reads): the session's paradigm server is the kernel's own (else: a lookalike)
     firstPartyMcp: (hsid) => mcpServers.firstPartyServed(hsid),
+    // #mcp-outside (taint arc §1b): an MCP tool result of a server marked yes or unknown taints mcp-outside
+    mcpOutsideOf,
     // #session-taint (8.2.4): a resume of a conversation that already carries a session.tainted row inherits the taint
     priorTaint: (uuid) => taintedUuidsOf(log).has(uuid),
     // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart

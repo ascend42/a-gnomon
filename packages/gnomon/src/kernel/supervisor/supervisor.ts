@@ -141,6 +141,9 @@ import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
+import { netClassOf, type NetClassContext } from './net-class.js';
+import { bashSrcOf, causeOfSrc, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
+import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
 import type { PrincipalKind, RunMode, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
@@ -181,11 +184,31 @@ function bounded(m: Map<string, string>, k: string, v: string): void {
  * returned, and the caller taints the session for it (fail closed).
  */
 export const WEB_USE_CAP = 256;
-/** #intake: a web tool_use's source waits for its result in a map bounded like webUses (the oldest dropped) */
-function boundedSrc(m: Map<string, IntakeSrc>, k: string, v: IntakeSrc): void {
+/** #intake: a tool_use's source waits for its result in a map bounded like webUses; the dropped entries are returned */
+function boundedSrc(m: Map<string, IntakeSrc>, k: string, v: IntakeSrc): Array<[string, IntakeSrc]> {
   m.delete(k);
   m.set(k, v);
-  while (m.size > WEB_USE_CAP) m.delete(m.keys().next().value as string);
+  const dropped: Array<[string, IntakeSrc]> = [];
+  while (m.size > WEB_USE_CAP) {
+    const first = m.entries().next().value as [string, IntakeSrc];
+    m.delete(first[0]);
+    dropped.push(first);
+  }
+  return dropped;
+}
+/** #intake-sources (bash-network): a root's remotes, name → fetch URL (`git remote -v`, 2 s cap; none or unreadable ⇒ {}) */
+function gitRemotes(cwd: string): Promise<Record<string, string>> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'remote', '-v'], { timeout: 2000, windowsHide: true, maxBuffer: 256 * 1024 }, (err, out) => {
+      if (err) return resolve({});
+      const r: Record<string, string> = {};
+      for (const line of String(out).split('\n')) {
+        const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+        if (m && !Object.hasOwn(r, m[1]!)) r[m[1]!] = m[2]!;
+      }
+      resolve(r);
+    });
+  });
 }
 /** #intake (§3b): `git rev-parse HEAD` in `cwd` (2 s cap; no repo or no commit ⇒ null) */
 function gitHead(cwd: string): Promise<string | null> {
@@ -354,6 +377,14 @@ export interface SupervisorOptions {
    * (#mcp-servers)? Absent or false ⇒ no first-party read passes and no per-tool Always is offered (a lookalike).
    */
   firstPartyMcp?: (hsid: string) => boolean;
+  /**
+   * #mcp-outside (taint arc §1b): does THIS session's server `sessionName` bring outside text in (the daemon's
+   * mcpOutsidePort)? yes and unknown taint on a tool result. Absent ⇒ the kernel's own names and a first-party Paradigm
+   * server are 'no', anything else 'unknown'. A throw ⇒ unknown.
+   */
+  mcpOutsideOf?: (hsid: string, sessionName: string) => 'yes' | 'no' | 'unknown';
+  /** #intake-sources (bash-network): `git remote -v` of a session root (test seam; default: git, 2 s cap; unreadable ⇒ {}) */
+  remotesOf?: (cwd: string) => Promise<Record<string, string>>;
   /**
    * #session-taint (8.2.4): does this conversation uuid already carry a session.tainted row (the daemon folds the kernel
    * log)? A resume of it is tainted `inherited`. Absent ⇒ only this process's own taint rows are known. A throw ⇒ tainted.
@@ -537,11 +568,6 @@ interface Session {
   lastPlanFile: string | null;
   /** slice C6'a2-2: the repo skills staged for this session (its kernel-staged plugin; absent: no repo context) */
   skills?: StagedSkills;
-  /**
-   * slice C6'a2-2 (Aegis, audit parity): set once a repo skill's text was sent to this session. AUDIT ONLY: nothing
-   * gates on it (the local lane's taint gates destructive rules; a Claude session has no such gate).
-   */
-  skillTainted?: boolean;
   /** slice C6'a2-2: the private claude copy this session execs and its sha256 hex (the slash probe's cache key) */
   binary?: { exec: string; sha256: string };
   /** #mod-mcp-relay: this session's relayed mod servers and the per-session dirs their spawns made */
@@ -594,8 +620,20 @@ interface Session {
   outside: OutsideLedgerState;
   /** #intake (§3b): the main chain's uuids and rolling chainDigest; tool_use id → its clean point */
   chain: ChainTracker;
-  /** #intake: a web tool_use's source (host + url hash, or the query), held until its result (bounded like webUses) */
+  /**
+   * #intake: a tool_use's source held until its result: web (host + url hash, or the query), bash-network (the class, at
+   * can_use_tool) and plugin-skill (at the tool_use). Bounded like webUses; an evicted bash or skill id taints at once.
+   */
   intakeSrcs: Map<string, IntakeSrc>;
+  /** #intake-sources (bash-network): the repo's origins and remotes, read once per session at its first Bash request */
+  netCtx?: Promise<NetClassContext>;
+  /** #intake-sources (plugin-skill, probe p-taint-sources a): a skill result whose body (the next synthetic user line) is due */
+  skillBody?: { src: IntakeSrc; toolUseId: string } | null;
+  /** #intake-sources (C4): the editing tool_uses (path) and first-party Paradigm write tool_uses waiting on their result (bounded) */
+  writeUses?: Map<string, { tool: string; path?: string; op?: string; id?: string }>;
+  /** #intake-sources (C4): file.written / paradigm.written rows after the first intake, and the steering ones among them */
+  writtenAfter?: number;
+  steersAfter?: number;
   /** #intake (§3b): the clean point frozen at the first intake (rewind.anchor); null before it */
   rewindAnchor: RewindAnchor | null;
   /**
@@ -1663,6 +1701,8 @@ export class SessionSupervisor {
       await this.#o.log(source, { hsid: s.hsid, usage: { tokens }, ...extra }, { session: s.hsid });
       await this.#o.fuse.recordStreamUsage({ source, permitId: s.spawnPermit.permitId, hsid: s.hsid, tokens, ...(split ?? {}) });
     };
+    // #intake-sources (plugin-skill): a skill result whose body line did not come next fires on whatever line did
+    if (s.skillBody && !(ev.kind === 'user' && ev.synthetic === true) && ev.kind !== 'init') await this.#skillFire(s);
     switch (ev.kind) {
       case 'init':
         s.replayLive = true; // re-review L-2
@@ -1688,9 +1728,16 @@ export class SessionSupervisor {
           // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
           if (t.id !== null && taintCauseOf(t.name) !== null) {
             const src = webToolSrcOf(t.name, t.input);
-            if (src) boundedSrc(s.intakeSrcs, t.id, src);
+            if (src) await this.#holdSrc(s, t.id, src);
             for (const [id, name] of boundedWeb(s.webUses, t.id, t.name)) await this.#intakeOfTool(s, name, id);
           }
+          // #intake-sources (plugin-skill, §1c): a third-party plugin's Skill is held until its body arrives
+          if (t.id !== null && t.name === 'Skill') {
+            const src = skillSrcOf(t.input, (plugin, skill) => plugin === REPO_CONTEXT_PLUGIN && !!s.skills?.dir && s.skills.ctx.skills.includes(skill));
+            if (src) await this.#holdSrc(s, t.id, src);
+          }
+          // #intake-sources (C4): an edit's target and a first-party Paradigm write wait on their result (recorded only)
+          if (t.id !== null) this.#noteWrite(s, t.id, t.name, t.input);
           // item 3: plan text for an ExitPlanMode request that arrives with input:{} (2.1.302) — display only, bounded
           const inp = t.input !== null && typeof t.input === 'object' && !Array.isArray(t.input) ? (t.input as Record<string, unknown>) : null;
           if (!inp) continue;
@@ -1756,12 +1803,34 @@ export class SessionSupervisor {
         // handled (FIFO), unless Claude reports the call rejected; an error result counts (its body can carry page text)
         // #intake (§3b): a main-chain user line moves the chain (a subagent's does not)
         s.chain.onLine({ uuid: ev.uuid ?? null, parentToolUseId: ev.parentToolUseId ?? null, content: ev.content }, s.turns);
+        // #intake-sources (plugin-skill, probe p-taint-sources a): the skill body is the synthetic user line after its result
+        if (ev.synthetic === true && s.skillBody) await this.#skillFire(s);
         for (const r of ev.toolResults) {
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
           const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
           s.webUses.delete(r.toolUseId);
-          if (resultTaints(tool, r.decision)) await this.#intakeOfTool(s, tool!, r.toolUseId);
-          else s.intakeSrcs.delete(r.toolUseId);
+          if (resultTaints(tool, r.decision)) {
+            await this.#intakeOfTool(s, tool!, r.toolUseId);
+            continue;
+          }
+          const held = s.intakeSrcs.get(r.toolUseId);
+          s.intakeSrcs.delete(r.toolUseId);
+          // a rejected call carries no content; an error result counts (its body can carry outside text)
+          if (r.decision === 'reject') {
+            s.writeUses?.delete(r.toolUseId);
+            continue;
+          }
+          if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
+          else if (held?.kind === 'skill') {
+            // the body is due on the next synthetic line; a second skill result first fires the one still waiting
+            if (s.skillBody) await this.#skillFire(s);
+            s.skillBody = { src: held, toolUseId: r.toolUseId };
+          } else {
+            const parts = mcpToolParts(tool);
+            if (parts && this.#mcpOutside(s, parts.server) !== 'no') await this.#intake(s, 'mcp-outside', mcpSrcOf(parts), { tool: tool!, toolUseId: r.toolUseId });
+          }
+          if (!r.isError) await this.#recordWrite(s, r.toolUseId);
+          else s.writeUses?.delete(r.toolUseId);
         }
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
@@ -1949,6 +2018,114 @@ export class SessionSupervisor {
   }
 
   /** #git-verbs: what a verb needs to know about the session, read now (the effective mode at this call). */
+  /** #intake-sources: hold a tool_use's source until its result; an evicted bash or skill id taints at once (fail closed) */
+  async #holdSrc(s: Session, toolUseId: string, src: IntakeSrc): Promise<void> {
+    for (const [id, dropped] of boundedSrc(s.intakeSrcs, toolUseId, src)) {
+      // web ids are covered by the webUses bound (its eviction taints); bash and skill ids have only this map
+      if (dropped.kind === 'bash' || dropped.kind === 'skill') await this.#intake(s, causeOfSrc(dropped), dropped, { tool: toolOfSrc(dropped), toolUseId: id });
+    }
+  }
+
+  /** #intake-sources (plugin-skill): the skill's body arrived (or its line was passed by another): one intake */
+  #skillFire(s: Session): Promise<void> {
+    const b = s.skillBody;
+    s.skillBody = null;
+    return b ? this.#intake(s, 'plugin-skill', b.src, { tool: 'Skill', toolUseId: b.toolUseId }) : Promise.resolve();
+  }
+
+  /** #mcp-outside: the daemon port's answer for this session's server name (absent: the kernel's own and first-party are no) */
+  #mcpOutside(s: Session, server: string): 'yes' | 'no' | 'unknown' {
+    // the kernel's own verb server and the mod bridge are exempt by construction (their names are reserved)
+    if (server === KERNEL_MCP_SERVER || server === MOD_BRIDGE_SERVER) return 'no';
+    try {
+      if (this.#o.mcpOutsideOf) return this.#o.mcpOutsideOf(s.hsid, server);
+      if (server === 'paradigm' && this.#o.firstPartyMcp?.(s.hsid) === true) return 'no';
+      return 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** #intake-sources (bash-network): the repo's origins and remotes, read once per session (the first Bash request) */
+  #netCtx(s: Session): Promise<NetClassContext> {
+    s.netCtx ??= (async () => {
+      let remotes: Record<string, string> = {};
+      try {
+        remotes = await (this.#o.remotesOf ?? gitRemotes)(s.worktree ?? s.cwd);
+      } catch {
+        remotes = {};
+      }
+      const origin = Object.hasOwn(remotes, 'origin') ? remotes.origin : undefined;
+      return { repoOrigins: origin ? [origin] : [], remotes };
+    })();
+    return s.netCtx;
+  }
+
+  /** #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded) */
+  #noteWrite(s: Session, toolUseId: string, tool: string, input: unknown): void {
+    const target = editTargetOf(tool, input);
+    const pw = target === null && this.#o.firstPartyMcp?.(s.hsid) === true ? paradigmWriteOf(tool, input) : null;
+    if (target === null && pw === null) return;
+    const m = (s.writeUses ??= new Map());
+    m.set(toolUseId, target !== null ? { tool, path: target } : { tool, op: pw!.op, ...(pw!.id ? { id: pw!.id } : {}) });
+    while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value as string);
+  }
+
+  /**
+   * #intake-sources (C4, recorded only): an accepted edit result writes file.written{hsid, path (repo-relative), tool,
+   * postHash, tainted} (the kernel hashes the file NOW, after the result line); an accepted first-party Paradigm write
+   * writes paradigm.written{hsid, op, id?, tainted}. A path outside the session roots or unreadable is not recorded.
+   */
+  async #recordWrite(s: Session, toolUseId: string): Promise<void> {
+    const w = s.writeUses?.get(toolUseId);
+    if (!w) return;
+    s.writeUses!.delete(toolUseId);
+    const tainted = s.taint !== null;
+    if (w.path !== undefined) {
+      const rel = this.#repoRel(s, w.path);
+      if (rel === null) return;
+      let postHash: string;
+      try {
+        postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(rel.abs)).digest('hex')}`;
+      } catch {
+        return;
+      }
+      if (tainted) {
+        s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+        if (steeringPath(rel.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+      }
+      await this.#o.log('file.written', { hsid: s.hsid, path: rel.rel, tool: w.tool, postHash, tainted }, { session: s.hsid }).catch(() => undefined);
+      return;
+    }
+    if (w.op === undefined) return;
+    if (tainted) {
+      s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+      if (paradigmSteers(w.op)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+    }
+    await this.#o.log('paradigm.written', { hsid: s.hsid, op: w.op, ...(w.id ? { id: w.id } : {}), tainted }, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** #intake-sources (C4): a path relative to the first session root (kernel worktree first) that holds it, '/'-separated */
+  #repoRel(s: Session, p: string): { rel: string; abs: string } | null {
+    if (!path.isAbsolute(p)) return null;
+    const real = (x: string): string => {
+      try {
+        return fs.realpathSync(x);
+      } catch {
+        return x;
+      }
+    };
+    const abs = real(p);
+    for (const root of this.#editRoots(s).map(real)) {
+      const rel = path.relative(root, abs);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      const out = rel.split(path.sep).join('/');
+      if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+      return { rel: out, abs };
+    }
+    return null;
+  }
+
   /** #intake: a built-in web tool's result (or its evicted id): its source from the tool_use input, else a bare host */
   #intakeOfTool(s: Session, tool: string, toolUseId: string): Promise<void> {
     const cause = taintCauseOf(tool)!;
@@ -2073,6 +2250,11 @@ export class SessionSupervisor {
       await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
       return;
     }
+    // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result
+    if (ev.toolName === 'Bash' && ev.toolUseId !== null) {
+      const hit = netClassOf(typeof ev.input.command === 'string' ? ev.input.command : '', await this.#netCtx(s));
+      if (hit) await this.#holdSrc(s, ev.toolUseId, bashSrcOf(hit));
+    }
     const repo = s.worktree ?? s.cwd;
     const fromUse = ev.toolName === 'ExitPlanMode' && ev.toolUseId !== null ? s.planUses.get(ev.toolUseId) : undefined;
     const planText = ev.toolName !== 'ExitPlanMode' ? undefined : fromUse !== undefined ? { text: fromUse, source: 'tool_use' as const } : s.lastPlanFile !== null ? { text: s.lastPlanFile, source: 'plan-file' as const } : undefined;
@@ -2145,7 +2327,12 @@ export class SessionSupervisor {
     // Aegis H1: "edits in this repo" is auto-edits by another name, so it is offered and matched only where the
     // strictness ceiling allows auto-edits (never at L2/L3) and never in manual mode; file rules need only mode ≠ manual
     const repoEdits = mode !== 'manual' && this.#ceilingAllowsAutoEdits(s, repoKey);
-    const editPass = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
+    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
+    // Aegis 3g (G-TNT-25): on a tainted session an edit to a path that steers later sessions (.purpose, README*,
+    // docs/**/*.md, skill dirs …) never passes auto-edits or a scoped edit rule: it is a card that says so
+    const steerEdit = (p: { ok: boolean; path?: string; root?: string } | null): boolean => s.taint !== null && p !== null && p.ok && p.path !== undefined && p.root !== undefined && steeringPath(path.relative(p.root, p.path).split(path.sep).join('/'));
+    const steerHeld = steerEdit(editPass0);
+    const editPass = steerHeld ? null : editPass0;
     // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)
     const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
     // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
@@ -2164,7 +2351,7 @@ export class SessionSupervisor {
     }
     if (autoEdits && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
       const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome());
-      if (pass.ok) {
+      if (pass.ok && !steerHeld && !steerEdit(pass)) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
         let logged = false;
         try {
@@ -2309,7 +2496,7 @@ export class SessionSupervisor {
     }
     // Luna 1b: the kernel's taint line, only on a card taint changed (an outside or Paradigm read that would have
     // passed, or an Always offer that is now fresh); a loop session's Always was fresh anyway
-    const taintChanges: TaintCardChange[] = [...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
+    const taintChanges: TaintCardChange[] = [...(steerHeld && autoEdits ? (['edit'] as const) : []), ...(taintRead ? (['read'] as const) : []), ...(taintTool ? (['tool'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
     // Aegis requirement 2 (8.2.4 taint arc): EVERY card in a tainted session carries the line, naming the latest source;
     // the "so this read asks first" words stay where taint changed the card, and only those cards are counted
     const taintLine = taintCardLine(this.#taintView(s), taintChanges);
@@ -2895,8 +3082,7 @@ export class SessionSupervisor {
     const native = s.binary ? await this.#slash.native(s.binary) : false;
     const text = native ? nativeSkillText(name, args as string) : template;
     const via = native ? 'native' : 'template';
-    // audit parity with the local lane: marked before the send, gating nothing (Claude sessions have no taint gate)
-    s.skillTainted = true;
+    // a repo skill the human runs is not outside text (the repo is the trust root): no intake (#intake-sources)
     const sent = await this.send(asker.principal, { hsid: s.hsid, text, origin: 'kernel' });
     await row(via, 'ran', native ? undefined : tokens);
     return { hsid: s.hsid, status: 'ran' satisfies SkillRunStatus, via, turn: sent.turn, skillHash, tokens, limit };
@@ -3007,13 +3193,13 @@ export class SessionSupervisor {
   /** #intake (8.2.4 taint arc §5): a live session's small ledger for status.runModes.sessions[].outside (null: clean) */
   outsideOf(hsid: string): Record<string, unknown> | null {
     const s = this.#sessions.get(hsid);
-    return s ? smallOutside(s.outside, s.taint, { choice: s.taintChoice ?? null }) : null;
+    return s ? smallOutside(s.outside, s.taint, { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0 }) : null;
   }
 
   /** #intake: a live session's full ledger (request.session.outside); undefined when the session is not live here */
   outsideLedgerOf(hsid: string): Record<string, unknown> | undefined {
     const s = this.#sessions.get(hsid);
-    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, { choice: s.taintChoice ?? null }) : undefined;
+    return s ? fullOutside(hsid, s.outside, s.taint, s.rewindAnchor, { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0 }) : undefined;
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {
