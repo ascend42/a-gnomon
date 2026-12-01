@@ -74,7 +74,7 @@ describe('§2 the outside-text card (N1)', () => {
       ['Restart from a checkpoint', false, 'Restart from a checkpoint'],
     ]);
     expect(by('always-h')!.text).toBe('or start again without it:');
-    expect(all.filter((e) => e.className === 'always-note').map((e) => e.text)).toEqual(['back to 14:05 in this conversation · files stay as they are', 'Claude writes notes on the work · you read and edit them first']);
+    expect(all.filter((e) => e.className === 'always-note').map((e) => e.text)).toEqual(['back to 14:05 · files stay as they are', 'Claude writes notes on the work · you read and edit them first']);
     // the note is the key's aria-describedby
     expect(keys[1]!.attrs.get('aria-describedby')).toBe(all.find((e) => e.text.startsWith('back to 14:05'))!.attrs.get('id'));
     expect(el.className).not.toMatch(/warn|amber/);

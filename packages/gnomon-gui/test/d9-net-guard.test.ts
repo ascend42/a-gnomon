@@ -75,7 +75,7 @@ describe('#gui-net-guard (Luna D9)', () => {
     expect(failWords('resume-changed')).toBe('settings or the repo’s git state changed during the restart');
     const k = resumeKeys(['allow', 'rewind', 'checkpoint', 'deny'], { anchorAt: AT, before: '14:05' });
     expect(k.map((x) => [x.decision, x.text, x.name, x.note])).toEqual([
-      ['rewind', 'Rewind to before it came in', `Rewind to before ${hm}`, 'back to 14:05 in this conversation · files stay as they are'],
+      ['rewind', 'Rewind to before it came in', `Rewind to before ${hm}`, 'back to 14:05 · files stay as they are'],
       ['checkpoint', 'Restart from a checkpoint', 'Restart from a checkpoint', 'Claude writes notes on the work · you read and edit them first'],
       ['allow', 'Resume with network under the stricter rules', 'Resume with network', 'the same conversation, with network · tool requests ask you · Always takes Touch ID or your password'],
       ['deny', 'Leave it stopped', 'Leave it stopped', null],
@@ -137,8 +137,8 @@ describe('#gui-file-review (Luna D9 §6)', () => {
     expect(m.paradigm.map(entryWords)).toEqual(['lore L-2026-12-01-a', 'a lore entry Gnomon couldn’t name', 'decision TD-1']);
     // founder ruling: an entry whose text can't be shown can't be reviewed (an unnamed one has no text to show)
     expect(m.paradigm.map(entryReviewable)).toEqual([true, true, false]);
-    expect(reviewAllKey(m, true)).toBe('Review all · 4');
-    expect(reviewAllKey(m, false)).toBe('Review all · 4 · Touch ID');
+    expect(reviewAllKey(m, true)).toBe('Review all · 3'); // Mika 824 S13: the id-unknown entry (no text) is left out
+    expect(reviewAllKey(m, false)).toBe('Review all · 3 · Touch ID');
     expect(byWords('Fix rounding', AT, Date.parse(AT))).toBe(`by Fix rounding · ${hm}`);
     expect(refusalLine('changed-since-shown', 'src/a.ts')).toBe('Not reviewed: src/a.ts changed since it was shown. Its new change is above; read it again.');
     expect(refusalLine('changed-since-shown', null)).toBe('Not reviewed: the list changed before Gnomon recorded it. It’s fresh now; read it again.');

@@ -1513,7 +1513,8 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
       tag ? h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag.text, tag.handle ? ' ' : null, tag.handle ? h(doc, 'span', { class: 'handle' }, tag.handle) : null) : null,
     ),
     h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(nr ? ['Run with network'] : ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : loosenArg !== null ? [LOOSEN_AUTO_WORK_VERB, ' ', h(doc, 'code', { class: 'card-arg' }, loosenArg)] : [title])),
-    hl ? h(doc, 'span', { class: 'k-line kernel-owned hl-line', title: hl.title }, h(doc, 'span', { class: 'hl-mark' }, hl.text)) : null,
+    // Mika 824 S1 (D§11): on Run with network the refused line itself carries the highlight; no second line
+    hl && !nr?.refused ? h(doc, 'span', { class: 'k-line kernel-owned hl-line', title: hl.title }, h(doc, 'span', { class: 'hl-mark' }, hl.text)) : null,
     nr ? h(doc, 'span', { class: 'k-line kernel-owned' }, nr.kLine) : kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
     nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null) : null,
     taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
@@ -1745,7 +1746,7 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
       h(doc, 'span', { class: 'card-kind' }, 'outside text'), ' · ',
       h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag, tag0?.handle ? ' ' : null, tag0?.handle ? h(doc, 'span', { class: 'handle' }, tag0.handle) : null)),
-    h(doc, 'p', { class: 'card-title', title: `${o.sessionName}: outside text came in` }, `${o.sessionName}: outside text came in`),
+    h(doc, 'p', { class: 'card-title wraps', title: `${o.sessionName}: outside text came in` }, `${o.sessionName}: outside text came in`),
     cause ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, cause) : null,
     h(doc, 'div', { class: 'card-body kernel-owned' }, ...lead.map((l, i) => h(doc, 'p', { class: i === 0 ? 'ot-lead' : 'ot-next' }, l)), ...body.map((l) => h(doc, 'p', null, l))),
     h(doc, 'small', { class: 'meta card-raised' }, outsideRaised(o.at, o.held)),
@@ -1795,7 +1796,7 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
       v.project ? ' · ' : null,
       h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
-    h(doc, 'p', { class: 'card-title', title }, title),
+    h(doc, 'p', { class: 'card-title wraps', title }, title), // Mika 824 S3: the title wraps, never cut twice
     h(doc, 'span', { class: 'k-line kernel-owned' }, resumeKLine(o.at, o.why)),
     h(doc, 'div', { class: 'card-body kernel-owned' }, o.resumeFailed ? h(doc, 'p', { class: 'ot-lead' }, `The resumed session didn’t start: ${o.resumeFailed}. The session is still stopped.`) : null, h(doc, 'p', null, RESUME_CARD.body)),
     keys.length

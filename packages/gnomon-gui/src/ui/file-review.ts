@@ -13,7 +13,7 @@
  * core/file-review.ts holds the words and the model. Display only: the kernel re-hashes and refuses.
  */
 import { h, type MiniDoc, type MiniEl } from '../core/render.js';
-import { byWords, doneToast, emptyLine, entriesHead, entryReviewable, entryWords, filesHead, fileReviewPayload, fileStatWords, FR, headMeta, paradigmReviewPayload, paradigmShownHashOf, parseMarks, refusalLine, reviewAllKey, shownHashOf, type MarkEntry, type MarkFile, type Marks } from '../core/file-review.js';
+import { byWords, doneToast, EARLIER_SESSION, emptyLine, entriesHead, entryInReviewAll, entryReviewable, entryReviewedKey, entryWords, filesHead, fileReviewPayload, fileStatWords, FR, headMeta, paradigmReviewPayload, paradigmShownHashOf, parseMarks, refusalLine, reviewAllKey, shownHashOf, type MarkEntry, type MarkFile, type Marks } from '../core/file-review.js';
 
 export interface FileReviewDeps {
   doc: Document;
@@ -21,6 +21,8 @@ export interface FileReviewDeps {
   call: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
   armed: () => boolean;
   nameOf: (hsid: string) => string;
+  /** whether the page has this session loaded (its name can show and open it) */
+  known?: (hsid: string) => boolean;
   openSession: (hsid: string) => void;
   say: (text: string) => void;
   toast: (text: string) => void;
@@ -65,6 +67,8 @@ export function mountFileReview(d: FileReviewDeps): FileReview {
   function bySpans(hsid: string, at: string | null): Array<MiniEl | string> {
     const name = d.nameOf(hsid);
     const w = byWords(name, at, d.now());
+    // Mika 824 S14: a session this page hasn't loaded has no name to show and nothing to open
+    if (d.known && !d.known(hsid)) return [byWords(EARLIER_SESSION, at, d.now())];
     return ['by ', h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-fr': 'session', 'data-k': hsid }, name), w.slice(3 + name.length)];
   }
   function entryRow(e: MarkEntry): MiniEl {
@@ -73,7 +77,7 @@ export function mountFileReview(d: FileReviewDeps): FileReview {
     return h(doc, 'li', { class: 'fr-row' },
       h(doc, 'div', { class: 'fr-line' },
         h(doc, 'code', { class: 'fr-path' }, entryWords(e)),
-        ok ? h(doc, 'button', { class: 'key quiet fr-one', type: 'button', 'data-fr': 'one', 'data-k': id, 'aria-label': `Reviewed: ${entryWords(e)}`, ...keyAttrs(id) }, cur?.busy === id ? FR.reviewing : FR.reviewed) : null),
+        ok ? h(doc, 'button', { class: 'key quiet fr-one', type: 'button', 'data-fr': 'one', 'data-k': id, 'aria-label': `${entryReviewedKey(e)}: ${entryWords(e)}`, ...keyAttrs(id) }, cur?.busy === id ? FR.reviewing : entryReviewedKey(e)) : null),
       h(doc, 'p', { class: 'meta' }, ...bySpans(e.hsid, e.at)),
       e.text
         ? h(doc, 'div', { class: 'ck-data', role: 'group', 'aria-label': FR.textHead }, h(doc, 'span', { class: 'ck-data-l', 'aria-hidden': 'true' }, FR.textHead), h(doc, 'pre', { class: 'raw-line fr-text', tabindex: '0' }, e.text.body, e.text.truncated ? `\n${FR.textCut}` : ''))
@@ -192,7 +196,7 @@ export function mountFileReview(d: FileReviewDeps): FileReview {
     }
     const m = cur.m;
     if (!m) return;
-    if (k === 'all') return void review(m.files, m.paradigm.filter(entryReviewable), 'all');
+    if (k === 'all') return void review(m.files, m.paradigm.filter(entryInReviewAll), 'all');
     if (k === 'one') {
       const id = b.dataset.k!;
       if (id.startsWith('f:')) return void review(m.files.filter((f) => `f:${f.path}` === id), [], id);

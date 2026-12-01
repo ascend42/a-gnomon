@@ -388,7 +388,8 @@ html, body {
 /* fidelity 2: the quiet single-line contentHash under the keys (on every card) and the details disclosure */
 .card-keys { margin-top: 8px; }
 .card-keys .key:not(.key-always) { text-transform: capitalize; }
-.card-keys .key.key-words { text-transform: none; } /* Mika S2/S3: keys whose words are already cased ('Keep paused', 'Always · Touch ID') */
+.card-keys .key.key-words { text-transform: none; }
+.lt-foot .card-keys .key { text-transform: none; } /* Mika 824 S2 (centre_view_824): keys in .lt-foot keep their written case ('Restart from this · Touch ID') */ /* Mika S2/S3: keys whose words are already cased ('Keep paused', 'Always · Touch ID') */
 .card-details > summary { position: absolute; right: 12px; bottom: 10px; font-size: var(--fs-label); color: var(--sec); cursor: pointer; list-style: none; }
 .card-details > summary::-webkit-details-marker { display: none; }
 .card-details > summary::after { content: " ▸"; }
@@ -2229,6 +2230,11 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-read .rg-outside dd.rg-h { min-height: 0; }
 .sopt-read .rg-outside dt.oi-t { font-variant-numeric: tabular-nums; color: var(--ink2); }
 .sopt-read .rg-outside dd.oi { overflow: visible; }
+/* Mika 824 S4 (ledger_824): the heading spans both columns (one line, never wrapped into the 64px gutter); value lines wrap */
+.sopt-read .rg-outside dt.rg-h { grid-column: 1 / -1; }
+.sopt-read .rg-outside dd.rg-h { display: none; }
+.sopt-read .rg-outside dd { white-space: normal; overflow-wrap: anywhere; }
+.sopt-read .rg-outside dd.oi { white-space: nowrap; }
 .sopt-read .oi-row { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: var(--ink2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .sopt-read .oi-row:hover { background: var(--fold); }
 .sopt-read .oi-row:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 1px; }

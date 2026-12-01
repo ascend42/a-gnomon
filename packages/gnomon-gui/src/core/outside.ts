@@ -300,9 +300,9 @@ export function intakeSource(v: IntakeView): { shown: string; title: string } {
       return { shown: t, title: t };
     }
     case 'bash': {
-      const word = s.class === 'gh-read' ? 'gh' : s.class === 'git-remote' ? 'git' : s.class === 'pkg-registry' ? 'npm' : 'curl';
+      // Mika 824 S15: no host, nothing after the noun (`gh read`, never `gh read gh`)
       const noun = causeNoun('bash-network', s);
-      return { shown: host ?? word, title: `${noun}${host ? ` · ${host}` : ''}` };
+      return { shown: host ?? '', title: `${noun}${host ? ` · ${host}` : ''}` };
     }
     case 'skill': {
       const t = `${cleanName(s.plugin) ?? 'a plugin'}:${cleanName(s.skill) ?? 'a skill'}`;
@@ -407,7 +407,7 @@ export function ledgerGroup(o: OutsideSmall, x: LedgerOpts): LedgerLine[] {
     const sub = v.via === 'subagent' ? ` · ${cleanName(v.subagentType) ?? 'a'} subagent` : '';
     const time = localHm(v.at);
     const f = v.cause === 'inherited-file' ? fileVia(v, x.nameOf) : null;
-    return { kind: 'intake', index, time, noun, source: s.shown, sourceTitle: f ? f.title : s.title, via: f ? f.via : sub, name: `${noun} ${s.shown}${time ? ` at ${time}` : ''}, show what came in`, at: v.at };
+    return { kind: 'intake', index, time, noun, source: s.shown, sourceTitle: f ? f.title : s.title, via: f ? f.via : sub, name: `${noun}${s.shown ? ` ${s.shown}` : ''}${time ? ` at ${time}` : ''}, show what came in`, at: v.at };
   });
   const total = Math.max(o.intakes, x.full?.count ?? 0, o.first.length);
   if (total > Math.min(3, rows.length) && (total > 3 || rows.length < total)) {
@@ -552,7 +552,7 @@ export function outsideCardKeys(decisions: readonly string[], o: { at: string | 
   if (decisions.includes('rewind')) {
     keys.push(o.atStart
       ? { decision: 'rewind', text: OUTSIDE_CARD.rewindStart, name: 'Rewind to the start', note: 'a new session with your first message in the composer · files stay as they are', pri: false }
-      : { decision: 'rewind', text: OUTSIDE_CARD.rewind, name: hm ? `Rewind to before ${hm}` : OUTSIDE_CARD.rewind, note: `${o.before ? `back to ${o.before} in this conversation` : 'back to just before it in this conversation'} · files stay as they are`, pri: false });
+      : { decision: 'rewind', text: OUTSIDE_CARD.rewind, name: hm ? `Rewind to before ${hm}` : OUTSIDE_CARD.rewind, note: `${o.before ? `back to ${o.before}` : 'back to just before it'} · files stay as they are` /* Mika 824 S9: the sheet's form, one line at 300px */, pri: false });
   } else rewindGone = `Rewind isn’t available here: ${rewindWhyWords(o.rewindWhy, o.since ?? o.at)}.`;
   if (decisions.includes('checkpoint')) keys.push({ decision: 'checkpoint', text: OUTSIDE_CARD.checkpoint, name: OUTSIDE_CARD.checkpoint, note: OUTSIDE_CARD.checkpointNote, pri: false });
   return { keys, rewindGone };

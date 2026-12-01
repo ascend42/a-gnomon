@@ -75,7 +75,7 @@ describe('§4a the key and §4b the ledger', () => {
   it('intake sources by kind (the search query only here, cut at 40)', () => {
     expect(intakeSource({ cause: 'web-search', at: AT, src: { kind: 'search', query: 'stripe idempotency keys and a very long tail of words' } })).toEqual({ shown: 'stripe idempotency keys and a very long…', title: 'stripe idempotency keys and a very long tail of words' });
     expect(intakeSource({ cause: 'mcp-outside', at: AT, src: { kind: 'mcp', server: 'browser', tool: 'navigate' } }).shown).toBe('browser · navigate');
-    expect(intakeSource({ cause: 'bash-network', at: AT, src: { kind: 'bash', class: 'gh-read' } })).toEqual({ shown: 'gh', title: 'gh read' });
+    expect(intakeSource({ cause: 'bash-network', at: AT, src: { kind: 'bash', class: 'gh-read' } })).toEqual({ shown: '', title: 'gh read' }); // Mika 824 S15: never 'gh read gh'
     expect(intakeSource({ cause: 'plugin-skill', at: AT, src: { kind: 'skill', plugin: 'acme', skill: 'scrape' } }).shown).toBe('acme:scrape');
   });
   it('the group: rows, more, Always, cards, written, steers, choice', () => {
@@ -144,7 +144,7 @@ describe('§2 the outside-text card', () => {
     const { keys, rewindGone } = outsideCardKeys(['continue', 'rewind', 'checkpoint'], { at: AT, before: '14:05', atStart: false, rewindWhy: null, since: AT });
     expect(keys.map((k) => [k.text, k.pri, k.note])).toEqual([
       ['Continue', true, null],
-      ['Rewind to before it came in', false, 'back to 14:05 in this conversation · files stay as they are'],
+      ['Rewind to before it came in', false, 'back to 14:05 · files stay as they are'],
       ['Restart from a checkpoint', false, 'Claude writes notes on the work · you read and edit them first'],
     ]);
     expect(keys.map((k) => k.name)).toEqual(['Continue with the outside text', `Rewind to before ${HM}`, 'Restart from a checkpoint']);

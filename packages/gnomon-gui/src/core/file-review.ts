@@ -144,10 +144,16 @@ export function entryWords(e: MarkEntry): string {
 }
 /** Founder ruling: an entry can be marked reviewed only once its text is shown (or Gnomon says why it can't be). */
 export const entryReviewable = (e: MarkEntry): boolean => e.text !== null || e.textWhy === 'id-unknown' || e.textWhy === 'not-found';
+/** Mika 824 S13: Review all reviews only what was seen: an entry Gnomon couldn't name (no text) is left out of it. */
+export const entryInReviewAll = (e: MarkEntry): boolean => entryReviewable(e) && e.textWhy !== 'id-unknown';
+/** Mika 824 S13: the row key of an entry with no text says so (it reviews something unseen). */
+export const entryReviewedKey = (e: MarkEntry): string => (e.text === null && e.textWhy === 'id-unknown' ? 'Reviewed without its text' : FR.reviewed);
+/** Mika 824 S14: a writer session this page hasn't loaded is `an earlier session`, never an id fragment. */
+export const EARLIER_SESSION = 'an earlier session';
 
 /** Luna §6a foot key: `Review all · 6` (· Touch ID when not armed). Entries without text shown don't count. */
 export function reviewAllKey(m: Marks, armed: boolean): string {
-  const n = m.files.length + m.paradigm.filter(entryReviewable).length;
+  const n = m.files.length + m.paradigm.filter(entryInReviewAll).length;
   return `Review all · ${n}${armed ? '' : ' · Touch ID'}`;
 }
 

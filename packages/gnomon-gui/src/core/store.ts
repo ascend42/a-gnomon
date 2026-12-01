@@ -40,7 +40,7 @@ import { foldOffers, OFFER_ROW_KINDS, stripOfferBlocks, type OfferBook } from '.
 import { tierOfCapabilities, type Tier, type TierSource } from './tool-tier.js';
 import { runRowOf, skillReplayName, taintsSession, type RunWords } from './slash-runs.js';
 import { pausedNote, pausedRowOf, RESUMED_NOTE, taintNote, taintRowOf } from './session-flags.js';
-import { sinceFlaggedLine, sinceNoteOf, type LinkNote, type SinceLine } from './outside.js';
+import { choiceRowOf, continuedNote, sinceFlaggedLine, sinceNoteOf, type LinkNote, type SinceLine } from './outside.js';
 import { SKILL_COPY } from './slash-menu.js';
 
 export interface Row {
@@ -1713,6 +1713,12 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       const flaggedLine = sinceFlaggedLine(since.flagged);
       const note = push(r, 1, { role: 'system', text: [since.head, ...since.lines.map((l) => `${l.label.padEnd(9)} ${l.value}`), ...(flaggedLine ? [flaggedLine] : []), since.tail].join('\n') });
       note.sinceNote = { head: since.head, lines: since.lines, flagged: flaggedLine, tail: since.tail };
+      continue;
+    }
+    // Mika 824 S5 (Luna W§3): after Continue, one note saying the stricter rules stay
+    const choice = choiceRowOf(r);
+    if (choice?.choice === 'continue') {
+      push(r, 0, { role: 'system', text: continuedNote(choice.at, !!choice.voice) });
       continue;
     }
     // Luna 8.2.4 §4: one note per auto-work pause and one per resume

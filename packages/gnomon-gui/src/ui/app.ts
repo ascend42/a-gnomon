@@ -437,6 +437,8 @@ function paintChatHead(): void {
     // Mika (2026-10-23): "started · 9m" is the one part that ellipsizes, so the model key is never the one clipped
     // #gui-session-hide (Mika B2): a removed session says so in the meta; it gives way like "started", never the title
     if (store.isHidden(s.hsid)) meta.appendChild(h(doc, 'span', { class: 'chead-removed' }, ' · removed') as unknown as Node);
+    // Luna D9 §1c: a session stopped after a failed restart says so (an ended one doesn't); it gives way like `· removed`
+    else if (!isLiveState(s.state) && stoppedByGuard(s.hsid)) meta.appendChild(h(doc, 'span', { class: 'chead-removed chead-stopped' }, ' · stopped') as unknown as Node);
     // #gui-outside-ledger (Luna §7b, N10): `· continues <name>` / `· restarted as <name>`, giving way like `· removed`
     const ln = headLink(linksOf(s.hsid), nameOfHsid);
     if (ln) meta.appendChild(h(doc, 'span', { class: 'chead-link' }, ln.lead, h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-open-session': ln.hsid, title: ln.title }, ln.name)) as unknown as Node);
@@ -1220,8 +1222,9 @@ function paintSessions(): void {
   const inPlace = (s: RailRow): boolean => !s.hidden || removedLines.showing(s.hsid);
   const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
   const held = (s: RailRow): boolean => s.hidden && undoInActive.has(s.hsid) && removedLines.showing(s.hsid);
-  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
-  const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
+  // Mika 824 S11: a session stopped by a failed restart stays in Active while its restart card waits
+  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || stoppedByGuard(s.hsid) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
+  const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s) && !stoppedByGuard(s.hsid))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
   for (const h of [...undoInActive]) if (!stopThenHide.has(h) && !removedLines.showing(h)) undoInActive.delete(h);
   const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
   list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
@@ -3951,6 +3954,10 @@ const nameOfHsid = (h0: string): string => {
   const s = store.sessions.get(h0);
   return s ? sessionFullTitle(s) : h0.slice(-10);
 };
+/** Luna D9 §1c / Mika 824 S11: the session stopped after a failed restart, its restart card still waiting */
+function stoppedByGuard(hsid: string): boolean {
+  return [...store.cards.values()].some((c) => c.kind === 'netguard-resume' && c.hsid === hsid);
+}
 /** the outside-text card waiting for this session, or null */
 function outsideCardOf(hsid: string) {
   return [...store.cards.values()].find((c) => c.kind === 'outside-text' && c.hsid === hsid) ?? null;
@@ -5425,6 +5432,7 @@ function wire(): void {
     },
     armed: () => clickApprovalsOf(status).armed,
     nameOf: nameOfHsid,
+    known: (h0: string) => store.sessions.has(h0),
     openSession: (hsid) => focus(hsid),
     say: (t) => put($('toast-say'), t),
     toast: (t) => void toasts().show(t, { kind: 'info' }),
@@ -5450,6 +5458,10 @@ function wire(): void {
     if (!e.isTrusted || !focused) return;
     if (sessionSheet?.hsid() === focused) return sessionSheet.close(true);
     sessionSheet?.open(focused, 'opt', 'first');
+    // Mika 824 S4 (sheet.section_focused): opened from `outside text ▾`, the readout scrolls to the ledger group
+    const g = document.querySelector<HTMLElement>('.sopt-body .rg-outside');
+    const body = g?.closest<HTMLElement>('.sopt-body');
+    if (g && body) body.scrollTop += g.getBoundingClientRect().top - body.getBoundingClientRect().top;
     paintTaintChip();
   });
   $('session-list').addEventListener('click', (e) => {

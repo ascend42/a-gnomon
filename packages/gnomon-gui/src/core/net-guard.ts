@@ -260,7 +260,7 @@ export const resumeVoice = (name: string): string => `${name} couldn’t restart
 export function resumeKeys(decisions: readonly string[], o: { anchorAt: string | null; before: string }): ResumeKey[] {
   const hm = localHm(o.anchorAt);
   const out: ResumeKey[] = [];
-  if (decisions.includes('rewind')) out.push({ decision: 'rewind', text: 'Rewind to before it came in', name: hm ? `Rewind to before ${hm}` : 'Rewind to before it came in', note: `${o.before ? `back to ${o.before} in this conversation` : 'back to just before it in this conversation'} · files stay as they are` });
+  if (decisions.includes('rewind')) out.push({ decision: 'rewind', text: 'Rewind to before it came in', name: hm ? `Rewind to before ${hm}` : 'Rewind to before it came in', note: `${o.before ? `back to ${o.before}` : 'back to just before it'} · files stay as they are` /* Mika 824 S9: the sheet's form, one line at 300px */ });
   if (decisions.includes('checkpoint')) out.push({ decision: 'checkpoint', text: 'Restart from a checkpoint', name: 'Restart from a checkpoint', note: 'Claude writes notes on the work · you read and edit them first' });
   if (decisions.includes('allow')) out.push({ decision: 'allow', text: 'Resume with network under the stricter rules', name: 'Resume with network', note: 'the same conversation, with network · tool requests ask you · Always takes Touch ID or your password' });
   if (decisions.includes('deny')) out.push({ decision: 'deny', text: 'Leave it stopped', name: 'Leave it stopped', note: null });
