@@ -52,6 +52,14 @@ export interface OutsideEntry {
   textHash: string | null;
   pluginVersion: string | null;
   seq: number;
+  /** the row's kernel time (8.2.4 gaps: the desk status shows it); null when the row carried none */
+  at: string | null;
+}
+/** The kernel's latest drop of a server's `no` mark (launch, plugin or text changed), for the desk status. */
+export interface OutsideDrop {
+  why: OutsideDropWhy;
+  at: string | null;
+  seq: number;
 }
 
 /** What the kernel knows of a server NOW: its current declaration and its newest listing at that launch. */
@@ -68,6 +76,7 @@ export interface OutsideFacts {
 export class OutsideBook {
   readonly #k: KernelSigner;
   readonly #m = new Map<string, OutsideEntry>();
+  readonly #drops = new Map<string, OutsideDrop>();
   lastSeq = 0;
 
   constructor(k: KernelSigner) {
@@ -80,18 +89,24 @@ export class OutsideBook {
     const p = isObj(r.payload) ? r.payload : null;
     if (!p || typeof p.id !== 'string' || !MCP_SERVER_ID_PATTERN.test(p.id)) return;
     // back to unknown only narrows: honoured from any key of the kernel principal
+    const seq = typeof r.seq === 'number' ? r.seq : 0;
+    const at = typeof r.at === 'string' ? r.at : null;
     if (p.outside === 'unknown') {
       this.#m.delete(p.id);
+      // 8.2.4 gaps: a kernel drop names why (the desk status shows it); a human clear forgets the last drop
+      if (p.why === 'launch-changed' || p.why === 'plugin-changed' || p.why === 'text-changed') this.#drops.set(p.id, { why: p.why, at, seq });
+      else this.#drops.delete(p.id);
+      while (this.#drops.size > OUTSIDE_MAX) this.#drops.delete(this.#drops.keys().next().value!);
       return;
     }
     if (!this.#k.isKernelKey(r.keyId, r.seq) || p.why !== 'human') return;
-    const seq = typeof r.seq === 'number' ? r.seq : 0;
+    this.#drops.delete(p.id);
     if (p.outside === 'yes') {
-      this.#set({ id: p.id, outside: 'yes', launchHash: null, textHash: null, pluginVersion: null, seq });
+      this.#set({ id: p.id, outside: 'yes', launchHash: null, textHash: null, pluginVersion: null, seq, at });
     } else if (p.outside === 'no') {
       if (typeof p.launchHash !== 'string' || !TOOL_TRUST_LAUNCH_PATTERN.test(p.launchHash) || typeof p.textHash !== 'string' || !SHA.test(p.textHash)) return;
       if (p.pluginVersion !== undefined && (typeof p.pluginVersion !== 'string' || !PLUGIN_VERSION_PATTERN.test(p.pluginVersion))) return;
-      this.#set({ id: p.id, outside: 'no', launchHash: p.launchHash, textHash: p.textHash, pluginVersion: typeof p.pluginVersion === 'string' ? p.pluginVersion : null, seq });
+      this.#set({ id: p.id, outside: 'no', launchHash: p.launchHash, textHash: p.textHash, pluginVersion: typeof p.pluginVersion === 'string' ? p.pluginVersion : null, seq, at });
     }
   }
 
@@ -108,6 +123,12 @@ export class OutsideBook {
   of(id: string): OutsideEntry | null {
     const e = this.#m.get(id);
     return e ? { ...e } : null;
+  }
+
+  /** The kernel's last drop of this server's mark (none after a later mark or a human clear). */
+  dropOf(id: string): OutsideDrop | null {
+    const d = this.#drops.get(id);
+    return d ? { ...d } : null;
   }
 
   all(): OutsideEntry[] {
@@ -137,7 +158,7 @@ export function outsideSourceOf(log: Pick<KernelLog, 'releasedHead' | 'read'>): 
     head: () => log.releasedHead(),
     read: function* (fromSeq, toSeq) {
       for (const v of log.read({ reader: { class: 'human' }, fromSeq, toSeq, kinds: [...OUTSIDE_KINDS] })) {
-        if (v.view === 'full') yield { seq: v.event.seq, kind: v.event.kind, principal: v.event.principal, keyId: v.event.keyId, payload: v.event.payload };
+        if (v.view === 'full') yield { seq: v.event.seq, at: v.event.at, kind: v.event.kind, principal: v.event.principal, keyId: v.event.keyId, payload: v.event.payload };
       }
     },
   };
@@ -208,6 +229,19 @@ export class McpOutside {
     const v = outsideVerdict(e, e && e.outside === 'no' ? this.#factsOf(ref) : null);
     if (v.drop && e) this.#drop(e, v.drop);
     return v.outside;
+  }
+
+  /**
+   * The desk status of a server's mark (8.2.4 gaps): the live answer, why (human on a live mark; the kernel's drop why
+   * when the last `no` was dropped) and at (that row's time).
+   */
+  statusOf(id: string): { mark: OutsideAnswer; why?: string; at?: string } {
+    const mark = this.outsideOf(id);
+    const e = this.markOf(id);
+    if (mark !== 'unknown' && e) return { mark, why: 'human', ...(e.at ? { at: e.at } : {}) };
+    const d = this.book.dropOf(id);
+    if (d) return { mark, why: d.why, ...(d.at ? { at: d.at } : {}) };
+    return { mark };
   }
 
   #drop(e: OutsideEntry, why: OutsideDropWhy): void {

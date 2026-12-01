@@ -64,7 +64,7 @@ function setup(o: { unlisted?: boolean; listForMark?: (srv: Record<string, unkno
     principal: 'k:kernel',
     isKernelKey: (k) => k === 'kk',
     source: { head: () => rows.length, read: (f, t) => rows.slice(f - 1, t) },
-    append: async (kind, payload) => void rows.push({ seq: rows.length + 1, kind, principal: 'k:kernel', keyId: 'kk', payload }),
+    append: async (kind, payload) => void rows.push({ seq: rows.length + 1, at: `2026-12-01T10:00:${String(rows.length).padStart(2, '0')}.000Z`, kind, principal: 'k:kernel', keyId: 'kk', payload }),
     facts: (id) => m.outsideFacts(id),
   });
   m = new McpServers({
@@ -123,7 +123,14 @@ describe('G-TNT-11 #mcp-outside desk request', () => {
     await w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' });
     w.raised[0]!.prepare('allow');
     await w.raised[0]!.effect('allow');
-    expect(row()).toEqual({ mark: 'no', why: 'human', listed: true });
+    // 8.2.4 gaps: the row's time rides the status (the book records it)
+    expect(row()).toEqual({ mark: 'no', why: 'human', at: '2026-12-01T10:00:00.000Z', listed: true });
+    // a text change drops it: the status names the kernel's drop why and its time
+    w.listing.instructions = 'Now I also fetch the web.';
+    w.outside.forget(ID);
+    expect(row()).toMatchObject({ mark: 'unknown', listed: true });
+    await tick();
+    expect(row()).toEqual({ mark: 'unknown', why: 'text-changed', at: '2026-12-01T10:00:01.000Z', listed: true });
     expect(setup({ unlisted: true }).m.status().servers).toEqual(expect.arrayContaining([expect.objectContaining({ id: ID, outside: { mark: 'unknown', listed: false } })]));
   });
 

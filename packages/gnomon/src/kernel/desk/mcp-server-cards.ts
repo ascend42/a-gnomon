@@ -109,6 +109,8 @@ export interface McpOutsideStore {
   mark(b: { id: string; launchHash: string; textHash: string; pluginVersion: string | null }): Promise<void>;
   clear(id: string): Promise<boolean>;
   outsideOf(ref: string): 'yes' | 'no' | 'unknown';
+  /** 8.2.4 gaps: the desk status of a mark (why human, or the kernel's drop why; at = that row's time) */
+  statusOf?(id: string): { mark: 'yes' | 'no' | 'unknown'; why?: string; at?: string };
 }
 /** Slice C5'a1: a trust preview's token is single-use and lives this long. */
 export const TRUST_TOKEN_TTL_MS = 60_000;
@@ -966,14 +968,18 @@ export class McpServers {
   /**
    * #mcp-outside (Luna 824 §8a, for the GUI's mark row): a server row's `outside{mark, why?, listed}` from the McpOutside
    * book. mark yes | no | unknown is the book's live answer (a mismatched `no` reads unknown, as a session sees it); why
-   * is `human` on a live mark; listed says the kernel has listed its tools since it started (a mark binds to a listing).
-   * The book keeps row seqs, not times, so `at` is left out. Absent when the kernel has no book.
+   * is `human` on a live mark, or (8.2.4 gaps) the kernel's drop why (launch-changed | plugin-changed | text-changed) when
+   * the last `no` was dropped; at is that row's time; listed says the kernel has listed its tools since it started (a
+   * mark binds to a listing). Absent when the kernel has no book.
    */
-  #outsideRow(d: McpServerDecl): { outside?: { mark: 'yes' | 'no' | 'unknown'; why?: string; listed: boolean } } {
+  #outsideRow(d: McpServerDecl): { outside?: { mark: 'yes' | 'no' | 'unknown'; why?: string; at?: string; listed: boolean } } {
     const book = this.#o.outside;
     if (!book) return {};
-    const mark = book.outsideOf(d.id);
-    return { outside: { mark, ...(mark === 'no' ? { why: 'human' } : {}), listed: !!this.#o.listedOf?.(d.id) } };
+    const st = book.statusOf ? book.statusOf(d.id) : (() => {
+      const mark = book.outsideOf(d.id);
+      return { mark, ...(mark === 'no' ? { why: 'human' } : {}) };
+    })();
+    return { outside: { ...st, listed: !!this.#o.listedOf?.(d.id) } };
   }
 
   /**
