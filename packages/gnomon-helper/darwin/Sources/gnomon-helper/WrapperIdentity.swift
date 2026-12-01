@@ -88,7 +88,10 @@ func wrapperVerdict(_ f: WrapperFacts, acceptDev: Bool) -> Result<WrapperIdentit
     guard f.codeFound else { return no(.helperError) }
     guard !f.adhoc else { return no(.adHoc) }
     guard let id = f.matchedIdentifier, id == wrapperReleaseIdentifier || id == wrapperDevIdentifier else { return no(.requirementFailed) }
+    // strict pairing (Aegis L1, mirrors kernel/identity/helper.ts readWrapperIdentity): a release helper matches only
+    // gnomon.wrapper, a dev helper only gnomon.wrapper.dev
     guard id == wrapperReleaseIdentifier || acceptDev else { return no(.devIdentifier) }
+    guard id == wrapperDevIdentifier || !acceptDev else { return no(.requirementFailed) }
     guard f.hardenedRuntime, !f.getTaskAllow else { return no(.runtimeFlags) }
     guard f.entitlements.allSatisfy({ !wrapperForbiddenEntitlements.contains($0) }) else { return no(.entitlements) }
     guard fullMatch(f.cdhash, "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"), let team = f.teamId, fullMatch(team, "^[A-Z0-9]{10}$") else { return no(.helperError) }

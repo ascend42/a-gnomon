@@ -104,6 +104,12 @@ final class WrapperIdentityTests: XCTestCase {
         XCTAssertEqual((try? wrapperVerdict(f, acceptDev: true).get())?.identifier, "gnomon.wrapper.dev", "F9: a dev helper only")
     }
 
+    func testAReleaseWrapperOnADevHelperRefuses() {
+        // Aegis L1: a dev helper matches only gnomon.wrapper.dev (strict pairing, as the kernel holds it)
+        XCTAssertEqual(why(wrapperFacts(), acceptDev: true), "requirement-failed")
+        XCTAssertNotNil(try? wrapperVerdict(wrapperFacts(), acceptDev: false).get())
+    }
+
     func testGetTaskAllowAndNoHardenedRuntimeRefuse() {
         var f = wrapperFacts(); f.getTaskAllow = true
         XCTAssertEqual(why(f), "runtime-flags")
