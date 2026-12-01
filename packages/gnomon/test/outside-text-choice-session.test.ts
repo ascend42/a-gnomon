@@ -225,6 +225,6 @@ describe.skipIf(!SANDBOX_OK)('#outside-text-choice: the prompt, the hold and voi
     expect(decided).toMatchObject({ state: 'decided', via: 'voice' });
     expect(await waitFor(() => r.pending('permission').length === 1)).toBe(true);
     expect(r.of('taint.choice', s.hsid).map((x) => x.payload)).toEqual([{ hsid: s.hsid, choice: 'continue', via: 'prompt', cardId: card.cardId }]);
-    expect(r.rows.find((x) => x.kind === 'approval.decide' && x.payload.cardId === card.cardId)?.payload).toMatchObject({ decision: 'continue', via: 'voice', presence: 'voice-armed' });
+    expect(r.rows.find((x) => x.kind === 'approval.decide' && x.payload.cardId === card.cardId)?.payload).toMatchObject({ decision: 'continue', via: 'voice', presence: 'none' });
   }, 30_000);
 });

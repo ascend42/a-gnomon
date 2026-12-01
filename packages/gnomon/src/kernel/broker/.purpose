@@ -274,7 +274,13 @@ components:
       the card exists; permission cards time out into deny, fallback and
       api-token never expire), approve (human only, B4; voice FORBIDDEN gate
       voice `voice-off` for every form, G-ABI-02 voice row; via link refused
-      `peer-via`; held ⇒ withdraw only; peer-flagged always refused
+      `peer-via`; the one voice exception #voiceOutsideText: Continue on an
+      outside-text card, refused voice-hand-only on a handOnly card, recorded
+      presence none (the real presence, never voice-armed; Aegis 824 L1,
+      test/broker-voice-outside-text.test.ts). Residual (Aegis 824 L1,
+      UNVERIFIED): no TTS echo guard, so the session's own spoken reply
+      could in principle be heard back as "continue"; Continue loosens
+      nothing, so the residual is bounded; held ⇒ withdraw only; peer-flagged always refused
       `peer-always`; decisionSig by the approvals key over approveMessage —
       bad ⇒ AUTH bad-signature, no approvals key ⇒ UNSUPPORTED presence
       M1.3; presence per class with a PresenceToken BOUND to {cardId,

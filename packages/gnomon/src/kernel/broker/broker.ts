@@ -858,7 +858,8 @@ export class ApprovalBroker {
     if (ctx.principalClass === 'voice') {
       const id = params !== null && typeof params === 'object' ? (params as { cardId?: unknown }).cardId : undefined;
       const rec = typeof id === 'string' ? this.#cards.get(id) : undefined;
-      if (rec && String(rec.card.kind) === 'outside-text') return this.#voiceOutsideText(ctx, params as Record<string, unknown>, rec);
+      // Aegis 824 L1: a hand-only card is refused by voice whatever its kind (an outside-text card included)
+      if (rec && String(rec.card.kind) === 'outside-text' && rec.handOnly !== true) return this.#voiceOutsideText(ctx, params as Record<string, unknown>, rec);
       throw handOnly() ? voiceHandOnly() : voiceApproveRefusal();
     }
     if (ctx.principalClass !== 'human') throw fail('FORBIDDEN', 'matrix', `approve is human-only; a ${ctx.principalClass} principal never decides a card (B4)`);
@@ -1193,12 +1194,14 @@ export class ApprovalBroker {
   /**
    * #outside-text-choice (decision 8; Luna §9): voice may answer Continue on an outside-text card, and nothing else.
    * Continue loosens nothing (the held requests then take the normal path), so it takes no presence and no decisionSig;
-   * the row says so (via voice, presence voice-armed, an empty decisionSig). Rewind and Checkpoint restore passes, so
+   * the row says so (via voice, presence none: the real presence, Aegis 824 L1; an empty decisionSig). A hand-only
+   * card never reaches here (#approve refuses it voice-hand-only). Rewind and Checkpoint restore passes, so
    * they are refused FORBIDDEN voice-hand-only (Aegis requirement 6). The voice principal must be the session owner's
    * (same principal root as the card's requester). Log before effect; one terminal outcome, as #approve.
    */
   async #voiceOutsideText(ctx: DecideContext, p: Record<string, unknown>, r: CardRecord): Promise<CardV1> {
     const cardId = r.card.cardId;
+    if (r.handOnly === true) throw fail('FORBIDDEN', 'voice-hand-only', 'this card is decided by hand only, never by voice', { gate: 'voice', cardId });
     const decision = typeof p.decision === 'string' ? p.decision : '';
     const flags = (r.card.flags ?? []) as string[];
     const ok = voiceDecisionCheck('reversible', 'outside-text', decision, flags);
@@ -1209,13 +1212,13 @@ export class ApprovalBroker {
     r.claim = decision;
     const card = r.card;
     try {
-      await this.#o.log('approval.decide', { cardId, decision, by: ctx.principal, decisionSig: '', presence: 'voice-armed', via: 'voice', connId: ctx.connId, contentHash: card.contentHash }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) });
-      if (r.effect) await r.effect(decision, { token: null, rootSig: null, connId: ctx.connId, decisionSig: '', presence: 'voice-armed' });
+      await this.#o.log('approval.decide', { cardId, decision, by: ctx.principal, decisionSig: '', presence: 'none', via: 'voice', connId: ctx.connId, contentHash: card.contentHash }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) });
+      if (r.effect) await r.effect(decision, { token: null, rootSig: null, connId: ctx.connId, decisionSig: '', presence: 'none' });
     } catch (err) {
       delete r.claim;
       throw err;
     }
-    r.card = { ...card, state: 'decided', decidedBy: ctx.principal, decidedAt: new Date(this.#clock()).toISOString(), decisionSig: '', presence: 'voice-armed' as CardV1['presence'], via: 'voice' as CardV1['via'] };
+    r.card = { ...card, state: 'decided', decidedBy: ctx.principal, decidedAt: new Date(this.#clock()).toISOString(), decisionSig: '', presence: 'none' as CardV1['presence'], via: 'voice' as CardV1['via'] };
     delete r.claim;
     this.#settle(r, decision);
     return r.card;

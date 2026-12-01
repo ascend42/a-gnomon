@@ -1134,7 +1134,8 @@ components:
       writes !taint.choice{rewind|checkpoint}, denies held requests
       (session.inject why held-reset) and calls the C6/C7 hooks
       #resetCheckpoint(s) / #resetRewind(s) (stubs). Voice may decide Continue
-      only (#approval-broker #voiceOutsideText).
+      only, never on a hand-only card, recorded presence none (#approval-broker
+      #voiceOutsideText, Aegis 824 L1; residual: no TTS echo guard).
     gates: ['^outside-text-choice']
     signals: ['!taint.choice']
     tags: [gnomon, kernel, supervisor, taint, paradigm-8]
