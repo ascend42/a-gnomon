@@ -4090,9 +4090,16 @@ function fitChatHead(): void {
   const head = document.querySelector<HTMLElement>('.pane-head.chead');
   if (!head) return;
   head.classList.remove('chip-wrap');
+  delete head.dataset.fit;
   if ($('taint-chip').hidden) return;
   const l = head.querySelector<HTMLElement>('.chead-l');
-  if (l && l.scrollWidth > l.clientWidth + 1) head.classList.add('chip-wrap');
+  const over = (): boolean => !!l && l.scrollWidth > l.clientWidth + 1;
+  if (!over()) return;
+  // Mika 824 M3: the wrapped key leaves row 1 (absolute, under run mode ▾); then measure again
+  const more = head.querySelector<HTMLElement>('.more-wrap');
+  if (more) head.style.setProperty('--more-w', `${more.offsetWidth}px`);
+  head.classList.add('chip-wrap');
+  head.dataset.fit = over() ? 'over' : 'ok';
 }
 
 function paintMode(): void {

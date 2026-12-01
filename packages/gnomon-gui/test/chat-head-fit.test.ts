@@ -50,3 +50,41 @@ describe.skipIf(!ASKED)('the chat head gives the session title priority', () => 
     else expect(h.lead.startsWith(`■ ${h.proj!.text}`)).toBe(true);
   }, 120_000);
 });
+
+/**
+ * Mika 824 M3 (chat_head_narrow_824_amended): the wrapped `outside text · no network ▾` / `· restarting ▾` key sat in
+ * the run-mode grid column and widened the head's first row, so at 1024 the model key showed as "d" (63px overflow by
+ * day, 46 at night). The wrapped key now takes its own row; the first row keeps the width it has without it.
+ */
+const LONG = (face: string) => `(async () => { const q = (s) => document.querySelector(s); const head = q('.pane-head.chead'); const k = q('#taint-chip');
+  k.hidden = false; k.querySelector('.ok-face').textContent = ${JSON.stringify(face)};
+  head.style.paddingRight = '21px'; // the head's ResizeObserver runs fitChatHead, as a paint does
+  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+  const l = q('.chead-l'); const m = q('.chead-meta .model-btn'); const mode = q('#mode-btn');
+  const hb = head.getBoundingClientRect(); const kb = k.getBoundingClientRect(); const mb = mode.getBoundingClientRect();
+  return { wrap: head.classList.contains('chip-wrap'), fit: head.dataset.fit ?? null, over: l.scrollWidth - l.clientWidth, model: m ? { text: m.textContent.trim(), whole: m.scrollWidth <= m.clientWidth + 0.5, right: m.getBoundingClientRect().right } : null,
+    modeWhole: mode.scrollWidth <= mode.clientWidth + 0.5, keyWhole: k.scrollWidth <= k.clientWidth + 0.5, keyInHead: kb.bottom <= hb.bottom + 0.5 && kb.top >= mb.bottom, keyRightOfMode: Math.abs(kb.right - mb.right) < 1.5, lRight: l.getBoundingClientRect().right, modeLeft: mb.left }; })()`;
+describe.skipIf(!ASKED)('Mika 824 M3: the long outside text key wraps without clipping the model key', () => {
+  let p: { url: string; close: () => Promise<void> };
+  beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
+  afterAll(() => p.close());
+  it.each([
+    { width: 1024, theme: 'day', face: 'outside text · no network ▾' },
+    { width: 1024, theme: 'night', face: 'outside text · no network ▾' },
+    { width: 1024, theme: 'day', face: 'outside text · restarting ▾' },
+    { width: 1024, theme: 'night', face: 'outside text · restarting ▾' },
+  ])('at $width ($theme) with $face', async ({ width, theme, face }) => {
+    const r = (await shootLeaf({ chrome, url: fixtureUrl(p.url, 'desk', theme, 'off'), width, height: 800, actions: [{ await: LONG(face), as: 'm' }] })) as { acted: { m: Record<string, unknown> & { model: { whole: boolean; text: string } | null } } };
+    const m = r.acted.m;
+    expect(m.wrap, JSON.stringify(m)).toBe(true);
+    expect(m.fit, JSON.stringify(m)).toBe('ok');
+    expect(m.over, JSON.stringify(m)).toBeLessThanOrEqual(1);
+    expect(m.model, JSON.stringify(m)).toMatchObject({ whole: true });
+    expect(m.model!.text.length).toBeGreaterThan(2);
+    expect(m.modeWhole).toBe(true);
+    expect(m.keyWhole).toBe(true);
+    expect(m.keyInHead, JSON.stringify(m)).toBe(true);
+    expect(m.keyRightOfMode, JSON.stringify(m)).toBe(true);
+    expect(m.lRight as number).toBeLessThanOrEqual((m.modeLeft as number) + 0.5);
+  }, 120_000);
+});
