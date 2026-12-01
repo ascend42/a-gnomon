@@ -72,6 +72,28 @@ components:
     type: module
     signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']
     tags: [gnomon, gui, approvals, auto-work, '8.2.4']
+  gui-net-guard:
+    description: >-
+      #gui-net-guard (Gnomon 8.2.4 D9; Luna luna-824-d9-wording.md §1, §3, §5, §7, §8, §10, §11).
+      src/core/net-guard.ts (pure): the no-network words by status outside.netGuard and the session's
+      session.netguard / net.refused / net.run rows (head key faces `outside text · no network ▾` and
+      `· restarting ▾`, rail notes, ledger `network` / `with net` / `refused`, transcript notes, the arming
+      working key and held tails), the Run with network face from the verified net-run node, the failed-restart
+      card (op netguard-resume; Resume with network is the main key by founder ruling; Rewind and Restart from a
+      checkpoint make the page open the reset review on the ended session), the F8 line's in-text Review key,
+      the spawn banner, the re-pin keys (Use the new words / Keep it out) and the refused-network highlight.
+      Display only; the kernel decides.
+    tags: [gui, net-guard, display-only]
+  gui-file-review:
+    description: >-
+      #gui-file-review (Gnomon 8.2.4 D9; Luna §6). src/core/file-review.ts (pure) and src/ui/file-review.ts:
+      "Files written after outside text", a centre view on loop-trust-unfolded reading request.file.marks{repo?};
+      each Paradigm entry's text is shown before it can be reviewed (founder ruling); Review all is one press
+      (request.file.review{items, shownHash}, request.paradigm.review{items}); a one-file Reviewed binds the
+      kernel shownHashOf of that row; refusals show by why. The checkpoint review's per-file ticks send
+      request.session.reset{reviewed[]}. Opens from the F8 line, the spawn banner, the ledger's written line,
+      the rewind since note and the palette (files.review, block-unsafe).
+    tags: [gui, file-review, display-only]
   gui-outside-ledger:
     description: >-
       A Paradigm-id intake (src.id, no path) reads 'the Paradigm entry <id>'; the file-review and netguard-resume card kinds are kernel-titled (8.2.4 gaps).
