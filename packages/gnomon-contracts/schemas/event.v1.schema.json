@@ -506,7 +506,8 @@
       "clickKeyId": "8.2:click"
     },
     "approval.request": {
-      "op": "8.2:click"
+      "op": "8.2:click",
+      "to": "8.2.4:approvals"
     },
     "approval.decide": {
       "scope": "8.0:TD-2026-10-20-294",

@@ -12,6 +12,6 @@ describe('review M2: turn.result{turn}', () => {
     expect(Object.isFrozen(TURN_RESULT_PAIRING)).toBe(true);
   });
   it('the clientApiId moved once for it', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0837e5bbaa8c91601739b57dc8352821535bccdaa861a8c8e6b84e43f084666b');
+    expect(CLIENT_API_ID).toBe('sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597');
   });
 });

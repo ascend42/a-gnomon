@@ -19,7 +19,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
-import { baseClass } from '../src/kernel/broker/classes.js';
+import { baseClass, macClickRefusal } from '../src/kernel/broker/classes.js';
+import { CLICK_APPROVABLE_KINDS, clickKindOf } from '../src/kernel/identity/decision-batch.js';
 import { standingTupleOf } from '../src/kernel/broker/standing-grant.js';
 import { ceilingOf } from '../src/kernel/broker/run-mode.js';
 import { runWorkCheck, workCheckAvailable, type WorkCheckRunInput, type WorkCheckResult } from '../src/kernel/sandbox/work-check.js';
@@ -290,6 +291,15 @@ describe('G-AWK-11: the auto-work mode', () => {
     expect(card.kind).toBe('strictness');
     // fresh presence: the base class of a strictness allow (no cached override for auto-work, F2)
     expect(baseClass('strictness', 'allow', card.flags ?? [])).toBe('fresh');
+    // Aegis 8.2.4 H2: and never a click, read off the card run-mode actually raised (Touch ID off ⇒ fresh password)
+    // the request row names op and to (8.2.4:approvals), so the broker and replay read the same target
+    const req = r.rows.find((x) => x.kind === 'approval.request' && (x.payload.card as { cardId?: string }).cardId === out.cardId)!.payload as { op: string; to: string };
+    expect(req).toMatchObject({ op: 'mode.loosen', to: 'auto-work' });
+    const d = { op: req.op, to: req.to };
+    const click = (decision: string) => macClickRefusal({ kind: clickKindOf({ kind: 'strictness', detail: d }), decision, flags: card.flags ?? [], op: d.op, to: d.to, outer: CLICK_APPROVABLE_KINDS });
+    expect(click('allow')).toMatch(/auto-work is never a click/);
+    expect(click('deny')).toBeNull();
+    expect(macClickRefusal({ kind: 'strictness', decision: 'allow', op: d.op as string, to: 'auto-edits', outer: CLICK_APPROVABLE_KINDS })).toBeNull(); // loosening to auto-edits stays a click
     const n = r.prompts.length;
     await r.approve(out.cardId, 'allow');
     expect(r.prompts.length).toBe(n + 1);

@@ -114,7 +114,7 @@ describe('the macOS click table (TD-2026-11-29-496 (2)): inside the helper allow
   });
   it("the founder's wider list: run-mode loosening, cloud fallback, peer shares, declassify", () => {
     const ok = (kind: string, decision: string, extra: Partial<Parameters<typeof macClickRefusal>[0]> = {}) => macClickRefusal({ kind, decision, outer: CLICK_APPROVABLE_KINDS, ...extra });
-    expect(ok('strictness', 'allow', { op: 'mode.loosen' })).toBeNull();
+    expect(ok('strictness', 'allow', { op: 'mode.loosen', to: 'auto-edits' })).toBeNull();
     expect(ok('fallback', 'fallback-cloud')).toBeNull();
     expect(ok('voice-share', 'allow', { flags: ['peer'] })).toBeNull();
     expect(ok('handoff', 'accept', { flags: ['peer'] })).toBeNull();
@@ -123,6 +123,10 @@ describe('the macOS click table (TD-2026-11-29-496 (2)): inside the helper allow
     expect(ok('strictness', 'allow', { op: 'voice.widen' })).not.toBeNull();
     expect(ok('strictness', 'allow', { op: 'rules.apply' })).not.toBeNull();
     expect(ok('gate-class', 'allow')).toBe('click-beyond-table');
+    // Aegis 8.2.4 H2 (F2): loosening TO auto-work is never a click; an unnamed target fails closed; a deny stays a click
+    expect(ok('strictness', 'allow', { op: 'mode.loosen', to: 'auto-work' })).toMatch(/auto-work is never a click/);
+    expect(ok('strictness', 'allow', { op: 'mode.loosen' })).not.toBeNull();
+    expect(ok('strictness', 'deny', { op: 'mode.loosen', to: 'auto-work' })).toBeNull();
     expect(ok('daemon-stop', 'accept')).toBe('click-beyond-table');
     expect(ok('voice-arm', 'allow')).toBe('outside the helper click allowlist');
     expect(ok('permission', 'allow', { flags: ['irreversible'] })).not.toBeNull();
@@ -395,6 +399,9 @@ describe('replay (B3, Aegis §5): click keys register only from opened rows that
     expect(r.replay(asGate)).toContain('click-beyond-table');
     const asPeer = r.rows.map((x) => (x.kind === 'approval.request' && (x.payload.card as Record<string, unknown>)?.cardId === cardId ? { ...x, payload: { ...x.payload, card: { ...(x.payload.card as object), flags: ['peer'] } } } : x));
     expect(r.replay(asPeer)).toContain('click-beyond-table');
+    // Aegis 8.2.4 H2: a click allow on a loosen-to-auto-work card is flagged by replay
+    const asLoosen = r.rows.map((x) => (x.kind === 'approval.request' && (x.payload.card as Record<string, unknown>)?.cardId === cardId ? { ...x, payload: { ...x.payload, card: { ...(x.payload.card as object), kind: 'strictness' }, op: 'mode.loosen', to: 'auto-work' } } : x.kind === 'approval.decide' && x.payload.cardId === cardId ? { ...x, payload: { ...x.payload, cardKind: 'strictness', decision: 'allow' } } : x));
+    expect(r.replay(asLoosen)).toContain('click-beyond-table');
   });
 });
 

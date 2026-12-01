@@ -504,7 +504,8 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // TD-2026-10-23-815 (Aegis L2): a standing-covered decision names the device (unlock key) the grant matched on
   // 8.2:click: a strictness card's request row names its detail.op (mode.loosen is the one strictness allow that may be a
   // click), so replay checks the click table without the card's detail
-  'approval.request': Object.freeze({ op: CLICK }),
+  // 8.2.4:approvals (Aegis H2): a mode.loosen request row also names its detail.to, so replay refuses a click into auto-work
+  'approval.request': Object.freeze({ op: CLICK, to: APPROVALS_824 }),
   // 8.2:click: a click decision names its click key and the card kind and class its approve:v2 preimage carries
   'approval.decide': Object.freeze({ scope: PREFIX_RULES, device: EDIT_RULES, clickKeyId: CLICK, cardKind: CLICK, cardClass: CLICK }),
   // T-2026-10-20-007: the digest of the ANCHORED command the kernel actually ran (the rewritten updatedInput)

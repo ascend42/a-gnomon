@@ -111,6 +111,8 @@ export const CLICK_DENY_DECISIONS: readonly string[] = Object.freeze(['deny', 'r
 const PEER_SHARE_CLICKS: Readonly<Record<string, string>> = Object.freeze({ handoff: 'accept', 'voice-share': 'allow', declassify: 'accept' });
 /** The one strictness op whose allow is a click (run-mode loosening); voice.widen and voice.enrol keep presence. */
 export const CLICK_STRICTNESS_OP = 'mode.loosen';
+/** Aegis 8.2.4 H2 (F2): loosening TO auto-work is never a click; it takes fresh presence or the standing tuple. */
+export const CLICK_REFUSED_LOOSEN_TO: readonly string[] = Object.freeze(['auto-work']);
 
 /**
  * The (kind, decision) rule of the macOS click table, shared by the broker (decide) and replay (Aegis §5): null = the
@@ -118,11 +120,13 @@ export const CLICK_STRICTNESS_OP = 'mode.loosen';
  * card is `voice.enrol` and never in the table). `outer` is the helper allowlist. The broker adds what replay cannot
  * see: the connection (app-bound, never the CLI), the class (never root) and alwaysClassOf (repo-edits, tainted, loop).
  */
-export function macClickRefusal(o: { kind: string; decision: string; flags?: readonly string[]; op?: string | null; scopeKind?: string | null; outer: readonly string[] }): string | null {
+export function macClickRefusal(o: { kind: string; decision: string; flags?: readonly string[]; op?: string | null; to?: string | null; scopeKind?: string | null; outer: readonly string[] }): string | null {
   if (!o.outer.includes(o.kind)) return 'outside the helper click allowlist';
   const allowed = MAC_CLICK_DECISIONS[o.kind];
   if (!allowed || !allowed.includes(o.decision)) return 'click-beyond-table';
   if (o.kind === 'strictness' && o.decision === 'allow' && o.op !== CLICK_STRICTNESS_OP) return 'a strictness allow is a click only for run-mode loosening';
+  // Aegis 8.2.4 H2: entering auto-work takes FRESH presence (F2); an unknown target fails closed the same way
+  if (o.kind === 'strictness' && o.decision === 'allow' && o.op === CLICK_STRICTNESS_OP && (typeof o.to !== 'string' || CLICK_REFUSED_LOOSEN_TO.includes(o.to))) return 'loosening to auto-work is never a click';
   const flags = o.flags ?? [];
   const deny = CLICK_DENY_DECISIONS.includes(o.decision);
   if (!deny && flags.includes('irreversible')) return 'a non-deny decision on an irreversible card is never a click';

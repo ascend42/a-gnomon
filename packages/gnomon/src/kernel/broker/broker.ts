@@ -624,7 +624,7 @@ export class ApprovalBroker {
     // 8.0:local-lane C5'a2: a brokered card the kernel offered the tool scope on carries its bindHash on the request row
     // too (the row holds no detail), so #always-rules forms a tool rule only for the binding this card showed
     const bindHash = Array.isArray(input.detail.toolScopes) && (input.detail.toolScopes as unknown[]).includes('tool') ? brokeredBindHashOf(input.detail) : null;
-    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}), ...(input.kind === 'strictness' && typeof input.detail.op === 'string' ? { op: input.detail.op } : {}) }, input.hsid ? { session: input.hsid } : {});
+    await this.#o.log('approval.request', { card, flags, ...(input.toolInput !== undefined ? { tool_input: input.toolInput } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(bindHash ? { bindHash } : {}), ...(input.kind === 'strictness' && typeof input.detail.op === 'string' ? { op: input.detail.op } : {}), ...(input.kind === 'strictness' && input.detail.op === 'mode.loosen' && typeof input.detail.to === 'string' ? { to: input.detail.to } : {}) }, input.hsid ? { session: input.hsid } : {});
     if (input.standingGrant && input.kind !== 'grant') throw fail('BAD_REQUEST', 'bad-params', 'standingGrant is a grant card');
     this.#cards.set(cardId, { card, detail: input.detail, ...(input.standingGrant ? { standingGrant: true } : {}), ...(input.tool ? { tool: input.tool } : {}), ...(input.presence ? { presence: input.presence } : {}), ...(input.effect ? { effect: input.effect } : {}), ...(input.prepare ? { prepare: input.prepare } : {}), ...(input.rootDecisions ? { rootDecisions: [...input.rootDecisions] } : {}), ...(input.decisions ? { decisions: [...input.decisions] } : {}), ...(input.checkNote ? { checkNote: input.checkNote } : {}), ...(input.privateNote ? { privateNote: true } : {}), ...(typeof input.maxNoteChars === 'number' && input.maxNoteChars > NOTE_MAX_CHARS ? { maxNoteChars: Math.min(input.maxNoteChars, NOTE_ABS_MAX_CHARS) } : {}), ...(input.ruleScope ? { ruleScope: { repoKey: input.ruleScope.repoKey } } : {}), ...(input.alwaysFresh === true ? { alwaysFresh: true } : {}), ...((): { bashArgv?: string[] } => { const a = input.ruleScope ? bashArgvOf(input.kind, input.tool, input.toolInput) : null; return a ? { bashArgv: a } : {}; })(), ...(input.handOnly || (input.kind === 'gate-class' && input.detail?.target === 'claude-binary') ? { handOnly: true } : {}), waiters: [] });
     return card;
@@ -1364,7 +1364,7 @@ export class ApprovalBroker {
     if (r.handOnly) return 'a hand-only card is never a click';
     if (r.standingGrant) return 'a standing grant is never a click';
     const kind = clickKindOf({ kind: String(r.card.kind), detail: r.detail });
-    const why = macClickRefusal({ kind, decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
+    const why = macClickRefusal({ kind, decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, to: typeof r.detail.to === 'string' ? r.detail.to : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS });
     if (why) return why;
     // TD-2026-11-29-483's gate, shared: an always stays a click only where its class stays cached
     if (decision === 'always') {
@@ -1385,7 +1385,7 @@ export class ApprovalBroker {
     // macOS: MAC_CLICK_DECISIONS), never the class alone (a fresh-class decision is a legitimate macOS click)
     if (presence === 'click') {
       const winOk = cls === 'cached' && CLICK_KINDS.includes(String(r.card.kind));
-      const macOk = macClickRefusal({ kind: clickKindOf({ kind: String(r.card.kind), detail: r.detail }), decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS }) === null;
+      const macOk = macClickRefusal({ kind: clickKindOf({ kind: String(r.card.kind), detail: r.detail }), decision, flags: (r.card.flags ?? []) as string[], op: typeof r.detail.op === 'string' ? r.detail.op : null, to: typeof r.detail.to === 'string' ? r.detail.to : null, scopeKind: scope?.kind ?? null, outer: CLICK_APPROVABLE_KINDS }) === null;
       if (this.#approvals.clickClass === true ? !winOk : !macOk) out.push('click-beyond-table');
     }
     return out;

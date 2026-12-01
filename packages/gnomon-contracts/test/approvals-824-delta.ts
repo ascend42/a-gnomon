@@ -4,6 +4,7 @@
  *   - the new kinds auto-work.suspended, auto-work.resumed, work.check, wrapper.identity (registry, payloads, labels),
  *   - session.tainted's closed payload (the M1.1 `taint` reservation stays),
  *   - approval.click.armed{via:'app-identity', wrapperCdhash},
+ *   - approval.request{to} (Aegis H2: a mode.loosen request row names its target, so replay refuses a click into auto-work),
  *   - run mode auto-work, the session.tainted.cause additive enum, the standing tuple mode.loosen:auto-work,
  *   - the autoWork / wrapperIdentity descriptor keys and the reservation tag.
  * Removing it gives back the 8.2:rule-rekey clientApiId, so this delta is the approvals move and nothing else.
@@ -23,6 +24,7 @@ export function withoutApprovals824Delta(d: any): any {
   const rf = ev['x-gnomon-reserved-payload-fields'];
   for (const k of TAINT_FIELDS_824) delete rf['session.tainted'][k];
   delete rf['approval.click.armed'];
+  delete rf['approval.request'].to;
   delete ev['x-gnomon-kind-payloads']['session.tainted'];
   ev['x-gnomon-kind-payloads']['approval.click.armed'] = ev['x-gnomon-kind-payloads']['approval.click.armed'].filter((k: string) => k !== 'wrapperCdhash');
   const opt = d.desk.optionalPayloadKeys;

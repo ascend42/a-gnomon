@@ -35,7 +35,9 @@ components:
       (#clickRefusal): never the CLI, a root or withdraw decision, a hand-only or
       standing card, a decision outside classes.ts MAC_CLICK_DECISIONS (inside the
       helper allowlist; the founder's wider list: strictness mode.loosen allow,
-      fallback-cloud, voice-share allow, handoff accept, declassify accept), or an
+      except a loosen TO auto-work, which takes fresh presence or the standing
+      tuple, Aegis 8.2.4 H2 (the request row names `to`, so replay flags such a
+      click click-beyond-table), fallback-cloud, voice-share allow, handoff accept, declassify accept), or an
       always alwaysClassOf keeps fresh. A click Always binds its scope digest in
       field 7 of approve:v2 (B2). A failed click falls back to presence.
       PresenceModeRequests serves request.presence.mode{op: off | on | arm}: off is

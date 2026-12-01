@@ -25,7 +25,7 @@ components:
     approvals-824-contract: >-
       8.2.4:approvals (TD-2026-11-30-560, the 8.2.4 batch's SECOND clientApiId move,
       after 8.2:rule-rekey: sha256:928d73d415d180b10ed56756e507e23e8889dddd2b593c534e2978071acf5003
-      -> sha256:0837e5bbaa8c91601739b57dc8352821535bccdaa861a8c8e6b84e43f084666b; kitId
+      -> sha256:cb783a06f9b1c234a10828ba04be5ed8d01386d925b89f95a862841c503c3597; kitId
       unchanged). Contracts only (no kernel behaviour): run mode auto-work in RUN_MODES
       (manual < ask < auto-edits < auto-work; unknown still reads manual);
       TAINT_CAUSES and the additive enum session.tainted.cause; session.tainted's
