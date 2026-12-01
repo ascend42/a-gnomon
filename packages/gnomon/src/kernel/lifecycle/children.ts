@@ -101,9 +101,12 @@ async function stillOurs(control: ProcessControl, desc: readonly ProcRow[]): Pro
  * session.spawned row, and DaemonChildren stops it with the daemon. Its session reaps it by process group at exit.
  * `work-check` (8.2.4 Aegis M1): a contained `gnomon_check` run, spawned detached (its own group); no session.spawned
  * row (its work.check rows are the record), stopped as a group with the daemon; its runner kills the group itself.
+ * `net-run` (8.2.4 D4, #net-run-verb): a human-approved `gnomon_run` command, spawned detached (its own group) under
+ * the session's un-guarded profile; like work-check: no session.spawned row (net.run rows are the record), stopped as a
+ * group with the daemon, its group killed by the verb at the leader's exit, the timeout and the session's close.
  */
-export type ChildKind = 'session' | 'local-runner' | 'mod' | 'mcp-server' | 'work-check';
-export type SessionChildKind = Exclude<ChildKind, 'mod' | 'mcp-server' | 'work-check'>;
+export type ChildKind = 'session' | 'local-runner' | 'mod' | 'mcp-server' | 'work-check' | 'net-run';
+export type SessionChildKind = Exclude<ChildKind, 'mod' | 'mcp-server' | 'work-check' | 'net-run'>;
 const isSessionKind = (k: ChildKind): k is SessionChildKind => k === 'session' || k === 'local-runner';
 
 export interface SpawnIntent {

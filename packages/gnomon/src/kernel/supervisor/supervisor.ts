@@ -166,6 +166,7 @@ import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs } from './kernel-mcp.js';
+import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
@@ -489,6 +490,8 @@ export interface SupervisorOptions {
    * an edit or command on a gate-class path suspends auto-work for the session.
    */
   workCheck?: WorkCheckVerb;
+  /** TEST SEAM (#net-run-verb): gnomon_run's runner (default execContained under the un-guarded session profile) */
+  netRunExec?: NetRunExec;
   /**
    * #mod-tool-bridge (S1.4-P2): the mod tool bridge's ports. Present AND listing at least one tool at spawn ⇒ the
    * Claude session's mcp.json gets the SDK server `gnomon-mods`, written last. Its mcp_message control requests are
@@ -748,6 +751,10 @@ interface Session {
   windows?: Map<string, { host: string; timer: ReturnType<typeof setTimeout> }>;
   /** #net-guard: the guarded launch's profile hash (session.netguard{on, profileHash}) */
   guardProfileHash?: string;
+  /** #net-run-verb (§2f): this spawn's un-guarded launch extras (no spawn marker): gnomon_run renders its run with them */
+  launchExtras?: DarwinSessionExtras;
+  /** #net-run-verb (§2f): hosts this spawn's egress proxy refused (net.refused), shown on every gnomon_run card */
+  refusedHosts?: string[];
   /**
    * #mod-tool-bridge: each outstanding turn's kernel-stamped origin, kept in LOCKSTEP with turnIds (pushed, spliced and
    * cleared with it), so a bridge call is stamped `voice` or `bridge` from the turn it runs in.
@@ -1089,6 +1096,7 @@ export class SessionSupervisor {
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
   readonly #workCheck: WorkCheckVerb | undefined;
+  readonly #netRun: NetRunVerb | undefined;
   readonly #identity: SessionIdentity | null;
   readonly #sessionPath: string | null;
   /** Aegis M: the in-home node dir on the session PATH is write-denied in every session profile */
@@ -1132,6 +1140,8 @@ export class SessionSupervisor {
     this.#sessionSip = sessionSipProbe(o);
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
+    // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}) }) : undefined;
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
     // TD-2026-10-21-077: the session PATH, once: config, else the per-platform default (the running node's dir, an OS fact)
@@ -1386,6 +1396,7 @@ export class SessionSupervisor {
     const inherited = !!r && !g && this.#inheritsTaint(uuid);
     const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited);
     let proxy: SessionEgressProxy | null = null;
+    const refusedHosts: string[] = [];
     let permit: PermitV1 | null = null;
     let child: ChildProcess | null = null;
     let tracked = false;
@@ -1487,7 +1498,8 @@ export class SessionSupervisor {
       const desk = wantGuard || g?.open === true ? withProvenance(desk1, FIRST_PARTY_PARADIGM_NAME) : desk1;
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
       // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
-      const withKernel = this.#gitVerbs || this.#workCheck ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      // #net-run-verb (§2f): a guarded spawn's kernel server also serves gnomon_run (the tool list is fixed at spawn)
+      const withKernel = this.#gitVerbs || this.#workCheck || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1506,7 +1518,12 @@ export class SessionSupervisor {
         // §2c step 5: the session egress proxy, its http/sse MCP hosts (F4) fixed from the composed mcp.json
         const hosts = mcpHostsOf(mcpServers);
         const gp = this.#o.netGuard ?? {};
-        proxy = new SessionEgressProxy({ hsid, append: (k, row) => void this.#o.log(k, row as unknown as Record<string, unknown>, { session: hsid }).catch(() => undefined), peer: gp.peer ?? peerPids, mcpHosts: () => hosts, ...(gp.dial ? { dial: gp.dial } : {}), ...(gp.windowMs ? { windowMs: gp.windowMs } : {}) });
+        proxy = new SessionEgressProxy({ hsid, append: (k, row) => {
+          // #net-run-verb: every gnomon_run card of this spawn names the hosts its proxy refused
+          if (k === 'net.refused' && !refusedHosts.includes(row.host)) refusedHosts.push(row.host);
+          if (refusedHosts.length > 64) refusedHosts.shift();
+          void this.#o.log(k, row as unknown as Record<string, unknown>, { session: hsid }).catch(() => undefined);
+        }, peer: gp.peer ?? peerPids, mcpHosts: () => hosts, ...(gp.dial ? { dial: gp.dial } : {}), ...(gp.windowMs ? { windowMs: gp.windowMs } : {}) });
         try {
           await proxy.listen();
         } catch (e) {
@@ -1630,7 +1647,7 @@ export class SessionSupervisor {
         watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
-        netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash } : {}),
+        netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash, launchExtras: extras, refusedHosts } : {}),
       };
       if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
@@ -2114,7 +2131,9 @@ export class SessionSupervisor {
       return;
     }
     // gnomon_checkpoint (#reset-checkpoint) rides the kernel server, which exists where the git verbs or the check verb do
-    const verbs = this.#gitVerbs || this.#workCheck ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never) : undefined;
+    // #net-run-verb (§2f): gnomon_run is composed in ONLY for a guarded spawn (its proxy exists); others never list it
+    const netRun = s.proxy !== null ? this.#netRun : undefined;
+    const verbs = this.#gitVerbs || this.#workCheck || netRun ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never) : undefined;
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
@@ -2124,7 +2143,8 @@ export class SessionSupervisor {
     const permitted = this.#checkPermitted(s, ev.message);
     const answer = await kernelMcpAnswer(ev.message, verbs, () => {
       if (s.state !== 'running') return null;
-      const vs = this.#verbSession(s);
+      const vs0 = this.#verbSession(s);
+      const vs = netRun ? { ...vs0, run: this.#netRunExtra(s) } : vs0;
       return vs.work ? { ...vs, work: { ...vs.work, permitted } } : vs;
     });
     await this.#write(s, drv.mcpResponseLine(ev.requestId, answer), { answer: 'mcp', requestId: ev.requestId, channel: 'kernel-mcp' });
@@ -2944,6 +2964,25 @@ export class SessionSupervisor {
     return typeof raw === 'string' && BRIDGE_TOOL_USE_ID.test(raw) && s.checkAllowed.delete(raw);
   }
 
+  /**
+   * #net-run-verb (§2f): what gnomon_run needs from this guarded session: its env (the verb drops the proxy vars), the
+   * #net-class hit, the proxy's refused hosts, the un-guarded launch (the SAME SessionPolicy and extras, rendered
+   * without `guard` and without the spawn marker) and the intake its result is.
+   */
+  #netRunExtra(s: Session): NetRunSession['run'] {
+    return {
+      env: s.env,
+      hitOf: async (command) => netClassOf(command, await this.#netCtx(s)),
+      refusedHosts: () => [...(s.refusedHosts ?? [])],
+      launch: (argv) => {
+        if (!s.launchExtras) throw new Error('no launch extras for this session');
+        const p = sessionLaunchPlan({ policy: s.policy, binaryReal: argv[0]!, argv: argv.slice(1), extras: s.launchExtras, hsid: s.hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+        return { command: p.command, args: p.args };
+      },
+      onRan: (hit) => (s.state === 'running' ? this.#intake(s, 'bash-network', hit ? bashSrcOf(hit) : { kind: 'bash', class: 'http-client' }) : Promise.resolve()),
+    };
+  }
+
   #verbSession(s: Session): WorkSession {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
@@ -3012,6 +3051,14 @@ export class SessionSupervisor {
       return;
     }
     // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result
+    // #net-run-verb (§2f steer): in a guarded session a network Bash command is denied before any pass, naming gnomon_run
+    if (ev.toolName === 'Bash' && s.netGuard === 'on' && s.proxy !== null && this.#netRun) {
+      const cmd = typeof ev.input.command === 'string' ? ev.input.command : '';
+      if (netClassOf(cmd, await this.#netCtx(s)) !== null) {
+        await this.#write(s, drv.denyLine(requestId, NET_RUN_STEER_LINE(cmd)), { answer: 'deny', requestId, why: NET_RUN_STEER_WHY });
+        return;
+      }
+    }
     if (ev.toolName === 'Bash' && ev.toolUseId !== null) {
       const hit = netClassOf(typeof ev.input.command === 'string' ? ev.input.command : '', await this.#netCtx(s));
       if (hit) await this.#holdSrc(s, ev.toolUseId, bashSrcOf(hit));
@@ -3068,7 +3115,9 @@ export class SessionSupervisor {
     // #kernel-mcp: the kernel's own verb tools carry their own gate (^git-init-gate / ^git-push-gate: run mode, card,
     // Always rules), so their tool permission passes with an approval.auto row (log before effect) and never a second card
     // #auto-work: gnomon_check carries its own gate (^auto-work-gate), like the git verbs
-    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined);
+    // #net-run-verb (^net-run-gate): gnomon_run's permission passes as a kernel verb only in a guarded spawn; the verb then
+    // ALWAYS raises its own card (F3)
+    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined);
     if (kernelTool !== undefined) {
       let logged = false;
       if (mayAuto('kernel-verb') && b && typeof b.auto === 'function') {
@@ -3357,6 +3406,7 @@ export class SessionSupervisor {
   async #expirePending(s: Session, why: string): Promise<void> {
     await this.#gitVerbs?.closeSession(s.hsid).catch(() => undefined);
     await this.#workCheck?.closeSession(s.hsid).catch(() => undefined);
+    this.#netRun?.closeSession(s.hsid);
     const all = [...s.pending.values()];
     s.pending.clear();
     for (const e of all) e.closedWhy = why;

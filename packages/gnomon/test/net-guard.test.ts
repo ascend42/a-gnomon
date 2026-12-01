@@ -74,7 +74,7 @@ describe('#net-guard helpers', () => {
     expect(netGuardBackend('darwin', false)).toBe(false);
     expect(netGuardBackend('win32', true)).toBe(false);
     expect(netGuardBackend('linux', true)).toBe(false);
-    expect(netGuardContinueText('docs.stripe.com')).toBe('Gnomon restarted this session without network because outside text came in from docs.stripe.com. Commands now run without network. Carry on with the task.');
+    expect(netGuardContinueText('docs.stripe.com')).toBe('Gnomon restarted this session without network because outside text came in from docs.stripe.com. Commands now run without network; use gnomon_run when one needs it. Carry on with the task.');
     for (const why of Object.keys(NETGUARD_FAIL_WORDS)) expect(netGuardResumeLines(why as never)[1]).toContain(NETGUARD_FAIL_WORDS[why as keyof typeof NETGUARD_FAIL_WORDS]);
   });
 

@@ -45,11 +45,11 @@ export const PROVENANCE_ENV = 'PARADIGM_PROVENANCE';
 export const PROVENANCE_OUTSIDE = 'outside-text';
 
 /**
- * §2c step 8: the kernel-origin continue turn after `on` (Luna's register). `host` is the latest intake's host when it
- * has one. gnomon_run is D4's verb; until it is registered the turn does not name it (the proxy's 403 body does).
+ * §2c step 8: the kernel-origin continue turn after `on` (Luna's register; the plan's words). `host` is the latest
+ * intake's host when it has one. D4: the guarded spawn serves gnomon_run (#net-run-verb), so the turn names it.
  */
 export function netGuardContinueText(host: string | null): string {
-  return `Gnomon restarted this session without network because outside text came in${host ? ` from ${host}` : ''}. Commands now run without network. Carry on with the task.`;
+  return `Gnomon restarted this session without network because outside text came in${host ? ` from ${host}` : ''}. Commands now run without network; use gnomon_run when one needs it. Carry on with the task.`;
 }
 
 /** §2h: the resume-with-network card (session-reset kind: cached presence, hand-only, never standing, never voice). */
