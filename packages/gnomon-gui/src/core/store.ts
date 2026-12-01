@@ -835,6 +835,8 @@ export interface ChatItem {
   brief?: string;
   /** #gui-outside-ledger (Luna 824 §3): on the working row while the session waits on the outside-text choice: the hold's start */
   held?: string;
+  /** #gui-net-guard (Luna D9 §1a): the hold is the restart without network; the working key's words (with its phase) */
+  heldNet?: string;
   /** #gui-outside-ledger (Luna 824 §7a): the rewind divider (a role-system row with a 1px rule above it) */
   divider?: true;
   /** #gui-outside-ledger (Luna 824 §7a): the since note after a rewind, drawn as a `dl` (flagged items carry corner ticks) */
@@ -1574,7 +1576,10 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
     }
     // #gui-outside-ledger (Luna 824 §3, A5): a held request denied for a reset reads `not run: restarting` in the steps,
     // from the kernel's reason (session.inject{why:'held-reset'}), never from the deny text
-    if (r.kind === 'session.inject' && p?.why === 'held-reset' && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) steps.heldReset(r.seq, r.at);
+    // 8.2.4 gaps: the row names its step's tool_use id, so the step is matched exactly (no oldest-step approximation);
+    // #gui-net-guard (Luna D9 §1a): a request denied at the restart without network (why netguard-respawn) reads
+    // `not run: restarted without network`
+    if (r.kind === 'session.inject' && (p?.why === 'held-reset' || p?.why === 'netguard-respawn') && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) steps.heldReset(r.seq, r.at, typeof p.toolUseId === 'string' ? p.toolUseId : null, p.why === 'netguard-respawn' ? 'net' : 'reset');
     if (r.kind === 'turn.event' && r.view === 'full' && p) {
       // the running step's clock: a tool_progress heartbeat (its elapsed seconds) or a task start; a new message ends it
       if (p.type === 'tool_progress' || p.type === 'system.task_started') progress = progressOf(p.line, r.at, p.type === 'system.task_started') ?? progress;

@@ -27,6 +27,7 @@
  */
 import { durationText, isContainedCheck, toolSummary, type Row } from './store.js';
 import { HELD } from './outside.js';
+import { NET_WORDS } from './net-guard.js';
 
 export type StepKind = 'thinking' | 'writing' | 'tool' | 'hook' | 'status';
 export type StepOutcome = 'ok' | 'error' | 'blocked' | 'timed out' | 'cancelled' | 'failed' | 'not run';
@@ -88,7 +89,7 @@ export interface TurnStep {
    * #gui-outside-ledger (Luna 824 §3, A5): a held request the kernel denied when the human chose a reset
    * (session.inject{why:'held-reset'}): the tail is `· not run: restarting`, never `blocked: Denied: …`
    */
-  held?: 'reset';
+  held?: 'reset' | 'net';
 }
 
 /** The chip's words and where its clock starts. */
@@ -207,6 +208,7 @@ const outcomeText = (s: Pick<TurnStep, 'outcome' | 'note'>): string =>
 export function stepParts(s: TurnStep): { label: string; tail: string } {
   const label = `${s.label}${s.hook?.name ? ` · ${s.hook.name}` : ''}`;
   if (s.held === 'reset') return { label, tail: HELD.resetTail };
+  if (s.held === 'net') return { label, tail: NET_WORDS.notRunTail };
   if (s.until === undefined) return { label, tail: '' };
   const out = outcomeText(s);
   return { label, tail: ` · ${secsText(msBetween(s.since, s.until))}${out ? ` · ${out}` : ''}` };
@@ -398,15 +400,19 @@ export class StepTracker {
    * the order they came, and a control_request line is logged by hash only (no tool_use id to bind), so each such
    * row ends the oldest tool step still waiting. Its tool_result, which follows, finds the step ended and leaves it.
    */
-  heldReset(seq: number, at: string | undefined): void {
+  heldReset(seq: number, at: string | undefined, toolUseId: string | null = null, why: 'reset' | 'net' = 'reset'): void {
     if (!at) return;
-    const s = this.steps.find((x) => x.kind === 'tool' && x.until === undefined);
-    if (!s) return;
-    s.until = at;
-    s.outcome = 'not run';
-    s.note = 'restarting';
-    s.held = 'reset';
-    s.seqs.push(seq);
+    // 8.2.4 gaps: the kernel names the step (session.inject{toolUseId}); a row without one (the restart without network
+    // denies every held request at once) ends every tool step still waiting
+    const open = this.steps.filter((x) => x.kind === 'tool' && x.until === undefined);
+    const hit = toolUseId ? open.filter((x) => x.key === `tool:${toolUseId}`) : why === 'net' ? open : [];
+    for (const s of hit) {
+      s.until = at;
+      s.outcome = 'not run';
+      s.note = why === 'net' ? 'restarted without network' : 'restarting';
+      s.held = why;
+      s.seqs.push(seq);
+    }
   }
 
   /** The turn was interrupted at `at`: the hooks Claude cancelled for it (ended within 2 s before) read `cancelled`. */

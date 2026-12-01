@@ -208,13 +208,17 @@ describe('§7a after a rewind (C7 rewind.since)', () => {
 });
 
 describe('8.2.4 GUI follow-ups: held tails, link notes, re-pin box, asks', () => {
-  it('a held-reset deny ends the oldest waiting tool step as `· not run: restarting`', async () => {
+  it('a held-reset deny ends exactly its step (toolUseId) as `· not run: restarting`; a netguard-respawn deny ends every waiting step', async () => {
     const { StepTracker, stepParts } = await import('../src/core/turn-steps.js');
     const t = new StepTracker();
     t.push(1, AT, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: 'x' } }, { type: 'tool_use', id: 'b', name: 'Read', input: { file_path: 'y' } }] } }));
-    t.heldReset(2, AT);
-    expect(stepParts(t.steps[0]!).tail).toBe(' · not run: restarting');
-    expect(t.steps[1]!.until).toBeUndefined();
+    t.heldReset(2, AT); // no id: no approximation
+    expect(t.steps.every((s) => s.until === undefined)).toBe(true);
+    t.heldReset(3, AT, 'b');
+    expect(stepParts(t.steps[1]!).tail).toBe(' · not run: restarting');
+    expect(t.steps[0]!.until).toBeUndefined();
+    t.heldReset(4, AT, null, 'net');
+    expect(stepParts(t.steps[0]!).tail).toBe(' · not run: restarted without network');
   });
   it('the held working key and #turn-say words', async () => {
     const { workShown } = await import('../src/core/live-turn.js');

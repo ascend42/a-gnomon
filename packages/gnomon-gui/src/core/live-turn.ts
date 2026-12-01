@@ -15,6 +15,7 @@
 import { durationText, type ChatItem, type LiveClock } from './store.js';
 import { HOOK_DWELL_MS } from './turn-steps.js';
 import { HELD } from './outside.js';
+import { NET_WORDS } from './net-guard.js';
 
 const secsSince = (at: string, now: number): number | null => {
   const t = Date.parse(at);
@@ -57,7 +58,9 @@ export function workParts(l: LiveClock, now: number): { label: string; clock: st
  * (`held`, the hold's start) it reads `waiting for your choice · outside text`, its clock counting from the hold, the
  * full words in its title=, and #turn-say says `Claude is waiting for your choice on the outside text card.`
  */
-export function workShown(it: Pick<ChatItem, 'live' | 'held'>, now: number): { label: string; clock: string; title: string; say: string | null; aria: string } {
+export function workShown(it: Pick<ChatItem, 'live' | 'held' | 'heldNet'>, now: number): { label: string; clock: string; title: string; say: string | null; aria: string } {
+  // #gui-net-guard (Luna D9 §1a): while it restarts without network, the clock from the hold
+  if (it.held && it.heldNet) return { label: it.heldNet, clock: ` · ${durationText(secsSince(it.held, now) ?? 0)}`, title: NET_WORDS.armingTitle, say: NET_WORDS.say, aria: it.heldNet };
   if (it.held) return { label: HELD.working, clock: ` · ${durationText(secsSince(it.held, now) ?? 0)}`, title: HELD.workingTitle, say: HELD.say, aria: HELD.working };
   const w = it.live ? workParts(it.live, now) : { label: 'working…', clock: '', aria: 'working' };
   return { ...w, title: w.label, say: null };

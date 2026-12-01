@@ -36,6 +36,9 @@ export interface IntakeSrcView {
   path?: string;
   /** 8.2.4 gaps: a Paradigm-id intake (src kind file, via paradigm) names the entry's id, never a path */
   id?: string;
+  /** inherited-file (Luna D9 §9): how it was read (Read | Grep | Bash | paradigm | context) and the session that wrote it */
+  via?: string;
+  fromHsid?: string;
 }
 
 /** An intake as the words need it. */
@@ -92,8 +95,9 @@ export function causePhrase(cause: string, src: IntakeSrcView = {}): string | nu
     case 'skill-template':
       return 'a skill’s text';
     case 'inherited-file':
-      if (src.id) return `the Paradigm entry ${src.id}, which an earlier session wrote after outside text came in`;
-      return src.path ? `${src.path}, which an earlier session wrote after outside text came in` : 'a file an earlier session wrote after outside text came in';
+      // Luna D9 §9
+      if (src.id) return `an entry written after outside text (${src.id})`;
+      return src.path ? `a file written after outside text (${src.path})` : 'a file written after outside text';
     case 'peer-handoff':
     case 'loop-origin':
     case 'inherited':
@@ -127,7 +131,7 @@ export function causeNoun(cause: string, src: IntakeSrcView = {}): string {
     case 'skill-template':
       return 'skill text';
     case 'inherited-file':
-      return 'marked file';
+      return src.id ? 'Paradigm entry' : 'file';
     default:
       return 'outside text';
   }
@@ -136,7 +140,7 @@ export function causeNoun(cause: string, src: IntakeSrcView = {}): string {
 /** Plural of a sheet noun for the activity summary (`◌ 2 web pages`, `◌ 1 MCP tool`, `◌ 3 downloads`). */
 export function nounCount(noun: string, n: number): string {
   if (n === 1) return `1 ${noun}`;
-  const irregular: Record<string, string> = { 'web search': 'web searches', 'git fetch': 'git fetches', registry: 'registry reads', 'gh read': 'gh reads', 'outside text': 'outside texts' };
+  const irregular: Record<string, string> = { 'Paradigm entry': 'Paradigm entries', 'web search': 'web searches', 'git fetch': 'git fetches', registry: 'registry reads', 'gh read': 'gh reads', 'outside text': 'outside texts' };
   return `${n} ${irregular[noun] ?? `${noun}s`}`;
 }
 
@@ -156,6 +160,8 @@ export function causeSentence(v: IntakeView): string {
     return `This session took a message from ${from}${t}`;
   }
   const phrase = causePhrase(v.cause, v.src ?? {})!;
+  // Luna D9 §9: a file in the starting context was never read by a tool
+  if (v.cause === 'inherited-file' && v.src?.via === 'context') return `This session started with ${phrase}`;
   const sub = subWho(v);
   const who = sub === 'a' ? 'One of this session’s subagents' : sub ? `This session’s ${sub} subagent` : 'This session';
   return `${who} read ${phrase}${t}`;
@@ -184,6 +190,10 @@ export interface OutsideSmall {
   rewind: 'available' | 'unavailable' | 'refused';
   rewindWhy: 'off' | 'no-anchor' | 'transcript-changed' | null;
   held: number | null;
+  /** #gui-net-guard (D9): the session's no-network state, when the kernel reports it */
+  netGuard: 'off' | 'arming' | 'on' | 'failed' | 'unavailable' | null;
+  /** #gui-file-review (D9 §8): files written after outside text in the starting context */
+  contextMarks: number;
 }
 
 export interface OutsideFull {
@@ -203,7 +213,7 @@ const ISO = (v: unknown): string | null => (typeof v === 'string' && Number.isFi
 function srcOf(v: unknown): IntakeSrcView {
   if (!isObj(v)) return {};
   const out: IntakeSrcView = {};
-  for (const k of ['kind', 'host', 'server', 'tool', 'class', 'query', 'plugin', 'skill', 'from', 'path', 'id'] as const) {
+  for (const k of ['kind', 'host', 'server', 'tool', 'class', 'query', 'plugin', 'skill', 'from', 'path', 'id', 'via', 'fromHsid'] as const) {
     const s = str(v[k], k === 'query' ? 512 : 256);
     if (s !== undefined) out[k] = s;
   }
@@ -232,7 +242,9 @@ export function parseOutsideSmall(v: unknown): OutsideSmall | null {
     choice,
     rewind,
     rewindWhy: rewind === 'available' ? null : why,
-    held: choice === 'pending' && typeof v.held === 'number' ? nat(v.held) : null,
+    held: (choice === 'pending' || v.netGuard === 'arming') && typeof v.held === 'number' ? nat(v.held) : null,
+    netGuard: v.netGuard === 'off' || v.netGuard === 'arming' || v.netGuard === 'on' || v.netGuard === 'failed' || v.netGuard === 'unavailable' ? v.netGuard : null,
+    contextMarks: isObj(v.contextMarks) ? nat(v.contextMarks.n) : 0,
   };
 }
 
@@ -310,11 +322,13 @@ const kindOfCause = (c: string): string => ({ 'web-fetch': 'web', 'web-search': 
 export type LedgerLine =
   | { kind: 'intake'; index: number; time: string; noun: string; source: string; sourceTitle: string; via: string; name: string; at: string | null }
   | { kind: 'more'; more: number; open: boolean; busy: boolean }
-  | { kind: 'line'; label: string; value: string; title?: string; labelTitle?: string; quiet?: string };
+  | { kind: 'line'; label: string; value: string; title?: string; labelTitle?: string; quiet?: string; review?: boolean };
 
 export const LEDGER_LABEL = 'outside text';
 export const SHOW_ALL = { closed: 'Show all', open: 'Show fewer', busy: 'Showing…' } as const;
-export const WRITTEN_TITLE = 'Written by this session after outside text came in. Gnomon can’t tell whether the outside text shaped them. Lists files Claude’s edit tools wrote; a command can write files too, and those aren’t listed.';
+export const WRITTEN_TITLE = 'Written by this session after outside text came in, by Claude’s edits or by commands. Gnomon can’t tell whether the outside text shaped them. Files git ignores aren’t listed.';
+/** Luna D9 §6a: the quiet key after the `written` line that opens the review view */
+export const WRITTEN_REVIEW = 'Review…';
 export const STEERS_TITLE = 'Written after outside text came in, and read by later sessions in this repo.';
 export const CARDS_TITLE = 'Cards that asked, or cost more, because of the outside text.';
 
@@ -375,6 +389,12 @@ export interface LedgerOpts {
   paradigmReads?: boolean;
   /** an Always rule on a whole tool (tool scope) is on for this session's repo: it no longer matches (`tools set to Always`) */
   toolAlways?: boolean;
+  /** #gui-net-guard (D9 §1): the `network`, `with net` and `refused` lines, placed right after `choice` */
+  network?: LedgerLine[];
+  /** D9 §9: a session's name by hsid (`written by <name>` on a file intake row) */
+  nameOf?: (hsid: string) => string;
+  /** D9 §6a: the repo has files waiting for review (the `written` line's quiet Review…) */
+  reviewable?: boolean;
 }
 
 /** Luna §4b: the group's lines, in order. A line with nothing to say is left out. */
@@ -386,7 +406,8 @@ export function ledgerGroup(o: OutsideSmall, x: LedgerOpts): LedgerLine[] {
     const noun = causeNoun(v.cause, v.src);
     const sub = v.via === 'subagent' ? ` · ${cleanName(v.subagentType) ?? 'a'} subagent` : '';
     const time = localHm(v.at);
-    return { kind: 'intake', index, time, noun, source: s.shown, sourceTitle: s.title, via: sub, name: `${noun} ${s.shown}${time ? ` at ${time}` : ''}, show what came in`, at: v.at };
+    const f = v.cause === 'inherited-file' ? fileVia(v, x.nameOf) : null;
+    return { kind: 'intake', index, time, noun, source: s.shown, sourceTitle: f ? f.title : s.title, via: f ? f.via : sub, name: `${noun} ${s.shown}${time ? ` at ${time}` : ''}, show what came in`, at: v.at };
   });
   const total = Math.max(o.intakes, x.full?.count ?? 0, o.first.length);
   if (total > Math.min(3, rows.length) && (total > 3 || rows.length < total)) {
@@ -394,25 +415,40 @@ export function ledgerGroup(o: OutsideSmall, x: LedgerOpts): LedgerLine[] {
     out.push({ kind: 'more', more: Math.max(0, total - rows.length), open, busy: x.loading });
   }
   const asks: string[] = [];
+  // Luna D9 §1b: at no network, the Paradigm read pass and the auto-work check pass come back and leave the list
+  const noNet = o.netGuard === 'on';
   if (!x.local) {
-    if (x.runMode === 'auto-work') asks.push('checks in auto-work');
+    if (x.runMode === 'auto-work' && !noNet) asks.push('checks in auto-work');
     if (x.runMode && x.runMode !== 'manual') asks.push('reads outside this folder');
     // Luna 824 §4b: the first-party read pass runs where the outside-read pass does (not in manual); tool-scope Always
     // rules never match on a session with outside text (Aegis 8.2.4 H3), in any mode
-    if (x.runMode && x.runMode !== 'manual' && x.paradigmReads) asks.push('Paradigm reads');
+    if (x.runMode && x.runMode !== 'manual' && x.paradigmReads && !noNet) asks.push('Paradigm reads');
     if (x.toolAlways) asks.push('tools set to Always');
   }
   if (asks.length) out.push({ kind: 'line', label: 'asks', value: asks.join(' · ') });
   out.push({ kind: 'line', label: 'Always', value: x.local ? 'tools that can’t be undone are paused for the model' : 'Touch ID or your password' });
   const cardsTotal = Math.max(o.cards, x.full ? Object.values(x.full.cardsByKind).reduce((a, b) => a + b, 0) : 0);
   if (cardsTotal > 0) out.push({ kind: 'line', label: 'cards', value: cardsWords(cardsTotal, x.full?.cardsByKind ?? {}), title: CARDS_TITLE });
-  if (x.full?.written.length) out.push({ kind: 'line', label: 'written', value: pathsCut(x.full.written), title: x.full.written.join('\n'), labelTitle: WRITTEN_TITLE });
-  else if (o.written > 0) out.push({ kind: 'line', label: 'written', value: `${o.written} ${o.written === 1 ? 'file' : 'files'}`, labelTitle: WRITTEN_TITLE });
+  const rv = x.reviewable ? { review: true } : {};
+  if (x.full?.written.length) out.push({ kind: 'line', label: 'written', value: pathsCut(x.full.written), title: x.full.written.join('\n'), labelTitle: WRITTEN_TITLE, ...rv });
+  else if (o.written > 0) out.push({ kind: 'line', label: 'written', value: `${o.written} ${o.written === 1 ? 'file' : 'files'}`, labelTitle: WRITTEN_TITLE, ...rv });
   if (x.full?.steers.length) out.push({ kind: 'line', label: 'steers', value: steersWords(x.full.steers), labelTitle: STEERS_TITLE });
   else if (o.steers > 0) out.push({ kind: 'line', label: 'steers', value: `${o.steers} ${o.steers === 1 ? 'write' : 'writes'}`, labelTitle: STEERS_TITLE });
   const c = choiceLine(o, x);
   if (c) out.push({ kind: 'line', label: 'choice', value: c });
+  if (x.network?.length) out.push(...x.network);
   return out;
+}
+
+/** Luna D9 §9: a file intake row's tail (`· written by <name>` or `· at start`) and its title. */
+function fileVia(v: IntakeView, nameOf?: (hsid: string) => string): { via: string; title: string } {
+  const s = v.src ?? {};
+  const name = s.fromHsid && nameOf ? nameOf(s.fromHsid) : null;
+  const how = s.via === 'Read' || s.via === 'Grep' ? s.via : s.via === 'Bash' ? 'a command' : s.via === 'paradigm' ? 'Paradigm' : null;
+  const hm = localHm(v.at);
+  const what = s.id ? 'an entry written after outside text' : 'a file written after outside text';
+  const title = `${what}${name ? `, by ${name}` : ''}${s.via === 'context' ? '; in this session’s starting context' : `; read here${hm ? ` at ${hm}` : ''}${how ? ` with ${how}` : ''}`}`;
+  return { via: s.via === 'context' ? ' · at start' : name ? ` · written by ${name}` : '', title };
 }
 
 /** Luna §4b: the choice line, or null (a loop's session or an earlier one's: no choice was asked). */

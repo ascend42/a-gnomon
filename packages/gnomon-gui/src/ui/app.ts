@@ -3888,7 +3888,7 @@ function outsideNow(hsid: string): OutsideSmall | null {
   if (!t) return null;
   const ins = sessionIntakes(hsid);
   const first = ins.length ? ins.slice(0, 3) : [{ cause: t.cause, at: t.at, ...(t.src ? { src: t.src } : {}) }];
-  return { since: first[0]?.at ?? t.at, intakes: Math.max(ins.length, 1), first, cards: 0, written: 0, steers: 0, choice: null, rewind: 'unavailable', rewindWhy: 'no-anchor', held: null };
+  return { since: first[0]?.at ?? t.at, intakes: Math.max(ins.length, 1), first, cards: 0, written: 0, steers: 0, choice: null, rewind: 'unavailable', rewindWhy: 'no-anchor', held: null, netGuard: null, contextMarks: 0 };
 }
 /** Luna 824 §3: when a live session waits on the outside-text choice, the hold's start (the card's raise), else null */
 function heldSince(hsid: string | null): string | null {

@@ -29,6 +29,7 @@ import { localHm, sheetClock } from './clock.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 import { repinFace } from './mcp-outside.js';
+import { F8_KEY, F8_LINE, F8_TITLE, NET_RUN_KEYS, REFUSED_NAME_TAIL, REPIN_KEYS, RESUME_CARD, resumeKeys, resumeKLine, resumeTitle, type NetRunFace, type ResumeKey } from './net-guard.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
 export const BIDI_LEGEND = Object.values(BIDI_GLYPHS).join(' ');
@@ -416,6 +417,29 @@ export interface CardView {
   outsideText?: OutsideTextView | null;
   /** #gui-checkpoint-review (Luna 824 §6): a session-reset card's short face in the pile */
   sessionReset?: { title: string; kLine: string } | null;
+  /** #gui-net-guard (Luna D9 §5): the failed-restart card's face (op netguard-resume) */
+  netGuardResume?: NetGuardResumeView | null;
+  /** #gui-net-guard (Luna D9 §3): a Run with network card's face from its verified net-run node */
+  netRun?: NetRunFace | null;
+  /** #gui-net-guard (Luna D9 §11): the highlight line when the session tried network and was refused */
+  refusedLine?: { text: string; title: string } | null;
+  /** one-click approving is armed (the Run with network card's presence line and key) */
+  armed?: boolean;
+}
+
+/** #gui-net-guard: what the failed-restart card's face needs beyond the kernel's lines (display only). */
+export interface NetGuardResumeView {
+  sessionName: string;
+  at: string | null;
+  why: string | null;
+  /** the rewind anchor's time (`Rewind to before 14:05`) and `back to <hh:mm>` */
+  anchorAt: string | null;
+  before: string;
+  /** the rewind is unavailable: W§2's row */
+  rewindGone: string | null;
+  /** a resume that didn't start: its reason */
+  resumeFailed: string | null;
+  busy: string | null;
 }
 
 /** #gui-outside-ledger: what the outside-text card's face needs beyond the kernel's lines (display only). */
@@ -1374,6 +1398,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   const { doc } = ctx;
   if (v.kind === 'outside-text' && v.outsideText) return renderOutsideTextCard(ctx, v, v.outsideText, block);
   if (v.kind === 'session-reset' && v.sessionReset) return renderSessionResetCard(ctx, v, v.sessionReset);
+  if (v.kind === 'netguard-resume' && v.netGuardResume) return renderNetGuardResumeCard(ctx, v, v.netGuardResume);
   // Aegis M1: root-capable = verified rows, ANY root-rows node (even a bad one), or a kind the table makes root
   const rootGated = v.rootRows !== undefined && (v.rootRows !== null || hasRootNode(block) || (ROOT_CLASS_BY_KIND[v.kind] ?? []).some((d) => v.decisions.includes(d)));
   const keys0 = v.decidable && v.decisions.length ? (rootGated ? rootSafeDecisions(v.kind, v.decisions, v.rootRows ?? null) : v.decisions) : [];
@@ -1416,6 +1441,12 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // #gui-session-flags (Luna 8.2.4 §1b): the kernel's taint line (only on a card taint changed) is a second k-line, after
   // any other; it never folds under details. Its "Always takes Touch ID" puts the cost on each Always choice key.
   const taintLine = loud ? null : (kernelTextLines(block).find(isTaintCardLine) ?? null);
+  // Luna D9 §7 (N9): the F8 line is a k-line after any other, plain ink, with an in-text Review key that decides nothing
+  const f8Line = loud ? null : (kernelTextLines(block).find((l) => F8_LINE.test(l)) ?? null);
+  // Luna D9 §3 (N3): the Run with network card's face from its verified net-run node
+  const nr = loud ? null : (v.netRun ?? null);
+  // Luna D9 §11 (N8): the refused-network highlight, directly under the title
+  const hl = loud ? null : (v.refusedLine ?? null);
   const alwaysCost = !!taintLine && taintLine.includes(TAINT_ALWAYS_WORDS);
   const raised0 = v.held ? `Allowing in ${Math.max(0, Math.ceil(v.held.seconds))} · say “${v.held.undo}”` : raisedLine(v.raisedAt, v.now ?? Date.now());
   const raised = wcWhy && !v.held ? `${raised0 ? `${raised0} · ` : ''}${wcWhy}` : raised0;
@@ -1426,7 +1457,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // Mika M6 (re-check): the kernel's 'Loosen to auto-work: <folder>' title shows the verb, then the folder in <code>;
   // the title stays one line, so the ellipsis falls on the folder, never on the verb (the full path is on the scope line)
   const loosenArg = !loud && !ct && v.kind === 'strictness' && title.startsWith(LOOSEN_AUTO_WORK_TITLE) ? title.slice(LOOSEN_AUTO_WORK_TITLE.length) : null;
-  const titleText = ct ? `${ct.verb}${ct.arg ? ` ${ct.arg}` : ''}` : loosenArg !== null ? `${LOOSEN_AUTO_WORK_VERB} ${loosenArg}` : title;
+  const titleText = nr ? 'Run with network' : ct ? `${ct.verb}${ct.arg ? ` ${ct.arg}` : ''}` : loosenArg !== null ? `${LOOSEN_AUTO_WORK_VERB} ${loosenArg}` : title;
   const capped = !!ct?.truncated;
   // #gui-mcp-servers (Mika 2026-10-23): turning on an MCP server signs only its decision row, so the face would say
   // nothing about the server; its kernel lines (what runs, where, the shell, fetch and repo warnings) ARE the decision,
@@ -1443,7 +1474,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // Mika: a brokered card with no scoped key drops the kernel's "Always: any call of …" line too
   const noAlwaysLine = brokered && !(scoped === 'tool' && keys.includes('always'));
   const shownBody0 = mcpFace ? withoutLines(body, (l) => l === kLine || l.startsWith('Allow takes the root key') || (!!hashLine && l === hashLine)) : body;
-  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!taintLine && l === taintLine) || (!!wcLine && l === wcLine) || (!!scopeLine && l === scopeLine) || (!!wcWhy && l === wcWhy));
+  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!taintLine && l === taintLine) || (!!wcLine && l === wcLine) || (!!scopeLine && l === scopeLine) || (!!wcWhy && l === wcWhy) || (!!f8Line && l === f8Line));
   // C6'b2-2: a destructive tool's key shows the kernel's Always line as its visible note: not twice
   const alwaysOnFace = scoped === 'tool' && keys.includes('always') && !!toolScope?.destructive && !!toolScope.alwaysLine;
   const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody1, (l) => l.startsWith('Always: any call of ')) : shownBody1;
@@ -1462,7 +1493,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   return h(
     doc,
     'section',
-    { class: `card kind-${v.kind.replace(/[^a-z0-9-]/g, '')}${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}${loud ? ' claim-mismatch' : ''}${failed ? ' failed' : ''}${v.held ? ' held' : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': `${v.kind} card` },
+    { class: `card kind-${v.kind.replace(/[^a-z0-9-]/g, '')}${nr ? ' net-run' : ''}${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}${loud ? ' claim-mismatch' : ''}${failed ? ' failed' : ''}${v.held ? ' held' : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': `${nr ? 'Run with network' : v.kind} card${hl ? REFUSED_NAME_TAIL : ''}` },
     h(
       doc,
       'header',
@@ -1479,15 +1510,18 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
       tag ? ' ' : null,
       tag ? h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag.text, tag.handle ? ' ' : null, tag.handle ? h(doc, 'span', { class: 'handle' }, tag.handle) : null) : null,
     ),
-    h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : loosenArg !== null ? [LOOSEN_AUTO_WORK_VERB, ' ', h(doc, 'code', { class: 'card-arg' }, loosenArg)] : [title])),
-    kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
+    h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(nr ? ['Run with network'] : ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : loosenArg !== null ? [LOOSEN_AUTO_WORK_VERB, ' ', h(doc, 'code', { class: 'card-arg' }, loosenArg)] : [title])),
+    hl ? h(doc, 'span', { class: 'k-line kernel-owned hl-line', title: hl.title }, h(doc, 'span', { class: 'hl-mark' }, hl.text)) : null,
+    nr ? h(doc, 'span', { class: 'k-line kernel-owned' }, nr.kLine) : kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
+    nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null) : null,
     taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
+    f8Line ? h(doc, 'span', { class: 'k-line kernel-owned f8-line', title: F8_TITLE }, f8Line, ' · ', h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': v.hsid ?? '' }, F8_KEY)) : null,
     capped ? h(doc, 'small', { class: 'meta card-arg-capped' }, `the command is longer than ${TITLE_ARG_MAX} characters: the kernel's card below`) : null,
     gitWarn ? h(doc, 'p', { class: 'card-warn kernel-owned' }, gitWarn) : null,
     // TD-2026-10-19-063: a claim-mismatch card's body (its red first line) is never collapsed; Aegis H1: nor a card
     // whose composed arg was capped (the kernel's body is then the whole command, visibly)
-    bodyShown ? bodyEl : null,
-    bodyShown ? moreEl : null,
+    bodyShown && !nr ? bodyEl : null,
+    bodyShown && !nr ? moreEl : null,
     raised ? h(doc, 'small', { class: `meta card-raised${v.held ? ' held-note kernel-owned' : ''}` }, raised) : null,
     ask ? renderAskPicker(doc, v.cardId, ask, v.askPicks ?? new Map()) : null,
     v.rootRows
@@ -1510,14 +1544,17 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
           ? h(doc, 'button', { class: `key key-always-fold${d === pri ? ' pri' : ''}`, type: 'button', 'data-always-fold': v.cardId, 'aria-expanded': String(!!v.alwaysOpen) }, `Always ${v.alwaysOpen ? '▴' : '▾'}`)
           : (() => {
               // Mika S2: a Resume card's keys say Resume · Keep paused; Mika S3: a plain Always on a card taint changed names its cost
-              const words = wc?.op === 'auto-work.resume' && RESUME_KEYS[d] ? RESUME_KEYS[d]! : d === 'always' && alwaysCost ? ALWAYS_TOUCH_ID : null;
-              return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(words ? { 'aria-label': words } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
+              // Luna D9 §10: the re-pin card's keys by op; §3: Run with network's Allow names what it does
+              const words = wc?.op === 'auto-work.resume' && RESUME_KEYS[d] ? RESUME_KEYS[d]! : repin && REPIN_KEYS[d] ? REPIN_KEYS[d]! : nr && d === 'allow' ? (v.armed ? NET_RUN_KEYS.allow : NET_RUN_KEYS.allowTouch) : nr && d === 'deny' ? NET_RUN_KEYS.deny : d === 'always' && alwaysCost ? ALWAYS_TOUCH_ID : null;
+              const name = nr && d === 'allow' ? NET_RUN_KEYS.allowName : words;
+              return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(name ? { 'aria-label': name } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
             })(),
       ),
       keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     ),
     scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped, alwaysCost) : null,
     gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, LOCAL_PRESENCE_LINE) : null,
+    nr && keys.length ? h(doc, 'div', { class: 'lt-presence' }, v.armed ? NET_RUN_KEYS.presence : NET_RUN_KEYS.presenceTouch) : null,
     // the contentHash line stays on every card: quiet, one line, the full hash in title=
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'details', { class: 'card-details' }, h(doc, 'summary', { class: 'meta' }, 'details'), h(doc, 'p', { class: 'meta card-who' }, who), hashLine ? h(doc, 'p', { class: 'meta card-hashes' }, hashLine) : null, bodyShown ? null : bodyEl, bodyShown ? null : moreEl),
@@ -1716,6 +1753,54 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
           refusedRow ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, refusedRow)) : null,
           ...k.keys.filter((x) => x.decision === 'checkpoint').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))))
       : null,
+    h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
+    h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
+    h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
+  );
+}
+
+/**
+ * Luna D9 §5 (N4): the failed-restart card (op netguard-resume). Head `◇ session · ■ <project> · restart · by gnomon`,
+ * tag `hand only`; title `<name> couldn't restart without network`; k-line `stopped <hh:mm> · <why>`; the body. Keys in
+ * the outside-text card's `always-choices` layout (one per row, its note visible, no ▾): Rewind (when offered),
+ * Restart from a checkpoint and Resume with network, equal (founder ruling: Resume is the kernel's main decision, so it
+ * is the filled key); then a quiet Leave it stopped. It never expires.
+ */
+function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResumeView): MiniEl {
+  const { doc } = ctx;
+  const keys = v.decidable ? resumeKeys(v.decisions, { anchorAt: o.anchorAt, before: o.before }) : [];
+  const idOf = (d: string): string => `ng-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${d}`;
+  const busyAttrs = (d: string): Record<string, string> => (o.busy ? (o.busy === d ? { 'aria-busy': 'true' } : { 'aria-disabled': 'true' }) : {});
+  const keyEl = (x: ResumeKey): MiniEl =>
+    h(doc, 'button', { class: `key key-words${x.decision === 'allow' ? ' pri' : x.decision === 'deny' ? ' quiet' : ''}`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': idOf(x.decision) } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (RESUME_CARD.busy[x.decision] ?? x.text) : x.text);
+  const noteEl = (x: ResumeKey): MiniEl => {
+    const n = h(doc, 'span', { class: 'always-note' }, x.note ?? '');
+    n.setAttribute('id', idOf(x.decision));
+    return n;
+  };
+  const rows = keys.filter((x) => x.decision !== 'deny');
+  const leave = keys.find((x) => x.decision === 'deny');
+  const title = resumeTitle(o.sessionName);
+  return h(
+    doc,
+    'section',
+    { class: `card kind-netguard-resume${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': 'restart card' },
+    h(doc, 'header', { class: 'card-head k', title: `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}` },
+      h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ',
+      v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
+      v.project ? ' · ' : null,
+      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
+      h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
+    h(doc, 'p', { class: 'card-title', title }, title),
+    h(doc, 'span', { class: 'k-line kernel-owned' }, resumeKLine(o.at, o.why)),
+    h(doc, 'div', { class: 'card-body kernel-owned' }, o.resumeFailed ? h(doc, 'p', { class: 'ot-lead' }, `The resumed session didn’t start: ${o.resumeFailed}. The session is still stopped.`) : null, h(doc, 'p', null, RESUME_CARD.body)),
+    keys.length
+      ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': 'how to go on' },
+          ...rows.filter((x) => x.decision === 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))),
+          o.rewindGone && !keys.some((x) => x.decision === 'rewind') ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, o.rewindGone)) : null,
+          ...rows.filter((x) => x.decision !== 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))))
+      : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
+    leave ? h(doc, 'div', { class: 'card-keys ng-leave' }, keyEl(leave)) : null,
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
     h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
