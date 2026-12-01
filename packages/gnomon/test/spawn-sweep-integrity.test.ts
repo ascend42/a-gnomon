@@ -18,6 +18,7 @@ import {
   ORPHAN_MAX,
   parseKillAnswers,
   prebuiltProcSource,
+  prebuiltSweepHelper,
   SWEEP_IDENTIFIER,
   SWEEP_REQUIREMENT,
   SWEEP_TEAM,
@@ -109,6 +110,17 @@ describe('#net-guard helper integrity (Aegis 824 H6)', () => {
 });
 
 describe('#net-guard helper dirs (Aegis 824 L5)', () => {
+  it('Addendum 2: the kernel only finds a prebuilt binary of the attributed source, executable (POSIX mode bits)', () => {
+    const d = tmp();
+    expect(prebuiltSweepHelper([d])).toBeNull();
+    fs.mkdirSync(path.join(d, 'native'));
+    fs.writeFileSync(path.join(d, 'native', 'gnomon-sweep-0000000000000000'), '', { mode: 0o755 }); // other source: never found
+    expect(prebuiltSweepHelper([d])).toBeNull();
+    fs.writeFileSync(path.join(d, 'native', sweepHelperName()), '', { mode: 0o644 }); // not executable
+    expect(prebuiltSweepHelper([d])).toBeNull();
+    fs.chmodSync(path.join(d, 'native', sweepHelperName()), 0o755);
+    expect(prebuiltSweepHelper([d])).toBe(path.join(d, 'native', sweepHelperName()));
+  });
   it('the execPath/dist fallback applies only in a SEA', () => {
     const url = pathToFileURL('/opt/g/dist/cli/kernel.js').href;
     expect(defaultHelperDirs(false, url, '/usr/local/bin/node')).toEqual(['/opt/g/dist/cli', '/opt/g/dist']);

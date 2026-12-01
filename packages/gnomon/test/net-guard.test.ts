@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeSpawnMarker, mcpHostsOf, netGuardBackend, netGuardContinueText, netGuardResumeLines, NETGUARD_FAIL_WORDS, PROVENANCE_ENV, sweepSpawn, webFetchHost, withProvenance } from '../src/kernel/supervisor/net-guard.js';
-import { SWEEP_HELPER_C, sweepHelperName, prebuiltSweepHelper, type ProcRow, type SpawnRecord } from '../src/platform/darwin/spawn-sweep.js';
+import { SWEEP_HELPER_C, type ProcRow, type SpawnRecord } from '../src/platform/darwin/spawn-sweep.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -83,16 +83,7 @@ describe('#net-guard helpers', () => {
     expect(netGuardResumeLines('no-init')[2]).toBe('Gnomon stopped the session so nothing would run with network after outside text came in. Nothing runs until you choose.');
   });
 
-  it('Addendum 2: the shipped helper source IS the attributed source; the kernel only finds a prebuilt binary of it', () => {
+  it('Addendum 2: the shipped helper source IS the attributed source (the prebuilt lookup, by exec bit, is in test/spawn-sweep-integrity.test.ts)', () => {
     expect(fs.readFileSync(path.resolve(__dirname, '..', 'src', 'platform', 'darwin', 'native', 'gnomon-sweep.c'), 'utf8')).toBe(SWEEP_HELPER_C);
-    const d = tmp();
-    expect(prebuiltSweepHelper([d])).toBeNull();
-    fs.mkdirSync(path.join(d, 'native'));
-    fs.writeFileSync(path.join(d, 'native', 'gnomon-sweep-0000000000000000'), '', { mode: 0o755 }); // other source: never found
-    expect(prebuiltSweepHelper([d])).toBeNull();
-    fs.writeFileSync(path.join(d, 'native', sweepHelperName()), '', { mode: 0o644 }); // not executable
-    expect(prebuiltSweepHelper([d])).toBeNull();
-    fs.chmodSync(path.join(d, 'native', sweepHelperName()), 0o755);
-    expect(prebuiltSweepHelper([d])).toBe(path.join(d, 'native', sweepHelperName()));
   });
 });
