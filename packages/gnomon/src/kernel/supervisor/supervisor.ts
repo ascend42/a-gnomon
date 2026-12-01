@@ -174,6 +174,22 @@ function bounded(m: Map<string, string>, k: string, v: string): void {
   m.set(k, v);
   while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value!);
 }
+/**
+ * Aegis 8.2.4 M2: the unresolved WebFetch/WebSearch tool_use ids live in their own map, which the toolNames FIFO never
+ * evicts (web calls are rare). Its own cap is a safety bound only: an id it drops before its result arrived is
+ * returned, and the caller taints the session for it (fail closed).
+ */
+export const WEB_USE_CAP = 256;
+function boundedWeb(m: Map<string, string>, k: string, v: string): Array<[string, string]> {
+  m.set(k, v);
+  const dropped: Array<[string, string]> = [];
+  while (m.size > WEB_USE_CAP) {
+    const first = m.entries().next().value!;
+    m.delete(first[0]);
+    dropped.push(first);
+  }
+  return dropped;
+}
 function boundedSet(m: Set<string>, k: string): void {
   m.add(k);
   while (m.size > TOOL_ID_CAP) m.delete(m.values().next().value!);
@@ -492,6 +508,8 @@ interface Session {
   pending: Map<string, PendingPermission>;
   /** Aegis detector: tool names by tool_use id (assistant messages) and the ids a can_use_tool request named — both bounded */
   toolNames: Map<string, string>;
+  /** Aegis 8.2.4 M2: unresolved web tool_use ids (never evicted by the toolNames FIFO; dropped past WEB_USE_CAP ⇒ taint) */
+  webUses: Map<string, string>;
   requested: Set<string>;
   /** item 3: ExitPlanMode tool_use input.plan by tool_use id (bounded TOOL_ID_CAP) and the last plan-file Write content (display only) */
   planUses: Map<string, string>;
@@ -1353,7 +1371,7 @@ export class SessionSupervisor {
       tracked = true;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
       };
@@ -1625,6 +1643,10 @@ export class SessionSupervisor {
       case 'message':
         for (const t of ev.toolUses) {
           if (t.id !== null) bounded(s.toolNames, t.id, t.name);
+          // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
+          if (t.id !== null && taintCauseOf(t.name) !== null) {
+            for (const [id, name] of boundedWeb(s.webUses, t.id, t.name)) await this.#taint(s, taintCauseOf(name)!, { tool: name, toolUseId: id });
+          }
           // item 3: plan text for an ExitPlanMode request that arrives with input:{} (2.1.302) — display only, bounded
           const inp = t.input !== null && typeof t.input === 'object' && !Array.isArray(t.input) ? (t.input as Record<string, unknown>) : null;
           if (!inp) continue;
@@ -1689,7 +1711,9 @@ export class SessionSupervisor {
         // #session-taint: a WebFetch/WebSearch result (a subagent's too: no parent filter) taints before the next line is
         // handled (FIFO), unless Claude reports the call rejected; an error result counts (its body can carry page text)
         for (const r of ev.toolResults) {
-          const tool = s.toolNames.get(r.toolUseId);
+          // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
+          const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
+          s.webUses.delete(r.toolUseId);
           const cause = taintCauseOf(tool);
           if (cause !== null && resultTaints(tool, r.decision)) await this.#taint(s, cause, { tool: tool!, toolUseId: r.toolUseId });
         }

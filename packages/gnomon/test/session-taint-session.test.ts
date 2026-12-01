@@ -16,7 +16,7 @@ import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { planResume, resumeAfterUpgrade, type ResumeRow } from '../src/kernel/supervisor/resume.js';
-import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
+import { SessionSupervisor, TOOL_ID_CAP, WEB_USE_CAP } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
@@ -104,7 +104,7 @@ const toolResult = (id: string, o: { parent?: string | null; reject?: boolean; e
 const req = (id: string, tool: string, input: Record<string, unknown>) => ({ request: { id, tool, input } });
 const write = (id: string) => req(id, 'Write', { file_path: path.join(w.cwd, `${id}.txt`), content: 'x' });
 
-describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..08)', () => {
+describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..09)', () => {
   it('G-TNT-01: a WebFetch result taints the session with exactly one row, written before the next decision; status says tainted', async () => {
     const r = rig();
     const s = await r.open([toolUse('toolu_w1', 'WebFetch'), toolResult('toolu_w1'), toolUse('toolu_w2', 'WebFetch'), toolResult('toolu_w2', { error: true }), write('req-1')]);
@@ -115,6 +115,24 @@ describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..08)', (
     // ordering: the row precedes the card the next request raised
     expect(r.rows.indexOf(rows[0]!)).toBeLessThan(r.rows.findIndex((x) => x.kind === 'approval.request'));
     expect(r.statusOf(s.hsid)).toMatchObject({ tainted: { cause: 'web-fetch', at: expect.any(String) } });
+  }, 30_000);
+
+  it('G-TNT-09 (Aegis 8.2.4 M2): a WebFetch id the tool-name FIFO evicts before its result still taints; past the web cap an unresolved id taints at once (fail closed)', async () => {
+    // one assistant line with more tool uses than the FIFO holds (a large subagent burst)
+    const burst = (prefix: string, n: number, name: string) => ({ line: { type: 'assistant', message: { id: `msg_${prefix}`, role: 'assistant', model: 'claude-haiku', content: Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `${prefix}_${i}`, name, input: {} })) }, parent_tool_use_id: null } });
+    const r = rig();
+    const s = await r.open([toolUse('toolu_wf', 'WebFetch'), burst('toolu_b', TOOL_ID_CAP + 8, 'Grep'), toolResult('toolu_wf'), write('req-9')]);
+    expect(await waitFor(() => r.pending().length === 1)).toBe(true);
+    expect(r.of('session.tainted', s.hsid).map((x) => x.payload)).toEqual([expect.objectContaining({ cause: 'web-fetch', toolUseId: 'toolu_wf' })]);
+  }, 30_000);
+
+  it('G-TNT-09 (Aegis 8.2.4 M2): past the web cap, an unresolved web id the map drops taints at once (fail closed)', async () => {
+    const burst = (prefix: string, n: number, name: string) => ({ line: { type: 'assistant', message: { id: `msg_${prefix}`, role: 'assistant', model: 'claude-haiku', content: Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `${prefix}_${i}`, name, input: {} })) }, parent_tool_use_id: null } });
+    // no result ever arrives: the web map's own bound drops the oldest unresolved id, and that taints
+    const q = rig();
+    const t = await q.open([burst('toolu_ws', WEB_USE_CAP + 1, 'WebSearch'), write('req-10')]);
+    expect(await waitFor(() => q.pending().length === 1)).toBe(true);
+    expect(q.of('session.tainted', t.hsid).map((x) => x.payload)).toEqual([expect.objectContaining({ cause: 'web-search', toolUseId: 'toolu_ws_0' })]);
   }, 30_000);
 
   it('G-TNT-02: a rejected WebFetch (no content) does not taint', async () => {
