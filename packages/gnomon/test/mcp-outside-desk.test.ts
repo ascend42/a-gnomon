@@ -116,6 +116,17 @@ describe('G-TNT-11 #mcp-outside desk request', () => {
     expect(w.rows.at(-1)!.payload).toEqual({ id: ID, outside: 'unknown', why: 'text-changed' });
   });
 
+  it('status.mcp rows carry outside{mark, why?, listed} from the book (the GUI mark row)', async () => {
+    const w = setup();
+    const row = () => ((w.m.status().servers as Array<Record<string, unknown>>).find((r) => r.id === ID)!.outside);
+    expect(row()).toEqual({ mark: 'unknown', listed: true });
+    await w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' });
+    w.raised[0]!.prepare('allow');
+    await w.raised[0]!.effect('allow');
+    expect(row()).toEqual({ mark: 'no', why: 'human', listed: true });
+    expect(setup({ unlisted: true }).m.status().servers).toEqual(expect.arrayContaining([expect.objectContaining({ id: ID, outside: { mark: 'unknown', listed: false } })]));
+  });
+
   it('a server that changed while the card was open is refused before the presence prompt', async () => {
     const w = setup();
     await w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' });

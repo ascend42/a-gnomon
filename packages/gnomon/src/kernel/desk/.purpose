@@ -415,6 +415,9 @@ components:
       folded from KERNEL-signed mcp.outside.mark rows like TrustBook
       (OutsideBook; a forged row widens nothing, a row back to unknown from any
       kernel-principal key narrows). Unknown by default; unknown and yes taint.
+      status.mcp server rows carry outside{mark, why?, listed} from the book
+      (McpServers #outsideRow; the GUI's mark row reads it; no `at`: the book
+      keeps seqs, not times).
       A no (local-only) mark is the human's, from request.mcp.outside{id,
       op:'mark'}: ONE grant card (root key and FRESH presence, hand-only,
       attended, never standing; one open card per server), and binds {id,

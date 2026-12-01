@@ -937,7 +937,7 @@ export class McpServers {
     const state = (d: McpServerDecl) => {
       const hash = declHash(d, key);
       const mine = store.enabled.filter((e) => e.id === d.id);
-      return { ...mcpServerRow(d), autoAllowed: autoAllowRules(this.#o.userHome, d.sessionName), on: { all: mine.some((e) => e.scope === 'all' && e.launchHash === hash), repos: mine.filter((e) => e.scope !== 'all' && e.launchHash === hash).map((e) => (e.scope as { repo: string }).repo) }, changed: mine.some((e) => e.launchHash !== hash), trust: this.#trustRow(d, hash, mine.some((e) => e.launchHash === hash)) };
+      return { ...mcpServerRow(d), autoAllowed: autoAllowRules(this.#o.userHome, d.sessionName), on: { all: mine.some((e) => e.scope === 'all' && e.launchHash === hash), repos: mine.filter((e) => e.scope !== 'all' && e.launchHash === hash).map((e) => (e.scope as { repo: string }).repo) }, changed: mine.some((e) => e.launchHash !== hash), trust: this.#trustRow(d, hash, mine.some((e) => e.launchHash === hash)), ...this.#outsideRow(d) };
     };
     const live = new Map<string, string[]>();
     for (const l of this.#o.liveRepos?.() ?? []) {
@@ -961,6 +961,19 @@ export class McpServers {
       skips: [...this.#skips.values()],
       ...(this.#skips.size ? { skipped: [...this.#skips.values()].at(-1) } : {}),
     };
+  }
+
+  /**
+   * #mcp-outside (Luna 824 §8a, for the GUI's mark row): a server row's `outside{mark, why?, listed}` from the McpOutside
+   * book. mark yes | no | unknown is the book's live answer (a mismatched `no` reads unknown, as a session sees it); why
+   * is `human` on a live mark; listed says the kernel has listed its tools since it started (a mark binds to a listing).
+   * The book keeps row seqs, not times, so `at` is left out. Absent when the kernel has no book.
+   */
+  #outsideRow(d: McpServerDecl): { outside?: { mark: 'yes' | 'no' | 'unknown'; why?: string; listed: boolean } } {
+    const book = this.#o.outside;
+    if (!book) return {};
+    const mark = book.outsideOf(d.id);
+    return { outside: { mark, ...(mark === 'no' ? { why: 'human' } : {}), listed: !!this.#o.listedOf?.(d.id) } };
   }
 
   /**
