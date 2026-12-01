@@ -62,6 +62,21 @@
  * fail closed if the check cannot be made), and a session's children inherit
  * the profile. Residual: a copy renamed in BOTH bundle and executable needs an
  * edited Info.plist, which breaks the signature.
+ * 8.2.4 D4 chunk D2 (#net-guard, arky-d4-plan §2d + Addendum 1, 2, 5): with
+ * `guard`, the GUARDED variant appends, after the network lines and before the
+ * credential and helper denies (last match wins):
+ *   - `(deny network-outbound)`: IP, UDP and every unix socket (DNS through
+ *     mDNSResponder, docker.sock, …);
+ *   - `(allow network-outbound (remote ip "localhost:<proxyPort>"))` and the
+ *     kernel unix socket by realpath (plus `allowUnix`, empty by default);
+ *   - a BLANKET `(deny network-bind (local ip "*:*"))` with no allow
+ *     (p-guard-sbpl: SBPL's `localhost` on network-bind also admits 0.0.0.0);
+ *   - `(deny mach-lookup (global-name "com.apple.nsurlsessiond"))` (the
+ *     background-URL-session route; p-netguard: Claude runs with it).
+ * The per-spawn marker (`guard.markerPath`, or `x.spawnMarker` on an un-guarded
+ * profile) is denied `file-read-data`, so the unsandboxed kernel can name this
+ * spawn's processes with sandbox_check (platform/darwin/spawn-sweep.ts); it is
+ * rendered last-but-helper so no allow re-opens it.
  * Not realised here (reported by sessionDenyCoverage): the helper's XPC
  * service name (`ipc:helper-service` — no XPC service yet).
  */
@@ -69,7 +84,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { realpathLoose, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 
-export const SESSION_PROFILE_VERSION = 11; // 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
+export const SESSION_PROFILE_VERSION = 12; // 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
 
 /** macOS major from which a relocated Apple platform binary is SIGKILLed (launch constraints; observed 15 yes, 14 no). */
 export const COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS = 15;
@@ -123,6 +138,36 @@ export interface DarwinSessionExtras {
   roots: readonly string[];
   /** Aegis round 3 H: the ssh-agent sockets the daemon's env names (SSH_AUTH_SOCK), denied by path beside the known ones */
   agentSockets?: readonly string[];
+  /** #net-guard: this spawn's marker file (EXISTING; sandbox_check answers 1 for a missing path too), read-denied so the sweep can name the spawn's processes */
+  spawnMarker?: string;
+}
+
+/** #net-guard (arky-d4-plan §2d): the guarded variant's inputs. */
+export interface SessionGuard {
+  /** the session's egress proxy port on 127.0.0.1 */
+  proxyPort: number;
+  /** the kernel's unix socket (GNOMON_SOCK), realpath'd here */
+  kernelSock: string;
+  /** this spawn's marker file (see DarwinSessionExtras.spawnMarker); required on a guarded spawn */
+  markerPath: string;
+  /** further unix sockets the guarded session may connect to (p-netguard: none needed) */
+  allowUnix?: readonly string[];
+}
+
+/** The mach service the guarded profile denies (the background URL session daemon fetches outside the sandbox). */
+export const GUARD_DENIED_MACH_SERVICES = Object.freeze(['com.apple.nsurlsessiond']);
+
+/** #net-guard: the guarded rules (rendered after the network lines, before the credential and helper denies). */
+export function guardSbpl(g: SessionGuard): string[] {
+  if (!Number.isInteger(g.proxyPort) || g.proxyPort <= 0 || g.proxyPort > 65535) throw new SbplError(`guard proxy port not a port: ${String(g.proxyPort)}`);
+  const unix = [...new Set([g.kernelSock, ...(g.allowUnix ?? [])].map(realpathLoose))];
+  return [
+    '(deny network-outbound)',
+    `(allow network-outbound (remote ip "localhost:${g.proxyPort}"))`,
+    ...unix.map((u) => `(allow network-outbound (remote unix-socket (path-literal ${q(u)})))`),
+    '(deny network-bind (local ip "*:*"))',
+    `(deny mach-lookup ${GUARD_DENIED_MACH_SERVICES.map((n) => `(global-name ${q(n)})`).join(' ')})`,
+  ];
 }
 
 /**
@@ -244,12 +289,14 @@ export function extraGitDenies(roots: readonly string[]): { filters: string[]; p
   return { filters: [...new Set(filters)], paths: [...new Set(paths)] };
 }
 
-export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras): string {
+export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras, guard?: SessionGuard): string {
+  if (guard && !guard.markerPath) throw new SbplError('a guarded profile needs its spawn marker');
+  const marker = guard ? guard.markerPath : x.spawnMarker;
   const git = extraGitDenies(x.roots);
   const screenDirs = [path.join(x.tmpdir, '.screen'), '/private/tmp/screens', path.join(x.home, '.screen')].map(realpathLoose);
   const launchers = DARWIN_LAUNCHERS.map(realpathLoose);
   const lines = [
-    `;; gnomon session profile v${SESSION_PROFILE_VERSION} (spec §15.5) — generated from ${policy.schemaVersion}, every path realpath'd`,
+    `;; gnomon session profile v${SESSION_PROFILE_VERSION}${guard ? ' guarded' : ''} (spec §15.5) — generated from ${policy.schemaVersion}, every path realpath'd`,
     '(version 1)',
     '(allow default)',
   ];
@@ -288,8 +335,13 @@ export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras
   if (classes.has('media:microphone')) lines.push('(deny device-microphone)');
   if (classes.has('media:camera')) lines.push('(deny device-camera)');
   if (policy.launchers === 'deny' || classes.has('launchers') || classes.has('service-manager')) lines.push(`(deny process-exec ${launchers.map((l) => `(literal ${q(l)})`).join(' ')})`);
+  // #net-guard: the guarded rules after every network line above (last match wins), before the credential denies
+  if (guard) lines.push(...guardSbpl(guard));
   // Aegis round 3 H: no use of the human's ssh agents or keychain helper
   lines.push(...credentialUseDenySbpl(x));
+  // #net-guard: the per-spawn marker, after every read allow (no later allow re-opens it). The realpath is the path the
+  // kernel's sandbox_check asks about, so both sides name the same file
+  if (marker) lines.push(`(deny file-read-data (literal ${q(realpathLoose(marker))}))`);
   // M5: last, so no later allow can re-open it
   lines.push(...helperDenySbpl());
   lines.push('');

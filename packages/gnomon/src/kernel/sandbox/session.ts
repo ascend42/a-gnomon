@@ -24,7 +24,7 @@ import { existsSync } from 'node:fs';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import type { SessionPolicy } from '../manifest/policy.js';
 import { SESSION_DENY_REALISATION, type DenyPlatform } from '../../platform/session-denies.js';
-import { SbplError, sessionProfileSbpl, SESSION_SANDBOX_MIN_MACOS, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
+import { SbplError, sessionProfileSbpl, SESSION_SANDBOX_MIN_MACOS, type DarwinSessionExtras, type SessionGuard } from '../../platform/darwin/session-sbpl.js';
 import { darwinMacosMajor, darwinSipEnabled, type MacosProbe, type SipProbe } from '../../platform/darwin/macos.js';
 import { sessionSidFor, win32SessionPlan } from '../../platform/win32/session-sandbox.js';
 
@@ -36,6 +36,8 @@ export interface SessionLaunchInput {
   extras: DarwinSessionExtras;
   /** the session's hsid (win32: its own restricting SID, sessionSidFor) */
   hsid?: string;
+  /** #net-guard (8.2.4 D4): render the GUARDED variant (darwin only; win32 refuses `sandbox-unavailable`) */
+  guard?: SessionGuard;
 }
 
 export interface SessionLaunchPlan {
@@ -46,6 +48,8 @@ export interface SessionLaunchPlan {
   profileHash: string;
   /** what this launch could not deny (Aegis M1, PR #52): logged on the session.sandbox row, never dropped */
   partial?: readonly string[];
+  /** #net-guard: the network class of this launch — `full` only for a guarded darwin launch (egress through the session proxy) */
+  network?: 'full' | 'partial';
 }
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -93,7 +97,7 @@ function darwinSession(i: SessionLaunchInput, probe?: MacosProbe, sip?: SipProbe
   if (!existsSync(SANDBOX_EXEC)) throw new LifecycleRefusal('sandbox-unavailable', `${SANDBOX_EXEC} is missing`, { profile: 'session' });
   let profile: string;
   try {
-    profile = sessionProfileSbpl(i.policy, i.extras);
+    profile = sessionProfileSbpl(i.policy, i.extras, i.guard);
   } catch (err) {
     if (err instanceof SbplError) throw new LifecycleRefusal('sandbox-unavailable', err.message, { profile: 'session' });
     throw err;
@@ -101,9 +105,12 @@ function darwinSession(i: SessionLaunchInput, probe?: MacosProbe, sip?: SipProbe
   return {
     command: SANDBOX_EXEC,
     args: ['-p', profile, i.binaryReal, ...i.argv],
-    // Aegis round 2 M6: network egress is open (only the endpoint port is denied) until the 8.1 egress proxy: partial, said so
+    // Aegis round 2 M6: network egress is open (only the endpoint port is denied) on an un-guarded launch: partial, said so.
+    // #net-guard: a GUARDED launch reaches only the session egress proxy and the kernel socket, so its network class is
+    // full and NETWORK_EGRESS_PARTIAL is dropped; the keychain residual stays (the plan stays `partial` overall)
     sandbox: 'partial',
-    partial: [NETWORK_EGRESS_PARTIAL, KEYCHAIN_TOKEN_PARTIAL],
+    partial: i.guard ? [KEYCHAIN_TOKEN_PARTIAL] : [NETWORK_EGRESS_PARTIAL, KEYCHAIN_TOKEN_PARTIAL],
+    network: i.guard ? 'full' : 'partial',
     profile,
     profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
   };
@@ -117,6 +124,7 @@ export const KEYCHAIN_TOKEN_PARTIAL = 'credentials:keychain a gh token in the lo
 
 /** win32 (W5): Low integrity + a restricted token + session-SID ACEs + a private desktop (platform/win32/session-sandbox.ts). */
 function win32Session(i: SessionLaunchInput): SessionLaunchPlan {
+  if (i.guard) throw new LifecycleRefusal('sandbox-unavailable', 'no guarded session profile on win32 (#net-guard is darwin-only in 8.2.4)', { profile: 'session-guarded' });
   if (!i.hsid) throw new LifecycleRefusal('sandbox-unavailable', 'a win32 session launch needs its hsid (its own SID)', { profile: 'session' });
   const p = win32SessionPlan({ policy: i.policy, roots: i.extras.roots, tempDir: i.extras.tmpdir, sessionSid: sessionSidFor(i.hsid), binaryReal: i.binaryReal, argv: i.argv });
   return { command: p.command, args: p.args, sandbox: p.sandbox, profile: p.profile, profileHash: p.profileHash, partial: p.partial };

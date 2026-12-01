@@ -17,7 +17,7 @@ describe('PERSISTENCE_PATHS pins Aegis\'s list (8.2.4 B0)', () => {
     expect(new Set(rels).size).toBe(rels.length);
     for (const r of rels) expect(r === '' || r.startsWith('/') || r.split('/').includes('..')).toBe(false);
   });
-  it('the session profile moved to v11 with the list', () => {
-    expect(SESSION_PROFILE_VERSION).toBe(11);
+  it('the session profile moved to v11 with the list (v12 since: the 8.2.4 D4 guarded variant)', () => {
+    expect(SESSION_PROFILE_VERSION).toBeGreaterThanOrEqual(11);
   });
 });
