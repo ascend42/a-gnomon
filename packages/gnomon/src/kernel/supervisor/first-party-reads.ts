@@ -54,6 +54,18 @@ export function mcpOpOf(input: unknown): string | null {
   return isObj(input) && typeof input.op === 'string' ? input.op : null;
 }
 
+/**
+ * Aegis 8.2.4 H3(b): is this first-party call an explicit session-recovery read (paradigm_session recover, or a
+ * handoff op), which brings back what a checkpoint or handoff write left? The caller has already set writes aside.
+ */
+export function recoveryReadOf(tool: string, input: unknown): boolean {
+  if (!tool.startsWith(FIRST_PARTY_TOOL_PREFIX)) return false;
+  const name = tool.slice(FIRST_PARTY_TOOL_PREFIX.length);
+  const op = mcpOpOf(input);
+  if (/^paradigm_handoff([._]|$)/.test(name) || /^paradigm_session[._](recover|handoff)/.test(name)) return true;
+  return name === 'paradigm_session' && op !== null && /^(recover|handoff)/.test(op);
+}
+
 /** (a) Does this call pass as a first-party Paradigm read? `firstParty` = the session's `paradigm` server is the kernel's own. */
 export function firstPartyReadPass(tool: string, input: unknown, firstParty: boolean): boolean {
   if (!firstParty || !tool.startsWith(FIRST_PARTY_TOOL_PREFIX)) return false;

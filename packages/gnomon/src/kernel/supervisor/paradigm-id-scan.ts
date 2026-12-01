@@ -95,7 +95,7 @@ export function idUnknownOp(op: string): boolean {
 /** The log kinds foldParadigmMarks reads. */
 export const PARADIGM_MARK_FOLD_KINDS: readonly string[] = Object.freeze(['paradigm.written', 'paradigm.reviewed']);
 
-export interface ParadigmWrite { op: string; hsid: string; at: string; repo: string | null }
+export interface ParadigmWrite { op: string; hsid: string; at: string; repo: string | null; /** recovery writes only: the written id, when the row named one */ id?: string }
 
 export interface ParadigmMarks {
   /** live tainted ids → the write that made them */
@@ -115,7 +115,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof
 export function foldParadigmMarks(rows: Iterable<MarkLogRow>, o: { kernelPrincipal?: string; repoOf?: (hsid: string) => string | null } = {}): ParadigmMarks {
   const ids = new Map<string, ParadigmWrite>();
   let unknown: ParadigmWrite[] = [];
-  let recovery: Array<ParadigmWrite & { id: string | null }> = [];
+  let recovery: Array<Omit<ParadigmWrite, 'id'> & { id: string | null }> = [];
   for (const r of rows) {
     if (o.kernelPrincipal !== undefined && r.principal !== undefined && r.principal !== o.kernelPrincipal) continue;
     const p = r.payload;
@@ -135,7 +135,7 @@ export function foldParadigmMarks(rows: Iterable<MarkLogRow>, o: { kernelPrincip
       recovery = recovery.filter((u) => (u.id === null ? !(u.hsid === id && u.op === p.op) : u.id !== id));
     }
   }
-  return { ids, unknown, recovery: recovery.map(({ id: _id, ...w }) => w) };
+  return { ids, unknown, recovery: recovery.map(({ id, ...w }) => (id !== null ? { ...w, id } : w)) };
 }
 
 /** Does any live mark in this repo steer Paradigm (a consumed path, or an id-unknown write placed here or nowhere)? */

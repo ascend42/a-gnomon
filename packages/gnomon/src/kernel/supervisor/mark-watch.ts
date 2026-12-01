@@ -235,7 +235,7 @@ export class MarkWatch {
     const fm = this.#load();
     if (fm.all().length > 0) return true;
     const pm = this.#pmarks();
-    return pm.ids.size > 0 || pm.unknown.length > 0;
+    return pm.ids.size > 0 || pm.unknown.length > 0 || pm.recovery.length > 0;
   }
 
   /** §4b Read (and a Bash reader's operand): the live mark a read of `abs` brings back, or null. */
@@ -296,6 +296,15 @@ export class MarkWatch {
       return { repo: w.repo ?? sessionRepo, op: w.op, id, ...(w.hsid ? { fromHsid: w.hsid } : {}) };
     }
     return null;
+  }
+
+  /**
+   * Aegis 8.2.4 H3(b): the live tainted checkpoint or handoff write an explicit recover / handoff read in this repo
+   * brings back (placed here or unplaced), as a Paradigm hit: its id, else its writer's hsid (the review handle).
+   */
+  recoveryHit(repo: string): ParadigmIdHit | null {
+    const w = this.#pmarks().recovery.find((x) => x.repo === null || x.repo === repo);
+    return w ? { repo: w.repo ?? repo, op: w.op, id: w.id ?? w.hsid, ...(w.hsid ? { fromHsid: w.hsid } : {}) } : null;
   }
 
   /** §4b auto-recovery: a live tainted checkpoint or handoff write placed in this repo (or unplaced). */

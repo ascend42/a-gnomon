@@ -157,7 +157,7 @@ import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, 
 import { autoAllowRules, FIRST_PARTY_PARADIGM_NAME, serversWithoutUserAllow, taintedAskRules } from '../desk/mcp-servers.js';
 import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type SinceGit } from './rewind.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
-import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
+import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass, recoveryReadOf } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
 import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
@@ -2565,6 +2565,11 @@ export class SessionSupervisor {
       }
       // a first-party Paradigm read (a write's result is a write, recorded above; never a read check)
       if (paradigmWriteOf(tool, input)) return null;
+      // Aegis 8.2.4 H3(b): an explicit recover / handoff read with a live tainted recovery write in this repo
+      if (recoveryReadOf(tool, input)) {
+        const rh = this.#marks.recoveryHit(repo);
+        if (rh) return { ...rh, via: 'paradigm' };
+      }
       const h = this.#marks.paradigmHit(r.text ?? '', repo);
       return h ? { ...h, via: 'paradigm' } : null;
     } catch (err) {

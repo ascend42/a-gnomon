@@ -1053,6 +1053,12 @@ components:
       first, then any live id named in the text (ids are global). An id hit
       (MarkWatch.paradigmHit: ParadigmIdHit) is the intake src{op, id,
       via:'paradigm'} (fileSrcOf; 8.2.4 gaps), never a faked .paradigm path.
+      Aegis 8.2.4 H3(b): a live recovery write keeps its id when it has one;
+      an explicit recover or handoff read (first-party-reads recoveryReadOf)
+      with one live in the repo (MarkWatch.recoveryHit) taints
+      inherited-file via paradigm, src{op, id: the id else the writer's hsid}
+      (G-TNT-64). Part (a), recover returning nothing under
+      PARADIGM_AUTO_RECOVERY=0, is paradigm-mcp's (the other fixer).
     path: src/kernel/supervisor/paradigm-id-scan.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -1060,6 +1066,7 @@ components:
     gates: ['^file-review-gate']
     tests:
       - test/paradigm-id-scan.test.ts
+      - test/file-marks-session.test.ts
   git-sweep:
     description: >-
       A git call past its bound is killed (the kernel's own child) and recorded as
