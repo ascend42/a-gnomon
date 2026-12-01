@@ -3089,6 +3089,11 @@ export class SessionSupervisor {
   }
 
   /** The local lane config new opens use (undefined = none). */
+  /** #mcp-outside (mark needs a listing): list one stdio server under the local lane's server profile (throws on failure) */
+  listForMark(srv: LocalMcpServer): Promise<void> {
+    return this.#local.listForMark(srv);
+  }
+
   localConfig(): LocalLaneConfig | undefined {
     return this.#local.config();
   }

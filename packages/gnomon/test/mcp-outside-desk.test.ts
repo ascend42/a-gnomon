@@ -38,7 +38,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 type Raised = { kind: string; cardId: string; handOnly?: boolean; attended?: boolean; detail: Record<string, unknown>; lines: string[]; prepare: (d: string) => unknown; effect: (d: string, ctx?: unknown) => Promise<void> };
 
-function setup() {
+function setup(o: { unlisted?: boolean; listForMark?: (srv: Record<string, unknown>, list: () => void) => Promise<void> } = {}) {
   const userHome = tmp('tnt-user-');
   const repo = tmp('tnt-repo-');
   const home = tmp('tnt-home-');
@@ -52,6 +52,7 @@ function setup() {
   // the kernel's newest listing of neurons (mutable: a test changes its words)
   const listing = { instructions: 'Use me for notes.' as string | null, tools: TOOLS as Array<Record<string, unknown>> };
   const listed = () => ({ id: ID, label: 'neurons', launchHash: hashOf('neurons'), pluginVersion: null, toolsHash: `sha256:${'0'.repeat(64)}`, textHash: textHashOf(listing.instructions, listing.tools), at: 0, key: 'k', tools: listing.tools, instructions: listing.instructions });
+  let have = !o.unlisted;
   const raised: Raised[] = [];
   const decided = new Set<string>();
   const broker = { raise: async (i: Raised) => (raised.push(i), { cardId: i.cardId }), card: (id: string) => ({ state: raised.some((r) => r.cardId === id) && !decided.has(id) ? 'pending' : 'gone' }) };
@@ -75,7 +76,8 @@ function setup() {
     firstParty: () => ({ available: false, why: 'none' }),
     platform: 'darwin',
     emit: (e) => events.push(e),
-    listedOf: (id) => (id === ID ? listed() : null),
+    listedOf: (id) => (id === ID && have ? listed() : null),
+    ...(o.listForMark ? { listForMark: (srv: never) => o.listForMark!(srv, () => void (have = true)) } : {}),
     pinChanged: async (r) => void pinRows.push(r),
     kernelPrincipal: 'k:kernel',
     outside,
@@ -177,5 +179,37 @@ describe('G-TNT-13 #mcp-instructions-pin at compose', () => {
     expect(r.skipped.filter((s) => s.why === 'text-changed')).toEqual([]);
     expect(readMcpServersStore(w.home).pins?.['user::linear']).toBeUndefined();
     expect(w.outside.outsideOf('user::linear')).toBe('unknown');
+  });
+});
+
+describe('G-TNT-27 #mcp-outside: mark needs a listing, so the desk lists the server itself', () => {
+  it('an unlisted stdio server is listed through listForMark (the user server, its launch hash), pinned, then carded', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const w = setup({ unlisted: true, listForMark: async (srv, list) => void (seen.push(srv), list()) });
+    const r = (await w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })) as { pending: boolean };
+    expect(r.pending).toBe(true);
+    expect(seen).toEqual([expect.objectContaining({ id: ID, transport: 'stdio', trust: 'enabled', launchHash: expect.stringMatching(/./), args: ['/x/main.js'] })]);
+    expect(w.raised).toHaveLength(1);
+    expect(w.raised[0]!.detail).toMatchObject({ textHash: textHashOf(w.listing.instructions, w.listing.tools) });
+    expect(w.m.pinOf(ID)).toBe(textHashOf(w.listing.instructions, w.listing.tools)); // that listing is pinned as well
+    expect(w.events).toContainEqual(expect.objectContaining({ event: 'mcp.outside.listed', id: ID }));
+  });
+
+  it('fails closed: a listing that throws, or none at all, stays not-listed and raises no card', async () => {
+    const a = setup({ unlisted: true, listForMark: async () => Promise.reject(new Error('sandbox refused')) });
+    await expect(a.m.request(a.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })).rejects.toMatchObject({ refusal: { data: expect.objectContaining({ why: 'not-listed' }) } });
+    expect(a.raised).toHaveLength(0);
+    const b = setup({ unlisted: true, listForMark: async () => undefined }); // ran but produced no listing
+    await expect(b.m.request(b.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })).rejects.toMatchObject({ refusal: { data: expect.objectContaining({ why: 'not-listed' }) } });
+    const c = setup({ unlisted: true }); // no lister wired
+    await expect(c.m.request(c.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })).rejects.toMatchObject({ refusal: { data: expect.objectContaining({ why: 'not-listed' }) } });
+    expect(b.raised.length + c.raised.length).toBe(0);
+  });
+
+  it('a listing whose text differs from the pin is held (changed), never marked', async () => {
+    const w = setup({ unlisted: true, listForMark: async (_s, list) => list() });
+    writeMcpServersStore(w.home, { ...readMcpServersStore(w.home), pins: { [ID]: `sha256:${'1'.repeat(64)}` } });
+    await expect(w.m.request(w.asker, MCP_OUTSIDE_REQUEST, { id: ID, op: 'mark' })).rejects.toMatchObject({ refusal: { data: expect.objectContaining({ why: 'changed' }) } });
+    expect(w.raised.filter((x) => x.detail.action === 'mcp.outside')).toHaveLength(0);
   });
 });

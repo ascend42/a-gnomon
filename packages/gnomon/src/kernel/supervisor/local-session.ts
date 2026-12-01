@@ -2567,6 +2567,59 @@ export class LocalLane {
   }
 
   /** Slice C2': one MCP server of a local session, spawned under the SESSION's own launch plan (its files, its network). */
+  /**
+   * #mcp-outside (mark needs a listing, taint arc §1b): list ONE third-party stdio server for the human's
+   * "This server only reads my machine" mark, through the kernel mcp-client under the SAME server profile a local
+   * session's servers get (modMcpPolicyInput over the session policy, a kernel-made neutral cwd that is its only
+   * readable home path, the session env minus every kernel credential). The listing lands in the daemon's list cache
+   * (#mcp-instructions-pin reads its textHash). Any failure throws: the caller refuses the mark (fail closed).
+   */
+  async listForMark(srv: LocalMcpServer): Promise<void> {
+    if (this.#platform === 'win32') throw new Error('unsupported');
+    if (srv.transport !== 'stdio' || !srv.command || srv.trust === 'first-party' || !srv.launchHash) throw new Error('not a listable server');
+    const hsid = mintHsid();
+    const neutral = path.join(this.#o.home, 'sessions', `${hsidShort(hsid)}-mark-mcp`);
+    fs.mkdirSync(path.dirname(neutral), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(neutral, { mode: 0o700 }); // non-recursive: an existing (planted) dir fails the listing
+    let pool: LocalMcpPool | null = null;
+    try {
+      fs.chmodSync(neutral, 0o500);
+      const neutralReal = fs.realpathSync(neutral);
+      const userHome = this.#userHome();
+      const built = buildSessionEnv({ from: { ...(this.#o.env?.() ?? process.env), HOME: userHome }, hsid, sock: this.#o.sock, sessionKeyPath: path.join(neutral, 'none.key'), identity: this.#identity, path: this.#sessionPath });
+      const check: LaunchCheckInput = { roots: [], cwd: neutral, sessionPath: built.env.PATH, home: userHome };
+      const closure = launchCheck([srv], check);
+      if (closure.servers.length !== 1) throw new Error(closure.refused[0]?.why ?? 'refused');
+      const row = claudeCodePlatform(this.#platform);
+      const userClaudeDir = path.join(userHome, row?.userClaudeDir ?? '.claude');
+      const policy = buildSessionPolicy(modMcpPolicyInput({
+        home: this.#o.home, cwd: neutralReal, userClaudeDir, userClaudeJson: defaultClaudeJson(userClaudeDir), userHome, managedSettingsPaths: row ? managedFiles(row) : [],
+        linkedFolders: this.#o.linkedFolders?.() ?? [], endpointPort: this.#o.endpointPort?.() ?? null, extraDenyWrite: [...this.#o.pathDenies], homeReadable: [], tmpdir: os.tmpdir(),
+      }, { neutralCwd: neutralReal }));
+      const extras: DarwinSessionExtras = { uid: process.getuid?.() ?? 0, tmpdir: built.env.TMPDIR ?? DARWIN_SCREEN_TMP_FALLBACK, home: userHome, roots: [neutralReal], ...(path.isAbsolute(this.#o.sock) ? { agentSockets: [this.#o.sock] } : {}) };
+      const env = serverEnv(built.env, srv.env, LOOP_SESSION_ENV_DROPPED);
+      pool = new LocalMcpPool({
+        servers: closure.servers, repo: neutralReal, cache: this.#mcpCache,
+        spawn: (x) => {
+          const input: SessionLaunchInput = { policy, binaryReal: x.command!, argv: [...(x.args ?? [])], extras, hsid };
+          const plan = this.#o.launchPlan ? this.#o.launchPlan(input) : sessionLaunchPlan(input, this.#platform, this.#o.macosMajor, this.#o.sipEnabled);
+          return spawn(plan.command, plan.args, { cwd: neutral, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+        },
+        track: (child, label) => void this.#o.children.track({ kind: 'mcp-server', child, hsid, name: `mcp:${label}` }).catch(() => undefined),
+      });
+      const ix = await pool.index();
+      if (ix.failed.length) throw new Error(ix.failed[0]!.error);
+    } finally {
+      await pool?.closeAll().catch(() => undefined);
+      try {
+        fs.chmodSync(neutral, 0o700);
+        fs.rmSync(neutral, { recursive: true, force: true });
+      } catch {
+        /* a leftover empty dir is harmless (never reused: the name carries a fresh hsid) */
+      }
+    }
+  }
+
   #spawnMcp(s: LocalSession, srv: LocalMcpServer): ChildProcess {
     const m = s.mcpLaunch;
     if (!m || !srv.command || s.state !== 'running') throw new Error('the session is not running');

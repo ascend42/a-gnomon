@@ -60,7 +60,7 @@ import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
 import type { LocalMcpServer } from '../local/mcp-client.js';
 import { autoStage, builtAtOf, gitStatusOf, headCommitTimeOf, readParadigmPin, sourceKindOf, stageParadigm, StageRefused, verifyStaged, type ParadigmPin, type VerifyResult } from '../local/paradigm-stage.js';
 import { localWritesUnder } from '../local/edit-ledger.js';
-import { allowRuleWords, autoAllowRules, composeSessionMcp, declHash, discoverMcpServers, FIRST_PARTY_PARADIGM, FIRST_PARTY_PARADIGM_NAME, LOOP_ENV_SHOWN, loopEnvValues, mcpServerRow, PARADIGM_INSTALL_HINT, type ComposeResult, type FirstPartyResolution, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
+import { allowRuleWords, autoAllowRules, composeSessionMcp, declHash, expandRefs, discoverMcpServers, FIRST_PARTY_PARADIGM, FIRST_PARTY_PARADIGM_NAME, LOOP_ENV_SHOWN, loopEnvValues, mcpServerRow, PARADIGM_INSTALL_HINT, type ComposeResult, type FirstPartyResolution, type McpServerDecl, type McpServerRow } from './mcp-servers.js';
 import { childNodePath } from '../lifecycle/sea.js';
 
 export const MCP_SERVERS_SCHEMA = 'gnomon-mcp-servers:v1' as const;
@@ -438,6 +438,11 @@ export interface McpServersOptions {
   pinChanged?: (row: { serverId: string; was: string; now: string }) => Promise<void>;
   /** the kernel's principal, for the cards the kernel raises on its own (the re-pin card) */
   kernelPrincipal?: string;
+  /**
+   * #mcp-outside (mark needs a listing): list one user or plugin stdio server now, under the local lane's server
+   * profile, into the listing cache listedOf reads (absent, or any failure: the mark is refused not-listed)
+   */
+  listForMark?: (srv: LocalMcpServer) => Promise<void>;
   /** #mcp-outside: the kernel's mark book (absent: request.mcp.outside refuses) */
   outside?: McpOutsideStore;
   /** slice C5'a1: the kernel's TrustBook (absent: request.mcp.trust refuses, status says untrusted) */
@@ -660,6 +665,23 @@ export class McpServers {
   readonly #outsideCards = new Map<string, { cardId: string; raised: boolean; launchHash: string; textHash: string }>();
 
   /**
+   * #mcp-outside (mark needs a listing): the server the desk lists itself for a mark: a user or plugin stdio server
+   * with no problem, its args and env expanded like compose does (a missing value: null). Project and local servers
+   * are never listed here (a repo decides what they run); they still need a local session's listing.
+   */
+  markListServer(d: McpServerDecl): LocalMcpServer | null {
+    if (d.transport !== 'stdio' || d.problems.length || !d.resolved || (d.source !== 'user' && d.source !== 'plugin')) return null;
+    const vals = Object.keys(d.refs).length ? loopEnvValues(this.#o.home) : { values: new Map<string, string>(), refused: null };
+    if (vals.refused) return null;
+    const missing = new Set<string>();
+    const x = (s: string): string => expandRefs(s, (n) => (n === 'CLAUDE_PROJECT_DIR' ? undefined : vals.values.get(n)), missing);
+    const args = d.args.map(x);
+    const env = Object.fromEntries(Object.entries(d.env).map(([k, v]) => [k, x(v)]));
+    if (missing.size) return null;
+    return { id: d.id, name: d.sessionName, transport: 'stdio', command: d.resolved, args, ...(Object.keys(env).length ? { env } : {}), trust: 'enabled', launchHash: declHash(d, this.#o.launchKey), pluginVersion: d.plugin?.version ?? null };
+  }
+
+  /**
    * request.mcp.outside{id, op} (#mcp-outside; human, gui or device). mark: ONE grant card (root key and FRESH presence,
    * hand-only, never standing) binding {id, launchHash, pluginVersion, textHash}; allow writes the `no` row after the
    * facts are checked again. clear: one unknown row, no card and no presence (it only narrows).
@@ -690,6 +712,20 @@ export class McpServers {
       if (!f || !f.textHash) throw refuse('not-listed');
       return { d, launchHash: f.launchHash, textHash: f.textHash, pluginVersion: f.pluginVersion };
     };
+    // mark needs a listing: with none at this launch, the desk lists the server itself (stdio, the local lane's server
+    // profile) and pins that listing like a first listing; any failure stays not-listed (fail closed)
+    const d0 = this.#find(id);
+    if (d0 && d0.transport === 'stdio' && !d0.problems.length && MCP_SERVER_ID_PATTERN.test(id) && !this.outsideFacts(id)?.textHash) {
+      const srv = this.markListServer(d0);
+      if (!srv || !this.#o.listForMark) throw refuse('not-listed');
+      try {
+        await this.#o.listForMark(srv);
+      } catch {
+        throw refuse('not-listed');
+      }
+      this.#o.emit?.({ event: 'mcp.outside.listed', id });
+      if (this.#textHeld(d0, declHash(d0, this.#o.launchKey))) throw refuse('changed');
+    }
     const f = facts();
     const open = this.#outsideCards.get(id);
     if (open) {

@@ -1261,6 +1261,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   let mcpFirstParty: { at: number; r: FirstPartyResolution } | null = null;
   const mcpServers = new McpServers({
     home,
+    // #mcp-outside (mark needs a listing): the desk lists a never-listed server itself, under the local lane's server profile
+    listForMark: (srv) => supervisor.listForMark(srv),
     broker,
     userHome: mcpUserHome,
     pathDirs: mcpPathDirs,

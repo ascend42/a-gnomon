@@ -426,7 +426,17 @@ components:
       Paradigm, the kernel verbs (gnomon) and the mod bridge (gnomon-mods); mod
       servers taint when their manifest asks for egress. Daemon port
       mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
-      firstPartyServed) is on the DaemonHandle for the later supervisor wiring.
+      firstPartyServed) is on the DaemonHandle and wired into
+      SupervisorOptions.mcpOutsideOf (#intake-sources taints mcp-outside on a
+      yes or unknown server's tool result). Mark needs a listing (G-TNT-27):
+      with no kernel listing at the server's launch, request.mcp.outside mark
+      lists a user or plugin stdio server itself (McpServers.markListServer,
+      then McpServersOptions.listForMark = Supervisor.listForMark =
+      LocalLane.listForMark: the kernel mcp-client under the local lane's
+      server profile, a fresh neutral cwd, the session env minus kernel
+      credentials), pins that listing (a differing pin refuses changed) and
+      raises the card; project/local servers, a failed or empty listing stay
+      not-listed (fail closed).
     path: src/kernel/desk/mcp-outside.ts
     type: module
     tags: [gnomon, kernel, desk, mcp, security, taint]
