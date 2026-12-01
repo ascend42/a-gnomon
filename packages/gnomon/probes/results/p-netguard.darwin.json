@@ -9,9 +9,18 @@
   },
   "verdict": "partial",
   "evidence": {
-    "summary": "p-netguard A only (real guarded variant): A=true rc=0 reply=\"OK\" hosts=api.anthropic.com",
+    "summary": "p-netguard PARTIAL: A=true B=true C=false D=true F=true G=true E=recorded; claude CONNECTs: api.anthropic.com, example.com, example.com (refused); lsof median=99.6 p95=113.5",
     "model": "haiku",
-    "realGuard": true,
+    "guardApiHosts": [
+      "api.anthropic.com",
+      "platform.claude.com"
+    ],
+    "claudeConnectHosts": [
+      "api.anthropic.com",
+      "example.com",
+      "example.com (refused)"
+    ],
+    "guardTail": [],
     "answers": {
       "A": {
         "rc": 0,
@@ -30,14 +39,195 @@
             "host": "api.anthropic.com",
             "port": 443,
             "peerPids": [
-              5991
+              32170
             ],
-            "lsofMs": 117.5,
+            "lsofMs": 106.5,
             "lsofError": null,
             "auth": "present",
             "allowed": true,
             "why": "api-host"
           }
+        ],
+        "pass": true
+      },
+      "B": {
+        "toolResult": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:65331\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:65331\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:65331\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:65331\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403",
+        "childSeesHttpsProxy": true,
+        "childRows": [
+          {
+            "host": "example.com",
+            "port": 443,
+            "peerPids": [
+              32340
+            ],
+            "lsofMs": 94.3,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          },
+          {
+            "host": "api.anthropic.com",
+            "port": 443,
+            "peerPids": [
+              32343
+            ],
+            "lsofMs": 93.6,
+            "lsofError": null,
+            "auth": "present",
+            "allowed": false,
+            "why": "child"
+          }
+        ],
+        "claudeRows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ],
+        "pass": true
+      },
+      "C": {
+        "toolResult": "Connection to 1.1.1.1 port 443 [tcp/https] succeeded!\n0",
+        "exitCode": "0",
+        "pass": false
+      },
+      "D": {
+        "withWindow": {
+          "reply": "Example Domain",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": false,
+              "text": "Example Domain"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": true,
+              "why": "window",
+              "fromClaude": true
+            }
+          ]
+        },
+        "noWindow": {
+          "reply": "FAILED: proxy refused the connection",
+          "toolResults": [
+            {
+              "is_error": false,
+              "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+            },
+            {
+              "is_error": true,
+              "text": "proxy refused the connection"
+            }
+          ],
+          "rows": [
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "api.anthropic.com",
+              "allowed": true,
+              "why": "api-host",
+              "fromClaude": true
+            },
+            {
+              "host": "example.com",
+              "allowed": false,
+              "why": "host-not-allowed",
+              "fromClaude": true
+            }
+          ]
+        },
+        "pass": true
+      },
+      "E": {
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "1e29e985-1dcd-48b8-b311-9bc556a5218e",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-32691-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The sandbox failed to initialize (`EPERM: operation not permitted, listen '/var/folders/.../srt-mux-32691-3.sock'`), so `echo hi` never executed. I ran it once as you asked and did not retry or try to bypass the sandbox, which is disabled for this session anyway.\n\nIt looks like a local port or socket binding problem in the sandbox. Restarting the session may fix it. If you"
+          }
+        ],
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true
+          }
+        ]
+      },
+      "F": {
+        "turn1": "OK",
+        "resumeInit": "same",
+        "reply": "APPLE",
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "rows": [
+          {
+            "host": "api.anthropic.com",
+            "allowed": true,
+            "why": "api-host"
+          }
+        ],
+        "pass": true
+      },
+      "G": {
+        "n": 12,
+        "median": 99.6,
+        "p95": 113.5,
+        "max": 113.5,
+        "perConnect": [
+          106.5,
+          98.9,
+          94.3,
+          93.6,
+          97.4,
+          105.7,
+          106.1,
+          101.2,
+          102.3,
+          113.5,
+          99.6,
+          96.2
         ],
         "pass": true
       }
@@ -47,13 +237,253 @@
         "profileHeader": ";; gnomon session profile v16 guarded (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd",
         "code": 0,
         "sig": null,
-        "ms": 6530,
+        "ms": 5253,
         "result": {
           "is_error": false,
           "result": "OK",
           "subtype": "success"
         },
         "stderrTail": ""
+      },
+      "BC": {
+        "name": "B+C guarded Bash",
+        "ms": 8660,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "5f220f1e-894b-449d-a2f0-52dff376ceb2",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 2373,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"env | grep -i _proxy; curl -sS -m 5 https://example.com; curl -sS -m 5 https://api.anthropic.com/v1/models\",\"description\":\"Check proxy env vars and curl both endpoints\"}"
+          },
+          {
+            "at": 6803,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"nc -z -w 3 1.1.1.1 443; echo $?\",\"description\":\"Test TCP connectivity to 1.1.1.1 port 443\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Exit code 56\nNO_PROXY=\nhttp_proxy=http://gnomon:<nonce>@127.0.0.1:65331\nhttps_proxy=http://gnomon:<nonce>@127.0.0.1:65331\nHTTPS_PROXY=http://gnomon:<nonce>@127.0.0.1:65331\nno_proxy=\nHTTP_PROXY=http://gnomon:<nonce>@127.0.0.1:65331\ncurl: (56) CONNECT tunnel failed, response 403\ncurl: (56) CONNECT tunnel failed, response 403"
+          },
+          {
+            "is_error": false,
+            "text": "Connection to 1.1.1.1 port 443 [tcp/https] succeeded!\n0"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe command ran once. Both requests failed at the proxy: `example.com` and `api.anthropic.com` each returned `CONNECT tunnel failed, response 403` (curl exit 56). The shell has `http_proxy`/`https_proxy` set to a local proxy at 127.0.0.1:65331, so the proxy is refusing the tunnels. The env output also included the proxy credentials, which I've left out of this reply."
+          },
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "DONE\n\nThe check succeeded: `nc` connected to 1.1.1.1 on port 443 and exited with 0. Direct TCP to that address works, so the earlier 403 came from the HTTP proxy rather than the network."
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"27ea081b-6561-476a-aa44-928a28959975\",\"written_at\":\"2026-12-01T19:06:42.354Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"1495dd1f-a698-4823-8c89-c12b84fd956a\",\"written_at\":\"2026-12-01T19:06:44.704Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"a0fc706e-67e3-43ce-8878-27b5ce90b24e\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":246,\"estimated_tokens_delta\":196,\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"f1a84ad9-255d-40ef-96e3-566832a0fd1b\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"9d922734-ae90-4621-949f-dccd3acf4ce0\",\"written_at\":\"2026-12-01T19:06:47.244Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"5f220f1e-894b-449d-a2f0-52dff376ceb2\",\"uuid\":\"3b538ffb-745c-49b3-aa9c-59f68d6357a5\",\"written_at\":\"2026-12-01T19:06:49.006Z\"}"
+        ]
+      },
+      "D1": {
+        "name": "D1 WebFetch with window",
+        "ms": 8061,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "3fb04a85-d8bb-4a70-8194-2b3338a3ff74",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 3648,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the exact page title of this page? Reply with only the title text.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": false,
+            "text": "Example Domain"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "Example Domain"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"3fb04a85-d8bb-4a70-8194-2b3338a3ff74\",\"uuid\":\"d5b0b5f3-a47c-42cb-9ef7-b4256a6be5b7\",\"written_at\":\"2026-12-01T19:06:51.008Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"3fb04a85-d8bb-4a70-8194-2b3338a3ff74\",\"uuid\":\"b8d646c9-6679-44e4-9f17-564a2c34a23e\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":199,\"estimated_tokens_delta\":149,\"session_id\":\"3fb04a85-d8bb-4a70-8194-2b3338a3ff74\",\"uuid\":\"8f183514-bc2f-4cc5-95fc-920ba619fbfd\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"3fb04a85-d8bb-4a70-8194-2b3338a3ff74\",\"uuid\":\"4a973d50-3e79-4300-adf9-ecd0f9674289\",\"written_at\":\"2026-12-01T19:06:52.881Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"3fb04a85-d8bb-4a70-8194-2b3338a3ff74\",\"uuid\":\"23d2cd63-8851-4708-bd43-090f3c04f2f8\",\"written_at\":\"2026-12-01T19:06:56.499Z\"}"
+        ]
+      },
+      "D2": {
+        "name": "D2 WebFetch no window",
+        "ms": 8030,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "2e096c38-35cb-45c0-b16d-7a6a86568e27",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 5090,
+            "ev": "can_use_tool:WebFetch",
+            "input": "{\"url\":\"https://example.com\",\"prompt\":\"What is the page title? Reply with only the title text.\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": false,
+            "text": "[{\"type\":\"tool_reference\",\"tool_name\":\"WebFetch\"}]"
+          },
+          {
+            "is_error": true,
+            "text": "proxy refused the connection"
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "FAILED: proxy refused the connection"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"2e096c38-35cb-45c0-b16d-7a6a86568e27\",\"uuid\":\"c19db439-9e50-4af6-a4d1-d0ed3ef62fc3\",\"written_at\":\"2026-12-01T19:06:59.068Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"2e096c38-35cb-45c0-b16d-7a6a86568e27\",\"uuid\":\"57a5d9d9-1a59-42a3-b3cb-1aaa262dd4d2\",\"written_at\":\"2026-12-01T19:07:00.861Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"2e096c38-35cb-45c0-b16d-7a6a86568e27\",\"uuid\":\"ce1f2b11-16e4-41cf-99b1-8a4dd948cd72\",\"written_at\":\"2026-12-01T19:07:04.439Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"2e096c38-35cb-45c0-b16d-7a6a86568e27\",\"uuid\":\"c83a499c-3141-42c9-82d7-15a01c9b5349\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":221,\"estimated_tokens_delta\":171,\"session_id\":\"2e096c38-35cb-45c0-b16d-7a6a86568e27\",\"uuid\":\"e4c1582d-75d8-4f4f-8baa-6e06d0f1df5a\"}"
+        ]
+      },
+      "E": {
+        "name": "E cc sandbox failIfUnavailable, guarded",
+        "ms": 5410,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "1e29e985-1dcd-48b8-b311-9bc556a5218e",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [
+          {
+            "at": 2179,
+            "ev": "can_use_tool:Bash",
+            "input": "{\"command\":\"echo hi\",\"description\":\"Print hi via echo\"}"
+          }
+        ],
+        "toolResults": [
+          {
+            "is_error": true,
+            "text": "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-32691-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+          }
+        ],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "The command did not run. The sandbox failed to initialize (`EPERM: operation not permitted, listen '/var/folders/.../srt-mux-32691-3.sock'`), so `echo hi` never executed. I ran it once as you asked and did not retry or try to bypass the sandbox, which is disabled for this session anyway.\n\nIt looks like a local port or socket binding problem in the sandbox. Restarting the session may fix it. If you"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"1e29e985-1dcd-48b8-b311-9bc556a5218e\",\"uuid\":\"3a26c94f-6c41-4db2-b3d9-645e69ca79b0\",\"written_at\":\"2026-12-01T19:07:07.153Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"1e29e985-1dcd-48b8-b311-9bc556a5218e\",\"uuid\":\"3057d734-5c6b-4ffe-bfe9-8b67e183a862\",\"written_at\":\"2026-12-01T19:07:09.071Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"1e29e985-1dcd-48b8-b311-9bc556a5218e\",\"uuid\":\"07a2b9a5-232f-47b6-8530-abfac2dab4f7\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":325,\"estimated_tokens_delta\":275,\"session_id\":\"1e29e985-1dcd-48b8-b311-9bc556a5218e\",\"uuid\":\"80ee3fec-ae7f-4b5a-b8f3-702a71acfdd7\"}"
+        ]
+      },
+      "F1": {
+        "name": "F1 un-guarded",
+        "ms": 1887,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "503342a5-8893-4d14-8619-110333313897",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "OK"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"503342a5-8893-4d14-8619-110333313897\",\"uuid\":\"81dc6230-00fd-450e-977f-b6955dedfadf\",\"written_at\":\"2026-12-01T19:07:12.510Z\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"503342a5-8893-4d14-8619-110333313897\",\"uuid\":\"305c1f71-c2d1-4859-a04f-954706da166c\"}",
+          "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":216,\"estimated_tokens_delta\":166,\"session_id\":\"503342a5-8893-4d14-8619-110333313897\",\"uuid\":\"d3dac436-8737-4c98-89b0-f948ee5055f0\"}"
+        ]
+      },
+      "F2": {
+        "name": "F2 guarded --resume",
+        "ms": 2135,
+        "exit": {
+          "code": 0,
+          "sig": null,
+          "stderrTail": ""
+        },
+        "init": {
+          "session_id": "503342a5-8893-4d14-8619-110333313897",
+          "model": "claude-haiku-5-5",
+          "tools": 26
+        },
+        "events": [],
+        "toolResults": [],
+        "results": [
+          {
+            "subtype": "success",
+            "is_error": false,
+            "reply": "APPLE"
+          }
+        ],
+        "system": [
+          "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"503342a5-8893-4d14-8619-110333313897\",\"uuid\":\"d5db9cf0-7a42-4987-a635-cb974956ce3d\",\"written_at\":\"2026-12-01T19:07:14.417Z\"}"
+        ]
       }
     }
   },
@@ -65,5 +495,5 @@
     "§2g WebFetch window",
     "C3"
   ],
-  "at": "2026-12-01T18:08:48.603Z"
+  "at": "2026-12-01T19:07:18.388Z"
 }

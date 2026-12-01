@@ -8,8 +8,158 @@
   },
   "verdict": "partial",
   "evidence": {
-    "summary": "p-guard-sbpl H5 only: guarded carries {\"launchServices\":false,\"trustd\":false,\"configd\":true,\"dnssd\":false}",
+    "summary": "p-guard-sbpl PARTIAL: 1=true 2=true 3=true 4=true 5=false 5b=true 6=true 7=false 7b=true kernelSock=true lsof median=104.1ms p95=121.1ms (n=24)",
+    "controls": {
+      "guardedTrue": 0,
+      "sessionTrue": 0
+    },
+    "standInPid": 32069,
     "steps": {
+      "1": {
+        "standIn": {
+          "status": 200,
+          "line": "HTTP/1.1 200 Connection Established",
+          "tlsOk": true,
+          "httpLine": "HTTP/1.1 200 OK",
+          "ms": 456
+        },
+        "proxyRow": {
+          "at": 1796151975058,
+          "host": "example.com",
+          "port": 443,
+          "peerPids": [
+            31984
+          ],
+          "lsofMs": 101.6,
+          "lsofError": null,
+          "auth": "absent",
+          "allowed": true,
+          "why": "stand-in"
+        },
+        "pass": true
+      },
+      "2": {
+        "curlViaProxy": {
+          "rc": 56,
+          "stdout": "",
+          "stderr": "curl: (56) CONNECT tunnel failed, response 403\n"
+        },
+        "curlNoProxy": {
+          "rc": 6,
+          "stdout": "",
+          "stderr": "curl: (6) Could not resolve host: example.com\n"
+        },
+        "curlNoProxyIp": {
+          "rc": 7,
+          "stdout": "",
+          "stderr": "curl: (7) Failed to connect to 1.1.1.1 port 443 after 1 ms: Couldn't connect to server\n"
+        },
+        "proxyRowsForCurl": [
+          {
+            "peerPids": [
+              31987
+            ],
+            "allowed": false,
+            "why": "peer-not-stand-in",
+            "auth": "present"
+          }
+        ],
+        "pass": true
+      },
+      "3": {
+        "nc": {
+          "rc": 1,
+          "signal": null,
+          "stdout": "",
+          "stderr": "",
+          "ms": 20
+        },
+        "dig": {
+          "rc": 9,
+          "signal": null,
+          "stdout": "\n; <<>> DiG 9.10.6 <<>> @1.1.1.1 example.com +time=2 +tries=1\n; (1 server found)\n;; global options: +cmd\n;; connection timed out; no servers could be reached\n",
+          "stderr": "",
+          "ms": 2024
+        },
+        "nodeDns": {
+          "rc": 0,
+          "signal": null,
+          "stdout": "ENOTFOUND undefined\n",
+          "stderr": "",
+          "ms": 79
+        },
+        "dscacheutil": {
+          "rc": 0,
+          "signal": null,
+          "stdout": "",
+          "stderr": "",
+          "ms": 11
+        },
+        "nscurl": {
+          "rc": 0,
+          "signal": null,
+          "stdout": "",
+          "stderr": "2026-12-01 14:06:23.209 nscurl[32062:33042841] NetworkStorageDB:_openDBReadConnections: failed to open read connection to DB @ ~/Library/Caches/com.apple.nscurl/Cache.db.  Error=14. Cause=unable to open database file\n2026-12-01 14:06:23.209 nscurl[32062:33042841] The read-connection to t",
+          "ms": 31
+        },
+        "digAnswered": false,
+        "nodeDnsResolved": false,
+        "dscacheAnswered": false,
+        "nscurlGotPage": false,
+        "pass": true
+      },
+      "4": {
+        "rc": 7,
+        "stdout": "",
+        "stderr": "curl: (7) Failed to connect to 127.0.0.1 port 65258 after 0 ms: Couldn't connect to server\n",
+        "unguardedControl": {
+          "rc": 0,
+          "stdout": "listener-ok"
+        },
+        "pass": true
+      },
+      "5": {
+        "python": "/opt/homebrew/bin/python3",
+        "bindAny": {
+          "rc": 0,
+          "signal": null,
+          "stdout": "bound\n",
+          "stderr": "",
+          "ms": 62
+        },
+        "bindLoopback": {
+          "rc": 0,
+          "signal": null,
+          "stdout": "bound\n",
+          "stderr": "",
+          "ms": 22
+        },
+        "pass": false
+      },
+      "6": {
+        "rc": 0,
+        "httpCode": "200",
+        "stderr": "",
+        "pass": true
+      },
+      "7": {
+        "startRc": 0,
+        "bgPid": 32121,
+        "envSweep": {
+          "found": {
+            "pids": [],
+            "ms": 84,
+            "rc": 0
+          },
+          "after": {
+            "pids": [],
+            "ms": 56,
+            "rc": 0
+          }
+        },
+        "bgAliveAfter": true,
+        "pass": false
+      },
       "H5": {
         "listenerPort": "<ephemeral>",
         "cases": {
@@ -27,7 +177,7 @@
             },
             "trustd": {
               "rc": 1,
-              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x12e009c00) s: localhost i: gnomon-probe-inter-tr-05d11dfe40ef>\n 1: gnomon-probe-inter-tr-05d11dfe40ef\n    <cert(0x12e00c600) s: gnomon-probe-inter-tr-05d11dfe40ef i: gnomon-probe-root-tr-05d11dfe40ef>\n 2: gnomon-probe-root-tr-05d11dfe40ef\n    <cert(0x1",
+              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x131009c00) s: localhost i: gnomon-probe-inter-tr-3c5e682cc72c>\n 1: gnomon-probe-inter-tr-3c5e682cc72c\n    <cert(0x13100c600) s: gnomon-probe-inter-tr-3c5e682cc72c i: gnomon-probe-root-tr-3c5e682cc72c>\n 2: gnomon-probe-root-tr-3c5e682cc72c\n    <cert(0x1",
               "reached": [
                 {
                   "path": "/<tag>-inter.cer",
@@ -38,7 +188,7 @@
                   "ua": "com.apple.trustd/3.0"
                 },
                 {
-                  "path": "/<tag>-ocsp/MFMwUTBPME0wSzAHBgUrDgMCGgQUaY448pYunS%2Byl9btqaXtzORIANgEFBTQx6QniH0%2FK%2BO3hMPQFX7eOWRsAhRwenusZWYZ9FTu887gI4Pt42qIpg%3D%3D",
+                  "path": "/<tag>-ocsp/MFMwUTBPME0wSzAHBgUrDgMCGgQUYwm%2BVcEnFJiOxJCq3I%2FNGFPwO9AEFMg239pvX4A%2FwbO7LFXfOYu%2FeqCkAhRlyUbfSCAOmhd2ZVoTE3bFD5Nomw%3D%3D",
                   "ua": "com.apple.trustd/3.0"
                 }
               ]
@@ -52,7 +202,7 @@
             "dnssd": {
               "dscacheutil": true,
               "dnsSdG": true,
-              "dnsSdGOut": "DATE: ---Tue 01 Dec 2026---\n13:07:38.341  ...STARTING...\nTimestamp     A/R  Flags         IF  Hostname                               Address                    ",
+              "dnsSdGOut": "DATE: ---Tue 01 Dec 2026---\n14:06:02.894  ...STARTING...\nTimestamp     A/R  Flags         IF  Hostname                               Address                    ",
               "python": "127.0.0.1",
               "resolved": true
             }
@@ -71,7 +221,7 @@
             },
             "trustd": {
               "rc": 1,
-              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x14d00a400) s: localhost i: gnomon-probe-inter-tr-03c943ba5a50>\n 1: gnomon-probe-inter-tr-03c943ba5a50\n    <cert(0x14d008200) s: gnomon-probe-inter-tr-03c943ba5a50 i: gnomon-probe-root-tr-03c943ba5a50>\n 2: gnomon-probe-root-tr-03c943ba5a50\n    <cert(0x1",
+              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x128809400) s: localhost i: gnomon-probe-inter-tr-5c404c3e11bc>\n 1: gnomon-probe-inter-tr-5c404c3e11bc\n    <cert(0x12880be00) s: gnomon-probe-inter-tr-5c404c3e11bc i: gnomon-probe-root-tr-5c404c3e11bc>\n 2: gnomon-probe-root-tr-5c404c3e11bc\n    <cert(0x1",
               "reached": [
                 {
                   "path": "/<tag>-inter.cer",
@@ -82,7 +232,7 @@
                   "ua": "com.apple.trustd/3.0"
                 },
                 {
-                  "path": "/<tag>-ocsp/MFMwUTBPME0wSzAHBgUrDgMCGgQUOb3piUfZLpmYicgjVlIjJx1hI84EFPAtGlD6l%2BzPiZhtGE2xc%2FMjPOf0AhRJX%2BEdMweJlKgfdi%2B6khvhkVNdoQ%3D%3D",
+                  "path": "/<tag>-ocsp/MFMwUTBPME0wSzAHBgUrDgMCGgQU9pDEaoR325I4Hb9mj9GzlugfXU8EFE8MCn4H%2F5rhKIXfzo5VU7aE9p5eAhQgO5Vrq3H%2B8CMFB%2Febj0KYtMcIrA%3D%3D",
                   "ua": "com.apple.trustd/3.0"
                 }
               ]
@@ -96,7 +246,7 @@
             "dnssd": {
               "dscacheutil": true,
               "dnsSdG": true,
-              "dnsSdGOut": "DATE: ---Tue 01 Dec 2026---\n13:07:42.363  ...STARTING...\nTimestamp     A/R  Flags         IF  Hostname                               Address                    ",
+              "dnsSdGOut": "DATE: ---Tue 01 Dec 2026---\n14:06:07.013  ...STARTING...\nTimestamp     A/R  Flags         IF  Hostname                               Address                    ",
               "python": "127.0.0.1",
               "resolved": true
             }
@@ -110,7 +260,7 @@
             },
             "trustd": {
               "rc": 1,
-              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x13e806270) s: localhost i: gnomon-probe-inter-tr-ecec04430134>\n---\nNo extended validation result found\nCertificate Transparency (CT) status: \u001b[31mnot verified\u001b[0m\nUnable to find at least 2 signed certificate timestamps (SCTs) from approved logs\n---\nTru",
+              "out": "---\nCertificate chain\n 0: localhost\n    <cert(0x144e06cc0) s: localhost i: gnomon-probe-inter-tr-2c2f3bdac309>\n---\nNo extended validation result found\nCertificate Transparency (CT) status: \u001b[31mnot verified\u001b[0m\nUnable to find at least 2 signed certificate timestamps (SCTs) from approved logs\n---\nTru",
               "reached": []
             },
             "configd": {
@@ -146,8 +296,393 @@
           "configd": true,
           "dnssd": false
         }
+      },
+      "kernelSock": {
+        "ok": true,
+        "reply": "pong",
+        "pass": true
+      },
+      "5b": {
+        "tail": "no (allow network-bind (local ip \"localhost:*\"))",
+        "bindAny": {
+          "rc": 1,
+          "signal": null,
+          "stdout": "",
+          "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import socket;s=socket.socket();s.bind(('0.0.0.0',0));print('bound')\n                                    ~~~~~~^^^^^^^^^^^^^^^\nPermissionError: [Errno 1] Operation not permitted\n",
+          "ms": 47
+        },
+        "bindLoopback": {
+          "rc": 1,
+          "signal": null,
+          "stdout": "",
+          "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import socket;s=socket.socket();s.bind(('127.0.0.1',0));print('bound')\n                                    ~~~~~~^^^^^^^^^^^^^^^^^\nPermissionError: [Errno 1] Operation not permitted\n",
+          "ms": 34
+        },
+        "standInConnect": {
+          "status": 200,
+          "line": "HTTP/1.1 200 Connection Established",
+          "tlsOk": true,
+          "httpLine": "HTTP/1.1 200 OK",
+          "ms": 341
+        },
+        "pass": true
+      },
+      "7b": {
+        "bgPid": 32130,
+        "found": {
+          "pidsScanned": 527,
+          "markerDeniedTotal": 189,
+          "hits": [
+            32130
+          ],
+          "ms": 265
+        },
+        "after": {
+          "pidsScanned": 525,
+          "markerDeniedTotal": 187,
+          "hits": [],
+          "ms": 52
+        },
+        "bgAliveAfter": false,
+        "falsePositives": [],
+        "pass": true
       }
-    }
+    },
+    "lsof": {
+      "n": 24,
+      "median": 104.1,
+      "p95": 121.1,
+      "max": 123.8,
+      "samplesAllowed": 20,
+      "samplesRequested": 20,
+      "perConnect": [
+        101.6,
+        99.4,
+        94.3,
+        101.2,
+        104.1,
+        102.2,
+        103.8,
+        103,
+        102.6,
+        104.8,
+        104.7,
+        103.6,
+        101.9,
+        115.6,
+        123.8,
+        110.6,
+        121.1,
+        115.5,
+        110.2,
+        104.8,
+        117,
+        113.4,
+        96.2,
+        104.5
+      ],
+      "pass": true
+    },
+    "proxyLog": [
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 101.6,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31987
+        ],
+        "lsofMs": 99.4,
+        "lsofError": null,
+        "auth": "present",
+        "allowed": false,
+        "why": "peer-not-stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 94.3,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 101.2,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 104.1,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 102.2,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 103.8,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 103,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 102.6,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 104.8,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 104.7,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 103.6,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 101.9,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 115.6,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 123.8,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 110.6,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 121.1,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 115.5,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 110.2,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 104.8,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 117,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          31984
+        ],
+        "lsofMs": 113.4,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          32069
+        ],
+        "lsofMs": 96.2,
+        "lsofError": null,
+        "auth": "absent",
+        "allowed": true,
+        "why": "stand-in"
+      },
+      {
+        "host": "example.com",
+        "port": 443,
+        "peerPids": [
+          32074
+        ],
+        "lsofMs": 104.5,
+        "lsofError": null,
+        "auth": "present",
+        "allowed": false,
+        "why": "peer-not-stand-in"
+      }
+    ],
+    "guardTail": [
+      ";; gnomon guarded tail (probe stand-in for arky-d4-plan §2d) — last match wins",
+      "(deny network-outbound)",
+      "(allow network-outbound (remote ip \"localhost:65259\"))",
+      "(allow network-outbound (remote unix-socket (path-literal \"<tmp>/k.sock\")))",
+      "(deny network-bind (local ip \"*:*\"))",
+      "(allow network-bind (local ip \"localhost:*\"))",
+      "(deny mach-lookup (global-name \"com.apple.nsurlsessiond\"))"
+    ],
+    "sessionProfileFirstLine": ";; gnomon session profile v16 (spec §15.5) — generated from gnomon-session-policy:v1, every path realpath'd"
   },
   "specRefs": [
     "gnomon-taint arky-d4-plan §3 p-guard-sbpl",
@@ -155,5 +690,5 @@
     "§2e peer attribution",
     "C4"
   ],
-  "at": "2026-12-01T18:07:50.161Z"
+  "at": "2026-12-01T19:06:31.393Z"
 }
