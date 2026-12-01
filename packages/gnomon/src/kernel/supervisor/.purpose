@@ -892,6 +892,30 @@ components:
     tests:
       - test/intake-sources.test.ts
       - test/session-taint-sources-session.test.ts
+  file-marks:
+    description: >-
+      #file-marks (8.2.4 D4 §4a, arky-d4-plan; decision F5 path-sticky; spec
+      §3.4.7) in src/kernel/supervisor/file-marks.ts (pure). foldFileMarks
+      folds !file.written / !file.reviewed / !file.mark.retired rows into the
+      live marks: a tainted row with content (postHash is not sha256 of '')
+      and no review or retirement of the same (repo, path) after it. A mark
+      is path-sticky: a later clean write (a human edit, a format-on-save)
+      leaves it live, later tainted writes add their hashes. The FileMarks
+      class holds the byRoot and byRepoHash indexes, with isLive(root, rel),
+      hashLive(repo, hash) (a copy or rename anywhere in the repo),
+      liveFor(repo), anyLiveUnder(root, scopeRel) and locate(abs). Retirement
+      is lazy: an injected RetireCheck says reverted (equal to the anchor
+      blob) or deleted, and onRetire hands the kernel the !file.mark.retired
+      payload once. Memory dirs are their own repo, memory:<abs dir>. A C4
+      row with no repo is placed by placeOf(hsid) or skipped. The wiring
+      (D5/D6) is in the supervisor; review is ^file-review-gate.
+    path: src/kernel/supervisor/file-marks.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!file.written', '!file.reviewed', '!file.mark.retired']
+    gates: ['^file-review-gate']
+    tests:
+      - test/file-marks.test.ts
   outside-text-choice:
     description: >-
       #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
