@@ -971,8 +971,10 @@ export const FILE_WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', '
 /* ── 8.2.4 D4 (arky-d4-plan §2, §4, §7; under the 8.2.4:approvals reservation) ───────────────────────────────────── */
 
 /**
- * A file mark's repo: the repo key (#always-rules' `sha256:<hex>` of the git common dir), or `memory:<abs dir>` for a
- * memory file written outside the roots (its path is then relative to that dir).
+ * A file mark's repo: the repo key (#always-rules' ruleRepoKeyOf: `sha256:<hex>` of "gitdir\0" + the git common dir's
+ * realpath + its re-clone discriminator, so every worktree of a repo shares it; the root-set key when the common dir
+ * cannot be resolved), or `memory:<abs dir>` for a memory file written outside the roots (its path is then relative to
+ * that dir).
  */
 export function isFileMarkRepo(v: unknown): v is string {
   if (typeof v !== 'string') return false;

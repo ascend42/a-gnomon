@@ -149,7 +149,7 @@ import type { LocalLaneConfig } from '../local/config.js';
 import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRefused, type TraceOpenOptions, type TraceStream } from '../trace/capture.js';
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
-import { ruleRepoKeysOf } from './repo-identity.js';
+import { ruleRepoKeyOf, ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
@@ -1435,7 +1435,7 @@ export class SessionSupervisor {
     const spawnRoots = [req.cwd, ...(req.worktree ? [req.worktree] : [])];
     const ctxHits = g ? [] : this.#spawnContextHits(spawnRoots, req.cwd, userHome);
     // §4b auto-recovery: a live tainted checkpoint or handoff write in this repo ⇒ the Paradigm server skips recovery
-    const recoveryOff = !g && this.#recoveryLive(repoKeyOf(spawnRoots));
+    const recoveryOff = !g && this.#recoveryLive(ruleRepoKeyOf(spawnRoots));
     const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited || ctxHits.length > 0);
     let proxy: SessionEgressProxy | null = null;
     const refusedHosts: string[] = [];
@@ -1762,7 +1762,7 @@ export class SessionSupervisor {
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
       // #file-marks: the session's place (its rows and Paradigm writes are placed by it); a spawn-time taint takes the
       // sweep baseline now, and each marked context file is an intake row (via 'context': the open's Review banner)
-      this.#marks.place(hsid, repoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
+      this.#marks.place(hsid, ruleRepoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
       if (s.taint !== null) this.#sweepBaseline(s);
       for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', fileSrcOf(h, 'context'));
       // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
@@ -2432,9 +2432,13 @@ export class SessionSupervisor {
     return true;
   }
 
-  /** #file-marks: the session's repo key (its roots realpath'd: #always-rules' repoKeyOf) */
+  /**
+   * #file-marks: the session's repo key, #always-rules' ruleRepoKeyOf (the git common dir, domain-separated and
+   * re-clone-discriminated; the root-set key when that cannot be resolved), so every worktree of a repo shares its marks.
+   * Cached with the session's rule keys (the first of ruleRepoKeysOf).
+   */
   #repoKey(s: Session): string {
-    return repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+    return (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]))[0]!;
   }
 
   /** #file-marks (§4b): the live mark store (the daemon's review RPCs read and write through it) */

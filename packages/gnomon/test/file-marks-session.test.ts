@@ -4,6 +4,7 @@
  */
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateKindPayload, validateSessionOutside } from '@a-company/gnomon-contracts';
@@ -13,7 +14,7 @@ import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
-import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
+import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
@@ -97,7 +98,7 @@ function marked(rel: string, text: string, extra: Array<{ kind: string; at: stri
   return {
     markRows: () => {
       const root = fs.realpathSync(w.cwd);
-      return [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W0, path: rel, tool: 'Write', postHash: sha(text), tainted: true, repo: repoKeyOf([w.cwd]), root } }, ...extra];
+      return [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W0, path: rel, tool: 'Write', postHash: sha(text), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root } }, ...extra];
     },
   };
 }
@@ -116,7 +117,7 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1)).toBe(true);
     expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool: 'Read', toolUseId: 'toolu_r1', src: { kind: 'file', path: 'a.ts', markHash: sha('evil()'), via: 'Read', fromHsid: W0 } });
     // a reviewed mark (the review row names the mark's repo and root) no longer taints
-    const r2 = rig({ markRows: () => [...(marked('a.ts', 'evil()').markRows!() as never[]), { kind: 'file.reviewed', at: '2026-12-01T00:00:01.000Z', payload: { repo: repoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd), path: 'a.ts', postHash: sha('evil()') } }] });
+    const r2 = rig({ markRows: () => [...(marked('a.ts', 'evil()').markRows!() as never[]), { kind: 'file.reviewed', at: '2026-12-01T00:00:01.000Z', payload: { repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd), path: 'a.ts', postHash: sha('evil()') } }] });
     put('a.ts', 'evil()');
     const s2 = await r2.open([toolUse('toolu_r2', 'Read', { file_path: path.join(w.cwd, 'a.ts') }), res('toolu_r2', 'evil()'), { waitFile: 'never' }]);
     await new Promise((f) => setTimeout(f, 800));
@@ -183,6 +184,23 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     expect(validateSessionOutside(o)).toEqual([]);
   }, 30_000);
 
+  it('8.2.4 gaps: a mark\'s repo is the git-common-dir key, so a linked worktree shares the main checkout\'s marks', () => {
+    const main = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-wt-')));
+    const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'ignore' });
+    g(main, 'init', '-q');
+    g(main, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base');
+    const wt = `${main}-wt`;
+    g(main, 'worktree', 'add', '-q', wt);
+    try {
+      expect(ruleRepoKeyOf([main])).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(ruleRepoKeyOf([fs.realpathSync(wt)])).toBe(ruleRepoKeyOf([main]));
+      expect(validateKindPayload('file.written', { hsid: W0, path: 'a.ts', tool: 'Write', postHash: sha('x'), tainted: true, repo: ruleRepoKeyOf([fs.realpathSync(wt)]), root: fs.realpathSync(wt) })).toEqual([]);
+    } finally {
+      fs.rmSync(wt, { recursive: true, force: true });
+      fs.rmSync(main, { recursive: true, force: true });
+    }
+  });
+
   it('G-TNT-57: writes after the taint are swept into file.written{tool:sweep}; files dirty before the taint are not', async () => {
     const r = rig();
     fs.rmSync(path.join(w.cwd, '.git'), { recursive: true, force: true });
@@ -197,6 +215,6 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
     expect(await waitFor(() => r.of('file.written', s.hsid).some((x) => x.payload.tool === 'sweep'), 10_000)).toBe(true);
     const swept = r.of('file.written', s.hsid).filter((x) => x.payload.tool === 'sweep').map((x) => x.payload);
-    expect(swept).toEqual([{ hsid: s.hsid, path: 'new.txt', tool: 'sweep', postHash: sha('written by the tainted session'), tainted: true, repo: repoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) }]);
+    expect(swept).toEqual([{ hsid: s.hsid, path: 'new.txt', tool: 'sweep', postHash: sha('written by the tainted session'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) }]);
   }, 60_000);
 });

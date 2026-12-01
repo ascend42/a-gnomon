@@ -24,7 +24,7 @@ import * as path from 'node:path';
 import { FILE_MARK_FOLD_KINDS, FileMarks, normRel, type LiveMark, type MarkLogRow, type RetireWhy, type Retirement } from './file-marks.js';
 import { foldParadigmMarks, PARADIGM_MARK_FOLD_KINDS, paradigmConsumedPath, recoveryMarkLive, type ParadigmMarks } from './paradigm-id-scan.js';
 import { sweepGitEnv } from './git-sweep.js';
-import { repoKeyOf } from './repo-hooks.js';
+import { ruleRepoKeyOf } from './repo-identity.js';
 
 /** §4b: a read is hashed up to this size; a larger file is checked by path only (Aegis risk 11). */
 export const READ_HASH_CAP = 8 * 1024 * 1024;
@@ -165,7 +165,7 @@ export class MarkWatch {
       if (!this.#anchors.has(p.hsid)) this.#anchors.set(p.hsid, p.head);
     } else if (r.kind === 'session.open' && typeof p.hsid === 'string' && typeof p.cwd === 'string' && !this.#places.has(p.hsid)) {
       const wt = typeof p.worktree === 'string' ? p.worktree : null;
-      this.#places.set(p.hsid, { repo: repoKeyOf([p.cwd, ...(wt ? [wt] : [])]), root: realLoose(wt ?? p.cwd) });
+      this.#places.set(p.hsid, { repo: ruleRepoKeyOf([p.cwd, ...(wt ? [wt] : [])]), root: realLoose(wt ?? p.cwd) });
       this.#pm = null;
     }
   }
