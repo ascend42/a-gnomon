@@ -175,7 +175,8 @@ import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/resul
 import { taintedUuidsOf } from '../supervisor/taint.js';
 import { foldOutside } from '../supervisor/intake.js';
 import { sessionOutsideRequest } from '../supervisor/outside-request.js';
-import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
+import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionBackRequest, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
+import { REWIND_SINCE_KINDS, sessionRewindRequest } from '../supervisor/rewind.js';
 import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
 import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
@@ -1305,7 +1306,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const outsideRows = (): Array<{ kind: string; at: string; payload: unknown }> => {
     const out: Array<{ kind: string; at: string; payload: unknown }> = [];
     for (const v of log.read({ reader: { class: 'human' }, kinds: ['session.intake', 'rewind.anchor', 'session.tainted'] })) {
-      if (v.view === 'full') out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
+      if (v.view === 'full') out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload, ...(typeof v.event.session === 'string' ? { session: v.event.session } : {}) });
     }
     return out;
   };
@@ -1316,6 +1317,22 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       if (v.view === 'full' && kernelPrincipals.includes(v.event.principal)) out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
     }
     return out;
+  };
+  /**
+   * Luna A4: one press. The session-reset card bound to the hash the human saw (seedHash for a checkpoint, sinceHash for
+   * a rewind) is raised and decided with the asker's own connection: the cached unlock carries it, else the helper asks
+   * for presence now. A refusal expires the card and refuses the reset.
+   */
+  const resetConfirm = async (decide: Parameters<typeof broker.approve>[0], c: { hsid: string; seedHash: string; lines: string[]; requestedBy: string; via: 'rewind' | 'checkpoint' }): Promise<{ cardId: string }> => {
+    const bound = c.via === 'rewind' ? { sinceHash: c.seedHash } : { seedHash: c.seedHash };
+    const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, hsid: c.hsid, attended: true, handOnly: true, detail: { op: 'session-reset', hsid: c.hsid, via: c.via, ...bound, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+    try {
+      await broker.approve(decide, { cardId: card.cardId, decision: 'allow' });
+    } catch (err) {
+      await broker.expire(card.cardId, 'refused').catch(() => false);
+      throw err;
+    }
+    return { cardId: card.cardId };
   };
   const supervisor: SessionSupervisor = new SessionSupervisor({
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
@@ -1397,6 +1414,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     priorTaint: (uuid) => taintedUuidsOf(log).has(uuid),
     // #intake (§5): a resumed conversation's intake rows and frozen anchor, so its ledger survives a kernel restart
     priorOutside: (uuid) => foldOutside(outsideRows(), { uuid }),
+    // #session-rewind (C7): probe p-rewind-at passed on the CLI path (--resume A --fork-session --session-id B --resume-session-at)
+    rewindMode: () => 'cli',
+    rewindRows: () => kernelRows(REWIND_SINCE_KINDS),
+    // founder ruling: the new session keeps the old one's title (the human's choice on the outside-text card is the authority)
+    carryName: async (principal, fromHsid, toHsid) => {
+      const name = sessionNames.nameOf(fromHsid);
+      if (name) await sessionNames.rename({ connId: 'kernel:session-reset', principal, principalClass: 'human', credential: 'gui' }, { hsid: toHsid, name });
+    },
     // P8-D87: the effective run mode at each permission request
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
@@ -1947,21 +1972,28 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
         // Luna A4: one press. The card bound to seedHash is raised and decided with the asker's own connection: the cached
         // unlock carries it, else the helper asks for presence now. A refusal expires the card and refuses the reset.
-        confirm: async (decide, c) => {
-          const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, hsid: c.hsid, attended: true, handOnly: true, detail: { op: 'session-reset', hsid: c.hsid, via: 'checkpoint', seedHash: c.seedHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
-          try {
-            await broker.approve(decide, { cardId: card.cardId, decision: 'allow' });
-          } catch (err) {
-            await broker.expire(card.cardId, 'refused').catch(() => false);
-            throw err;
-          }
-          return { cardId: card.cardId };
-        },
+        confirm: (decide, c) => resetConfirm(decide, { ...c, via: 'checkpoint' }),
         spawn: (principal, r) => supervisor.resetSpawn(principal, r),
         carryName: async (asker, fromHsid, toHsid) => {
           const name = sessionNames.nameOf(fromHsid);
           if (name) await sessionNames.rename(asker, { hsid: toHsid, name });
         },
+        // #session-rewind (C7): an ENDED session rewinds from its log-folded anchor (a live one from its card)
+        rewind: (a, p) => sessionRewindRequest({
+          live: (hsid) => supervisor.resetStateOf(hsid) !== undefined,
+          rows: () => kernelRows(RESET_FOLD_KINDS),
+          projectsDir: path.join(seams.supervisor?.userHome ?? osUserHome(), '.claude', 'projects'),
+          since: (fromHsid, anchor, root) => supervisor.rewindSince(fromHsid, anchor, root),
+          append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+          confirm: (decide, c) => resetConfirm(decide, c),
+          spawn: (principal, r) => supervisor.rewindSpawn(principal, r),
+        }, a, p),
+      }, asker, payload),
+      // #session-reset (Luna A1): Back from the reset review; narrows only, so no presence (request.session.back)
+      sessionBack: (asker: Parameters<typeof sessionBackRequest>[1], payload: unknown) => sessionBackRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        back: (principal, hsid) => supervisor.sessionBack(principal, hsid),
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,

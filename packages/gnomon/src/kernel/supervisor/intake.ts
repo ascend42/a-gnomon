@@ -133,6 +133,14 @@ export class ChainTracker {
   /** Agent/Task tool_use id → the subagent_type its input named */
   readonly #agentType = new Map<string, string>();
 
+  /**
+   * #session-rewind (C7): a forked session starts where its anchor was (the fork's transcript holds that prefix), so a
+   * later rewind of it recomputes the same digest. Only before any line was seen.
+   */
+  seed(p: ChainPoint): void {
+    if (this.#tip.chainDigest === CHAIN_GENESIS && this.#tip.messageUuid === undefined) this.#tip = { ...p };
+  }
+
   /** The clean point right now (the last main-chain line). */
   tip(): ChainPoint {
     return { ...this.#tip };

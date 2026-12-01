@@ -141,8 +141,9 @@ import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
-import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold } from './reset-checkpoint.js';
+import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow } from './reset-checkpoint.js';
 import { FIRST_PARTY_PARADIGM_NAME } from '../desk/mcp-servers.js';
+import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type SinceGit } from './rewind.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
@@ -405,6 +406,12 @@ export interface SupervisorOptions {
    * throw ⇒ rewind is unavailable (rewindWhy 'off') and the outside-text card leaves its Rewind key out.
    */
   rewindMode?: () => 'cli' | 'sdk-fork' | 'replay' | 'off';
+  /** #session-rewind (§3d): the kernel rows the since list is built from (REWIND_SINCE_KINDS; kernel-signed only). Absent ⇒ none. */
+  rewindRows?: () => Iterable<ResetLogRow>;
+  /** #session-rewind (§3d): git numstat, untracked and commits since the anchor HEAD. Absent ⇒ rewind.ts rewindGit. */
+  rewindGit?: (root: string, base: string | null) => Promise<SinceGit>;
+  /** #session-rewind / #session-reset (founder ruling): the new session keeps the old one's title. Absent ⇒ nothing carried. */
+  carryName?: (principal: string, fromHsid: string, toHsid: string) => Promise<void>;
   /** #intake (§3b): the HEAD sha of `cwd`, read once at the first intake for rewind.anchor{head}. Absent ⇒ git rev-parse. */
   headOf?: (cwd: string) => Promise<string | null>;
   /** #reset-checkpoint (§4a): how long gnomon_checkpoint is waited for (default CHECKPOINT_WAIT_MS; tests shorten it) */
@@ -670,6 +677,10 @@ interface Session {
   upfrontAllowed?: Map<string, string>;
   /** #outside-text-choice: the reset the human chose (C6 / C7 read it) */
   resetVia?: 'rewind' | 'checkpoint';
+  /** #session-rewind: the transcript prefix no longer hashed to the anchor; Rewind stays off for this session (rewindWhy) */
+  rewindRefused?: 'transcript-changed';
+  /** #session-rewind (§3d): the since note, sent once as a second text block on the human's next turn */
+  sinceNote?: string;
   /** #outside-text-choice (A1 Back): the intake row the outside-text card was raised for (re-raised on Back) */
   choiceRow?: IntakeRow;
   /** #reset-checkpoint (§4a): the reset:checkpoint progress, the one-shot verb's use, the wait timer and the Back card */
@@ -1455,7 +1466,8 @@ export class SessionSupervisor {
       this.assertClaudePermit(permit, hsid);
       if (permit.billing !== 'subscription') throw new PreflightRefusal('api_billing_refused', 'api-token billing is not wired into the session spawn yet (M1.7 slice 2)', { billing: permit.billing });
       const settingSources = settingSourcesFor(hooksMode);
-      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
+      const fork = this.#forkOf.get(req);
+      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
       const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras, hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
       // Aegis L1: anything changed between the scan and now ⇒ scan again (a hit refuses)
       const wNow = this.#watchHashOf(layerInput);
@@ -2266,6 +2278,7 @@ export class SessionSupervisor {
   /** #outside-text-choice: rewind's state for the card and status (C7 owns the probe; no anchor ⇒ no-anchor, else off) */
   #rewindState(s: Session): { rewind: 'available' } | { rewind: 'unavailable'; why: RewindWhy } {
     if (s.rewindAnchor === null) return { rewind: 'unavailable', why: 'no-anchor' };
+    if (s.rewindRefused) return { rewind: 'unavailable', why: s.rewindRefused };
     let mode: string = 'off';
     try {
       mode = this.#o.rewindMode?.() ?? 'off';
@@ -2354,11 +2367,102 @@ export class SessionSupervisor {
   }
 
   /**
-   * C7 hook (#outside-text-choice → rewind, arky-plan §3): the human chose `Rewind to before it came in`. The session
-   * stays held (taintChoice 'reset'; new requests are denied held-reset) until C7 forks it and stops this one.
+   * #session-rewind (arky-plan §3c–3d, C7): the human chose `Rewind to before it came in`. The session stays held while
+   * the kernel reads the old transcript up to the anchor and recomputes chainDigest (a mismatch writes
+   * rewind.refused{transcript-changed}, turns Rewind off for this session and raises the outside-text card again with
+   * Continue and Checkpoint). Then rewindSpawn forks the conversation into a new session; a spawn that fails leaves this
+   * session held and shows the card again.
    */
   async #resetRewind(s: Session): Promise<void> {
-    process.emitWarning(`TODO(C7): rewind is not built yet; session ${s.hsid} stays held`, { code: 'GNOMON_TODO_RESET' });
+    const a = s.rewindAnchor;
+    const root = s.worktree ?? s.cwd;
+    if (a === null) return this.#reoffer(s);
+    if (a.messageUuid) {
+      const v = verifyTranscriptPrefix(findTranscript(this.#claudeProjectsDir(), s.uuid), { messageUuid: a.messageUuid, chainDigest: a.chainDigest });
+      if (!v.ok) {
+        s.rewindRefused = v.why;
+        await this.#o.log('rewind.refused', { hsid: s.hsid, why: v.why }, { session: s.hsid }).catch(() => undefined);
+        return this.#reoffer(s);
+      }
+    }
+    try {
+      await this.rewindSpawn(s.owner, { fromHsid: s.hsid, oldUuid: s.uuid, open: { cwd: s.cwd, worktree: s.worktree ?? null, model: s.model === 'claude' ? null : s.model }, anchor: a, root });
+    } catch (err) {
+      this.#o.logger?.component('#session-rewind').warn('rewind spawn failed; the session stays held', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+      if (this.#sessions.get(s.hsid) === s && s.state === 'running') await this.#reoffer(s);
+    }
+  }
+
+  /** #session-rewind: back to the choice (pending, held) with the outside-text card raised again; Rewind follows #rewindState */
+  async #reoffer(s: Session): Promise<void> {
+    s.taintChoice = 'pending';
+    s.resetVia = undefined;
+    const row = s.choiceRow;
+    if (!row) return;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    await this.#raiseOutsideText(s, row).catch(() => undefined);
+  }
+
+  /** ~/.claude/projects of the user home sessions run under (Claude Code's transcripts) */
+  #claudeProjectsDir(): string {
+    return path.join(this.#userHome(), '.claude', 'projects');
+  }
+
+  /** #session-rewind: which conversation a fork-open forks (private to rewindSpawn; never from a client request) */
+  readonly #forkOf = new WeakMap<OpenRequest, { from: string; at: string }>();
+
+  /**
+   * #session-rewind (§3c, live or ended): build the since list (kernel rows after the anchor, git against the anchor HEAD),
+   * then open the new session: a new hsid, the kernel-minted uuid N, `--resume <old> --fork-session --session-id N
+   * --resume-session-at <anchor>` (no messageUuid: the anchor is the session start, so a plain new session), resetFrom
+   * {via:'rewind'} (PARADIGM_AUTO_RECOVERY=0), no taint and no inherited row (#inheritsTaint is never asked: no resume).
+   * Then rewind.since on the new session, the old session stops (reason reset) if it is live here, session.reset links
+   * the two, and the title is carried. A spawn that fails throws and leaves the old session as it was.
+   */
+  async rewindSpawn(principal: string, r: { fromHsid: string; oldUuid: string; open: { cwd: string; worktree: string | null; model: string | null }; anchor: { messageUuid?: string; chainDigest: string; at: string; head?: string }; root: string; since?: ReturnType<typeof buildSince> }): Promise<{ hsid: string; sinceHash: string }> {
+    const since = r.since ?? (await this.rewindSince(r.fromHsid, r.anchor, r.root));
+    const model = r.open.model && r.open.model !== 'claude' ? r.open.model : undefined;
+    const req: OpenRequest = { principal, principalClass: 'human', attended: true, cwd: r.open.cwd, ...(r.open.worktree ? { worktree: r.open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'rewind' } };
+    if (r.anchor.messageUuid) this.#forkOf.set(req, { from: r.oldUuid, at: r.anchor.messageUuid });
+    const to = await this.open(req);
+    const ns = this.#sessions.get(to.hsid);
+    if (ns) {
+      ns.sinceNote = since.text;
+      if (r.anchor.messageUuid) ns.chain.seed({ messageUuid: r.anchor.messageUuid, chainDigest: r.anchor.chainDigest, turn: 0 });
+    }
+    await this.#o.log('rewind.since', { hsid: to.hsid, fromHsid: r.fromHsid, ...(r.anchor.messageUuid ? { anchor: r.anchor.messageUuid } : {}), anchorAt: r.anchor.at, note: since.note, flagged: since.flagged, sinceHash: since.sinceHash }, { session: to.hsid });
+    const old = this.#sessions.get(r.fromHsid);
+    if (old) await this.#stopSession(old, 'reset').catch(() => undefined);
+    await this.#o.log('session.reset', { fromHsid: r.fromHsid, toHsid: to.hsid, via: 'rewind', ...(r.anchor.messageUuid ? { anchor: r.anchor.messageUuid } : {}) }, { session: to.hsid });
+    await this.#o.carryName?.(principal, r.fromHsid, to.hsid).catch(() => undefined);
+    return { hsid: to.hsid, sinceHash: since.sinceHash };
+  }
+
+  /** #session-rewind (§3d): the since list of `fromHsid` after its anchor (kernel rows and git only) */
+  async rewindSince(fromHsid: string, anchor: { at: string; head?: string }, root: string): Promise<ReturnType<typeof buildSince>> {
+    let rows: Iterable<ResetLogRow> = [];
+    try {
+      rows = this.#o.rewindRows?.() ?? [];
+    } catch {
+      rows = [];
+    }
+    const git = await (this.#o.rewindGit ?? rewindGit)(root, anchor.head ?? null).catch((): SinceGit => ({ facts: { base: 'HEAD', gitDiff: [], untracked: [], diffs: new Map() }, commits: [] }));
+    return buildSince({ fromHsid, anchorAt: anchor.at, rows, git, repoRoot: root });
+  }
+
+  /**
+   * #session-reset (Luna A1, request.session.back): Back from the reset review. A live session in reset:checkpoint goes
+   * back to `pending` (still held) with the outside-text card raised again; the pile card is expired. It narrows only.
+   */
+  async sessionBack(principal: string, hsid: string): Promise<{ hsid: string; choice: 'pending' }> {
+    const s = this.#sessions.get(hsid);
+    if (!s || s.owner !== principal) throw refused('NOT_FOUND', 'no such live session for this principal', { reason: 'not-found' });
+    const ck = s.ckpt;
+    if (!ck || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || s.state !== 'running') throw refused('BAD_REQUEST', 'this session is not restarting from a checkpoint', { reason: 'bad-params', why: 'not-resetting' });
+    const cardId = ck.backCardId;
+    await this.#backToChoice(s, cardId);
+    if (cardId) await this.#o.broker?.expire?.(cardId, 'answered').catch(() => false);
+    return { hsid, choice: 'pending' };
   }
 
   /**
@@ -2404,7 +2508,7 @@ export class SessionSupervisor {
    * #reset-checkpoint (Luna A1, Back): the session-reset pile card was denied. taintChoice returns to `pending` (the
    * session stays held), the checkpoint state is dropped and the outside-text card is raised again with its keys.
    */
-  async #backToChoice(s: Session, cardId: string): Promise<void> {
+  async #backToChoice(s: Session, cardId: string | null): Promise<void> {
     const ck = s.ckpt;
     if (!ck || ck.backCardId !== cardId || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || s.state !== 'running') return;
     if (ck.timer) clearTimeout(ck.timer);
@@ -3235,7 +3339,11 @@ export class SessionSupervisor {
     // (argv never changes per turn)
     const sentBy = p.voiceOrigin?.sentBy ?? null;
     const book = (s.voicePieces ??= new VoicePieceCounter());
-    const base = this.#turnGuidance(s.hsid);
+    // #session-rewind (§3d): the since note rides once, as the second text block of the human's next turn (never a kernel or peer turn)
+    const since = p.origin !== 'kernel' && !peer && s.sinceNote ? s.sinceNote : null;
+    if (since !== null) s.sinceNote = undefined;
+    const base0 = this.#turnGuidance(s.hsid);
+    const base = since !== null ? [since, base0].filter((x): x is string => x !== null).join('\n\n') : base0;
     const guidance = sentBy === 'piece' ? [base, pieceGuidance(book.nextPiece())].filter((x): x is string => x !== null).join('\n\n') : base;
     await this.#o.log('turn.sent', { hsid: s.hsid, turn: turnId(s.hsid, n), permitId: permit.permitId, contentHash, ...voiceTag(p), origin: sentBy === 'unverified' ? 'voice-unverified' : sentBy !== null ? 'voice' : 'hand', ...(sentBy !== null ? { sentBy } : {}), ...(guidance !== null ? { guidanceHash: guidanceHashOf(guidance) } : {}) }, { session: s.hsid });
     book.sent(sentBy);

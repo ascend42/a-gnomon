@@ -96,6 +96,8 @@ export interface ResetLogRow {
   payload: unknown;
   /** the row's principal: only the kernel's rows count (rows a client forged are skipped) */
   principal?: string;
+  /** the row's session id (approval.decide names its session only here; #session-rewind counts cards by it) */
+  session?: string;
 }
 
 /** The log kinds foldResetLog reads. */
@@ -474,20 +476,23 @@ export interface SessionResetDeps {
   spawn(principal: string, r: { fromHsid: string; fold: ResetFold; seed: string; seedHash: string }): Promise<{ hsid: string }>;
   /** carry the old session's human name to the new one (no name: nothing) */
   carryName?(asker: ResetAsker, fromHsid: string, toHsid: string): Promise<void>;
+  /** #session-rewind (C7): request.session.reset{via:'rewind'} (rewind.ts sessionRewindRequest); absent ⇒ UNSUPPORTED */
+  rewind?(asker: ResetAsker, p: { hsid: string; shownHash?: string }): Promise<Record<string, unknown>>;
 }
 
 const RESET_KEYS = ['hsid', 'via', 'notes', 'include', 'shownHash'];
 const SEED_HASH = /^sha256:[0-9a-f]{64}$/;
 
-function parseResetPayload(payload: unknown): { hsid: string; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } {
+function parseResetPayload(payload: unknown): { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } {
   if (!isObj(payload)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset takes {hsid, via, notes?, include?, shownHash?}');
   const extra = Object.keys(payload).filter((k) => !RESET_KEYS.includes(k));
   if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.session.reset takes {hsid, via, notes?, include?, shownHash?} (unknown: ${extra.slice(0, 4).join(', ')})`);
   const { hsid, via } = payload;
   if (typeof hsid !== 'string' || !HSID_PATTERN.test(hsid)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset needs an hsid', { field: 'hsid' });
-  if (via === 'rewind') throw new RpcRefusal('UNSUPPORTED', 'unavailable', 'request.session.reset{via:\'rewind\'} is not served yet');
-  if (via !== 'checkpoint') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset needs via \'checkpoint\'', { field: 'via' });
-  const out: { hsid: string; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } = { hsid };
+  if (via !== 'checkpoint' && via !== 'rewind') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset needs via \'checkpoint\' or \'rewind\'', { field: 'via' });
+  // #session-rewind: a rewind carries no notes or include (its shownHash binds the since list shown)
+  if (via === 'rewind' && (payload.notes !== undefined || payload.include !== undefined)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'a rewind carries no notes or include', { field: 'via' });
+  const out: { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } = { hsid, via };
   if (payload.notes !== undefined) {
     // empty notes are allowed here (the seed then says "(no notes)"); the row leaves them out
     const empty = isObj(payload.notes) && Object.keys(payload.notes).length === 0;
@@ -523,6 +528,10 @@ export async function sessionResetRequest(d: SessionResetDeps, asker: ResetAsker
   const p = parseResetPayload(payload);
   const owner = d.ownerOf(p.hsid);
   if (owner === undefined || owner !== asker.principal) throw new RpcRefusal('NOT_FOUND', 'not-found', 'no such session for this principal');
+  if (p.via === 'rewind') {
+    if (!d.rewind) throw new RpcRefusal('UNSUPPORTED', 'unavailable', 'request.session.reset{via:\'rewind\'} is not served here');
+    return d.rewind(asker, { hsid: p.hsid, ...(p.shownHash ? { shownHash: p.shownHash } : {}) });
+  }
   const fold = foldResetLog(d.rows(), p.hsid, d.kernelPrincipal !== undefined ? { kernelPrincipal: d.kernelPrincipal } : {});
   if (fold.resetTo !== null) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'this session was already restarted', { why: 'already-reset', toHsid: fold.resetTo });
   if (!fold.open) throw new RpcRefusal('NOT_FOUND', 'not-found', 'no such session for this principal');
@@ -569,4 +578,39 @@ export function withAutoRecoveryOff(servers: Record<string, unknown>, name: stri
   if (!isObj(e)) return servers;
   const env = isObj(e.env) ? (e.env as Record<string, string>) : {};
   return { ...servers, [name]: { ...e, env: { ...env, PARADIGM_AUTO_RECOVERY: '0' } } };
+}
+
+// ── request.session.back ────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface SessionBackDeps {
+  ownerOf(hsid: string): string | undefined;
+  /** the supervisor's Back (sessionBack): throws a refusal when the session is not restarting from a checkpoint */
+  back(principal: string, hsid: string): Promise<{ hsid: string; choice: 'pending' }>;
+  append(kind: string, payload: Record<string, unknown>, ids: { session?: string; connId: string }): Promise<void>;
+}
+
+/**
+ * ^session-reset-gate (Luna A1): request.session.back{hsid}. The human's, on a gui or device connection, for a session
+ * they own that is live in reset:checkpoint. No presence: Back only narrows (the session stays held and the outside-text
+ * card is raised again), so it never costs the human a password. The row is written before the effect.
+ */
+export async function sessionBackRequest(d: SessionBackDeps, asker: Omit<ResetAsker, 'decide'>, payload: unknown): Promise<Record<string, unknown>> {
+  if (asker.principalClass !== 'human' || (asker.credential !== 'gui' && asker.credential !== 'device') || !asker.principal) {
+    throw new RpcRefusal('FORBIDDEN', 'matrix', "request.session.back is the human's, on a gui or device connection");
+  }
+  if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'hsid') || typeof payload.hsid !== 'string' || !HSID_PATTERN.test(payload.hsid)) {
+    throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.back takes {hsid}', { field: 'hsid' });
+  }
+  const hsid = payload.hsid;
+  const owner = d.ownerOf(hsid);
+  if (owner === undefined || owner !== asker.principal) throw new RpcRefusal('NOT_FOUND', 'not-found', 'no such session for this principal');
+  await d.append('request.session.back', { hsid }, { session: hsid, connId: asker.connId });
+  try {
+    return { ...(await d.back(asker.principal, hsid)) };
+  } catch (err) {
+    const r = (err as { refusal?: { code: string; message?: string; data?: Record<string, unknown> } }).refusal;
+    if (r && r.code === 'BAD_REQUEST') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'this session is not restarting from a checkpoint', { why: 'not-resetting' });
+    if (r && r.code === 'NOT_FOUND') throw new RpcRefusal('NOT_FOUND', 'not-found', 'no such live session for this principal');
+    throw err;
+  }
 }
