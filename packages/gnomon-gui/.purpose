@@ -72,6 +72,38 @@ components:
     type: module
     signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']
     tags: [gnomon, gui, approvals, auto-work, '8.2.4']
+  gui-outside-ledger:
+    description: >-
+      #gui-outside-ledger (8.2.4 taint arc C8; Luna luna-824-taint-wording.md §0, §2–§5,
+      §7, §8; founder TD-2026-12-01-787 / -726). src/core/outside.ts (pure): the §0 cause
+      table (phrase and sheet noun; replaces the TAINT_CAUSE_WORDS placeholders, Luna A7),
+      the small ledger (status.runModes.sessions[].outside) and the full one
+      (request.session.outside), the ledger group and verbs in the session sheet, the
+      outside-text card's keys and variants, held words, the ◌ mark (rail, intake tool
+      lines, activity summary), the rewind divider, since note and earlier history
+      (rewind.since, C7), and the continues / restarted as links. src/core/mcp-outside.ts:
+      the MCP desk's local-only mark row (request.mcp.outside) and the re-pin data box.
+      ui/app.ts wires the `outside text ▾` key (it replaced the chip), the sheet, the rail,
+      the cards and the chat head. Never amber; GUI copy says "outside text".
+      Spec: G-GOL-01, G-GOL-02. Tests: test/outside-ledger.test.ts,
+      test/outside-surfaces.test.ts, test/session-taint-gui.test.ts.
+    path: src/core/outside.ts
+    type: module
+    signals: ['!session.intake', '!taint.choice', '!session.reset', '!rewind.since']
+    tags: [gnomon, gui, taint, '8.2.4']
+  gui-checkpoint-review:
+    description: >-
+      #gui-checkpoint-review (8.2.4 taint arc C8; Luna 824 §6, A1, A4). src/core/checkpoint-review.ts
+      (pure: the preview model of request.session.reset{via:'checkpoint'}, section heads,
+      count line, character counts, flagged segments, foot states, the request) and
+      src/ui/checkpoint-review.ts (the session-reset card unfolded over the chat on the
+      loop-trust-unfolded pattern; notes in a data box with the composer mirror; Restart
+      from this sends shownHash in one press; Back sends request.session.back, falling back
+      to the card's deny). Spec: G-GCR-01. Tests: test/outside-surfaces.test.ts.
+    path: src/ui/checkpoint-review.ts
+    type: ui
+    signals: ['!checkpoint.reviewed', '!session.reset']
+    tags: [gnomon, gui, taint, '8.2.4']
   gui-click-approvals:
     description: >-
       #gui-click-approvals (S4 on macOS, TD-2026-11-29-496). src/core/click-approvals.ts

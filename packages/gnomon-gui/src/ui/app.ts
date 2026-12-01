@@ -85,7 +85,7 @@ import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
 import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip, type SessionTaintView } from '../core/session-flags.js';
-import { choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
+import { earlierRows, sinceNoteOf, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
 import { shortCard } from '../core/checkpoint-review.js';
 import { mountCheckpointReview, type CheckpointReview } from './checkpoint-review.js';
 import { armNeeded, CLICK_RUNS, clickApprovalsOf, identityWhyOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
@@ -344,7 +344,11 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   const own = rawView === rawMode;
   const m = own ? memo : chatMemo;
   if (m?.key === key) return m.out;
-  const rows = mine.length ? [...base, ...mine].sort((a, b) => a.seq - b.seq) : base;
+  const rows0 = mine.length ? [...base, ...mine].sort((a, b) => a.seq - b.seq) : base;
+  // #gui-outside-ledger (Luna 824 §7a, founder F3): after a rewind the kept history shows above the divider, read from
+  // the earlier session's log (its turn.event rows up to the anchor); not dimmed: it is the conversation Claude has
+  const sinceRow = focused && !rawView ? rows0.map((r) => sinceNoteOf(r)).find((x) => x) : null;
+  const rows = sinceRow ? [...earlierRows(store.transcript(sinceRow.fromHsid), sinceRow.anchor), ...rows0] : rows0;
   // the kernel feed has no conversation: it stays the raw row list
   const raw = rawView || !focused;
   const base2 = chatItems(rows, { raw, live });
@@ -3927,7 +3931,12 @@ async function resetChoice(hsid: string, via: 'rewind' | 'checkpoint', e: Event)
   if (via === 'checkpoint' || reset) return void openReview(hsid);
   if (!client) return;
   try {
-    await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind' } });
+    // C7: an ended (or continued) session's rewind: the preview's sinceHash, then the commit bound to it
+    const pv = (await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind' } })) as { sinceHash?: unknown } | null;
+    const shownHash = typeof pv?.sinceHash === 'string' ? pv.sinceHash : null;
+    if (!shownHash) return notice('the rewind did not start: the kernel sent no list to bind it to', 'fail', { source: 'outside' });
+    const v = (await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind', shownHash } })) as { hsid?: unknown } | null;
+    if (typeof v?.hsid === 'string') focus(v.hsid);
   } catch (err) {
     notice(err instanceof RpcError ? refusalText(err.refusal) : 'the rewind did not start', 'fail', { source: 'outside' });
   }

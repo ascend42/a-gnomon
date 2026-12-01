@@ -187,3 +187,19 @@ describe('§3 held, §5 ◌, §7b links', () => {
     expect(resetLinksOf('old', [], [{ ...resets[0]!, principal: 'p:abcd1234/evil' }]).to).toBeNull();
   });
 });
+
+describe('§7a after a rewind (C7 rewind.since)', () => {
+  it('the divider, the since note and the history above it', async () => {
+    const { sinceNoteOf, earlierRows } = await import('../src/core/outside.js');
+    const row = { kind: 'rewind.since', principal: KP, payload: { hsid: 'n', fromHsid: 'o', anchor: 'u2', anchorAt: AT, flagged: 2, sinceHash: 'sha256:x', note: { files: [{ path: { text: 'src/a.ts', spans: [], stripped: [] }, added: 12, removed: 3 }], filesMore: 0, commits: [{ sha: '4c1e9a2', subject: { text: 'Round per line item', spans: [], stripped: [] } }], commitsMore: 0, commands: [], commandsMore: 0, paradigm: [{ op: 'lore', id: { text: 'L-1', spans: [], stripped: [] } }], paradigmMore: 0, cards: 3 } } };
+    const n = sinceNoteOf(row)!;
+    expect(n.divider).toBe(`rewound to before ${HM} · the outside text and everything after it are left out`);
+    expect(n.head).toBe(`since ${HM}, in the earlier session`);
+    expect(n.lines).toEqual([{ label: 'files', value: 'src/a.ts +12 −3 · not undone' }, { label: 'commits', value: '4c1e9a2 Round per line item' }, { label: 'Paradigm', value: '1 lore entry' }, { label: 'cards', value: '3 decided' }]);
+    expect(n.flagged).toBe(2);
+    expect(sinceNoteOf({ ...row, principal: 'p:abcd1234/evil' })).toBeNull();
+    const rows = [{ kind: 'turn.event', payload: { uuid: 'u1' } }, { kind: 'session.intake', payload: {} }, { kind: 'turn.event', payload: { uuid: 'u2' } }, { kind: 'turn.event', payload: { uuid: 'u3' } }];
+    expect(earlierRows(rows, 'u2').map((r) => (r.payload as { uuid?: string }).uuid)).toEqual(['u1', 'u2']);
+    expect(earlierRows(rows, null)).toEqual([]);
+  });
+});

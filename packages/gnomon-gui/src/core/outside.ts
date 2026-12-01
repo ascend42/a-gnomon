@@ -649,3 +649,52 @@ export function markIntakeItems(items: ReadonlyArray<{ key: string; role: string
   }
   return out;
 }
+
+/* ── §7a after a rewind: the divider, the since note, the earlier history (C7: rewind.since) ─────────────────────── */
+
+const txt = (v: unknown): string => (typeof v === 'string' ? v : isObj(v) && typeof v.text === 'string' ? v.text : '');
+const more = (n: unknown): string => (nat(n) ? ` and ${nat(n)} more` : '');
+
+/** A kernel rewind.since row as the divider and the since note's lines (a line with nothing to say is left out). */
+export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: string }): { fromHsid: string; anchor: string | null; divider: string; head: string; lines: Array<{ label: string; value: string }>; flagged: number; tail: string } | null {
+  if (r.kind !== 'rewind.since' || (r.principal !== undefined && !/^p:[0-9a-z]{8}\/kernel$/.test(r.principal)) || !isObj(r.payload)) return null;
+  const p = r.payload;
+  if (typeof p.fromHsid !== 'string') return null;
+  const hm = localHm(typeof p.anchorAt === 'string' ? p.anchorAt : null);
+  const n = isObj(p.note) ? p.note : {};
+  const arr = (k: string): Record<string, unknown>[] => (Array.isArray(n[k]) ? (n[k] as unknown[]).filter(isObj) : []);
+  const lines: Array<{ label: string; value: string }> = [];
+  const files = arr('files').map((f) => `${txt(f.path)}${typeof f.added === 'number' ? ` +${f.added} −${nat(f.removed)}` : f.untracked ? ' new file' : ''}`);
+  if (files.length) lines.push({ label: 'files', value: `${pathsCut(files.slice(0, 3).concat(files.length > 3 ? files.slice(3) : []))}${more(n.filesMore)} · not undone` });
+  const commits = arr('commits').map((c) => `${txt(c.sha)} ${txt(c.subject)}`.trim());
+  if (commits.length) lines.push({ label: 'commits', value: `${commits.slice(0, 3).join(' · ')}${commits.length > 3 ? ` · and ${commits.length - 3} more` : ''}${more(n.commitsMore)}` });
+  const cmds = arr('commands').map((c) => txt(c.text));
+  if (cmds.length) lines.push({ label: 'commands', value: `${cmds.slice(0, 2).join(' · ')}${cmds.length > 2 ? ` · and ${cmds.length - 2 + nat(n.commandsMore)} more` : more(n.commandsMore)}` });
+  const par = arr('paradigm').map((x) => ({ op: String(x.op ?? ''), id: txt(x.id) })).filter((x) => x.id);
+  if (par.length) lines.push({ label: 'Paradigm', value: steersWords(par.map((x) => ({ kind: 'paradigm', ref: x.id }))) + more(n.paradigmMore) });
+  if (nat(n.cards)) lines.push({ label: 'cards', value: `${nat(n.cards)} decided` });
+  const flagged = nat(p.flagged);
+  return {
+    fromHsid: p.fromHsid,
+    anchor: typeof p.anchor === 'string' ? p.anchor : null,
+    divider: `rewound to before ${hm || 'the outside text came in'} · the outside text and everything after it are left out`,
+    head: `since ${hm || 'then'}, in the earlier session`,
+    lines,
+    flagged,
+    tail: 'Claude sees this list with your next message.',
+  };
+}
+
+/** The earlier session's rows shown above the divider: its turn.event rows up to and including the anchor's uuid. */
+export function earlierRows<R extends { kind: string; payload?: unknown }>(rows: readonly R[], anchor: string | null): R[] {
+  if (!anchor) return [];
+  const out: R[] = [];
+  for (const r of rows) {
+    if (r.kind !== 'turn.event') continue;
+    out.push(r);
+    const p = isObj(r.payload) ? r.payload : {};
+    const line = typeof p.line === 'string' ? p.line : '';
+    if (p.uuid === anchor || (isObj(p.event) && p.event.uuid === anchor) || line.includes(`"uuid":"${anchor}"`)) return out;
+  }
+  return out; // the anchor was not found: everything the log holds (the kernel froze it before the intake)
+}

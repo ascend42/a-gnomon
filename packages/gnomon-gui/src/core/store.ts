@@ -40,6 +40,7 @@ import { foldOffers, OFFER_ROW_KINDS, stripOfferBlocks, type OfferBook } from '.
 import { tierOfCapabilities, type Tier, type TierSource } from './tool-tier.js';
 import { runRowOf, skillReplayName, taintsSession, type RunWords } from './slash-runs.js';
 import { pausedNote, pausedRowOf, RESUMED_NOTE, taintNote, taintRowOf } from './session-flags.js';
+import { sinceNoteOf } from './outside.js';
 import { SKILL_COPY } from './slash-menu.js';
 
 export interface Row {
@@ -1670,6 +1671,13 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       continue;
     }
     if (taintRowOf(r)) continue; // a later cause: the session already has its note
+    // #gui-outside-ledger (Luna 824 §7a): the rewind divider, then the since note (role-system, lines left out when empty)
+    const since = sinceNoteOf(r);
+    if (since) {
+      push(r, 0, { role: 'system', text: since.divider });
+      push(r, 1, { role: 'system', text: [since.head, ...since.lines.map((l) => `${l.label.padEnd(9)} ${l.value}`), ...(since.flagged ? [`${since.flagged} ${since.flagged === 1 ? 'passage reads' : 'passages read'} like instructions`] : []), since.tail].join('\n') });
+      continue;
+    }
     // Luna 8.2.4 §4: one note per auto-work pause and one per resume
     const paused = pausedRowOf(r);
     if (paused) {
