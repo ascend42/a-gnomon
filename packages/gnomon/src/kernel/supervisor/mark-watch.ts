@@ -330,6 +330,21 @@ export class MarkWatch {
     return out;
   }
 
+  /**
+   * Aegis 824 L3 (the read check fails closed): one live mark in this repo (a file mark, else a live tainted Paradigm
+   * write placed here or unplaced), or null when the repo has none. The source a failed or lost read check names.
+   */
+  liveHit(repo: string): MarkHit | ParadigmIdHit | null {
+    const fm = this.#load();
+    const m = fm.liveFor(repo)[0];
+    if (m) return { repo: m.repo, path: m.rel, markHash: m.postHash, ...(m.hsid ? { fromHsid: m.hsid } : {}) };
+    const pm = this.#pmarks();
+    const u = pm.unknown.find((w) => w.repo === null || w.repo === repo);
+    if (u) return { repo: u.repo ?? repo, op: u.op, id: u.hsid, fromHsid: u.hsid };
+    for (const [id, w] of pm.ids) if (w.repo === null || w.repo === repo) return { repo: w.repo ?? repo, op: w.op, id, ...(w.hsid ? { fromHsid: w.hsid } : {}) };
+    return this.recoveryHit(repo);
+  }
+
   /** F8: the live marks on non-doc files in a repo. */
   codeMarks(repo: string): number {
     if (this.#load().all().length === 0) return 0;

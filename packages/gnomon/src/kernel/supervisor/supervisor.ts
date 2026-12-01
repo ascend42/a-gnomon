@@ -2073,7 +2073,12 @@ export class SessionSupervisor {
           if (t.id !== null && this.#readClass(s, t.name)) {
             const m = (s.readUses ??= new Map());
             m.set(t.id, { tool: t.name, input: t.input });
-            while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value as string);
+            // Aegis 824 L3: a read id evicted unresolved can no longer be checked; with live marks in the repo it taints
+            while (m.size > TOOL_ID_CAP) {
+              const [lostId, lost] = m.entries().next().value as [string, { tool: string; input: unknown }];
+              m.delete(lostId);
+              await this.#readFailClosed(s, lost.tool, lostId, 'evicted');
+            }
           }
           // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
           if (t.id !== null && taintCauseOf(t.name) !== null) {
@@ -2177,7 +2182,8 @@ export class SessionSupervisor {
           s.readUses?.delete(r.toolUseId);
           if (readUse) {
             const hit = this.#readHit(s, readUse.tool, readUse.input, r);
-            if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
+            if (hit === 'failed') await this.#readFailClosed(s, readUse.tool, r.toolUseId, 'check-failed');
+            else if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
           }
           if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
           else if (held?.kind === 'skill') {
@@ -2570,10 +2576,31 @@ export class SessionSupervisor {
   }
 
   /**
+   * Aegis 824 L3: the read check fails closed. A read whose check threw, or whose id was evicted unresolved, taints a
+   * clean session (inherited-file) when its repo has a live mark; that mark is the named source. No live mark in the
+   * repo: nothing the read could have brought back, nothing to do.
+   */
+  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'evicted'): Promise<void> {
+    if (s.taint !== null) return;
+    let hit: MarkHit | ParadigmIdHit | null;
+    try {
+      hit = this.#marks.liveHit(this.#repoKey(s));
+    } catch (err) {
+      this.#o.logger?.component('#file-marks').warn('read fail-closed lookup failed', { tool, why, err: String(err).slice(0, 200) });
+      return;
+    }
+    if (!hit) return;
+    this.#o.logger?.component('#file-marks').warn('read check lost; tainting (fail closed)', { tool, why, toolUseId });
+    const via = tool === 'Read' || tool === 'Grep' || tool === 'Bash' ? tool : 'paradigm';
+    await this.#intake(s, 'inherited-file', fileSrcOf(hit, 'op' in hit ? 'paradigm' : via), { tool, toolUseId });
+  }
+
+  /**
    * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
    * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
+   * A check that throws returns 'failed' (Aegis 824 L3: the caller fails closed, #readFailClosed).
    */
-  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | null {
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | null {
     if (s.taint !== null) return null;
     try {
       if (!this.#marks.any()) return null;
@@ -2652,7 +2679,7 @@ export class SessionSupervisor {
       return h ? { ...h, via: 'paradigm' } : null;
     } catch (err) {
       this.#o.logger?.component('#file-marks').warn('read check failed', { tool, err: String(err).slice(0, 200) });
-      return null;
+      return 'failed';
     }
   }
 

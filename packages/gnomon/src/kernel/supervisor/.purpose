@@ -980,6 +980,12 @@ components:
       rootGone): the mark is kept and request.file.marks lists it
       state 'root-gone'; deleted ones are listed state 'deleted' (no diff,
       postHash bound to the mark's hash) (G-TNT-65, G-TNT-66).
+      Aegis 824 L3: the read check fails closed. A read-class result whose
+      check throws (#readHit returns 'failed'), or a read id evicted
+      unresolved from readUses past TOOL_ID_CAP, taints a clean session
+      inherited-file when its repo has a live mark (#readFailClosed;
+      MarkWatch.liveHit names the mark); a repo with no live mark is left
+      clean (test/file-marks-session.test.ts).
     path: src/kernel/supervisor/file-marks.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -988,6 +994,7 @@ components:
     tests:
       - test/file-marks.test.ts
       - test/file-review.test.ts
+      - test/file-marks-session.test.ts
   file-review:
     description: >
       request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or

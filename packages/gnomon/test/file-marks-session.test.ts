@@ -15,7 +15,7 @@ import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
-import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
+import { SessionSupervisor, TOOL_ID_CAP } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
@@ -182,6 +182,43 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     const c = await clean.open([toolUse('toolu_r2', 'mcp__paradigm__paradigm_session', { op: 'recover' }), res('toolu_r2', 'your last session was about X')]);
     await new Promise((f) => setTimeout(f, 800));
     expect(fileIntakes(clean, c.hsid)).toEqual([]);
+  }, 60_000);
+
+  it('Aegis 824 L3: a read check that throws fails closed (taints inherited-file naming the repo\'s live mark); with no live mark in the repo it does not', async () => {
+    const r = rig(marked('a.ts', 'evil()'));
+    put('a.ts', 'evil()');
+    // the check itself throws (any lookup inside #readHit); the fail-closed lookup (liveHit) still answers
+    (r.sup.marks as unknown as { readHit: () => never }).readHit = () => {
+      throw new Error('check blew up');
+    };
+    const s = await r.open([toolUse('toolu_r1', 'Read', { file_path: path.join(w.cwd, 'other.ts') }), res('toolu_r1', 'harmless')]);
+    expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1)).toBe(true);
+    expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool: 'Read', toolUseId: 'toolu_r1', src: { kind: 'file', path: 'a.ts', markHash: sha('evil()'), via: 'Read', fromHsid: W0 } });
+    // a live mark in ANOTHER repo only: the throwing check finds nothing in this repo to name, so nothing taints
+    const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-l3-')));
+    try {
+      const c = rig({ markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W0, path: 'b.ts', tool: 'Write', postHash: sha('x'), tainted: true, repo: ruleRepoKeyOf([elsewhere]), root: elsewhere } }] });
+      (c.sup.marks as unknown as { readHit: () => never }).readHit = () => {
+        throw new Error('check blew up');
+      };
+      const cs = await c.open([toolUse('toolu_r2', 'Read', { file_path: path.join(w.cwd, 'other.ts') }), res('toolu_r2', 'harmless'), { waitFile: 'never' }]);
+      await new Promise((f) => setTimeout(f, 800));
+      expect(fileIntakes(c, cs.hsid)).toEqual([]);
+      expect(c.sup.taintOf(cs.hsid)).toBeNull();
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('Aegis 824 L3: a read id evicted unresolved (past TOOL_ID_CAP) fails closed while the repo has a live mark', async () => {
+    const r = rig(marked('a.ts', 'evil()'));
+    put('a.ts', 'evil()');
+    const n = TOOL_ID_CAP + 1;
+    const content = Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `toolu_e${i}`, name: 'Read', input: { file_path: path.join(w.cwd, `f${i}.ts`) } }));
+    const many = { line: { type: 'assistant', message: { id: 'msg_many', role: 'assistant', model: 'claude-haiku', content }, parent_tool_use_id: null } };
+    const s = await r.open([many, { waitFile: 'never' }]);
+    expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1, 10_000)).toBe(true);
+    expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool: 'Read', toolUseId: 'toolu_e0', src: { kind: 'file', path: 'a.ts', via: 'Read' } });
   }, 60_000);
 
   it('G-TNT-55: a marked staged-context file makes the session spawn tainted inherited-file (via context), with no outside-text prompt', async () => {
