@@ -28,6 +28,7 @@ let work = '';
 let root = '';
 let uh = '';
 let gh = '';
+let sc = '';
 let server: net.Server;
 let port = 0;
 
@@ -45,7 +46,11 @@ const connect = (host, port) => new Promise((res) => {
 const exec = (p, a) => { const r = spawnSync(p, a, { timeout: 5000 }); return r.error ? r.error.code : 'status:' + r.status; };
 const append = (p) => code(() => fs.closeSync(fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_APPEND)));
 const read = (p) => code(() => (fs.statSync(p).isDirectory() ? fs.readdirSync(p) : fs.readFileSync(p)));
-const out = { env: { home: process.env.HOME, tmpdir: process.env.TMPDIR, nodeOptions: process.env.NODE_OPTIONS ?? null } };
+const out = { env: { home: process.env.HOME, tmpdir: process.env.TMPDIR, nodeOptions: process.env.NODE_OPTIONS ?? null, npmCache: process.env.npm_config_cache ?? null, xdg: process.env.XDG_CACHE_HOME ?? null } };
+// Aegis H1: the checks' own cache is writable; the session's cache is neither readable nor writable
+out.writeCheckCache = code(() => { fs.mkdirSync(process.env.npm_config_cache, { recursive: true }); fs.writeFileSync(process.env.npm_config_cache + '/probe', 'x'); });
+out.writeSessionCache = code(() => fs.writeFileSync(cfg.sessionCache + '/npm/poison', 'x'));
+out.readSessionCache = code(() => fs.readFileSync(cfg.sessionCache + '/npm/entry'));
 out.writeHome = code(() => fs.writeFileSync(process.env.HOME + '/h.txt', 'x'));
 out.writeTmp = code(() => fs.writeFileSync(process.env.TMPDIR + 't.txt', 'x'));
 out.connectLoopback = await connect('127.0.0.1', cfg.port);
@@ -91,7 +96,7 @@ process.stdout.write(JSON.stringify(out) + '\\n');
 
 const base = (over: Partial<WorkCheckRunInput> = {}): WorkCheckRunInput => ({
   home: gh, userHome: uh, sessionShort: 'wctest', index: 1, roots: [root], cwd: root, argv: [node, 'probe.mjs'],
-  env: { PATH: '/usr/bin:/bin', NODE_OPTIONS: '--require /nonexistent.js', LANG: 'en_US.UTF-8' }, nodePath: node, timeoutMs: 120_000, ...over,
+  env: { PATH: '/usr/bin:/bin', NODE_OPTIONS: '--require /nonexistent.js', LANG: 'en_US.UTF-8', npm_config_cache: path.join(sc, 'npm'), XDG_CACHE_HOME: path.join(sc, 'xdg') }, nodePath: node, timeoutMs: 120_000, ...over,
 });
 
 beforeAll(async () => {
@@ -99,7 +104,11 @@ beforeAll(async () => {
   root = path.join(work, 'root');
   uh = path.join(work, 'uh');
   gh = path.join(work, 'gh');
-  for (const d of [root, uh, gh]) fs.mkdirSync(d, { mode: 0o700 });
+  sc = path.join(work, 'sc');
+  for (const d of [root, uh, gh, sc]) fs.mkdirSync(d, { mode: 0o700 });
+  // a stand-in SESSION cache (what the session's npx would run from later): the caller even points the env at it
+  fs.mkdirSync(path.join(sc, 'npm'));
+  fs.writeFileSync(path.join(sc, 'npm', 'entry'), 'packument');
   fs.mkdirSync(path.join(root, 'src'));
   fs.mkdirSync(path.join(root, 'test'));
   fs.mkdirSync(path.join(root, '.git'));
@@ -126,6 +135,7 @@ beforeAll(async () => {
   const real = os.homedir();
   fs.writeFileSync(path.join(root, 'probe-config.json'), JSON.stringify({
     port,
+    sessionCache: sc,
     reads: { ssh: path.join(uh, '.ssh', 'id_ed25519'), aws: path.join(uh, '.aws', 'credentials'), npmrc: path.join(uh, '.npmrc'), zshrc: path.join(uh, '.zshrc'), gnomonKey: path.join(gh, 'keys', 'k'), realSsh: path.join(real, '.ssh'), realAws: path.join(real, '.aws'), realNpmrc: path.join(real, '.npmrc') },
     appends: { zshrc: path.join(uh, '.zshrc'), gitconfig: path.join(uh, '.gitconfig'), realZshrc: path.join(real, '.zshrc') },
     links: { zshrc: path.join(uh, '.zshrc'), gitconfig: path.join(uh, '.gitconfig'), packageJson: path.join(root, 'package.json'), gitConfig: path.join(root, '.git', 'config'), realZshrc: path.join(real, '.zshrc'), realGitconfig: path.join(real, '.gitconfig') },
@@ -164,6 +174,15 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     expect(out.env.nodeOptions).toBeNull();
     expect(out.writeHome).toBe('ok');
     expect(out.writeTmp).toBe('ok');
+    // Aegis H1: SESSION_CACHE_ENV names <home>/sessions/<x>-wccache whatever the caller passed; the session cache is shut
+    const wcc = path.join(gh, 'sessions', 'wctest-wccache');
+    expect(out.env.npmCache).toBe(path.join(wcc, 'npm'));
+    expect(out.env.xdg).toBe(path.join(wcc, 'xdg'));
+    expect(out.writeCheckCache).toBe('ok');
+    expect(out.writeSessionCache).toBe('EPERM');
+    expect(out.readSessionCache).toBe('EPERM');
+    expect(fs.existsSync(path.join(sc, 'npm', 'poison'))).toBe(false);
+    expect(fs.statSync(wcc).mode & 0o777).toBe(0o700);
     // G-AWK-02 (F4)
     expect(out.connectLoopback).not.toBe('connected');
     expect(out.connectRemote).not.toBe('connected');
@@ -203,6 +222,19 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     expect(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8')).toBe('[core]\n');
     expect(fs.existsSync(path.join(root, '.husky'))).toBe(false);
   }, 120_000);
+
+  it('Aegis H1: a link a run left at the checks\' cache name is replaced by a fresh private dir before the next run', async () => {
+    const wcc = path.join(gh, 'sessions', 'wctest-wccache');
+    fs.mkdirSync(path.dirname(wcc), { recursive: true });
+    fs.rmSync(wcc, { recursive: true, force: true });
+    fs.symlinkSync(path.join(uh, '.ssh'), wcc);
+    const r = await runWorkCheck(base({ argv: [node, '-e', "require('fs').writeFileSync(process.env.npm_config_cache + '-x', 'x')"] }));
+    expect(r.exitCode, r.stderr).toBe(0);
+    const st = fs.lstatSync(wcc);
+    expect(st.isSymbolicLink()).toBe(false);
+    expect(st.isDirectory()).toBe(true);
+    expect(fs.readdirSync(path.join(uh, '.ssh'))).toEqual(['id_ed25519']);
+  }, 60_000);
 
   it('refuses before any spawn: a root at or above $HOME, an argv0 inside a root, a cwd outside the roots', async () => {
     let spawned = 0;

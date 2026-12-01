@@ -11,6 +11,10 @@
  * The kernel runs the check itself (no shell; the argv, env and cwd come from the #auto-work classifier, B3). Per run:
  *   - a private 0700 dir `<home>/sessions/<x>-wc<n>` (made fresh by the kernel, never a link) holds the run's HOME and
  *     TMPDIR; it is removed after the run;
+ *   - Aegis H1: the session's contained checks get their OWN tool cache `<home>/sessions/<x>-wccache` (0700, made and
+ *     checked by the kernel before every run, never in the session profile; SESSION_CACHE_ENV points the run at it).
+ *     The session's cache is not in the profile at all, so a run cannot poison what a later human-approved Bash
+ *     command (with network) executes from it;
  *   - every input is realpath'd ONCE into the plan, and re-checked just before the spawn (a root, the cwd, argv0 or the
  *     private dir that now resolves elsewhere refuses: fail closed);
  *   - grants are checked like the other profiles' (assertNoProtectedGrant, Aegis C2): no root, toolchain dir or cache
@@ -24,7 +28,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { childNodePath } from '../lifecycle/sea.js';
-import { PERSISTENCE_PATHS, type PolicyPath } from '../manifest/policy.js';
+import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manifest/policy.js';
 import { execTool, redactOutput, type Exec } from '../git/verb-exec.js';
 import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
@@ -34,6 +38,8 @@ import { assertNoProtectedGrant, nodeRuntimeDirs, type ChildLaunchPlan } from '.
 
 /** Private run dirs live in `<home>/sessions/` as `<x>-wc<n>` (kernel-owned, 0700, removed after the run). */
 export const WORK_CHECK_DIR_RE = /^[A-Za-z0-9_-]{1,64}-wc[0-9]{1,9}$/;
+/** Aegis H1: the contained checks' own tool cache lives in `<home>/sessions/` as `<x>-wccache` (kernel-owned, 0700). */
+export const WORK_CHECK_CACHE_RE = /^[A-Za-z0-9_-]{1,64}-wccache$/;
 /** Plan §B Limits: 15 minutes. */
 export const WORK_CHECK_TIMEOUT_MS = 15 * 60_000;
 /** What reaches the agent of a run's stdout and stderr, each (the tail, redacted). */
@@ -44,12 +50,12 @@ export const WORK_CHECK_PROFILE = Object.freeze({
   name: 'work-check' as const,
   version: WORK_CHECK_PROFILE_VERSION,
   allow: Object.freeze({
-    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'the session cache', "the run's private HOME and TMPDIR"]),
-    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', 'the session cache', "the run's private HOME and TMPDIR"]),
+    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
+    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
     network: 'none, loopback included (F4)',
     exec: 'the system dirs, the toolchain dirs and the roots',
   }),
-  deny: Object.freeze(['every other file', 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths']),
+  deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths']),
 });
 
 export interface WorkCheckLaunchInput {
@@ -67,8 +73,8 @@ export interface WorkCheckLaunchInput {
   argv: readonly string[];
   /** the kernel-built env; HOME and TMPDIR are replaced by the private ones, NODE_OPTIONS is dropped */
   env: Record<string, string>;
-  /** the session's Gnomon-made tool cache */
-  sessionCache?: string;
+  /** Aegis H1: the contained checks' own cache `<home>/sessions/<x>-wccache`, made by makeWorkCheckCache (never the session's cache) */
+  checkCache?: string;
   /** the session policy's denyWrite (re-denied inside the roots) */
   denyWrite?: readonly PolicyPath[];
   /** further toolchain prefixes (read + exec): the global npm prefix, cargo, GOROOT */
@@ -116,10 +122,14 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   const cwdReal = realpathSync.native(i.cwd);
   const argv0Real = realpathSync.native(i.argv[0]!);
   const privateReal = realpathSync.native(i.privateDir);
-  const cacheReal = i.sessionCache ? realpathSync.native(i.sessionCache) : undefined;
+  const cacheReal = i.checkCache ? realpathSync.native(i.checkCache) : undefined;
   // the private dir is the ONE grant inside the Gnomon home: exactly <home>/sessions/<x>-wc<n>, a real dir
   if (path.dirname(privateReal) !== path.join(homeReal, 'sessions') || !WORK_CHECK_DIR_RE.test(path.basename(privateReal)) || lstatSync(i.privateDir).isSymbolicLink()) {
     refuse(`the work-check private dir must be ${path.join(homeReal, 'sessions', '<x>-wc<n>')} (got ${privateReal})`);
+  }
+  // Aegis H1: the checks' cache is the other grant inside the Gnomon home: exactly <home>/sessions/<x>-wccache, a real dir
+  if (i.checkCache && (cacheReal === undefined || path.dirname(cacheReal) !== path.join(homeReal, 'sessions') || !WORK_CHECK_CACHE_RE.test(path.basename(cacheReal)) || lstatSync(i.checkCache).isSymbolicLink())) {
+    refuse(`the work-check cache must be ${path.join(homeReal, 'sessions', '<x>-wccache')} (got ${cacheReal})`);
   }
   for (const r of rootsReal) if (rootAboveHome(r, userHome)) refuse(`the root ${r} is at or above your home folder`, { root: r });
   if (!rootsReal.some((r) => within(cwdReal, r))) refuse(`the working folder ${cwdReal} is not inside a root`, { cwd: cwdReal });
@@ -132,9 +142,9 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   // a Homebrew node: the whole brew prefix (its bin/ links, lib/node_modules/npm), as P-B2 measured
   const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? [parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep] : []))(nodeReal.split(path.sep));
   const toolchainReal = [...new Set([prefix(nodeReal), ...brew, prefix(argv0Real),...nodeRuntimeDirs(argv0Real).filter(existsSync).map(real), ...(i.toolchain ?? []).map(real)])];
-  assertNoProtectedGrant([...rootsReal, ...(cacheReal ? [cacheReal] : [])], [userHome, homeReal], [keys, homeReal, ...creds]);
+  assertNoProtectedGrant(rootsReal, [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([...toolchainReal, ...nodeRuntimeDirs(nodeReal).map(real)], [userHome, homeReal], [keys, homeReal, ...creds]);
-  assertNoProtectedGrant([privateReal], [userHome], [keys, ...creds]);
+  assertNoProtectedGrant([privateReal, ...(cacheReal ? [cacheReal] : [])], [userHome], [keys, ...creds]);
   for (const e of [argv0Real, nodeReal]) for (const f of [homeReal, ...lastDeny]) if (within(e, f)) refuse(`the work-check profile would exec ${e}, inside ${f}`, { exec: e });
   let profile = '';
   try {
@@ -145,6 +155,12 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   }
   const env: Record<string, string> = { ...i.env, HOME: path.join(privateReal, 'home'), TMPDIR: `${path.join(privateReal, 'tmp')}/` };
   delete env.NODE_OPTIONS;
+  // Aegis H1: the tools' cache variables name the checks' own cache, whatever the caller built (fail closed: with no
+  // cache they are dropped, so a tool falls back to the private HOME, never to the session's cache)
+  for (const [k, sub] of Object.entries(SESSION_CACHE_ENV)) {
+    if (cacheReal) env[k] = path.join(cacheReal, sub);
+    else delete env[k];
+  }
   return {
     command: SANDBOX_EXEC,
     args: ['-p', profile, argv0Real, ...i.argv.slice(1)],
@@ -193,7 +209,39 @@ export function makeWorkCheckDir(home: string, x: string, n: number): string {
   return dir;
 }
 
-export interface WorkCheckRunInput extends Omit<WorkCheckLaunchInput, 'privateDir'> {
+/** Where a session's contained checks keep their tool cache (Aegis H1): `<home>/sessions/<x>-wccache`. */
+export function workCheckCachePath(home: string, x: string): string {
+  const name = `${x}-wccache`;
+  if (!WORK_CHECK_CACHE_RE.test(name)) refuse(`not a work-check cache name: ${JSON.stringify(name)}`);
+  return path.join(home, 'sessions', name);
+}
+
+/**
+ * Make (or keep) the session's contained-check cache `<home>/sessions/<x>-wccache` (Aegis H1). It persists across the
+ * session's runs (it is a cache) and is removed at session close. Checked before EVERY run: a run may write inside it,
+ * so anything that is not a private real dir of this uid (a link a run left at its name, a loosened mode) is removed
+ * and the dir made fresh.
+ */
+export function makeWorkCheckCache(home: string, x: string): string {
+  const dir = workCheckCachePath(home, x);
+  mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+  const ok = (): boolean => {
+    try {
+      const st = lstatSync(dir);
+      return !st.isSymbolicLink() && st.isDirectory() && (st.mode & 0o077) === 0 && (typeof process.getuid !== 'function' || st.uid === process.getuid());
+    } catch {
+      return false;
+    }
+  };
+  if (!ok()) {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { mode: 0o700 });
+    if (!ok()) refuse(`${dir} is not a private directory of this user`);
+  }
+  return dir;
+}
+
+export interface WorkCheckRunInput extends Omit<WorkCheckLaunchInput, 'privateDir' | 'checkCache'> {
   /** the session's short id: the `<x>` in `<x>-wc<n>` */
   sessionShort: string;
   /** the run's index in the session: the `<n>` */
@@ -233,7 +281,8 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
   const dir = makeWorkCheckDir(i.home, i.sessionShort, i.index);
   try {
     const { sessionShort: _s, index: _n, timeoutMs, outputMax, ...launch } = i;
-    const plan = workCheckLaunchPlan({ ...launch, privateDir: dir }, platform, o.probe, o.sip);
+    const checkCache = makeWorkCheckCache(i.home, i.sessionShort);
+    const plan = workCheckLaunchPlan({ ...launch, privateDir: dir, checkCache }, platform, o.probe, o.sip);
     // Aegis: realpath once, re-check before the spawn
     const moved = (p: string, want: string): boolean => {
       try {
@@ -243,7 +292,7 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
       }
     };
     const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
-    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink()) {
+    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink()) {
       refuse('a work-check path moved between the plan and the spawn');
     }
     const t0 = Date.now();

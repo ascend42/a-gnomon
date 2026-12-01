@@ -787,7 +787,8 @@ components:
       §3.4.1 G-AWK-12..18) in src/kernel/supervisor/auto-work.ts. PURE:
       classifyAutoWork maps the gnomon_check input {command:
       test|build|lint|typecheck|run, script?, args?, cwd?, family?} plus a
-      context (roots, session PATH, private HOME/TMPDIR, session cache dir,
+      context (roots, session PATH, private HOME/TMPDIR, the checks' own cache dir
+      `<home>/sessions/<x>-wccache` (Aegis H1, never the session's),
       injectable fs) to {ok, family, argv, env, cwd, root, pm?} or {ok:false,
       why} with a closed WORK_CHECK_REASONS value (bad-input, not-a-root,
       home-root). Families js (<pm> test | <pm> run <script>; pm from the

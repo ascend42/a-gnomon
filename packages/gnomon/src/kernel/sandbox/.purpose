@@ -78,20 +78,26 @@ components:
       no looser than probe P-B2 measured (no mach-lookup, no extra reads).
       Rule order (last match wins): allows (exec: /bin, /usr/bin, /usr/sbin,
       /usr/libexec, toolchain dirs, roots; read: the Node runtime, /usr/lib,
-      /System/Library, /bin, /usr/bin, toolchain, roots, session cache,
-      private dir; write: roots, private dir, session cache) -> write
+      /System/Library, /bin, /usr/bin, toolchain, roots, the checks' own
+      cache, private dir; write: roots, private dir, the checks' own cache)
+      -> write
       re-denies inside the roots (the session policy's denyWrite there, every
       gateClassPathRule name in any case at any depth, rendered from
       layers.ts GATE_CLASS_NAMES, plus node_modules) -> exec denies
       (DARWIN_LAUNCHERS, /usr/bin/security, the helper, any
       git-credential-osxkeychain) -> the Gnomon home denied, then only the
-      private dir re-allowed -> last, the keys dir, LOOP_CHECK_CREDENTIAL_STORES
+      private dir and the checks' cache re-allowed -> last, the keys dir, LOOP_CHECK_CREDENTIAL_STORES
       and PERSISTENCE_PATHS read+write denied. F4: no network-* rule at all,
       loopback included. Per run the kernel makes a fresh 0700 private dir
       `<home>/sessions/<x>-wc<n>` (home/ and tmp/ inside, HOME and TMPDIR
-      point there, NODE_OPTIONS dropped) and removes it after. Every input is
+      point there, NODE_OPTIONS dropped) and removes it after. Aegis H1: the
+      session's contained checks get their own tool cache
+      `<home>/sessions/<x>-wccache` (makeWorkCheckCache: 0700, re-checked
+      before every run, a link or loose mode at its name is replaced;
+      workCheckCachePath; removed at closeSession); SESSION_CACHE_ENV is
+      forced to it in the run's env, and the session's cache is in no rule. Every input is
       realpath'd once into the plan and re-checked before the spawn (a moved
-      path refuses). assertNoProtectedGrant covers roots, cache and toolchain;
+      path refuses). assertNoProtectedGrant covers roots, the private dir, the checks' cache and toolchain;
       a root at or above $HOME, an argv0 inside a root and a cwd outside the
       roots are refused. Output is capped (EXEC_OUTPUT_CAP) and redacted
       (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry

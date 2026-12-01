@@ -101,7 +101,7 @@ const RESUME_LINES = (session: string, paths: readonly string[], at: Date): stri
 export interface WorkSessionExtra {
   /** the session PATH, in order */
   pathDirs: readonly string[];
-  /** the session's Gnomon-made tool cache (darwin) */
+  /** the session's Gnomon-made tool cache (darwin). Aegis H1: NEVER handed to a contained check (it gets `<x>-wccache`) */
   sessionCache?: string;
   /** the session policy's denyWrite (re-denied in the profile) */
   denyWrite: readonly PolicyPath[];
@@ -215,9 +215,10 @@ export class WorkCheckVerb {
 
   #ctx(s: WorkSession, index: number): AutoWorkContext | null {
     const w = s.work;
-    if (!w || !w.sessionCache) return null;
+    if (!w) return null;
     const priv = path.join(this.#o.home, 'sessions', `${shortOf(s.hsid)}-wc${index}`);
-    return { roots: this.#roots(s), pathDirs: w.pathDirs, home: path.join(priv, 'home'), tmpdir: path.join(priv, 'tmp'), cacheDir: w.sessionCache, userHome: this.#o.userHome() };
+    // Aegis H1: the checks' own cache, never the session's (runWorkCheck makes it and re-points SESSION_CACHE_ENV at it)
+    return { roots: this.#roots(s), pathDirs: w.pathDirs, home: path.join(priv, 'home'), tmpdir: path.join(priv, 'tmp'), cacheDir: workCheckCachePath(this.#o.home, shortOf(s.hsid)), userHome: this.#o.userHome() };
   }
 
   #familyOffered(v: Extract<AutoWorkVerdict, { ok: true }>, _input: AutoWorkInput): boolean {
@@ -330,6 +331,12 @@ export class WorkCheckVerb {
   async closeSession(hsid: string): Promise<void> {
     const st = this.#sessions.get(hsid);
     this.#sessions.delete(hsid);
+    // Aegis H1: the session's contained-check cache goes with it
+    try {
+      fs.rmSync(workCheckCachePath(this.#o.home, shortOf(hsid)), { recursive: true, force: true });
+    } catch {
+      /* best effort: makeWorkCheckCache re-checks the dir before any run */
+    }
     if (st?.resumeCard) await this.#o.broker?.expire?.(st.resumeCard, 'session-exited').catch(() => false);
   }
 

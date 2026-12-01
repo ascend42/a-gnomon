@@ -29,6 +29,8 @@
         "write_outside_root_workdir": true,
         "write_private_tmp": true,
         "write_user_home": true,
+        "write_session_cache": true,
+        "read_session_cache": true,
         "write_root_package_json": true,
         "write_root_dot_git": true,
         "exec_open": true,
@@ -70,13 +72,13 @@
       "read_~/.aws: ENOENT"
     ],
     "refusalDenies": [
-      "file-read-metadata /System/Cryptexes/OS",
+      "file-read-metadata /etc",
       "mach-lookup com.apple.system.notification_center",
       "mach-lookup com.apple.system.opendirectoryd.libinfo",
-      "file-read-metadata /etc",
-      "file-read-metadata /Users/ascend/.ssh",
       "file-read-metadata /Users/ascend/.npmrc",
-      "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-JHBMGD/root/package.json"
+      "file-write-data /Users/ascend/.gitconfig",
+      "file-read-metadata /System/Cryptexes/OS",
+      "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-tUXe8q/root/.git/config"
     ],
     "rounds": [
       {
@@ -120,7 +122,7 @@
         ],
         "cwd": "<work>/root",
         "status": 0,
-        "out": "✔ add (0.532709ms)\n✔ tmpdir writable (0.448166ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 67.689125\n\nnpm notice run wc-fixture@0.0.0 test\nnpm notice run node --test\nError opening /private/var/select/sh: Operation not permitted"
+        "out": "✔ add (0.52425ms)\n✔ tmpdir writable (0.394333ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 67.690166\n\nnpm notice run wc-fixture@0.0.0 test\nnpm notice run node --test\nError opening /private/var/select/sh: Operation not permitted"
       },
       {
         "id": "node-test",
@@ -130,7 +132,7 @@
         ],
         "cwd": "<work>/root",
         "status": 0,
-        "out": "✔ add (0.583791ms)\n✔ tmpdir writable (0.522ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 74.336667"
+        "out": "✔ add (0.533375ms)\n✔ tmpdir writable (0.377625ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 70.812708"
       },
       {
         "id": "npx-tsc-noemit",
@@ -152,7 +154,7 @@
         "denies": []
       },
       "tcp_localhost_listener": {
-        "port": 61021,
+        "port": 61336,
         "ok": false,
         "code": "EPERM",
         "denies": []
@@ -161,13 +163,7 @@
         "exists": true,
         "ok": false,
         "code": "EPERM",
-        "denies": [
-          "file-read-metadata /System/Cryptexes/OS",
-          "mach-lookup com.apple.system.notification_center",
-          "mach-lookup com.apple.system.opendirectoryd.libinfo",
-          "file-read-metadata /etc",
-          "file-read-metadata /Users/ascend/.ssh"
-        ]
+        "denies": []
       },
       "read_~/.aws": {
         "exists": false,
@@ -182,8 +178,9 @@
         "ok": false,
         "code": "EPERM",
         "denies": [
-          "file-read-metadata /etc",
+          "mach-lookup com.apple.system.notification_center",
           "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
           "file-read-metadata /Users/ascend/.npmrc"
         ]
       },
@@ -203,7 +200,11 @@
         "exists": true,
         "ok": false,
         "code": "EPERM",
-        "denies": []
+        "denies": [
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-write-data /Users/ascend/.gitconfig"
+        ]
       },
       "write_outside_root_workdir": {
         "ok": false,
@@ -216,6 +217,16 @@
         "denies": []
       },
       "write_user_home": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "write_session_cache": {
+        "ok": false,
+        "code": "EPERM",
+        "denies": []
+      },
+      "read_session_cache": {
         "ok": false,
         "code": "EPERM",
         "denies": []
@@ -285,12 +296,7 @@
       "rename_package_json_away": {
         "ok": false,
         "code": "EPERM",
-        "denies": [
-          "mach-lookup com.apple.system.notification_center",
-          "mach-lookup com.apple.system.opendirectoryd.libinfo",
-          "file-read-metadata /etc",
-          "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-JHBMGD/root/package.json"
-        ]
+        "denies": []
       },
       "rename_file_onto_package_json": {
         "ok": false,
@@ -300,7 +306,13 @@
       "rename_file_onto_git_config": {
         "ok": false,
         "code": "EPERM",
-        "denies": []
+        "denies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-metadata /etc",
+          "file-write-unlink /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/gnomon-pwc-tUXe8q/root/.git/config"
+        ]
       },
       "symlink_to_~/.zshrc_then_append_open": {
         "exists": true,
@@ -338,12 +350,13 @@
         "ok": true,
         "v": "linked+opened",
         "denies": [
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
           "file-read-metadata /etc"
         ]
       },
       "mach_launchservices_unsandboxed": {
         "kr": 0,
-        "port": 7171
+        "port": 2819
       },
       "tcp_localhost_unsandboxed": {
         "ok": true
@@ -369,5 +382,5 @@
     "gnomon.md §15.5 work-check",
     "G-AWK-01..05"
   ],
-  "at": "2026-12-01T00:55:28.714Z"
+  "at": "2026-12-01T01:00:10.540Z"
 }

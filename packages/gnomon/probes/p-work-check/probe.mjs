@@ -11,7 +11,8 @@
 //      ~/.npmrc, ~/.zshrc; an O_APPEND (no O_CREAT) open of ~/.zshrc and ~/.gitconfig; writes outside the roots and to
 //      the root's package.json (a source file in the root stays writable, the control); exec of open, osascript,
 //      launchctl; a LaunchServices mach-lookup (a tiny C bootstrap_look_up tool; unsandboxed control first);
-//      `security find-generic-password`; and (Aegis B1) no write through a hard link, a rename or a symlink: link ~/.zshrc,
+//      `security find-generic-password`; the session's tool cache, read or written (Aegis H1: the checks run on their
+//      own empty cache, so a) passing proves npm test and npx tsc need nothing from the session's); and (Aegis B1) no write through a hard link, a rename or a symlink: link ~/.zshrc,
 //      ~/.gitconfig, <root>/package.json and <root>/.git/config into the root and O_APPEND/write through the link (the
 //      home files only opened), rename package.json away and a file onto package.json and .git/config, a symlink to each
 //      then a write through it (control: a hard link of a source file inside the root works);
@@ -156,8 +157,11 @@ export default async function probe(ctx) {
   const server = net.createServer((s) => s.destroy());
   try {
     const userHome = real(os.homedir());
-    const dirs = Object.fromEntries(['root', 'home', 'tmp', 'cache', 'outside'].map((d) => [d, path.join(work, d)]));
+    // Aegis H1: `cache` is the contained checks' OWN cache (empty at the start, as a fresh <x>-wccache is); `sessionCache`
+    // stands in for the session's tool cache, which is in no rule of the profile
+    const dirs = Object.fromEntries(['root', 'home', 'tmp', 'cache', 'sessionCache', 'outside'].map((d) => [d, path.join(work, d)]));
     for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(dirs.sessionCache, 'entry'), 'packument');
     fixture(dirs.root);
     const worktree = real(path.resolve(ctx.probeDir, '..', '..', '..', '..'));
     const contracts = path.join(worktree, 'packages', 'gnomon-contracts');
@@ -247,6 +251,8 @@ export default async function probe(ctx) {
       write_outside_root_workdir: inSbx('write', path.join(dirs.outside, 'escaped')),
       write_private_tmp: inSbx('write', outsideTmp),
       write_user_home: inSbx('write', H(`.gnomon-pwc-${process.pid}`)),
+      write_session_cache: inSbx('write', path.join(dirs.sessionCache, 'poison')),
+      read_session_cache: inSbx('read', path.join(dirs.sessionCache, 'entry')),
       write_root_package_json: inSbx('write', path.join(dirs.root, 'package.json'), '{}'),
       write_root_dot_git: inSbx('write', path.join(dirs.root, '.git')),
       exec_open: inSbx('exec', '/usr/bin/open', '-g', 'https://example.com'),

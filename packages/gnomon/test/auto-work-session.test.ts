@@ -124,7 +124,12 @@ describe('gnomon_check: ^auto-work-gate', () => {
     expect(path.isAbsolute(r.runs[0]!.argv[0]!)).toBe(true);
     expect(r.runs[0]!.env.CI).toBe('1');
     expect(r.runs[0]!.env.NODE_OPTIONS).toBeUndefined();
-    expect(r.runs[0]!.sessionCache).toBe(cache);
+    // Aegis H1: the run gets the checks' own cache, never the session's
+    expect((r.runs[0] as unknown as Record<string, unknown>).sessionCache).toBeUndefined();
+    const npmCache = r.runs[0]!.env.npm_config_cache!;
+    expect(path.dirname(path.dirname(npmCache))).toBe(path.join(gh, 'sessions'));
+    expect(path.basename(path.dirname(npmCache))).toMatch(/^[A-Za-z0-9_-]+-wccache$/);
+    expect(npmCache.startsWith(cache)).toBe(false);
   });
 
   it('G-AWK-06: no approval.auto row ⇒ no auto pass (the card is raised instead)', async () => {

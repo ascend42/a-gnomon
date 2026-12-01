@@ -20,7 +20,7 @@ const input = (over: Partial<Parameters<typeof workCheckProfileSbpl>[0]> = {}): 
   nodeReal: '/opt/homebrew/Cellar/node/22.0.0/bin/node',
   rootsReal: [ROOT],
   privateReal: `${HOME}/sessions/abcd1234-wc1`,
-  cacheReal: '/private/var/folders/xy/T/gnomon-cache/0123456789abcdef',
+  cacheReal: `${HOME}/sessions/abcd1234-wccache`,
   toolchainReal: ['/opt/homebrew'],
   homeReal: HOME,
   denyWrite: [{ path: `${ROOT}/.git/hooks`, match: 'subpath', class: 'git' }, { path: ROOT, match: 'steering', class: 'settings' }, { path: '/Users/u/.claude', match: 'subpath', class: 'settings' }] as PolicyPath[],
@@ -108,6 +108,9 @@ describe('#work-check SBPL (pure)', () => {
     const reallow = idx(ls, (l) => l === `(allow file-read* file-write* file-link (subpath "${HOME}/sessions/abcd1234-wc1"))`);
     expect(homeDeny).toBeGreaterThan(0);
     expect(reallow).toBe(homeDeny + 1);
+    // Aegis H1: the checks' own cache is re-allowed after the home deny, like the private dir
+    const cacheAllow = idx(ls, (l) => l === `(allow file-read* file-write* file-link (subpath "${HOME}/sessions/abcd1234-wccache"))`);
+    expect(cacheAllow).toBe(reallow + 1);
     expect(ls.length - 1).toBeGreaterThan(reallow);
   });
 

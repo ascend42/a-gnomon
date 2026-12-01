@@ -7,8 +7,8 @@
  * results/p-work-check.darwin.json: `npm test`, `node --test` and `npx --no-install tsc --noEmit` pass with NO
  * mach-lookup and no read beyond the first cut). Rule order (SBPL: the last matching rule wins):
  *   1. allows — exec: the system dirs, the toolchain dirs and the roots; read: the Node runtime, /usr/lib,
- *      /System/Library, /bin, /usr/bin, the toolchain, the roots, the session cache and the run's private dir (its
- *      HOME and TMPDIR); write: the roots, the private dir, the session cache, /dev/null;
+ *      /System/Library, /bin, /usr/bin, the toolchain, the roots, the checks' own cache and the run's private dir (its
+ *      HOME and TMPDIR); write: the roots, the private dir, the checks' own cache, /dev/null;
  *      hard links (Aegis B1): file-link denied everywhere, re-allowed only where writes are, re-denied with every
  *      write deny below (link(2) also needs write on the source: P-B2 measured both);
  *   2. write re-denies inside the roots: the session policy's denyWrite (git control files, steering files, worktree
@@ -16,7 +16,8 @@
  *      node_modules — a contained run cannot change what the next contained run executes;
  *   3. exec denies: the launchers (open, osascript, lsregister, launchctl, shortcuts, automator), the helper (and its
  *      bundle unreadable), git-credential-osxkeychain (any copy, by name; unreadable) and /usr/bin/security;
- *   4. the Gnomon home read+write denied, then ONLY the private dir (inside it) re-allowed;
+ *   4. the Gnomon home read+write denied, then ONLY the private dir and the checks' own cache `<x>-wccache` (both inside
+ *      it) re-allowed — Aegis H1: the SESSION's tool cache is never in this profile;
  *   5. last: read+write denied for the Gnomon keys dir, the credential stores (LOOP_CHECK_CREDENTIAL_STORES) and the
  *      persistence paths (PERSISTENCE_PATHS).
  * F4: NO network-* rule at all, loopback included. No mach-lookup (P-B2), no AppleEvents, no IPC beyond pipes.
@@ -44,7 +45,7 @@ export interface WorkCheckProfileInput {
   rootsReal: readonly string[];
   /** the run's private dir `<home>/sessions/<x>-wc<n>` (its HOME and TMPDIR inside): read + write */
   privateReal: string;
-  /** the session's Gnomon-made tool cache (SESSION_CACHE_ENV): read + write */
+  /** Aegis H1: the contained checks' own cache `<home>/sessions/<x>-wccache` (SESSION_CACHE_ENV inside the run): read + write; never the session's cache */
   cacheReal?: string;
   /** toolchain prefixes (Homebrew, node, the global npm prefix, …): read + exec */
   toolchainReal: readonly string[];
@@ -165,6 +166,7 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     // 4. the Gnomon home, then the run's own private dir (inside it) re-allowed
     `(deny file-read* file-write* file-link ${sub(i.homeReal)})`,
     `(allow file-read* file-write* file-link ${sub(i.privateReal)})`,
+    ...(i.cacheReal ? [`(allow file-read* file-write* file-link ${sub(i.cacheReal)})`] : []),
     `(allow file-read-metadata ${ancestors(i.privateReal).map(lit).join(' ')})`,
   ];
   // 5. last: keys, credential stores and persistence paths (no earlier allow can re-open them)
