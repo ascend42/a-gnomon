@@ -790,6 +790,8 @@ components:
       common dir key, then the legacy root-set key, so old rules still match);
       status.rules[].made says how a rule was made (password | unlock |
       standing | cli).
+      Aegis 8.2.4 M7: PrefixMatchContext.egressTool (the supervisor sets it for an mcp__ tool whose server's
+      outside answer is yes or unknown); while tainted, no rule matches such a tool, exact ones included (G-TNT-73).
     path: src/kernel/supervisor/rules.ts
     type: module
     tags: [gnomon, kernel, approvals, paradigm-8, move-1]

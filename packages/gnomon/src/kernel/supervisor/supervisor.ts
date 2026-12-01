@@ -2401,6 +2401,12 @@ export class SessionSupervisor {
   }
 
   /** #mcp-outside: the daemon port's answer for this session's server name (absent: the kernel's own and first-party are no) */
+  /** Aegis 8.2.4 M7: does this Claude Code MCP tool's server have egress (outside `yes` or `unknown`; unparseable ⇒ yes)? */
+  #mcpEgress(s: Session, toolName: string): boolean {
+    const m = /^mcp__([A-Za-z0-9][A-Za-z0-9_-]{0,63})__/.exec(toolName);
+    return m ? this.#mcpOutside(s, m[1]!) !== 'no' : true;
+  }
+
   #mcpOutside(s: Session, server: string): 'yes' | 'no' | 'unknown' {
     // the kernel's own verb server and the mod bridge are exempt by construction (their names are reserved)
     if (server === KERNEL_MCP_SERVER || server === MOD_BRIDGE_SERVER) return 'no';
@@ -3658,7 +3664,7 @@ export class SessionSupervisor {
       let rule: { ruleId: string } | null = null;
       // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots;
       // Aegis 8.2.4 H3 (F6 carve-out): tool-scope rules never match on a tainted session
-      const ruleCtx = { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, tainted: s.taint !== null, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty() } : {}) };
+      const ruleCtx = { prefixRules: mode !== 'manual', roots: [s.cwd, ...(s.worktree ? [s.worktree] : [])], editPath: editPass?.ok ? editPass.path : null, repoEdits, tainted: s.taint !== null, ...(ev.toolName.startsWith('mcp__') ? { ccMcpTrusted: firstParty(), egressTool: this.#mcpEgress(s, ev.toolName) } : {}) };
       try {
         rule = this.#o.alwaysRule?.(ruleKeys, ev.toolName, plan.inputHash, ev.input, ruleCtx) ?? null;
       } catch {

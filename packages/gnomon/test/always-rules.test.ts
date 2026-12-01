@@ -159,6 +159,17 @@ describe('#always-rules: revoke (approval.rule.revoked) and the exact-only match
     expect(b.match(REPO, 'Bash', h)?.ruleId).toBe(card(3));
   });
 
+  it('G-TNT-73 (Aegis 8.2.4 M7): an exact rule on an egress-holding MCP tool does not match on a tainted session; it still matches untainted or on a no-egress server', () => {
+    const tool = 'mcp__fetchy__get';
+    const input = { url: 'https://example.com' };
+    const b = book(learnRows(card(1), { tool, input }));
+    const hh = inputHash(input);
+    const ctx = { prefixRules: true, roots: ['/r'] };
+    expect(b.match(REPO, tool, hh, input, { ...ctx, tainted: false, egressTool: true })?.ruleId).toBe(card(1));
+    expect(b.match(REPO, tool, hh, input, { ...ctx, tainted: true, egressTool: true })).toBeNull();
+    expect(b.match(REPO, tool, hh, input, { ...ctx, tainted: true, egressTool: false })?.ruleId).toBe(card(1));
+  });
+
   it("F2: `match:'exact'` learns; any other match value forms no rule", () => {
     const withMatch = (m: unknown) => {
       const rows = learnRows(card(1));

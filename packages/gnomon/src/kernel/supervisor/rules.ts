@@ -186,6 +186,12 @@ export interface PrefixMatchContext {
    * commits out.
    */
   tainted?: boolean;
+  /**
+   * Aegis 8.2.4 M7: the tool's server has egress (a Claude Code MCP server whose outside answer is `yes` or `unknown`,
+   * which covers a mod with an egress grant). While `tainted` is true too, NO rule matches, exact ones included: an
+   * Always on an egress tool would send a tainted session's data out with no card.
+   */
+  egressTool?: boolean;
 }
 
 /** The tools a scoped edit rule covers (the auto-edits tools). */
@@ -621,6 +627,8 @@ export class RuleBook {
   #matchOne(repoKey: string, tool: string, hash: string, toolInput: unknown, ctx: PrefixMatchContext | undefined, now: number): AlwaysRule | null {
     // 8.2.4 D7: a tainted session's push is always the verb's card (git.push Always rules are egress)
     if (tool === 'gnomon_git_push' && ctx?.tainted === true) return null;
+    // Aegis 8.2.4 M7: a tainted session's call to an egress-holding tool is always a card, whatever the rule's match
+    if (ctx?.tainted === true && ctx.egressTool === true) return null;
     const live = [...this.#rules.values()].filter((r) => r.repoKey === repoKey && this.isOn(r.ruleId, now));
     // TD-2026-11-29-483: a Claude Code MCP tool rule: same tool, same op, the server still the verified one, never in manual
     if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true && ctx.tainted !== true) {
