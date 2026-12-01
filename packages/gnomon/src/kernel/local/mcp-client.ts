@@ -36,7 +36,7 @@ import { realPrefix as realLoose } from '../runner/env.js';
 import { narrow, OP_ANNOTATIONS_MAX_BYTES, OP_ANNOTATIONS_SCHEMA, type CapabilityEntry, type ServerTrust } from './capability-index.js';
 import type { BrokerTarget, TargetCall } from './tool-broker.js';
 import type { StagedSnapshot } from './paradigm-stage.js';
-import { bindingOf, toolsHashOf, type PoolTrust } from './trust-book.js';
+import { bindingOf, TEXT_INSTRUCTIONS_MAX, textHashOf, toolsHashOf, type PoolTrust } from './trust-book.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 export const MCP_MESSAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -435,7 +435,15 @@ export class McpStdioClient {
   async initialize(o: { signal?: AbortSignal } = {}): Promise<void> {
     const r = await this.request('initialize', { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'gnomon-kernel', version: '8' } }, o);
     this.#caps = isObj(r.capabilities) ? r.capabilities : {};
+    // #mcp-instructions-pin: the server's own instructions (they reach the agent; textHash covers them)
+    this.#instructions = typeof r.instructions === 'string' ? r.instructions.slice(0, TEXT_INSTRUCTIONS_MAX) : null;
     this.#send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  }
+
+  #instructions: string | null = null;
+  /** #mcp-instructions-pin: the initialize result's instructions (null: none, or not initialized yet) */
+  get instructions(): string | null {
+    return this.#instructions;
   }
 
   async listTools(o: { signal?: AbortSignal } = {}): Promise<Array<Record<string, unknown>>> {
@@ -538,6 +546,8 @@ export const FAILURE_TTL_MS = 60_000;
 export interface ListedServer {
   tools: Array<Record<string, unknown>>;
   annotations: unknown;
+  /** #mcp-instructions-pin: the server's initialize instructions (absent or null: none) */
+  instructions?: string | null;
 }
 
 /**
@@ -550,6 +560,8 @@ export interface ListedIndex {
   launchHash: string;
   pluginVersion: string | null;
   toolsHash: string;
+  /** #mcp-instructions-pin: textHashOf(instructions, tools) of this listing */
+  textHash?: string;
   /** epoch ms of the listing */
   at: number;
   /** the cache key it was listed under */
@@ -603,10 +615,11 @@ export class McpListCache {
     }
   }
   /** Slice C5'a1: the newest listing of a server id in this daemon run, with its tools while the cache still holds them. */
-  newest(id: string): (ListedIndex & { tools: Array<Record<string, unknown>> | null }) | null {
+  newest(id: string): (ListedIndex & { tools: Array<Record<string, unknown>> | null; instructions?: string | null }) | null {
     const n = this.#newest.get(id);
     if (!n) return null;
-    return { ...n, tools: this.#m.get(n.key)?.tools ?? null };
+    const held = this.#m.get(n.key);
+    return { ...n, tools: held?.tools ?? null, instructions: held?.instructions ?? null };
   }
   /**
    * Slice C5'a3 (status.rules paused; Aegis L1): EVERY listing in this daemon run under the label a tool rule names
@@ -810,8 +823,8 @@ export class LocalMcpPool {
     // slice C5'a1 (trap: trust flapping): op-annotation resources are read for the FIRST-PARTY server only, so trust
     // given while a server was listed as untrusted never changes what was listed
     const annotations = p.s.trust === 'first-party' ? await c.readOpAnnotations(o).catch(() => null) : null;
-    const v = { tools, annotations };
-    const meta = p.s.trust !== 'first-party' && p.s.launchHash ? { id: p.s.id, label: p.label, launchHash: p.s.launchHash, pluginVersion: p.s.pluginVersion ?? null, toolsHash: toolsHashOf(tools) } : undefined;
+    const v = { tools, annotations, instructions: c.instructions };
+    const meta = p.s.trust !== 'first-party' && p.s.launchHash ? { id: p.s.id, label: p.label, launchHash: p.s.launchHash, pluginVersion: p.s.pluginVersion ?? null, toolsHash: toolsHashOf(tools), textHash: textHashOf(c.instructions, tools) } : undefined;
     this.#o.cache?.set(p.key, v, meta);
     return v;
   }

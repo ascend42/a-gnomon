@@ -620,12 +620,17 @@ export interface ComposeInput {
   firstParty?: FirstPartyLaunch | null;
   /** the human's env values for `${NAME}` (read by the kernel from ~/.gnomon/loop-env); never logged */
   envValue: (name: string) => string | undefined;
+  /**
+   * #mcp-instructions-pin: is this enabled server held back because its newest listing's textHash differs from the
+   * pinned one? (absent: never). Asked only for a server that is on, has no problem and would otherwise be added.
+   */
+  textHeld?: (d: McpServerDecl, hash: string) => boolean;
 }
 
 export interface ComposeResult {
   servers: Record<string, unknown>;
   added: Array<{ id: string; server: string; source: McpSource | 'first-party'; launchHash: string | null }>;
-  skipped: Array<{ id: string; server: string; why: 'changed' | 'env-missing' | 'problem' | 'name-taken' | 'remote'; names?: string[] }>;
+  skipped: Array<{ id: string; server: string; why: 'changed' | 'env-missing' | 'problem' | 'name-taken' | 'remote' | 'text-changed'; names?: string[] }>;
 }
 
 /** The session's own servers: the first-party Paradigm MCP, then every enabled server whose launch still matches. */
@@ -671,6 +676,11 @@ export function composeSessionMcp(i: ComposeInput): ComposeResult {
     }
     if (missing.size) {
       skipped.push({ id: d.id, server: d.sessionName, why: 'env-missing', names: [...missing].sort() });
+      continue;
+    }
+    // #mcp-instructions-pin (taint arc §1d): a changed instructions/descriptions text is held back until re-pinned
+    if (i.textHeld?.(d, hash)) {
+      skipped.push({ id: d.id, server: d.sessionName, why: 'text-changed' });
       continue;
     }
     servers[d.sessionName] = entry;
