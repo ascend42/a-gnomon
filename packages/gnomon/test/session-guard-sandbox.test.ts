@@ -6,6 +6,8 @@
  *     to a non-proxy port and every IP bind fail; the proxy port and the kernel socket work.
  *   G-TNT-43 (the plan's G-TNT-27): through the proxy an API-host CONNECT from the child pid is refused with the body,
  *     from the stand-in claude pid allowed; another host from claude is refused.
+ *   G-TNT-74: the KERNEL's render path (sessionLaunchPlan with `guard`) refuses a Bash-like grandchild's raw TCP connect
+ *     (sh -> nc) to a listener on a non-loopback interface address; the un-guarded plan reaches it (the control).
  *   The sweep attribution (for D3) on real processes: the spawned tree (marker-denied, control-allowed) is returned;
  *     a setsid orphan is counted, not returned; nothing the test did not spawn is ever returned. NOTHING IS SIGNALLED
  *     on a sweep result: the test kills only the group it spawned and the orphan whose pid it wrote itself.
@@ -20,7 +22,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { darwinFloor, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { sessionProfileSbpl } from '../src/platform/darwin/session-sbpl.js';
 import { SessionEgressProxy, NET_GUARD_DENY_BODY, type NetRefusedRow } from '../src/kernel/sandbox/session-egress.js';
 import { peerPids } from '../src/platform/darwin/peer-pid.js';
@@ -151,6 +153,38 @@ describe.runIf(SANDBOX_OK)('#net-guard the guarded profile and the session proxy
     expect(out.child.bindLo).toBe('EPERM');
     expect(NET_GUARD_DENY_BODY).toContain('has no network');
   });
+
+  // G-TNT-74 (8.2.4 netguard-leak triage: p-netguard C's `nc 1.1.1.1 443` connected because the probe's stream runs
+  // dropped `guard`, not because the profile allowed it). The KERNEL's render path (sessionLaunchPlan with `guard`),
+  // a Bash-like grandchild (sh -> /usr/bin/nc), a raw TCP connect to a listener on a NON-loopback interface address:
+  // refused under the guarded plan, connected under the un-guarded plan (the control). No interface: 1.1.1.1, refused
+  // only (no internet control). `nc -z -w 2` exits 0 on a connect.
+  it('G-TNT-74: under the kernel-rendered guarded plan a raw TCP connect to a non-proxy, non-loopback address fails', async () => {
+    const ifAddr = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address;
+    let srv: net.Server | null = null;
+    let port = 443;
+    if (ifAddr) {
+      srv = net.createServer((s) => s.end());
+      await new Promise<void>((r) => srv!.listen(0, ifAddr, () => r()));
+      port = (srv.address() as net.AddressInfo).port;
+    }
+    const host = ifAddr ?? '1.1.1.1';
+    const extras = { uid: process.getuid!(), tmpdir: os.tmpdir(), home: w.userHome, roots: [w.cwd] };
+    const run = (guarded: boolean): Promise<number | null> => {
+      const p = sessionLaunchPlan({ policy: worldPolicy(w), binaryReal: '/bin/sh', argv: ['-c', `/usr/bin/nc -z -w 2 ${host} ${port}`], extras, ...(guarded ? { guard: { proxyPort: proxy.port, kernelSock: ksock, markerPath: marker } } : {}) }, 'darwin');
+      expect(p.network).toBe(guarded ? 'full' : 'partial');
+      return new Promise((r) => {
+        const c = spawn(p.command, p.args, { cwd: w.cwd, env: { PATH: '/usr/bin:/bin', HOME: w.userHome }, stdio: 'ignore' });
+        c.on('exit', (code) => r(code));
+      });
+    };
+    try {
+      expect(await run(true)).not.toBe(0);
+      if (srv) expect(await run(false)).toBe(0); // the control: the listener is reachable, so the refusal is the profile's
+    } finally {
+      srv?.close();
+    }
+  }, 30_000);
 
   it.runIf(CLANG_OK)('the sweep names the spawned tree (marker-denied, control-allowed), counts a setsid orphan, returns nothing else', async () => {
     const token = `gnomon-sweep-test-${randomBytes(4).toString('hex')}`;

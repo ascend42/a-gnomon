@@ -79,4 +79,4 @@ components:
       - test/spawn-sweep-integrity.test.ts
       - test/session-guard-sandbox.test.ts
       - test/settings-guard.test.ts
-    oracles: [G-TNT-41, G-TNT-42]
+    oracles: [G-TNT-41, G-TNT-42, G-TNT-74]

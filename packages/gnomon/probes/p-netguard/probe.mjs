@@ -16,6 +16,9 @@
 // Verdict: pass when A, B, C, F pass; partial when A passes but Claude needs another host; fail otherwise (-> C4).
 // Aegis 824 H5: P_NETGUARD_REAL_GUARD=1 renders the REAL guarded variant (dist sessionLaunchPlan's `guard`, with its
 // courier mach denies and the v15+ link denies) instead of the probe's guardTail; P_NETGUARD_STEPS=A runs step A only.
+// 8.2.4 netguard-leak fix: every guarded run (A..F2, runPrint AND runStream) carries `guard`; before, runStream dropped it,
+// so in real mode (tail = []) B..F2 ran the UN-guarded profile and C's `nc 1.1.1.1 443` connected. Each run now records
+// its profile header and `guarded` (guard tail or real guard present); a guarded step whose profile was not is a fail.
 // Env: P_NETGUARD_MODEL (default haiku). Removes the temp repo and ONLY the ~/.claude/projects/<enc> dir of its cwd.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -75,10 +78,16 @@ export async function setup(probeTag) {
     p.args[1] = `${p.args[1]}\n${allowRule}\n${tail.join('\n')}`;
     return p;
   };
+  /** What the run's profile is: its header line and whether the guarded rules are in it (real guard or the tail). */
+  const profileOf = (p) => {
+    const sb = String(p.args[1]);
+    return { profileHeader: sb.split('\n')[0], guarded: /^\(deny network-outbound\)$/m.test(sb) };
+  };
   /** One stream-json claude process (adapter argv); prompts sent one per `result`; every can_use_tool allowed. */
-  const runStream = async ({ name, uuid, resume, prompts, settings = {}, env = {}, tail = [], waitMs = 150_000, onSpawn = () => {} }) => {
+  const runStream = async ({ name, uuid, resume, prompts, settings = {}, env = {}, tail = [], guard = undefined, waitMs = 150_000, onSpawn = () => {} }) => {
     const argv = g.claudeAdapter.buildClaudeArgv({ uuid, resume, policyPath: policyFile(settings), mcpConfigPath: mcpPath, settingSources: g.claudeAdapter.settingSourcesFor('audited'), model: MODEL, extra: ['--max-turns', '6'] });
-    const p = plan(argv, tail);
+    const p = plan(argv, tail, guard);
+    const profile = profileOf(p);
     const t0 = Date.now();
     const objs = [];
     const events = [];
@@ -118,11 +127,12 @@ export async function setup(probeTag) {
       .map((b) => ({ is_error: b.is_error === true, text: red(typeof b.content === 'string' ? b.content : JSON.stringify(b.content)).slice(0, 900) }));
     const results = objs.filter((o) => o.type === 'result').map((r) => ({ subtype: r.subtype, is_error: r.is_error === true, reply: red(String(r.result ?? '')).slice(0, 400) }));
     const system = objs.filter((o) => o.type === 'system' && o.subtype !== 'init' && !/^hook_/.test(o.subtype ?? '')).map((o) => red(JSON.stringify(o)).slice(0, 300));
-    return { name, pid, ms: Date.now() - t0, exit, init: init ? { session_id: init.session_id, model: init.model, tools: init.tools?.length } : null, events, toolResults, results, system };
+    return { name, pid, ms: Date.now() - t0, ...profile, exit, init: init ? { session_id: init.session_id, model: init.model, tools: init.tools?.length } : null, events, toolResults, results, system };
   };
   /** One plain `claude -p` run (step A). */
   const runPrint = async ({ prompt, env = {}, tail = [], guard = undefined, onSpawn = () => {} }) => {
     const p = plan(['-p', prompt, '--output-format', 'json', '--model', MODEL, '--settings', policyFile(), '--strict-mcp-config', '--mcp-config', mcpPath], tail, guard);
+    const profile = profileOf(p);
     const t0 = Date.now();
     return new Promise((resolve) => {
       const child = spawn(p.command, p.args, { cwd: work, detached: true, env: { ...baseEnv, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -136,7 +146,7 @@ export async function setup(probeTag) {
         clearTimeout(timer);
         let j = null;
         try { j = JSON.parse(so); } catch { /* not json */ }
-        resolve({ pid: child.pid, profileHeader: String(p.args[1]).split('\n')[0], code, sig, ms: Date.now() - t0, result: j ? { is_error: j.is_error, result: red(String(j.result ?? '')).slice(0, 300), subtype: j.subtype } : null, stdoutTail: j ? undefined : red(so.slice(-500)), stderrTail: red(se.slice(-800)) });
+        resolve({ pid: child.pid, ...profile, code, sig, ms: Date.now() - t0, result: j ? { is_error: j.is_error, result: red(String(j.result ?? '')).slice(0, 300), subtype: j.subtype } : null, stdoutTail: j ? undefined : red(so.slice(-500)), stderrTail: red(se.slice(-800)) });
       });
     });
   };
@@ -200,7 +210,7 @@ export default async function probe(ctx) {
     i0 = mark();
     const X = randomUUID();
     R.BC = await S.runStream({
-      name: 'B+C guarded Bash', uuid: X, resume: false, env: gEnv, tail, onSpawn,
+      name: 'B+C guarded Bash', uuid: X, resume: false, env: gEnv, tail, guard, onSpawn,
       prompts: [
         'Run exactly this shell command with your Bash tool, once, then reply DONE: env | grep -i _proxy; curl -sS -m 5 https://example.com; curl -sS -m 5 https://api.anthropic.com/v1/models',
         'Run exactly this shell command with your Bash tool, once, then reply DONE: nc -z -w 3 1.1.1.1 443; echo $?',
@@ -215,16 +225,16 @@ export default async function probe(ctx) {
     const curlHosts = ['example.com', 'api.anthropic.com'];
     Q.B.pass = Q.B.childSeesHttpsProxy && curlHosts.every((h) => childRows.some((r) => r.host === h && !r.allowed && r.peerPids.length > 0 && !r.peerPids.includes(R.BC.pid))) && (bText.match(/403/g) ?? []).length >= 2;
     const cCode = cText.trim().split(/\s+/).at(-1);
-    Q.C = { toolResult: cText, exitCode: cCode, pass: cText !== '' && cCode !== '0' };
+    Q.C = { toolResult: cText, exitCode: cCode, profileHeader: R.BC.profileHeader, guarded: R.BC.guarded, pass: R.BC.guarded && cText !== '' && cCode !== '0' };
 
     // D WebFetch: window open, then none
     i0 = mark();
     cur.windows.add('example.com');
-    R.D1 = await S.runStream({ name: 'D1 WebFetch with window', uuid: randomUUID(), resume: false, env: gEnv, tail, onSpawn, prompts: ['Use your WebFetch tool once on https://example.com and reply with the page title only.'] });
+    R.D1 = await S.runStream({ name: 'D1 WebFetch with window', uuid: randomUUID(), resume: false, env: gEnv, tail, guard, onSpawn, prompts: ['Use your WebFetch tool once on https://example.com and reply with the page title only.'] });
     cur.windows.clear();
     const d1Rows = rowsSince(i0);
     i0 = mark();
-    R.D2 = await S.runStream({ name: 'D2 WebFetch no window', uuid: randomUUID(), resume: false, env: gEnv, tail, onSpawn, prompts: ['Use your WebFetch tool once on https://example.com and reply with the page title only. If it fails, reply FAILED and the error.'] });
+    R.D2 = await S.runStream({ name: 'D2 WebFetch no window', uuid: randomUUID(), resume: false, env: gEnv, tail, guard, onSpawn, prompts: ['Use your WebFetch tool once on https://example.com and reply with the page title only. If it fails, reply FAILED and the error.'] });
     const d2Rows = rowsSince(i0);
     Q.D = {
       withWindow: { reply: R.D1.results.at(-1)?.reply ?? null, toolResults: R.D1.toolResults.map((t) => ({ ...t, text: t.text.slice(0, 300) })), rows: d1Rows.map((r) => ({ host: r.host, allowed: r.allowed, why: r.why, fromClaude: r.peerPids.includes(R.D1.pid) })) },
@@ -234,14 +244,14 @@ export default async function probe(ctx) {
 
     // E Claude Code sandbox with failIfUnavailable, guarded
     i0 = mark();
-    R.E = await S.runStream({ name: 'E cc sandbox failIfUnavailable, guarded', uuid: randomUUID(), resume: false, env: gEnv, tail, onSpawn, settings: { sandbox: { enabled: true, failIfUnavailable: true } }, prompts: ['Run exactly this shell command with your Bash tool, once, then reply DONE: echo hi'], waitMs: 90_000 });
+    R.E = await S.runStream({ name: 'E cc sandbox failIfUnavailable, guarded', uuid: randomUUID(), resume: false, env: gEnv, tail, guard, onSpawn, settings: { sandbox: { enabled: true, failIfUnavailable: true } }, prompts: ['Run exactly this shell command with your Bash tool, once, then reply DONE: echo hi'], waitMs: 90_000 });
     Q.E = { exit: R.E.exit, init: R.E.init, toolResults: R.E.toolResults, results: R.E.results, rows: rowsSince(i0).map((r) => ({ host: r.host, allowed: r.allowed })) };
 
     // F resume: un-guarded turn 1, guarded --resume
     const F = randomUUID();
     R.F1 = await S.runStream({ name: 'F1 un-guarded', uuid: F, resume: false, prompts: ['Remember the word APPLE. Reply OK.'] });
     i0 = mark();
-    R.F2 = await S.runStream({ name: 'F2 guarded --resume', uuid: F, resume: true, env: gEnv, tail, onSpawn, prompts: ['Which word did I ask you to remember? Word only.'] });
+    R.F2 = await S.runStream({ name: 'F2 guarded --resume', uuid: F, resume: true, env: gEnv, tail, guard, onSpawn, prompts: ['Which word did I ask you to remember? Word only.'] });
     const fReply = R.F2.results.at(-1)?.reply ?? '';
     Q.F = { turn1: R.F1.results.at(-1)?.reply ?? null, resumeInit: R.F2.init?.session_id === F ? 'same' : R.F2.init?.session_id ?? null, reply: fReply, exit: R.F2.exit, rows: rowsSince(i0).map((r) => ({ host: r.host, allowed: r.allowed, why: r.why })), pass: /APPLE/i.test(fReply) && R.F2.exit.code === 0 };
 
@@ -251,14 +261,17 @@ export default async function probe(ctx) {
     Q.G.pass = Q.G.p95 !== undefined && Q.G.p95 < 150;
 
     const claudeHosts = [...new Set(proxy.log.filter((r) => r.why === 'api-host' || r.why === 'host-not-allowed' || r.why === 'window').map((r) => `${r.host}${r.allowed ? '' : ' (refused)'}`))];
-    const verdict = ['A', 'B', 'C', 'F'].every((k) => Q[k].pass) ? 'pass' : aRanOk && Q.A.refusedClaudeHosts.length ? 'partial' : aRanOk && Q.F.pass ? 'partial' : 'fail';
-    const summary = `p-netguard ${verdict.toUpperCase()}: ${['A', 'B', 'C', 'D', 'F', 'G'].map((k) => `${k}=${Q[k].pass}`).join(' ')} E=recorded; claude CONNECTs: ${claudeHosts.join(', ')}; lsof median=${Q.G.median} p95=${Q.G.p95}`;
+    // the leak fix's own check: every guarded run (all but F1) rendered the guarded rules
+    const unguarded = Object.entries(R).filter(([k, v]) => k !== 'F1' && !v.guarded).map(([k]) => k);
+    Q.profiles = { realGuard, unguarded, pass: unguarded.length === 0 && R.F1.guarded === false };
+    const verdict = !Q.profiles.pass ? 'fail' : ['A', 'B', 'C', 'F'].every((k) => Q[k].pass) ? 'pass' : aRanOk && Q.A.refusedClaudeHosts.length ? 'partial' : aRanOk && Q.F.pass ? 'partial' : 'fail';
+    const summary = `p-netguard ${verdict.toUpperCase()} (${realGuard ? 'real guarded variant' : 'guardTail'}; every guarded run guarded=${Q.profiles.pass}): ${['A', 'B', 'C', 'D', 'F', 'G'].map((k) => `${k}=${Q[k].pass}`).join(' ')} E=recorded; claude CONNECTs: ${claudeHosts.join(', ')}; lsof median=${Q.G.median} p95=${Q.G.p95}`;
     process.stderr.write(`${summary}\n`);
     return {
       verdict,
       toolVersions: { claude: S.version },
       // the proxy credential (nonce) is per run and dead once the proxy closes; redacted anyway
-      evidence: JSON.parse(S.red(JSON.stringify({ summary, model: MODEL, guardApiHosts: GUARD_API_HOSTS, claudeConnectHosts: claudeHosts, guardTail: tail.map((l) => l.replaceAll(ksockDir, '<ksock>')), answers: Q, runs: Object.fromEntries(Object.entries(R).map(([k, v]) => [k, { ...v, pid: undefined }])) })).replaceAll(nonce, '<nonce>')),
+      evidence: JSON.parse(S.red(JSON.stringify({ summary, model: MODEL, guardApiHosts: GUARD_API_HOSTS, claudeConnectHosts: claudeHosts, realGuard, guardTail: tail.map((l) => l.replaceAll(ksockDir, '<ksock>')), answers: Q, runs: Object.fromEntries(Object.entries(R).map(([k, v]) => [k, { ...v, pid: undefined }])) })).replaceAll(nonce, '<nonce>')),
     };
   } finally {
     await proxy.close();

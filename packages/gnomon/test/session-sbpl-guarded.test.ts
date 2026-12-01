@@ -49,6 +49,24 @@ describe('#net-guard the guarded session profile (text)', () => {
     expect(allows.every((a) => L.indexOf(a) > blanket)).toBe(true);
   });
 
+  // G-TNT-74 (8.2.4 netguard-leak triage): nothing after the blanket outbound deny re-opens egress. Only the two named
+  // allows follow it; no `(allow default)`, `(allow network*)` (bare or filtered) or `(allow network-outbound ...)` on
+  // another address is rendered after it, and `(allow default)` appears once, as line 3
+  it('G-TNT-74: nothing after the blanket deny re-allows outbound (no allow default, no allow network*, no other address)', () => {
+    const L = lines(sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard));
+    const blanket = L.indexOf('(deny network-outbound)');
+    expect(L.filter((l) => l.startsWith('(allow default'))).toEqual(['(allow default)']);
+    expect(L.indexOf('(allow default)')).toBe(2);
+    const after = L.slice(blanket + 1).filter((l) => /^\(allow\b/.test(l));
+    expect(after.filter((l) => /^\(allow (default|network)/.test(l))).toEqual([`(allow network-outbound (remote ip "localhost:51234"))`, `(allow network-outbound (remote unix-socket (path-literal "${guard.kernelSock}")))`]);
+    expect(after.filter((l) => /network\*|\(allow network\)/.test(l))).toEqual([]);
+    // the kernel's launch plan carries the same bytes (the supervisor renders through sessionLaunchPlan with `guard`)
+    if (existsSync('/usr/bin/sandbox-exec')) {
+      const plan = sessionLaunchPlan({ policy, binaryReal: '/usr/bin/nc', argv: ['-z', '1.1.1.1', '443'], extras: GOLDEN_EXTRAS, guard }, 'darwin', () => 15, () => true);
+      expect(plan.args[1]).toBe(sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard));
+    }
+  });
+
   it('every IP bind is denied with no allow (Addendum 1); nsurlsessiond is denied (Addendum 5)', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     expect(sb).toContain('(deny network-bind (local ip "*:*"))');
