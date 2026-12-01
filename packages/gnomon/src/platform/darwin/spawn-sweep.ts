@@ -21,14 +21,18 @@
  * `unattributed`, never named, so the caller can fail the respawn closed but cannot signal them.
  *
  * The native seam (`ProcSource`): one call lists this uid's processes with ppid, pgid, start time (µs) and the two
- * sandbox_check answers. The default compiles a small C helper (SWEEP_HELPER_C, libproc + libsandbox) with
- * `xcrun clang` into a kernel-owned directory once, keyed by the source hash; no compiler = `ok:false` (fail closed).
- * A GnomonHelper op can replace it behind the same interface.
+ * sandbox_check answers, from a small C helper (SWEEP_HELPER_C = native/gnomon-sweep.c, libproc + libsandbox).
+ * D3 (Addendum 2, "ship it prebuilt, never compile at runtime"): the kernel build compiles it ONCE into
+ * `dist/native/gnomon-sweep-<tag>` (tsup.config.ts; tag = the source's sha256 prefix, so a binary of other source is
+ * never found) and the release signs it beside the voice addons; at runtime `prebuiltProcSource()` only RUNS that
+ * binary, and none = `ok:false` (fail closed: the guard ends `failed`). `ensureSweepHelper` (xcrun clang into a dir)
+ * is for tests and probes only. A GnomonHelper op can replace it behind the same interface.
  */
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** What the kernel recorded when it spawned the session (D3 keeps it on the Session). */
 export interface SpawnRecord {
@@ -169,13 +173,64 @@ export function parseSweepRows(stdout: string): ProcRow[] {
   return out;
 }
 
-/** Build (once per source hash) and return the helper binary path in `dir` (0700), or throw. */
+/** The helper's file name: `gnomon-sweep-<first 16 hex of sha256(SWEEP_HELPER_C)>` (the build and the kernel agree on it). */
+export function sweepHelperName(): string {
+  return `gnomon-sweep-${createHash('sha256').update(SWEEP_HELPER_C).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * The PREBUILT helper (never compiled here): `<dir>/native/<sweepHelperName()>` for the first of `dirs` that holds a
+ * regular executable file, else null. Default dirs: the running module's dir and its parent (dist/ or dist/cli/ in a
+ * build), and the SEA kernel's sibling dist/ (Resources/kernel/gnomon.kernel → Resources/kernel/dist).
+ */
+export function prebuiltSweepHelper(dirs: readonly string[] = defaultHelperDirs()): string | null {
+  const name = sweepHelperName();
+  for (const d of dirs) {
+    const bin = path.join(d, 'native', name);
+    try {
+      const st = fs.lstatSync(bin);
+      if (st.isFile() && (st.mode & 0o111) !== 0) return bin;
+    } catch {
+      /* not here */
+    }
+  }
+  return null;
+}
+
+function defaultHelperDirs(): string[] {
+  const out: string[] = [];
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    out.push(here, path.resolve(here, '..'));
+  } catch {
+    /* no module url (a SEA): the exec path below */
+  }
+  out.push(path.join(path.dirname(process.execPath), 'dist'));
+  return out;
+}
+
+/** The production ProcSource: the prebuilt helper, or null (none shipped: the caller fails closed). */
+export function prebuiltProcSource(dirs?: readonly string[]): ProcSource | null {
+  const bin = prebuiltSweepHelper(dirs);
+  return bin ? runHelper(bin) : null;
+}
+
+function runHelper(bin: string): ProcSource {
+  return (marker, control) =>
+    new Promise((resolve, reject) => {
+      execFile(bin, [marker, control], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(parseSweepRows(String(stdout)));
+      });
+    });
+}
+
+/** TESTS AND PROBES ONLY: build (once per source hash) and return the helper binary path in `dir` (0700), or throw. */
 export function ensureSweepHelper(dir: string): string {
-  const tag = createHash('sha256').update(SWEEP_HELPER_C).digest('hex').slice(0, 16);
-  const bin = path.join(dir, `gnomon-sweep-${tag}`);
+  const bin = path.join(dir, sweepHelperName());
   if (fs.existsSync(bin)) return bin;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const src = path.join(dir, `gnomon-sweep-${tag}.c`);
+  const src = `${bin}.c`;
   fs.writeFileSync(src, SWEEP_HELPER_C, { mode: 0o600 });
   const tmp = `${bin}.${process.pid}.tmp`;
   const cc = spawnSync('/usr/bin/xcrun', ['clang', '-O2', '-o', tmp, src], { encoding: 'utf8', timeout: 120_000 });
@@ -188,20 +243,15 @@ export function ensureSweepHelper(dir: string): string {
   return bin;
 }
 
-/** The default ProcSource: the compiled helper in `dir`. */
+/** TESTS AND PROBES ONLY: a ProcSource that builds the helper in `dir` first (production uses prebuiltProcSource). */
 export function nativeProcSource(dir: string): ProcSource {
-  return (marker, control) =>
-    new Promise((resolve, reject) => {
-      let bin: string;
-      try {
-        bin = ensureSweepHelper(dir);
-      } catch (err) {
-        reject(err as Error);
-        return;
-      }
-      execFile(bin, [marker, control], { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
-        if (err) reject(err);
-        else resolve(parseSweepRows(String(stdout)));
-      });
-    });
+  return (marker, control) => {
+    let bin: string;
+    try {
+      bin = ensureSweepHelper(dir);
+    } catch (err) {
+      return Promise.reject(err as Error);
+    }
+    return runHelper(bin)(marker, control);
+  };
 }

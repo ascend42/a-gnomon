@@ -112,7 +112,13 @@ import { privateToUser } from '../../platform/owner-only.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
-import { sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
+import { CC_SANDBOX_KEY } from '../runner/settings-guard.js';
+import { darwinFloor, sessionLaunchPlan, sessionSandboxFidelity, sessionSipProbe } from '../sandbox/session.js';
+import { SessionEgressProxy, guardedProxyEnv, WEBFETCH_WINDOW_MS } from '../sandbox/session-egress.js';
+import type { EgressDial } from '../modhost/egress-proxy.js';
+import { peerPids, type PeerPidSource } from '../../platform/darwin/peer-pid.js';
+import { prebuiltProcSource, type ProcSource, type SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
+import { makeSpawnMarker, mcpHostsOf, netGuardBackend, netGuardContinueText, netGuardResumeLines, NETGUARD_FAILED_REASON, NETGUARD_RESPAWN_LINE, NETGUARD_RESPAWN_WHY, NETGUARD_VERIFY_MS, sweepSpawn, webFetchHost, withProvenance, type NetGuardFailWhy, type NetGuardState } from './net-guard.js';
 import type { LocalMcpServer, McpListCache } from '../local/mcp-client.js';
 import type { PoolTrust } from '../local/trust-book.js';
 import type { ResultPolicyPort } from '../local/result-policy.js';
@@ -406,6 +412,13 @@ export interface SupervisorOptions {
    * throw ⇒ rewind is unavailable (rewindWhy 'off') and the outside-text card leaves its Rewind key out.
    */
   rewindMode?: () => 'cli' | 'sdk-fork' | 'replay' | 'off';
+  /**
+   * #net-guard (8.2.4 D3, spec §3.4.6): the guard backend. The daemon passes it on darwin; absent (or `available:false`,
+   * or a host below the darwin floor) every tainted session is `unavailable` and keeps the 8.2.4 clamps. The fields are
+   * seams: `procSource` the sweep's native source (default: the PREBUILT helper; none = the guard fails closed), `peer`
+   * the proxy's peer-pid source (default lsof), `dial` the proxy's resolve+connect, `verifyMs` the respawn's verify bound.
+   */
+  netGuard?: { available?: boolean; procSource?: ProcSource | null; peer?: PeerPidSource; dial?: EgressDial; verifyMs?: number; sweepMs?: number; windowMs?: number };
   /** #session-rewind (§3d): the kernel rows the since list is built from (REWIND_SINCE_KINDS; kernel-signed only). Absent ⇒ none. */
   rewindRows?: () => Iterable<ResetLogRow>;
   /** #session-rewind (§3d): git numstat, untracked and commits since the anchor HEAD. Absent ⇒ rewind.ts rewindGit. */
@@ -506,6 +519,32 @@ export interface SupervisorOptions {
 /** Paradigm-logger shaped (the kernel injects it; it never imports the logger package, G-SEC-01). */
 export interface SupervisorLogger {
   component(id: string): { warn(message: string, data?: Record<string, unknown>): void; info?(message: string, data?: Record<string, unknown>): void };
+}
+
+/**
+ * #net-guard: a respawn of a live hsid through #spawnClaudeAt. `from` is the session it replaces (its taint, ledger,
+ * anchor and choice are carried); `open` is the §2h open-profile resume after a failed guard (un-guarded, still
+ * tainted, netGuard stays `failed`: no lifts). `failWhy` is set by the spawn path for the guard's failure row.
+ */
+interface GuardSpawn {
+  from: Session;
+  open?: boolean;
+  failWhy?: NetGuardFailWhy;
+}
+
+/** #net-guard: what a respawned process keeps of the session it replaces (same hsid and uuid: not re-marked inherited). */
+function carryGuarded(from: Session, to: Session): void {
+  to.taint = from.taint;
+  to.outside = from.outside;
+  to.chain = from.chain;
+  to.rewindAnchor = from.rewindAnchor;
+  to.cardsChanged = from.cardsChanged;
+  to.taintChoice = from.taintChoice === 'pending' ? 'continue' : from.taintChoice ?? null;
+  if (from.writtenAfter !== undefined) to.writtenAfter = from.writtenAfter;
+  if (from.steersAfter !== undefined) to.steersAfter = from.steersAfter;
+  if (from.rewindRefused !== undefined) to.rewindRefused = from.rewindRefused;
+  if (from.loopOrigin !== undefined) to.loopOrigin = from.loopOrigin;
+  to.planApproved = from.planApproved;
 }
 
 export interface OpenRequest {
@@ -689,6 +728,26 @@ interface Session {
   todos?: TodoInput[];
   /** #wire's stdout queue: a release of held requests runs in line order */
   enqueue?: (f: () => Promise<void>) => void;
+  /** #net-guard (§2a): off | arming (every can_use_tool held) | on | failed | unavailable */
+  netGuard: NetGuardState;
+  /** #net-guard: this spawn's record for the sweep (darwin: the marker its profile read-denies); null elsewhere */
+  spawnRec: SpawnRecord | null;
+  /** #net-guard: the session egress proxy of a guarded spawn (closed at exit) */
+  proxy: SessionEgressProxy | null;
+  /** #net-guard: the open request this session was spawned from (the respawn re-runs it) and its spawn-time hashes (rule 11) */
+  openReq: OpenRequest;
+  spawnLayersHash: string;
+  spawnGitHash: string | null;
+  /** #net-guard: init arrived from this process (§2c step 7) */
+  initSeen?: boolean;
+  /** #net-guard: the respawn is running (one at a time) */
+  guardTask?: Promise<void>;
+  /** #net-guard: this process is being replaced by its guarded respawn: #onExit keeps the spawn permit and the hsid */
+  guardRespawn?: boolean;
+  /** #net-guard (§2g): live WebFetch windows, tool_use id → host and the 120 s timer */
+  windows?: Map<string, { host: string; timer: ReturnType<typeof setTimeout> }>;
+  /** #net-guard: the guarded launch's profile hash (session.netguard{on, profileHash}) */
+  guardProfileHash?: string;
   /**
    * #mod-tool-bridge: each outstanding turn's kernel-stamped origin, kept in LOCKSTEP with turnIds (pushed, spliced and
    * cleared with it), so a bridge call is stamped `voice` or `bridge` from the turn it runs in.
@@ -846,7 +905,27 @@ const WIRE: Record<SessionRefusalCode, RefusalCode> = {
   session_busy: 'UNSUPPORTED',
   api_billing_refused: 'BILLING_REFUSED',
   claude_binary_unsupported: 'UNSUPPORTED',
+  // #net-guard (G-TNT-41, D3): a settings layer turning Claude Code's own sandbox on is its own refusal, not billing
+  cc_sandbox_refused: 'UNSUPPORTED',
 };
+
+/**
+ * #net-guard (G-TNT-41, Addendum 2 ruling): law7Scan's hits split into the API-billing ones (law 7, BILLING_REFUSED) and
+ * the `sandbox.enabled` ones (settings-guard.ts), which get their own refusal code. Billing wins when both are present.
+ */
+function splitScanHits<T extends { key: string }>(hits: readonly T[]): { billing: T[]; sandbox: T[] } {
+  return { billing: hits.filter((h) => h.key !== CC_SANDBOX_KEY), sandbox: hits.filter((h) => h.key === CC_SANDBOX_KEY) };
+}
+const CC_SANDBOX_MESSAGE = "a settings layer this session would read turns on Claude Code's own sandbox (sandbox.enabled), which runs commands unsandboxed under Gnomon";
+
+/** #net-guard: SIGKILL one pid the sweep attributed to this session's spawn (never anything else); gone is fine */
+function killPid(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+}
 
 function refused(code: RefusalCode, message: string, data: Record<string, unknown> = {}): RefusedError {
   return new RefusedError(refuse({ code, data }), `#supervisor: ${message}`);
@@ -1003,6 +1082,10 @@ export class SessionSupervisor {
   readonly #platform: string;
   /** the SESSION profile's SIP probe (sessionSipProbe: the CI stub only with a `claudePath` seam (tests pass the fake); never the local lane's floors) */
   readonly #sessionSip: (() => boolean | null) | undefined;
+  /** #net-guard: the guard backend's floor check, made once */
+  #guardFloor: boolean | undefined;
+  /** #net-guard (§2h): failed-guard sessions the resume-with-network card may resume (bounded) */
+  readonly #guardFailedSessions = new Map<string, Session>();
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
   readonly #workCheck: WorkCheckVerb | undefined;
@@ -1259,17 +1342,17 @@ export class SessionSupervisor {
    * 8.2:session-hide (Aegis I-1): an hsid is `starting` from before its session.open is logged until it is registered
    * (#sessions.set) or refused, so an open or a resume in preflight is never taken for an ended session.
    */
-  async #spawnClaude(req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
+  async #spawnClaude(req: OpenRequest, r?: ResumeInput, g?: GuardSpawn): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     const hsid = r?.hsid ?? mintHsid();
     this.#starting.set(hsid, { cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) });
     try {
-      return await this.#spawnClaudeAt(hsid, req, r);
+      return await this.#spawnClaudeAt(hsid, req, r, g);
     } finally {
       this.#starting.delete(hsid);
     }
   }
 
-  async #spawnClaudeAt(hsid: string, req: OpenRequest, r?: ResumeInput): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
+  async #spawnClaudeAt(hsid: string, req: OpenRequest, r?: ResumeInput, g?: GuardSpawn): Promise<{ hsid: string; principalId: string; backend: 'claude-code' | 'local'; state: string; binaryPin?: string; model?: string }> {
     // Aegis N5: a resumed hsid closed earlier in this process (drain → resume) gets its kernel verbs back
     if (r) this.#gitVerbs?.openSession(hsid);
     const principalId = this.#principalFor(hsid);
@@ -1279,7 +1362,8 @@ export class SessionSupervisor {
     // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
     const folder = branchFolder(req);
     const branch = folder ? gitBranch(folder) : null;
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(req.resetFrom ? { resetFrom: { hsid: req.resetFrom.hsid, via: req.resetFrom.via } } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
+    // #net-guard: a respawn of a live hsid (guarded, or the open-profile resume after a failed guard) is not a new open
+    if (!g) await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(req.resetFrom ? { resetFrom: { hsid: req.resetFrom.hsid, via: req.resetFrom.via } } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
@@ -1296,6 +1380,12 @@ export class SessionSupervisor {
       for (const [k, sub] of Object.entries(SESSION_CACHE_ENV)) env[k] = path.join(scratch.cache, sub);
     }
     if (this.#platform !== 'win32') env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+    // #net-guard (§2b): a session tainted AT SPAWN (loop-origin, inherited) spawns guarded directly; a respawn carries
+    // its session's taint (never re-marked inherited: the hsid is the same) and is guarded unless it is the open resume
+    const seamLoop = g ? undefined : this.#o.loopOriginFor?.({ cwd: req.cwd });
+    const inherited = !!r && !g && this.#inheritsTaint(uuid);
+    const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited);
+    let proxy: SessionEgressProxy | null = null;
     let permit: PermitV1 | null = null;
     let child: ChildProcess | null = null;
     let tracked = false;
@@ -1392,7 +1482,9 @@ export class SessionSupervisor {
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
       // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
-      const desk = req.resetFrom ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
+      const desk1 = req.resetFrom ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
+      // #net-guard (§2c step 6, D8): a guarded (or open-resumed tainted) session's Paradigm server stamps what it writes
+      const desk = wantGuard || g?.open === true ? withProvenance(desk1, FIRST_PARTY_PARADIGM_NAME) : desk1;
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
       // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
       const withKernel = this.#gitVerbs || this.#workCheck ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
@@ -1407,6 +1499,23 @@ export class SessionSupervisor {
       }
       const mcpServers = bridged ? { ...withKernel, [MOD_BRIDGE_SERVER]: { ...MOD_BRIDGE_ENTRY } } : withKernel;
       fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`, { mode: 0o600 });
+      // #net-guard (Addendum 2): every darwin spawn carries a fresh marker in its kernel-owned dir (readable, never
+      // writable by the session); its profile read-denies it so the sweep can name this spawn's processes
+      const marker = this.#platform === 'darwin' ? makeSpawnMarker(dir) : null;
+      if (wantGuard) {
+        // §2c step 5: the session egress proxy, its http/sse MCP hosts (F4) fixed from the composed mcp.json
+        const hosts = mcpHostsOf(mcpServers);
+        const gp = this.#o.netGuard ?? {};
+        proxy = new SessionEgressProxy({ hsid, append: (k, row) => void this.#o.log(k, row as unknown as Record<string, unknown>, { session: hsid }).catch(() => undefined), peer: gp.peer ?? peerPids, mcpHosts: () => hosts, ...(gp.dial ? { dial: gp.dial } : {}), ...(gp.windowMs ? { windowMs: gp.windowMs } : {}) });
+        try {
+          await proxy.listen();
+        } catch (e) {
+          proxy = null;
+          if (g) g.failWhy = 'proxy-failed';
+          throw new PreflightRefusal('spawn_failed', `the session egress proxy did not start: ${(e as Error).message.slice(0, 120)}`);
+        }
+        Object.assign(env, guardedProxyEnv(proxy.proxyUrl));
+      }
       // the screen-socket deny follows the TMPDIR the session actually gets (the OS one), not the daemon's inherited one
       const extras: DarwinSessionExtras = { uid: process.getuid?.() ?? 0, tmpdir: (this.#platform === 'win32' ? env.TEMP : (osTmp ?? env.TMPDIR)) ?? DARWIN_SCREEN_TMP_FALLBACK, home: userHome, roots: [req.cwd, ...(req.worktree ? [req.worktree] : [])], agentSockets: [...new Set([process.env.SSH_AUTH_SOCK, this.#o.env?.().SSH_AUTH_SOCK].filter((x): x is string => typeof x === 'string' && path.isAbsolute(x)))] };
       // Aegis H1: preflight runs the PRIVATE copy under the session profile, never unsandboxed
@@ -1451,14 +1560,18 @@ export class SessionSupervisor {
       if (r && gHash !== r.gitHash) throw new PreflightRefusal('spawn_failed', 'the git state changed since the drain', { resume: 'git-changed' });
       let wHash = this.#watchHashOf(layerInput);
       const scan = async (): Promise<void> => {
-        const hits = law7Scan(env, law7Layers(layerInput));
-        if (!hits.length) return;
+        const hits0 = law7Scan(env, law7Layers(layerInput));
+        if (!hits0.length) return;
+        const split = splitScanHits(hits0);
+        if (!split.billing.length) throw new PreflightRefusal('cc_sandbox_refused', CC_SANDBOX_MESSAGE, { hits: split.sandbox.map((h) => ({ where: h.where, key: h.key })) });
+        const hits = split.billing;
         await this.#o.log('billing.api.refused', { hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: hsid }).catch(() => undefined);
         throw new PreflightRefusal('api_billing_refused', 'an API-billing path is set in a layer this session would read (law 7)', { hits: hits.map((h) => ({ where: h.where, key: h.key })) });
       };
       await scan();
       try {
-        permit = r ? await this.#reattribute(r) : await this.#o.fuse.reserve({ principal: req.principal, principalClass: req.principalClass, attended: true, kind: 'session.spawn', backend: 'claude-code', model: req.model ?? 'claude', scope: { user: req.principal, session: hsid }, kernelSpawn: { hsid } });
+        // #net-guard: a respawn keeps its session's live spawn permit (its old process's exit path did not release it)
+        permit = g && g.open !== true ? g.from.spawnPermit : r && !g ? await this.#reattribute(r) : await this.#o.fuse.reserve({ principal: req.principal, principalClass: req.principalClass, attended: true, kind: 'session.spawn', backend: 'claude-code', model: req.model ?? 'claude', scope: { user: req.principal, session: hsid }, kernelSpawn: { hsid } });
       } catch (err) {
         if (err instanceof RefusedError && err.refusal.code === 'BILLING_REFUSED') throw new PreflightRefusal('api_billing_refused', err.message, { where: 'fuse' });
         throw err;
@@ -1468,7 +1581,13 @@ export class SessionSupervisor {
       const settingSources = settingSourcesFor(hooksMode);
       const fork = this.#forkOf.get(req);
       const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
-      const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras, hsid }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+      const spawnExtras: DarwinSessionExtras = marker ? { ...extras, spawnMarker: marker.markerPath } : extras;
+      const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras: spawnExtras, hsid, ...(proxy && marker ? { guard: { proxyPort: proxy.port, kernelSock: this.#o.sock, markerPath: marker.markerPath } } : {}) }, this.#platform, this.#o.macosMajor, this.#sessionSip);
+      // #net-guard (§2c step 7, first check): a guarded launch must render the guarded profile (network class full)
+      if (proxy && plan.network !== 'full') {
+        if (g) g.failWhy = 'profile-mismatch';
+        throw new PreflightRefusal('spawn_failed', 'the guarded launch did not render the guarded profile');
+      }
       // Aegis L1: anything changed between the scan and now ⇒ scan again (a hit refuses)
       const wNow = this.#watchHashOf(layerInput);
       if (wNow !== wHash || gitHash(req.worktree ?? req.cwd) !== gHash) {
@@ -1487,6 +1606,7 @@ export class SessionSupervisor {
         }
       }
       const intent = await this.#o.children.intend({ kind: 'session', hsid });
+      const startedAtMs = Date.now(); // #net-guard: the sweep's spawn time (taken before spawn(2))
       child = spawn(plan.command, plan.args, { cwd: req.cwd, env, detached: this.#platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // win32: stay in libuv's kill-on-close job (a dead kernel takes the launcher, so the session, with it)
       // the exit/close listeners are attached SYNCHRONOUSLY, before any await. 'exit' only lets paused stdout
       // drain; the release path runs on 'close' (after stdout ended), so a result written just before exit is recorded
@@ -1502,12 +1622,17 @@ export class SessionSupervisor {
       if (spawnError) throw new PreflightRefusal('spawn_failed', `spawn failed: ${spawnError.message}`);
       await this.#o.children.track({ kind: 'session', child: c, hsid, intent });
       tracked = true;
+      // #net-guard (§2c step 6): the proxy admits the claude pid from right after the spawn
+      proxy?.setClaudePid(c.pid ?? null);
+      const spawnRec: SpawnRecord | null = marker && c.pid !== undefined ? { claudePid: c.pid, pgid: c.pid, startedAtMs, markerPath: marker.markerPath, controlPath: marker.controlPath } : null;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
         watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
+        netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash } : {}),
       };
+      if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
       // message under its own mod-mcp profile (derived from THIS session's policy input), outside claude's process tree
       const relaySpecs = ((): readonly RelaySpec[] => {
@@ -1547,14 +1672,13 @@ export class SessionSupervisor {
         });
         s.relay = { r: relay, dirs };
       }
-      const seamLoop = this.#o.loopOriginFor?.({ cwd: req.cwd });
       if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };
       // #session-taint: set synchronously before the session is live (its rows are written below, after session.sandbox)
       const taintAtSpawn: TaintCause[] = [];
       if (s.loopOrigin && markTaint(s, 'loop-origin')) taintAtSpawn.push('loop-origin');
-      if (r && this.#inheritsTaint(uuid) && markTaint(s, 'inherited')) taintAtSpawn.push('inherited');
+      if (inherited && markTaint(s, 'inherited')) taintAtSpawn.push('inherited');
       // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
-      if (r) this.#seedOutside(s);
+      if (r && !g) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
       live = s;
       this.#wire(s); // round 3: wired BEFORE any further await — a failing row below still cleans up through the exit path
@@ -1566,13 +1690,20 @@ export class SessionSupervisor {
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
       }, { session: hsid });
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
-      if (r) {
+      // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
+      if (proxy) {
+        if (!g) await this.#guardRow(s, 'arming');
+        s.guardTask = this.#verifyGuard(s, g ? 'respawn' : 'spawn').catch(() => undefined);
+      }
+      if (r && !g) {
         this.#resumed.add(hsid);
         // TD-2026-10-19-814 item 2: visible in the transcript; nothing is written to the child (no continue)
         if (r.outcome === 'interrupted') await this.#o.log('session.sandbox', { hsid, phase: 'resume-note', note: INTERRUPTED_NOTE, drainedEventId: r.drainedEventId }, { session: hsid });
       }
       return { hsid, principalId, backend: 'claude-code', state: s.state, ...(priv.pin === 'first-use' ? { binaryPin: `first-use pin ${priv.sha256} from ${priv.source}` } : {}) };
     } catch (err) {
+      if (!live) await proxy?.close().catch(() => undefined);
+      if (g && !g.failWhy && err instanceof PreflightRefusal && (err.data.resume === 'layers-changed' || err.data.resume === 'git-changed')) g.failWhy = 'resume-changed';
       if (trace && !live) {
         trace.ctl({ event: 'open-failed' });
         void trace.close();
@@ -1706,7 +1837,12 @@ export class SessionSupervisor {
     await this.#expirePending(s, 'session-exited');
     for (const w of [...s.controlWaiters.values()]) w(null); // a switch in flight learns the session is gone
     s.controlWaiters.clear();
-    for (const p of [s.spawnPermit.permitId, ...s.turnPermits]) await this.#o.fuse.release(p, s.owner).catch(() => undefined);
+    // #net-guard: a process replaced by its guarded respawn keeps the spawn permit (the respawn runs on it)
+    for (const p of [...(s.guardRespawn ? [] : [s.spawnPermit.permitId]), ...s.turnPermits]) await this.#o.fuse.release(p, s.owner).catch(() => undefined);
+    for (const w of s.windows?.values() ?? []) clearTimeout(w.timer);
+    s.windows?.clear();
+    await s.proxy?.close().catch(() => undefined);
+    if (!s.guardRespawn && (s.netGuard === 'arming' || s.netGuard === 'on')) await this.#guardRow(s, 'off');
     s.turnPermits = [];
     s.turnIds = [];
     s.turnOrigins = [];
@@ -1721,12 +1857,12 @@ export class SessionSupervisor {
     }
     await this.#dropUncertain(s, 'session-exited'); // Aegis M1: a timed-out switch's held permit ends with the session
     if (s.stderrBytes > STDERR_CAP) await this.#o.log('turn.event', { hsid: s.hsid, type: 'stderr.capped', bytes: s.stderrBytes, seq: ++s.seq }, { session: s.hsid }).catch(() => undefined);
-    this.#sessions.delete(s.hsid);
+    if (this.#sessions.get(s.hsid) === s) this.#sessions.delete(s.hsid);
     if (s.trace) {
       s.trace.ctl({ event: 'exit', code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}) });
       void s.trace.close(); // never awaited: a hung disk must not hold the exit path
     }
-    this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}), ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
+    if (!s.guardRespawn) this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.drained ? { drained: s.drained } : {}), ...(s.trace ? { traced: true } : {}), ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
     while (this.#history.length > HISTORY_CAP) this.#history.shift();
     this.#wake();
   }
@@ -1764,6 +1900,7 @@ export class SessionSupervisor {
     if (s.skillBody && !(ev.kind === 'user' && ev.synthetic === true) && ev.kind !== 'init') await this.#skillFire(s);
     switch (ev.kind) {
       case 'init':
+        s.initSeen = true; // #net-guard (§2c step 7)
         s.replayLive = true; // re-review L-2
         // L1: the session-env carve-back covers only the uuid it was spawned with. A different live id (/clear mints one;
         // a forking resume would too) means Claude Code's command hooks are back on fail-closed EPERM — say so.
@@ -1870,6 +2007,7 @@ export class SessionSupervisor {
         // #intake-sources (plugin-skill, probe p-taint-sources a): the skill body is the synthetic user line after its result
         if (ev.synthetic === true && s.skillBody) await this.#skillFire(s);
         for (const r of ev.toolResults) {
+          await this.#closeWindow(s, r.toolUseId, 'closed'); // #net-guard (§2g): a window closes at its tool_use's result
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
           const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
           s.webUses.delete(r.toolUseId);
@@ -2219,9 +2357,13 @@ export class SessionSupervisor {
     };
     ledgerAdd(s.outside, row);
     const anchor: RewindAnchor | null = s.rewindAnchor === null ? (s.rewindAnchor = { ...place.point, at: now }) : null;
+    // #net-guard (§2b): the first intake arms the guard in this same tick: from here every can_use_tool is held
+    const arm = s.netGuard === 'off' && this.#guardAvailable();
+    if (arm) s.netGuard = 'arming';
     const ask = this.#intakeChoice(s, row);
     return (async () => {
       if (first) await this.#taintRow(s, cause, at);
+      if (arm) await this.#guardRow(s, 'arming');
       await this.#o.log('session.intake', row as unknown as Record<string, unknown>, { session: s.hsid }).catch(() => undefined);
       if (anchor) {
         const head = await this.#headOf(s.worktree ?? s.cwd);
@@ -2230,6 +2372,8 @@ export class SessionSupervisor {
       }
       // #outside-text-choice: the card follows its intake's rows (the hold began synchronously, above)
       if (ask) await this.#raiseOutsideText(s, row).catch(() => undefined);
+      // #net-guard (F2): an up-front Allow whose result tainted is Continue: respawn now
+      else if (s.netGuard === 'arming' && s.taintChoice === 'continue') this.#startGuard(s);
     })();
   }
 
@@ -2315,7 +2459,9 @@ export class SessionSupervisor {
     if (!cardId || !b) {
       s.taintChoice = null;
       s.taintCard = null;
-      this.#releaseHeld(s);
+      // #net-guard: no prompt could be raised, so nothing waits on a choice: the guard respawns (it denies the held)
+      if (s.netGuard === 'arming') this.#startGuard(s);
+      else this.#releaseHeld(s);
       return;
     }
     s.taintCard.cardId = cardId;
@@ -2339,7 +2485,9 @@ export class SessionSupervisor {
       s.taintChoice = 'continue';
       s.taintCard = null;
       await this.#o.log('taint.choice', { hsid: s.hsid, choice: 'continue', via: 'prompt', cardId }, { session: s.hsid }).catch(() => undefined);
-      this.#releaseHeld(s);
+      // #net-guard (F2): Continue is the respawn; the held requests are denied there, never released unguarded
+      if (s.netGuard === 'arming') this.#startGuard(s);
+      else this.#releaseHeld(s);
       return;
     }
     if (d === 'rewind' || d === 'checkpoint') {
@@ -2593,6 +2741,163 @@ export class SessionSupervisor {
     }
   }
 
+  // ── #net-guard (8.2.4 D3; arky-d4-plan §2a–2c, §2g, §2h; spec §3.4.6) ──────────────────────────────────────────────
+
+  /** §2a: whether this kernel has a guard backend (the daemon's port, on darwin at or above the sandbox floor) */
+  #guardAvailable(): boolean {
+    const g = this.#o.netGuard;
+    if (!g || g.available === false) return false;
+    this.#guardFloor ??= netGuardBackend(this.#platform, this.#platform === 'darwin' && darwinFloor(this.#o.macosMajor ?? undefined, this.#sessionSip ?? undefined).ok);
+    return this.#guardFloor;
+  }
+
+  /** session.netguard{hsid, state, …}: off carries why `ended`; failed its why; on its profile hash and proxy port */
+  async #guardRow(s: Session, state: 'arming' | 'on' | 'failed' | 'off', x: { why?: NetGuardFailWhy; profileHash?: string; proxyPort?: number } = {}): Promise<void> {
+    const payload = { hsid: s.hsid, state, ...(state === 'off' ? { why: 'ended' } : x.why ? { why: x.why } : {}), ...(state === 'on' ? { profileHash: x.profileHash, proxyPort: x.proxyPort } : {}) };
+    await this.#o.log('session.netguard', payload, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** §2c: start the guarded respawn once (Continue, an up-front Allow that tainted, or no prompt possible) */
+  #startGuard(s: Session): void {
+    if (s.guardTask || s.netGuard !== 'arming' || s.state !== 'running') return;
+    s.guardTask = this.#guardRespawn(s).catch((err) => {
+      this.#o.logger?.component('#net-guard').warn('guarded respawn threw', { hsid: s.hsid, error: err instanceof Error ? err.message : String(err) });
+    });
+  }
+
+  /**
+   * §2c steps 2–6. End the turn (the first held request denied with interrupt, the rest plainly, NETGUARD_RESPAWN_LINE,
+   * why netguard-respawn; none held: the interrupt line), expire the old process's cards, stop it (its group), wait for
+   * its exit path, sweep the spawn (ONLY attributed pids are killed; any unattributed marked process fails the guard
+   * and is left alone), then respawn the same hsid and uuid guarded (`--resume`). Steps 7–8 run in #verifyGuard.
+   */
+  async #guardRespawn(s: Session): Promise<void> {
+    const hsid = s.hsid;
+    const held = (s.held ?? []).splice(0);
+    if (held.length) for (const [i, ev] of held.entries()) await this.#write(s, drv.denyLine(ev.requestId, NETGUARD_RESPAWN_LINE, i === 0), { answer: 'deny', requestId: ev.requestId, why: NETGUARD_RESPAWN_WHY });
+    else await this.#write(s, drv.interruptLine(), { why: NETGUARD_RESPAWN_WHY });
+    s.guardRespawn = true;
+    await this.#stopSession(s, NETGUARD_RESPAWN_WHY);
+    if (!(await this.#until(() => this.#sessions.get(hsid) !== s, 15_000))) return this.#guardFailed(s, null, 'sweep-not-empty');
+    const gp = this.#o.netGuard ?? {};
+    const sw = s.spawnRec
+      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource(), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}) })
+      : ({ ok: false, killed: [], unattributed: 0, reason: 'no spawn record' } as const);
+    if (!sw.ok) {
+      this.#o.logger?.component('#net-guard').warn('sweep not empty: nothing unattributed was signalled', { hsid, unattributed: sw.unattributed, reason: sw.reason, killed: sw.killed.length });
+      return this.#guardFailed(s, null, 'sweep-not-empty');
+    }
+    const req = s.openReq;
+    const r: ResumeInput = { hsid, uuid: s.uuid, drainedEventId: '', drainedAt: '', outcome: 'clean', principal: s.owner, principalClass: req.principalClass, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), ...(req.model ? { model: req.model } : {}), layersHash: s.spawnLayersHash, gitHash: s.spawnGitHash, permit: s.spawnPermit, lastTurn: s.turns };
+    const g: GuardSpawn = { from: s };
+    try {
+      await this.#spawnClaude(req, r, g);
+    } catch {
+      /* session.refused is written; g.failWhy names the step */
+    }
+    const n = this.#sessions.get(hsid);
+    if (!n || n === s) return this.#guardFailed(s, null, g.failWhy ?? 'spawn-failed');
+  }
+
+  /**
+   * §2c steps 7–8 for a guarded process. A respawn sends the kernel-origin continue turn first (Claude Code sends init
+   * and makes its first API call only on a turn); a spawn-time guard waits for the human's first turn. `on` needs init
+   * from this process AND a CONNECT through the proxy whose every peer pid was the claude pid, within the bound; the
+   * launch already rendered the guarded profile (checked at spawn). Until `on` every request stays held; at `on` they
+   * are released in order through the normal path. Otherwise the guard fails (§2h).
+   */
+  async #verifyGuard(n: Session, kind: 'respawn' | 'spawn'): Promise<void> {
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    if (kind === 'respawn') {
+      try {
+        await this.send(n.owner, { hsid: n.hsid, text: netGuardContinueText(this.#taintView(n)?.host ?? null), origin: 'kernel' });
+      } catch {
+        return this.#guardFailed(n, n, 'no-init');
+      }
+    } else {
+      while (n.state === 'running' && n.turns === 0) await sleep(50);
+    }
+    const end = Date.now() + (this.#o.netGuard?.verifyMs ?? NETGUARD_VERIFY_MS);
+    while (n.state === 'running' && Date.now() < end && !(n.initSeen === true && n.proxy?.claudeConnectSeen === true)) await sleep(25);
+    if (n.state !== 'running') return;
+    if (n.initSeen !== true) return this.#guardFailed(n, n, 'no-init');
+    if (n.proxy?.claudeConnectSeen !== true) return this.#guardFailed(n, n, 'no-connect');
+    n.netGuard = 'on';
+    await this.#guardRow(n, 'on', { profileHash: n.guardProfileHash!, proxyPort: n.proxy.port });
+    this.#releaseHeld(n);
+  }
+
+  /**
+   * §2h: the guard failed. The session ends `netguard-failed` (a live guarded process is stopped; its held requests die
+   * with it), no lift ever applies, and the human gets the resume-with-network card (session-reset kind: cached
+   * presence, hand-only, never standing, never voice). Rewind and Checkpoint stay where they are (ended-session rewind).
+   */
+  async #guardFailed(s: Session, live: Session | null, why: NetGuardFailWhy): Promise<void> {
+    s.netGuard = 'failed';
+    await this.#guardRow(s, 'failed', { why });
+    if (live) {
+      live.guardRespawn = false;
+      await this.#stopSession(live, NETGUARD_FAILED_REASON);
+    } else {
+      // the old process's exit path kept the permit and the hsid for the respawn that did not come: give both up now
+      await this.#o.fuse.release(s.spawnPermit.permitId, s.owner).catch(() => undefined);
+      this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
+      while (this.#history.length > HISTORY_CAP) this.#history.shift();
+      this.#wake();
+    }
+    this.#guardFailedSessions.set(s.hsid, s);
+    while (this.#guardFailedSessions.size > 64) this.#guardFailedSessions.delete(this.#guardFailedSessions.keys().next().value!);
+    await this.#raiseGuardResume(s, why).catch(() => undefined);
+  }
+
+  /** §2h: the card that offers `Resume with network under the stricter rules` (allow) for a failed guard's session */
+  async #raiseGuardResume(s: Session, why: NetGuardFailWhy): Promise<void> {
+    const b = this.#o.broker;
+    if (!b || typeof b.decisionOf !== 'function') return;
+    const card = await b.raise({ kind: 'session-reset', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'netguard-resume', hsid: s.hsid, by: 'gnomon', why }, lines: netGuardResumeLines(why), decisions: ['allow', 'deny'] as never });
+    void b.decisionOf(card.cardId).then(
+      (d) => (d === 'allow' ? this.#resumeOpen(s.hsid) : undefined),
+      () => undefined,
+    ).catch(() => undefined);
+  }
+
+  /**
+   * §2h (decision F9): the human allowed the resume with network. The same hsid and uuid `--resume` under the session's
+   * ORIGINAL un-guarded profile, still tainted (the ledger, anchor and choice carried), netGuard `failed` for good (the
+   * 8.2.4 clamps, no lifts), on a fresh spawn permit. Nothing is sent: the human sends next.
+   */
+  async #resumeOpen(hsid: string): Promise<void> {
+    const s = this.#guardFailedSessions.get(hsid);
+    if (!s || this.#sessions.has(hsid) || this.#starting.has(hsid)) return;
+    this.#guardFailedSessions.delete(hsid);
+    const req = s.openReq;
+    const r: ResumeInput = { hsid, uuid: s.uuid, drainedEventId: '', drainedAt: '', outcome: 'clean', principal: s.owner, principalClass: req.principalClass, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), ...(req.model ? { model: req.model } : {}), layersHash: s.spawnLayersHash, gitHash: s.spawnGitHash, permit: null, lastTurn: s.turns };
+    await this.#spawnClaude(req, r, { from: s, open: true }).catch((err: unknown) => {
+      this.#o.logger?.component('#net-guard').warn('resume with network did not start', { hsid, error: err instanceof Error ? err.message : String(err) });
+    });
+  }
+
+  /** §2g: an allowed WebFetch in a guarded (`on`) session opens a window for its URL's host until its result or the bound */
+  async #openWindow(s: Session, toolUseId: string, input: Record<string, unknown>): Promise<void> {
+    if (s.netGuard !== 'on' || !s.proxy) return;
+    const host = webFetchHost(input);
+    if (!host || !s.proxy.openWindow(toolUseId, host)) return;
+    const timer = setTimeout(() => void this.#closeWindow(s, toolUseId, 'expired'), this.#o.netGuard?.windowMs ?? WEBFETCH_WINDOW_MS);
+    timer.unref();
+    (s.windows ??= new Map()).set(toolUseId, { host, timer });
+    await this.#o.log('net.window', { hsid: s.hsid, toolUseId, host, phase: 'opened' }, { session: s.hsid }).catch(() => undefined);
+  }
+
+  /** §2g: close a window (its result: closed; the bound: expired); its tunnels are destroyed */
+  async #closeWindow(s: Session, toolUseId: string, phase: 'closed' | 'expired'): Promise<void> {
+    const w = s.windows?.get(toolUseId);
+    if (!w) return;
+    clearTimeout(w.timer);
+    s.windows!.delete(toolUseId);
+    s.proxy?.closeWindow(toolUseId);
+    await this.#o.log('net.window', { hsid: s.hsid, toolUseId, host: w.host, phase }, { session: s.hsid }).catch(() => undefined);
+  }
+
   /** #intake: a resumed conversation's ledger and anchor, folded from the log (a fold that throws ⇒ nothing carried) */
   #seedOutside(s: Session): void {
     let f: FoldedOutside | null = null;
@@ -2668,7 +2973,8 @@ export class SessionSupervisor {
       await this.#write(s, drv.denyLine(requestId, 'Denied: the permission request id was reused.'), { answer: 'deny', requestId, why: 'duplicate-request-id' });
       return;
     }
-    if (s.taintChoice === 'pending' || s.heldRelease === true) {
+    // #net-guard (§2b): an arming guard holds every request too (whatever the choice), until `on` releases or a failure ends them
+    if (s.taintChoice === 'pending' || s.heldRelease === true || (s.netGuard === 'arming' && s.taintChoice !== 'reset')) {
       if ((s.held?.length ?? 0) >= MAX_PENDING_PERMISSIONS) {
         await this.#write(s, drv.denyLine(requestId, 'Denied: no approval surface could take this request.'), { answer: 'deny', requestId, why: 'pending-cap' });
         return;
@@ -3027,6 +3333,8 @@ export class SessionSupervisor {
       if (m.size < UPFRONT_ALLOWED_CAP) m.set(e.toolUseId, e.cardId);
     }
     const a = e.cardKind ? answerFor(e.cardKind, decision, note) : { behavior: 'deny' as const, message: 'Denied.' };
+    // #net-guard (§2g): an allowed WebFetch in a guarded session opens its window BEFORE the allow is written
+    if (a.behavior === 'allow' && e.toolName === 'WebFetch' && e.toolUseId !== null) await this.#openWindow(s, e.toolUseId, e.input);
     const line = a.behavior === 'allow' ? drv.allowLine(requestId, e.input) : drv.denyLine(requestId, a.message);
     await this.#write(s, line, { answer: a.behavior, requestId, cardId: e.cardId, decision });
   }
@@ -3069,7 +3377,11 @@ export class SessionSupervisor {
     s.watchHash = w;
     s.gitHash = g;
     await this.#o.log('session.layers.changed', { hsid: s.hsid, which }, { session: s.hsid });
-    const hits = law7Scan(s.env, law7Layers(s.layerInput));
+    const { billing: hits, sandbox: sbHits } = splitScanHits(law7Scan(s.env, law7Layers(s.layerInput)));
+    if (!hits.length && sbHits.length) {
+      await this.#stopSession(s, 'cc-sandbox-layer-changed');
+      return;
+    }
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key), midSession: true }, { session: s.hsid });
       await this.#stopSession(s, 'law-7-layer-changed');
@@ -3169,7 +3481,12 @@ export class SessionSupervisor {
       if (errs.length) throw refused('BAD_REQUEST', `request.session.model: ${errs.join('; ')}`, { reason: 'bad-params' });
       await this.#o.log('request.session.model', req, { session: s.hsid });
       // budget re-check: law 7 over the session's layers, then a new spawn permit for the new model (subscription only)
-      const hits = law7Scan(s.env, law7Layers(s.layerInput));
+      const hits0 = law7Scan(s.env, law7Layers(s.layerInput));
+      const { billing: hits, sandbox: sbHits } = splitScanHits(hits0);
+      if (!hits.length && sbHits.length) {
+        await this.#modelRow(s, from, to, null, 'permit-refused');
+        throw refused('UNSUPPORTED', CC_SANDBOX_MESSAGE, { session: 'cc_sandbox_refused' });
+      }
       if (hits.length) {
         await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
         await this.#modelRow(s, from, to, null, 'permit-refused');
@@ -3295,8 +3612,9 @@ export class SessionSupervisor {
     const peer = p.origin === 'peer' || p.principalKind === 'peer';
     // #intake: the flag is set in #intake's synchronous prefix (before this line returns); the rows are awaited below
     const peerIntake = peer ? this.#intake(s, 'peer-handoff', { kind: 'peer', from: principal }) : null;
-    const hits = law7Scan(s.env, law7Layers(s.layerInput));
+    const { billing: hits, sandbox: sbHits } = splitScanHits(law7Scan(s.env, law7Layers(s.layerInput)));
     if (peerIntake) await peerIntake;
+    if (!hits.length && sbHits.length) throw refused('UNSUPPORTED', CC_SANDBOX_MESSAGE, { session: 'cc_sandbox_refused' });
     if (hits.length) {
       await this.#o.log('billing.api.refused', { hsid: s.hsid, where: hits.map((h) => h.where), keys: hits.map((h) => h.key) }, { session: s.hsid });
       throw refused('BILLING_REFUSED', 'an API-billing path appeared in a layer this session reads (law 7)', { session: 'api_billing_refused' });
@@ -3685,7 +4003,7 @@ export class SessionSupervisor {
   /** #outside-text-choice: the ledger's choice facts (status shows `waiting for your choice` from choice + held) */
   #outsideExtras(s: Session): OutsideExtras {
     const rw = this.#rewindState(s);
-    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' ? { held: s.held?.length ?? 0 } : {}) };
+    return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard };
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {

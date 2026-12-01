@@ -6,6 +6,23 @@
 import { appendFileSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import net from 'node:net';
+// #net-guard (8.2.4 D3): under a guarded spawn (HTTPS_PROXY set) this fake CONNECTs through the session proxy as real
+// Claude Code reaches its API on each turn, and an allowed WebFetch CONNECTs to its URL's host before its result.
+// The status line is traced ({t:'proxy-connect', host, status}); the tunnel is closed at once (no TLS, no bytes).
+const proxyConnect = (host) => new Promise((resolve) => {
+  const raw = process.env.HTTPS_PROXY;
+  if (!raw) return resolve(null);
+  let u;
+  try { u = new URL(raw); } catch { return resolve(null); }
+  const sock = net.connect({ host: u.hostname, port: Number(u.port) });
+  let head = '';
+  const done = (status) => { trace({ t: 'proxy-connect', host, status }); sock.destroy(); resolve(status); };
+  sock.setTimeout(5000, () => done('timeout'));
+  sock.on('error', (e) => done(`error:${e.code ?? e.message}`));
+  sock.on('connect', () => sock.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\nProxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}\r\n\r\n`));
+  sock.on('data', (d) => { head += d.toString('latin1'); const i = head.indexOf('\r\n'); if (i >= 0) done(Number(head.slice(9, 12))); });
+});
 
 const dir = path.dirname(path.dirname(process.argv[2] ?? process.argv[1])); // the wrapper lives in <stub>/bin/
 const self = process.argv[3];
@@ -167,6 +184,16 @@ process.stdin.on('data', (c) => {
       const allowed = m.response?.subtype === 'success' && m.response?.response?.behavior === 'allow';
       if (allowed) runAllowed(req, m.response.response.updatedInput ?? {});
       else perm.denied.push({ tool_name: req.tool, tool_use_id: req.toolUseId, tool_input: req.input });
+      // #net-guard: an allowed WebFetch under the proxy fetches (CONNECTs) before its result, as the real tool does
+      const fetchHost = allowed && req.tool === 'WebFetch' && process.env.HTTPS_PROXY ? (() => { try { return new URL(String(req.input?.url)).hostname; } catch { return null; } })() : null;
+      if (fetchHost) {
+        const r0 = req;
+        proxyConnect(fetchHost).then(() => {
+          out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: r0.toolUseId, content: 'ok' }] }, tool_result_meta: [{ id: r0.toolUseId, permission_decision: { decision: 'accept', source: 'user_temporary' } }] });
+          finishPerm();
+        });
+        continue;
+      }
       // the tool_result line real claude writes after the decision (p01b: permission_decision user_temporary / user_reject)
       out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: req.toolUseId, content: allowed ? 'ok' : 'denied', ...(allowed ? {} : { is_error: true }) }] }, tool_result_meta: [{ id: req.toolUseId, permission_decision: { decision: allowed ? 'accept' : 'reject', source: allowed ? 'user_temporary' : 'user_reject' } }] });
       finishPerm();
@@ -179,6 +206,8 @@ process.stdin.on('data', (c) => {
     }
     n++;
     const id = `msg_${n}`;
+    // #net-guard: a turn's first API call goes through the proxy (traced); the turn does not wait on it
+    if (process.env.HTTPS_PROXY) void proxyConnect(mode.apiHost ?? 'api.anthropic.com');
     // mode.replay: a fixture turn's stdout lines, written verbatim in place of the canned turn
     if (Array.isArray(mode.replay)) { for (const l of mode.replay) out(String(l)); continue; }
     out({ ...m, isReplay: true });

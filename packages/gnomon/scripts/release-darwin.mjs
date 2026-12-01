@@ -613,6 +613,10 @@ export async function release(argv) {
     plan.push(`codesign ${libs.length} sherpa native libs, then Resources/node/bin/node (identifier ${NODE_IDENTIFIER}, ${o.unsigned ? 'ad-hoc, no runtime' : 'NodeEntitlements.plist'}; verify -R ${signing})`);
     if (!o.dryRun) {
       for (const l of libs) sign(l, identity, { runtime: false });
+      // #net-guard (8.2.4 D3): the prebuilt sweep helper (dist/native/gnomon-sweep-<tag>, tsup.config.ts) is a Mach-O
+      // the kernel execs: signed like every other shipped executable (hardened runtime unless ad-hoc)
+      const nativeDir = path.join(stage, LAYOUT.kernel, 'dist', 'native');
+      if (existsSync(nativeDir)) for (const n of readdirSync(nativeDir)) if (n.startsWith('gnomon-sweep-')) sign(path.join(nativeDir, n), identity, { identifier: 'gnomon.sweep', runtime: !o.unsigned });
       // ad-hoc (--unsigned): no hardened runtime, since ad-hoc code has no team and library validation would refuse
       // the ad-hoc sherpa addons (measured); a Developer ID node keeps the runtime and NodeEntitlements.plist
       sign(stagedNode, identity, { identifier: NODE_IDENTIFIER, runtime: !o.unsigned, ...(o.unsigned ? {} : { entitlements: path.join(WRAPPER, 'NodeEntitlements.plist') }) });

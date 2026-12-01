@@ -34,7 +34,7 @@ import { sandboxSettingHits } from './settings-guard.js';
 import { CLAUDE_MIN_VERSION, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 
 /** §3.3 closed refusal codes (flow's, preserved) + law 7. */
-export const SESSION_REFUSAL_CODES = Object.freeze(['claude_version', 'not_subscription_auth', 'spawn_failed', 'claude_binary_changed', 'bad_message', 'session_busy', 'api_billing_refused', 'claude_binary_unsupported'] as const);
+export const SESSION_REFUSAL_CODES = Object.freeze(['claude_version', 'not_subscription_auth', 'spawn_failed', 'claude_binary_changed', 'bad_message', 'session_busy', 'api_billing_refused', 'claude_binary_unsupported', 'cc_sandbox_refused'] as const);
 export type SessionRefusalCode = (typeof SESSION_REFUSAL_CODES)[number];
 
 export class PreflightRefusal extends Error {

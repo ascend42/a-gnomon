@@ -291,8 +291,10 @@ export interface OutsideExtras {
   rewind?: 'available' | 'unavailable' | 'refused';
   /** #outside-text-choice (Luna A2): why rewind is unavailable or refused */
   rewindWhy?: 'off' | 'no-anchor' | 'transcript-changed';
-  /** #outside-text-choice: requests held while the choice is pending (present only then) */
+  /** #outside-text-choice: requests held while the choice is pending or the net guard is arming (present only then) */
   held?: number;
+  /** #net-guard (8.2.4 D3): the session's guard state (status.sessions[].outside.netGuard) */
+  netGuard?: 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
 }
 
 /** status.runModes.sessions[].outside: the small shape (validateSessionOutside). Null for a clean session. */
@@ -309,7 +311,8 @@ export function smallOutside(l: OutsideLedgerState, taint: { at: string } | null
     choice: x.choice ?? null,
     rewind: x.rewind ?? 'unavailable',
     ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
-    ...(x.choice === 'pending' && x.held !== undefined ? { held: x.held } : {}),
+    ...((x.choice === 'pending' || x.netGuard === 'arming') && x.held !== undefined ? { held: x.held } : {}),
+    ...(x.netGuard !== undefined ? { netGuard: x.netGuard } : {}),
   };
 }
 
@@ -327,7 +330,8 @@ export function fullOutside(hsid: string, l: OutsideLedgerState, taint: { cause:
     choice: x.choice ?? null,
     rewind: x.rewind ?? 'unavailable',
     ...(x.rewindWhy && x.rewind !== 'available' ? { rewindWhy: x.rewindWhy } : {}),
-    ...(x.choice === 'pending' && x.held !== undefined ? { held: x.held } : {}),
+    ...((x.choice === 'pending' || x.netGuard === 'arming') && x.held !== undefined ? { held: x.held } : {}),
+    ...(x.netGuard !== undefined ? { netGuard: x.netGuard } : {}),
   };
 }
 

@@ -1335,6 +1335,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     return { cardId: card.cardId };
   };
   const supervisor: SessionSupervisor = new SessionSupervisor({
+    // #net-guard (8.2.4 D3): the guard backend; the supervisor checks the darwin floor itself (else `unavailable`)
+    netGuard: {},
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
     modRelay: {
       specs: (hsid) => deskRelayed.get(hsid) ?? [],

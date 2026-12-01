@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { validateReleaseManifestV1 } from '@a-company/gnomon-contracts';
 import { defineConfig } from 'tsup';
@@ -51,6 +53,45 @@ const bundleGnomonLocal = {
   },
 };
 
+// #net-guard (8.2.4 D3, arky-d4-plan Addendum 2: "ship it prebuilt, never compile at runtime"): the sweep helper
+// (src/platform/darwin/native/gnomon-sweep.c, libproc + libsandbox sandbox_check) is compiled HERE, once per build, into
+// <outDir>/native/gnomon-sweep-<sha256(source)[:16]> (spawn-sweep.ts sweepHelperName: a binary of other source is never
+// found). darwin with xcrun only; elsewhere none ships and a guard there is `unavailable` anyway. A RELEASE build
+// fails without it (release-darwin.mjs then signs it beside the voice addons). No helper = the guard fails closed.
+const SWEEP_C = path.resolve(process.cwd(), 'src', 'platform', 'darwin', 'native', 'gnomon-sweep.c');
+function sweepHelper(): { name: string; bin: string } | null {
+  if (process.platform !== 'darwin' || !existsSync(SWEEP_C) || !existsSync('/usr/bin/xcrun')) {
+    if (process.env.GNOMON_RELEASE_MANIFEST && process.platform === 'darwin') throw new Error(`tsup: a release build needs the sweep helper (${SWEEP_C}, xcrun clang)`);
+    return null;
+  }
+  const src = readFileSync(SWEEP_C);
+  const name = `gnomon-sweep-${createHash('sha256').update(src).digest('hex').slice(0, 16)}`;
+  const dir = mkdtempSync(path.join(tmpdir(), 'gnomon-sweep-build-'));
+  const bin = path.join(dir, name);
+  const cc = spawnSync('/usr/bin/xcrun', ['clang', '-O2', '-o', bin, SWEEP_C], { encoding: 'utf8', timeout: 120_000 });
+  if (cc.status !== 0) {
+    rmSync(dir, { recursive: true, force: true });
+    if (process.env.GNOMON_RELEASE_MANIFEST) throw new Error(`tsup: the sweep helper did not build: ${String(cc.stderr ?? '').slice(0, 300)}`);
+    process.stderr.write('tsup: the sweep helper did not build (xcrun clang): this kernel build carries none, so its net guard fails closed\n');
+    return null;
+  }
+  return { name, bin };
+}
+const sweep = sweepHelper();
+const shipSweepHelper = {
+  name: 'ship-sweep-helper',
+  setup(b: { initialOptions: { outdir?: string }; onEnd(cb: () => void): void }): void {
+    b.onEnd(() => {
+      if (sweep === null || !b.initialOptions.outdir) return;
+      const dir = path.join(b.initialOptions.outdir, 'native');
+      mkdirSync(dir, { recursive: true });
+      const to = path.join(dir, sweep.name);
+      copyFileSync(sweep.bin, to);
+      chmodSync(to, 0o755);
+    });
+  },
+};
+
 // G-SEC-01: the kernel ships ZERO runtime dependencies. package.json has no
 // `dependencies` key, so tsup externalizes nothing but node built-ins and
 // BUNDLES the devDependency @a-company/gnomon-contracts into dist.
@@ -77,5 +118,5 @@ export default defineConfig({
   // G-KRN-02 dist scan can tell a built-in from a bare package import.
   removeNodeProtocol: false,
   define: { ...releaseDefine(), ...local.define },
-  esbuildPlugins: [bundleGnomonLocal],
+  esbuildPlugins: [bundleGnomonLocal, shipSweepHelper],
 });
