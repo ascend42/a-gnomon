@@ -295,7 +295,7 @@ export class WorkCheckVerb {
     const detail = { op: 'auto-work.resume', hsid: s.hsid, paths: [...paths] };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: wrappedBlock(lines).block, tool: WORK_CHECK_TOOL, toolInput: { op: 'resume' }, decisions: ['allow', 'deny'] as never });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: workCheckBlock(lines, detail), tool: WORK_CHECK_TOOL, toolInput: { op: 'resume' }, decisions: ['allow', 'deny'] as never });
       cardId = c.cardId;
     } catch {
       return;
@@ -473,7 +473,7 @@ export class WorkCheckVerb {
     const detail = { op: 'work.check', family: v.family, argv: [...v.argv], cwd: v.cwd, inputHash: hash };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: wrappedBlock(lines).block, tool: WORK_CHECK_TOOL, toolInput: { argv: [...v.argv], cwd: v.cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: workCheckBlock(lines, detail), tool: WORK_CHECK_TOOL, toolInput: { argv: [...v.argv], cwd: v.cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
       cardId = c.cardId;
     } catch {
       return { decision: 'none', cardId: null };
@@ -518,6 +518,16 @@ export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint'>, 
   if (s.taint) return taint ? [title, taint, kLine] : [title, kLine];
   const why = s.loop ? 'asks because a loop started this session' : paused !== null ? `asks because auto-work is paused${paused[0] ? `: ${paused[0]} changed` : ''}` : s.mode !== 'auto-work' ? `asks because run mode is ${s.mode}` : null;
   return why ? [title, kLine, why] : [title, kLine];
+}
+
+/**
+ * Mika M3: the check and Resume cards carry their hashed detail as ONE `{type:'work-check', detail}` node (as git verbs
+ * do), so the GUI keys the face (the k-line, the why in the raised meta, the composed title, the Resume keys) off a
+ * contentHash-verified detail.op, never off the words.
+ */
+export function workCheckBlock(lines: readonly string[], detail: Record<string, unknown>): Record<string, unknown> {
+  const wb = wrappedBlock(lines).block as { children?: unknown[] };
+  return { ...wb, children: [...(wb.children ?? []), { type: 'work-check', detail: structuredClone(detail) }] };
 }
 
 /** The agent's text: a kernel line, then the repo's output (already capped and redacted), fenced as tool output. */

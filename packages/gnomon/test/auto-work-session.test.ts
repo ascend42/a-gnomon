@@ -211,6 +211,11 @@ describe('G-AWK-08: suspension on gate-class changes', () => {
     expect(resume.input).toMatchObject({ kind: 'permission', decisions: ['allow', 'deny'] });
     // Mika M2: the card names the session as the rail does, never an hsid prefix ("hsid:v1:")
     expect((resume.input.lines as string[])[0]).toBe('Resume auto-work in Fix the billing totals');
+    // Mika M3: both cards carry their hashed detail as one work-check node (the GUI keys the face off it)
+    for (const c of [resume, run]) {
+      const nodes = ((c.input.block as { children: Array<{ type: string; detail?: unknown }> }).children).filter((k) => k.type === 'work-check');
+      expect(nodes).toEqual([{ type: 'work-check', detail: c.input.detail }]);
+    }
     r.decide(run.cardId, 'allow');
     expect((await p).ok).toBe(true);
     expect(r.kinds('approval.auto')).toHaveLength(1); // only the first, pre-change run

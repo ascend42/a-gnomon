@@ -336,6 +336,9 @@ export function renderBlock(ctx: RenderCtx, node: unknown): MiniEl {
     case 'git-verb':
       // #git-verbs (T-2026-10-23-002): the kernel's structured verb detail; the card's k-line and always key render it (gitVerbOf)
       return h(doc, 'span', { class: 'blk blk-git-verb' });
+    case 'work-check':
+      // Mika M3: a contained-check or Resume card's hashed detail; renderCard keys its face off it (workCheckOf)
+      return h(doc, 'span', { class: 'blk blk-work-check' });
     case 'bash-prefix':
       // the kernel's structured prefix choices: the card's always keys render them (prefixOptionsOf)
       return h(doc, 'span', { class: 'blk blk-bash-prefix' });
@@ -377,6 +380,8 @@ export interface CardView {
   editScopes?: ('file' | 'repo-edits')[] | null;
   /** #git-verbs: a kernel git verb card's facts from the contentHash-verified git-verb node (gitVerbOf); null ⇒ none */
   gitVerb?: GitVerbView | null;
+  /** Mika M3: a contained-check or Resume card's op (and argv) from the contentHash-verified work-check node (workCheckOf) */
+  workCheck?: WorkCheckView | null;
   /** Mika 2026-10-23: the scoped always choices are unfolded under the keys (the page keeps it per card and zone across repaints) */
   alwaysOpen?: boolean;
   /** S3: the card's project (repo basename) and its ONE project hue (groupHue / projectHue); null ⇒ no project line */
@@ -743,6 +748,34 @@ export interface GitVerbView {
  * #git-verbs: a kernel git verb card's facts come ONLY from the block's `{type:'git-verb', detail}` node whose detail
  * hashes to the card's contentHash (display only; the kernel holds the remote it pushes to and re-reads it).
  */
+/** Mika M3: what the GUI reads from a contained-check or Resume card's verified detail. */
+export type WorkCheckView = { op: 'work.check'; shown: string } | { op: 'auto-work.resume' };
+
+/**
+ * Mika M3 / S4: a contained-check (`work.check`) or Resume (`auto-work.resume`) card's facts come ONLY from its ONE
+ * `{type:'work-check', detail}` node whose detail hashes to the card's contentHash (kernel workCheckBlock). The shown
+ * command is composed as the kernel composes its title (the program's basename, then its arguments).
+ */
+export function workCheckOf(card: Record<string, unknown>): WorkCheckView | null {
+  if (card.kind !== 'permission') return null;
+  const block = card.block;
+  const kids = block && typeof block === 'object' && Array.isArray((block as { children?: unknown }).children) ? (block as { children: unknown[] }).children : [];
+  const nodes = kids.filter((k) => k && typeof k === 'object' && (k as { type?: unknown }).type === 'work-check');
+  if (nodes.length !== 1) return null;
+  const detail = (nodes[0] as { detail?: unknown }).detail;
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return null;
+  if (typeof card.contentHash !== 'string' || cardContentHash(card, detail) !== card.contentHash) return null;
+  const d = detail as Record<string, unknown>;
+  if (d.op === 'auto-work.resume') return { op: 'auto-work.resume' };
+  if (d.op !== 'work.check' || !Array.isArray(d.argv) || d.argv.length === 0 || d.argv.length > 64 || !d.argv.every((w) => typeof w === 'string' && w.length <= 1024)) return null;
+  const shown = (d.argv as string[]).map((w, i) => (i === 0 ? (w.split('/').pop() ?? w) : w)).join(' ');
+  return { op: 'work.check', shown: displayText(shown).slice(0, 400) };
+}
+/** Luna 8.2.4 §4 (Mika S2): the Resume card's keys; the wire decisions stay allow / deny */
+export const RESUME_KEYS: Readonly<Record<string, string>> = { allow: 'Resume', deny: 'Keep paused' };
+/** Mika S3: a plain Always key on a card taint changed names its cost */
+export const ALWAYS_TOUCH_ID = 'Always · Touch ID';
+
 export function gitVerbOf(card: Record<string, unknown>): GitVerbView | null {
   if (card.kind !== 'permission') return null;
   const block = card.block;
@@ -1340,16 +1373,23 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // #git-verbs: a lookalike host (claim-mismatch) shows no k-line: its red warning stays the first thing under the title
   // C5'b (Mika): a brokered card's k-line is the kernel's server trust line ("server: trusted · …"): whether the
   // server's labels are believed is the context of both Allow and Always, so it shows on the face
-  const kLine = gnomonFam ? (kernelTextLines(block).find((l) => /^asked from (Settings|the terminal) · /.test(l)) ?? null) : brokered && !loud ? (kernelTextLines(block).find((l) => l.startsWith('server: ')) ?? null) : v.gitVerb && !loud ? gitVerbLine(v.gitVerb) : null;
+  // Mika M3: a contained-check card's k-line is its 'contained: …' line, a Resume card's its 'paused …' line (keyed off
+  // the verified detail.op, never folded: the context of Allow); the check's why-it-asks joins the raised meta
+  const wc = loud ? null : (v.workCheck ?? null);
+  const wcLine = wc ? (kernelTextLines(block).find((l) => l.startsWith(wc.op === 'work.check' ? 'contained: ' : 'paused ')) ?? null) : null;
+  const wcWhy = wc?.op === 'work.check' ? (kernelTextLines(block).find((l) => l.startsWith('asks because ')) ?? null) : null;
+  const kLine = gnomonFam ? (kernelTextLines(block).find((l) => /^asked from (Settings|the terminal) · /.test(l)) ?? null) : brokered && !loud ? (kernelTextLines(block).find((l) => l.startsWith('server: ')) ?? null) : v.gitVerb && !loud ? gitVerbLine(v.gitVerb) : wcLine;
   const gitWarn = v.gitVerb && !loud ? gitVerbWarning(v.gitVerb) : null;
   // #gui-session-flags (Luna 8.2.4 §1b): the kernel's taint line (only on a card taint changed) is a second k-line, after
   // any other; it never folds under details. Its "Always takes Touch ID" puts the cost on each Always choice key.
   const taintLine = loud ? null : (kernelTextLines(block).find(isTaintCardLine) ?? null);
   const alwaysCost = !!taintLine && taintLine.includes(TAINT_ALWAYS_WORDS);
-  const raised = v.held ? `Allowing in ${Math.max(0, Math.ceil(v.held.seconds))} · say “${v.held.undo}”` : raisedLine(v.raisedAt, v.now ?? Date.now());
+  const raised0 = v.held ? `Allowing in ${Math.max(0, Math.ceil(v.held.seconds))} · say “${v.held.undo}”` : raisedLine(v.raisedAt, v.now ?? Date.now());
+  const raised = wcWhy && !v.held ? `${raised0 ? `${raised0} · ` : ''}${wcWhy}` : raised0;
   const failed = v.kind === 'incident' || v.flags.includes('failed');
   const who = `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}${v.repo ? ` · ${v.repo}` : ''}`;
-  const ct = loud ? null : (v.composedTitle ?? null);
+  // Mika S4: the check card's title is composed as Bash's is: the verb, then the command in <code>
+  const ct = loud ? null : wc?.op === 'work.check' ? { verb: 'Allow contained check', arg: wc.shown.slice(0, TITLE_ARG_MAX), ...(wc.shown.length > TITLE_ARG_MAX ? { truncated: true } : {}) } : (v.composedTitle ?? null);
   const titleText = ct ? `${ct.verb}${ct.arg ? ` ${ct.arg}` : ''}` : title;
   const capped = !!ct?.truncated;
   // #gui-mcp-servers (Mika 2026-10-23): turning on an MCP server signs only its decision row, so the face would say
@@ -1365,7 +1405,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // Mika: a brokered card with no scoped key drops the kernel's "Always: any call of …" line too
   const noAlwaysLine = brokered && !(scoped === 'tool' && keys.includes('always'));
   const shownBody0 = mcpFace ? withoutLines(body, (l) => l === kLine || l.startsWith('Allow takes the root key') || (!!hashLine && l === hashLine)) : body;
-  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => !!taintLine && l === taintLine);
+  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!taintLine && l === taintLine) || (!!wcLine && l === wcLine) || (!!wcWhy && l === wcWhy));
   // C6'b2-2: a destructive tool's key shows the kernel's Always line as its visible note: not twice
   const alwaysOnFace = scoped === 'tool' && keys.includes('always') && !!toolScope?.destructive && !!toolScope.alwaysLine;
   const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody1, (l) => l.startsWith('Always: any call of ')) : shownBody1;
@@ -1428,7 +1468,11 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
         // width); the key itself decides nothing, each choice below is the decision key
         d === 'always' && scoped
           ? h(doc, 'button', { class: `key key-always-fold${d === pri ? ' pri' : ''}`, type: 'button', 'data-always-fold': v.cardId, 'aria-expanded': String(!!v.alwaysOpen) }, `Always ${v.alwaysOpen ? '▴' : '▾'}`)
-          : h(doc, 'button', { class: d === pri ? 'key pri' : 'key', type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d),
+          : (() => {
+              // Mika S2: a Resume card's keys say Resume · Keep paused; Mika S3: a plain Always on a card taint changed names its cost
+              const words = wc?.op === 'auto-work.resume' && RESUME_KEYS[d] ? RESUME_KEYS[d]! : d === 'always' && alwaysCost ? ALWAYS_TOUCH_ID : null;
+              return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(words ? { 'aria-label': words } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
+            })(),
       ),
       keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     ),

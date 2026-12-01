@@ -388,6 +388,7 @@ html, body {
 /* fidelity 2: the quiet single-line contentHash under the keys (on every card) and the details disclosure */
 .card-keys { margin-top: 8px; }
 .card-keys .key:not(.key-always) { text-transform: capitalize; }
+.card-keys .key.key-words { text-transform: none; } /* Mika S2/S3: keys whose words are already cased ('Keep paused', 'Always · Touch ID') */
 .card-details > summary { position: absolute; right: 12px; bottom: 10px; font-size: var(--fs-label); color: var(--sec); cursor: pointer; list-style: none; }
 .card-details > summary::-webkit-details-marker { display: none; }
 .card-details > summary::after { content: " ▸"; }
