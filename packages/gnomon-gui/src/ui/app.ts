@@ -416,6 +416,7 @@ function paintChatHead(): void {
   }
   const t = s ? sessionTitle(s) : '';
   $<HTMLTextAreaElement>('composer-text').placeholder = s ? `Reply to ${t}${t.endsWith('…') ? '' : '…'}` : 'Open a session to write to it';
+  fitChatHead();
   const empty = $('empty');
   empty.hidden = !!focused || feedView;
   if (!empty.hidden) put($('empty-meta'), `${store.liveCount()} live · ${store.visibleCardCount()} need you`);
@@ -3775,6 +3776,20 @@ function paintTaintChip(): void {
   put($('taint-chip-sr'), c ? ` · ${c.title}` : '');
 }
 
+/**
+ * #gui-session-flags (Mika M1, chat_head_narrow_824): the chip wraps, it never squeezes. When the head's row can't hold
+ * the keys and the chip (the left part overflows its floor), the chip goes on its own line under run mode ▾. Measured
+ * with the chip in the row each time, synchronously, so no frame shows the overlap and the choice never oscillates.
+ */
+function fitChatHead(): void {
+  const head = document.querySelector<HTMLElement>('.pane-head.chead');
+  if (!head) return;
+  head.classList.remove('chip-wrap');
+  if ($('taint-chip').hidden) return;
+  const l = head.querySelector<HTMLElement>('.chead-l');
+  if (l && l.scrollWidth > l.clientWidth + 1) head.classList.add('chip-wrap');
+}
+
 function paintMode(): void {
   paintTaintChip();
   const v = currentMode();
@@ -3799,6 +3814,7 @@ function paintMode(): void {
   put($('composer-mode'), to);
   // fidelity 2: the comp's composer is the input alone; who it goes to and the mode live in its tooltip
   $('composer-text').title = `${to}. Enter sends, Shift+Enter is a newline, Shift+Tab cycles the run mode.`;
+  fitChatHead();
   if (!$('mode-menu').hidden) paintModeMenu();
 }
 
@@ -4784,6 +4800,8 @@ function wire(): void {
     } else paintTranscript();
   };
   new ResizeObserver(relayout).observe($('viewport'));
+  // Mika M1: the chat head's width moves where the chip fits (its own height change re-measures to the same answer)
+  new ResizeObserver(() => fitChatHead()).observe(document.querySelector('.pane-head.chead') as Element);
   // the tab classes are toggled by the dock and the Loops view: a change re-lays the rows (no size change to observe)
   let tabsOn = '';
   new MutationObserver(() => {

@@ -1307,6 +1307,12 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 /* (Mika, PR #152 polish) a lone swatch takes no " · " after it: the backend word goes with the name, and so does the
    separator before the key that follows; the swatch's own space sets the key apart */
 @container chead-l (max-width: 359px) { .chead-meta > .chead-backend, .chead-meta > .pink + .chead-backend + .chead-sep { display: none; } }
+/* Mika M1 (chat_head_narrow_824): the outside text chip wraps, it never squeezes. When the row can't hold the keys and
+   the chip (app.ts fitChatHead), the chip takes its own 18px line under the row, right-aligned under run mode ▾ */
+.chead.chip-wrap .head-right { display: grid; grid-template-columns: auto auto; column-gap: 8px; row-gap: 4px; align-items: center; justify-items: end; }
+.chead.chip-wrap .head-right > .mode-wrap { grid-column: 1; grid-row: 1; }
+.chead.chip-wrap .head-right > .more-wrap { grid-column: 2; grid-row: 1; }
+.chead.chip-wrap .head-right > .taint-chip { grid-column: 1; grid-row: 2; }
 .more-wrap { position: relative; display: inline-flex; }
 .more-btn { font-size: var(--fs-reading); line-height: 18px; padding: 0 8px; border-color: transparent; }
 .more-menu { min-width: 200px; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }
