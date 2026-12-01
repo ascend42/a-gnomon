@@ -3114,7 +3114,7 @@ export class SessionSupervisor {
     if (!(await this.#until(() => this.#sessions.get(hsid) !== s, 15_000))) return this.#guardFailed(s, null, 'sweep-not-empty');
     const gp = this.#o.netGuard ?? {};
     const sw = s.spawnRec
-      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource(), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}) })
+      ? await sweepSpawn(s.spawnRec, { source: gp.procSource !== undefined ? gp.procSource : prebuiltProcSource({ roots: () => this.liveRoots() }), kill: (pid) => killPid(pid), ...(gp.sweepMs ? { ms: gp.sweepMs } : {}) })
       : ({ ok: false, killed: [], unattributed: 0, reason: 'no spawn record' } as const);
     if (!sw.ok) {
       this.#o.logger?.component('#net-guard').warn('sweep not empty: nothing unattributed was signalled', { hsid, unattributed: sw.unattributed, reason: sw.reason, killed: sw.killed.length });
