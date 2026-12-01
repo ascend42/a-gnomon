@@ -969,6 +969,29 @@ components:
     tags: [gnomon, kernel, approvals, security, paradigm-8]
     tests:
       - test/read-detect.test.ts
+  paradigm-id-scan:
+    description: >-
+      #paradigm-id-scan (8.2.4 D4 §4b Paradigm reads; spec §3.4.7) in
+      src/kernel/supervisor/paradigm-id-scan.ts (pure). extractParadigmIds:
+      lore L-, decision TD-, task T- and notebook nb- ids, whole ids only.
+      paradigmWriteIdOf(op, result, inputId?): the input id, else the op
+      family's id shape in the write result; null is id-unknown.
+      foldParadigmMarks folds !paradigm.written / !paradigm.reviewed into
+      live tainted ids, id-unknown writes (retired by paradigm.reviewed{op,
+      id: the writer's hsid}) and live recovery writes (session checkpoint,
+      handoff: recoveryMarkLive turns PARADIGM_AUTO_RECOVERY off for new
+      sessions in that repo). paradigmConsumedPath: .purpose, .paradigm/**,
+      portal.yaml. paradigmSteeringLive: a live #file-marks mark on one, or
+      an id-unknown write, makes every Paradigm read in the repo taint
+      (fail closed). paradigmReadTaint(text, {liveIds, steering}): steering
+      first, then any live id named in the text (ids are global).
+    path: src/kernel/supervisor/paradigm-id-scan.ts
+    type: module
+    tags: [gnomon, kernel, approvals, security, paradigm-8]
+    signals: ['!paradigm.written', '!paradigm.reviewed']
+    gates: ['^file-review-gate']
+    tests:
+      - test/paradigm-id-scan.test.ts
   outside-text-choice:
     description: >-
       #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
