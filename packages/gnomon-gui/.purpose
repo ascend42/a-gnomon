@@ -347,7 +347,10 @@ components:
       the board, never while a text is typed or a card is focused; a press
       on a yielded board only wakes it, and only if trusted. NOTHING the app
       entry imports reaches any of it (test/board-isolation.test.ts walks
-      the import graph; test/board-leaf.test.ts checks the shipped app.js):
+      the import graph and checks that the shipped app.js carries none of
+      the board chunk's markers, React internals, engine names and the
+      chunk's own export, each also asserted present in board.js, under a
+      2.5 MB sanity cap that is no longer the engine check; test/board-leaf.test.ts checks the shipped app.js):
       only the dev preview fixture mounts the leaf.
       Not built, stated: the scrap shadow (the overlay's frame rate while
       panning was not measured, so per the design's engine note pins and

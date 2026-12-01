@@ -112,24 +112,44 @@ describe('#gui-board isolation: core/ and ui/ never import React or board code',
     expect(app).toMatch(/board\/board\.js/);
     expect(app.match(/\bimport\s*\(/g)).toHaveLength(1);
     expect(app).toMatch(/import\(\s*(\/\*[^*]*\*\/\s*)?[A-Za-z_$][\w$]*\s*\)/);
-    // the engine is megabytes: the app bundle did not grow by it
-    // the engine is 1.3 MB on its own: the app bundle grew by the board's host layer (about 165 kB), not by the engine
     expect(shipped('board/board.js').length).toBeGreaterThan(1_200_000);
-    // S1.4 E3 raised the cap from 1_400_000 (measured per module with an esbuild metafile against b9059906: 1,376,337 ->
-    // 1,421,262 bytes, +44,925, all E3 code the page itself runs: dim-session +11,455, dim-notices +10,122, the strip
-    // +6,951, the overlay +4,610, the leaf's words +2,649, board-turn +2,103, contracts +2,107 (dimAttrDigest and the
-    // marker readers; planDimUndo is NOT in app.js), the rest under 2 kB each). The cap only has to catch the engine,
-    // which is 1.2 MB or more on its own
-    // The E3 review rounds (r1 to r4: the notices' fallbacks, the strip's ladders, the menu's place, chips) grew it to
-    // 1,450,552 at 802e05fb: the cap goes to 1_500_000, still far under the engine
-    // 8.2 fixes: measured with this build against 9a668cb7 (1,476,461), #148 mod setup (0e3209e8, 1,495,589, +19,128)
-    // and #gui-session-hide (1,494,926, +18,465) merge to 1,514,054: both are page code, neither the engine. The cap goes
-    // to 1_550_000, still far under the engine
-    // 8.2.3: #gui-click-approvals and #gui-session-options (T-2026-11-29-005, the session sheet: core/session-options.ts
-    // and ui/session-options.ts, page code) measured 1,555,613 with this build; the cap goes to 1_600_000, still far
-    // under the engine
-    expect(app.length).toBeLessThan(1_600_000);
     expect(app).not.toMatch(/\bplanDimUndo\b/);
+  });
+
+  /**
+   * Markers of what lives ONLY in the board chunk: React's runtime, the engine, and the chunk's own entry. Each is a
+   * string literal or an exported/global property name, so minification keeps it. The app bundle grows with page code
+   * every release; the old byte cap (1.4 MB, raised five times to 1.6 MB) existed only to catch the engine leaking into
+   * app.js (Mika, T-2026-12-01-001 item 4), so this asserts that directly.
+   */
+  const BOARD_MARKERS: ReadonlyArray<readonly [string, RegExp]> = [
+    // React and react-dom (production build)
+    ['React internals', /__CLIENT_INTERNALS_DO_NOT_USE/],
+    ['React devtools hook', /__REACT_DEVTOOLS_GLOBAL_HOOK__/],
+    ['React error text', /Minified React error/],
+    ['the scheduler', /unstable_scheduleCallback/],
+    ['React hooks', /\buseSyncExternalStore\b/],
+    ['react-dom root', /\bcreateRoot\b/],
+    // the engine
+    ['the engine name', /excalidraw/i],
+    ['the engine version stamp', /@excalidraw\/excalidraw@/],
+    ['the engine font', /Excalifont/],
+    ['engine element fields', /\broughness\b/],
+    ['engine history', /\bcaptureUpdate\b/],
+    ['engine scene API', /\bgetSceneElements\b/],
+    ['engine actions', /\bdeleteSelectedElements\b/],
+    // the chunk's own entry (src/board/index.ts)
+    ['the chunk export', /\bboardEngineRuns\b/],
+  ];
+
+  it.each(BOARD_MARKERS)('the board chunk carries %s, and the SHIPPED app.js does not', (_what, marker) => {
+    // the marker still names something in the chunk (a marker the chunk lost guards nothing)
+    expect(shipped('board/board.js')).toMatch(marker);
+    expect(shipped('app.js')).not.toMatch(marker);
+  });
+
+  it('the SHIPPED app.js stays under a 2.5 MB sanity cap (the engine check is the markers above, not this)', () => {
+    expect(shipped('app.js').length).toBeLessThan(2_500_000);
   });
 
   it.each(['index.html', 'boot.js', 'styles.css'])('the SHIPPED %s neither references the board chunk nor can load it', (name) => {
