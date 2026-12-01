@@ -814,7 +814,7 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.session.outside' || kind === 'request.mcp.outside' || kind === 'request.presence.mode')) {
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.session.outside' || kind === 'request.session.reset' || kind === 'request.mcp.outside' || kind === 'request.presence.mode')) {
           // 8.2:click (#click-approvals): request.presence.mode is served for the human too
           // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });

@@ -17,12 +17,41 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  session-reset:
+    description: >-
+      #session-reset (8.2.4 taint arc C6, arky-plan §4a–4e, spec §3.4.4,
+      G-TNT-18/19/20/21, TD-2026-12-01-894) in reset-checkpoint.ts and
+      supervisor.ts (#resetCheckpoint, #backToChoice, #onCheckpointCall,
+      resetStateOf, resetSpawn). The C6 hook sends the kernel-origin
+      CHECKPOINT_PROMPT turn and serves the one-shot gnomon_checkpoint verb
+      (^checkpoint-verb); notes go to ~/.gnomon/sessions/<hsid>/
+      checkpoint.draft.json and !checkpoint.written (hash only); timeout or
+      bad input moves on with empty notes. The session-reset pile card's
+      deny is Back (Luna A1: pending again, outside-text card re-raised).
+      request.session.reset{via:'checkpoint'} (^session-reset-gate): no
+      shownHash = preview (the review model); with shownHash the kernel
+      composes the seed, refuses CAS_LOST seed-changed on a mismatch, raises
+      the session-reset card bound to seedHash and decides it in place with
+      the asker's connection (Luna A4, one press), writes
+      !checkpoint.reviewed, spawns the new session (session.open{resetFrom},
+      seed as first human turn, PARADIGM_AUTO_RECOVERY=0 on the first-party
+      Paradigm server), stops the old one and writes !session.reset. Ended
+      sessions reset from log folds (foldResetLog); the ledger's written /
+      steers lists fold from file.written / paradigm.written.
+    path: src/kernel/supervisor/reset-checkpoint.ts
+    type: module
+    tags: [gnomon, kernel, taint, security, paradigm-8]
+    signals: ['!checkpoint.written', '!checkpoint.reviewed', '!session.reset']
+    gates: ['^checkpoint-verb', '^session-reset-gate']
+    tests:
+      - test/reset-checkpoint-session.test.ts
+      - test/checkpoint-builder.test.ts
   reset-checkpoint:
     description: >-
       #reset-checkpoint (taint arc §4a/§4b/§4d, spec §3.4.4, G-TNT-19 builder
       part, G-TNT-24): PURE builders in checkpoint.ts; the supervisor wiring
-      (gnomon_checkpoint verb, storage, request.session.reset, spawn) is a
-      later chunk. buildCheckpointFacts({humanTurns, gitDiff, untracked,
+      (gnomon_checkpoint verb, storage, request.session.reset, spawn) is C6:
+      see #session-reset (reset-checkpoint.ts). buildCheckpointFacts({humanTurns, gitDiff, untracked,
       fileWrittenRows, firstIntakeAt, todos, paradigmTaskIds, steeringWrites,
       repoRoot?}) verifies each human turn against turn.sent{contentHash}
       (a mismatch is dropped with a note; templated or kernel turns are left

@@ -142,7 +142,7 @@ describe.skipIf(!SANDBOX_OK)('#intake: the Claude lane (G-TNT-14, the anchor, th
     expect(await waitFor(() => r.pending().length === 1)).toBe(true);
     const anchors = r.of('rewind.anchor', s.hsid).map((x) => x.payload);
     expect(anchors).toEqual([{ hsid: s.hsid, uuid: expect.any(String), messageUuid: uuidOf(1), chainDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), head: HEAD }]);
-    expect(r.heads()).toBe(1); // HEAD read once
+    expect(r.heads()).toBe(2); // HEAD read twice: at spawn (session.sandbox{headAt}, #reset-checkpoint) and once at the first intake
     expect(r.of('session.intake', s.hsid)).toHaveLength(2);
     expect(r.sup.outsideLedgerOf(s.hsid)!.anchor).toMatchObject({ messageUuid: uuidOf(1), head: HEAD });
   }, 30_000);

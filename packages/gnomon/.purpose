@@ -553,6 +553,37 @@ flows:
     oracles: [G-DMN-01, G-DMN-02, G-DMN-03, G-DMN-04, G-DMN-05]
 
 gates:
+  outside-text-choice:
+    description: >-
+      ^outside-text-choice (8.2.4 taint arc C5, spec §3.4.3; portal.yaml):
+      while a session's outside-text choice is pending every can_use_tool is
+      held in order; Continue releases them, a reset denies them held-reset.
+      The outside-text card is the human's (cached class, never standing);
+      voice may decide Continue only.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-16, G-TNT-17]
+  checkpoint-verb:
+    description: >-
+      ^checkpoint-verb (8.2.4 taint arc C6, spec §3.4.4; #session-reset;
+      portal.yaml): gnomon_checkpoint is allowed only while the session is in
+      reset:checkpoint and only once; every other tool is denied
+      CHECKPOINT_DENY_LINE meanwhile; outside that state the verb is denied
+      at the permission and refused at the call.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-18]
+  session-reset-gate:
+    description: >-
+      ^session-reset-gate (8.2.4 taint arc C6, spec §3.4.4; #session-reset;
+      portal.yaml): request.session.reset is the owner's, human class, on a
+      gui or device connection; live only in reset:checkpoint, or ended and
+      tainted, never twice; the commit needs shownHash = sha256(seed) and
+      the one press on the session-reset card bound to seedHash (cached
+      class, hand only, never standing).
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-19, G-TNT-20]
   git-init-gate:
     description: >-
       ^git-init-gate (T-2026-10-23-002; #git-verbs): git.init and

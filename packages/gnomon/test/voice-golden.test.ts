@@ -13,7 +13,8 @@ import { ABI_ID } from '../src/kernel/socket/dispatch.js';
 import { KIND_DECISIONS } from '../src/kernel/broker/classes.js';
 
 // 8.0:loops: loop-trust is never by voice, deny included (gnomon-loops.md §3.1, §7)
-const FULLY_HAND_ONLY: readonly string[] = ['incident', 'daemon-stop', 'loop-trust'];
+// session-reset (8.2.4 C6): Restart and Back are the human's hand only (contracts VOICE_ALLOWLIST row({}, []))
+const FULLY_HAND_ONLY: readonly string[] = ['incident', 'daemon-stop', 'loop-trust', 'session-reset'];
 const GOLDEN_ABI_ID = 'sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35';
 const GOLDEN_CLIENT_API_ID = 'sha256:9a25070745acc4a5e23ef02a8728e27293c257bdcdc4b930a84effd8eb4079b8';
 

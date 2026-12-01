@@ -1382,9 +1382,9 @@ export class SessionSupervisor {
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
       // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
       const desk = req.resetFrom ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
-      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. Every session gets
-      // it: gnomon_checkpoint (#reset-checkpoint) is served by it whatever the git verbs and the check verb
-      const withKernel = { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } };
+      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
+      // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
+      const withKernel = this.#gitVerbs || this.#workCheck ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1963,7 +1963,8 @@ export class SessionSupervisor {
       s.relay.r.onMessage(ev.serverName, ev.requestId, ev.message);
       return;
     }
-    const verbs = kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never);
+    // gnomon_checkpoint (#reset-checkpoint) rides the kernel server, which exists where the git verbs or the check verb do
+    const verbs = this.#gitVerbs || this.#workCheck ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never) : undefined;
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
