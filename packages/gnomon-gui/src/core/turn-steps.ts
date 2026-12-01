@@ -26,6 +26,7 @@
  * through the renderer's sanitizer; the step detail is rowDetail (the raw fold), with the same redaction.
  */
 import { durationText, isContainedCheck, toolSummary, type Row } from './store.js';
+import { HELD } from './outside.js';
 
 export type StepKind = 'thinking' | 'writing' | 'tool' | 'hook' | 'status';
 export type StepOutcome = 'ok' | 'error' | 'blocked' | 'timed out' | 'cancelled' | 'failed' | 'not run';
@@ -83,6 +84,11 @@ export interface TurnStep {
   seqs: number[];
   /** the page attaches the detail (rowDetail of seqs) for an unfolded step */
   detail?: string;
+  /**
+   * #gui-outside-ledger (Luna 824 §3, A5): a held request the kernel denied when the human chose a reset
+   * (session.inject{why:'held-reset'}): the tail is `· not run: restarting`, never `blocked: Denied: …`
+   */
+  held?: 'reset';
 }
 
 /** The chip's words and where its clock starts. */
@@ -200,6 +206,7 @@ const outcomeText = (s: Pick<TurnStep, 'outcome' | 'note'>): string =>
  */
 export function stepParts(s: TurnStep): { label: string; tail: string } {
   const label = `${s.label}${s.hook?.name ? ` · ${s.hook.name}` : ''}`;
+  if (s.held === 'reset') return { label, tail: HELD.resetTail };
   if (s.until === undefined) return { label, tail: '' };
   const out = outcomeText(s);
   return { label, tail: ` · ${secsText(msBetween(s.since, s.until))}${out ? ` · ${out}` : ''}` };
@@ -383,6 +390,23 @@ export class StepTracker {
       s.seqs.push(seq);
     }
     if (!named.length && blocked.length === 1) blocked[0]!.seqs.push(seq);
+  }
+
+  /**
+   * #gui-outside-ledger (Luna 824 §3, A5): the kernel denied one held request because the human chose a reset
+   * (session.inject{why:'held-reset'}; its reason decides, never the deny text). The kernel denies the held requests in
+   * the order they came, and a control_request line is logged by hash only (no tool_use id to bind), so each such
+   * row ends the oldest tool step still waiting. Its tool_result, which follows, finds the step ended and leaves it.
+   */
+  heldReset(seq: number, at: string | undefined): void {
+    if (!at) return;
+    const s = this.steps.find((x) => x.kind === 'tool' && x.until === undefined);
+    if (!s) return;
+    s.until = at;
+    s.outcome = 'not run';
+    s.note = 'restarting';
+    s.held = 'reset';
+    s.seqs.push(seq);
   }
 
   /** The turn was interrupted at `at`: the hooks Claude cancelled for it (ended within 2 s before) read `cancelled`. */

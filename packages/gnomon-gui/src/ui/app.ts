@@ -43,7 +43,7 @@ import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession }
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
 import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
-import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workParts } from '../core/live-turn.js';
+import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workShown } from '../core/live-turn.js';
 import { stepFoldKey, stepParts, stepsFoldKey, stepText, withStepFolds } from '../core/turn-steps.js';
 import { mountStandingFeed } from './standing-feed.js';
 import { cardIn, notArrivedText, uncoverStack, type CardLabel, type CoveringSheet } from './card-focus.js';
@@ -53,7 +53,7 @@ import { mountSettings } from './settings-sheet.js';
 import { afterSave, applyRequest, beforeClose as rulesBeforeClose, discard as rulesDiscard, emptyRulesUi, expiryToastOf, reconcile as rulesReconcile, refusedResult, RULE_ROW_KINDS, rulesBlock, rulesStatusOf, ruleLearnedText, repinNoticeOf, repinRevertRequestOf, RULE_LEARNED_TOAST, REPIN_TOAST, stageOff, stageOn, stageRemove, toggleFold, toggleOffMenu, unstage, type RulePreset } from '../core/rules.js';
 import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
-import { MCP_SECTION } from '../core/mcp-servers.js';
+import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
 import { isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
@@ -85,7 +85,7 @@ import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
 import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip, type SessionTaintView } from '../core/session-flags.js';
-import { earlierRows, sinceNoteOf, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
+import { earlierRows, sinceNoteOf, linkNoteParts, type LinkNote, choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
 import { shortCard } from '../core/checkpoint-review.js';
 import { mountCheckpointReview, type CheckpointReview } from './checkpoint-review.js';
 import { armNeeded, CLICK_RUNS, clickApprovalsOf, identityWhyOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
@@ -339,7 +339,12 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   const mine = local.filter((r) => (r.session ?? null) === focused);
   // T-2026-10-21-007: a running turn shows its working row only while the session is live (a kernel restart ends it)
   const live = !!focused && isLiveState(store.sessions.get(focused)?.state ?? 'seen');
-  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}`;
+  // #gui-outside-ledger (Luna 824 §3): the working key reads the held words while the session waits on the choice
+  const held = live && !rawView ? heldSince(focused) : null;
+  // #gui-outside-ledger (Luna 824 §7b): the link notes (a reset's rows may land in the kernel feed, not this transcript)
+  const links = focused && !rawView ? linksOf(focused) : null;
+  const linkSig = links ? `${links.from?.hsid ?? ''}>${links.to?.hsid ?? ''}:${links.from ? nameOfHsid(links.from.hsid) : ''}:${links.to ? nameOfHsid(links.to.hsid) : ''}` : '';
+  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}\u0000${held ?? ''}\u0000${linkSig}`;
   // #gui-board-turn: the chat's items asked for while the raw view is on are memoized apart (never the view's memo)
   const own = rawView === rawMode;
   const m = own ? memo : chatMemo;
@@ -355,7 +360,14 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   // S2.5: tool and auto rows fold into one activity line (raw mode and the kernel feed never fold)
   // raw rows fold the same way: an expanded one shows its whole line under it
   // #gui-turn-steps: the working key's list unfolds (and a step to its rows, rowDetail: the raw fold's redaction)
-  const out = raw ? { items: foldRaw(base2.items, expandedActs), hidden: base2.hidden } : { items: foldActivity(withStepFolds(base2.items, rows, expandedActs, rowDetail), expandedActs), hidden: base2.hidden };
+  const out0 = raw ? { items: foldRaw(base2.items, expandedActs), hidden: base2.hidden } : { items: foldActivity(withStepFolds(base2.items, rows, expandedActs, rowDetail), expandedActs), hidden: base2.hidden };
+  const items0 = held ? out0.items.map((it) => (it.role === 'working' ? { ...it, held } : it)) : out0.items;
+  // Luna 824 §7b: the new session's first role-system note and the old session's last one, each naming the other
+  const notes = links ? linkNoteParts(links, nameOfHsid, sinceRow?.anchorAt ?? null) : { first: null, last: null };
+  const noteItem = (n: LinkNote, which: 'first' | 'last', seq: number): ChatItem => ({ key: `link:${which}`, seq, role: 'system', text: `${n.before}${n.name}${n.after}`, linkNote: n });
+  const out = notes.first || notes.last
+    ? { items: [...(notes.first ? [noteItem(notes.first, 'first', rows[0]?.seq ?? 0)] : []), ...items0, ...(notes.last ? [noteItem(notes.last, 'last', rows[rows.length - 1]?.seq ?? 0)] : [])], hidden: out0.hidden }
+    : { items: items0, hidden: out0.hidden };
   if (own) memo = { key, out };
   else chatMemo = { key, out };
   return out;
@@ -590,14 +602,16 @@ function restoreSteps(el: HTMLElement): void {
 function workingEl(it: FoldedItem): HTMLElement {
   const open = it.open === true;
   const k = stepsFoldKey(it.key);
-  const w = it.live ? workParts(it.live, Date.now()) : { label: 'working…', clock: '', aria: 'working' };
-  const key = h(doc, 'div', { class: 'work-key', role: 'button', tabindex: '0', 'aria-expanded': String(open), 'data-act': k, 'data-item': it.key, title: w.label }, h(doc, 'span', { class: 'spin', 'aria-hidden': 'true' }), h(doc, 'span', { class: 'caret', 'aria-hidden': 'true' }, open ? '▾ ' : '▸ '), h(doc, 'span', { class: 'work-label' }, w.label), h(doc, 'span', { class: 'live-clock' }, w.clock));
+  const w = workShown(it, Date.now());
+  const key = h(doc, 'div', { class: `work-key${it.held ? ' held' : ''}`, role: 'button', tabindex: '0', 'aria-expanded': String(open), 'data-act': k, 'data-item': it.key, title: w.title }, h(doc, 'span', { class: 'spin', 'aria-hidden': 'true' }), h(doc, 'span', { class: 'caret', 'aria-hidden': 'true' }, open ? '▾ ' : '▸ '), h(doc, 'span', { class: 'work-label' }, w.label), h(doc, 'span', { class: 'live-clock' }, w.clock));
   const list = open
     ? h(doc, 'ol', { class: 'steps', 'data-item': it.key, 'aria-label': "This turn's steps" }, ...(it.steps ?? []).length ? (it.steps ?? []).flatMap((st) => {
         const sk = stepFoldKey(it.key, st.key);
         const p = stepParts(st);
         const full = stepText(st);
         const tone = st.outcome === 'blocked' || st.outcome === 'failed' || st.outcome === 'timed out' ? ' warn' : '';
+        // #gui-outside-ledger (Luna 824 §3): a request held for the choice is a live step with no clock
+        if (st.until === undefined && it.held && st.kind === 'tool') return [h(doc, 'li', { class: 'step live held', title: `${p.label}${HELD.stepTail}` }, h(doc, 'span', { class: 'caret blank', 'aria-hidden': 'true' }, '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, HELD.stepTail))];
         if (st.until === undefined) return [h(doc, 'li', { class: 'step live', title: full }, h(doc, 'span', { class: 'caret blank', 'aria-hidden': 'true' }, '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, ' · ', h(doc, 'span', { class: 'step-clock', 'data-since': st.since, 'aria-hidden': 'true' }, stepClockText(st.since, Date.now()))))];
         const sOpen = st.detail !== undefined;
         const row = h(doc, 'li', { class: `step fold${tone}${sOpen ? ' open' : ''}`, role: 'button', tabindex: '0', 'aria-expanded': String(sOpen), 'data-act': sk, 'data-item': it.key, title: full }, h(doc, 'span', { class: 'caret', 'aria-hidden': 'true' }, sOpen ? '▾ ' : '▸ '), h(doc, 'span', { class: 'step-label' }, p.label), h(doc, 'span', { class: 'step-tail' }, p.tail));
@@ -621,7 +635,8 @@ function sayWork(now: number): void {
     return;
   }
   const who = agentLabel() === 'local model' ? 'The local model is' : 'Claude is';
-  const text = `${who} ${workParts(w.live, now).aria}`;
+  const ws = workShown(w, now);
+  const text = ws.say ?? `${who} ${ws.aria}`;
   if (sayCand?.text !== text) sayCand = { text, at: now };
   if (text !== saidWork && now - sayCand.at >= SAY_HOLD_MS) {
     saidWork = text;
@@ -657,6 +672,13 @@ function itemEl0(it: FoldedItem): HTMLElement {
     return h(doc, 'div', { class: `trow role-activity${open ? ' open' : ''}${it.live ? ' live' : ''}`, role: 'button', tabindex: '0', 'aria-expanded': String(open), 'data-act': it.key, title: open ? 'Hide the steps' : 'Show the steps' }, `${open ? '▾' : '▸'} ${it.text}`, clock) as unknown as HTMLElement;
   }
   if (it.role === 'working') return workingEl(it);
+  // #gui-outside-ledger (Luna 824 §7a): the since note, a `dl` in the readout voice; a flagged item has the corner ticks
+  if (it.sinceNote) return sinceNoteEl(it.sinceNote);
+  // Luna 824 §7b: a link note's name is a quiet in-text key that opens the other session
+  if (it.linkNote) {
+    const n = it.linkNote;
+    return h(doc, 'div', { class: 'trow role-system link-note' }, n.before, h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-open-session': n.hsid, title: n.title }, n.name), n.after) as unknown as HTMLElement;
+  }
   // #gui-slash-runs: a "/" run row, from this page's run (its result held in memory only) or the kernel's row (history)
   if (it.role === 'run') {
     const v = it.runKey ? slashMenu?.flow.run(it.runKey) : null;
@@ -691,7 +713,17 @@ function itemEl0(it: FoldedItem): HTMLElement {
   const host = it.role === 'assistant' && !rawMode ? hostHintsFor(it.key, it.text) : [];
   // #gui-session-hide (Mika B2): the line that removed this session carries Restore while it is removed
   const restore = it.role === 'system' && focused && store.hiddenRowSeq(focused) === it.seq ? h(doc, 'button', { class: 'key quiet trow-key', type: 'button', 'data-unhide': focused, 'aria-label': 'Restore this session to the sidebar' }, 'Restore') : null;
-  return h(doc, 'div', { class: `trow role-${it.role}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v)), ...(restore ? [' ', restore] : [])) as unknown as HTMLElement;
+  return h(doc, 'div', { class: `trow role-${it.role}${it.divider ? ' rewind-divider' : ''}${it.speaker !== undefined ? ' voice' : ''}${it.tone === 'warn' ? ' warn' : it.tone === 'fail' ? ' fail' : ''}` }, ...body, ...renderHostSlips(doc, it.key, host, hostCopied), ...slips.map((v) => slipEl(v)), ...(restore ? [' ', restore] : [])) as unknown as HTMLElement;
+}
+
+/** Luna 824 §7a: the since note as a `dl` (label gutter, value), flagged items marked with the --fold fill and corner ticks. */
+function sinceNoteEl(n: NonNullable<ChatItem['sinceNote']>): HTMLElement {
+  return h(doc, 'div', { class: 'trow role-system since-note' },
+    h(doc, 'p', { class: 'since-head' }, n.head),
+    h(doc, 'dl', { class: 'since-dl' }, ...n.lines.flatMap((l) => [h(doc, 'dt', null, l.label), h(doc, 'dd', null, ...l.parts.map((p) => (p.why ? h(doc, 'span', { class: 'since-mark', title: p.why }, p.text) : p.text)))])),
+    n.flagged ? h(doc, 'p', { class: 'since-flagged' }, n.flagged) : null,
+    h(doc, 'p', { class: 'since-tail' }, n.tail),
+  ) as unknown as HTMLElement;
 }
 
 /**
@@ -884,11 +916,11 @@ const liveTicker = new LiveTicker(() => {
     const c = el.querySelector('.live-clock') as HTMLElement | null;
     if (it.role === 'working') {
       // #gui-turn-steps: the words can change on a tick too (a hook takes the key after HOOK_DWELL_MS)
-      const w = workParts(it.live, now);
+      const w = workShown(it, now);
       const lb = el.querySelector('.work-label') as HTMLElement | null;
       if (lb) put(lb, w.label);
       const wk = el.querySelector('.work-key') as HTMLElement | null;
-      if (wk && wk.title !== w.label) wk.title = w.label;
+      if (wk && wk.title !== w.title) wk.title = w.title;
       if (c) put(c, w.clock);
     } else if (c) put(c, liveText(it, now));
     // #gui-turn-steps: the unfolded list's live step counts too
@@ -3628,6 +3660,8 @@ function hiddenFromStatus(st: Record<string, unknown> | null): void {
 }
 
 /* ── run mode (§11.4 control, §11.5 ⇧Tab; P8-D86/D87) ─────────────── */
+/** #gui-outside-ledger: the focused session's hold as last painted (refreshStatus repaints the transcript when it moves) */
+let lastHeld: string | null = null;
 /** The control's state is the kernel's status.runModes only (never a guess): re-read on a mode row (store 'modes'). */
 async function refreshStatus(): Promise<void> {
   // Aegis L2 (862ef85a): with no connection a status read cannot happen, so every status poll stops here too
@@ -3642,6 +3676,12 @@ async function refreshStatus(): Promise<void> {
   paintMode();
   paintVoice();
   paintSessions();
+  // #gui-outside-ledger (Luna 824 §3): the hold is status-only; the working key repaints when it starts or ends
+  const held = heldSince(focused);
+  if (held !== lastHeld) {
+    lastHeld = held;
+    paintTranscript();
+  }
   paintClickApprovals();
   if (teach) teach = reduceTeach(teach, { type: 'status', status }); // the kernel's one take counter
   voiceSheet.repaint();
@@ -3850,6 +3890,13 @@ function outsideNow(hsid: string): OutsideSmall | null {
   const first = ins.length ? ins.slice(0, 3) : [{ cause: t.cause, at: t.at, ...(t.src ? { src: t.src } : {}) }];
   return { since: first[0]?.at ?? t.at, intakes: Math.max(ins.length, 1), first, cards: 0, written: 0, steers: 0, choice: null, rewind: 'unavailable', rewindWhy: 'no-anchor', held: null };
 }
+/** Luna 824 §3: when a live session waits on the outside-text choice, the hold's start (the card's raise), else null */
+function heldSince(hsid: string | null): string | null {
+  if (!hsid) return null;
+  const o = outsideNow(hsid);
+  if (o?.choice !== 'pending') return null;
+  return outsideCardOf(hsid)?.raisedAt ?? o.since ?? null;
+}
 /** local `hh:mm` of the last row before the first intake (`back to 14:05`) */
 function beforeIntake(hsid: string, since: string | null): string {
   const t = since ? Date.parse(since) : NaN;
@@ -3957,7 +4004,11 @@ function sheetOutside(hsid: string, live: boolean) {
   const links = linksOf(hsid);
   const t = sessionTaintOf(status, hsid, store.transcript(hsid));
   const noChoice = t?.cause === 'loop-origin' || t?.cause === 'inherited';
-  const lines = ledgerGroup(o, { full: ui.full, showAll: ui.showAll, loading: ui.loading, local: s?.backend === 'local', runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, choiceSeen: choiceSeenOf(hsid), noChoice });
+  const mv = sessionModeOf(status, hsid);
+  // Luna 824 §4b `asks`: the Paradigm read pass (the first-party MCP on) and the session repo's tool-scope Always rules
+  const paradigmReads = mcpStatusOf(status).firstParty?.on === true;
+  const toolAlways = rulesStatusOf(status).rules.some((r) => r.match === 'tool' && r.state === 'on' && ((!!mv?.repo && r.repoKey === mv.repo) || (!!s?.repo && s.repo !== UNSCOPED && r.repoName === s.repo)));
+  const lines = ledgerGroup(o, { full: ui.full, showAll: ui.showAll, loading: ui.loading, local: s?.backend === 'local', runMode: live ? (mv?.effective ?? null) : null, choiceSeen: choiceSeenOf(hsid), noChoice, paradigmReads, toolAlways });
   const stepFound = focused !== hsid || intakeItemKey(hsid, 0) !== null;
   const verbs = outsideVerbs(o, { live, restarted: links.to !== null, stepFound, before: beforeIntake(hsid, o.since), atStart: false });
   return { lines, verbs, held: o.choice === 'pending' };
@@ -5199,6 +5250,11 @@ function wire(): void {
   // #gui-outside-ledger (Luna 824 §7b): the chat head's continues / restarted as key opens that session
   $('chead-meta').addEventListener('click', (e) => {
     const k = (e.target as HTMLElement).closest('[data-open-session]') as HTMLElement | null;
+    if (k && e.isTrusted && k.dataset.openSession) focus(k.dataset.openSession);
+  });
+  // Luna 824 §7b: and so does a link note's name in the transcript
+  $('viewport').addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest('.link-note [data-open-session]') as HTMLElement | null;
     if (k && e.isTrusted && k.dataset.openSession) focus(k.dataset.openSession);
   });
   // #gui-outside-ledger (Luna 824 §4a): the `outside text ▾` key opens the session sheet, hung from its rail row

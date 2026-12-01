@@ -367,6 +367,10 @@ export interface LedgerOpts {
   choiceSeen: ChoiceSeen | null;
   /** a loop's session or an earlier one's: no choice was asked */
   noChoice: boolean;
+  /** the first-party Paradigm MCP is on: its reads pass (outside manual) now asks (`Paradigm reads`) */
+  paradigmReads?: boolean;
+  /** an Always rule on a whole tool (tool scope) is on for this session's repo: it no longer matches (`tools set to Always`) */
+  toolAlways?: boolean;
 }
 
 /** Luna §4b: the group's lines, in order. A line with nothing to say is left out. */
@@ -389,6 +393,10 @@ export function ledgerGroup(o: OutsideSmall, x: LedgerOpts): LedgerLine[] {
   if (!x.local) {
     if (x.runMode === 'auto-work') asks.push('checks in auto-work');
     if (x.runMode && x.runMode !== 'manual') asks.push('reads outside this folder');
+    // Luna 824 §4b: the first-party read pass runs where the outside-read pass does (not in manual); tool-scope Always
+    // rules never match on a session with outside text (Aegis 8.2.4 H3), in any mode
+    if (x.runMode && x.runMode !== 'manual' && x.paradigmReads) asks.push('Paradigm reads');
+    if (x.toolAlways) asks.push('tools set to Always');
   }
   if (asks.length) out.push({ kind: 'line', label: 'asks', value: asks.join(' · ') });
   out.push({ kind: 'line', label: 'Always', value: x.local ? 'tools that can’t be undone are paused for the model' : 'Touch ID or your password' });
@@ -610,11 +618,29 @@ export function headLink(l: ResetLinks, nameOf: (hsid: string) => string): { lea
   return null;
 }
 
-/** Luna §7b: the transcript notes (the old session's last, the new one's first). */
-export function linkNotes(l: ResetLinks, nameOf: (hsid: string) => string, anchorAt: string | null): { first: string | null; last: string | null } {
-  const first = l.from ? (l.from.via === 'rewind' ? `Continues ${nameCut(nameOf(l.from.hsid))} from before ${localHm(anchorAt) || 'the outside text came in'} · without the outside text.` : `Continues ${nameCut(nameOf(l.from.hsid))} from a checkpoint you reviewed · without the outside text.`) : null;
-  const last = l.to ? `Restarted${localHm(l.to.at) ? ` at ${localHm(l.to.at)}` : ''} as ${nameCut(nameOf(l.to.hsid))}, without the outside text. This session has stopped.` : null;
+/** One link note in parts: the words before the name, the name (a quiet in-text key that opens `hsid`), the words after. */
+export interface LinkNote {
+  before: string;
+  name: string;
+  title: string;
+  after: string;
+  hsid: string;
+}
+
+/** Luna §7b: the transcript notes in parts (the old session's last, the new one's first), so the name can be a key. */
+export function linkNoteParts(l: ResetLinks, nameOf: (hsid: string) => string, anchorAt: string | null): { first: LinkNote | null; last: LinkNote | null } {
+  const first: LinkNote | null = l.from
+    ? { before: 'Continues ', name: nameCut(nameOf(l.from.hsid)), title: nameOf(l.from.hsid), after: l.from.via === 'rewind' ? ` from before ${localHm(anchorAt) || 'the outside text came in'} · without the outside text.` : ' from a checkpoint you reviewed · without the outside text.', hsid: l.from.hsid }
+    : null;
+  const last: LinkNote | null = l.to ? { before: `Restarted${localHm(l.to.at) ? ` at ${localHm(l.to.at)}` : ''} as `, name: nameCut(nameOf(l.to.hsid)), title: nameOf(l.to.hsid), after: ', without the outside text. This session has stopped.', hsid: l.to.hsid } : null;
   return { first, last };
+}
+
+/** Luna §7b: the transcript notes (the old session's last, the new one's first), as text. */
+export function linkNotes(l: ResetLinks, nameOf: (hsid: string) => string, anchorAt: string | null): { first: string | null; last: string | null } {
+  const p = linkNoteParts(l, nameOf, anchorAt);
+  const text = (n: LinkNote | null): string | null => (n ? `${n.before}${n.name}${n.after}` : null);
+  return { first: text(p.first), last: text(p.last) };
 }
 
 /** Luna §7b: the session sheet's readout line (`restarted  <name>` or `from  <name> · rewound|checkpoint`). */
@@ -655,28 +681,79 @@ export function markIntakeItems(items: ReadonlyArray<{ key: string; role: string
 const txt = (v: unknown): string => (typeof v === 'string' ? v : isObj(v) && typeof v.text === 'string' ? v.text : '');
 const more = (n: unknown): string => (nat(n) ? ` and ${nat(n)} more` : '');
 
-/** A kernel rewind.since row as the divider and the since note's lines (a line with nothing to say is left out). */
-export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: string }): { fromHsid: string; anchor: string | null; divider: string; head: string; lines: Array<{ label: string; value: string }>; flagged: number; tail: string } | null {
+/** A piece of a since-note line; `why` marks a flagged item (the kernel's #instruction-like spans, their reasons). */
+export interface SincePart {
+  text: string;
+  why?: string;
+}
+export interface SinceLine {
+  label: string;
+  /** the line as text (the parts joined) */
+  value: string;
+  parts: SincePart[];
+}
+/** A kernel ReviewedText's reasons when it was flagged (its spans), joined; undefined when it was not. */
+const whyOf = (v: unknown): string | undefined => {
+  if (!isObj(v) || !Array.isArray(v.spans) || v.spans.length === 0) return undefined;
+  const whys = [...new Set(v.spans.filter(isObj).map((x) => (typeof x.why === 'string' ? x.why.slice(0, 64) : '')).filter(Boolean))];
+  return whys.length ? whys.join(', ') : 'reads like instructions';
+};
+const part = (text: string, why?: string): SincePart => (why ? { text, why } : { text });
+/** items joined by `sep`, then `and N more` (N = the items past `max` plus the kernel's own count past its cap) */
+function joinParts(items: SincePart[][], max: number, sep: string, extra: number, last?: string): SincePart[] {
+  const shown = items.slice(0, max);
+  const n = items.length - shown.length + extra;
+  const out: SincePart[] = [];
+  shown.forEach((it, i) => {
+    if (i > 0) out.push(part(last !== undefined && i === shown.length - 1 && n === 0 ? last : sep));
+    out.push(...it);
+  });
+  if (n > 0) out.push(part(last !== undefined ? ` and ${n} more` : `${sep}and ${n} more`));
+  return out;
+}
+const line = (label: string, parts: SincePart[]): SinceLine => {
+  // neighbouring plain parts merge (a flagged item stays its own part)
+  const merged: SincePart[] = [];
+  for (const p of parts) {
+    if (!p.text) continue;
+    const prev = merged[merged.length - 1];
+    if (prev && !prev.why && !p.why) prev.text += p.text;
+    else merged.push({ ...p });
+  }
+  return { label, value: merged.map((p) => p.text).join(''), parts: merged };
+};
+
+/**
+ * A kernel rewind.since row as the divider and the since note's lines (Luna 824 §7a: a `dl`; a line with nothing to
+ * say is left out). Each flagged item (its ReviewedText has spans) is its own part with its reasons, for the corner-tick
+ * mark; a Paradigm id is counted, so a flagged one marks the Paradigm words.
+ */
+export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: string }): { fromHsid: string; anchor: string | null; anchorAt: string | null; divider: string; head: string; lines: SinceLine[]; flagged: number; tail: string } | null {
   if (r.kind !== 'rewind.since' || (r.principal !== undefined && !/^p:[0-9a-z]{8}\/kernel$/.test(r.principal)) || !isObj(r.payload)) return null;
   const p = r.payload;
   if (typeof p.fromHsid !== 'string') return null;
-  const hm = localHm(typeof p.anchorAt === 'string' ? p.anchorAt : null);
+  const anchorAt = ISO(p.anchorAt);
+  const hm = localHm(anchorAt);
   const n = isObj(p.note) ? p.note : {};
   const arr = (k: string): Record<string, unknown>[] => (Array.isArray(n[k]) ? (n[k] as unknown[]).filter(isObj) : []);
-  const lines: Array<{ label: string; value: string }> = [];
-  const files = arr('files').map((f) => `${txt(f.path)}${typeof f.added === 'number' ? ` +${f.added} −${nat(f.removed)}` : f.untracked ? ' new file' : ''}`);
-  if (files.length) lines.push({ label: 'files', value: `${pathsCut(files.slice(0, 3).concat(files.length > 3 ? files.slice(3) : []))}${more(n.filesMore)} · not undone` });
-  const commits = arr('commits').map((c) => `${txt(c.sha)} ${txt(c.subject)}`.trim());
-  if (commits.length) lines.push({ label: 'commits', value: `${commits.slice(0, 3).join(' · ')}${commits.length > 3 ? ` · and ${commits.length - 3} more` : ''}${more(n.commitsMore)}` });
-  const cmds = arr('commands').map((c) => txt(c.text));
-  if (cmds.length) lines.push({ label: 'commands', value: `${cmds.slice(0, 2).join(' · ')}${cmds.length > 2 ? ` · and ${cmds.length - 2 + nat(n.commandsMore)} more` : more(n.commandsMore)}` });
-  const par = arr('paradigm').map((x) => ({ op: String(x.op ?? ''), id: txt(x.id) })).filter((x) => x.id);
-  if (par.length) lines.push({ label: 'Paradigm', value: steersWords(par.map((x) => ({ kind: 'paradigm', ref: x.id }))) + more(n.paradigmMore) });
-  if (nat(n.cards)) lines.push({ label: 'cards', value: `${nat(n.cards)} decided` });
+  const lines: SinceLine[] = [];
+  const files = arr('files').map((f) => [part(txt(f.path), whyOf(f.path)), part(typeof f.added === 'number' ? ` +${f.added} −${nat(f.removed)}` : f.untracked ? ' new file' : '')]);
+  if (files.length) lines.push(line('files', [...joinParts(files, 3, ', ', nat(n.filesMore), ' and '), part(' · not undone')]));
+  const commits = arr('commits').map((c) => [part(`${txt(c.sha)} `), part(txt(c.subject), whyOf(c.subject))]);
+  if (commits.length) lines.push(line('commits', joinParts(commits, 3, ' · ', nat(n.commitsMore))));
+  const cmds = arr('commands').map((c) => [part(txt(c.text), whyOf(c.text))]);
+  if (cmds.length) lines.push(line('commands', joinParts(cmds, 2, ' · ', nat(n.commandsMore))));
+  const par = arr('paradigm').map((x) => ({ id: txt(x.id), why: whyOf(x.id) })).filter((x) => x.id);
+  if (par.length) {
+    const why = [...new Set(par.map((x) => x.why).filter((x): x is string => !!x))].join(', ');
+    lines.push(line('Paradigm', [part(steersWords(par.map((x) => ({ kind: 'paradigm', ref: x.id }))), why || undefined), part(more(n.paradigmMore))]));
+  }
+  if (nat(n.cards)) lines.push(line('cards', [part(`${nat(n.cards)} decided`)]));
   const flagged = nat(p.flagged);
   return {
     fromHsid: p.fromHsid,
     anchor: typeof p.anchor === 'string' ? p.anchor : null,
+    anchorAt,
     divider: `rewound to before ${hm || 'the outside text came in'} · the outside text and everything after it are left out`,
     head: `since ${hm || 'then'}, in the earlier session`,
     lines,
@@ -684,6 +761,9 @@ export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: st
     tail: 'Claude sees this list with your next message.',
   };
 }
+
+/** Luna §7a: the since note's count of flagged items (`2 passages read like instructions`), or null at 0. */
+export const sinceFlaggedLine = (n: number): string | null => (n > 0 ? `${n} ${n === 1 ? 'passage reads' : 'passages read'} like instructions` : null);
 
 /** The earlier session's rows shown above the divider: its turn.event rows up to and including the anchor's uuid. */
 export function earlierRows<R extends { kind: string; payload?: unknown }>(rows: readonly R[], anchor: string | null): R[] {

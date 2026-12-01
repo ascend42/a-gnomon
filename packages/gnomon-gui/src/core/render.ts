@@ -28,6 +28,7 @@ import { BLOCK_SAFE_COMMANDS } from './commands.js';
 import { localHm, sheetClock } from './clock.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
+import { repinFace } from './mcp-outside.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
 export const BIDI_LEGEND = Object.values(BIDI_GLYPHS).join(' ');
@@ -1394,7 +1395,8 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // #gui-mcp-servers: turning on one of the human's MCP servers (detail.action mcp.enable) is a root configuration card too
   // C5'b: trusting a server's tool labels (detail.action mcp.trust) is one too
   // #kernel-custody: the one-time key migration and the log anchor move are about Gnomon itself too
-  const gnomonFam = ['local.config', 'mcp.enable', 'mcp.trust', 'kernel-custody', 'log.quarantine'].includes(v.rootRows?.action ?? '');
+  // #gui-outside-ledger (Luna 824 §8b): the MCP re-pin card (detail.action mcp.repin) is one too
+  const gnomonFam = ['local.config', 'mcp.enable', 'mcp.trust', 'mcp.repin', 'kernel-custody', 'log.quarantine'].includes(v.rootRows?.action ?? '');
   const tag0 = voiceTagOf(v.voice ?? null);
   const tag = gnomonFam ? { text: `${tag0?.text ?? 'hand only'} · root key`, handle: tag0?.handle ?? null } : tag0;
   // the kernel's second line ("asked from Settings · 23:20 · applies at once, no restart") shows under the title
@@ -1432,7 +1434,9 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   const mcpFace = v.rootRows?.action === 'mcp.enable' || v.rootRows?.action === 'mcp.trust';
   // #kernel-custody (Mika 2026-11-01): the key migration and the log anchor move keep the kernel's words on the face
   // (the planted-key count, Aegis S2 L-4, must be visible before the touch); the body scrolls inside its cap
-  const faceBody = mcpFace || v.rootRows?.action === 'kernel-custody' || v.rootRows?.action === 'log.quarantine';
+  // Luna 824 §8b: the re-pin card shows the server's new words on its face, in a `data · written by <name>` box
+  const repin = !loud && v.rootRows?.action === 'mcp.repin';
+  const faceBody = mcpFace || repin || v.rootRows?.action === 'kernel-custody' || v.rootRows?.action === 'log.quarantine';
   const bodyShown = loud || capped || faceBody;
   // C5'b: the trust card's "launch … · tools …" hash line goes to details and title= (never the face)
   const hashLine = v.rootRows?.action === 'mcp.trust' ? (kernelTextLines(block).find((l) => TRUST_HASH_LINE.test(l)) ?? null) : null;
@@ -1451,7 +1455,9 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // keys and the presence line stay in view. Only when it overflows (markCardBody, measured after mount) is it one tab
   // stop (tabindex 0, named), so the keyboard can scroll it with the arrow keys; Tab moves on to the keys, so it never
   // traps focus. The cue under it (hidden until it overflows) says there is more.
-  const bodyEl = h(doc, 'div', { class: `card-body kernel-owned${quoted ? ' quoted' : ''}` }, quoted ? h(doc, 'span', { class: 'meta card-quote-label' }, `the requester's words (${v.requestedBy}):`) : null, renderBlock(ctx, shownBody));
+  const bodyEl = repin
+    ? repinBody(doc, kernelTextLines(block).slice(1), typeof v.rootRows?.detail?.name === 'string' ? v.rootRows.detail.name : 'the server')
+    : h(doc, 'div', { class: `card-body kernel-owned${quoted ? ' quoted' : ''}` }, quoted ? h(doc, 'span', { class: 'meta card-quote-label' }, `the requester's words (${v.requestedBy}):`) : null, renderBlock(ctx, shownBody));
   const moreEl = h(doc, 'p', { class: 'meta card-more is-off', 'aria-hidden': 'true' }, CARD_MORE.more);
   return h(
     doc,
@@ -1517,6 +1523,22 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
     h(doc, 'details', { class: 'card-details' }, h(doc, 'summary', { class: 'meta' }, 'details'), h(doc, 'p', { class: 'meta card-who' }, who), hashLine ? h(doc, 'p', { class: 'meta card-hashes' }, hashLine) : null, bodyShown ? null : bodyEl, bodyShown ? null : moreEl),
     h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
     h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
+  );
+}
+
+/**
+ * Luna 824 §8b (Mika N11): the re-pin card's body. The kernel's own words lead; the server's words (outside text shown
+ * in a kernel region) sit in a data box, a dashed --key-edge edge labelled `data · written by <name>`, never a key and
+ * never in the card's own voice; the "no longer held" line stays outside the box.
+ */
+function repinBody(doc: MiniDoc, lines: readonly string[], name: string): MiniEl {
+  const f = repinFace(lines, name);
+  return h(doc, 'div', { class: 'card-body kernel-owned repin' },
+    ...f.lead.map((l) => h(doc, 'p', { class: 'repin-lead' }, l)),
+    f.rows.length
+      ? h(doc, 'div', { class: 'data-box', ...(f.textHash ? { title: `text ${f.textHash}` } : {}) }, h(doc, 'span', { class: 'data-box-l' }, f.label), h(doc, 'dl', { class: 'data-rows' }, ...f.rows.flatMap((r) => (r.k ? [h(doc, 'dt', null, r.k), h(doc, 'dd', null, r.v)] : [h(doc, 'dd', { class: 'data-more' }, r.v)]))))
+      : null,
+    ...f.outside.map((l) => h(doc, 'p', { class: 'meta repin-held' }, l)),
   );
 }
 

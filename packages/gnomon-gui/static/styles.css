@@ -2238,6 +2238,28 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .card.kind-outside-text .card-body .ot-lead { color: var(--ink); font-weight: 500; }
 .card.kind-outside-text .card-body p { margin: 0 0 4px; }
 
+/* §7a after a rewind: the divider (1px rule above, the full row width) and the since note, a dl in the readout voice */
+.transcript .trow.rewind-divider { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 6px; }
+.transcript .trow.since-note p { margin: 0; }
+.transcript .trow.since-note .since-dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 4px 0; }
+.transcript .trow.since-note .since-dl dt { color: var(--sec); }
+.transcript .trow.since-note .since-dl dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; }
+/* a flagged item: the review's highlight (N8), the --fold fill and two 4px corner ticks, never a hue */
+.transcript .trow.since-note .since-mark { position: relative; background: var(--fold); color: var(--ink); }
+.transcript .trow.since-note .since-mark::before, .transcript .trow.since-note .since-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.transcript .trow.since-note .since-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.transcript .trow.since-note .since-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.transcript .trow.since-note .since-flagged { color: var(--ink2); }
+
+/* §8b the MCP re-pin card: the server's words in a data box (dashed --key-edge edge, label `data · written by <name>`) */
+.card .card-body.repin p { margin: 0 0 4px; }
+.card .data-box { position: relative; margin: 10px 0 4px; padding: 12px 10px 8px; border: 1px dashed var(--key-edge); }
+.card .data-box-l { position: absolute; top: -8px; left: 8px; padding: 0 4px; background: var(--sheet); font-size: var(--fs-label); color: var(--sec); }
+.card .data-rows { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
+.card .data-rows dt { font-size: var(--fs-label); color: var(--sec); overflow-wrap: anywhere; }
+.card .data-rows dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.card .data-rows dd.data-more { grid-column: 1 / -1; color: var(--sec); }
+
 /* ── #gui-checkpoint-review (Luna §6; Mika N7, N8): the session-reset card unfolded over the chat ──────────────────── */
 .ck-wrap .lt-sec > h3 { text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
 .ck-wrap .lt-foot { position: sticky; bottom: -10px; }

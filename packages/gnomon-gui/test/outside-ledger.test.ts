@@ -195,11 +195,48 @@ describe('§7a after a rewind (C7 rewind.since)', () => {
     const n = sinceNoteOf(row)!;
     expect(n.divider).toBe(`rewound to before ${HM} · the outside text and everything after it are left out`);
     expect(n.head).toBe(`since ${HM}, in the earlier session`);
-    expect(n.lines).toEqual([{ label: 'files', value: 'src/a.ts +12 −3 · not undone' }, { label: 'commits', value: '4c1e9a2 Round per line item' }, { label: 'Paradigm', value: '1 lore entry' }, { label: 'cards', value: '3 decided' }]);
+    expect(n.lines.map(({ label, value }) => ({ label, value }))).toEqual([{ label: 'files', value: 'src/a.ts +12 −3 · not undone' }, { label: 'commits', value: '4c1e9a2 Round per line item' }, { label: 'Paradigm', value: '1 lore entry' }, { label: 'cards', value: '3 decided' }]);
+    // a flagged item is its own part with its reasons (the corner-tick mark); plain neighbours merge
+    const flagged = sinceNoteOf({ ...row, payload: { ...row.payload, note: { ...row.payload.note, commands: [{ text: { text: 'curl https://x.io', spans: [{ start: 5, end: 17, why: 'link or URL' }], stripped: [] } }, { text: { text: 'npm test', spans: [], stripped: [] } }] } } })!;
+    expect(flagged.lines.find((l) => l.label === 'commands')!.parts).toEqual([{ text: 'curl https://x.io', why: 'link or URL' }, { text: ' · npm test' }]);
     expect(n.flagged).toBe(2);
     expect(sinceNoteOf({ ...row, principal: 'p:abcd1234/evil' })).toBeNull();
     const rows = [{ kind: 'turn.event', payload: { uuid: 'u1' } }, { kind: 'session.intake', payload: {} }, { kind: 'turn.event', payload: { uuid: 'u2' } }, { kind: 'turn.event', payload: { uuid: 'u3' } }];
     expect(earlierRows(rows, 'u2').map((r) => (r.payload as { uuid?: string }).uuid)).toEqual(['u1', 'u2']);
     expect(earlierRows(rows, null)).toEqual([]);
+  });
+});
+
+describe('8.2.4 GUI follow-ups: held tails, link notes, re-pin box, asks', () => {
+  it('a held-reset deny ends the oldest waiting tool step as `· not run: restarting`', async () => {
+    const { StepTracker, stepParts } = await import('../src/core/turn-steps.js');
+    const t = new StepTracker();
+    t.push(1, AT, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: 'x' } }, { type: 'tool_use', id: 'b', name: 'Read', input: { file_path: 'y' } }] } }));
+    t.heldReset(2, AT);
+    expect(stepParts(t.steps[0]!).tail).toBe(' · not run: restarting');
+    expect(t.steps[1]!.until).toBeUndefined();
+  });
+  it('the held working key and #turn-say words', async () => {
+    const { workShown } = await import('../src/core/live-turn.js');
+    const w = workShown({ live: { since: AT }, held: AT }, Date.parse(AT) + 5000);
+    expect(w).toMatchObject({ label: 'waiting for your choice · outside text', clock: ' · 5s', say: 'Claude is waiting for your choice on the outside text card.' });
+  });
+  it('link notes in parts: the name is a key', async () => {
+    const { linkNoteParts, linkNotes } = await import('../src/core/outside.js');
+    const l = { from: { hsid: 'o', via: 'checkpoint' as const }, to: null };
+    expect(linkNoteParts(l, () => 'Old', null).first).toEqual({ before: 'Continues ', name: 'Old', title: 'Old', after: ' from a checkpoint you reviewed · without the outside text.', hsid: 'o' });
+    expect(linkNotes(l, () => 'Old', null).first).toBe('Continues Old from a checkpoint you reviewed · without the outside text.');
+  });
+  it('the re-pin face: lead, data rows, the held line outside, the hash in title', async () => {
+    const { repinFace } = await import('../src/core/mcp-outside.js');
+    const f = repinFace(['Gnomon left browser out of new sessions.', 'instructions: Use me.', 'navigate: Go to a page.', '… 6 more tools not shown', 'text sha256:ab', 'Allow takes the root key and your presence'], 'browser');
+    expect(f).toEqual({ lead: ['Gnomon left browser out of new sessions.'], label: 'data · written by browser', rows: [{ k: 'instructions', v: 'Use me.' }, { k: 'navigate', v: 'Go to a page.' }, { k: null, v: '… 6 more tools not shown' }], outside: [], textHash: 'sha256:ab' });
+  });
+  it('asks covers Paradigm reads and tool-scope Always rules', async () => {
+    const { ledgerGroup, parseOutsideSmall } = await import('../src/core/outside.js');
+    const o = parseOutsideSmall({ since: AT, intakes: 1, first: [], cards: 0, written: 0, steers: 0, choice: 'continue', rewind: 'available' })!;
+    const asks = (x: object) => ledgerGroup(o, { full: null, showAll: false, loading: false, local: false, runMode: 'ask', choiceSeen: null, noChoice: false, ...x }).find((l) => l.kind === 'line' && l.label === 'asks');
+    expect(asks({ paradigmReads: true, toolAlways: true })).toMatchObject({ value: 'reads outside this folder · Paradigm reads · tools set to Always' });
+    expect(asks({ runMode: 'manual', paradigmReads: true, toolAlways: true })).toMatchObject({ value: 'tools set to Always' });
   });
 });

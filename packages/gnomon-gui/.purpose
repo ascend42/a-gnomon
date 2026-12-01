@@ -75,7 +75,18 @@ components:
   gui-outside-ledger:
     description: >-
       #gui-outside-ledger (8.2.4 taint arc C8; Luna luna-824-taint-wording.md §0, §2–§5,
-      §7, §8; founder TD-2026-12-01-787 / -726). src/core/outside.ts (pure): the §0 cause
+      §7, §8; founder TD-2026-12-01-787 / -726). Follow-ups built: the held working key
+      (`waiting for your choice · outside text`, clock from the card's raise; #turn-say
+      says HELD.say; live-turn.ts workShown), held tool steps `· held for your choice`
+      (no clock) and `· not run: restarting` from session.inject{why:'held-reset'}
+      (turn-steps heldReset: the oldest waiting tool step, since a control_request is
+      logged by hash only); the §7b link notes (linkNoteParts; the name is a quiet
+      in-text key); the §7a since note as a `dl` whose flagged items carry the --fold
+      fill and corner ticks (sinceNoteOf parts, `why` from the kernel's spans) under a
+      1px-ruled divider; the §8b re-pin card (action mcp.repin, ⊙ gnomon family) with
+      the server's words in a `data · written by <name>` box (mcp-outside repinFace);
+      `asks` also lists `Paradigm reads` (first-party MCP on, not manual) and `tools set
+      to Always` (an on tool-scope rule for the session's repo). src/core/outside.ts (pure): the §0 cause
       table (phrase and sheet noun; replaces the TAINT_CAUSE_WORDS placeholders, Luna A7),
       the small ledger (status.runModes.sessions[].outside) and the full one
       (request.session.outside), the ledger group and verbs in the session sheet, the

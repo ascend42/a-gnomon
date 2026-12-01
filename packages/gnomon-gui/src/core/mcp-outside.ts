@@ -72,3 +72,47 @@ export function repinBox(name: string, lines: readonly string[]): { label: strin
   const held = (l: string): boolean => l.startsWith('tool descriptions: no longer held by Gnomon');
   return { label: `data · written by ${name}`, inside: lines.filter((l) => !held(l)), outside: lines.filter(held) };
 }
+
+/** One row of the re-pin card's data box: `instructions` or a tool's name, then its words; a plain row has no key. */
+export interface RepinRow {
+  k: string | null;
+  v: string;
+}
+
+/**
+ * Luna §8b: the re-pin card's face from the kernel's lines (kernel #mcp-instructions-pin repinCardLines, title already
+ * taken off). The kernel's own words lead; `instructions: …`, each `<tool>: …` and `… N more tools not shown` go in
+ * the data box (repinBox's label); the "no longer held" line stays outside it, as built; the `text <hash>` line goes
+ * to the box's title=; the presence line is the card's own (lt-presence), so it is left out here.
+ */
+export function repinFace(lines: readonly string[], name: string): { lead: string[]; label: string; rows: RepinRow[]; outside: string[]; textHash: string | null } {
+  const lead: string[] = [];
+  const rows: RepinRow[] = [];
+  const outside: string[] = [];
+  let textHash: string | null = null;
+  let inBox = false;
+  for (const l of lines) {
+    if (l.startsWith('Allow takes the root key')) continue;
+    if (repinBox(name, [l]).outside.length) {
+      outside.push(l);
+      continue;
+    }
+    const ins = /^instructions: ([\s\S]*)$/.exec(l);
+    if (ins) {
+      inBox = true;
+      rows.push({ k: 'instructions', v: ins[1]! });
+      continue;
+    }
+    if (inBox && /^text \S+$/.test(l)) {
+      textHash = l.slice(5);
+      continue;
+    }
+    if (inBox) {
+      const t = /^… \d+ more tools not shown$/.test(l) ? null : /^([^:\s]{1,128}): ([\s\S]*)$/.exec(l);
+      rows.push(t ? { k: t[1]!, v: t[2]! } : { k: null, v: l });
+      continue;
+    }
+    lead.push(l);
+  }
+  return { lead, label: repinBox(name, []).label, rows, outside, textHash };
+}

@@ -40,7 +40,7 @@ import { foldOffers, OFFER_ROW_KINDS, stripOfferBlocks, type OfferBook } from '.
 import { tierOfCapabilities, type Tier, type TierSource } from './tool-tier.js';
 import { runRowOf, skillReplayName, taintsSession, type RunWords } from './slash-runs.js';
 import { pausedNote, pausedRowOf, RESUMED_NOTE, taintNote, taintRowOf } from './session-flags.js';
-import { sinceNoteOf } from './outside.js';
+import { sinceFlaggedLine, sinceNoteOf, type LinkNote, type SinceLine } from './outside.js';
 import { SKILL_COPY } from './slash-menu.js';
 
 export interface Row {
@@ -833,6 +833,14 @@ export interface ChatItem {
   runRow?: RunWords;
   /** #gui-board-turn: a refused send's line as the turn strip says it (this page's send.refused row only) */
   brief?: string;
+  /** #gui-outside-ledger (Luna 824 §3): on the working row while the session waits on the outside-text choice: the hold's start */
+  held?: string;
+  /** #gui-outside-ledger (Luna 824 §7a): the rewind divider (a role-system row with a 1px rule above it) */
+  divider?: true;
+  /** #gui-outside-ledger (Luna 824 §7a): the since note after a rewind, drawn as a `dl` (flagged items carry corner ticks) */
+  sinceNote?: { head: string; lines: SinceLine[]; flagged: string | null; tail: string };
+  /** #gui-outside-ledger (Luna 824 §7b): a link note (`Continues <name> …` / `Restarted … as <name>`): the name is a key */
+  linkNote?: LinkNote;
 }
 
 const CHAT_TEXT_MAX = 20_000;
@@ -1564,6 +1572,9 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       }
       continue;
     }
+    // #gui-outside-ledger (Luna 824 §3, A5): a held request denied for a reset reads `not run: restarting` in the steps,
+    // from the kernel's reason (session.inject{why:'held-reset'}), never from the deny text
+    if (r.kind === 'session.inject' && p?.why === 'held-reset' && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) steps.heldReset(r.seq, r.at);
     if (r.kind === 'turn.event' && r.view === 'full' && p) {
       // the running step's clock: a tool_progress heartbeat (its elapsed seconds) or a task start; a new message ends it
       if (p.type === 'tool_progress' || p.type === 'system.task_started') progress = progressOf(p.line, r.at, p.type === 'system.task_started') ?? progress;
@@ -1674,8 +1685,10 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
     // #gui-outside-ledger (Luna 824 §7a): the rewind divider, then the since note (role-system, lines left out when empty)
     const since = sinceNoteOf(r);
     if (since) {
-      push(r, 0, { role: 'system', text: since.divider });
-      push(r, 1, { role: 'system', text: [since.head, ...since.lines.map((l) => `${l.label.padEnd(9)} ${l.value}`), ...(since.flagged ? [`${since.flagged} ${since.flagged === 1 ? 'passage reads' : 'passages read'} like instructions`] : []), since.tail].join('\n') });
+      push(r, 0, { role: 'system', text: since.divider }).divider = true;
+      const flaggedLine = sinceFlaggedLine(since.flagged);
+      const note = push(r, 1, { role: 'system', text: [since.head, ...since.lines.map((l) => `${l.label.padEnd(9)} ${l.value}`), ...(flaggedLine ? [flaggedLine] : []), since.tail].join('\n') });
+      note.sinceNote = { head: since.head, lines: since.lines, flagged: flaggedLine, tail: since.tail };
       continue;
     }
     // Luna 8.2.4 §4: one note per auto-work pause and one per resume
