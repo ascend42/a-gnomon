@@ -1,4 +1,6 @@
 /**
+ * @symbol #session-taint
+ * @symbol ^session-taint-clamp
  * #session-taint (8.2.4, T-2026-11-29-011, TD-2026-11-30-560 F5-F7): a session that took in outside text is TAINTED for
  * the rest of its life. The kernel observes it in the supervisor's stream-json reader (never hooks: they are
  * repo-configurable and can be missing) and in its own send paths.

@@ -599,6 +599,43 @@ gates:
     prizes: []
     tags: [gnomon, loops, security]
     oracles: [G-LOOP-05, G-LOOP-06]
+  auto-work-gate:
+    description: >-
+      ^auto-work-gate (8.2.4 B3, TD-2026-11-30-560; #auto-work,
+      src/kernel/supervisor/work-check-verb.ts; portal.yaml): a gnomon_check
+      call passes with no card only in auto-work (L0 ceiling, never at or
+      above $HOME), not a loop, not tainted, not local, not suspended, the
+      classifier accepts it in an offered family, the call's own
+      can_use_tool request was allowed (Aegis M4), the work-check profile is
+      available, and approval.auto{modeRef:'mode:auto-work:check'} is
+      written before the spawn. Otherwise a permission card (allow / deny,
+      no Always). Every run is contained by #work-check, in every mode.
+    prizes: []
+    tags: [gnomon, auto-work, security]
+    oracles: [G-AWK-06, G-AWK-07, G-AWK-09, G-AWK-12]
+  session-taint-clamp:
+    description: >-
+      ^session-taint-clamp (8.2.4 A1/A3, TD-2026-11-30-560 F5-F7;
+      #session-taint, src/kernel/supervisor/taint.ts; portal.yaml): a
+      session that took in outside text is tainted for its life. While
+      tainted the first-party and outside read passes are skipped, every
+      Always offer is alwaysFresh (never cached, never a click, never
+      covered by a standing grant), tool-scope rules stop matching (Aegis
+      H3) and auto-work refuses to auto-pass gnomon_check.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-01, G-TNT-05, G-AWK-07]
+  click-armed:
+    description: >-
+      ^click-armed (8.2:click amended by 8.2.4 #wrapper-identity,
+      TD-2026-11-29-496, TD-2026-11-30-560 F8/F9; portal.yaml): a macOS
+      click decision is signed with no presence only when Touch ID is off
+      for approvals, the launch is armed (one presence, or the signed
+      helper's wrapper.identity verification of Gnomon.app) and the deciding
+      connection is app-bound. An identity arm dies with the helper process.
+    prizes: []
+    tags: [gnomon, approvals, security]
+    oracles: [G-HLP-05, G-HLP-06]
   loop-trusted:
     description: >-
       ^loop-trusted (docs/specs/gnomon-loops.md §3.1 Supply chain; build plan

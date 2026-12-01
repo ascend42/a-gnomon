@@ -382,8 +382,12 @@ components:
       is unavailable (RunModeDeps.autoWorkAvailable, absent ⇒ refused);
       entered from auto-edits only (autoWorkStepRefusal) by a FRESH
       strictness card a standing grant on mode.loosen:auto-work may cover;
-      never the config default; tests test/auto-work-session.test.ts
-      G-AWK-11), per repo and per
+      never the config default; the loosen card's lines come from
+      autoWorkLoosenLines(folder, session, from) (Mika M6: it names the
+      folder and keeps the scope line); tests test/auto-work-session.test.ts
+      G-AWK-11). RunModeDeps.taintOf (Mika S6, optional; the daemon wires
+      supervisor.taintOf) puts tainted{cause, at} on each live session of
+      status.runModes.sessions (absent or throwing ⇒ not reported), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its

@@ -756,7 +756,10 @@ components:
       broker/classes.ts keeps a standing grant off it), verbSession.tainted
       (gnomon_check auto-passes only when work.permitted: its own permission
       was allowed here, tool_use id spent from checkAllowed, Aegis M4, G-AWK-12)
-      is set and status carries tainted{cause, at}. local-session.ts writes
+      is set and status carries tainted{cause, at}; Supervisor.taintOf(hsid)
+      (Mika S6) answers a live session's {cause, at} or null for
+      RunModeDeps.taintOf, so status.runModes.sessions[].tainted feeds the
+      GUI's outside text chip. local-session.ts writes
       the same row for local-tool-result and skill-template (#taintLocal);
       a local session has no conversation uuid, so its rows carry a uuid
       minted once per session (randomUUID): a record only, never inherited
@@ -847,6 +850,10 @@ components:
       the gnomon_check JSON; checkCardLines (title "Allow contained check
       …", the contained k-line, the why-it-asks line, or the taint line);
       the Resume card (RESUME_LINES, cutPaths: 3 then "and N more").
+      workCheckBlock(lines, detail) (Mika M3): the check and Resume cards
+      carry their hashed detail as ONE {type:'work-check', detail} node
+      after the wrapped lines, so the GUI keys the card face off a
+      contentHash-verified detail.op, never off the words.
     path: src/kernel/supervisor/work-check-verb.ts
     type: module
     gates: ['^auto-work-gate']

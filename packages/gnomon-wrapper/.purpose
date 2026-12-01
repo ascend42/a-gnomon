@@ -144,6 +144,12 @@ components:
       `gnomon <verb>` uses it, so the terminal and the window share one trust
       root. Tests: kernel.rs cli units, tests/cli_mode.rs (the built binary;
       NODE_OPTIONS / GNOMON_* set by the caller never reach the kernel).
+      8.2.4 #wrapper-identity (Aegis L2, narrowed): the passthrough refuses
+      any `--wrapper` / `--wrapper=` argument (only the app starts a
+      wrapper-mode kernel, whose fd 0 socketpair arms clicks); plain `up` and
+      `dev up` stay allowed (spec §2.4 rule 7): without `--wrapper` the
+      kernel never marks a wrapper channel, so no fd 3 reaches the helper.
+      Test: kernel.rs falsifier_the_cli_passthrough_refuses_wrapper_mode.
     path: src
     type: module
     tags: [gnomon, wrapper, tauri, rust, paradigm-8, M1.13]

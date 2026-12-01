@@ -56,6 +56,12 @@ components:
       out of the default today's-grant bundle; only grantRequest(repo,
       {autoWork:true}) adds it)
       (autoWorkOffer / T3_DISABLED_WITH_REASON), standing grant note.
+      Mika M3 / S4: core/render.ts workCheckOf(card) reads a contained-check
+      (work.check) or Resume (auto-work.resume) card's facts ONLY from its one
+      {type:'work-check', detail} node (kernel workCheckBlock) whose detail
+      hashes to the card's contentHash; anything else is null and the card
+      renders as a plain permission card. RESUME_KEYS names the Resume card's
+      keys (Resume / Keep paused; the wire stays allow / deny).
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
       test/click-identity.test.ts.
@@ -2729,6 +2735,14 @@ components:
       Mika: a hook Claude cancelled reads "timed out" unless the turn was
       interrupted ("[Request interrupted by user]" within 2 s after it,
       measured on claude 2.1.309): then "cancelled", quiet (no warn).
+      Mika 8.2.4 M4: a contained check (gnomon_check, or Claude's
+      mcp__gnomon__gnomon_check; store.ts isContainedCheck) is its own step,
+      never "other tool": `contained check · <words>` (CONTAINED_CHECK,
+      containedCheckWords from command / script / args), and the turn
+      summary counts it apart ("N contained checks"). containedCheckOutcome
+      reads only the FIRST line of the kernel's result head: ok | failed
+      (exit N) | timed out | not run: <GUI words> | cancelled, never the
+      agent-facing text. Tests: test/turn-steps.test.ts.
     tags: [gui, transcript, hooks]
     signals: []
     tests:
