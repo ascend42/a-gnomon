@@ -76,3 +76,46 @@ export function taintedUuidsOf(log: Pick<KernelLog, 'read'>): Set<string> {
   }
   return out;
 }
+
+/* ── Luna 8.2.4 wording (#session-taint card line, 1b) ─────────────────────────────────────────────────────────── */
+
+/** The kernel's local `HH:MM` of an ISO instant (the GUI shows the same local clock), or null when unreadable. */
+export function localHmOf(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Luna 1 (the one cause table, shared with the GUI chip, note and sheet row): the cause sentence, no full stop. */
+export function taintCauseSentence(t: SessionTaint): string {
+  const at = localHmOf(t.at);
+  const when = at ? ` at ${at}` : '';
+  switch (t.cause) {
+    case 'web-fetch': return `This session read a web page${when}`;
+    case 'web-search': return `This session read web search results${when}`;
+    case 'peer-handoff': return `This session took a message from another agent${when}`;
+    case 'loop-origin': return 'A loop started this session';
+    case 'inherited': return 'This session continues one that read outside text';
+    case 'local-tool-result': return `This session read a tool's output${when}`;
+    case 'skill-template': return `This session read a skill's text${when}`;
+    default: return `This session read outside text${when}`;
+  }
+}
+
+/** What taint changed on one card (Luna 1b); a card taint changed nothing on gets no line. */
+export type TaintCardChange = 'always' | 'read' | 'check';
+const CHANGE_WORDS: Readonly<Record<TaintCardChange, string>> = Object.freeze({ read: 'this read asks first', check: 'this check asks first', always: 'Always takes Touch ID or your password' });
+
+/** Luna 1b: `<cause sentence>, so <what changed>.` (one or two changes joined by " and "), or null when nothing changed. */
+export function taintCardLine(t: SessionTaint | null, changes: readonly TaintCardChange[]): string | null {
+  if (!t || !changes.length) return null;
+  const order: TaintCardChange[] = ['read', 'check', 'always'];
+  const words = order.filter((c) => changes.includes(c)).map((c) => CHANGE_WORDS[c]);
+  return `${taintCauseSentence(t)}, so ${words.join(' and ')}.`;
+}
+
+/** The card's display block with the taint line as the node right after its title (Luna 1b: under the title). */
+export function withTaintLine<B extends Record<string, unknown>>(block: B, line: string): B {
+  const kids = Array.isArray(block.children) ? (block.children as unknown[]) : [];
+  return { ...block, children: [...kids.slice(0, 1), { type: 'Text', text: line }, ...kids.slice(1)] };
+}

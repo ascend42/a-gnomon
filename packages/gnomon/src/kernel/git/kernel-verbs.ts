@@ -65,6 +65,8 @@ export interface VerbSession {
    * inherited). Absent ⇒ clean. gnomon_check refuses its auto pass on a tainted session.
    */
   tainted?: boolean;
+  /** #session-taint (Luna 8.2.4 1b): the first cause and when, for the card line a tainted check card carries */
+  taint?: { cause: string; at: string } | null;
   /** Aegis M2: this session's profile carries the kernel-worktree denies (darwin kernelWorktrees); else no worktree verb */
   worktreesGuarded: boolean;
   /** slice C1 (Aegis H1): a local-model session's brokered call: no Always rule, no auto pass, always the verb's card */

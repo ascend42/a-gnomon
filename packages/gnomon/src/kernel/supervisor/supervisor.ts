@@ -138,7 +138,7 @@ import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRef
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
 import { ruleRepoKeysOf } from './repo-identity.js';
-import { markTaint, resultTaints, taintCauseOf, type SessionTaint } from './taint.js';
+import { markTaint, resultTaints, taintCardLine, taintCauseOf, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
@@ -1900,7 +1900,7 @@ export class SessionSupervisor {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
     const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, worktreesGuarded: this.#platform === 'darwin', work };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: s.taint, worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -2055,7 +2055,8 @@ export class SessionSupervisor {
       }
     };
     let ref: string | null = null;
-    if (mode !== 'manual' && loopBy === null && s.taint === null && plan.cardKind === 'permission') {
+    // Luna 1b: on a tainted session the passes are still evaluated, only so the card can say "this read asks first"
+    if (mode !== 'manual' && loopBy === null && plan.cardKind === 'permission') {
       if (firstPartyReadPass(ev.toolName, ev.input, firstParty())) ref = FIRST_PARTY_READ_MODE_REF;
       else if (['Read', 'Glob', 'Grep'].includes(ev.toolName)) {
         let roots: readonly string[] = [];
@@ -2067,6 +2068,9 @@ export class SessionSupervisor {
         if (outsideReadPass(ev.toolName, ev.input, { home: this.#userHome(), repoRoots: roots, ...(s.env.PATH !== undefined ? { pathEnv: s.env.PATH } : {}) })) ref = OUTSIDE_READ_MODE_REF;
       }
     }
+    // ^session-taint-clamp: a tainted session gets neither pass; the card says the read asks first (Luna 1b)
+    const taintRead = s.taint !== null && ref !== null;
+    if (s.taint !== null) ref = null;
     // ^loop-origin-clamp: behind mayAuto like every other pass (loopBy is already null here; the clamp stays the gate)
     if (ref !== null && mayAuto(ref) && b && typeof b.auto === 'function') {
       let logged = false;
@@ -2134,6 +2138,11 @@ export class SessionSupervisor {
         /* a failed suspension never blocks the card */
       }
     }
+    // Luna 1b: the kernel's taint line, only on a card taint changed (an outside or Paradigm read that would have
+    // passed, or an Always offer that is now fresh); a loop session's Always was fresh anyway
+    const taintChanges: TaintCardChange[] = [...(taintRead ? (['read'] as const) : []), ...(s.taint !== null && loopBy === null && plan.cardKind === 'permission' && (plan.decisions as readonly string[]).includes('always') ? (['always'] as const) : [])];
+    const taintLine = plan.cardKind === 'permission' ? taintCardLine(s.taint, taintChanges) : null;
+    const carded = taintLine ? { ...raised, lines: [raised.lines[0] ?? '', taintLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, taintLine) } : raised;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -2153,7 +2162,7 @@ export class SessionSupervisor {
         }
       : {};
     try {
-      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: raised.detail, lines: raised.lines, block: raised.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && (loopBy !== null || s.taint !== null) ? { alwaysFresh: true } : {}) });
+      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: carded.detail, lines: carded.lines, block: carded.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && (loopBy !== null || s.taint !== null) ? { alwaysFresh: true } : {}) });
       cardId = card.cardId;
     } catch {
       await this.#respond(s, requestId, 'deny'); // a raise that throws ⇒ deny

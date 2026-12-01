@@ -757,7 +757,13 @@ components:
       is set and status carries tainted{cause, at}. local-session.ts writes
       the same row for local-tool-result and skill-template (#taintLocal).
       Unchanged: read-only Bash, one-off cards, auto-edits, learned rules,
-      the cached unlock.
+      the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
+      table, local HH:MM) and taintCardLine put "<cause>, so <what
+      changed>." under the title (withTaintLine) of a permission card taint
+      changed: an outside or Paradigm read that would have passed ("this
+      read asks first") or an Always offer now fresh ("Always takes Touch
+      ID or your password"); a contained-check card says "this check asks
+      first". A card taint changed nothing on gets no line.
     path: src/kernel/supervisor/taint.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -766,6 +772,7 @@ components:
     tests:
       - test/session-taint.test.ts
       - test/session-taint-session.test.ts
+      - test/luna-824-kernel-wording.test.ts
       - test/always-standing-rules.test.ts
   auto-work:
     description: >-
@@ -821,14 +828,18 @@ components:
       (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
       (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
       offered family ⇒ deny naming gnomon_check, why auto-work-steer).
-      status.autoWork{available, families, npx, modeRefs}. Wording of the
-      tool description, steer line and cards is a PLACEHOLDER (Luna).
+      status.autoWork{available, families, npx, modeRefs}. Wording is
+      Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
+      the gnomon_check JSON; checkCardLines (title "Allow contained check
+      …", the contained k-line, the why-it-asks line, or the taint line);
+      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more").
     path: src/kernel/supervisor/work-check-verb.ts
     type: module
     gates: ['^auto-work-gate']
     signals: ['!work.check', '!auto-work.suspended', '!auto-work.resumed']
     tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
     tests:
+      - test/luna-824-kernel-wording.test.ts
       - test/auto-work-session.test.ts
   prefix-policy:
     description: >-

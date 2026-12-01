@@ -293,7 +293,7 @@ describe('G-AWK-11: the auto-work mode', () => {
     const n = r.prompts.length;
     await r.approve(out.cardId, 'allow');
     expect(r.prompts.length).toBe(n + 1);
-    expect(r.prompts.at(-1)).toContain('auto-edits → auto-work');
+    expect(r.prompts.at(-1)).toContain('to auto-work');
     expect(r.kinds('approval.mode.set').at(-1)).toMatchObject({ from: 'auto-edits', to: 'auto-work', presence: 'fresh' });
     expect(r.control.view(HSID_A, REPO).effective).toBe('auto-work');
     // the standing tuple: a loosen-to-auto-work card maps onto mode.loosen:auto-work, repo-scoped

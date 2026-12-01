@@ -107,6 +107,9 @@ export function ceilingOf(level: StrictnessLevel | null): RunMode {
  * 8.2.4 F2: the one loosening step into auto-work is from auto-edits (a FRESH strictness card; a standing grant on
  * mode.loosen:auto-work may cover it). Any other jump into auto-work goes through auto-edits first.
  */
+/** Luna 8.2.4 §2: the strictness card's line for entering auto-work. */
+export const AUTO_WORK_LOOSEN_LINE = 'tests, builds, lint and type checks would run with no card, contained: no network, no changes to package.json or other protected files';
+
 export function autoWorkStepRefusal(from: RunMode, to: RunMode): string | null {
   if (to !== 'auto-work' || from === 'auto-work' || from === 'auto-edits') return null;
   return `auto-work is entered from auto-edits only: loosen to auto-edits first (now ${from})`;
@@ -509,7 +512,7 @@ export class RunModeControl {
     const where = scope.hsid ? `session ${SHORT(scope.hsid)}${sc ? ` (${sc.cwd})` : ''}` : `repo ${SHORT(scope.repo)}`;
     const what =
       to === 'auto-work'
-        ? 'auto-work: everything auto-edits passes, plus contained checks (gnomon_check: tests, builds, lint, typecheck) run with no card inside a sandbox with no network and no secrets; each logged approval.auto. Bash still asks'
+        ? AUTO_WORK_LOOSEN_LINE
         : to === 'auto-edits'
         ? 'auto-edits: Edit / Write / MultiEdit / NotebookEdit inside the session\'s own folder pass with no card (each logged approval.auto); Bash, network, edits outside it and gate-class paths (.claude, CLAUDE*.md, .git, package.json, …) still ask'
         : `ask: write and exec tools raise a permission card each time${this.#editRuleOf(scope.repo) ? ' (edits allowed by rule: an "edits in this repo" Always rule stands; revoke it in Rules)' : ''}`;
@@ -519,7 +522,8 @@ export class RunModeControl {
       ...(scope.hsid ? { hsid: scope.hsid } : {}),
       attended: true,
       detail: { op: 'mode.loosen', scope: { repo: scope.repo, hsid: scope.hsid }, from, to, connId: asker.connId },
-      lines: [`Loosen run mode: ${where} ${from} → ${to}`, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, `Allow needs Touch ID; deny or no answer keeps ${from}`],
+      // Luna 8.2.4 §2: entering auto-work is titled by its folder; the presence line stays
+      lines: to === 'auto-work' ? [`Loosen ${scope.hsid && sc ? sc.cwd : SHORT(scope.repo)} to auto-work`, what, `Allow needs Touch ID; deny or no answer keeps ${from}`] : [`Loosen run mode: ${where} ${from} → ${to}`, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, `Allow needs Touch ID; deny or no answer keeps ${from}`],
       decisions: ['allow', 'deny'],
       timeoutMs: this.#d.timeoutMs ?? LOOSEN_TIMEOUT_MS,
       effect: async (decision, ctx) => {
