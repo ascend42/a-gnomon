@@ -1,0 +1,93 @@
+/**
+ * #gui-session-flags + #gui run-mode control, 8.2.4 GUI chunk (Luna's brief §2 and §4; founder T2, T3): auto-work in
+ * the run mode menu (never in ⇧Tab), T3's disabled reasons, a standing grant's note, the palette, the paused key's
+ * words, the Resume row and the transcript notes.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { GUI_COMMANDS } from '../src/core/commands.js';
+import { FF_COPY } from '../src/core/folder-field.js';
+import { AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, homeShaped, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
+import { autoWorkPausedOf, cutPaths, pausedNote, RESUMED_NOTE, resumeRow } from '../src/core/session-flags.js';
+import { chatItems, type Row } from '../src/core/store.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HSID = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
+const KERNEL = 'p:0123abcd/kernel';
+const view = (s: Partial<SessionModeView> = {}): SessionModeView => ({ hsid: HSID, repo: `sha256:${'a'.repeat(64)}`, cwd: '/Users/me/code/app', chosen: 'auto-edits', source: 'repo', repoMode: 'auto-edits', ceiling: 'auto-work', effective: 'auto-edits', level: 'L0', pendingCardId: null, ...s });
+
+describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
+  it('is the fourth entry when the kernel offers it, with MODE_HELP and its Touch ID note; never in the ⇧Tab cycle', () => {
+    const m = menuEntries(view(), 'repo', { autoWork: autoWorkOffer(view(), true) });
+    expect(m.map((e) => e.mode)).toEqual(['manual', 'ask', 'auto-edits', 'auto-work']);
+    expect(m[3]).toMatchObject({ disabled: false, note: `${MODE_HELP['auto-work']} · needs Touch ID` });
+    expect(MODE_HELP['auto-work']).toBe('as auto-edits, and tests, builds, lint and type checks run with no card · contained: no network, can’t change package.json or other protected files');
+    for (const x of ['manual', 'ask', 'auto-edits'] as const) expect(nextRunMode(x)).not.toBe('auto-work');
+  });
+  it('today’s standing grant on mode.loosen:auto-work says so instead of Touch ID', () => {
+    const m = menuEntries(view(), 'repo', { autoWork: { kind: 'shown' }, grantCovers: new Set(['mode.loosen:auto-work']) });
+    expect(m[3]!.note).toBe(`${MODE_HELP['auto-work']} · ${GRANT_COVERS}`);
+  });
+  it('the current mode reads as MODE_HELP', () => {
+    const v = view({ chosen: 'auto-work', repoMode: 'auto-work', effective: 'auto-work' });
+    expect(menuEntries(v, 'repo', { autoWork: { kind: 'shown' } })[3]).toMatchObject({ current: true, note: MODE_HELP['auto-work'] });
+  });
+  it('T3 (one isolated branch): hidden when the kernel does not offer it; on macOS disabled with its reason above L0 or at home', () => {
+    expect(T3_DISABLED_WITH_REASON).toBe(true);
+    expect(autoWorkOffer(view(), false)).toEqual({ kind: 'hidden' });
+    expect(menuEntries(view({ ceiling: 'auto-work' }), 'repo', { autoWork: { kind: 'hidden' } }).map((e) => e.mode)).not.toContain('auto-work');
+    expect(autoWorkOffer(view({ level: 'L1', ceiling: 'auto-edits' }), true)).toEqual({ kind: 'disabled', note: 'only at strictness L0 · this folder is at L1' });
+    expect(autoWorkOffer(view({ cwd: '/Users/me' }), true)).toEqual({ kind: 'disabled', note: AUTO_WORK_OFF_HOME });
+    const m = menuEntries(view({ level: 'L1', ceiling: 'auto-edits' }), 'repo', { autoWork: autoWorkOffer(view({ level: 'L1' }), true) });
+    expect(m[3]).toMatchObject({ mode: 'auto-work', disabled: true, note: 'only at strictness L0 · this folder is at L1' });
+    expect(homeShaped('/')).toBe(true);
+    expect(homeShaped('/Users/me/')).toBe(true);
+    expect(homeShaped('/home/me')).toBe(true);
+    expect(homeShaped('/Users/me/code')).toBe(false);
+  });
+  it('status.autoWork.available is fail safe', () => {
+    expect(autoWorkAvailable({ autoWork: { available: true } })).toBe(true);
+    expect(autoWorkAvailable({ autoWork: { available: 'yes' } })).toBe(false);
+    expect(autoWorkAvailable(null)).toBe(false);
+  });
+  it('the palette, the folder field and the repaint rows', () => {
+    expect(GUI_COMMANDS.find((c) => c.id === 'mode.repo.auto-work')?.title).toBe('Mode: auto-work (this folder) · checks run with no card');
+    expect(GUI_COMMANDS.find((c) => c.id === 'mode.auto-work')?.title).toBe('Mode: auto-work (this session only)');
+    expect(FF_COPY.homeRest).toContain('and auto-edits and auto-work are off here.');
+    for (const k of ['auto-work.suspended', 'auto-work.resumed', 'session.tainted']) expect(MODE_ROW_KINDS.has(k)).toBe(true);
+  });
+});
+
+describe('G-GAW-02: auto-work paused (Luna §4, founder T2)', () => {
+  const sus = (seq: number, paths: string[], why = 'gate-class-changed', principal = KERNEL): Row => ({ seq, kind: 'auto-work.suspended', session: HSID, principal, at: '2026-11-30T14:06:00.000Z', payload: { hsid: HSID, why, paths } });
+  const res = (seq: number): Row => ({ seq, kind: 'auto-work.resumed', session: HSID, principal: KERNEL, payload: { hsid: HSID, cardId: 'card:x' } });
+  it('paths: up to 3, then and N more', () => {
+    expect(cutPaths(['package.json'])).toBe('package.json');
+    expect(cutPaths(['package.json', 'tsconfig.json'])).toBe('package.json and tsconfig.json');
+    expect(cutPaths(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c and 2 more');
+  });
+  it('the pause is the last suspension with no resume after it; a non-kernel row is never read as one', () => {
+    expect(autoWorkPausedOf([sus(1, ['package.json'])])?.paths).toEqual(['package.json']);
+    expect(autoWorkPausedOf([sus(1, ['package.json']), res(2)])).toBeNull();
+    expect(autoWorkPausedOf([sus(1, ['package.json'], 'gate-class-changed', 'p:0123abcd/somebody')])).toBeNull();
+  });
+  it('the Resume row: name, note (an edit leads with its path), every path in title', () => {
+    const p = autoWorkPausedOf([sus(1, ['package.json', 'tsconfig.json', 'a', 'b'])])!;
+    expect(resumeRow(p)).toEqual({ name: 'resume auto-work', note: 'paused: package.json, tsconfig.json, a and 1 more changed · checks ask first until you resume · raises a card', title: 'package.json\ntsconfig.json\na\nb' });
+    expect(resumeRow(autoWorkPausedOf([sus(1, ['.claude/settings.json'], 'gate-class-edit')])!).note).toMatch(/^paused: an edit to \.claude\/settings\.json asked for a card · /);
+  });
+  it('one transcript note per pause and per resume', () => {
+    const its = chatItems([sus(1, ['package.json']), res(2)]).items.filter((i) => i.role === 'system');
+    expect(its.map((i) => i.text)).toEqual([pausedNote({ why: 'gate-class-changed', paths: ['package.json'], at: null }), RESUMED_NOTE]);
+    expect(its[0]!.text).toBe('auto-work paused: package.json changed. Contained checks ask first until you resume (run mode menu).');
+    expect(RESUMED_NOTE).toBe('auto-work resumed. Checks pass with no card again.');
+  });
+  it('the page wires the paused key, the Resume row and the menu offer', () => {
+    const app = readFileSync(path.join(ROOT, 'src/ui/app.ts'), 'utf8');
+    expect(app).toContain("'data-resume-auto-work'");
+    expect(app).toContain('autoWorkOffer(v, autoWorkAvailable(status))');
+    expect(app).toContain('PAUSED_KEY_NARROW');
+  });
+});

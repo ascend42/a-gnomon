@@ -35,7 +35,7 @@ describe('run modes: the ⇧Tab cycle and what a choice does', () => {
 
   it('the menu shows every mode, the current one marked, a loosening labelled Touch ID, a blocked one disabled with its reason', () => {
     const m = menuEntries(view({ ceiling: 'ask', level: 'L2' }));
-    expect(m.map((e) => e.mode)).toEqual(['manual', 'ask', 'auto-edits']); // 8.2.4:approvals: auto-work is not offered until the GUI chunk
+    expect(m.map((e) => e.mode)).toEqual(['manual', 'ask', 'auto-edits']); // auto-work only when the kernel offers it
     expect(menuEntries(view({ ceiling: 'auto-work', level: 'L0' })).map((e) => e.mode)).not.toContain('auto-work');
     expect(m.find((e) => e.mode === 'ask')).toMatchObject({ current: true, disabled: false });
     expect(m.find((e) => e.mode === 'auto-edits')).toMatchObject({ disabled: true, note: 'ceiling ask at L2' });
@@ -44,7 +44,7 @@ describe('run modes: the ⇧Tab cycle and what a choice does', () => {
   });
 
   it('the control reads only status.runModes; an unknown value reads as manual (fail safe), an unknown session as none', () => {
-    expect(sessionModeOf(status({}), HSID)).toEqual(view());
+    expect(sessionModeOf(status({}), HSID)).toEqual({ ...view(), cwd: '/w' }); // 8.2.4: the session's folder rides along (T3's home check)
     expect(sessionModeOf(status({ chosen: 'auto-edits', effective: 'auto-edits', source: 'session', pendingCardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ' }), HSID)).toMatchObject({ chosen: 'auto-edits', pendingCardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ' });
     expect(sessionModeOf(status({ chosen: 'yolo', effective: 'yolo' }), HSID)).toMatchObject({ chosen: 'manual', effective: 'manual' });
     expect(sessionModeOf(status({}), 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZB')).toBeNull();

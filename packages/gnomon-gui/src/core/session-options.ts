@@ -13,6 +13,7 @@
  *   - Stop and Stop and remove take no press in the sheet's first STOP_GUARD_MS (the turn strip's rule, Mika Q6).
  * Display only: nothing here is a capability; the kernel refuses what a caller may not do.
  */
+import { taintSheetRow, type SessionTaintView } from './session-flags.js';
 import { stateWord } from './store.js';
 import { sheetClock } from './clock.js';
 
@@ -81,6 +82,8 @@ export interface SheetSession {
   boardTitle: string | null;
   /** a live local session the Tools and memory drawer serves */
   tools: boolean;
+  /** #gui-session-flags (Luna 8.2.4 §1c): the session's taint, or null/absent when clean */
+  taint?: SessionTaintView | null;
 }
 
 /** The head's state: its mark, its word and its tone (fail: --fail; warn: --warn-ink). */
@@ -169,6 +172,9 @@ export function readout(s: SheetSession, now: number): ReadLine[][] {
   if (s.endpoint) how.push({ label: 'endpoint', value: s.endpoint, title: s.endpoint });
   if (s.tier !== null) how.push({ label: 'tools', value: `tier ${s.tier}` });
   if (s.live && s.runMode) how.push({ label: 'run mode', value: s.runMode });
+  // Luna §1c: `outside text` after run mode: `<noun> · <hh:mm>`, the full cause sentence in title=
+  const tr = taintSheetRow(s.taint ?? null);
+  if (tr) how.push({ label: tr.label, value: tr.value, title: tr.title });
   const when: ReadLine[] = [];
   if (s.openedAt) {
     const ran = !s.live && s.lastAt ? Date.parse(s.lastAt) - Date.parse(s.openedAt) : NaN;

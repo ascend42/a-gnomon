@@ -38,7 +38,8 @@ import { isClientRow, type EnrolState } from './voice-client.js';
 import { refusalPhrase } from './capture.js';
 import { foldOffers, OFFER_ROW_KINDS, stripOfferBlocks, type OfferBook } from './offers.js';
 import { tierOfCapabilities, type Tier, type TierSource } from './tool-tier.js';
-import { runRowOf, skillReplayName, TAINT_LINE, taintsSession, type RunWords } from './slash-runs.js';
+import { runRowOf, skillReplayName, taintsSession, type RunWords } from './slash-runs.js';
+import { pausedNote, pausedRowOf, RESUMED_NOTE, taintNote, taintRowOf } from './session-flags.js';
 import { SKILL_COPY } from './slash-menu.js';
 
 export interface Row {
@@ -591,9 +592,10 @@ const scalars = (o: Record<string, unknown>, max = 4): string[] => {
   }
   return out;
 };
-const hhmmUtc = (epochSec: number): string | null => {
+/** founder 8.2.4: the rate-limit reset in LOCAL time (core/clock.ts localHm), no " UTC" */
+const resetHm = (epochSec: number): string | null => {
   const d = new Date(epochSec * 1000);
-  return Number.isNaN(d.getTime()) ? null : `${d.toISOString().slice(11, 16)} UTC`;
+  return Number.isNaN(d.getTime()) ? null : localHm(d.toISOString()) || null;
 };
 
 /** a claude-code `system` line: its subtype and the fields that say which one it is */
@@ -725,7 +727,7 @@ export function turnEventSummary(line: string, type: string | null): string {
   if (m && t === 'rate_limit_event') {
     const i = objOf(m.rate_limit_info) ?? {};
     const at = num(i.resetsAt);
-    return join('rate limit', field(i.status, 30), field(i.rateLimitType, 30), at !== null && hhmmUtc(at) && `resets ${hhmmUtc(at)}`, i.isUsingOverage === true && 'using overage');
+    return join('rate limit', field(i.status, 30), field(i.rateLimitType, 30), at !== null && resetHm(at) && `resets ${resetHm(at)}`, i.isUsingOverage === true && 'using overage');
   }
   if (m && t === 'stream_event') {
     const s = streamSummary(m);
@@ -1419,6 +1421,7 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
   const unclaimedRuns: Array<{ server: string; tool: string }> = [];
   // C6'b2-2: the injection pause is said ONCE, where the session first took in a sent result or skill text
   let taintNoted = false;
+  const hasTaintRow = rows.some((r) => taintRowOf(r) !== null);
   for (const r of rows) {
     const p = objOf(r.payload);
     if (r.kind === 'voice.turn.agent' && p?.source === 'kernel-speakable' && typeof r.principal === 'string' && /^p:[0-9a-z]{8}\/kernel$/.test(r.principal) && typeof p.turnSeq === 'number' && Array.isArray(p.items)) {
@@ -1639,9 +1642,23 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
       }
       continue;
     }
-    if (!taintNoted && taintsSession(r)) {
+    // Luna 8.2.4 §1d: ONE taint note, where the session first took in outside text (the kernel's session.tainted row,
+    // both lanes); a log from before that row still notes the local injection pause at its first sent result or skill
+    const tainted = taintRowOf(r) ?? (!hasTaintRow && taintsSession(r) ? { cause: r.kind === 'skill.run' ? 'skill-template' : 'local-tool-result', at: r.at ?? null } : null);
+    if (tainted && !taintNoted) {
       taintNoted = true;
-      push(r, 0, { role: 'system', text: TAINT_LINE });
+      push(r, 0, { role: 'system', text: taintNote(tainted) });
+      continue;
+    }
+    if (taintRowOf(r)) continue; // a later cause: the session already has its note
+    // Luna 8.2.4 §4: one note per auto-work pause and one per resume
+    const paused = pausedRowOf(r);
+    if (paused) {
+      push(r, 0, { role: 'system', text: pausedNote(paused) });
+      continue;
+    }
+    if (r.kind === 'auto-work.resumed' && (r.principal === undefined || /^p:[0-9a-z]{8}\/kernel$/.test(r.principal))) {
+      push(r, 0, { role: 'system', text: RESUMED_NOTE });
       continue;
     }
     if (r.kind === 'tool.brokered') {

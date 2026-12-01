@@ -78,7 +78,7 @@ export const FF_COPY = Object.freeze({
   checking: 'checking…',
   notAbsolute: '✕ Start the path with / or ~/',
   homeLead: '◆ This is your home folder.',
-  homeRest: ' A session here can read every project in it, and auto-edits is off here. Choose a project folder inside it if you can.',
+  homeRest: ' A session here can read every project in it, and auto-edits and auto-work are off here. Choose a project folder inside it if you can.',
   hint: 'Suggested by `gnomon` in a terminal: check it, then Open.',
   noChooser: "This kernel can't open the macOS folder chooser here. Type a full path, or pick a recent folder.",
   fromTerminal: 'from terminal',

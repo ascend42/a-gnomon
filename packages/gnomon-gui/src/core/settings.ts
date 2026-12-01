@@ -21,7 +21,7 @@ import { clickApprovalRows, clickApprovalsOf } from './click-approvals.js';
 import type { FolderFieldView } from './folder-field.js';
 import { CLIENT_API_ID, type VoicePreset } from '@a-company/gnomon-contracts';
 import { GUI_COMMANDS, PRESETS, WORKSHOP_PLACES, resolveMotion, resolveTheme, type Layout, type ThemeChoice } from './commands.js';
-import { defaultScope, MODE_HELP, planFor, RUN_MODES, type SessionModeView } from './modes.js';
+import { defaultScope, MODE_HELP, planFor, RUN_MODES, type AutoWorkOffer, type SessionModeView } from './modes.js';
 import { isKernelPrincipal, standingStatusOf, STANDING_TUPLE_TEXT } from './standing.js';
 import { clientBusy, clientOf } from './voice-client.js';
 import { canAttach, voiceStatusOf } from './voice.js';
@@ -208,6 +208,10 @@ export interface SettingsInput {
   status: Record<string, unknown> | null;
   /** the focused session's run mode (status.runModes), or null */
   mode: SessionModeView | null;
+  /** #wrapper-identity (Luna 8.2.4 §5): the latest wrapper.identity{why}, or null */
+  identityWhy?: string | null;
+  /** 8.2.4: whether auto-work is offered here (modes.ts autoWorkOffer; absent ⇒ hidden, as in the run mode menu) */
+  autoWork?: AutoWorkOffer;
   /** the page's voice preset (core/voice-presets.ts), for the rung readout on an older kernel; absent = dictate */
   voicePreset?: VoicePreset;
   /** #gui-model-picker: the focused session's model text (core/model-picker.ts sessionModelText); absent = no row */
@@ -321,9 +325,11 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
       kind: 'choice',
       id: 'folder-mode',
       label: `Run mode · this folder (${short(m.repo, 16)})`,
-      options: RUN_MODES.map((mode) => {
+      // 8.2.4 (Luna §2, T3): auto-work as the run mode menu shows it: hidden unless offered, disabled with its reason
+      options: RUN_MODES.filter((mode) => mode !== 'auto-work' || (i.autoWork ?? { kind: 'hidden' }).kind !== 'hidden' || m.repoMode === 'auto-work').map((mode) => {
         const p = planFor(m, mode, 'repo');
-        return { run: `mode.repo.${mode}`, label: mode, current: p.kind === 'same', disabled: p.kind === 'blocked', note: p.kind === 'blocked' ? p.reason : p.kind === 'loosen' ? `${MODE_HELP[mode]} · needs Touch ID` : MODE_HELP[mode] };
+        const off = mode === 'auto-work' && i.autoWork?.kind === 'disabled' && p.kind !== 'same' ? i.autoWork.note : null;
+        return { run: `mode.repo.${mode}`, label: mode, current: p.kind === 'same', disabled: off !== null || p.kind === 'blocked', note: off ?? (p.kind === 'blocked' ? p.reason : p.kind === 'loosen' ? `${MODE_HELP[mode]} · needs Touch ID` : MODE_HELP[mode]) };
       }),
       note: own ? `this session runs its own mode (${m.chosen}); the folder’s applies to new sessions here` : `new sessions in this folder start in it${m.source === 'config' ? ' · now the signed default' : ''}`,
     });
@@ -346,7 +352,7 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
     });
   else permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: st.pendingCardId ? 'waiting on its card in the stack' : 'off', how: st.pendingCardId ? 'Decide its grant card in the stack.' : 'Offered as “Let Gnomon handle these today” at the first card of the day that needs your password.' });
   // S4 (#gui-click-approvals): the Touch ID switch and this launch's click unlock (status.clickApprovals only)
-  permissions.push(...clickApprovalRows(clickApprovalsOf(s)));
+  permissions.push(...clickApprovalRows(clickApprovalsOf(s, i.identityWhy ?? null)));
   const u = i.unlock;
   permissions.push({
     kind: 'readonly',

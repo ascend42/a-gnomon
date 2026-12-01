@@ -56,8 +56,8 @@ import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
-import { isKernelPrincipal, kernelPrincipalOf, revokeRequest } from '../core/standing.js';
-import { defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
+import { isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
+import { autoWorkAvailable, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
@@ -84,7 +84,8 @@ import { mountBoardDock } from './board-dock.js';
 import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
-import { armNeeded, CLICK_RUNS, clickApprovalsOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
+import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip } from '../core/session-flags.js';
+import { armNeeded, CLICK_RUNS, clickApprovalsOf, identityWhyOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
 import { showArmToast } from './click-arm.js';
 import { hhmm, loopsOff, cardLoopOf, choicePath, loopCardTitle, leafMeta, loopAlerts, loopRowToast, loopsOf, loopsWord, pauseAllText, PAUSE_ALL_REQUEST, trustSlip } from '../core/loops.js';
 import { canAttach, cardNoticeStep, escStopsSpeaking, isVoiceWidenCard, SPEAK_POLL_MS, SPEAK_WATCH_MS, speakPollWanted, stopSpeakingShown, planVoice, sessionName, voiceRefusalNote, voiceRequest, voiceStatusOf, type VoiceState } from '../core/voice.js';
@@ -1203,7 +1204,7 @@ function sheetModel(hsid: string): SheetSession | null {
     hsid, title: sessionTitle(s), fullTitle: sessionFullTitle(s), project: s.repo && s.repo !== UNSCOPED ? s.repo : 'unscoped', hue: groupHue(s.repo ?? UNSCOPED, (g?.sessions ?? [s]).filter((x) => !store.isHidden(x.hsid))),
     state: s.state, live, backend: s.backend, hidden: store.isHidden(hsid), orphanMaybeRunning: s.orphanMaybeRunning === true, stopping: live && isStopping(hsid),
     cwd: s.cwd ?? null, worktree: s.worktree ?? null, branch: s.branch ?? null, model: sessionModelOf(store.transcript(hsid))?.model ?? null, endpoint: s.endpoint ?? null, tier: s.tier?.tier ?? null,
-    runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, openedAt: s.openedAt ?? null, lastAt: s.lastAt ?? null, turns: s.turns ?? 0, usage: sessionUsageOf(status, hsid),
+    runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, openedAt: s.openedAt ?? null, lastAt: s.lastAt ?? null, turns: s.turns ?? 0, usage: sessionUsageOf(status, hsid), taint: sessionTaintOf(status, hsid, store.transcript(hsid)),
     boardTitle: listing?.title ?? null, tools: live && s.backend === 'local' && !!toolsSessionOf(hsid),
   };
 }
@@ -2187,10 +2188,12 @@ const settings = mountSettings(document, {
       layout,
       status,
       mode: currentMode(),
+      ...(currentMode() ? { autoWork: autoWorkOffer(currentMode()!, autoWorkAvailable(status)) } : {}),
       voicePreset,
       sessionModel: sessionModelText(focused ? sessionModelOf(store.transcript(focused)) : null),
       connection: session && client ? { principal: session.principal, connId: session.connId, surface: SURFACE, clientApiDrift: session.clientApiDrift } : null,
       gui: GUI_CLIENT,
+      identityWhy: identityWhyOf(store.kernelFeed),
       unlock: unlockSeenOf(store.kernelFeed, session?.connId ?? null, kernelPrincipalOf(session?.principal)),
       local: { ui: localModel.ui(), loopsUsing: loopsUsingLocal() },
       rules: rulesBlock(rulesStatusOf(status), rulesUi, (hsid) => sessionName(hsid) || null),
@@ -3757,20 +3760,40 @@ function syncMicMeter(): void {
 
 
 const currentMode = () => sessionModeOf(status, focused);
+/** #gui-session-flags (Luna 8.2.4 §4): the focused session's auto-work pause, from its kernel rows */
+const focusedPaused = () => (focused ? autoWorkPausedOf(store.transcript(focused)) : null);
+
+/**
+ * #gui-session-flags (Luna 8.2.4 §1a, founder T1): the `outside text` chip after `run mode ▾`. Kernel-owned (no preset
+ * or mod hides it), plain (not amber: taint raises protection); its words are in title= and the sr-only tail.
+ */
+function paintTaintChip(): void {
+  const c = taintChip(focused ? sessionTaintOf(status, focused, store.transcript(focused)) : null);
+  const el = $('taint-chip');
+  el.hidden = !c;
+  el.title = c?.title ?? '';
+  put($('taint-chip-sr'), c ? ` · ${c.title}` : '');
+}
 
 function paintMode(): void {
+  paintTaintChip();
   const v = currentMode();
   const btn = $('mode-btn');
   btn.hidden = !focused || !v; // the kernel feed and an exited session have no mode to set
   const chip = modeChip(v);
   const at = chip.indexOf(EDITS_BY_RULE_CHIP);
-  if (at < 0) put(btn, chip);
+  // Luna §4 (founder T2): `auto-work · paused ▾`; ≤1040px `auto-work ‖ ▾`, its words in the title and the name
+  const pausedAt = v?.effective === 'auto-work' && focusedPaused() ? chip.lastIndexOf(' ▾') : -1;
+  if (pausedAt >= 0) {
+    clear(btn);
+    btn.append(chip.slice(0, pausedAt), h(doc, 'span', { class: 'mb-full' }, PAUSED_KEY) as unknown as Node, h(doc, 'span', { class: 'mb-narrow' }, h(doc, 'span', { 'aria-hidden': 'true' }, PAUSED_KEY_NARROW), h(doc, 'span', { class: 'sr-only' }, PAUSED_KEY_NARROW_NAME)) as unknown as Node, chip.slice(pausedAt));
+  } else if (at < 0) put(btn, chip);
   else {
     // the rule words in two forms; CSS shows one (≤1040px: the narrow one), so the name always matches what is seen
     clear(btn);
     btn.append(chip.slice(0, at), h(doc, 'span', { class: 'mb-full' }, EDITS_BY_RULE_CHIP) as unknown as Node, h(doc, 'span', { class: 'mb-narrow' }, h(doc, 'span', { 'aria-hidden': 'true' }, EDITS_BY_RULE_NARROW), h(doc, 'span', { class: 'sr-only' }, EDITS_BY_RULE_NARROW_NAME)) as unknown as Node, chip.slice(at + EDITS_BY_RULE_CHIP.length));
   }
-  btn.title = `Run mode: ${modeLabel(v).replace(/ ▾$/, '')} (kernel-owned; ⇧Tab in the composer cycles it)`;
+  btn.title = `Run mode: ${modeLabel(v).replace(/ ▾$/, '')}${pausedAt >= 0 ? PAUSED_KEY : ''} (kernel-owned; ⇧Tab in the composer cycles it)`;
   btn.className = `key quiet mode-btn kernel-owned${v ? ` mode-${v.effective}` : ''}`;
   const to = focused ? `to ${focused.slice(-10)}${v ? ` · mode ${v.effective} · ⇧Tab cycles` : ''}` : 'no session focused';
   put($('composer-mode'), to);
@@ -3785,8 +3808,17 @@ function paintModeMenu(): void {
   const v = currentMode();
   if (!v) return closeModeMenu();
   const sc = scopeEntries(v); // F2: the choices apply to this folder by default; the other scope is the secondary entry
+  // Luna §4 (founder T2): a paused auto-work's Resume is the menu's top row, above the modes
+  const paused = v.effective === 'auto-work' ? focusedPaused() : null;
+  if (paused) {
+    const r = resumeRow(paused);
+    const busy = resumeBusy === focused;
+    menu.appendChild(h(doc, 'button', { class: 'mode-item', type: 'button', role: 'menuitem', 'data-resume-auto-work': '', title: r.title, 'aria-disabled': String(busy) }, h(doc, 'span', { class: 'mode-name' }, r.name), h(doc, 'span', { class: 'mode-note' }, busy ? RESUME_ROW_BUSY : r.note)) as unknown as Node);
+  }
   menu.appendChild(h(doc, 'div', { class: 'mode-note mode-scope-head' }, sc.heading) as unknown as Node);
-  for (const e of menuEntries(v)) {
+  const st = standingStatusOf(status);
+  const covers = new Set(st.active.filter((g) => !v.repo || g.repos.length === 0 || g.repos.includes(v.repo)).flatMap((g) => g.tuples));
+  for (const e of menuEntries(v, defaultScope(v), { autoWork: autoWorkOffer(v, autoWorkAvailable(status)), grantCovers: covers })) {
     const b = h(doc, 'button', { class: `mode-item${e.current ? ' current' : ''}`, type: 'button', role: 'menuitem', 'data-mode': e.mode, 'aria-disabled': String(e.disabled) }, h(doc, 'span', { class: 'mode-name' }, e.mode), h(doc, 'span', { class: 'mode-note' }, e.note)) as unknown as HTMLButtonElement;
     b.disabled = e.disabled;
     menu.appendChild(b);
@@ -3862,6 +3894,33 @@ async function setMode(to: RunMode, scope: ModeScope, trusted: boolean): Promise
     await refreshStatus();
   }
 }
+
+/**
+ * Luna §4: Resume from the run mode menu. The kernel raised ONE Resume card when it paused; this trusted gesture
+ * decides it `allow` (the kernel re-snapshots the protected files and writes auto-work.resumed). Busy while it waits.
+ */
+let resumeBusy: string | null = null;
+async function resumeAutoWork(trusted: boolean): Promise<void> {
+  if (!trusted || !focused || resumeBusy === focused) return;
+  if (!client) return notice('not connected: auto-work stays paused', 'fail', { source: 'run-mode' });
+  const hsid = focused;
+  const card = store.stack().find((c) => c.hsid === hsid && objDetail(c.card).op === 'auto-work.resume');
+  if (!card) return notice('auto-work stays paused: its Resume card is not in the stack yet', 'fail', { source: 'run-mode' });
+  resumeBusy = hsid;
+  paintModeMenu();
+  try {
+    await client.call('approve', { cardId: card.cardId, decision: 'allow' });
+    notice(null, 'info', { source: 'run-mode' });
+  } catch (err) {
+    notice(err instanceof RpcError ? `auto-work stays paused: ${refusalText(err.refusal)}` : 'auto-work stays paused', 'fail', { source: 'run-mode' });
+  } finally {
+    resumeBusy = null;
+    closeModeMenu();
+    $('mode-btn').focus();
+    await refreshStatus();
+  }
+}
+const objDetail = (card: Record<string, unknown>): Record<string, unknown> => (card.detail && typeof card.detail === 'object' ? (card.detail as Record<string, unknown>) : {});
 
 /** ⇧Tab: the next mode in the cycle, skipping one the ceiling does not allow. */
 function cycleMode(trusted: boolean): void {
@@ -5066,8 +5125,9 @@ function wire(): void {
   $('new-session').addEventListener('click', (e) => run('session.new', e.isTrusted));
   $('mode-btn').addEventListener('click', () => ($('mode-menu').hidden ? openModeMenu() : closeModeMenu()));
   $('mode-menu').addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules]') as HTMLButtonElement | null;
+    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules], [data-resume-auto-work]') as HTMLButtonElement | null;
     if (!b || b.disabled) return;
+    if (b.dataset.resumeAutoWork !== undefined) return void resumeAutoWork(e.isTrusted);
     if (b.dataset.openRules !== undefined) {
       closeModeMenu();
       return settings.open('rules');

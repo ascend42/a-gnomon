@@ -52,6 +52,7 @@ import {
 import { ASK_COPY, askedOf, canSend, rateWaitSecs, RUN_COPY, runReducer, runWords, SEND_COPY, settledDecisionOf, startRun, type RunEvent, type RunView, type RunWords } from '../core/slash-runs.js';
 import { capabilitiesOf, type Capabilities } from '../core/tools-drawer.js';
 import { trapTab } from './tier-picker.js';
+import { localHm } from '../core/clock.js';
 
 interface RowLike {
   kind: string;
@@ -608,7 +609,7 @@ export function renderRunRow(doc: MiniDoc, w: RunWords, o: { key: string | null;
     doc,
     'div',
     { class: `trow role-run${w.tone === 'fail' ? ' fail' : w.tone === 'quiet' ? ' quiet' : ''}`, ...(k ? { 'data-run': k } : {}) },
-    h(doc, 'div', { class: 'who' }, h(doc, 'span', { class: 'run-head' }, w.head), h(doc, 'span', { class: 't' }, o.at.slice(11, 16))),
+    h(doc, 'div', { class: 'who' }, h(doc, 'span', { class: 'run-head' }, w.head), h(doc, 'span', { class: 't' }, localHm(o.at))),
     state,
     w.next ? h(doc, 'div', { class: 'run-next' }, `next: ${w.next}`) : null,
     w.key === 'decide' && k ? h(doc, 'div', { class: 'run-keys' }, h(doc, 'button', { class: 'key quiet', type: 'button', 'data-run-act': 'decide', 'data-run-key': k }, RUN_COPY.decide)) : null,

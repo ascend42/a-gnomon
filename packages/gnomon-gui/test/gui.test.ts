@@ -19,6 +19,7 @@ import { keyIdOfSpki, newClientNonce, verifyServerSig } from '../src/core/server
 import { Follow, INTENT_MS, isAtBottom, ScrollIntent, scrollEvent } from '../src/core/follow.js';
 import { chatItems, foldRaw, GuiStore, rawFoldKey, rowDetail, rowOf, rowSummary, toolSummary, turnEventSummary, type Row } from '../src/core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../src/core/virtual.js';
+import { localHm } from '../src/core/clock.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(ROOT, '..', '..');
@@ -414,7 +415,7 @@ describe('store: sessions, transcript, decision stack (G-GUI-09)', () => {
   it('tool results, rate limits, stream partials, control messages and results say what they are', () => {
     expect(turnEventSummary(L({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_01KMUkLJBQBaLTUaKuuTdsqK', is_error: true, content: 'denied: outside the sandbox' }] } }), 'user')).toBe('user · tool result · for KuuTdsqK · error · 27 chars');
     expect(turnEventSummary(L({ type: 'user', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: 'fix the\ntotals' }] } }), 'user')).toBe('user · message (replay) · fix the totals');
-    expect(turnEventSummary(L({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1792561800, rateLimitType: 'five_hour', isUsingOverage: false } }), null)).toBe('rate limit · allowed · five_hour · resets 05:50 UTC');
+    expect(turnEventSummary(L({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1792561800, rateLimitType: 'five_hour', isUsingOverage: false } }), null)).toBe(`rate limit · allowed · five_hour · resets ${localHm(new Date(1792561800 * 1000).toISOString())}`); // founder 8.2.4: local time, no UTC
     const se = (event: unknown): string => turnEventSummary(L({ type: 'stream_event', event }), null);
     expect(se({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'voice path.' } })).toBe('stream · block 1 · text · “voice path.”');
     expect(se({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'private', estimated_tokens: 12 } })).toBe('stream · block 0 · thinking · ~12 tokens');

@@ -50,8 +50,9 @@ describe('standing feed: the once-a-day offer', () => {
     expect(dayKey(new Date(2026, 9, 20, 23, 59))).toBe('2026-10-20');
   });
   it('the requests: every tuple for the focused repo; revoke by grantId', () => {
-    // 8.2.4:approvals: mode.loosen:auto-work is a contract value only; the GUI does not ask for it until auto-work is offered
-    expect(grantRequest(REPO)).toEqual({ kind: 'request.grant.standing', payload: { tuples: STANDING_TUPLES.filter((t) => t !== 'mode.loosen:auto-work'), repos: [REPO] } });
+    // 8.2.4 GUI chunk: auto-work is in the run mode menu, so the grant covers mode.loosen:auto-work too
+    expect(grantRequest(REPO)).toEqual({ kind: 'request.grant.standing', payload: { tuples: [...STANDING_TUPLES], repos: [REPO] } });
+    expect(grantRequest(REPO).payload.tuples).toContain('mode.loosen:auto-work');
     expect(grantRequest(null).payload.repos).toEqual([]);
     expect(revokeRequest(G)).toEqual({ kind: 'request.grant.standing.revoke', payload: { grantId: G } });
   });

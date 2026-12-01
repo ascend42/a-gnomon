@@ -90,9 +90,12 @@ export const GUI_COMMANDS: readonly Command[] = Object.freeze([
   { id: 'mode.repo.manual', title: 'Mode: manual (this folder) · writes and commands wait on a plan' },
   { id: 'mode.repo.ask', title: 'Mode: ask (this folder) · every write and command asks' },
   { id: 'mode.repo.auto-edits', title: 'Mode: auto-edits (this folder) · edits in this folder pass', keys: '⇧Tab cycles' },
+  // Luna 8.2.4 §2: auto-work (never in the ⇧Tab cycle; the kernel refuses it where it is not offered)
+  { id: 'mode.repo.auto-work', title: 'Mode: auto-work (this folder) · checks run with no card' },
   { id: 'mode.manual', title: 'Mode: manual (this session only)' },
   { id: 'mode.ask', title: 'Mode: ask (this session only)' },
   { id: 'mode.auto-edits', title: 'Mode: auto-edits (this session only)' },
+  { id: 'mode.auto-work', title: 'Mode: auto-work (this session only)' },
   // V2e (T-2026-10-19-026): the voice app's lifecycle and enrolment, no terminal step
   { id: 'voice.client.start', title: 'Voice: start the voice app' },
   { id: 'voice.client.stop', title: 'Voice: stop the voice app' },

@@ -1342,6 +1342,10 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // server's labels are believed is the context of both Allow and Always, so it shows on the face
   const kLine = gnomonFam ? (kernelTextLines(block).find((l) => /^asked from (Settings|the terminal) · /.test(l)) ?? null) : brokered && !loud ? (kernelTextLines(block).find((l) => l.startsWith('server: ')) ?? null) : v.gitVerb && !loud ? gitVerbLine(v.gitVerb) : null;
   const gitWarn = v.gitVerb && !loud ? gitVerbWarning(v.gitVerb) : null;
+  // #gui-session-flags (Luna 8.2.4 §1b): the kernel's taint line (only on a card taint changed) is a second k-line, after
+  // any other; it never folds under details. Its "Always takes Touch ID" puts the cost on each Always choice key.
+  const taintLine = loud ? null : (kernelTextLines(block).find(isTaintCardLine) ?? null);
+  const alwaysCost = !!taintLine && taintLine.includes(TAINT_ALWAYS_WORDS);
   const raised = v.held ? `Allowing in ${Math.max(0, Math.ceil(v.held.seconds))} · say “${v.held.undo}”` : raisedLine(v.raisedAt, v.now ?? Date.now());
   const failed = v.kind === 'incident' || v.flags.includes('failed');
   const who = `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}${v.repo ? ` · ${v.repo}` : ''}`;
@@ -1361,7 +1365,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
   // Mika: a brokered card with no scoped key drops the kernel's "Always: any call of …" line too
   const noAlwaysLine = brokered && !(scoped === 'tool' && keys.includes('always'));
   const shownBody0 = mcpFace ? withoutLines(body, (l) => l === kLine || l.startsWith('Allow takes the root key') || (!!hashLine && l === hashLine)) : body;
-  const shownBody1 = brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0;
+  const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => !!taintLine && l === taintLine);
   // C6'b2-2: a destructive tool's key shows the kernel's Always line as its visible note: not twice
   const alwaysOnFace = scoped === 'tool' && keys.includes('always') && !!toolScope?.destructive && !!toolScope.alwaysLine;
   const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody1, (l) => l.startsWith('Always: any call of ')) : shownBody1;
@@ -1397,6 +1401,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
     ),
     h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : [title])),
     kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
+    taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
     capped ? h(doc, 'small', { class: 'meta card-arg-capped' }, `the command is longer than ${TITLE_ARG_MAX} characters: the kernel's card below`) : null,
     gitWarn ? h(doc, 'p', { class: 'card-warn kernel-owned' }, gitWarn) : null,
     // TD-2026-10-19-063: a claim-mismatch card's body (its red first line) is never collapsed; Aegis H1: nor a card
@@ -1427,7 +1432,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
       ),
       keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     ),
-    scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped) : null,
+    scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped, alwaysCost) : null,
     gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, LOCAL_PRESENCE_LINE) : null,
     // the contentHash line stays on every card: quiet, one line, the full hash in title=
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
@@ -1435,6 +1440,15 @@ export function renderCard(ctx: RenderCtx, v: CardView, block: unknown): MiniEl 
     h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
     h(doc, 'span', { class: 'stamp', 'aria-hidden': 'true' }, ''),
   );
+}
+
+/** Luna 8.2.4 §1b: the kernel's taint card line (`<cause sentence>, so <what changed>.`; kernel taint.ts taintCardLine). */
+const TAINT_CHANGE = '(?:this read asks first|this check asks first|Always takes Touch ID or your password)';
+const TAINT_CARD_LINE = new RegExp(`^(?:This session [^\n]{1,120}|A loop started this session), so ${TAINT_CHANGE}(?: and ${TAINT_CHANGE})?\\.$`);
+export const TAINT_ALWAYS_WORDS = 'Always takes Touch ID or your password';
+export const TOUCH_ID_COST = ' · Touch ID';
+export function isTaintCardLine(l: string): boolean {
+  return TAINT_CARD_LINE.test(l);
 }
 
 /** Mika C6'b2-2 #1: a card flag in words (a flag code never shows raw: irreversible reads "can't be undone"). */
@@ -1448,8 +1462,10 @@ function flagChip(doc: MiniDoc, f: string): MiniEl {
  * decision key (data-decision="always" + its scope, exactly as before) and its note in plain words beside it. The
  * accessible name of each key starts "Always:" and contains its visible words (WCAG 2.5.3).
  */
-function alwaysChoices(doc: MiniDoc, v: CardView, scoped: 'command' | 'edit' | 'remote' | 'tool'): MiniEl {
-  const row = (attrs: Record<string, string>, label: string, shown: string, note: string): MiniEl =>
+function alwaysChoices(doc: MiniDoc, v: CardView, scoped: 'command' | 'edit' | 'remote' | 'tool', fresh = false): MiniEl {
+  // Luna §1b: on a tainted card each choice key names its cost (`edits in this repo · Touch ID`), as a destructive tool's does
+  const cost = (w: string): string => (fresh && !w.endsWith(TOUCH_ID_COST) ? `${w}${TOUCH_ID_COST}` : w);
+  const row = (attrs: Record<string, string>, label0: string, shown0: string, note: string, label = cost(label0), shown = cost(shown0)): MiniEl =>
     h(doc, 'div', { class: 'always-row' }, h(doc, 'button', { class: `key key-always${attrs['data-scope'] === 'prefix' ? ' key-prefix' : attrs['data-scope'] === 'exact' ? '' : ' key-scope'}`, type: 'button', 'data-decision': 'always', 'data-card-id': v.cardId, 'aria-label': label, ...attrs }, shown), h(doc, 'span', { class: 'always-note' }, note));
   if (scoped === 'tool') {
     // C5'b: one choice, as the git remote's: this tool on this server, any arguments, in this repo
