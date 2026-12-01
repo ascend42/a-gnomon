@@ -31,8 +31,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 D4: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:0596184f…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518');
+  it('pins: clientApiId is sha256:c8802845…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:c8802845bd6037149979a7f2cf5383cfe884d0a32ad7bd468fcdf6a9ef35ac80');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly D4 gives back the post-choice 8.2.4 id (sha256:0bdfbda8…)', () => {
@@ -147,6 +147,12 @@ describe('8.2.4 D4: closed payloads', () => {
     bad('net.run', { phase: 'ran', hsid: HSID, argvHash: H('e'), exitCode: 0, ms: 1 });
     bad('net.run', { phase: 'requested', hsid: HSID, argvHash: H('e'), cardId: CARD });
     bad('net.run', { phase: 'requested', hsid: HSID, argvHash: H('e'), command: 'curl x' });
+  });
+  it('net.run{orphans} (Aegis 8.2.4 M6): a count on a ran or failed row only', () => {
+    ok('net.run', { phase: 'ran', hsid: HSID, argvHash: H('e'), cardId: CARD, exitCode: 0, ms: 1200, orphans: 1 });
+    ok('net.run', { phase: 'failed', hsid: HSID, argvHash: H('e'), cardId: CARD, exitCode: -1, ms: 1200, orphans: 0 });
+    for (const n of [-1, 1.5, 1025, '1']) bad('net.run', { phase: 'ran', hsid: HSID, argvHash: H('e'), cardId: CARD, exitCode: 0, ms: 1, orphans: n });
+    bad('net.run', { phase: 'refused', hsid: HSID, argvHash: H('e'), cardId: CARD, orphans: 0 });
   });
   it('file.reviewed, paradigm.reviewed and file.mark.retired are closed', () => {
     ok('file.reviewed', { repo: REPO, root: '/Users/x/repo', path: 'src/a.ts', postHash: H('c'), by: 'p:a1b2c3d4/me', cardId: CARD, shownHash: H('f') });

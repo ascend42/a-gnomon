@@ -33,8 +33,8 @@ const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).le
 const intake = (src: Record<string, unknown>) => ({ hsid: HSID, uuid: UUID, intakeId: 'intake:01HZZZZZZZZZZZZZZZZZZZZZZD', cause: 'inherited-file', at: AT, via: 'main', src });
 
 describe('8.2.4 gaps: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:0596184f…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518');
+  it('pins: clientApiId is sha256:c8802845…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:c8802845bd6037149979a7f2cf5383cfe884d0a32ad7bd468fcdf6a9ef35ac80');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the gaps gives back the post-C7 id (sha256:7d061dec…); the chain below still holds', () => {

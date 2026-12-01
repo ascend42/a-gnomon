@@ -101,8 +101,9 @@ components:
       The 8.2.4 gaps contract (the last 8.2.4 contract move: the kernel gaps D4–D7 left),
       folded into the same 8.2.4:approvals move:
       sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4 ->
-      sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518.
-      approval.auto{guarded?: true} (D7: a tainted session's pass at netGuard on;
+      sha256:c8802845bd6037149979a7f2cf5383cfe884d0a32ad7bd468fcdf6a9ef35ac80
+      (was 0596184f… before Aegis 8.2.4 M6 folded net.run{orphans?: 0..NET_RUN_ORPHANS_MAX,
+      ran or failed only} in). approval.auto{guarded?: true} (D7: a tainted session's pass at netGuard on;
       APPROVAL_AUTO_GUARDED_MODE_REFS, descriptor approvalAuto.guarded);
       session.intake{src:file{op, id, via:'paradigm'}} for a Paradigm-id hit (no path or
       markHash; exactly one form); SESSION_ANOMALY_REASONS gains sweep-timeout;

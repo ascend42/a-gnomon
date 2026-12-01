@@ -407,7 +407,8 @@ const TABLE: Row[] = [
   // ── 8.2.4 D4 (arky-d4-plan §2, §7; under 8.2.4:approvals) ──
   // net.refused{hsid, host, by, why, count} — the session proxy refused a CONNECT (aggregated per host and by, per minute);
   // net.window{hsid, toolUseId, host, phase} — a WebFetch window for one host; net.run{phase, hsid, argvHash, cardId?,
-  // exitCode?, ms?} — the gnomon_run verb, HASH-ONLY like work.check (never argv text or output). A host is a DNS name.
+  // exitCode?, ms?, orphans?} — the gnomon_run verb, HASH-ONLY like work.check (never argv text or output); orphans (Aegis
+  // 824 M6) counts the run's marked processes found outside its tree and group at exit. A host is a DNS name.
   ['net', 'kernel', 'refused window run', APPROVALS_824],
   // taint.choice{hsid, choice, via, cardId?} — the human's one choice on outside text: continue, rewind or checkpoint.
   ['taint', 'kernel', 'choice', APPROVALS_824],
@@ -786,7 +787,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'session.netguard': Object.freeze(['hsid', 'state', 'profileHash', 'proxyPort', 'why']),
   'net.refused': Object.freeze(['hsid', 'host', 'by', 'why', 'count']),
   'net.window': Object.freeze(['hsid', 'toolUseId', 'host', 'phase']),
-  'net.run': Object.freeze(['phase', 'hsid', 'argvHash', 'cardId', 'exitCode', 'ms']),
+  'net.run': Object.freeze(['phase', 'hsid', 'argvHash', 'cardId', 'exitCode', 'ms', 'orphans']),
   'file.reviewed': Object.freeze(['repo', 'root', 'path', 'postHash', 'by', 'cardId', 'shownHash']),
   'paradigm.reviewed': Object.freeze(['repo', 'op', 'id', 'by', 'cardId', 'shownHash']),
   'file.mark.retired': Object.freeze(['repo', 'path', 'postHash', 'why']),
@@ -835,7 +836,7 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   // 8.2.4 D4: file.written{repo, root} are optional until the D5 writer fills them (the C4 writer leaves them out)
   'file.written': Object.freeze(['repo', 'root']),
   'session.netguard': Object.freeze(['profileHash', 'proxyPort', 'why']),
-  'net.run': Object.freeze(['cardId', 'exitCode', 'ms']),
+  'net.run': Object.freeze(['cardId', 'exitCode', 'ms', 'orphans']),
   'request.file.marks': Object.freeze(['repo']),
   // Aegis 8.2.4 Q1 (6), H2: present only with their reason (SESSION_ANOMALY_FIELDS)
   'session.anomaly': Object.freeze(['pid', 'startUs', 'killKind', 'removed', 'multiLinked']),
@@ -1027,6 +1028,8 @@ export const NET_WINDOW_PHASES = ['opened', 'closed', 'expired'] as const;
 export const NET_RUN_PHASES = ['requested', 'refused', 'ran', 'failed'] as const;
 /** net.run{ms}: at most this (gnomon_run's timeout is ≤ 600000 ms; the bound leaves room for the kill). */
 export const NET_RUN_MS_MAX = 900_000;
+/** net.run{orphans} (Aegis 8.2.4 M6): the run's marked processes outside its tree and group at exit; at most this. */
+export const NET_RUN_ORPHANS_MAX = 1024;
 /** file.mark.retired{why} (CLOSED): the file is back to its pre-taint content, or gone. */
 export const FILE_MARK_RETIRE_REASONS = ['reverted', 'deleted'] as const;
 /**
@@ -2209,6 +2212,8 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if (v.phase === 'ran' && !('exitCode' in v && 'ms' in v && 'cardId' in v)) c.fail('exitCode', 'a ran command names its card and carries exitCode and ms');
       if ((v.phase === 'requested' || v.phase === 'refused') && ('exitCode' in v || 'ms' in v)) c.fail('exitCode', 'only a ran or failed command carries exitCode or ms');
       if (v.phase === 'requested' && 'cardId' in v) c.fail('cardId', 'a requested row comes before its card');
+      if ('orphans' in v && (typeof v.orphans !== 'number' || !Number.isSafeInteger(v.orphans) || v.orphans < 0 || v.orphans > NET_RUN_ORPHANS_MAX)) c.fail('orphans', `must be an integer 0..${NET_RUN_ORPHANS_MAX}`);
+      if ('orphans' in v && v.phase !== 'ran' && v.phase !== 'failed') c.fail('orphans', 'only a ran or failed command carries orphans');
       break;
     case 'file.reviewed':
       if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');

@@ -43,7 +43,7 @@ describe('8.2:session-hide: the one clientApiId move', () => {
     expect((CLIENT_API_DESCRIPTOR as any).sessionHide).toEqual({ request: 'request.session.hide', row: 'session.hidden', keys: ['hsid', 'hidden'], liveRefusal: { code: 'UNSUPPORTED', reason: 'live', why: 'live' } });
   });
   it('pins: clientApiId moved once (from the 8.2.0 sha256:e21ffbb2…); kitId did not move; the ids file agrees', () => {
-    expect(CLIENT_API_ID).toBe('sha256:0596184f68fc82a33205ed1e5e683ec658e10bf7ad3562c30463dc71c90b9518');
+    expect(CLIENT_API_ID).toBe('sha256:c8802845bd6037149979a7f2cf5383cfe884d0a32ad7bd468fcdf6a9ef35ac80');
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
   });

@@ -14,6 +14,7 @@
  *   - session.intake{src:file{op, id}} (outsideText.marks.idSrcKeys),
  *   - status.sessions[].outside{contextMarks} (ledger optionalKeys and contextMarksKeys),
  *   - (founder rulings) outsideText.netGuard.resume{decisions, main, quiet} and outsideText.marks.paradigmText.
+ *   - (Aegis 8.2.4 M6) net.run{orphans} (the payload key and its optional entry).
  * Removing it gives back the id as it stood after C7 (sha256:7d061dec…), so this delta is the gaps and nothing else.
  * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
  */
@@ -31,6 +32,8 @@ export function withoutGaps824Delta(d: any): any {
   for (const k of ['checkpoint.reviewed', 'request.session.reset']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'reviewed');
   // Aegis 8.2.4 M3 (folded into the gaps move): the Paradigm review binds the text as shown
   for (const k of ['paradigm.reviewed', 'request.paradigm.review']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'shownHash');
+  // Aegis 8.2.4 M6 (folded into the gaps move): net.run{orphans}
+  if (kp['net.run']) kp['net.run'] = kp['net.run'].filter((x: string) => x !== 'orphans');
   // Aegis 8.2.4 Q1 (6), H2 (folded into the gaps move): session.anomaly's sweep-kill and carve-link fields
   if (rf['session.anomaly']) delete rf['session.anomaly'];
   if (kp['session.anomaly']) kp['session.anomaly'] = kp['session.anomaly'].filter((x: string) => x === 'hsid' || x === 'why');
@@ -41,6 +44,7 @@ export function withoutGaps824Delta(d: any): any {
   const opt = d.desk.optionalPayloadKeys;
   delete opt['session.anomaly'];
   delete opt['checkpoint.reviewed'];
+  if (opt['net.run']) opt['net.run'] = opt['net.run'].filter((x: string) => x !== 'orphans');
   if (opt['request.session.reset']) opt['request.session.reset'] = opt['request.session.reset'].filter((x: string) => x !== 'reviewed');
   if (d.approvalAuto) delete d.approvalAuto.guarded;
   // idempotent, and safe on a copy an earlier inverse already trimmed (the taint arc's inverse runs it again)
