@@ -435,8 +435,12 @@ components:
       deps.modNetwork(hsid, name)): `none` (relayed, no egress grant, no
       network) is no, `egress` (its EgressProxy to granted hosts) is yes,
       `open` (unrelayed, the session's network) is unknown; a mod with network
-      is never no. modEgressHosts(m) (mcp-passthrough) gives a desk mod's
-      checked egress hosts, carried on RelaySpec.egressHosts. Daemon port
+      is never no. Founder TD: a relayed server with a git credential grant
+      and a write root is `egress` (yes: a pull brings outside text in); one
+      with declared loopback ports and no egress is `open` (unknown).
+      modEgressHosts(m) (mcp-passthrough) gives a desk mod's
+      checked egress hosts, carried on RelaySpec.egressHosts; modLoopbackPorts(m)
+      its requires.loopback ports, carried on RelaySpec.loopback. Daemon port
       mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
       firstPartyServed) is on the DaemonHandle and wired into
       SupervisorOptions.mcpOutsideOf (#intake-sources taints mcp-outside on a

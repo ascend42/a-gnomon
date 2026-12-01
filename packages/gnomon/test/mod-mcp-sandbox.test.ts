@@ -17,8 +17,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
-import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath } from '../src/kernel/sandbox/mod-mcp.js';
-import { sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath, sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
+import { credentialPairsOf, sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { EgressProxy } from '../src/kernel/modhost/egress-proxy.js';
+import * as net from 'node:net';
 import { darwinFloor, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
@@ -90,8 +92,8 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   it('the profile has its own header and version; the credential allowances appear only with a grant', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
     const plain = modMcpProfileSbpl(p, GOLDEN_EXTRAS, undefined, { kind: 'none' });
-    expect(MOD_MCP_PROFILE_VERSION).toBe(2);
-    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v2 /);
+    expect(MOD_MCP_PROFILE_VERSION).toBe(3);
+    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v3 /);
     expect(plain).not.toMatch(/\(allow network-outbound|\(allow process-exec/);
     const creds = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: '/x/git-credential-osxkeychain' }, { kind: 'none' });
     const lines = creds.split('\n');
@@ -506,13 +508,22 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     expect(under(session, `echo x > "${mod}/FETCH_HEAD" && echo OK`).out).toContain('OK');
   });
 
-  it('Aegis 824 M1: with no egress grant a credential-granted server reaches its agent socket but no ssh remote (no network)', async () => {
+  it('founder TD: a credential-granted server with no egress grant pushes over ssh to its remote host ONLY, through its own EgressProxy', async () => {
     const dir = fs.mkdtempSync('/private/tmp/gnomon-ssh-');
     const sock = path.join(dir, 'agent.sock');
     const key = path.join(dir, 'id');
     const hostKey = path.join(dir, 'host');
     const remote = path.join(dir, 'remote.git');
     const run = (c: string, a: string[], env: Record<string, string> = {}): ReturnType<typeof spawnSync> => spawnSync(c, a, { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env } });
+    // the proxy lives in this process: the sandboxed runs must not block the event loop
+    const underAsync = (profile: string, script: string, env: Record<string, string>): Promise<string> =>
+      new Promise((res) => {
+        const c = spawn('/usr/bin/sandbox-exec', ['-p', profile, '/bin/sh', '-c', script], { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        c.stdout.on('data', (d) => (out += String(d)));
+        c.stderr.on('data', (d) => (out += String(d)));
+        c.once('close', () => res(out));
+      });
     run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
     run('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey]);
     fs.writeFileSync(path.join(dir, 'authorized_keys'), fs.readFileSync(`${key}.pub`));
@@ -521,6 +532,8 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
     fs.writeFileSync(path.join(dir, 'sshd_config'), `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${hostKey}\nAuthorizedKeysFile ${path.join(dir, 'authorized_keys')}\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile ${path.join(dir, 'sshd.pid')}\n`);
     const agent = spawn('/usr/bin/ssh-agent', ['-D', '-a', sock], { stdio: 'ignore' });
     const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', path.join(dir, 'sshd_config')], { stdio: 'ignore' });
+    const events: Array<Record<string, unknown>> = [];
+    let proxy: EgressProxy | null = null;
     try {
       for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 20));
       // the key lives only in the agent (the server never reads a key file)
@@ -528,28 +541,40 @@ describe.skipIf(!SANDBOX_OK)('Aegis round 2 (darwin)', () => {
       fs.rmSync(key);
       await new Promise((r) => setTimeout(r, 500));
       const user = os.userInfo().username;
-      const sshCmd = `ssh -F /dev/null -p ${port} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o BatchMode=yes -o LogLevel=ERROR`;
+      const sshCmd = 'ssh -F /dev/null -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o BatchMode=yes -o LogLevel=ERROR';
       // control: the probe's reachability (unsandboxed); skip on a host whose sshd will not serve a user-mode config
-      const ctl = run('/usr/bin/git', ['ls-remote', `ssh://${user}@127.0.0.1${remote}`], { SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd, HOME: w.userHome });
+      const ctl = run('/usr/bin/git', ['ls-remote', `ssh://${user}@127.0.0.1:${port}${remote}`], { SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd, HOME: w.userHome });
       if (ctl.status !== 0) return void process.stdout.write('SSH-PUSH skipped: sshd would not serve\n');
+      // the write root's remote names a public-looking host; the proxy's dialer stands the local sshd in for it
+      const url = `ssh://${user}@git.example.com:${port}${remote}`;
+      const pairs = credentialPairsOf([url], '');
+      expect(pairs).toEqual([{ host: 'git.example.com', port }]);
+      proxy = new EgressProxy({ name: 'neurons', hosts: new Set(), pairs, emit: (_k, p) => void events.push(p), dial: { resolve: async () => '93.184.216.34', connect: () => net.connect(port, '127.0.0.1') } });
+      await proxy.listen();
       const p = buildModMcpPolicy(w.input, { neutralCwd: w.neutral, writeRoots: [w.vault], tmpDir: w.own, extended: true });
-      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'none' }, credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
-      const env = { ...serverEnv, SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: sshCmd };
-      // the agent socket stays allowed (the credential grant) ...
-      expect(under(granted, 'ssh-add -l >/dev/null && echo AGENT', env).out).toContain('AGENT');
-      // ... but the push to a TCP remote fails: a relayed server with no egress grant has no network (an ssh remote
-      // cannot ride the :443 CONNECT EgressProxy; a founder decision, reported with M1)
-      const r = under(granted, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/main && echo PUSHED`, env);
-      expect(r.out).not.toContain('PUSHED');
-      process.stdout.write('SSH-PUSH refused (no network)\n');
-      expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', '--verify', '-q', 'main']).stdout.trim()).toBe('');
-      // and without the grant the same push fails too (the socket is denied as well)
+      const granted = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'proxy', port: proxy.port }, credentials: { agentSockets: [sock], keychainHelper: null } }).args[1]!;
+      const env = { ...serverEnv, SSH_AUTH_SOCK: sock, GIT_SSH_COMMAND: `${sshCmd} ${sshProxyOption(proxy.port)}` };
+      expect(await underAsync(granted, 'ssh-add -l >/dev/null && echo AGENT', env)).toContain('AGENT');
+      // the push reaches the credential's host:port through the proxy (nc -X connect)
+      const pushed = await underAsync(granted, `git -C "${w.vault}" push -q "${url}" HEAD:refs/heads/main && echo PUSHED`, env);
+      expect(pushed).toContain('PUSHED');
+      process.stdout.write('SSH-PUSH through the mod EgressProxy\n');
+      expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', '--verify', '-q', 'main']).stdout.trim()).not.toBe('');
+      // falsifiers: another host (same port), the credential host on another port, and the sshd directly: all refused
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@other.example.com:${port}${remote}" HEAD:refs/heads/o1 && echo PUSHED`, env)).not.toContain('PUSHED');
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@git.example.com:2222${remote}" HEAD:refs/heads/o2 && echo PUSHED`, env)).not.toContain('PUSHED');
+      expect(await underAsync(granted, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1:${port}${remote}" HEAD:refs/heads/o3 && echo PUSHED`, { ...env, GIT_SSH_COMMAND: sshCmd })).not.toContain('PUSHED');
+      expect(await underAsync(granted, `/usr/bin/nc -z -w 2 127.0.0.1 ${port} && echo DIRECT`, env)).not.toContain('DIRECT');
+      for (const b of ['o1', 'o2', 'o3']) expect(run('/usr/bin/git', ['-C', remote, 'rev-parse', '--verify', '-q', b]).stdout.trim()).toBe('');
+      expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ host: 'other.example.com', effect: 'network' }), expect.objectContaining({ host: 'git.example.com', why: 'port' })]));
+      // and without the grant (no proxy, no socket) the same push fails
       const plain = modMcpLaunchPlan({ policy: p, extras: { ...w.extras, roots: [w.cwd, w.vault], agentSockets: [sock] }, command: '/bin/sh', args: [], network: { kind: 'none' } }).args[1]!;
-      expect(under(plain, `git -C "${w.vault}" push -q "ssh://${user}@127.0.0.1${remote}" HEAD:refs/heads/other && echo PUSHED`, env).out).not.toContain('PUSHED');
+      expect(await underAsync(plain, `git -C "${w.vault}" push -q "${url}" HEAD:refs/heads/other && echo PUSHED`, env)).not.toContain('PUSHED');
     } finally {
+      await proxy?.close();
       sshd.kill('SIGKILL');
       agent.kill('SIGKILL');
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 });

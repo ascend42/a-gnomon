@@ -147,7 +147,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // write roots (its manifest declares none) until the person approves the Update card for 1.2.0
   'sha256:d0e46a8b0884ba094613369cc170aab415825f4263d3cb62761c2035f4a44ef8', // packages/gnomon-mods/neurons 1.2.0 (gnomon.neurons)
   'sha256:978705dfe2caa6dd26663ab9c5c8ace2d9cac755d86ee2b45bf582aff070862a', // packages/gnomon-mods/neurons 1.1.0 (superseded by 1.2.0; was neurons-brain)
-  'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (gnomon.constellation)
+  // founder TD (after Aegis 824 M1): 1.2.0 declares requires.loopback [4747], the Constellation app's port, which a
+  // relayed server needs (no network otherwise). The 1.1.0 pin stays (superseded, not retired): an existing install
+  // keeps its first-party tier and runs with no loopback until the person approves the Update card for 1.2.0
+  'sha256:aba4123e5a21650db1ae55076db4355864671bb6ff1894273c7462f668beec54', // packages/gnomon-mods/constellation 1.2.0 (gnomon.constellation)
+  'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (superseded by 1.2.0)
   // S1.3: the dimension mod (the one writer of dimension rows; echoes the current modAbiId, declares two tools).
   // S1.4 P0 retired the 1.0.0 pin (sha256:7e79c843…): dim-shape.mjs was rebuilt from the tightened contract as
   // 1.0.1, and S1.4 P2 (the agent tools, grants and budget) made the tree 1.1.0. S1.4 E0 (edit-anything: dimMayEdit,
@@ -561,7 +565,7 @@ function surfaceOf(m: ManifestV2): Surface {
     opaque,
     // S1.4: the effects a command declares count too, so a mod whose only `write` is on a command says so on its card
     effects: [...new Set([...(p.tools ?? []).flatMap((t) => t.effects), ...(p.commands ?? []).flatMap((c) => c.effects ?? [])])].sort(),
-    egress: Array.isArray(eg) ? eg.map((e) => e.host).sort() : [],
+    egress: [...(Array.isArray(eg) ? eg.map((e) => e.host).sort() : []), ...(m.requires?.loopback ?? []).map((p) => `localhost:${p}`)],
     capabilities: [...(m.requires?.capabilities ?? [])].sort(),
     events: [...(p.events ?? [])].sort(),
     tools: (p.tools ?? []).map((t) => t.name).sort(),

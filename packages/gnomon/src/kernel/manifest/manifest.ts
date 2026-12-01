@@ -38,6 +38,9 @@
  *     `modns.<name>` namespace, never `approve` / `band:write`;
  *   - requires.egress: `none` or [{host, purpose}], Anthropic hosts refused
  *     (G-MAN-01), and never together with `provides.knowledge`;
+ *   - requires.loopback (founder TD, Constellation): at most LOOPBACK_PORTS_MAX distinct ports 1024..49151 (never the
+ *     ephemeral range the kernel's proxies use), only with provides.mcp, never with provides.knowledge or the
+ *     summary / usage read capabilities (the egress rules); a new port widens the manifest (surface `egress`);
  *   - provides.knowledge needs `knowledge:provide`.
  */
 import { createHash } from 'node:crypto';
@@ -108,6 +111,8 @@ export const MANIFEST_FORMAT_CURRENT = MANIFEST_FORMAT.current;
 export const MANIFEST_FORMATS_ACCEPTED: readonly number[] = MANIFEST_FORMAT.accepted;
 /** The version cap (semver, ≤ 64) and the prerelease bound (≤ 4 identifiers of ≤ 16 characters). */
 export const VERSION_MAX = 64;
+/** founder TD: requires.loopback lists at most this many ports */
+export const LOOPBACK_PORTS_MAX = 4;
 const PROVIDES_KEYS = ['mcp', 'skills', 'agents', 'hooks', 'bands', 'steps', 'resolvers', 'blocks', 'oracles', 'tools', 'views', 'events', 'commands', 'keybindings', 'knowledge', 'offers'] as const;
 /** Knowledge entry names (not mod names; those are MOD_NAME_PATTERN). */
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
@@ -250,7 +255,8 @@ export interface ManifestV2 {
     /** the Desk (TD-2026-10-20-812): playbook offers, offer-spec:v1, at most OFFERS_PER_MOD_MAX */
     offers?: OfferSpecV1[];
   };
-  requires?: { capabilities?: string[]; egress?: 'none' | ManifestEgress[] };
+  /** loopback (founder TD): local ports a relayed MCP server may reach as `localhost:<port>` (1024..49151) */
+  requires?: { capabilities?: string[]; egress?: 'none' | ManifestEgress[]; loopback?: number[] };
   config_schema?: Record<string, unknown>;
 }
 
@@ -753,7 +759,7 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
   });
 
   const requires = m.requires === undefined ? {} : obj(m.requires, 'requires');
-  closed(requires, ['capabilities', 'egress'], 'requires');
+  closed(requires, ['capabilities', 'egress', 'loopback'], 'requires');
   const caps = arr(requires.capabilities, 'requires.capabilities').map((c, i) => str(c, `requires.capabilities[${i}]`));
   for (const cap of caps) {
     if (NEVER_REQUESTABLE.includes(cap)) fail('CAPABILITY', `a manifest cannot request ${cap}`, { capability: cap });
@@ -782,6 +788,18 @@ export function validateManifest(value: unknown, opts: ValidateManifestOptions):
       str(o.purpose, `requires.egress[${i}].purpose`);
       const v = checkEgressHost(o.host);
       if (!v.ok) fail('EGRESS', v.why === 'anthropic' ? `egress to an Anthropic API host is refused (${v.host})` : `egress host ${v.host} is refused (${v.why})`, { host: v.host, why: v.why });
+    });
+  }
+  if (requires.loopback !== undefined) {
+    const ports = arr(requires.loopback, 'requires.loopback');
+    if (ports.length > LOOPBACK_PORTS_MAX) fail('EGRESS', `requires.loopback lists at most ${LOOPBACK_PORTS_MAX} ports`, { name });
+    if (!(m.provides as { mcp?: unknown[] } | undefined)?.mcp?.length) fail('EGRESS', 'requires.loopback needs provides.mcp (only a relayed MCP server reaches it)', { name });
+    if (knowledge.length > 0 || hasKnowledgeCap || caps.includes('paradigm.read:summary') || caps.includes('log.read:usage')) fail('EGRESS', 'this manifest cannot list loopback ports (the egress rules apply)', { name });
+    const seen = new Set<number>();
+    ports.forEach((p, i) => {
+      if (typeof p !== 'number' || !Number.isInteger(p) || p < 1024 || p > 49151) fail('EGRESS', `requires.loopback[${i}] must be a port 1024..49151`, { name });
+      if (seen.has(p as number)) fail('EGRESS', `requires.loopback[${i}] repeats ${String(p)}`, { name });
+      seen.add(p as number);
     });
   }
   // Aegis M1 (#ledger-mod): usage numbers (tokens, cache share, cost, compactions) plus a network path is an exfiltration
@@ -883,7 +901,7 @@ function surface(m: ManifestV2 | null): Record<WideningField, Set<string>> {
       ...(p.tools ?? []).flatMap((t) => t.effects.map((e) => `${t.name}:${e}`)),
       ...(p.commands ?? []).flatMap((c) => (Object.hasOwn(c, 'effects') && Array.isArray(c.effects) ? c.effects.map((e) => `cmd:${c.id}:${e}`) : [])),
     ]),
-    egress: new Set(Array.isArray(eg) ? eg.map((e) => checkEgressHost(e.host).host) : []),
+    egress: new Set([...(Array.isArray(eg) ? eg.map((e) => checkEgressHost(e.host).host) : []), ...(m?.requires?.loopback ?? []).map((p) => `localhost:${p}`)]),
     capabilities: new Set(m?.requires?.capabilities ?? []),
     events: new Set(p.events ?? []),
     tools: new Set((p.tools ?? []).map((t) => t.name)),

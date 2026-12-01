@@ -7,7 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { modMcpNetworkSbpl, modMcpProfileSbpl } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError } from '../src/platform/darwin/session-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, MOD_MCP_PROXY_ENV } from '../src/kernel/sandbox/mod-mcp.js';
-import { modEgressHosts } from '../src/kernel/desk/mcp-passthrough.js';
+import { modEgressHosts, modLoopbackPorts } from '../src/kernel/desk/mcp-passthrough.js';
+import { credentialPairsOf, loopbackPortsOf, remoteTarget, sshResolve } from '../src/kernel/modhost/mcp-relay-spawn.js';
+import { modEgressDecide } from '../src/kernel/modhost/egress-proxy.js';
+import { sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
+import { validateManifest } from '../src/kernel/manifest/manifest.js';
 import type { ManifestV2 } from '../src/kernel/manifest/manifest.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
 
@@ -70,5 +74,54 @@ describe('Aegis 824 M1 a desk mod egress hosts', () => {
   });
   it('declared hosts, checked like grants (no IP literal, no Anthropic host), deduplicated and sorted', () => {
     expect(modEgressHosts(m([{ host: 'b.example.com' }, { host: 'a.example.com' }, { host: 'b.example.com' }, { host: '10.0.0.1' }, { host: 'api.anthropic.com' }]))).toEqual(['a.example.com', 'b.example.com']);
+  });
+});
+
+describe('founder TD: credential hosts through the mod EgressProxy', () => {
+  it('remote targets: ssh URL and scp forms (port null = ssh default), https 443; local, file, git and http are none', () => {
+    expect(remoteTarget('git@github.com:a/b.git')).toEqual({ host: 'github.com', port: null, ssh: true });
+    expect(remoteTarget('ssh://git@GitHub.com:2222/a/b')).toEqual({ host: 'github.com', port: 2222, ssh: true });
+    expect(remoteTarget('https://github.com/a/b')).toEqual({ host: 'github.com', port: 443, ssh: false });
+    for (const u of ['/srv/repo.git', './x', 'file:///x', 'git://github.com/a', 'http://github.com/a']) expect(remoteTarget(u)).toBeNull();
+  });
+  it('the ssh config HostName and Port apply (first value wins); the URL port wins over the config port', () => {
+    const cfg = 'Host gh\n  HostName github.com\n  Port 443\nHost *\n  Port 2200\n';
+    expect(sshResolve(cfg, 'gh')).toEqual({ host: 'github.com', port: 443 });
+    expect(sshResolve(cfg, 'gitlab.com')).toEqual({ host: 'gitlab.com', port: 2200 });
+    expect(credentialPairsOf(['gh:me/vault.git', 'ssh://git@gh:22/x', 'https://github.com/me/vault'], cfg)).toEqual([{ host: 'github.com', port: 22 }, { host: 'github.com', port: 443 }]);
+  });
+  it('pairs fail closed on an IP literal, a single label or a private name', () => {
+    expect(credentialPairsOf(['git@127.0.0.1:x', 'git@intranet:x', 'git@nas.local:x', 'https://10.0.0.2/x'], '')).toEqual([]);
+  });
+  it('the proxy policy admits exactly the pairs: another port of the host, another host, refused', () => {
+    const o = { hosts: new Set<string>(), pairs: [{ host: 'github.com', port: 22 }] };
+    expect(modEgressDecide(o, 'github.com', 22)).toEqual({ allow: true, host: 'github.com' });
+    expect(modEgressDecide(o, 'GitHub.com', 22)).toMatchObject({ allow: true });
+    expect(modEgressDecide(o, 'github.com', 443)).toMatchObject({ allow: false });
+    expect(modEgressDecide(o, 'gitlab.com', 22)).toMatchObject({ allow: false });
+    expect(modEgressDecide({ ...o, allowNow: () => false }, 'github.com', 22)).toMatchObject({ allow: false, why: 'effect' });
+  });
+  it('the ssh option: nc CONNECT through the server proxy (macOS nc supports -X connect)', () => {
+    expect(sshProxyOption(50123)).toBe("-o 'ProxyCommand=/usr/bin/nc -X connect -x 127.0.0.1:50123 %h %p'");
+    expect(() => sshProxyOption(0)).toThrow();
+  });
+});
+
+describe('founder TD: declared loopback ports (Constellation)', () => {
+  it('each declared port is one localhost allow, with either network; out of range refuses', () => {
+    const none = modMcpNetworkSbpl({ kind: 'none', loopback: [4747] });
+    expect(none.filter((l) => l.startsWith('(allow'))).toEqual(['(allow network-outbound (remote ip "localhost:4747"))']);
+    const proxy = modMcpNetworkSbpl({ kind: 'proxy', port: 50123, loopback: [4747] });
+    expect(proxy.filter((l) => l.startsWith('(allow'))).toEqual(['(allow network-outbound (remote ip "localhost:50123"))', '(allow network-outbound (remote ip "localhost:4747"))']);
+    for (const p of [80, 1023, 49152, 65535, 1.5]) expect(() => modMcpNetworkSbpl({ kind: 'none', loopback: [p] })).toThrow(SbplError);
+    expect(loopbackPortsOf([4747, 80, 49152, 4747])).toEqual([4747]);
+    expect(modLoopbackPorts({ manifest: { requires: { loopback: [4747] } } as unknown as ManifestV2 })).toEqual([4747]);
+  });
+  it('the manifest: requires.loopback needs provides.mcp, a port 1024..49151, no repeats, and the egress rules', () => {
+    const base = { manifest: 2, kind: 'mod', publisher: 'gnomon', name: 'constellation', version: '1.0.0', abi: 'mod-abi:v1', provides: { mcp: [{ command: 'constellation-mcp', args: [] }] } };
+    const ok = (requires: unknown, extra: Record<string, unknown> = {}): unknown => validateManifest({ ...base, ...extra, requires } as never, { tier: 'first-party' } as never);
+    expect(() => ok({ egress: 'none', loopback: [4747] })).not.toThrow();
+    for (const bad of [[80], [49152], [4747, 4747], ['4747'], [1, 2, 3, 4, 5].map((n) => 4000 + n)]) expect(() => ok({ loopback: bad })).toThrow();
+    expect(() => ok({ loopback: [4747] }, { provides: {} })).toThrow();
   });
 });

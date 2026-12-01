@@ -24,12 +24,17 @@
  *   - `proxy` (granted egress hosts): the same, plus `(allow network-outbound (remote ip "localhost:<port>"))` for the
  *     server's own mod EgressProxy (kernel/modhost/egress-proxy.ts), which tunnels CONNECT :443 to granted hosts only.
  * Callers must name the network; there is no open variant.
+ * Founder TD (credential hosts, loopback): the `proxy` form also serves a credential-granted server with no egress grant
+ * (its EgressProxy admits only the write roots' remote host:port pairs; ssh rides it as a ProxyCommand, so the profile
+ * still allows only the proxy port). `loopback` (either form) adds `(allow network-outbound (remote ip
+ * "localhost:<port>"))` per port the manifest declares (requires.loopback; 1024..49151, never the ephemeral range the
+ * kernel's own proxies listen in); profile v3.
  */
 import * as path from 'node:path';
 import { realpathLoose, type SessionPolicy } from '../../kernel/manifest/policy.js';
 import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
 
-export const MOD_MCP_PROFILE_VERSION = 2; // 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
+export const MOD_MCP_PROFILE_VERSION = 3; // 3: founder TD — declared loopback ports (requires.loopback); 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
 
 /** The git-credential allowances of one server (only ever for a first-party mod that declares credentials: ['git']). */
 export interface ModMcpCredentialAllow {
@@ -75,8 +80,12 @@ export function credentialAllowSbpl(c: ModMcpCredentialAllow | undefined): strin
   return out;
 }
 
-/** Aegis 824 M1: a relayed server's network — none, or only its own mod EgressProxy port on loopback. */
-export type ModMcpNetwork = { kind: 'none' } | { kind: 'proxy'; port: number };
+/** Aegis 824 M1: a relayed server's network — none, or only its own mod EgressProxy port on loopback; plus any declared loopback ports. */
+export type ModMcpNetwork = { kind: 'none'; loopback?: readonly number[] } | { kind: 'proxy'; port: number; loopback?: readonly number[] };
+
+/** Declared loopback ports: registered or user range only (the ephemeral range 49152..65535 is the kernel proxies'). */
+export const LOOPBACK_PORT_MIN = 1024;
+export const LOOPBACK_PORT_MAX = 49151;
 
 /** The network lines (rendered after the session's own network lines and before the credential allows). */
 export function modMcpNetworkSbpl(n: ModMcpNetwork): string[] {
@@ -85,6 +94,11 @@ export function modMcpNetworkSbpl(n: ModMcpNetwork): string[] {
     if (!Number.isInteger(n.port) || n.port <= 0 || n.port > 65535) throw new SbplError(`egress proxy port not a port: ${String(n.port)}`);
     out.push(`(allow network-outbound (remote ip "localhost:${n.port}"))`);
   } else if (n.kind !== 'none') throw new SbplError('unknown mod-mcp network');
+  for (const p of [...new Set(n.loopback ?? [])].sort((a, b) => a - b)) {
+    if (!Number.isInteger(p) || p < LOOPBACK_PORT_MIN || p > LOOPBACK_PORT_MAX) throw new SbplError(`loopback port not allowed: ${String(p)}`);
+    if (n.kind === 'proxy' && p === n.port) continue;
+    out.push(`(allow network-outbound (remote ip "localhost:${p}"))`);
+  }
   return out;
 }
 

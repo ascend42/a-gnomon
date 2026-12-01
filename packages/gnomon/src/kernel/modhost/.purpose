@@ -25,8 +25,18 @@ components:
       EgressProxy (ctx.emit gets mod.effect.refused, ctx.egressDial is the
       test seam), renders the mod-mcp profile with that port only and closes
       the proxy at the server's exit or a failed spawn; RelaySpawned.network
-      says which. A credential-granted server with no egress therefore has no
-      ssh/https remote (founder decision pending).
+      says which. Founder TD (credential hosts): a credential grant that passed
+      step 3 adds credentialPairsOf(remoteUrlsOf(write roots), ssh_config copy)
+      (remoteTarget, sshResolve: exact host:port, ssh 22 / URL port / config
+      Port, https 443, IP literal / single-label / private names dropped) as
+      EgressProxy `pairs`, so the server gets the proxy with no egress grant;
+      the snapshot's core.sshCommand gains sshProxyOption(port) so ssh rides
+      the proxy; RelaySpawned.credentialPairs says which. Declared loopback
+      ports (RelaySpec.loopback, loopbackPortsOf) go on ModMcpNetwork. The
+      supervisor wires ctx.emit to the relay port's events (with hsid).
+      EgressProxy: modEgressDecide admits a pair exactly (any port it names,
+      after the effect check); ConnectProxy answers CONNECT with the request's
+      own HTTP version (macOS nc accepts only HTTP/1.0 200).
       PR #152 CI: the stderr drain redacts URL userinfo only in a line that
       holds '://', and its scheme pattern is bounded to 32 characters; the
       unbounded pattern re-scanned each line from every letter and an 8 MiB

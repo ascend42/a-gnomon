@@ -26,6 +26,10 @@
  * The dialer is a seam (`dial`) so tests can stand a local server in for the
  * internet; the address check runs on whatever the resolver returned.
  *
+ * Credential hosts (founder TD, after Aegis 824 M1): a relayed mod server with a git credential grant may reach
+ * exactly its write roots' remote `host:port` pairs through this proxy (`pairs`; ssh rides it as a ProxyCommand), with
+ * no egress grant; every other target is refused as before.
+ *
  * 8.2.4 D4 chunk D2 (arky-d4-plan §2e): the CONNECT core is `ConnectProxy`,
  * which takes a policy `decide(peerPids, host, req)`; `EgressProxy` is the mod
  * policy over it (behaviour unchanged, G-MAN-01 / mod-host tests), and
@@ -248,7 +252,7 @@ export class ConnectProxy {
   }
 
   async #connect(s: net.Socket, lines: string[], rest: Buffer): Promise<void> {
-    const m = /^([A-Z]+) (\S+) HTTP\/1\.[01]$/.exec(lines[0] ?? '');
+    const m = /^([A-Z]+) (\S+) HTTP\/1\.([01])$/.exec(lines[0] ?? '');
     if (!m || m[1] !== 'CONNECT') return this.#refuse(s, '405 Method Not Allowed', m?.[2] ?? '', 'method');
     const target = m[2]!;
     const colon = target.lastIndexOf(':');
@@ -309,9 +313,12 @@ export class ConnectProxy {
     s.on('close', () => up.socket.destroy());
     up.socket.on('close', () => this.#sockets.delete(up.socket));
     up.socket.on('error', () => s.destroy());
+    // the reply carries the request's own HTTP version: macOS /usr/bin/nc (`-X connect`, the ssh ProxyCommand) sends
+    // HTTP/1.0 and accepts only an HTTP/1.0 200 (an HTTP/1.1 client still gets HTTP/1.1)
+    const version = m[3] === '0' ? '1.0' : '1.1';
     const go = (): void => {
       this.tunnels++;
-      s.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      s.write(`HTTP/${version} 200 Connection Established\r\n\r\n`);
       if (rest.length) up.socket.write(rest);
       s.pipe(up.socket);
       up.socket.pipe(s);
@@ -329,11 +336,21 @@ export interface EgressProxyOptions {
   dial?: EgressDial;
   /** false while the mod's call in force lacks `network` (the host's per-call effect check) */
   allowNow?: () => boolean;
+  /**
+   * TD (founder, Aegis 824 M1 follow-up): a relayed server's CREDENTIAL hosts. Each is one exact `host:port` pair (the
+   * write roots' git remotes: ssh 22 or its own port, https 443) a CONNECT may reach with no egress grant; no other
+   * port of that host, no other host. The name and resolved-address checks still apply.
+   */
+  pairs?: ReadonlyArray<{ host: string; port: number }>;
 }
 
-/** The mod policy over the core (order unchanged: effect, port, name check, allowlist; then resolve-then-check). */
-export function modEgressDecide(o: Pick<EgressProxyOptions, 'hosts' | 'allowNow'>, host: string, port: number): ConnectVerdict {
+/** The mod policy over the core (order unchanged: effect, port, name check, allowlist; then resolve-then-check). A credential pair is admitted exactly (any port it names). */
+export function modEgressDecide(o: Pick<EgressProxyOptions, 'hosts' | 'allowNow' | 'pairs'>, host: string, port: number): ConnectVerdict {
   if (o.allowNow && !o.allowNow()) return { allow: false, host, why: 'effect' };
+  if (o.pairs?.length) {
+    const v = checkEgressHost(host);
+    if (v.ok && o.pairs.some((p) => p.port === port && p.host.toLowerCase() === v.host)) return { allow: true, host: v.host };
+  }
   if (!EGRESS_PORTS.has(port)) return { allow: false, host, why: 'port' };
   const verdict = checkEgressHost(host);
   if (!verdict.ok) return { allow: false, host: verdict.host, why: verdict.why };

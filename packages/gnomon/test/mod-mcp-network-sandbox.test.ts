@@ -3,7 +3,8 @@
  *   - no egress grant: the server cannot connect to a loopback listener (or anything else): no network;
  *   - granted egress: the server reaches a granted host only through its own mod EgressProxy (an ungranted host is
  *     refused, with `mod.effect.refused`), still cannot connect to the listener directly, and the proxy closes when the
- *     server exits.
+ *     server exits;
+ *   - founder TD: a declared loopback port (requires.loopback, Constellation's app) is reachable, no other port is.
  * The EgressProxy's dialer is the test seam: a local plain-HTTP server stands in for the internet (nothing leaves the
  * machine). Only processes this test spawns are ever signalled.
  */
@@ -61,7 +62,7 @@ describe.skipIf(!SANDBOX_OK)('Aegis 824 M1 a relayed mod server network (darwin,
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const spec = (script: string, egressHosts?: string[]): RelaySpec => ({ mod: 'acme.web', server: 'gm_acme_web', launch: { command: '/bin/sh', args: ['-c', script], env: {} }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false, ...(egressHosts ? { egressHosts } : {}) });
+  const spec = (script: string, egressHosts?: string[], loopback?: number[]): RelaySpec => ({ mod: 'acme.web', server: 'gm_acme_web', launch: { command: '/bin/sh', args: ['-c', script], env: {} }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false, ...(egressHosts ? { egressHosts } : {}), ...(loopback ? { loopback } : {}) });
   const runToExit = async (s: RelaySpec): Promise<{ out: string; network: unknown; proxyPort: number | null }> => {
     // the neutral cwd is re-made per spawn (it must be empty); remove it between runs
     const neutral = path.join(ctx.home, 'sessions', 'abc-mcp');
@@ -110,5 +111,35 @@ describe.skipIf(!SANDBOX_OK)('Aegis 824 M1 a relayed mod server network (darwin,
       s.once('error', () => res(true));
     });
     expect(closed).toBe(true);
+  }, 30_000);
+
+  it('founder TD: a declared loopback port (Constellation) is reachable; another loopback port is not', async () => {
+    // a listener in the declared range (1024..49151; the ephemeral range is refused)
+    let app: http.Server | null = null;
+    let appPort = 0;
+    for (let i = 0; i < 20 && !app; i++) {
+      const p = 30000 + Math.floor(Math.random() * 15000);
+      const s = http.createServer((_q, r) => r.end('APP-OK'));
+      const ok = await new Promise<boolean>((r) => {
+        s.once('error', () => r(false));
+        s.listen(p, '127.0.0.1', () => r(true));
+      });
+      if (ok) {
+        app = s;
+        appPort = p;
+      }
+    }
+    expect(app).not.toBeNull();
+    try {
+      const script = [`curl -sSf --noproxy '*' -m 3 http://127.0.0.1:${appPort}/ && echo " APP-REACHED"`, `curl -sSf --noproxy '*' -m 3 http://127.0.0.1:${sitePort}/ && echo " SITE-REACHED"`, 'echo DONE'].join('; ');
+      const { out, network } = await runToExit(spec(script, undefined, [appPort]));
+      expect(network).toEqual({ kind: 'none', loopback: [appPort] });
+      expect(out).toContain('APP-OK APP-REACHED');
+      expect(out).not.toContain('SITE-REACHED');
+      expect(out).toContain('DONE');
+    } finally {
+      app!.closeAllConnections();
+      await new Promise<void>((r) => app!.close(() => r()));
+    }
   }, 30_000);
 });

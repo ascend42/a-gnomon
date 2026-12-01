@@ -13,6 +13,8 @@ deskModSuite({
   // registered by a-constellation mcp/server.ts
   serverTools: ['start', 'status', 'get', 'wait', 'apply', 'done', 'reply', 'say', 'summary', 'summarize', 'list_spaces', 'list_sessions', 'open', 'automation_list', 'automation_save', 'automation_run', 'automation_enable', 'run_get', 'follow', 'tasks', 'search'],
   env: ['CONSTELLATION_NO_AUTOSTART'],
+  version: '1.2.0',
+  loopback: [4747],
   offerFixtures: ['map-the-idea', 'summarize-the-session'],
   phases: ['diverge', 'synthesize'],
   negativeFixtures: ['two-blocks'],

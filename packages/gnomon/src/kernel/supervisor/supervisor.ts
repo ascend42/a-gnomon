@@ -1773,7 +1773,7 @@ export class SessionSupervisor {
               home: this.#o.home, hsid, hsidShort: hsidShort(hsid), userHome, policyInput, extras, sessionEnv: env, projectDir: req.worktree ?? req.cwd, roots,
               liveRoots: this.liveRoots(roots), // read at spawn: every live (and starting) session's roots leave the server's PATH
               platform: this.#platform, ...(this.#o.macosMajor ? { macosMajor: this.#o.macosMajor } : {}), ...(this.#o.sipEnabled ? { sip: this.#o.sipEnabled } : {}), // never the SIP stub (Aegis 1(b)): mod-mcp is not the session floor
-              kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}),
+              kernelSock: this.#o.sock, ...(sshAuthSock && path.isAbsolute(sshAuthSock) ? { sshAuthSock } : {}), index: Math.max(0, relaySpecs.indexOf(spec)), ...(port.spawn ? { spawn: port.spawn } : {}), emit: (kind, data) => port.event(kind, { hsid, ...data }), // the server EgressProxy's refusals (mod.effect.refused)
             }, attempt);
             dirs.push(...r.dirs);
             void this.#o.children.track({ kind: 'mcp-server', child: r.child, hsid, name: `mcp:${spec.server}` }).catch(() => undefined);

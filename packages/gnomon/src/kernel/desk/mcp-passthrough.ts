@@ -319,6 +319,8 @@ export interface RelaySpec {
    * NO network; otherwise only through its own mod EgressProxy to these hosts (#mod-mcp-relay).
    */
   egressHosts?: string[];
+  /** founder TD: the manifest's declared loopback ports (requires.loopback); the profile allows `localhost:<port>` for each */
+  loopback?: number[];
 }
 
 /** Aegis 824 M1: a desk mod's egress hosts (readDeskMods already refused a mod whose declared hosts are not all granted). */
@@ -326,6 +328,12 @@ export function modEgressHosts(m: Pick<DeskMod, 'manifest'>): string[] {
   const e = m.manifest.requires?.egress;
   if (!Array.isArray(e)) return [];
   return [...new Set(e.map((x) => checkEgressHost(x.host)).filter((v) => v.ok).map((v) => v.host))].sort();
+}
+
+/** Founder TD: a desk mod's declared loopback ports (validated at load: 1024..49151). */
+export function modLoopbackPorts(m: Pick<DeskMod, 'manifest'>): number[] {
+  const l = m.manifest.requires?.loopback;
+  return Array.isArray(l) ? [...new Set(l.filter((p) => Number.isInteger(p)))].sort((a, b) => a - b) : [];
 }
 
 /** T-2026-11-29-008: what a server that needs approval would be granted at allow (names and words only, no value). */
@@ -434,7 +442,7 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
       if (opts.relay) {
         // TD-2026-11-28-361 (founder call 1): every mod server goes through the SDK relay; env values never reach mcp.json
         servers[server] = { type: 'sdk', name: server };
-        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, egressHosts: modEgressHosts(m), ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
+        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, egressHosts: modEgressHosts(m), ...(modLoopbackPorts(m).length ? { loopback: modLoopbackPorts(m) } : {}), ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
       } else if (extended) {
         // Aegis condition 9 / addendum 14: no relay on this platform ⇒ a server with write roots or credentials is refused
         // (never the stdio path: inside the session sandbox it would either fail or need the session to hold its grant)

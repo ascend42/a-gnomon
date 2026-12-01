@@ -171,6 +171,15 @@ export interface ModMcpEnvInput {
   egressProxyPort?: number;
 }
 
+/**
+ * Founder TD (credential hosts): the ssh option that sends a credential-granted server's ssh through its own mod
+ * EgressProxy (HTTP CONNECT; macOS /usr/bin/nc supports `-X connect -x`). Appended to the snapshot's core.sshCommand.
+ */
+export function sshProxyOption(port: number): string {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`egress proxy port not a port: ${String(port)}`);
+  return `-o 'ProxyCommand=/usr/bin/nc -X connect -x 127.0.0.1:${port} %h %p'`;
+}
+
 /** The proxy env names a server with granted egress gets (and a server without never inherits). */
 export const MOD_MCP_PROXY_ENV = Object.freeze(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']);
 

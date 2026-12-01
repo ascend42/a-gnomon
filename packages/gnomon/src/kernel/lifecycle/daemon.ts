@@ -1226,7 +1226,12 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       const m = deskMods.list().find((x) => serverNameOf(x.name) === name);
       if (!m) return null;
       if (modEgressHosts(m).length > 0) return 'egress';
-      return relayedOn(process.platform) && (deskRelayed.get(hsid) ?? []).some((r) => r.server === name) ? 'none' : 'open';
+      const r = relayedOn(process.platform) ? (deskRelayed.get(hsid) ?? []).find((x) => x.server === name) : undefined;
+      if (!r) return 'open';
+      // founder TD: a git credential grant reaches its remotes (a pull brings outside text in); a declared loopback port
+      // reaches a local app whose content Gnomon cannot see: unknown, as before M1
+      if (r.grant.credentials.includes('git') && r.grant.writeRoots.length > 0) return 'egress';
+      return r.loopback?.length ? 'open' : 'none';
     },
   });
   let offerRouter: OfferRouter | null = null;

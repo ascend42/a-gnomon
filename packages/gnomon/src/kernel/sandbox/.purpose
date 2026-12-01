@@ -29,13 +29,17 @@ components:
   mod-mcp-sandbox:
     description: >-
       #mod-mcp-sandbox (T-2026-11-28-004, Aegis option (b) condition 4,
-      addendum 4/5/14): the `mod-mcp` profile, v2 (Aegis 824 M1: the server's
+      addendum 4/5/14): the `mod-mcp` profile, v3 (founder TD after M1:
+      ModMcpNetwork.loopback adds localhost:<port> per declared
+      requires.loopback port, 1024..49151 only (LOOPBACK_PORT_MIN/MAX), with
+      either form; sshProxyOption(port) is the ssh -o ProxyCommand through the
+      server's EgressProxy, /usr/bin/nc -X connect; v2, Aegis 824 M1: the server's
       network is ModMcpNetwork, required: `none` = deny network-outbound, every
       IP bind and the fetch couriers, only the credential agent sockets
       re-allowed; `proxy` = the same plus localhost:<port> of the server's own
       mod EgressProxy, and modMcpEnv sets HTTPS_PROXY/HTTP_PROXY to it, a
       launch env proxy name never passes; MOD_MCP_PROXY_ENV), its own header
-      line `;; gnomon mod-mcp profile v2`. ONE builder (sandbox/mod-mcp.ts
+      line `;; gnomon mod-mcp profile v3`. ONE builder (sandbox/mod-mcp.ts
       modMcpPolicyInput) for a kernel-spawned MCP server in Claude sessions
       (a mod server behind #mod-mcp-relay) and local sessions (#local-session
       mcpPolicy): derived from the session's OWN policy input, so roots stay
