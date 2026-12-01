@@ -38,7 +38,10 @@ components:
       network-outbound deny, allow only localhost:<proxyPort> and the
       realpath'd kernel socket, a blanket IP-bind deny with NO allow
       (Addendum 1: SBPL localhost on network-bind admits 0.0.0.0), the
-      nsurlsessiond mach-lookup deny, and the per-spawn marker read-denied
+      courier mach-lookup denies (GUARD_DENIED_MACH_SERVICES = FETCH_COURIER_MACH_SERVICES
+      nsurlsessiond, trustd, trustd.agent, ocspd + URL_OPEN_MACH_SERVICES launchservicesd,
+      lsd.open, lsd.openurl, quarantine-resolver, appleevents; v16, Aegis 824 H5,
+      probe p-guard-sbpl H5) and appleevent-send, and the per-spawn marker read-denied
       (guard.markerPath, or extras.spawnMarker on an un-guarded spawn).
       darwin/spawn-sweep.ts sweepCandidates(spawnRecord, {source | helperDir})
       returns ONLY pids with kernel-spawn ancestry (the claude pid at its

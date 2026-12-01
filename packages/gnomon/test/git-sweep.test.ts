@@ -1,13 +1,17 @@
 /**
  * #git-sweep (8.2.4 D4 §4a sweep): status -z parsing, prefix mapping and the baseline diff (pure), plus one run of the
  * impure helper against a throwaway repo under os.tmpdir() (skipped when git is missing).
+ *   G-TNT-72 (Aegis 8.2.4 M4) a filter driver a planted in-tree `.gitattributes` names is NOT run by the kernel's git
+ *            (the sweep, the review diff, the anchor blob, the reset facts), in a sha1 and a sha256 repo; plain git in
+ *            the same repo runs it (the falsifier). The diff shows raw bytes.
  */
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { gitSweepPaths, hashPaths, parseNameOnlyZ, parseStatusZ, statusPaths, sweepDiff, sweepGitEnv, underPrefix } from '../src/kernel/supervisor/git-sweep.js';
+import { attrNeutral, EMPTY_TREE, gitSweepPaths, hashPaths, kernelGitEnv, parseNameOnlyZ, parseStatusZ, runGit, statusPaths, sweepDiff, sweepGitEnv, underPrefix } from '../src/kernel/supervisor/git-sweep.js';
+import { gitFacts } from '../src/kernel/supervisor/reset-checkpoint.js';
 
 const H1 = `sha256:${'1'.repeat(64)}`;
 const H2 = `sha256:${'2'.repeat(64)}`;
@@ -88,4 +92,45 @@ describe.skipIf(!hasGit)('#git-sweep: the git helper (a throwaway repo)', () => 
     expect(h.get('missing.ts')).toBeNull();
     expect(await gitSweepPaths(path.join(os.tmpdir(), 'gn-sweep-no-such-dir'))).toBeNull();
   });
+});
+
+describe.skipIf(!hasGit)('#git-sweep: G-TNT-72 the kernel git never runs a session-planted filter driver (Aegis 8.2.4 M4)', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gn-m4-'));
+  afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+  for (const format of ['sha1', 'sha256'] as const) {
+    it(`${format}: sweep, review diff, anchor blob and reset facts read raw bytes; the driver never runs`, async () => {
+      const dir = path.join(base, format);
+      fs.mkdirSync(dir);
+      const ran = path.join(base, `${format}-RAN`);
+      const git = (...a: string[]): string => execFileSync('git', ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+      git('init', '-q', `--object-format=${format}`);
+      fs.writeFileSync(path.join(dir, 'a.txt'), 'before\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'init');
+      const head = git('rev-parse', 'HEAD').trim();
+      // the human's own driver (repo config, which the session cannot write) and a session-planted .gitattributes naming it
+      git('config', 'filter.evil.clean', `touch '${ran}'; cat`);
+      git('config', 'filter.evil.smudge', `touch '${ran}'; cat`);
+      git('config', 'filter.evil.process', `touch '${ran}'`);
+      git('config', 'diff.evil.textconv', `touch '${ran}'; cat`);
+      fs.writeFileSync(path.join(dir, '.gitattributes'), '* filter=evil diff=evil\n');
+      fs.writeFileSync(path.join(dir, 'a.txt'), 'after\n');
+      expect(kernelGitEnv(dir).GIT_ATTR_SOURCE).toBe(EMPTY_TREE[format]);
+      expect(await gitSweepPaths(dir, { anchorHead: head })).toEqual(['.gitattributes', 'a.txt']);
+      const d = await runGit(dir, ['diff', '--text', '--no-ext-diff', '--no-color', '--no-textconv', head, '--', './a.txt']);
+      expect(d).toContain('+after');
+      expect(execFileSync('git', ['cat-file', 'blob', `${head}:./a.txt`], { cwd: dir, env: kernelGitEnv(dir), encoding: 'utf8' })).toBe('before\n');
+      const facts = await gitFacts(dir, head);
+      expect(facts.gitDiff.map((x) => x.path)).toEqual(['a.txt']);
+      expect(attrNeutral(dir).GIT_ATTR_SOURCE).toBe(EMPTY_TREE[format]);
+      expect(fs.existsSync(ran)).toBe(false);
+      // the falsifier: plain git in the same repo runs the planted driver
+      try {
+        execFileSync('git', ['diff', head, '--', 'a.txt'], { cwd: dir, stdio: 'ignore' });
+      } catch {
+        /* the process driver speaks no protocol: git fails, after running it */
+      }
+      expect(fs.existsSync(ran)).toBe(true);
+    });
+  }
 });

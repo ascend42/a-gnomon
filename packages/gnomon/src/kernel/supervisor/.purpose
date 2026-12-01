@@ -1104,7 +1104,13 @@ components:
       MEMORY_SWEEP_CAP 2000); the supervisor baselines the cwd's
       claudeMemoryDirs at first taint and each sweep writes
       file.written{repo:'memory:<dir>', tool:'sweep'} for a new hash there
-      (G-TNT-63).
+      (G-TNT-63). Aegis 8.2.4 M4: every kernel git call in a session
+      worktree (the sweep, the review diff, the anchor blob, the reset and
+      rewind facts) runs with kernelGitEnv / attrNeutral: GIT_ATTR_SOURCE =
+      the empty tree of the repo's object format (no in-tree
+      .gitattributes), core.attributesFile=/dev/null, GIT_ATTR_NOSYSTEM,
+      GIT_CONFIG_NOSYSTEM and every configured filter driver blanked, so a
+      planted filter neither runs nor lies about content (G-TNT-72).
     path: src/kernel/supervisor/git-sweep.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]

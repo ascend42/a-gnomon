@@ -21,6 +21,7 @@ import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REWIND_SINCE_LIST_MAX, REWIND_SINCE_NOTE_TAG } from '@a-company/gnomon-contracts';
 import { HARDENED_GIT_FLAGS } from '../git/scratch.js';
+import { attrNeutral } from './git-sweep.js';
 import { execTool, gitPath, localGitEnv, type Exec } from '../git/verb-exec.js';
 import { CHAIN_GENESIS, chainStep, foldOutside } from './intake.js';
 import { RpcRefusal } from '../socket/rpc.js';
@@ -212,7 +213,7 @@ export async function rewindGit(root: string, base: string | null, o: { exec?: E
   const git = o.git !== undefined ? o.git : gitPath();
   if (git && base && /^[0-9a-f]{40}$/.test(base)) {
     const exec = o.exec ?? execTool;
-    const r = await exec(git, ['-C', root, ...GIT_SAFE, 'log', '--no-color', '-z', `--max-count=${REWIND_SINCE_LIST_MAX * 4}`, '--format=%H%x1f%s', `${base}..HEAD`, '--'], { cwd: root, env: localGitEnv(), timeoutMs: 20_000 }).catch(() => null);
+    const r = await exec(git, ['-C', root, ...GIT_SAFE, 'log', '--no-color', '-z', `--max-count=${REWIND_SINCE_LIST_MAX * 4}`, '--format=%H%x1f%s', `${base}..HEAD`, '--'], { cwd: root, env: { ...localGitEnv(), ...attrNeutral(root) }, timeoutMs: 20_000 }).catch(() => null);
     if (r && r.code === 0) {
       for (const rec of r.stdout.split('\0')) {
         const [h, s] = rec.replace(/^\n/, '').split('\x1f');

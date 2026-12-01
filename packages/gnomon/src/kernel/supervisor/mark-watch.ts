@@ -23,7 +23,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FILE_MARK_FOLD_KINDS, FileMarks, normRel, type LiveMark, type MarkLogRow, type RetireWhy, type Retirement } from './file-marks.js';
 import { foldParadigmMarks, PARADIGM_MARK_FOLD_KINDS, paradigmConsumedPath, recoveryMarkLive, type ParadigmMarks } from './paradigm-id-scan.js';
-import { sweepGitEnv } from './git-sweep.js';
+import { kernelGitEnv } from './git-sweep.js';
 import { ruleRepoKeyOf } from './repo-identity.js';
 
 /** §4b: a read is hashed up to this size; a larger file is checked by path only (Aegis risk 11). */
@@ -108,7 +108,7 @@ export function memoryPlace(abs: string, memDirs: readonly string[]): { repo: st
 function gitAnchorBlob(root: string, head: string, rel: string): string | null {
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   try {
-    const out = execFileSync('git', ['cat-file', 'blob', `${head}:./${rel}`], { cwd: root, env: sweepGitEnv(), timeout: ANCHOR_BLOB_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const out = execFileSync('git', ['cat-file', 'blob', `${head}:./${rel}`], { cwd: root, env: kernelGitEnv(root), timeout: ANCHOR_BLOB_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     return sha(out);
   } catch {
     return null;

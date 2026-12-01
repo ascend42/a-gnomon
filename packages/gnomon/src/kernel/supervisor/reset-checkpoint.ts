@@ -29,6 +29,7 @@ import { CHECKPOINT_NOTE_CAPS, CHECKPOINT_SECTIONS, HSID_PATTERN, validateKindPa
 import { RpcRefusal } from '../socket/rpc.js';
 import type { DecideContext } from '../broker/broker.js';
 import { HARDENED_GIT_FLAGS } from '../git/scratch.js';
+import { attrNeutral } from './git-sweep.js';
 import { execTool, gitPath, localGitEnv, type Exec } from '../git/verb-exec.js';
 import { buildCheckpointFacts, composeSeed, notesEdited, reviewNotes, validateCheckpointNotes, CHECKPOINT_WAIT_MS, type CheckpointFacts, type CheckpointNotes, type CheckpointSection, type DiffStatInput, type HumanTurnInput, type SteeringInput, type TodoInput } from './checkpoint.js';
 import { paradigmSteers, steeringPath } from './intake-sources.js';
@@ -364,7 +365,7 @@ export async function gitFacts(root: string, base: string | null, o: { exec?: Ex
   const at = base ?? 'HEAD';
   const out: GitFacts = { base: at, gitDiff: [], untracked: [], diffs: new Map() };
   if (!git) return out;
-  const env = localGitEnv();
+  const env = { ...localGitEnv(), ...attrNeutral(root) }; // Aegis 8.2.4 M4: no in-tree attributes, no filter driver
   const run = (args: string[]) => exec(git, ['-C', root, ...GIT_SAFE, ...args], { cwd: root, env, timeoutMs: 20_000 });
   const num = await run(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat', '-z', at, '--']).catch(() => null);
   if (num && num.code === 0) {

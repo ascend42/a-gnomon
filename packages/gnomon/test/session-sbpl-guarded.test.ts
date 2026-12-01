@@ -11,7 +11,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildSessionPolicy } from '../src/kernel/manifest/policy.js';
-import { carveLinkDenySbpl, guardSbpl, SbplError, scrubCarvedLinks, sessionProfileSbpl, SESSION_PROFILE_VERSION, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
+import { carveLinkDenySbpl, FETCH_COURIER_MACH_SERVICES, GUARD_DENIED_MACH_SERVICES, guardSbpl, SbplError, scrubCarvedLinks, sessionProfileSbpl, SESSION_PROFILE_VERSION, URL_OPEN_MACH_SERVICES, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
 import { NETWORK_EGRESS_PARTIAL, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
@@ -23,18 +23,18 @@ const lines = (sb: string): string[] => sb.split('\n');
 
 describe('#net-guard the guarded session profile (text)', () => {
   it('v14 (v13 + the p-tasks-writes tasks carve); the un-guarded profile carries no guard rule and no marker', () => {
-    expect(SESSION_PROFILE_VERSION).toBe(15);
+    expect(SESSION_PROFILE_VERSION).toBe(16);
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS);
     expect(sb).not.toContain('(deny network-outbound)\n');
     expect(sb).not.toContain('nsurlsessiond');
     expect(sb).not.toContain('file-read-data');
-    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v15 \(spec/);
+    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v16 \(spec/);
   });
 
   it('the only outbound allows are the proxy port and the kernel socket, after every other network line', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     const L = lines(sb);
-    expect(L[0]).toMatch(/^;; gnomon session profile v15 guarded /);
+    expect(L[0]).toMatch(/^;; gnomon session profile v16 guarded /);
     const allows = L.filter((l) => l.startsWith('(allow network'));
     expect(allows).toEqual([`(allow network-outbound (remote ip "localhost:51234"))`, `(allow network-outbound (remote unix-socket (path-literal "${guard.kernelSock}")))`]);
     const blanket = L.indexOf('(deny network-outbound)');
@@ -53,7 +53,22 @@ describe('#net-guard the guarded session profile (text)', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     expect(sb).toContain('(deny network-bind (local ip "*:*"))');
     expect(sb).not.toMatch(/\(allow network-bind/);
-    expect(sb).toContain('(deny mach-lookup (global-name "com.apple.nsurlsessiond"))');
+    expect(sb).toContain('(global-name "com.apple.nsurlsessiond")');
+  });
+
+  it('Aegis 824 H5: the fetch and URL-open couriers are denied (p-guard-sbpl H5); configd is not; un-guarded has none', () => {
+    const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
+    const mach = lines(sb).filter((l) => l.startsWith('(deny mach-lookup') && l.includes('nsurlsessiond'));
+    expect(mach).toHaveLength(1);
+    for (const n of ['com.apple.nsurlsessiond', 'com.apple.trustd', 'com.apple.trustd.agent', 'com.apple.ocspd', 'com.apple.coreservices.launchservicesd', 'com.apple.lsd.open', 'com.apple.lsd.openurl', 'com.apple.coreservices.quarantine-resolver', 'com.apple.coreservices.appleevents']) {
+      expect(mach[0]).toContain(`(global-name "${n}")`);
+    }
+    expect([...GUARD_DENIED_MACH_SERVICES]).toEqual([...FETCH_COURIER_MACH_SERVICES, ...URL_OPEN_MACH_SERVICES]);
+    expect(sb).toContain('(deny appleevent-send)');
+    expect(sb).not.toContain('SystemConfiguration');
+    const plain = sessionProfileSbpl(policy, GOLDEN_EXTRAS);
+    expect(plain).not.toContain('trustd');
+    expect(plain).not.toContain('quarantine-resolver');
   });
 
   it('the per-spawn marker is read-denied after every read allow, before the helper denies', () => {

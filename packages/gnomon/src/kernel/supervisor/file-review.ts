@@ -25,7 +25,7 @@ import * as path from 'node:path';
 import { PARADIGM_TEXT_MAX, validateKindPayload } from '@a-company/gnomon-contracts';
 import { RpcRefusal } from '../socket/rpc.js';
 import type { LiveMark } from './file-marks.js';
-import { sweepGitEnv } from './git-sweep.js';
+import { kernelGitEnv } from './git-sweep.js';
 import { rootGone, type MarkWatch } from './mark-watch.js';
 
 /** A diff shown to the human is cut past this many code units (the cut is part of what shownHash binds). */
@@ -92,7 +92,7 @@ function human(asker: Omit<ReviewAsker, 'decide'>, kind: string): string {
 function git(root: string, args: readonly string[]): Promise<string | null> {
   return new Promise((resolve) => {
     try {
-      execFile('git', [...args], { cwd: root, env: sweepGitEnv(), timeout: REVIEW_GIT_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (err, out) => resolve(err ? null : String(out)));
+      execFile('git', [...args], { cwd: root, env: kernelGitEnv(root), timeout: REVIEW_GIT_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (err, out) => resolve(err ? null : String(out)));
     } catch {
       resolve(null);
     }

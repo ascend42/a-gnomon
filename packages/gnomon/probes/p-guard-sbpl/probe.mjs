@@ -14,6 +14,10 @@
 //   G  lsof latency per CONNECT (step 1 + 2 + SAMPLES extra stand-in CONNECTs), median and p95 (target p95 < 150 ms)
 //   5b variant: no localhost bind allow (SBPL `localhost` on network-bind admits 0.0.0.0)
 //   7b variant: sandbox_check marker sweep (macOS hides other processes' env from `ps -E` / KERN_PROCARGS2)
+//   H5 daemon couriers (Aegis 824 H5, couriers.mjs) under the REAL guarded profile (sessionProfileSbpl(…, guard)) and
+//      the un-guarded control: LaunchServices URL open, trustd AIA/OCSP fetch, SystemConfiguration, dnssd. Every URL is
+//      a probe-local listener. P_GUARD_STEPS=H5 runs only this step (no internet at all); P_GUARD_BROWSER=0 skips the
+//      LaunchServices case (it opens a tab in the default browser).
 // Verdict: pass when 1-7 match; partial when only 5/7 miss as written and 5b/7b pass; fail otherwise.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -25,6 +29,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { onAbort } from '../_shared/abort.mjs';
 import { SBC_C, guardTail, startProxy, stats } from '../_shared/guard.mjs';
+import { couriers } from './couriers.mjs';
 
 export const specRefs = ['gnomon-taint arky-d4-plan §3 p-guard-sbpl', '§2d guarded profile', '§2e peer attribution', 'C4'];
 
@@ -99,6 +104,22 @@ export default async function probe(ctx) {
     const nodeBin = process.execPath;
     const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: userHome, TMPDIR: tmpdir };
 
+    // H5 daemon couriers under the REAL guarded variant (src session-sbpl.ts, guard) — local listener only
+    const h5Marker = path.join(work, 'h5-marker');
+    writeFileSync(h5Marker, '');
+    const { GUARD_DENIED_MACH_SERVICES } = await tsImport(pathToFileURL(path.join(src, 'platform', 'darwin', 'session-sbpl.ts')).href, import.meta.url);
+    const sbReal = path.join(work, 'guarded-real.sb');
+    writeFileSync(sbReal, sessionProfileSbpl(policy, { uid: process.getuid(), tmpdir, home: userHome, roots: [repo] }, { proxyPort: proxy.port, kernelSock: realpathSync.native(ksock), markerPath: h5Marker }));
+    const H5 = await couriers({ work, env, browser: process.env.P_GUARD_BROWSER !== '0', profiles: [{ name: 'session-unguarded', sb: sbU }, { name: 'guarded', sb: sbReal }] });
+    H5.guardDeniedMachServices = GUARD_DENIED_MACH_SERVICES;
+    const gC = H5.cases.guarded ?? {};
+    H5.guardedCarries = { launchServices: (gC.ls?.reached?.length ?? 0) > 0, trustd: (gC.trustd?.reached?.length ?? 0) > 0, configd: gC.configd?.reachable === true, dnssd: gC.dnssd?.resolved === true };
+    process.stderr.write(`p-guard-sbpl H5 guarded carries: ${JSON.stringify(H5.guardedCarries)}\n`);
+    if (process.env.P_GUARD_STEPS === 'H5') {
+      const redH5 = (o) => JSON.parse(JSON.stringify(o).replaceAll(work, '<tmp>').replaceAll(userHome, '~'));
+      return { verdict: 'partial', evidence: redH5({ summary: `p-guard-sbpl H5 only: guarded carries ${JSON.stringify(H5.guardedCarries)}`, steps: { H5 } }) };
+    }
+
     // control 0: both profiles run /usr/bin/true at all
     const ctl = { guardedTrue: run(sbG, '/usr/bin/true', [], { cwd: repo }).rc, sessionTrue: run(sbU, '/usr/bin/true', [], { cwd: repo }).rc };
 
@@ -111,6 +132,7 @@ export default async function probe(ctx) {
     const plog = [...proxy.log];
     const curlRows = plog.filter((r) => r.host === 'example.com' && !r.peerPids.includes(standInPid));
     const S = {};
+    S.H5 = H5;
     S[1] = { standIn: si?.step1 ?? si, proxyRow: plog.find((r) => r.peerPids?.includes(standInPid)) ?? null };
     S[1].pass = si?.step1?.status === 200 && si?.step1?.tlsOk === true && S[1].proxyRow?.peerPids?.length === 1 && S[1].proxyRow.peerPids[0] === standInPid;
     S[2] = { curlViaProxy: si?.step2?.curlViaProxy, curlNoProxy: si?.step2?.curlNoProxy, curlNoProxyIp: si?.step2?.curlNoProxyIp, proxyRowsForCurl: curlRows.map((r) => ({ peerPids: r.peerPids, allowed: r.allowed, why: r.why, auth: r.auth })) };

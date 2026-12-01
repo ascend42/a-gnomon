@@ -73,8 +73,10 @@
  *     kernel unix socket by realpath (plus `allowUnix`, empty by default);
  *   - a BLANKET `(deny network-bind (local ip "*:*"))` with no allow
  *     (p-guard-sbpl: SBPL's `localhost` on network-bind also admits 0.0.0.0);
- *   - `(deny mach-lookup (global-name "com.apple.nsurlsessiond"))` (the
- *     background-URL-session route; p-netguard: Claude runs with it).
+ *   - `(deny mach-lookup …)` of GUARD_DENIED_MACH_SERVICES: nsurlsessiond (the
+ *     background-URL-session route) and, v16 (Aegis 824 H5), the LaunchServices
+ *     URL-open and trustd/ocspd fetch couriers (p-netguard A: Claude runs with
+ *     them denied).
  * The per-spawn marker (`guard.markerPath`, or `x.spawnMarker` on an un-guarded
  * profile) is denied `file-read-data`, so the unsandboxed kernel can name this
  * spawn's processes with sandbox_check (platform/darwin/spawn-sweep.ts); it is
@@ -86,7 +88,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { realpathLoose, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 
-export const SESSION_PROFILE_VERSION = 15; // 15: Aegis 824 H2 — no symlink and no hard link may be CREATED in the carve-backs (probe p-guard-sbpl symlink step, macOS 15.7.3);  // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
+export const SESSION_PROFILE_VERSION = 16; // 16: Aegis 824 H5 — the guarded variant also denies the URL-open couriers (LaunchServices, quarantine resolver, Apple Events + appleevent-send) and the trustd/ocspd fetch couriers (probe p-guard-sbpl H5); un-guarded bytes unchanged but for the header; // 15: Aegis 824 H2 — no symlink and no hard link may be CREATED in the carve-backs (probe p-guard-sbpl symlink step, macOS 15.7.3);  // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
 
 /** macOS major from which a relocated Apple platform binary is SIGKILLed (launch constraints; observed 15 yes, 14 no). */
 export const COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS = 15;
@@ -156,8 +158,28 @@ export interface SessionGuard {
   allowUnix?: readonly string[];
 }
 
-/** The mach service the guarded profile denies (the background URL session daemon fetches outside the sandbox). */
-export const GUARD_DENIED_MACH_SERVICES = Object.freeze(['com.apple.nsurlsessiond']);
+/**
+ * The fetch couriers: daemons that fetch a URL OUTSIDE the sandbox for the asker.
+ *   - nsurlsessiond: background URL sessions (D2, Addendum 5);
+ *   - Aegis 824 H5 (probe p-guard-sbpl H5, macOS 15.7.3, local listener only): trustd fetched a missing intermediate
+ *     (AIA caIssuers) and an OCSP URL named by a certificate the session wrote (trustd, trustd.agent, ocspd).
+ */
+export const FETCH_COURIER_MACH_SERVICES = Object.freeze(['com.apple.nsurlsessiond', 'com.apple.trustd', 'com.apple.trustd.agent', 'com.apple.ocspd']);
+
+/**
+ * The URL-open couriers (Aegis 824 H5): LSOpenCFURLRef on an http URL opened it in the default browser, which fetched
+ * it. Denying launchservicesd + lsd.open/openurl alone did NOT stop it; the quarantine resolver did (H5 bisect), and the
+ * Apple Events route (`open location`) is the appleevents service plus `appleevent-send` (guardSbpl).
+ */
+export const URL_OPEN_MACH_SERVICES = Object.freeze(['com.apple.coreservices.launchservicesd', 'com.apple.lsd.open', 'com.apple.lsd.openurl', 'com.apple.coreservices.quarantine-resolver', 'com.apple.coreservices.appleevents']);
+
+/**
+ * The mach services the guarded profile denies: every fetch and URL-open courier.
+ * Not denied (spec §6.6 residuals): configd (SystemConfiguration answers reachability and DNS-config questions and
+ * fetches nothing); dnssd is already closed by the unix-socket deny (/var/run/mDNSResponder), and libinfo lookups
+ * through opendirectoryd failed with it (H5 dscacheutil, dns-sd -G, getaddrinfo of a registered .local name).
+ */
+export const GUARD_DENIED_MACH_SERVICES = Object.freeze([...FETCH_COURIER_MACH_SERVICES, ...URL_OPEN_MACH_SERVICES]);
 
 /** #net-guard: the guarded rules (rendered after the network lines, before the credential and helper denies). */
 export function guardSbpl(g: SessionGuard): string[] {
@@ -169,6 +191,7 @@ export function guardSbpl(g: SessionGuard): string[] {
     ...unix.map((u) => `(allow network-outbound (remote unix-socket (path-literal ${q(u)})))`),
     '(deny network-bind (local ip "*:*"))',
     `(deny mach-lookup ${GUARD_DENIED_MACH_SERVICES.map((n) => `(global-name ${q(n)})`).join(' ')})`,
+    '(deny appleevent-send)',
   ];
 }
 

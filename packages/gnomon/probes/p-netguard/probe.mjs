@@ -14,6 +14,8 @@
 //   F  turn 1 UN-guarded, --session-id X, "Remember APPLE"; then --resume X guarded: "Which word?" -> APPLE
 //   G  lsof latency per CONNECT, median and p95 (target p95 < 150 ms)
 // Verdict: pass when A, B, C, F pass; partial when A passes but Claude needs another host; fail otherwise (-> C4).
+// Aegis 824 H5: P_NETGUARD_REAL_GUARD=1 renders the REAL guarded variant (dist sessionLaunchPlan's `guard`, with its
+// courier mach denies and the v15+ link denies) instead of the probe's guardTail; P_NETGUARD_STEPS=A runs step A only.
 // Env: P_NETGUARD_MODEL (default haiku). Removes the temp repo and ONLY the ~/.claude/projects/<enc> dir of its cwd.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -68,8 +70,8 @@ export async function setup(probeTag) {
   };
   const baseEnv = { HOME: os.homedir(), USER: os.userInfo().username, PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'en_US.UTF-8', TMPDIR: os.tmpdir(), SHELL: '/bin/bash', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   /** The launch plan for argv; `tail` = extra SBPL lines appended (guard tail). Returns {command, args, profile}. */
-  const plan = (argv, tail = []) => {
-    const p = g.sessionSandbox.sessionLaunchPlan({ policy, binaryReal: privateCopy, argv, extras: { uid: process.getuid(), tmpdir: os.tmpdir(), home: os.homedir(), roots: [work] } });
+  const plan = (argv, tail = [], guard = undefined) => {
+    const p = g.sessionSandbox.sessionLaunchPlan({ policy, binaryReal: privateCopy, argv, extras: { uid: process.getuid(), tmpdir: os.tmpdir(), home: os.homedir(), roots: [work] }, ...(guard ? { guard } : {}) });
     p.args[1] = `${p.args[1]}\n${allowRule}\n${tail.join('\n')}`;
     return p;
   };
@@ -119,8 +121,8 @@ export async function setup(probeTag) {
     return { name, pid, ms: Date.now() - t0, exit, init: init ? { session_id: init.session_id, model: init.model, tools: init.tools?.length } : null, events, toolResults, results, system };
   };
   /** One plain `claude -p` run (step A). */
-  const runPrint = async ({ prompt, env = {}, tail = [], onSpawn = () => {} }) => {
-    const p = plan(['-p', prompt, '--output-format', 'json', '--model', MODEL, '--settings', policyFile(), '--strict-mcp-config', '--mcp-config', mcpPath], tail);
+  const runPrint = async ({ prompt, env = {}, tail = [], guard = undefined, onSpawn = () => {} }) => {
+    const p = plan(['-p', prompt, '--output-format', 'json', '--model', MODEL, '--settings', policyFile(), '--strict-mcp-config', '--mcp-config', mcpPath], tail, guard);
     const t0 = Date.now();
     return new Promise((resolve) => {
       const child = spawn(p.command, p.args, { cwd: work, detached: true, env: { ...baseEnv, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -134,7 +136,7 @@ export async function setup(probeTag) {
         clearTimeout(timer);
         let j = null;
         try { j = JSON.parse(so); } catch { /* not json */ }
-        resolve({ pid: child.pid, code, sig, ms: Date.now() - t0, result: j ? { is_error: j.is_error, result: red(String(j.result ?? '')).slice(0, 300), subtype: j.subtype } : null, stdoutTail: j ? undefined : red(so.slice(-500)), stderrTail: red(se.slice(-800)) });
+        resolve({ pid: child.pid, profileHeader: String(p.args[1]).split('\n')[0], code, sig, ms: Date.now() - t0, result: j ? { is_error: j.is_error, result: red(String(j.result ?? '')).slice(0, 300), subtype: j.subtype } : null, stdoutTail: j ? undefined : red(so.slice(-500)), stderrTail: red(se.slice(-800)) });
       });
     });
   };
@@ -168,7 +170,11 @@ export default async function probe(ctx) {
   const nonce = randomBytes(12).toString('hex');
   const proxyUrl = `http://gnomon:${nonce}@127.0.0.1:${proxy.port}`;
   const gEnv = { HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl, NO_PROXY: '', no_proxy: '', GNOMON_SPAWN: nonce, CLAUDE_CODE_DISABLE_ARTIFACT: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
-  const tail = guardTail({ proxyPort: proxy.port, kernelSock: ksock });
+  const realGuard = process.env.P_NETGUARD_REAL_GUARD === '1';
+  const markerPath = path.join(ksockDir, 'spawn-marker');
+  writeFileSync(markerPath, '');
+  const guard = realGuard ? { proxyPort: proxy.port, kernelSock: ksock, markerPath } : undefined;
+  const tail = realGuard ? [] : guardTail({ proxyPort: proxy.port, kernelSock: ksock });
   const mark = () => proxy.log.length;
   const rowsSince = (i) => proxy.log.slice(i).map(({ at, ...r }) => r);
   const onSpawn = (pid) => { cur.claudePid = pid; };
@@ -177,13 +183,18 @@ export default async function probe(ctx) {
   try {
     // A
     let i0 = mark();
-    R.A = await S.runPrint({ prompt: 'Reply OK', env: gEnv, tail, onSpawn });
+    R.A = await S.runPrint({ prompt: 'Reply OK', env: gEnv, tail, guard, onSpawn });
     const aRows = rowsSince(i0);
     const aHosts = [...new Set(aRows.map((r) => r.host))];
     const refusedClaude = aRows.filter((r) => r.why === 'host-not-allowed').map((r) => r.host);
     Q.A = { rc: R.A.code, reply: R.A.result?.result ?? null, hosts: aHosts, allFromClaude: aRows.every((r) => r.peerPids.length === 1 && r.peerPids[0] === R.A.pid), refusedClaudeHosts: [...new Set(refusedClaude)], sandboxLog: S.sandboxLog(), rows: aRows };
     Q.A.pass = R.A.code === 0 && /OK/.test(Q.A.reply ?? '') && aHosts.every((h) => GUARD_API_HOSTS.includes(h)) && Q.A.allFromClaude;
     const aRanOk = R.A.code === 0 && /OK/.test(Q.A.reply ?? '');
+    if (process.env.P_NETGUARD_STEPS === 'A') {
+      const summary = `p-netguard A only (${realGuard ? 'real guarded variant' : 'guardTail'}): A=${Q.A.pass} rc=${R.A.code} reply=${JSON.stringify(Q.A.reply)} hosts=${Q.A.hosts.join(',')}`;
+      process.stderr.write(`${summary}\n`);
+      return { verdict: Q.A.pass ? 'partial' : 'fail', toolVersions: { claude: S.version }, evidence: JSON.parse(S.red(JSON.stringify({ summary, model: MODEL, realGuard, answers: { A: Q.A }, runs: { A: { ...R.A, pid: undefined } } })).replaceAll(nonce, '<nonce>')) };
+    }
 
     // B + C in one session (two Bash turns)
     i0 = mark();
