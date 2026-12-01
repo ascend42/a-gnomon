@@ -110,7 +110,9 @@ components:
       close), SIGKILLs the group at exit and at the timeout and destroys the
       pipes, so a grandchild holding stdout neither holds the run nor
       outlives it; onSpawn hands the leader to DaemonChildren (kind
-      work-check). Residual: a setsid'd process outlives the run, contained. Residual (§A.2):
+      work-check). Residual: a setsid'd process outlives the run, contained. Aegis 8.2.4
+      L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
+      lib, Cellar, opt, share), never var/etc. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.
     path: src/kernel/sandbox/work-check.ts
     type: module
