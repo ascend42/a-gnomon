@@ -163,7 +163,7 @@ import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts,
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
-import type { PrincipalKind, RunMode, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
+import type { PrincipalKind, RunMode, SessionAnomalyReason, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
@@ -193,6 +193,8 @@ export const HISTORY_CAP = 32;
 /** the detector's per-session memory of tool_use ids (oldest forgotten first) */
 export const TOOL_ID_CAP = 1024;
 
+/** #git-sweep (8.2.4 gaps): a sweep's git call killed past its bound is session.anomaly{why} (contracts SESSION_ANOMALY_REASONS) */
+const SWEEP_TIMEOUT_WHY: SessionAnomalyReason = 'sweep-timeout';
 /** #git-sweep (§4a): the kernel verbs whose result runs a sweep in a tainted session (gnomon_check, gnomon_run). */
 function isSweepVerb(tool: string | undefined): boolean {
   return tool === kernelToolName(WORK_CHECK_TOOL) || tool === kernelToolName(NET_RUN_TOOL);
@@ -2564,7 +2566,7 @@ export class SessionSupervisor {
     st.ready = (async () => {
       for (const root of roots) {
         const paths = await gitSweepPaths(root, { timeoutMs: SWEEP_GIT_TIMEOUT_MS });
-        if (paths === 'timeout') await this.#o.log('session.sandbox', { hsid: s.hsid, phase: 'sweep-timeout', at: 'baseline' }, { session: s.hsid }).catch(() => undefined);
+        if (paths === 'timeout') await this.#o.log('session.anomaly', { hsid: s.hsid, why: SWEEP_TIMEOUT_WHY }, { session: s.hsid }).catch(() => undefined);
         st.base.set(root, Array.isArray(paths) ? await hashPaths(root, paths) : new Map());
       }
     })().catch(() => undefined);
@@ -2584,7 +2586,7 @@ export class SessionSupervisor {
       for (const [root, base] of st.base) {
         const paths = await gitSweepPaths(root, { anchorHead: head, timeoutMs: SWEEP_GIT_TIMEOUT_MS });
         if (paths === 'timeout') {
-          await this.#o.log('session.sandbox', { hsid: s.hsid, phase: 'sweep-timeout' }, { session: s.hsid }).catch(() => undefined);
+          await this.#o.log('session.anomaly', { hsid: s.hsid, why: SWEEP_TIMEOUT_WHY }, { session: s.hsid }).catch(() => undefined);
           continue;
         }
         if (paths === null) continue;

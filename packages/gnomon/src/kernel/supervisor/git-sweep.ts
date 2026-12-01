@@ -11,7 +11,7 @@
  *   impure   gitSweepPaths(root, {anchorHead?, timeoutMs?}) runs git with execFile (cwd = root) and hashPaths reads the
  *            files. Addendum 2: with `timeoutMs` (the kernel passes SWEEP_GIT_TIMEOUT_MS) a git the kernel spawned itself
  *            past the bound is killed (execFile's own child, nothing else) and the sweep is 'timeout': the caller writes
- *            no rows and records sweep-timeout. Nothing else is ever signalled. git runs with the anchored command-scope config
+ *            no rows and records session.anomaly{why:sweep-timeout}. Nothing else is ever signalled. git runs with the anchored command-scope config
  *            (#shell-readonly ANCHOR_GIT_CONFIG: no fsmonitor, hooks, pager or credential helper) and
  *            GIT_OPTIONAL_LOCKS=0 (status takes no index lock).
  *

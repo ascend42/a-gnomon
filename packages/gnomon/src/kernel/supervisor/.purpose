@@ -1054,6 +1054,8 @@ components:
       - test/paradigm-id-scan.test.ts
   git-sweep:
     description: >-
+      A git call past its bound is killed (the kernel's own child) and recorded as
+      session.anomaly{why:'sweep-timeout'} (8.2.4 gaps; SESSION_ANOMALY_REASONS).
       #git-sweep (8.2.4 D4 §4a sweep; spec §3.4.7) in
       src/kernel/supervisor/git-sweep.ts. Pure: parseStatusZ (git status -z
       --porcelain=v1 -uall; renames give target then source; ignored
