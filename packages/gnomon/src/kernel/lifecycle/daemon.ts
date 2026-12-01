@@ -175,6 +175,8 @@ import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/resul
 import { taintedUuidsOf } from '../supervisor/taint.js';
 import { foldOutside } from '../supervisor/intake.js';
 import { sessionOutsideRequest } from '../supervisor/outside-request.js';
+import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
+import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
 import { resolveFirstPartyParadigm, type FirstPartyResolution } from '../desk/mcp-servers.js';
 import { DeskMods, deskLaunchKey, McpConfigCards, mergeDeskMcp, overrideLaunches, readMcpGrants, relayedOn, readMcpOverrides, repoServersOnly, serverNameOf, UNCONFIGURED_HINT, type RelaySpec } from '../desk/mcp-passthrough.js';
 import { ModSetup } from '../desk/mcp-setup.js';
@@ -1307,6 +1309,14 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     }
     return out;
   };
+  // #session-reset (8.2.4 taint arc §4): the kernel-signed full views of `kinds` (a forged row never reaches a reset fold)
+  const kernelRows = (kinds: readonly string[]): ResetLogRow[] => {
+    const out: ResetLogRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds })) {
+      if (v.view === 'full' && kernelPrincipals.includes(v.event.principal)) out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
+    }
+    return out;
+  };
   const supervisor: SessionSupervisor = new SessionSupervisor({
     // #mod-mcp-relay: the relayed servers deskMcp fixed for each session (names only in the events)
     modRelay: {
@@ -1920,7 +1930,38 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
         live: (hsid) => supervisor.outsideLedgerOf(hsid),
         fold: (hsid) => foldOutside(outsideRows(), { hsid }),
+        // #session-reset: the ledger's written / steers lists fold from file.written / paradigm.written (live or ended)
+        writes: (hsid) => {
+          const f = foldResetLog(kernelRows(['file.written', 'paradigm.written']), hsid);
+          return { written: f.written, steers: f.steers };
+        },
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+      }, asker, payload),
+      // 8.2.4 taint arc (#session-reset, ^session-reset-gate): restart from a checkpoint, live or ended (TD-2026-12-01-894)
+      sessionReset: (asker: Parameters<typeof sessionResetRequest>[1], payload: unknown) => sessionResetRequest({
+        ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
+        live: (hsid) => supervisor.resetStateOf(hsid),
+        rows: () => kernelRows(RESET_FOLD_KINDS),
+        readDraft: (hsid) => readDraft(path.join(home, 'sessions', hsidShortOf(hsid))),
+        claudeProjectsDir: path.join(seams.supervisor?.userHome ?? osUserHome(), '.claude', 'projects'),
+        append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
+        // Luna A4: one press. The card bound to seedHash is raised and decided with the asker's own connection: the cached
+        // unlock carries it, else the helper asks for presence now. A refusal expires the card and refuses the reset.
+        confirm: async (decide, c) => {
+          const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, hsid: c.hsid, attended: true, handOnly: true, detail: { op: 'session-reset', hsid: c.hsid, via: 'checkpoint', seedHash: c.seedHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+          try {
+            await broker.approve(decide, { cardId: card.cardId, decision: 'allow' });
+          } catch (err) {
+            await broker.expire(card.cardId, 'refused').catch(() => false);
+            throw err;
+          }
+          return { cardId: card.cardId };
+        },
+        spawn: (principal, r) => supervisor.resetSpawn(principal, r),
+        carryName: async (asker, fromHsid, toHsid) => {
+          const name = sessionNames.nameOf(fromHsid);
+          if (name) await sessionNames.rename(asker, { hsid: toHsid, name });
+        },
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       loops: loops.port,

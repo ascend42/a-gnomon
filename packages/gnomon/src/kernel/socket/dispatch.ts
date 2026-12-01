@@ -479,6 +479,12 @@ export interface HumanRequestPort {
    * (the asker stamped here): the full outside-text ledger of a session the asker owns. Dispatcher-only.
    */
   sessionOutside?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown) => Promise<unknown>;
+  /**
+   * 8.2.4 taint arc (#session-reset, ^session-reset-gate, §3.4.4): request.session.reset{hsid, via, notes?, include?,
+   * shownHash?} from the human on a gui or device connection ONLY. `decide` is the connection's broker context: the
+   * Restart press decides the session-reset card in place (Luna A4). Dispatcher-only.
+   */
+  sessionReset?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; decide: Parameters<ApprovalPort['approve']>[0] }, payload: unknown) => Promise<unknown>;
   sessionNames?: {
     rename(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     namesFor(principal: string): Array<{ hsid: string; name: string }>;
@@ -1106,6 +1112,17 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.sessionOutside({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 taint arc (#session-reset): preview or commit a restart from a checkpoint (gui/device human connections only)
+      if (pa?.kind === 'request.session.reset' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.sessionReset) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          return await o.requests.sessionReset({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

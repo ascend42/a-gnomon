@@ -431,7 +431,8 @@ export const PROMPT_COOLDOWN_MS = 3_000;
 /** L2: a prompt refused by the rate limit (nothing was shown); passes through the presence error mapping unchanged. */
 export class PromptRateLimited extends RefusedError {}
 // #outside-text-choice: the outside-text card never expires (it leaves with its session)
-const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text'];
+// #session-reset: neither does the checkpoint review's pile card (session-reset)
+const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text', 'session-reset'];
 
 export interface BrokerOptions {
   kernel: Signer;

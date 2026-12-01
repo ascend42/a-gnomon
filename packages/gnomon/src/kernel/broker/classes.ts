@@ -66,9 +66,12 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   ride the cached unlock (TD-2026-12-01-726: a reset costs what Allow on a permission card costs); never standing
   //   (NEVER_STANDING_KINDS). Voice may take Continue only, through the broker's narrow voice path (contracts
   //   VOICE_ALLOWLIST); a reset is the human's hand on a gui or device connection.
-  // session-reset: the reset presence card bound to seedHash (C6 classes it).
+  // session-reset (#session-reset, C6; ^session-reset-gate): `allow` is Restart, bound to seedHash in the detail and
+  //   decided in place by request.session.reset with the asker's connection (Luna A4: one press); `deny` is Back on the
+  //   review view's pile card (Luna A1). Both ride the cached unlock (a reset costs what Allow costs, TD-2026-12-01-726);
+  //   never standing (NEVER_STANDING_KINDS), never voice (contracts VOICE_ALLOWLIST: hand-only).
   'outside-text': { continue: 'cached', rewind: 'cached', checkpoint: 'cached' },
-  'session-reset': {},
+  'session-reset': { allow: 'cached', deny: 'cached' },
 });
 
 /** Kinds the M1.6 broker raises (the rest are classed for their milestones, never raised here). */

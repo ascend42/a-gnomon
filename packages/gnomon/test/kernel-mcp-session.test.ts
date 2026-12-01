@@ -66,7 +66,8 @@ describe.skipIf(!darwinFloor().ok)('G-GIT-08 #kernel-mcp through a session', () 
     expect(argv[argv.indexOf('--append-system-prompt') + 1]).toContain(HOST_GUIDANCE);
     const ans = Object.fromEntries(trace(w).filter((t) => t.t === 'mcp-answer').map((t) => [String(t.id), t]));
     expect(ans['m-init']!.mcp).toMatchObject({ id: 0, result: { serverInfo: { name: 'gnomon' } } });
-    expect((ans['m-list']!.mcp as { result: { tools: unknown[] } }).result.tools).toHaveLength(5);
+    // four git verbs, gnomon_check and gnomon_checkpoint (#reset-checkpoint: served to every session, gated at the call)
+    expect((ans['m-list']!.mcp as { result: { tools: unknown[] } }).result.tools).toHaveLength(6);
     expect(ans['m-call']!.mcp).toMatchObject({ id: 2, result: { isError: false } });
     expect(ans['m-other']).toMatchObject({ subtype: 'error' });
     expect(trace(w).find((t) => t.t === 'perm-answer' && t.id === 'p-1')).toMatchObject({ behavior: 'allow' });

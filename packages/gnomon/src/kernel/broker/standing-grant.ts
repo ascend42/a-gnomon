@@ -54,6 +54,8 @@ export const NEVER_STANDING_KINDS: ReadonlySet<string> = new Set([
   'loop-choice',
   // 8.2.4 taint arc (#outside-text-choice): the outside-text choice is never covered by a standing grant
   'outside-text',
+  // #session-reset (C6): a restart is never covered by a standing grant either
+  'session-reset',
 ]);
 
 const obj = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);

@@ -26,6 +26,8 @@ export interface OutsideRequestDeps {
   live(hsid: string): Record<string, unknown> | undefined;
   /** the ledger folded from the log for `hsid` */
   fold(hsid: string): FoldedOutside;
+  /** #session-reset: the ledger's written / steers lists, folded from file.written / paradigm.written (live or ended) */
+  writes?(hsid: string): { written: unknown[]; steers: unknown[] };
   /** write the kernel-signed request row */
   append(kind: string, payload: Record<string, unknown>, ids: { session?: string; connId: string }): Promise<void>;
 }
@@ -45,8 +47,10 @@ export async function sessionOutsideRequest(d: OutsideRequestDeps, asker: Outsid
   const row = { hsid };
   if (validateKindPayload('request.session.outside', row).length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.outside needs an hsid');
   await d.append('request.session.outside', row, { session: hsid, connId: asker.connId });
+  const w = d.writes?.(hsid);
+  const lists = w ? { written: w.written, steers: w.steers } : {};
   const live = d.live(hsid);
-  if (live) return live;
+  if (live) return { ...live, ...lists };
   const f = d.fold(hsid);
-  return fullOutside(hsid, f.ledger, f.taint, f.anchor);
+  return { ...fullOutside(hsid, f.ledger, f.taint, f.anchor), ...lists };
 }

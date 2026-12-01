@@ -140,6 +140,9 @@ import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_
 import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
+import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
+import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold } from './reset-checkpoint.js';
+import { FIRST_PARTY_PARADIGM_NAME } from '../desk/mcp-servers.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
@@ -404,6 +407,8 @@ export interface SupervisorOptions {
   rewindMode?: () => 'cli' | 'sdk-fork' | 'replay' | 'off';
   /** #intake (§3b): the HEAD sha of `cwd`, read once at the first intake for rewind.anchor{head}. Absent ⇒ git rev-parse. */
   headOf?: (cwd: string) => Promise<string | null>;
+  /** #reset-checkpoint (§4a): how long gnomon_checkpoint is waited for (default CHECKPOINT_WAIT_MS; tests shorten it) */
+  checkpointWaitMs?: number;
   /** TD-2026-11-29-483 (#first-party-reads): other Gnomon repo roots an outside Read/Glob/Grep may pass under (absent ⇒ the live sessions' roots) */
   repoRoots?: () => readonly string[];
   /**
@@ -507,6 +512,8 @@ export interface OpenRequest {
   systemPrompt?: string;
   /** P8-D86 session.open{runMode}: the mode set for this session at open (written on the session.open row); a looser one is never passed here (it takes a card) */
   runMode?: RunMode;
+  /** #session-reset (§4d): the session this one replaces (session.open{resetFrom}); its Paradigm server gets PARADIGM_AUTO_RECOVERY=0 */
+  resetFrom?: { hsid: string; via: 'rewind' | 'checkpoint' };
 }
 
 interface Session {
@@ -663,6 +670,12 @@ interface Session {
   upfrontAllowed?: Map<string, string>;
   /** #outside-text-choice: the reset the human chose (C6 / C7 read it) */
   resetVia?: 'rewind' | 'checkpoint';
+  /** #outside-text-choice (A1 Back): the intake row the outside-text card was raised for (re-raised on Back) */
+  choiceRow?: IntakeRow;
+  /** #reset-checkpoint (§4a): the reset:checkpoint progress, the one-shot verb's use, the wait timer and the Back card */
+  ckpt?: { phase: CheckpointPhase; startedAt: string; used: boolean; notes: CheckpointNotes | null; timer: ReturnType<typeof setTimeout> | null; backCardId: string | null };
+  /** #reset-checkpoint (§4b): the latest TodoWrite list the kernel saw (tool_use inputs), each item's changedAt kept */
+  todos?: TodoInput[];
   /** #wire's stdout queue: a release of held requests runs in line order */
   enqueue?: (f: () => Promise<void>) => void;
   /**
@@ -1255,7 +1268,7 @@ export class SessionSupervisor {
     // Aegis I-1: only a validated folder, bounded reads, and any error is no branch (never a failed open)
     const folder = branchFolder(req);
     const branch = folder ? gitBranch(folder) : null;
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
+    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), backend: 'claude-code', model: req.model ?? 'claude', attended: true, uuid, principalClass: req.principalClass, ...(req.runMode ? { runMode: req.runMode } : {}), ...(req.resetFrom ? { resetFrom: { hsid: req.resetFrom.hsid, via: req.resetFrom.via } } : {}), ...(r ? { resume: { drainedEventId: r.drainedEventId, outcome: r.outcome } } : {}) }, { session: hsid });
     const row = claudeCodePlatform(this.#platform);
     if (!row) return this.#refuse(hsid, 'spawn_failed', `no Claude Code platform row for ${this.#platform}`);
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
@@ -1366,9 +1379,12 @@ export class SessionSupervisor {
       const cacheEnv = scratch ? Object.fromEntries(Object.keys(SESSION_CACHE_ENV).map((k) => [k, env[k]!])) : {};
       fs.writeFileSync(policyPath, `${JSON.stringify({ ...perms, env: { ...perms.env, ...cacheEnv }, ...(repoCtx ? REPO_CONTEXT_SETTINGS : {}), ...(hooks ? { hooks } : {}) }, null, 2)}\n`, { mode: 0o600 });
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
-      const desk = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
-      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name
-      const withKernel = this.#gitVerbs || this.#workCheck ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
+      // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
+      const desk = req.resetFrom ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
+      // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. Every session gets
+      // it: gnomon_checkpoint (#reset-checkpoint) is served by it whatever the git verbs and the check verb
+      const withKernel = { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } };
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1417,6 +1433,8 @@ export class SessionSupervisor {
       const layerInput: Law7Input = { row, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), userClaudeDir, userClaudeJson, policyPath, mcpConfigPath };
       const lHash = layersHash({ cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), userClaudeDir, managedPaths: managed, userClaudeJson });
       const gHash = gitHash(req.worktree ?? req.cwd);
+      // #reset-checkpoint (§4b): the HEAD at spawn, session.sandbox{headAt}: the checkpoint's "files changed" diff base
+      const headAt = await this.#headOf(req.worktree ?? req.cwd);
       // §2.4 rule 11: the resumed session reads exactly the layers and git state it was drained with
       if (r && lHash !== r.layersHash) throw new PreflightRefusal('spawn_failed', 'the settings layers changed since the drain', { resume: 'layers-changed' });
       if (r && gHash !== r.gitHash) throw new PreflightRefusal('spawn_failed', 'the git state changed since the drain', { resume: 'git-changed' });
@@ -1532,6 +1550,7 @@ export class SessionSupervisor {
         hsid, sandbox: plan.sandbox, ...(plan.partial?.length ? { partial: [...plan.partial] } : {}), ...(this.#sessionSip !== this.#o.sipEnabled && this.#platform === 'darwin' ? { sipStubbed: true } : {}), profile: 'session', profileHash: plan.profileHash, policyHash: policyHash(policy), layersHash: lHash, gitHash: gHash,
         binarySha256: `sha256:${priv.sha256}`, exec: priv.exec, version, envKeys, hooksMode, settingSources: [...settingSources], repoHooksApproved: approved.map((h) => h.hookId), permitId: permit.permitId, generated: generated ? [...generated.keys()] : [],
         ...(r ? { resumedFrom: r.drainedEventId, drainOutcome: r.outcome } : {}),
+        ...(headAt ? { headAt } : {}),
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
       }, { session: hsid });
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
@@ -1753,6 +1772,11 @@ export class SessionSupervisor {
         s.chain.onLine(ev, s.turns);
         for (const t of ev.toolUses) {
           if (t.id !== null) bounded(s.toolNames, t.id, t.name);
+          // #reset-checkpoint (§4b): the latest TodoWrite list (main thread), each item's changedAt carried
+          if (t.name === 'TodoWrite' && ev.parentToolUseId === null) {
+            const list = todosOfInput(t.input);
+            if (list) s.todos = nextTodos(s.todos ?? [], list, new Date().toISOString());
+          }
           // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
           if (t.id !== null && taintCauseOf(t.name) !== null) {
             const src = webToolSrcOf(t.name, t.input);
@@ -1939,7 +1963,7 @@ export class SessionSupervisor {
       s.relay.r.onMessage(ev.serverName, ev.requestId, ev.message);
       return;
     }
-    const verbs = kernelVerbs(this.#gitVerbs, this.#workCheck);
+    const verbs = kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never);
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
@@ -2219,6 +2243,7 @@ export class SessionSupervisor {
     s.taintChoice = 'pending';
     s.upfrontAllowed = undefined;
     s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    s.choiceRow = row;
     return true;
   }
 
@@ -2336,11 +2361,121 @@ export class SessionSupervisor {
   }
 
   /**
-   * C6 hook (#outside-text-choice → checkpoint, arky-plan §4): the human chose `Restart from a checkpoint`. The session
-   * stays held until C6 asks for the checkpoint, raises the session-reset card and starts the new session.
+   * #reset-checkpoint (arky-plan §4a; ^checkpoint-verb): the human chose `Restart from a checkpoint`. The session stays
+   * in reset:checkpoint: the kernel sends the kernel-origin CHECKPOINT_PROMPT turn and serves gnomon_checkpoint once;
+   * every other can_use_tool is denied CHECKPOINT_DENY_LINE. The notes arrive (ready), or after the wait (timeout) the
+   * facts go forward with empty notes. The review view's pile card (session-reset, `deny` = Back, Luna A1) is raised
+   * now; Restart itself is request.session.reset (reset-checkpoint.ts sessionResetRequest).
    */
   async #resetCheckpoint(s: Session): Promise<void> {
-    process.emitWarning(`TODO(C6): restart from a checkpoint is not built yet; session ${s.hsid} stays held`, { code: 'GNOMON_TODO_RESET' });
+    const startedAt = new Date().toISOString();
+    const ck: NonNullable<Session['ckpt']> = { phase: 'writing', startedAt, used: false, notes: null, timer: null, backCardId: null };
+    s.ckpt = ck;
+    ck.timer = setTimeout(() => {
+      if (s.ckpt === ck && ck.phase === 'writing') ck.phase = 'timeout';
+    }, this.#o.checkpointWaitMs ?? CHECKPOINT_WAIT_MS);
+    ck.timer.unref?.();
+    // the pile card: Back (deny) returns to the choice; it leaves with the session (never expires on its own)
+    const b = this.#o.broker;
+    if (b && typeof b.decisionOf === 'function') {
+      try {
+        const card = await b.raise({ kind: 'session-reset', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail: { op: 'checkpoint-review', hsid: s.hsid, via: 'checkpoint', by: 'gnomon', startedAt }, lines: ['Restart this session from a checkpoint', 'ready to review once Claude writes its notes'], decisions: ['deny'] as never });
+        if (s.ckpt !== ck) await b.expire?.(card.cardId, 'answered').catch(() => false);
+        else {
+          ck.backCardId = card.cardId;
+          const id = card.cardId;
+          void b.decisionOf(id).then((d) => (d === 'deny' ? this.#backToChoice(s, id) : undefined), () => undefined).catch(() => undefined);
+        }
+      } catch {
+        ck.backCardId = null;
+      }
+    }
+    if (s.state !== 'running') return;
+    try {
+      await this.send(s.owner, { hsid: s.hsid, text: CHECKPOINT_PROMPT, origin: 'kernel' });
+    } catch {
+      // no turn could be sent: the human writes the notes
+      if (s.ckpt === ck && ck.phase === 'writing') ck.phase = 'timeout';
+    }
+  }
+
+  /**
+   * #reset-checkpoint (Luna A1, Back): the session-reset pile card was denied. taintChoice returns to `pending` (the
+   * session stays held), the checkpoint state is dropped and the outside-text card is raised again with its keys.
+   */
+  async #backToChoice(s: Session, cardId: string): Promise<void> {
+    const ck = s.ckpt;
+    if (!ck || ck.backCardId !== cardId || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || s.state !== 'running') return;
+    if (ck.timer) clearTimeout(ck.timer);
+    s.ckpt = undefined;
+    s.resetVia = undefined;
+    s.taintChoice = 'pending';
+    const row = s.choiceRow;
+    // no taint.choice row for Back (TAINT_CHOICES is closed): the broker's decide row on the pile card records it, and the
+    // next choice writes its own row
+    if (!row) return;
+    s.taintCard = { cardId: null, at: row.at, intakeId: row.intakeId };
+    await this.#raiseOutsideText(s, row).catch(() => undefined);
+  }
+
+  /** #reset-checkpoint (^checkpoint-verb): one gnomon_checkpoint tools/call. Allowed in reset:checkpoint, once. */
+  async #onCheckpointCall(hsid: string, args: unknown): Promise<{ ok: boolean; text: string }> {
+    const s = this.#sessions.get(hsid);
+    const ck = s?.ckpt;
+    if (!s || !ck || s.taintChoice !== 'reset' || s.resetVia !== 'checkpoint' || ck.phase !== 'writing' || ck.used) return { ok: false, text: CHECKPOINT_NOT_ASKED_LINE };
+    ck.used = true;
+    if (ck.timer) clearTimeout(ck.timer);
+    const v = validateCheckpointNotes(args);
+    if (!v.ok) {
+      ck.phase = 'bad-input';
+      return { ok: false, text: CHECKPOINT_BAD_LINE };
+    }
+    try {
+      const w = writeDraft(path.join(this.#o.home, 'sessions', hsidShort(hsid)), v.notes);
+      await this.#o.log('checkpoint.written', { hsid, hash: w.hash, bytes: w.bytes }, { session: hsid });
+    } catch {
+      ck.phase = 'bad-input';
+      return { ok: false, text: CHECKPOINT_BAD_LINE };
+    }
+    ck.notes = v.notes;
+    ck.phase = 'ready';
+    return { ok: true, text: CHECKPOINT_SAVED_LINE };
+  }
+
+  /** #reset-checkpoint: the gnomon_checkpoint verb set kernel-mcp serves for every session (the gate is in the call) */
+  readonly #checkpointVerb = {
+    tools: () => [CHECKPOINT_TOOL_SPEC] as never,
+    call: async (_name: string, args: unknown, vs: { hsid: string }) => this.#onCheckpointCall(vs.hsid, args),
+  };
+
+  /** #session-reset (request.session.reset): a live session's reset:checkpoint state; undefined when not live here */
+  resetStateOf(hsid: string): LiveResetState | undefined {
+    const s = this.#sessions.get(hsid);
+    if (!s) return undefined;
+    const ck = s.ckpt;
+    return { choice: s.taintChoice ?? null, via: s.resetVia ?? null, phase: ck ? ck.phase : null, startedAt: ck?.startedAt ?? null, draft: ck?.notes ?? null, todos: s.todos ? s.todos.map((t) => ({ ...t })) : null };
+  }
+
+  /**
+   * #session-reset (§4d): start the reset session. A new hsid and a fresh --session-id through the ordinary spawn path
+   * (session.open{resetFrom}, PARADIGM_AUTO_RECOVERY=0 on its Paradigm server); the reviewed seed is its first HUMAN
+   * turn (the human approved it). Then the old session stops (reason `reset`) if it is live here, and session.reset
+   * links the two. A spawn that fails throws and leaves the old session as it was.
+   */
+  async resetSpawn(principal: string, r: { fromHsid: string; fold: ResetFold; seed: string; seedHash: string }): Promise<{ hsid: string }> {
+    const open = r.fold.open;
+    if (!open) throw refused('NOT_FOUND', 'no such session', { reason: 'not-found' });
+    const model = open.model && open.model !== 'claude' ? open.model : undefined;
+    const to = await this.open({ principal, principalClass: 'human', attended: true, cwd: open.cwd, ...(open.worktree ? { worktree: open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'checkpoint' } });
+    await this.send(principal, { hsid: to.hsid, text: r.seed });
+    const old = this.#sessions.get(r.fromHsid);
+    if (old) {
+      if (old.ckpt?.timer) clearTimeout(old.ckpt.timer);
+      if (old.ckpt?.backCardId) await this.#o.broker?.expire?.(old.ckpt.backCardId, 'answered').catch(() => false);
+      await this.#stopSession(old, 'reset').catch(() => undefined);
+    }
+    await this.#o.log('session.reset', { fromHsid: r.fromHsid, toHsid: to.hsid, via: 'checkpoint', seedHash: r.seedHash }, { session: to.hsid });
+    return { hsid: to.hsid };
   }
 
   /** #intake (§3b): the HEAD sha, read once per first intake; unreadable ⇒ null (the anchor row leaves head out) */
@@ -2437,7 +2572,32 @@ export class SessionSupervisor {
       return;
     }
     if (s.taintChoice === 'reset') {
+      // ^checkpoint-verb (§4a): while the session writes its checkpoint, gnomon_checkpoint once, every other tool denied
+      if (s.resetVia === 'checkpoint' && s.ckpt) {
+        const ck = s.ckpt;
+        if (ev.toolName === kernelToolName(CHECKPOINT_TOOL) && ck.phase === 'writing' && !ck.used) {
+          let logged = false;
+          const ab = this.#o.broker;
+          try {
+            if (ab && typeof ab.auto === 'function') {
+              await ab.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: sha(JSON.stringify(ev.input ?? null)), modeRef: 'kernel-verb' });
+              logged = true;
+            }
+          } catch {
+            logged = false;
+          }
+          await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
+          return;
+        }
+        await this.#write(s, drv.denyLine(requestId, CHECKPOINT_DENY_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY });
+        return;
+      }
       await this.#write(s, drv.denyLine(requestId, HELD_RESET_LINE), { answer: 'deny', requestId, why: HELD_RESET_WHY });
+      return;
+    }
+    // ^checkpoint-verb: gnomon_checkpoint outside reset:checkpoint is never allowed
+    if (ev.toolName === kernelToolName(CHECKPOINT_TOOL)) {
+      await this.#write(s, drv.denyLine(requestId, CHECKPOINT_NOT_ASKED_LINE), { answer: 'deny', requestId, why: 'kernel-verb' });
       return;
     }
     // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result

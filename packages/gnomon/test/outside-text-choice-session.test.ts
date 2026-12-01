@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateKindPayload, validateSessionOutside } from '@a-company/gnomon-contracts';
 import { HELD_RESET_LINE } from '../src/kernel/supervisor/outside-choice.js';
+import { CHECKPOINT_DENY_LINE } from '../src/kernel/supervisor/checkpoint.js';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
@@ -190,12 +191,15 @@ describe.skipIf(!SANDBOX_OK)('#outside-text-choice: the prompt, the hold and voi
     expect(await waitFor(() => (r.sup.outsideOf(s.hsid) as { held?: number } | null)?.held === 2)).toBe(true);
     const card = r.pending('outside-text')[0]!;
     await r.approve(card.cardId, 'checkpoint');
-    expect(await waitFor(() => r.answers().length === 2)).toBe(true);
-    expect(r.answers().map((a) => [a.id, a.behavior, a.message])).toEqual([['req-ls', 'deny', HELD_RESET_LINE], ['req-w', 'deny', HELD_RESET_LINE]]);
+    // C6: the kernel then sends the checkpoint turn, and this fake replays its steps for it (denied too, below)
+    expect(await waitFor(() => r.answers().length >= 2)).toBe(true);
+    expect(r.answers().slice(0, 2).map((a) => [a.id, a.behavior, a.message])).toEqual([['req-ls', 'deny', HELD_RESET_LINE], ['req-w', 'deny', HELD_RESET_LINE]]);
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
-    expect(await waitFor(() => r.answers().length === 3)).toBe(true);
-    expect(r.answers()[2]).toMatchObject({ id: 'req-late', behavior: 'deny', message: HELD_RESET_LINE });
-    expect(r.rows.filter((x) => x.kind === 'session.inject' && x.payload.why === 'held-reset')).toHaveLength(3);
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-late'))).toBe(true);
+    // C6 (#reset-checkpoint): a request after the choice, while the session writes its checkpoint, gets the §4a line
+    expect(r.answers().find((a) => a.id === 'req-late')).toMatchObject({ behavior: 'deny', message: CHECKPOINT_DENY_LINE });
+    expect(r.answers().slice(2).every((a) => a.behavior === 'deny' && a.message === CHECKPOINT_DENY_LINE)).toBe(true);
+    expect(r.rows.filter((x) => x.kind === 'session.inject' && x.payload.why === 'held-reset').length).toBeGreaterThanOrEqual(3);
     expect(r.rows.filter((x) => x.kind === 'approval.auto')).toEqual([]);
     expect(r.of('taint.choice', s.hsid).map((x) => x.payload)).toEqual([{ hsid: s.hsid, choice: 'checkpoint', via: 'prompt', cardId: card.cardId }]);
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ choice: 'reset' });
