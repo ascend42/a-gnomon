@@ -91,8 +91,11 @@ for (const [from, to] of mode.startRenames ?? []) { try { renameSync(from, to); 
 if (mode.exitAtStart !== undefined) process.exit(mode.exitAtStart);
 // §2.4 rule 11 (B2): `--resume <uuid>` keeps the session id (probe p-resume); traced so a test can tell a resume from a new session
 const resumeAt = args.indexOf('--resume');
-const session = resumeAt >= 0 ? args[resumeAt + 1] : args.indexOf('--session-id') >= 0 ? args[args.indexOf('--session-id') + 1] : 'none';
-if (resumeAt >= 0) trace({ t: 'resume', uuid: session });
+// #session-rewind (C7, probe p-rewind-at): `--resume A --fork-session --session-id B --resume-session-at <uuid>` runs as B
+const forked = args.includes('--fork-session');
+const session = forked ? args[args.indexOf('--session-id') + 1] : resumeAt >= 0 ? args[resumeAt + 1] : args.indexOf('--session-id') >= 0 ? args[args.indexOf('--session-id') + 1] : 'none';
+if (forked) trace({ t: 'fork', from: args[resumeAt + 1], uuid: session, at: args.indexOf('--resume-session-at') >= 0 ? args[args.indexOf('--resume-session-at') + 1] : null });
+else if (resumeAt >= 0) trace({ t: 'resume', uuid: session });
 out({ type: 'system', subtype: 'hook_started', hook: 'x', futureField: { a: 1 } });
 // 8.0:model-switch: the model that runs (init + every assistant message.model); --model / set_model move it
 const modelId = (m) => (m === undefined || m === 'default' ? 'fake-model' : m.startsWith('claude-') ? m.replace('[1m]', '') : `claude-${m.replace('[1m]', '')}-9`);
