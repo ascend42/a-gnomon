@@ -84,9 +84,9 @@ describe('G-GTN-01: the outside text chip, sheet row and note (Luna §1a, 1c, 1d
     expect(notes.map((i) => i.text)).toEqual([taintNote({ cause: 'web-fetch', at: AT })]);
     expect(notes[0]!.text).toBe(`This session read a web page at ${HM}. From now on in this session, Always takes Touch ID or your password, and contained checks and reads outside this folder ask first.`);
   });
-  it('the page draws the chip after run mode ▾, plain (not warn), kernel-owned', () => {
+  it('the page draws the `outside text ▾` key after run mode ▾ (8.2.4 C8: the chip became a key, Luna 824 §4a), plain, kernel-owned', () => {
     const html = readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');
-    expect(html).toMatch(/id="mode-menu"[^>]*><\/span><\/span><span id="taint-chip" class="chip taint-chip kernel-owned" hidden>outside text<span id="taint-chip-sr" class="sr-only"><\/span><\/span>/);
+    expect(html).toMatch(/id="mode-menu"[^>]*><\/span><\/span><button id="taint-chip" class="key quiet outside-key kernel-owned" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="outside text" aria-describedby="taint-chip-sr"><span class="ok-face">outside text ▾<\/span><\/button><span id="taint-chip-sr" class="sr-only"><\/span>/);
   });
 });
 

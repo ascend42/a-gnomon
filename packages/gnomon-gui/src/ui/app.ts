@@ -84,7 +84,10 @@ import { mountBoardDock } from './board-dock.js';
 import { mountBoardTurn, type BoardTurnStrip } from './board-turn.js';
 import { escFoldsFromComposer, latestTurn, refusalBrief } from '../core/board-turn.js';
 import { cardHasFocus } from './card-focus.js';
-import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip } from '../core/session-flags.js';
+import { autoWorkPausedOf, PAUSED_KEY, PAUSED_KEY_NARROW, PAUSED_KEY_NARROW_NAME, RESUME_ROW_BUSY, resumeRow, sessionTaintOf, taintChip, type SessionTaintView } from '../core/session-flags.js';
+import { choiceRowOf, HELD, headLink, intakeRowOf, intakeSummary, ledgerGroup, linkSheetLine, markIntakeItems, MARK, MARK_STEP_TITLE, OUTSIDE_KEY_NAME, OUTSIDE_KEY_TEXT, outsideKeyTitle, outsideOf, outsideVerbs, parseOutsideFull, railMark, resetLinksOf, RESTARTED_NOTE, type IntakeView, type OutsideFull, type OutsideSmall } from '../core/outside.js';
+import { shortCard } from '../core/checkpoint-review.js';
+import { mountCheckpointReview, type CheckpointReview } from './checkpoint-review.js';
 import { armNeeded, CLICK_RUNS, clickApprovalsOf, identityWhyOf, DONE_TEXT, markTitle, NOT_CONNECTED, presenceModeRequest } from '../core/click-approvals.js';
 import { showArmToast } from './click-arm.js';
 import { hhmm, loopsOff, cardLoopOf, choicePath, loopCardTitle, leafMeta, loopAlerts, loopRowToast, loopsOf, loopsWord, pauseAllText, PAUSE_ALL_REQUEST, trustSlip } from '../core/loops.js';
@@ -412,6 +415,9 @@ function paintChatHead(): void {
     // Mika (2026-10-23): "started · 9m" is the one part that ellipsizes, so the model key is never the one clipped
     // #gui-session-hide (Mika B2): a removed session says so in the meta; it gives way like "started", never the title
     if (store.isHidden(s.hsid)) meta.appendChild(h(doc, 'span', { class: 'chead-removed' }, ' · removed') as unknown as Node);
+    // #gui-outside-ledger (Luna §7b, N10): `· continues <name>` / `· restarted as <name>`, giving way like `· removed`
+    const ln = headLink(linksOf(s.hsid), nameOfHsid);
+    if (ln) meta.appendChild(h(doc, 'span', { class: 'chead-link' }, ln.lead, h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-open-session': ln.hsid, title: ln.title }, ln.name)) as unknown as Node);
     meta.appendChild(h(doc, 'span', { class: 'chead-when' }, `${started ? ` · started ${started}` : ''}${mins !== null && Number.isFinite(mins) ? ` · ${mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`}` : ''}`) as unknown as Node);
   }
   const t = s ? sessionTitle(s) : '';
@@ -620,6 +626,26 @@ function sayWork(now: number): void {
   }
 }
 function itemEl(it: FoldedItem): HTMLElement {
+  const el = itemEl0(it);
+  return focused ? markIntake(el, it, focused) : el;
+}
+/** #gui-outside-ledger (Luna §5): `◌ ` on a tool line outside text came in with; the activity line names its intakes */
+function markIntake(el: HTMLElement, it: FoldedItem, hsid: string): HTMLElement {
+  const marks = intakeMarks(hsid);
+  if (!marks.size) return el;
+  if (it.role === 'activity') {
+    const ins = kidsOf(it).map((c) => marks.get(c.key)).filter((x): x is IntakeView => !!x);
+    if (ins.length) el.insertBefore(h(doc, 'span', { class: 'intake-sum', title: MARK_STEP_TITLE }, ` · ${intakeSummary(ins)}`) as unknown as Node, el.querySelector('.live-clock'));
+    return el;
+  }
+  if (marks.has(it.key)) {
+    el.classList.add('intake');
+    el.prepend(h(doc, 'span', { class: 'intake-mark', 'aria-hidden': 'true', title: MARK_STEP_TITLE }, `${MARK} `) as unknown as Node);
+    el.appendChild(h(doc, 'span', { class: 'sr-only' }, ', outside text') as unknown as Node);
+  }
+  return el;
+}
+function itemEl0(it: FoldedItem): HTMLElement {
   if (it.role === 'activity') {
     const open = expandedActs.has(it.key);
     // T-2026-10-21-007: the running turn's activity line counts live (the ticker rewrites only its .live-clock span)
@@ -1105,7 +1131,11 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
   const knot = [...store.cards.values()].some((c) => c.hsid === s.hsid && /knot/.test(c.kind));
   const n0 = sessionNote({ ...s, knot });
   // #gui-session-options: a session stopped from its sheet (or waiting to be removed) says so until it ends
-  const note = isLiveState(s.state) && isStopping(s.hsid) && n0.tone === 'plain' ? { text: 'stopping', tone: n0.tone } : n0;
+  const n1 = isLiveState(s.state) && isStopping(s.hsid) && n0.tone === 'plain' ? { text: 'stopping', tone: n0.tone } : n0;
+  // #gui-outside-ledger (Luna §3, §5, §7b): `◌` before the state note; held reads `◌ needs you`; a replaced one `○ restarted`
+  const rm = railMark(outsideNow(s.hsid));
+  const replaced = !isLiveState(s.state) && linksOf(s.hsid).to !== null;
+  const note = replaced ? { text: `○ ${RESTARTED_NOTE}`, tone: 'plain' as typeof n1.tone } : rm?.held && isLiveState(s.state) ? { text: HELD.railNote, tone: 'need' as typeof n1.tone } : n1;
   const vv = voiceStatusOf(status);
   const mic = vv.state !== 'off' && vv.hsid === s.hsid ? (vv.state === 'ambient' ? 'voice · ' : 'voice · talk · ') : '';
   return h(
@@ -1114,7 +1144,8 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : {}) }, removedText !== undefined ? removedText : `${mic}${note.text}`),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, removedText !== undefined ? removedText : `${mic}${rm && !replaced ? `${MARK}${note.text ? ' ' : ''}` : ''}${note.text}`),
+    rm && !replaced && removedText === undefined ? h(doc, 'span', { class: 'sr-only' }, rm.name) : null,
   ) as unknown as HTMLElement;
 }
 function paintSessions(): void {
@@ -1206,6 +1237,7 @@ function sheetModel(hsid: string): SheetSession | null {
     state: s.state, live, backend: s.backend, hidden: store.isHidden(hsid), orphanMaybeRunning: s.orphanMaybeRunning === true, stopping: live && isStopping(hsid),
     cwd: s.cwd ?? null, worktree: s.worktree ?? null, branch: s.branch ?? null, model: sessionModelOf(store.transcript(hsid))?.model ?? null, endpoint: s.endpoint ?? null, tier: s.tier?.tier ?? null,
     runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, openedAt: s.openedAt ?? null, lastAt: s.lastAt ?? null, turns: s.turns ?? 0, usage: sessionUsageOf(status, hsid), taint: sessionTaintOf(status, hsid, store.transcript(hsid)),
+    outside: sheetOutside(hsid, live), link: linkSheetLine(linksOf(hsid), nameOfHsid),
     boardTitle: listing?.title ?? null, tools: live && s.backend === 'local' && !!toolsSessionOf(hsid),
   };
 }
@@ -1237,6 +1269,8 @@ function sessionSheetAct(id: ActionId, hsid: string, e: Event): void {
     return void restoreSession(hsid, trusted);
   }
   if (id === 'stop') return void stopFromSheet(hsid);
+  if (id === 'outside-show') return showWhatCameIn(hsid, 0);
+  if (id === 'outside-rewind' || id === 'outside-checkpoint') return void resetChoice(hsid, id === 'outside-rewind' ? 'rewind' : 'checkpoint', e);
   if (id === 'remove' || id === 'stop-remove') {
     // no confirm: the sheet closes into the row's undo line, focus on its Undo / Show again key
     sessionSheet?.close(false);
@@ -1525,6 +1559,8 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
         composedTitle: permissionTitleOf(c.card, c.tool, c.toolInput),
         brokered: isBrokeredCard(c.card.block, c.tool), // C5'a3: no plain always key on a brokered MCP card
         toolScope: c.kind === 'permission' ? toolScopesOf(c.card) : null, // C5'b: the scoped Always, only from a verified tool-scope node
+        outsideText: c.kind === 'outside-text' && c.hsid ? outsideTextView(c.hsid, c.cardId, c.card) : null, // #gui-outside-ledger (Luna §2)
+        sessionReset: c.kind === 'session-reset' && c.hsid ? shortCard(nameOfHsid(c.hsid), resetPhaseOf(c.card)) : null, // #gui-checkpoint-review
         localNs: localNsOf(session?.principal),
         // #gui-loops: the kernel's authorship basis (status.loops authoredBy agent-key-claim), never guessed from a name
         loopClaimedBy: c.kind.startsWith('loop-') ? loopClaimOf(c.card) : null,
@@ -3770,11 +3806,178 @@ const focusedPaused = () => (focused ? autoWorkPausedOf(store.transcript(focused
  * or mod hides it), plain (not amber: taint raises protection); its words are in title= and the sr-only tail.
  */
 function paintTaintChip(): void {
-  const c = taintChip(focused ? sessionTaintOf(status, focused, store.transcript(focused)) : null);
+  // #gui-outside-ledger (Luna 824 §4a, N3): the chip became the `outside text ▾` key; it opens the session sheet
+  const hsid = focused;
+  const o = hsid ? outsideNow(hsid) : null;
+  const t = hsid ? sessionTaintOf(status, hsid, store.transcript(hsid)) : null;
+  const title = o?.first[0] ? outsideKeyTitle(o.first[0]) : (taintChip(t)?.title ?? '');
   const el = $('taint-chip');
-  el.hidden = !c;
-  el.title = c?.title ?? '';
-  put($('taint-chip-sr'), c ? ` · ${c.title}` : '');
+  el.hidden = !o;
+  el.title = title;
+  put(el.querySelector<HTMLElement>('.ok-face') ?? el, OUTSIDE_KEY_TEXT);
+  el.setAttribute('aria-label', OUTSIDE_KEY_NAME);
+  const open = !!hsid && sessionSheet?.hsid() === hsid;
+  el.setAttribute('aria-expanded', String(open));
+  el.classList.toggle('open', open);
+  put($('taint-chip-sr'), title);
+}
+
+/* ── #gui-outside-ledger (Luna 824 §2–§5, §7b) ─────────────────────────────────────────────────────────────────── */
+/** the ledger's Show all state and the full ledger, per session (request.session.outside) */
+const outsideUi = new Map<string, { full: OutsideFull | null; showAll: boolean; loading: boolean }>();
+/** an outside-text card's key pressed and not yet answered (Luna §2 deciding) */
+const outsideBusy = new Map<string, 'continue' | 'rewind' | 'checkpoint'>();
+/** the session's intakes from its kernel session.intake rows */
+function sessionIntakes(hsid: string): IntakeView[] {
+  const out: IntakeView[] = [];
+  for (const r of store.transcript(hsid)) {
+    const v = intakeRowOf(r);
+    if (v) out.push(v);
+  }
+  return out;
+}
+/** the small ledger from status; an older kernel's taint alone makes a one-row ledger (no verbs it can't serve) */
+function outsideNow(hsid: string): OutsideSmall | null {
+  const o = outsideOf(status, hsid);
+  if (o) return o;
+  const t: SessionTaintView | null = sessionTaintOf(status, hsid, store.transcript(hsid));
+  if (!t) return null;
+  const ins = sessionIntakes(hsid);
+  const first = ins.length ? ins.slice(0, 3) : [{ cause: t.cause, at: t.at, ...(t.src ? { src: t.src } : {}) }];
+  return { since: first[0]?.at ?? t.at, intakes: Math.max(ins.length, 1), first, cards: 0, written: 0, steers: 0, choice: null, rewind: 'unavailable', rewindWhy: 'no-anchor', held: null };
+}
+/** local `hh:mm` of the last row before the first intake (`back to 14:05`) */
+function beforeIntake(hsid: string, since: string | null): string {
+  const t = since ? Date.parse(since) : NaN;
+  if (!Number.isFinite(t)) return '';
+  let best: string | null = null;
+  for (const r of store.transcript(hsid)) if (r.at && Date.parse(r.at) < t && r.kind !== 'session.intake') best = r.at;
+  return best ? hhmm(best) : '';
+}
+function choiceSeenOf(hsid: string) {
+  let c = null;
+  for (const r of store.transcript(hsid)) c = choiceRowOf(r) ?? c;
+  return c;
+}
+const resetRows = () => store.kernelFeed.filter((r) => r.kind === 'session.reset');
+function linksOf(hsid: string) {
+  return resetLinksOf(hsid, store.transcript(hsid), [...resetRows(), ...store.transcript(hsid).filter((r) => r.kind === 'session.reset')]);
+}
+const nameOfHsid = (h0: string): string => {
+  const s = store.sessions.get(h0);
+  return s ? sessionFullTitle(s) : h0.slice(-10);
+};
+/** the outside-text card waiting for this session, or null */
+function outsideCardOf(hsid: string) {
+  return [...store.cards.values()].find((c) => c.kind === 'outside-text' && c.hsid === hsid) ?? null;
+}
+/** the item key of the intake's tool line on the page (Show what came in), or null */
+function intakeItemKey(hsid: string, index: number): string | null {
+  const ins = sessionIntakes(hsid);
+  const v = ins[index] ?? ins[0];
+  if (!v) return null;
+  for (const [k, x] of intakeMarks(hsid)) if (x === v) return k;
+  return null;
+}
+/** Luna §4d Show what came in: close the sheet, focus the session, unfold the intake's activity line, focus its step */
+function showWhatCameIn(hsid: string, index: number): void {
+  sessionSheet?.close(false);
+  if (focused !== hsid) focus(hsid);
+  const k = intakeItemKey(hsid, index);
+  if (!k) return notice('that step isn’t on this page any more', 'info', { source: 'outside' });
+  const act = items.find((it) => it.role === 'activity' && kidsOf(it).some((c) => c.key === k));
+  if (act && !expandedActs.has(act.key)) {
+    expandedActs.add(act.key);
+    paintTranscript();
+  }
+  const i = items.findIndex((it) => it.key === k);
+  if (i < 0) return;
+  const vp = $('viewport');
+  vp.scrollTop = Math.max(0, heights.offsetOf(i) - vp.clientHeight / 3);
+  vp.dispatchEvent(new Event('scroll'));
+  paintTranscript();
+  const el = mounted.get(i);
+  if (el) {
+    el.setAttribute('tabindex', '-1');
+    el.focus({ preventScroll: true });
+  }
+}
+const kidsOf = (it: ChatItem): ChatItem[] => (it as ChatItem & { children?: ChatItem[] }).children ?? [];
+/** Luna §5: the focused session's tool lines an intake came in with (item key → intake), memoized per paint */
+let marksMemo: { items: ChatItem[]; rows: number; hsid: string; out: Map<string, IntakeView> } | null = null;
+function intakeMarks(hsid: string): Map<string, IntakeView> {
+  if (focused !== hsid) return new Map();
+  const rows = store.transcript(hsid).length;
+  if (marksMemo && marksMemo.items === items && marksMemo.rows === rows && marksMemo.hsid === hsid) return marksMemo.out;
+  const all = items.flatMap((it) => (it.role === 'activity' ? kidsOf(it) : [it])).filter((it, i, a) => a.findIndex((x) => x.key === it.key) === i);
+  const out = markIntakeItems(all, sessionIntakes(hsid));
+  marksMemo = { items, rows, hsid, out };
+  return out;
+}
+/** the two reset choices (§4d): decide the waiting card; else Restart opens the review, Rewind asks the kernel */
+async function resetChoice(hsid: string, via: 'rewind' | 'checkpoint', e: Event): Promise<void> {
+  if (!e.isTrusted) return;
+  sessionSheet?.close(false);
+  const card = outsideCardOf(hsid);
+  if (card) {
+    outsideBusy.set(card.cardId, via);
+    return void decide(card.cardId, via);
+  }
+  const reset = [...store.cards.values()].find((c) => c.kind === 'session-reset' && c.hsid === hsid);
+  if (via === 'checkpoint' || reset) return void openReview(hsid);
+  if (!client) return;
+  try {
+    await client.call('log.append', { kind: 'request.session.reset', payload: { hsid, via: 'rewind' } });
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the rewind did not start', 'fail', { source: 'outside' });
+  }
+}
+let review: CheckpointReview | null = null;
+async function openReview(hsid: string): Promise<void> {
+  const s = store.sessions.get(hsid);
+  const proj = s?.repo && s.repo !== UNSCOPED ? s.repo : null;
+  const g = store.groups().find((x) => x.sessions.some((y) => y.hsid === hsid));
+  await review?.open(hsid, s ? sessionFullTitle(s) : hsid.slice(-10), proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null);
+}
+/** the ledger model for the sheet (Luna §4b–§4d) */
+function sheetOutside(hsid: string, live: boolean) {
+  const o = outsideNow(hsid);
+  if (!o) return null;
+  const ui = outsideUi.get(hsid) ?? { full: null, showAll: false, loading: false };
+  const s = store.sessions.get(hsid);
+  const links = linksOf(hsid);
+  const t = sessionTaintOf(status, hsid, store.transcript(hsid));
+  const noChoice = t?.cause === 'loop-origin' || t?.cause === 'inherited';
+  const lines = ledgerGroup(o, { full: ui.full, showAll: ui.showAll, loading: ui.loading, local: s?.backend === 'local', runMode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, choiceSeen: choiceSeenOf(hsid), noChoice });
+  const stepFound = focused !== hsid || intakeItemKey(hsid, 0) !== null;
+  const verbs = outsideVerbs(o, { live, restarted: links.to !== null, stepFound, before: beforeIntake(hsid, o.since), atStart: false });
+  return { lines, verbs, held: o.choice === 'pending' };
+}
+async function outsideSheetOp(op: 'intake' | 'all' | 'link', hsid: string, e: Event, arg: string): Promise<void> {
+  if (!e.isTrusted) return;
+  if (op === 'intake') return showWhatCameIn(hsid, Number(arg) || 0);
+  if (op === 'link') {
+    sessionSheet?.close(false);
+    return focus(arg);
+  }
+  const ui = outsideUi.get(hsid) ?? { full: null, showAll: false, loading: false };
+  outsideUi.set(hsid, ui);
+  if (ui.showAll) {
+    ui.showAll = false;
+    return sessionSheet?.repaint();
+  }
+  ui.showAll = true;
+  if (ui.full || !client) return sessionSheet?.repaint();
+  ui.loading = true;
+  sessionSheet?.repaint();
+  try {
+    ui.full = parseOutsideFull(await client.call('log.append', { kind: 'request.session.outside', payload: { hsid } }));
+  } catch (err) {
+    ui.showAll = false;
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the full list did not load', 'fail', { source: 'outside' });
+  }
+  ui.loading = false;
+  sessionSheet?.repaint();
 }
 
 /**
@@ -3938,6 +4141,23 @@ async function resumeAutoWork(trusted: boolean): Promise<void> {
     $('mode-btn').focus();
     await refreshStatus();
   }
+}
+/** #gui-outside-ledger (Luna §2): the outside-text card's face from status and the card's detail (display only) */
+function outsideTextView(hsid: string, cardId: string, card: Record<string, unknown>) {
+  const o = outsideNow(hsid);
+  const d0 = objDetail(card);
+  const at = typeof d0.at === 'string' ? d0.at : (o?.first[0]?.at ?? o?.since ?? null);
+  const s = store.sessions.get(hsid);
+  return {
+    sessionName: s ? sessionTitle(s) : hsid.slice(-10), at, before: beforeIntake(hsid, at), atStart: false,
+    rewindWhy: (o?.rewindWhy ?? (d0.rewindWhy === 'off' || d0.rewindWhy === 'no-anchor' || d0.rewindWhy === 'transcript-changed' ? d0.rewindWhy : null)) as OutsideSmall['rewindWhy'],
+    since: o?.since ?? at, held: o?.held ?? null, refused: o?.rewind === 'refused', spawnFailed: null, busy: outsideBusy.get(cardId) ?? null,
+  };
+}
+/** the session-reset card's phase for its short face: `writing` until the kernel's card says notes are ready */
+function resetPhaseOf(card: Record<string, unknown>) {
+  const lines = JSON.stringify(card.block ?? '');
+  return { phase: /ready to review once Claude writes/.test(lines) ? ('writing' as const) : ('ready' as const), flagged: 0 };
 }
 const objDetail = (card: Record<string, unknown>): Record<string, unknown> => (card.detail && typeof card.detail === 'object' ? (card.detail as Record<string, unknown>) : {});
 
@@ -4716,6 +4936,13 @@ function onCardPress(e: Event): void {
   const askOpt = t.closest('.ask-picker [data-ask-opt], .ask-picker [data-ask-other]') as HTMLElement | null;
   if (askOpt) return onAskPress(e, askOpt); // #gui-ask-card
   const b = t.closest('[data-decision]') as HTMLElement | null;
+  // #gui-outside-ledger (Luna §2 deciding): the pressed key reads Rewinding… / Writing the checkpoint… / Continuing…
+  if (b && e.isTrusted && b.closest('.kind-outside-text')) {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    outsideBusy.set(b.dataset.cardId!, b.dataset.decision as 'continue' | 'rewind' | 'checkpoint');
+  }
+  const rv = t.closest('[data-reset-review]') as HTMLElement | null;
+  if (rv && e.isTrusted && rv.dataset.resetReview) void openReview(rv.dataset.resetReview);
   if (b && e.isTrusted) void decide(b.dataset.cardId!, b.dataset.decision!, b.closest('[data-card-id].card') as HTMLElement | null, b);
   const k = t.closest('[data-command]') as HTMLElement | null;
   if (k && e.isTrusted && BLOCK_SAFE_COMMANDS.has(k.dataset.command!)) run(k.dataset.command!, e.isTrusted);
@@ -4933,8 +5160,44 @@ function wire(): void {
     composer: $('composer'),
     model: sheetModel,
     act: sessionSheetAct,
+    outside: (op, hsid, e, arg) => void outsideSheetOp(op, hsid, e, arg),
     say: (t) => put($('toast-say'), t),
     now: () => Date.now(),
+  });
+  // #gui-checkpoint-review (Luna 824 §6): the session-reset card unfolded over the chat
+  review = mountCheckpointReview({
+    doc: document,
+    host: $('pane-transcript'),
+    call: async (kind, payload) => {
+      if (!client) throw { code: 'NOT_CONNECTED', message: 'not connected' };
+      try {
+        return await client.call('log.append', { kind, payload });
+      } catch (err) {
+        throw err instanceof RpcError ? { code: err.refusal.code, message: err.refusal.message, data: err.refusal.data } : { code: 'FAILED', message: 'the kernel did not answer' };
+      }
+    },
+    backByCard: async (hsid) => {
+      const c = [...store.cards.values()].find((x) => x.kind === 'session-reset' && x.hsid === hsid);
+      if (!c) return false;
+      await decide(c.cardId, 'deny');
+      return true;
+    },
+    started: (hsid) => focus(hsid),
+    armed: () => clickApprovalsOf(status).armed,
+    say: (t) => put($('toast-say'), t),
+    now: () => Date.now(),
+  });
+  // #gui-outside-ledger (Luna 824 §7b): the chat head's continues / restarted as key opens that session
+  $('chead-meta').addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest('[data-open-session]') as HTMLElement | null;
+    if (k && e.isTrusted && k.dataset.openSession) focus(k.dataset.openSession);
+  });
+  // #gui-outside-ledger (Luna 824 §4a): the `outside text ▾` key opens the session sheet, hung from its rail row
+  $('taint-chip').addEventListener('click', (e) => {
+    if (!e.isTrusted || !focused) return;
+    if (sessionSheet?.hsid() === focused) return sessionSheet.close(true);
+    sessionSheet?.open(focused, 'opt', 'first');
+    paintTaintChip();
   });
   $('session-list').addEventListener('click', (e) => {
     if ((e.target as HTMLElement).closest('[data-past-toggle]')) {

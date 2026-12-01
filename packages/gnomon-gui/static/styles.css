@@ -2209,3 +2209,69 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .sopt-acts .mode-item[aria-busy="true"] { cursor: progress; }
 .sopt-acts .mode-item[aria-busy="true"] .mode-name { color: var(--sec); }
 .sopt-acts .mode-item[aria-busy="true"]:hover { background: none; }
+
+/* ── #gui-outside-ledger (8.2.4 taint arc C8; Luna luna-824-taint-wording.md §2–§5, §7b; Mika N1, N3–N5, N10) ──────
+   Outside text raises protection: nothing here is amber or a hue. The key is the system's quiet key at the 24px head
+   height (it replaced the 8.2.4 chip; chip-wrap still wraps it under run mode ▾, never squeezes it). */
+.outside-key { flex: none; min-height: var(--key-h); height: var(--key-h); padding: 0 8px; font-size: var(--fs-label); white-space: nowrap; }
+.outside-key.open { background: var(--fold); }
+.chead.chip-wrap .head-right > .outside-key { grid-column: 1; grid-row: 2; }
+.chead-meta > .chead-link { flex: 2 1 0px; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key.in-text { display: inline; min-height: 0; height: auto; padding: 0 2px; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.key.in-text:hover { background: var(--fold); }
+/* the ledger group: the 64px label gutter holds the time for intake rows; rows are quiet pressable rows, not cards */
+.sopt-read .rg-outside dt.rg-h, .sopt-read .rg-outside dd.rg-h { color: var(--sec); }
+.sopt-read .rg-outside dd.rg-h { min-height: 0; }
+.sopt-read .rg-outside dt.oi-t { font-variant-numeric: tabular-nums; color: var(--ink2); }
+.sopt-read .rg-outside dd.oi { overflow: visible; }
+.sopt-read .oi-row { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: var(--ink2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.sopt-read .oi-row:hover { background: var(--fold); }
+.sopt-read .oi-row:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 1px; }
+.sopt-read .oi-src { font-size: var(--fs-label); color: var(--ink); }
+.sopt-read dd.oi-more { color: var(--sec); }
+.sopt-acts .mode-item[aria-disabled="true"] .mode-name { color: var(--sec); font-weight: 400; }
+/* §5 the ◌ mark: ink at the state note's weight, never a hue */
+.transcript .trow.intake .intake-mark { color: var(--ink); }
+/* §2 the outside-text card: the always-choices layout without its ▾ opener (both reset keys always in view) */
+.card.kind-outside-text .ot-choices { display: grid; }
+.card.kind-outside-text .ot-gone .always-note { color: var(--sec); }
+.card.kind-outside-text .card-body .ot-lead { color: var(--ink); font-weight: 500; }
+.card.kind-outside-text .card-body p { margin: 0 0 4px; }
+
+/* ── #gui-checkpoint-review (Luna §6; Mika N7, N8): the session-reset card unfolded over the chat ──────────────────── */
+.ck-wrap .lt-sec > h3 { text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
+.ck-wrap .lt-foot { position: sticky; bottom: -10px; }
+.ck-wrap .ck-count-line { margin: 4px 0 0; font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-msgs { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
+.ck-wrap .ck-msgs dt { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-msgs dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ck-wrap .q { color: var(--sec); }
+.ck-wrap ul { list-style: none; margin: 0; padding: 0; }
+.ck-wrap .ck-file { display: block; width: 100%; padding: 2px 0; border: 0; background: none; font: inherit; color: var(--ink2); text-align: left; cursor: pointer; }
+.ck-wrap .ck-file:hover { background: var(--fold); }
+.ck-wrap .ck-file[aria-disabled="true"] { cursor: default; }
+.ck-wrap .ck-stat { font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-preview { max-height: 40vh; white-space: pre-wrap; }
+/* the data box: model text sits in a box that is never a key (dashed --key-edge edge, label `data`) */
+.ck-wrap .ck-data { position: relative; display: grid; gap: 8px; margin-top: 6px; padding: 12px 10px 8px; border: 1px dashed var(--key-edge); }
+.ck-wrap .ck-data-l { position: absolute; top: -8px; left: 8px; padding: 0 4px; background: var(--sheet); font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.ck-wrap .ck-flabel { font-size: var(--fs-label); color: var(--sec); line-height: 1.6; }
+.ck-wrap .ck-count { grid-column: 2; font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
+.ck-wrap .ck-count.over { color: var(--ink); font-weight: 500; }
+/* the composer's mirror, reused: an aria-hidden copy under a transparent-ground textarea marks the flagged spans */
+.ck-wrap .ck-ta { position: relative; display: block; }
+.ck-wrap .ck-note { position: relative; z-index: 1; display: block; width: 100%; box-sizing: border-box; resize: vertical; background: transparent; font: inherit; line-height: 1.6; }
+.ck-wrap .ck-mirror { position: absolute; inset: 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; font: inherit; line-height: 1.6; color: var(--ink); padding: inherit; border: 1px solid transparent; box-sizing: border-box; }
+.ck-wrap .ck-note.ghosting { color: transparent; caret-color: var(--ink); }
+.ck-wrap .ck-note.ghosting::selection { background: var(--fold); color: transparent; }
+@media (forced-colors: active) { .ck-wrap .ck-note.ghosting { forced-color-adjust: none; color: transparent; } }
+/* N8 the highlight: the --fold fill and two 4px corner ticks (the board's cut-out sign), never a hue */
+.ck-wrap .ck-mark { position: relative; background: var(--fold); }
+.ck-wrap .ck-mark::before, .ck-wrap .ck-mark::after { content: ""; position: absolute; width: 4px; height: 4px; pointer-events: none; }
+.ck-wrap .ck-mark::before { top: 0; left: 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); }
+.ck-wrap .ck-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.ck-wrap .ck-mark.at { outline: 2px solid var(--key-edge); outline-offset: 1px; }
+.ck-wrap .ck-strip { color: var(--sec); font-size: var(--fs-label); padding: 0 2px; }
+.ck-wrap .ck-foot-note { align-self: center; font-size: var(--fs-label); color: var(--ink2); }
+.ck-wrap .ck-writing .live-clock { font-variant-numeric: tabular-nums; }
