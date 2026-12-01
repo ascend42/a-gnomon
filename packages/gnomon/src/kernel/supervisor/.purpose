@@ -1234,6 +1234,13 @@ components:
       a tainted session's pass row says approval.auto{guarded: true} (8.2.4 gaps). The failed
       guard's card is its own kind netguard-resume: Resume with network (allow, main), Rewind (when
       available), Restart from a checkpoint, Leave it stopped (deny).
+      Aegis 8.2.4 B1: a TAINTED spawn (guarded respawn, open resume, spawn-time cause) writes policy.json
+      permissions.ask for Bash, WebFetch and mcp__<name> of every non-kernel server (taintedAskRules; probe
+      p-ask-beats-allow: an ask from --settings beats an allow from another settings source), so the human's
+      user-layer allow rules can't skip the hold, the clamp or the per-call MCP card; proxy rule 2 admits only the
+      http/sse hosts of servers with no user allow rule (serversWithoutUserAllow); an untainted session whose
+      human auto-allows one of its servers (allowBypass) is interrupted at its first intake while the choice is
+      pending (G-TNT-60..62).
     path: src/kernel/supervisor/net-guard.ts
     type: module
     aspects: [~no-egress-when-tainted]
@@ -1244,6 +1251,7 @@ components:
       - test/net-guard.test.ts
       - test/net-guard-session.test.ts
       - test/net-guard-lifts.test.ts
+      - test/taint-allow-bypass-session.test.ts
   net-run-verb:
     description: >-
       #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec

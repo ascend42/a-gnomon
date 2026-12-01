@@ -325,7 +325,10 @@ components:
       TD-2026-10-23-361 (Aegis review, founder rulings): H1 the human's own
       ~/.claude/settings*.json allow rules for a server's mcp__ tools are
       honoured and NAMED (autoAllowRules) on the card, the row and the
-      Paradigm row; Gnomon adds none. M3 the first party runs live from its
+      Paradigm row; Gnomon adds none (Aegis 8.2.4 B1: on a TAINTED spawn the
+      kernel's policy.json asks for every non-kernel server, taintedAskRules,
+      which beats those allow rules; serversWithoutUserAllow gives the proxy's
+      rule-2 server set). M3 the first party runs live from its
       resolved path, unpinned, linked shown (accepted residual: a session in
       a linked checkout can change the next session's Paradigm MCP, which
       runs under the same profile); every enabled `all` server's command and

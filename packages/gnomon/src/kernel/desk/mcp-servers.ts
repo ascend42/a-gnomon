@@ -724,6 +724,28 @@ export function autoAllowRules(userHome: string, server: string): string[] {
   return [...out].sort();
 }
 
+/**
+ * Aegis 8.2.4 B1 (a): the `permissions.ask` rules a TAINTED spawn's policy.json carries so the human's own user-layer
+ * allow rules can't skip the stdio permission channel (where the hold, the taint clamp and F4's per-call MCP card
+ * live): Bash, WebFetch and `mcp__<name>` for every server in the composed mcp.json except the kernel's own
+ * (`kernelNames`). Probe p-ask-beats-allow (2026-12-01): an ask rule from `--settings` beats an allow rule from
+ * another settings source for the same tool, a more specific allow (`Bash(touch:*)` vs `Bash`) included. Sorted.
+ */
+export function taintedAskRules(servers: Record<string, unknown>, kernelNames: readonly string[]): string[] {
+  const out = new Set<string>(['Bash', 'WebFetch']);
+  for (const name of Object.keys(servers)) if (!kernelNames.includes(name)) out.add(`mcp__${name}`);
+  return [...out].sort();
+}
+
+/**
+ * Aegis 8.2.4 B1 (b): the composed servers that have NO matching user-layer allow rule (autoAllowRules). Only their
+ * http/sse hosts reach the session egress proxy's rule 2 (mcpHostsOf over this subset): a server the human auto-allows
+ * could be called without a can_use_tool the kernel sees, so its host is not admitted on a guarded session.
+ */
+export function serversWithoutUserAllow(servers: Record<string, unknown>, userHome: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(servers).filter(([name]) => autoAllowRules(userHome, name).length === 0));
+}
+
 /** How the card and the row say one allow rule: `mcp__x__*` (all tools). */
 export function allowRuleWords(rules: readonly string[]): string {
   return rules.map((r) => (r === 'mcp__*' ? `${r} (every MCP tool)` : r.endsWith('__*') || !r.slice(5).includes('__') ? `${r} (all tools)` : r)).join(', ');

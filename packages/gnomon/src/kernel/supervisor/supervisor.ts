@@ -154,7 +154,7 @@ import { intakePhrase, markTaint, resultTaints, taintCardLine, taintCauseOf, tai
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
 import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, tasksOfToolUse, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow, type TaskItem } from './reset-checkpoint.js';
-import { FIRST_PARTY_PARADIGM_NAME } from '../desk/mcp-servers.js';
+import { autoAllowRules, FIRST_PARTY_PARADIGM_NAME, serversWithoutUserAllow, taintedAskRules } from '../desk/mcp-servers.js';
 import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type SinceGit } from './rewind.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
@@ -760,6 +760,8 @@ interface Session {
   readUses?: Map<string, { tool: string; input: unknown }>;
   /** #file-marks (§4b, F12): the live marks on the staged context this session spawned with (the open's Review banner) */
   contextMarks?: MarkHit[];
+  /** Aegis 8.2.4 B1 (c): spawned untainted while the human's user layer auto-allows one of its MCP servers */
+  allowBypass?: boolean;
   /** #wire's stdout queue: a release of held requests runs in line order */
   enqueue?: (f: () => Promise<void>) => void;
   /** #net-guard (§2a): off | arming (every can_use_tool held) | on | failed | unavailable */
@@ -1538,7 +1540,6 @@ export class SessionSupervisor {
       // so a tool sees them even where Claude Code does not pass its own env through (belt and braces; p10m-write-allow)
       const perms = claudePermissions(policy, this.#platform);
       const cacheEnv = scratch ? Object.fromEntries(Object.keys(SESSION_CACHE_ENV).map((k) => [k, env[k]!])) : {};
-      fs.writeFileSync(policyPath, `${JSON.stringify({ ...perms, env: { ...perms.env, ...cacheEnv }, ...(repoCtx ? REPO_CONTEXT_SETTINGS : {}), ...(hooks ? { hooks } : {}) }, null, 2)}\n`, { mode: 0o600 });
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
       // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
@@ -1560,12 +1561,22 @@ export class SessionSupervisor {
       }
       const mcpServers = bridged ? { ...withKernel, [MOD_BRIDGE_SERVER]: { ...MOD_BRIDGE_ENTRY } } : withKernel;
       fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`, { mode: 0o600 });
+      // Aegis 8.2.4 B1 (a): a spawn that is tainted (a guarded respawn, the open resume, or a spawn-time cause) asks
+      // for Bash, WebFetch and every non-kernel MCP server, so the human's user-layer allow rules can't skip the
+      // can_use_tool the hold, the clamp and the per-call MCP card read (p-ask-beats-allow: ask from --settings wins)
+      const taintedSpawn = !!g || !!seamLoop || inherited || ctxHits.length > 0;
+      const ask = taintedSpawn ? [...new Set([...perms.permissions.ask, ...taintedAskRules(mcpServers, [KERNEL_MCP_SERVER])])].sort() : perms.permissions.ask;
+      fs.writeFileSync(policyPath, `${JSON.stringify({ ...perms, permissions: { ...perms.permissions, ask }, env: { ...perms.env, ...cacheEnv }, ...(repoCtx ? REPO_CONTEXT_SETTINGS : {}), ...(hooks ? { hooks } : {}) }, null, 2)}\n`, { mode: 0o600 });
+      // B1 (c): an untainted spawn whose human auto-allows one of its MCP servers (user layer) is interrupted at its
+      // first intake while the choice is pending: an auto-allowed call never reaches the hold
+      const allowBypass = !taintedSpawn && (settingSourcesFor(hooksMode) as readonly string[]).includes('user') && Object.keys(mcpServers).some((n) => n !== KERNEL_MCP_SERVER && autoAllowRules(userHome, n).length > 0);
       // #net-guard (Addendum 2): every darwin spawn carries a fresh marker in its kernel-owned dir (readable, never
       // writable by the session); its profile read-denies it so the sweep can name this spawn's processes
       const marker = this.#platform === 'darwin' ? makeSpawnMarker(dir) : null;
       if (wantGuard) {
         // §2c step 5: the session egress proxy, its http/sse MCP hosts (F4) fixed from the composed mcp.json
-        const hosts = mcpHostsOf(mcpServers);
+        // B1 (b): only servers with no user-layer allow rule (their calls always reach the per-call card)
+        const hosts = mcpHostsOf(serversWithoutUserAllow(mcpServers, userHome));
         const gp = this.#o.netGuard ?? {};
         proxy = new SessionEgressProxy({ hsid, append: (k, row) => {
           // #net-run-verb: every gnomon_run card of this spawn names the hosts its proxy refused
@@ -1738,6 +1749,7 @@ export class SessionSupervisor {
         });
         s.relay = { r: relay, dirs };
       }
+      if (allowBypass) s.allowBypass = true;
       if (seamLoop) s.loopOrigin = { loopId: seamLoop.loopId, runId: seamLoop.runId, authoredBy: seamLoop.authoredBy };
       // #session-taint: set synchronously before the session is live (its rows are written below, after session.sandbox)
       const taintAtSpawn: TaintCause[] = [];
@@ -2660,6 +2672,9 @@ export class SessionSupervisor {
     const arm = s.netGuard === 'off' && this.#guardAvailable();
     if (arm) s.netGuard = 'arming';
     const ask = this.#intakeChoice(s, row);
+    // Aegis 8.2.4 B1 (c): the human's user layer auto-allows an MCP server of this (untainted-at-spawn) session, so a
+    // call could run without the can_use_tool the hold waits on: stop the turn now, while the choice is pending
+    if (ask && s.allowBypass && s.state === 'running') this.#stdin(s, drv.interruptLine());
     return (async () => {
       if (first) await this.#taintRow(s, cause, at);
       if (arm) await this.#guardRow(s, 'arming');
