@@ -189,7 +189,10 @@ describe('#kernel-sea build constants (scripts/build-sea.mjs)', () => {
 
 describe('#kernel-sea FENCE: children never spawn process.execPath', () => {
   // the kernel's own re-execs (the gnomond activator, the upgrade successor), the SEA module and gnomond's argv fallback
-  const ALLOWED = new Set(['src/kernel/lifecycle/sea.ts', 'src/kernel/lifecycle/successor.ts', 'src/cli/daemon-cli.ts', 'src/cli/gnomond.ts']);
+  const ALLOWED = new Set(['src/kernel/lifecycle/sea.ts', 'src/kernel/lifecycle/successor.ts', 'src/cli/daemon-cli.ts', 'src/cli/gnomond.ts',
+    // 8.2.4 #net-guard: the sweep helper's dir lookup (defaultHelperDirs) reads execPath's dir under the SEA; it spawns
+    // the signed helper binary found there, never execPath itself
+    'src/platform/darwin/spawn-sweep.ts']);
   // Aegis S0 L2: under the SEA process.argv[0] and process.argv0 are the kernel too, and argv[1] is (the prelude makes
   // it) execPath: any of them used as a child's command spawns the kernel
   const SELF = /process\.execPath|process\.argv\s*\[\s*[01]\s*\]|process\.argv0\b|process\[['"](execPath|argv0)['"]\]/;

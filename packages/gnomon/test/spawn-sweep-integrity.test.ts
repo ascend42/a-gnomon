@@ -207,7 +207,8 @@ describe('#net-guard only the session spawn carries spawnMarker (Aegis 824 Q1 (3
   const where = (re: RegExp): string[] => all.flatMap(({ f, c }) => (c.match(new RegExp(re.source, 'g')) ?? []).map(() => f));
 
   it('one marker is minted (supervisor.ts) and set as spawnMarker on exactly one launch; gnomon_run relaunches use the marker-free extras', () => {
-    expect(where(/makeSpawnMarker\(/)).toEqual(['kernel/supervisor/net-guard.ts', 'kernel/supervisor/supervisor.ts']); // the definition and the one call
+    // the definition, the session's call and (Aegis 824 M6) each gnomon_run's own marker, rendered by launch() not as spawnMarker:
+    expect(where(/makeSpawnMarker\(/)).toEqual(['kernel/supervisor/net-guard.ts', 'kernel/supervisor/net-run-verb.ts', 'kernel/supervisor/supervisor.ts']);
     expect(where(/spawnMarker\s*:/)).toEqual(['kernel/supervisor/supervisor.ts']);
     expect(where(/spawnMarker\?\s*:/)).toEqual(['platform/darwin/session-sbpl.ts']); // the field's declaration
     const sup = all.find((x) => x.f === 'kernel/supervisor/supervisor.ts')!.c;
