@@ -589,6 +589,29 @@ components:
       - test/shell-readonly-widen.test.ts
       - test/auto-edits-anchor.test.ts
       - test/run-modes-session.test.ts
+  net-class:
+    description: >-
+      #net-class (taint arc §1a, Aegis 3a) in src/kernel/supervisor/net-class.ts.
+      Pure: netClassOf(command, {repoOrigins, remotes?}) → {class, host?} | null,
+      the network class of a Bash command for the bash-network taint cause:
+      gh-read (gh issue|pr view|list|diff, gh api, gh run view --log, gh release
+      view; the repo's own counts), http-client (curl, wget, HTTPie, xh, aria2c,
+      fetch, text browsers), git-remote (git clone; fetch|pull|ls-remote of a URL
+      or a remote that is not the repo's origin; --all and remote update) and
+      pkg-registry (npm|pnpm view|info, yarn info, pip download, cargo search).
+      Walks #shell-readonly's parseShell AST (pipes, && || ;, subshells, loops,
+      case, substitutions) and sees through quoted or split names, env prefixes,
+      wrappers (command, env, exec, nohup, time, nice, timeout, sudo, xargs …),
+      absolute paths and .exe, sh|bash|zsh -c and eval scripts; a command the
+      parser refuses is token-scanned so a parse error never hides one. A list,
+      not a proof (D4 closes the rest). The supervisor's #onPermission wiring is
+      a later chunk.
+    path: src/kernel/supervisor/net-class.ts
+    type: module
+    tags: [kernel, security, taint]
+    signals: []
+    tests:
+      - test/net-class.test.ts
   always-rules:
     description: >-
       #always-rules (spec §3.4 S-L1, S25-C2; gui-complete item 2) in
