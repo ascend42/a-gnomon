@@ -23,7 +23,7 @@ import { sessionIdentity } from '../src/kernel/runner/env.js';
 // the session's SHELL comes from the OS (runner/env.ts), so the anchor takes that shell's form
 const FLAVOUR = shellFlavour(sessionIdentity()?.shell);
 import { inputHash } from '../src/kernel/supervisor/permission.js';
-import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
+import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 import { ASK_GUI, controlRig, errOf, HUMAN, KP } from './run-mode-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
@@ -77,6 +77,7 @@ function sessionRig() {
   });
   const port = createSessionPort(sup, control);
   live.push(() => children.stopAll('test-end'));
+  live.push(autoContinue(r.broker as never)); // C5: a fake-claude result for the denied WebFetch taints; these tests run after Continue
   const answers = () => trace(w).filter((t) => t.t === 'perm-answer');
   const pending = () => r.broker.cards().filter((c) => c.state === 'pending');
   const open = async (steps: unknown[], extra: { runMode?: string; hold?: boolean } = { hold: true }) => {

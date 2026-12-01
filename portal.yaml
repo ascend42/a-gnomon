@@ -69,6 +69,12 @@ gates:
     location: packages/gnomon/src/kernel/supervisor/taint.ts (#session-taint), packages/gnomon/src/kernel/supervisor/supervisor.ts (#onLine user case, #onPermission, send, #spawnClaudeAt), packages/gnomon/src/kernel/broker/classes.ts (standingMayCover)
     check: s.taint !== null skips the first-party/outside read passes and sets alwaysFresh; standingMayCover(decision, {alwaysFresh}) is false for always
     prizes: []
+  outside-text-choice:
+    description: 'Gnomon 8.2.4 taint arc C5 (#outside-text-choice, spec §3.4.3): while a session''s outside-text choice is pending, every can_use_tool from it is held in order (no pass evaluated, no card, no approval.auto row); Continue releases them through #onPermission, a reset (Rewind or Restart from a checkpoint) denies them with session.inject{why:held-reset}. The outside-text card is decided by the human on a gui or device connection (cached class, never standing); voice may decide Continue only; Rewind and Checkpoint by voice are FORBIDDEN voice-hand-only; peers and agents never decide it.'
+    type: capability
+    location: packages/gnomon/src/kernel/supervisor/supervisor.ts (#onPermission hold, #intakeChoice, #decideOutsideText, #releaseHeld), packages/gnomon/src/kernel/broker/broker.ts (#voiceOutsideText), packages/gnomon/src/kernel/broker/classes.ts (KIND_DECISIONS outside-text)
+    check: s.taintChoice === 'pending' || s.heldRelease pushes the request on s.held; taintChoice === 'reset' denies held-reset; broker voice path admits decision continue only
+    prizes: []
   click-armed:
     description: 'Gnomon click approvals (macOS, 8.2:click amended by 8.2.4 #wrapper-identity, TD-2026-11-29-496, TD-2026-11-30-560 F8/F9): a decision in the macOS click table is signed by the connection''s helper click key with no presence ONLY when Touch ID is off for approvals (the helper''s stored mode row matches a root-decided off card in this log), AND the launch is armed (one presence on an app-bound connection, the off card decided on an app-bound connection, or the signed helper''s wrapper.identity verification of Gnomon.app: hardened Developer ID gnomon.wrapper of team SW4BMQ8PNL, the kernel''s parent, gnomon.wrapper.dev only with a dev helper and a dev SEA kernel), AND the deciding connection is app-bound (a wrapper-channel launch token loaded by the wrapper). gui.open, the terminal, a browser tab and the CLI never click. An identity arm dies with the helper process and is asked again on respawn.'
     type: capability

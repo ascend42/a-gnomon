@@ -892,6 +892,27 @@ components:
     tests:
       - test/intake-sources.test.ts
       - test/session-taint-sources-session.test.ts
+  outside-text-choice:
+    description: >-
+      #outside-text-choice (8.2.4 taint arc C5, arky-plan §2, spec §3.4.3,
+      G-TNT-15/16/17) in src/kernel/supervisor/supervisor.ts (#intakeChoice,
+      #upfrontSrc, #raiseOutsideText, #decideOutsideText, #releaseHeld) and
+      outside-choice.ts (Luna's fixed words). At most once per session (never
+      a loop or a spawn-tainted session): an up-front intake card's Allow is
+      Continue (!taint.choice{continue, via card, cardId}); otherwise
+      taintChoice = pending synchronously and one outside-text card (continue
+      | rewind | checkpoint; rewind left out with rewindWhy). Continue writes
+      !taint.choice via prompt and releases held requests in order; a reset
+      writes !taint.choice{rewind|checkpoint}, denies held requests
+      (session.inject why held-reset) and calls the C6/C7 hooks
+      #resetCheckpoint(s) / #resetRewind(s) (stubs). Voice may decide Continue
+      only (#approval-broker #voiceOutsideText).
+    gates: ['^outside-text-choice']
+    signals: ['!taint.choice']
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/outside-text-choice-session.test.ts
+      - test/luna-824-kernel-wording.test.ts
   intake:
     description: >-
       #intake (8.2.4 taint arc, arky-plan §1, §3b, §5; spec §3.4.5, G-TNT-14)
