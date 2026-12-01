@@ -95,6 +95,9 @@ export const VOICE_ALLOWLIST: Readonly<Record<CardKind, VoiceAllowRow>> = Object
   // requirement 6), and the card has no deny-direction decision, so the deny row is empty.
   'outside-text': row({ reversible: ['continue'] }, []),
   'session-reset': row({}, []),
+  // 8.2.4 gaps: the file / Paradigm review confirm and the resume-with-network card are hand-only, never by voice
+  'file-review': row({}, []),
+  'netguard-resume': row({}, []),
 });
 
 /** Refusal reasons this module can name (all reserved in refusal.ts VOICE_REFUSAL_REASONS). */

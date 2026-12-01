@@ -18,6 +18,7 @@ import {
 import { CLIENT_API_ID_8_2_4_PRE_D4, D4_824_NEW_CAUSES, D4_824_NEW_KINDS, withoutD4824Delta } from './d4-824-delta.js';
 import { CLIENT_API_ID_8_2_4_PRE_TAINT, withoutTaint824Delta } from './taint-824-delta.js';
 import { withoutC7824Delta } from './c7-824-delta.js';
+import { withoutGaps824Delta } from './gaps-824-delta.js';
 
 const copy = (): any => JSON.parse(JSON.stringify(CLIENT_API_DESCRIPTOR));
 const HSID = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
@@ -30,16 +31,16 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 D4: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:7d061dec…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
+  it('pins: clientApiId is sha256:19ca24f9…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly D4 gives back the post-choice 8.2.4 id (sha256:0bdfbda8…)', () => {
-    expect(computeClientApiId(withoutD4824Delta(withoutC7824Delta(copy())))).toBe(CLIENT_API_ID_8_2_4_PRE_D4);
+    expect(computeClientApiId(withoutD4824Delta(withoutC7824Delta(withoutGaps824Delta(copy()))))).toBe(CLIENT_API_ID_8_2_4_PRE_D4);
   });
   it('INVERSE (chained): the taint arc delta, which now holds D4, still gives back sha256:cb783a06…', () => {
     expect(computeClientApiId(withoutTaint824Delta(copy()))).toBe(CLIENT_API_ID_8_2_4_PRE_TAINT);
-    expect(computeClientApiId(withoutTaint824Delta(withoutD4824Delta(withoutC7824Delta(copy()))))).toBe(CLIENT_API_ID_8_2_4_PRE_TAINT);
+    expect(computeClientApiId(withoutTaint824Delta(withoutD4824Delta(withoutC7824Delta(withoutGaps824Delta(copy())))))).toBe(CLIENT_API_ID_8_2_4_PRE_TAINT);
   });
   it('INVERSE: leaving any one part in moves the id away from the pre-D4 id', () => {
     const parts: Array<(d: any) => void> = [
@@ -53,7 +54,7 @@ describe('8.2.4 D4: folded into the 8.2.4:approvals move', () => {
       (d) => (d.schemas['event.v1.schema.json']['x-gnomon-kind-payloads']['net.run'] = ['phase']),
     ];
     for (const add of parts) {
-      const d = withoutD4824Delta(withoutC7824Delta(copy()));
+      const d = withoutD4824Delta(withoutC7824Delta(withoutGaps824Delta(copy())));
       add(d);
       expect(computeClientApiId(d)).not.toBe(CLIENT_API_ID_8_2_4_PRE_D4);
     }
@@ -61,7 +62,7 @@ describe('8.2.4 D4: folded into the 8.2.4:approvals move', () => {
 });
 
 describe('8.2.4 D4: an 8.2.4-early client renders the new values opaquely', () => {
-  const old = withoutD4824Delta(withoutC7824Delta(copy()));
+  const old = withoutD4824Delta(withoutC7824Delta(withoutGaps824Delta(copy())));
   const oldRender = (name: string, value: string) => ((old.additiveEnums[name] as string[]).includes(value) ? { known: true, value } : { known: false, opaque: value });
   it('inherited-file is unknown to it and renders opaquely (the session still reads tainted)', () => {
     for (const c of D4_824_NEW_CAUSES) {

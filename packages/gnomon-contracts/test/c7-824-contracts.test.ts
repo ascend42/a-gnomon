@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLIENT_API_DESCRIPTOR, CLIENT_API_ID, computeClientApiId, EVENT_KINDS, REWIND_SINCE_LIST_MAX, validateKindPayload } from '../src/index.js';
 import { C7_824_NEW_KINDS, CLIENT_API_ID_8_2_4_PRE_C7, withoutC7824Delta } from './c7-824-delta.js';
+import { withoutGaps824Delta } from './gaps-824-delta.js';
 import { CLIENT_API_ID_8_2_4_PRE_D4, withoutD4824Delta } from './d4-824-delta.js';
 import { CLIENT_API_ID_8_2_4_PRE_TAINT, withoutTaint824Delta } from './taint-824-delta.js';
 
@@ -18,13 +19,13 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 C7 (rewind): folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:7d061dec…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
+  it('pins: clientApiId is sha256:19ca24f9…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly C7 gives back the post-D4 id (sha256:9a250707…); the chain below still holds', () => {
-    expect(computeClientApiId(withoutC7824Delta(copy()))).toBe(CLIENT_API_ID_8_2_4_PRE_C7);
-    expect(computeClientApiId(withoutD4824Delta(withoutC7824Delta(copy())))).toBe(CLIENT_API_ID_8_2_4_PRE_D4);
+    expect(computeClientApiId(withoutC7824Delta(withoutGaps824Delta(copy())))).toBe(CLIENT_API_ID_8_2_4_PRE_C7);
+    expect(computeClientApiId(withoutD4824Delta(withoutC7824Delta(withoutGaps824Delta(copy()))))).toBe(CLIENT_API_ID_8_2_4_PRE_D4);
     expect(computeClientApiId(withoutTaint824Delta(copy()))).toBe(CLIENT_API_ID_8_2_4_PRE_TAINT);
   });
   it('INVERSE: leaving any one part in moves the id away from the post-D4 id', () => {
@@ -35,7 +36,7 @@ describe('8.2.4 C7 (rewind): folded into the 8.2.4:approvals move', () => {
       (d) => (d.schemas['event.v1.schema.json']['x-gnomon-kind-payloads']['request.session.back'] = ['hsid']),
     ];
     for (const add of parts) {
-      const d = withoutC7824Delta(copy());
+      const d = withoutC7824Delta(withoutGaps824Delta(copy()));
       add(d);
       expect(computeClientApiId(d)).not.toBe(CLIENT_API_ID_8_2_4_PRE_C7);
     }

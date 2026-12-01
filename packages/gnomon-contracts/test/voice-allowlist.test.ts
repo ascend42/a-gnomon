@@ -59,6 +59,8 @@ const EXPECTED: Record<string, Record<Cls, string[]>> = {
   // 8.2.4 taint arc (#outside-text-choice, decision 8): voice answers Continue only; session-reset is hand-only
   'outside-text': { reversible: ['continue', 'withdraw'], gate: ['continue', 'withdraw'], judgment: ['continue', 'withdraw'] },
   'session-reset': { reversible: [], gate: [], judgment: [] },
+  'file-review': { reversible: [], gate: [], judgment: [] },
+  'netguard-resume': { reversible: [], gate: [], judgment: [] },
 };
 
 /** Approving decisions take the hold; deny-direction and withdraw do not (§14.7 Hold, echo, undo; D66). */

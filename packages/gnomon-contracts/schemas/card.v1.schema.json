@@ -40,7 +40,9 @@
         "loop-trust",
         "loop-choice",
         "outside-text",
-        "session-reset"
+        "session-reset",
+        "file-review",
+        "netguard-resume"
       ],
       "x-gnomon-additive": true
     },

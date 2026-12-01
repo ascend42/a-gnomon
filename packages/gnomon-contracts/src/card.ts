@@ -56,6 +56,14 @@ export const CARD_KINDS = [
   // session-reset: the presence card for a reset; it binds the reviewed seed's seedHash.
   'outside-text',
   'session-reset',
+  // ── 8.2.4 gaps (under 8.2.4:approvals) ──────────────────────────────────────────────────────────────────────────────
+  // file-review: the confirm card of a file or Paradigm review (request.file.review / request.paradigm.review; detail.op
+  //              file-review | paradigm-review), bound to the shownHash; cached presence, hand-only, never standing.
+  // netguard-resume: after a failed net guard, the human's resume of the session WITH network (allow | deny); cached
+  //              presence, hand-only, never standing, session-bound, never expires. Its own kind so a client never
+  //              reads it as the session's reset card.
+  'file-review',
+  'netguard-resume',
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 

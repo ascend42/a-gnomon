@@ -15,9 +15,14 @@
  *     tool:'sweep'}, src kind file, ledger netGuard and outsideText{netGuard, marks}.
  *   - C7 (rewind): the kinds rewind.since and request.session.back (outsideText.rewind{sinceRow, …} and
  *     outsideText.reset.back go with outsideText).
+ *   - the 8.2.4 gaps (gaps-824-delta.ts, stripped first): approval.auto{guarded}, session.inject{toolUseId}, the
+ *     anomaly sweep-timeout, the reset's reviewed ticks, the card kinds file-review and netguard-resume, src{op, id}
+ *     and the ledger's contextMarks.
  * Removing it gives back the 8.2.4:approvals id as it stood before the taint arc (sha256:cb783a06…), so this delta is
  * the taint arc and nothing else. withoutApprovals824Delta strips it first.
  */
+import { withoutGaps824Delta } from './gaps-824-delta.js';
+
 const NEW_KINDS = [
   'session.intake',
   'taint.choice',
@@ -60,6 +65,7 @@ const NEW_ARRAY_VALUES = [...NEW_VALUES, ...TAINT_824_NEW_DECISIONS];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutTaint824Delta(d: any): any {
+  withoutGaps824Delta(d); // the 8.2.4 gaps (gaps-824-delta.ts) extend the arc's keys and some shared ones: strip them first
   delete d.outsideText;
   delete d.statusFields['sessions.outside'];
   const ev = d.schemas['event.v1.schema.json'];

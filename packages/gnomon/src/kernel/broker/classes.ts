@@ -72,6 +72,11 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   //   never standing (NEVER_STANDING_KINDS), never voice (contracts VOICE_ALLOWLIST: hand-only).
   'outside-text': { continue: 'cached', rewind: 'cached', checkpoint: 'cached' },
   'session-reset': { allow: 'cached', deny: 'cached' },
+  // 8.2.4 gaps (#file-review, ^file-review-gate): the review's confirm card, bound to the shownHash; `allow` commits the
+  //   file.reviewed / paradigm.reviewed rows. #net-guard (§2h) netguard-resume: `allow` resumes the failed-guard session
+  //   WITH network. Both ride the cached unlock, hand-only (contracts VOICE_ALLOWLIST), never standing.
+  'file-review': { allow: 'cached', deny: 'cached' },
+  'netguard-resume': { allow: 'cached', deny: 'cached' },
 });
 
 /** Kinds the M1.6 broker raises (the rest are classed for their milestones, never raised here). */

@@ -432,7 +432,8 @@ export const PROMPT_COOLDOWN_MS = 3_000;
 export class PromptRateLimited extends RefusedError {}
 // #outside-text-choice: the outside-text card never expires (it leaves with its session)
 // #session-reset: neither does the checkpoint review's pile card (session-reset)
-const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text', 'session-reset'];
+// 8.2.4 gaps: nor the review confirm (file-review) nor the failed guard's resume-with-network card (netguard-resume)
+const NEVER_EXPIRE: readonly string[] = ['fallback', 'api-token', 'outside-text', 'session-reset', 'file-review', 'netguard-resume'];
 
 export interface BrokerOptions {
   kernel: Signer;

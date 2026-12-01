@@ -41,7 +41,7 @@ describe('voice modes (TD-2026-10-21-514)', () => {
   });
 
   it('the module is not a clientApiId input (the golden literal is unchanged)', () => {
-    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
+    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
   });
 });
 

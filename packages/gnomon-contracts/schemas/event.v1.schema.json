@@ -496,7 +496,8 @@
       "briefId": "M1.1:P8-R9",
       "deadlineMs": "8.0:P8-D98",
       "deadlineSource": "8.0:P8-D98",
-      "failed": "8.0:P8-D98"
+      "failed": "8.0:P8-D98",
+      "toolUseId": "8.2.4:approvals"
     },
     "session.tainted": {
       "taint": "M1.1:P8-R9",
@@ -570,7 +571,8 @@
       "cardClass": "8.2:click"
     },
     "approval.auto": {
-      "anchoredInputHash": "8.0:TD-2026-10-20-086"
+      "anchoredInputHash": "8.0:TD-2026-10-20-086",
+      "guarded": "8.2.4:approvals"
     },
     "approval.expire": {
       "why": "8.0:P8-D98"
@@ -1252,7 +1254,8 @@
       "hsid",
       "seedHash",
       "edited",
-      "flagged"
+      "flagged",
+      "reviewed"
     ],
     "rewind.since": [
       "hsid",
@@ -1359,7 +1362,8 @@
       "via",
       "notes",
       "include",
-      "shownHash"
+      "shownHash",
+      "reviewed"
     ],
     "request.session.back": [
       "hsid"

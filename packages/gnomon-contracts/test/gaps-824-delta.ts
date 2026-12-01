@@ -1,0 +1,62 @@
+/**
+ * The 8.2.4 gaps contract (the last 8.2.4 contract move: the kernel gaps D4–D7 left), extending the unreleased
+ * 8.2.4:approvals reservation and its one clientApiId move: EXACTLY this part, removed from a descriptor copy:
+ *   - approval.auto{guarded} (reserved payload field) and descriptor approvalAuto.guarded,
+ *   - session.inject{toolUseId} (reserved payload field; a held-reset deny names its step) and
+ *     outsideText.prompt.held.toolUseIdField,
+ *   - session.anomaly{why:'sweep-timeout'} (SESSION_ANOMALY_REASONS),
+ *   - request.session.reset{reviewed} and checkpoint.reviewed{reviewed} (payload keys and their optional entries) and
+ *     outsideText.checkpoint.reviewedTicks,
+ *   - the card kinds file-review and netguard-resume (registry, voice rows) and outsideText.marks.{review,
+ *     paradigmReview}.card, outsideText.netGuard.resumeCard,
+ *   - session.intake{src:file{op, id}} (outsideText.marks.idSrcKeys),
+ *   - status.sessions[].outside{contextMarks} (ledger optionalKeys and contextMarksKeys).
+ * Removing it gives back the id as it stood after C7 (sha256:7d061dec…), so this delta is the gaps and nothing else.
+ * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
+ */
+export const GAPS_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['file-review', 'netguard-resume']);
+export const GAPS_824_NEW_ANOMALY_REASONS: readonly string[] = Object.freeze(['sweep-timeout']);
+const NEW_VALUES = [...GAPS_824_NEW_CARD_KINDS, ...GAPS_824_NEW_ANOMALY_REASONS];
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function withoutGaps824Delta(d: any): any {
+  const ev = d.schemas['event.v1.schema.json'];
+  const rf = ev['x-gnomon-reserved-payload-fields'];
+  if (rf['approval.auto']) delete rf['approval.auto'].guarded;
+  if (rf['session.inject']) delete rf['session.inject'].toolUseId;
+  const kp = ev['x-gnomon-kind-payloads'];
+  for (const k of ['checkpoint.reviewed', 'request.session.reset']) if (kp[k]) kp[k] = kp[k].filter((x: string) => x !== 'reviewed');
+  const opt = d.desk.optionalPayloadKeys;
+  delete opt['checkpoint.reviewed'];
+  if (opt['request.session.reset']) opt['request.session.reset'] = opt['request.session.reset'].filter((x: string) => x !== 'reviewed');
+  if (d.approvalAuto) delete d.approvalAuto.guarded;
+  // idempotent, and safe on a copy an earlier inverse already trimmed (the taint arc's inverse runs it again)
+  const o = d.outsideText;
+  if (o) {
+    if (o.prompt?.held) delete o.prompt.held.toolUseIdField;
+    if (o.prompt?.ledger) {
+      o.prompt.ledger.optionalKeys = o.prompt.ledger.optionalKeys.filter((k: string) => k !== 'contextMarks');
+      delete o.prompt.ledger.contextMarksKeys;
+    }
+    if (o.checkpoint) delete o.checkpoint.reviewedTicks;
+    if (o.netGuard) delete o.netGuard.resumeCard;
+    if (o.marks) {
+      delete o.marks.review.card;
+      delete o.marks.paradigmReview.card;
+      delete o.marks.idSrcKeys;
+    }
+  }
+  const walk = (x: unknown): void => {
+    if (!x || typeof x !== 'object') return;
+    for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+      if (GAPS_824_NEW_CARD_KINDS.includes(k)) delete (x as Record<string, unknown>)[k];
+      else if (Array.isArray(v) && v.some((y) => NEW_VALUES.includes(y as string))) (x as Record<string, unknown>)[k] = v.filter((y) => !NEW_VALUES.includes(y as string));
+      else walk(v);
+    }
+  };
+  walk(d);
+  return d;
+}
+
+/** The 8.2.4:approvals clientApiId after C7 (55cc9f83), before the gaps. */
+export const CLIENT_API_ID_8_2_4_PRE_GAPS = 'sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4';

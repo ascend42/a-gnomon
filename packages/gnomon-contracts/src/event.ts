@@ -132,6 +132,10 @@ const RULE_REKEY = '8.2:rule-rekey' as const;
  * session.netguard, net.refused, net.window, net.run, file.reviewed, paradigm.reviewed, file.mark.retired, the request
  * kinds request.file.marks, request.file.review, request.paradigm.review, file.written{repo?, root?, tool:'sweep'} and
  * status.sessions[].outside{netGuard?}.
+ * 8.2.4 gaps (same reservation): approval.auto{guarded?}, session.intake{src:file{op?, id?}} (a Paradigm-id hit),
+ * session.anomaly{why:'sweep-timeout'}, request.session.reset{reviewed?} and checkpoint.reviewed{reviewed?}, the card
+ * kinds file-review and netguard-resume, session.inject{toolUseId?} on a held-reset deny and
+ * status.sessions[].outside{contextMarks?}.
  */
 const APPROVALS_824 = '8.2.4:approvals' as const;
 /** 8.2:click: a helper click key id (signer.ts CLICK_KEY_ID_PATTERN) and its X9.63 P-256 public key in base64 (65 bytes). */
@@ -535,7 +539,8 @@ function build(): Readonly<Record<string, EventKindSpec>> {
 export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<string, ReservationTag>>>> = Object.freeze({
   // P8-D98 (§2.4 rule 11, T-2026-10-19-014 B1): the drain interrupt's row is session.inject{channel:'drain'
   // (DRAIN_INJECT_CHANNELS), deadlineMs, deadlineSource (DRAIN_DEADLINE_SOURCES), failed?:true (the write failed)}.
-  'session.inject': Object.freeze({ peerRootKeyId: R9, briefId: R9, deadlineMs: D98, deadlineSource: D98, failed: D98 }),
+  // 8.2.4 gaps: a held request denied on reset (why held-reset) names its tool_use id, so the GUI marks that exact step
+  'session.inject': Object.freeze({ peerRootKeyId: R9, briefId: R9, deadlineMs: D98, deadlineSource: D98, failed: D98, toolUseId: APPROVALS_824 }),
   // 8.2.4:approvals (#session-taint): the closed taint row; `taint` stays the M1.1 reservation (optional, SESSION_TAINTS)
   'session.tainted': Object.freeze({ taint: R9, hsid: APPROVALS_824, uuid: APPROVALS_824, cause: APPROVALS_824, tool: APPROVALS_824, toolUseId: APPROVALS_824 }),
   // 8.2.4:approvals (T-2026-11-30-001): an app-identity arm names the verified wrapper's cdhash
@@ -580,7 +585,7 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // 8.2:click: a click decision names its click key and the card kind and class its approve:v2 preimage carries
   'approval.decide': Object.freeze({ scope: PREFIX_RULES, device: EDIT_RULES, clickKeyId: CLICK, cardKind: CLICK, cardClass: CLICK }),
   // T-2026-10-20-007: the digest of the ANCHORED command the kernel actually ran (the rewritten updatedInput)
-  'approval.auto': Object.freeze({ anchoredInputHash: STANDING }),
+  'approval.auto': Object.freeze({ anchoredInputHash: STANDING, guarded: APPROVALS_824 }),
   // P8-D98 (TD-2026-10-19-528 F4, §2.4 rule 11): approval.expire{why:'session-drained'} (CARD_EXPIRY_WHYS).
   'approval.expire': Object.freeze({ why: D98 }),
   // P8-D89 (M1.4 slice 3): the read-token file's untrusted diagnostic names the file and why (§9.1 `{line}` stays for the registry).
@@ -770,7 +775,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'session.reset': Object.freeze(['fromHsid', 'toHsid', 'via', 'anchor', 'seedHash']),
   // hash-only (never the checkpoint text)
   'checkpoint.written': Object.freeze(['hsid', 'hash', 'bytes']),
-  'checkpoint.reviewed': Object.freeze(['hsid', 'seedHash', 'edited', 'flagged']),
+  'checkpoint.reviewed': Object.freeze(['hsid', 'seedHash', 'edited', 'flagged', 'reviewed']),
   'rewind.since': Object.freeze(['hsid', 'fromHsid', 'anchor', 'anchorAt', 'note', 'flagged', 'sinceHash']),
   'file.written': Object.freeze(['hsid', 'path', 'tool', 'postHash', 'tainted', 'repo', 'root']),
   'paradigm.written': Object.freeze(['hsid', 'op', 'id', 'tainted']),
@@ -788,7 +793,7 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'mcp.outside.mark': Object.freeze(['id', 'outside', 'why', 'launchHash', 'textHash', 'pluginVersion']),
   'mcp.pin.changed': Object.freeze(['serverId', 'was', 'now']),
   'request.session.outside': Object.freeze(['hsid']),
-  'request.session.reset': Object.freeze(['hsid', 'via', 'notes', 'include', 'shownHash']),
+  'request.session.reset': Object.freeze(['hsid', 'via', 'notes', 'include', 'shownHash', 'reviewed']),
   'request.session.back': Object.freeze(['hsid']),
   'request.mcp.outside': Object.freeze(['id', 'op']),
 });
@@ -820,7 +825,9 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'session.reset': Object.freeze(['anchor', 'seedHash']),
   'paradigm.written': Object.freeze(['id']),
   'mcp.outside.mark': Object.freeze(['launchHash', 'textHash', 'pluginVersion']),
-  'request.session.reset': Object.freeze(['notes', 'include', 'shownHash']),
+  'request.session.reset': Object.freeze(['notes', 'include', 'shownHash', 'reviewed']),
+  // 8.2.4 gaps: the count of files the checkpoint review ticked reviewed (present only when > 0; seedHash binds them)
+  'checkpoint.reviewed': Object.freeze(['reviewed']),
   'rewind.since': Object.freeze(['anchor']),
   // 8.2.4 D4: file.written{repo, root} are optional until the D5 writer fills them (the C4 writer leaves them out)
   'file.written': Object.freeze(['repo', 'root']),
@@ -913,6 +920,9 @@ export type NetClass = (typeof NET_CLASSES)[number];
  *   peer    {kind, from}                   the peer principal that sent into the session
  *   file    {kind, repo, path, markHash, via, fromHsid?}  (8.2.4 D4) a read of a live mark: the repo key, the
  *           repo-relative path (never content), the mark's postHash, how it was read (FILE_INTAKE_VIAS), and the writer
+ *           {kind, repo, op, id, via:'paradigm', fromHsid?}  (8.2.4 gaps) a read that named a live tainted Paradigm
+ *           entry: no path or hash, the write's op and id (an id-unknown write: id = its writer's hsid), as
+ *           paradigm.reviewed{repo, op, id} names it. Exactly one form; op and id only with via paradigm.
  */
 export const INTAKE_SRC_KINDS = ['web', 'search', 'mcp', 'bash', 'skill', 'peer', 'file'] as const;
 export type IntakeSrcKind = (typeof INTAKE_SRC_KINDS)[number];
@@ -923,7 +933,7 @@ const INTAKE_SRC_KEYS: Readonly<Record<IntakeSrcKind, { keys: readonly string[];
   bash: { keys: ['kind', 'class', 'host'], optional: ['host'] },
   skill: { keys: ['kind', 'plugin', 'skill'], optional: [] },
   peer: { keys: ['kind', 'from'], optional: [] },
-  file: { keys: ['kind', 'repo', 'path', 'markHash', 'via', 'fromHsid'], optional: ['fromHsid'] },
+  file: { keys: ['kind', 'repo', 'path', 'markHash', 'op', 'id', 'via', 'fromHsid'], optional: ['path', 'markHash', 'op', 'id', 'fromHsid'] },
 });
 /** session.intake{via} (CLOSED): the main chain, or a subagent (subagentType names it when the Task input did). */
 export const INTAKE_VIAS = ['main', 'subagent'] as const;
@@ -1069,7 +1079,12 @@ export const OUTSIDE_LEDGER_KEYS = ['since', 'intakes', 'first', 'cards', 'writt
  * held = the tool requests waiting while the choice is pending (present only then); netGuard (8.2.4 D4) = the session's
  * no-network guard (NET_GUARD_STATES).
  */
-export const OUTSIDE_LEDGER_OPTIONAL_KEYS = ['rewindWhy', 'held', 'netGuard'] as const;
+export const OUTSIDE_LEDGER_OPTIONAL_KEYS = ['rewindWhy', 'held', 'netGuard', 'contextMarks'] as const;
+/**
+ * status.sessions[].outside{contextMarks} (8.2.4 gaps): {n} = the live marks the session loaded as context at spawn
+ * (the spawn banner's count; present only when n ≥ 1). Such a session spawns guarded with no outside-text prompt.
+ */
+export const OUTSIDE_CONTEXT_MARKS_KEYS = ['n'] as const;
 /** One status.sessions[].outside{first[]} row: at, cause, via and exactly one of host | server | class. */
 export const OUTSIDE_FIRST_KEYS = ['at', 'cause', 'host', 'server', 'class', 'via'] as const;
 
@@ -1094,6 +1109,12 @@ export function validateSessionOutside(value: unknown): string[] {
     if (v.choice !== 'pending' && v.netGuard !== 'arming') c.fail('held', 'only a pending choice or an arming guard holds requests');
   }
   if ('netGuard' in v) c.closedEnum('netGuard', v.netGuard, NET_GUARD_STATES);
+  if ('contextMarks' in v && c.obj('contextMarks', v.contextMarks)) {
+    const m = v.contextMarks as Record<string, unknown>;
+    c.closed('contextMarks', m, OUTSIDE_CONTEXT_MARKS_KEYS);
+    c.required('contextMarks', m, OUTSIDE_CONTEXT_MARKS_KEYS);
+    if ('n' in m) c.int('contextMarks/n', m.n, 1);
+  }
   if ('first' in v && c.arr('first', v.first)) {
     const rows = v.first as unknown[];
     if (rows.length > OUTSIDE_FIRST_MAX) c.fail('first', `at most ${OUTSIDE_FIRST_MAX}`);
@@ -1156,16 +1177,26 @@ function intakeSrc(c: Checker, src: unknown): void {
     if ('markHash' in src) c.str('src/markHash', src.markHash, SHA256_TAGGED, 'sha256:<hex> (the mark\'s postHash)');
     if ('via' in src) c.closedEnum('src/via', src.via, FILE_INTAKE_VIAS);
     if ('fromHsid' in src) c.str('src/fromHsid', src.fromHsid, HSID_PATTERN, 'an hsid (the writer)');
+    // 8.2.4 gaps: a file mark carries path and markHash; a Paradigm-id hit carries op and id (via paradigm), never both
+    if ('op' in src) c.str('src/op', src.op, PARADIGM_OP_PATTERN, 'a Paradigm write op');
+    if ('id' in src) c.str('src/id', src.id, PARADIGM_ID_PATTERN, 'a Paradigm id (or the writer\'s hsid)');
+    const byId = 'op' in src || 'id' in src;
+    const byPath = 'path' in src || 'markHash' in src;
+    if (byId && byPath) c.fail('src', 'a file hit names path and markHash, or a Paradigm op and id, never both');
+    else if (byId) {
+      if (!('op' in src) || !('id' in src)) c.fail('src', 'a Paradigm-id hit names op and id');
+      if (src.via !== 'paradigm') c.fail('src/via', 'a Paradigm-id hit is via paradigm');
+    } else if (!('path' in src) || !('markHash' in src)) c.fail('src', 'a file hit names path and markHash');
   }
 }
 
 /** request.file.review{items[]} / request.paradigm.review{items[]}: 1..FILE_REVIEW_MAX_ITEMS closed rows, none twice. */
-function reviewItems(c: Checker, items: unknown, keys: readonly string[], row: (p: string, r: Record<string, unknown>) => void): void {
-  if (!c.arr('items', items)) return;
-  if (items.length === 0 || items.length > FILE_REVIEW_MAX_ITEMS) c.fail('items', `must hold 1..${FILE_REVIEW_MAX_ITEMS} items`);
+function reviewItems(c: Checker, items: unknown, keys: readonly string[], row: (p: string, r: Record<string, unknown>) => void, field = 'items'): void {
+  if (!c.arr(field, items)) return;
+  if (items.length === 0 || items.length > FILE_REVIEW_MAX_ITEMS) c.fail(field, `must hold 1..${FILE_REVIEW_MAX_ITEMS} items`);
   const seen = new Set<string>();
   items.forEach((r, i) => {
-    const p = `items/${i}`;
+    const p = `${field}/${i}`;
     if (!c.obj(p, r)) return;
     c.closed(p, r, keys);
     c.required(p, r, keys);
@@ -1174,6 +1205,15 @@ function reviewItems(c: Checker, items: unknown, keys: readonly string[], row: (
     if (seen.has(k)) c.fail(p, 'names each item once');
     seen.add(k);
   });
+}
+
+/** request.file.review{items[]} / request.session.reset{reviewed[]}: one file as the human reviewed it. */
+export const FILE_REVIEW_ITEM_KEYS = ['repo', 'root', 'path', 'postHash'] as const;
+function fileReviewItem(c: Checker, p: string, r: Record<string, unknown>): void {
+  if ('repo' in r && !isFileMarkRepo(r.repo)) c.fail(`${p}/repo`, 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
+  if ('root' in r && !isInstallPath(r.root)) c.fail(`${p}/root`, 'must be an absolute path');
+  if ('path' in r && !isRepoRelPath(r.path)) c.fail(`${p}/path`, 'must be a repo-relative path');
+  if ('postHash' in r) c.str(`${p}/postHash`, r.postHash, SHA256_TAGGED, 'sha256:<hex>');
 }
 
 /** request.session.reset{notes}: the checkpoint notes, each a string within its cap; at least one key. */
@@ -1323,6 +1363,12 @@ export type ToolBrokeredAuthor = (typeof TOOL_BROKERED_AUTHORS)[number];
 export const APPROVAL_AUTO_AUTHORS = ['human'] as const;
 export type ApprovalAutoAuthor = (typeof APPROVAL_AUTO_AUTHORS)[number];
 /**
+ * approval.auto{guarded: true} (8.2.4 gaps, D7, ^session-taint-clamp amended): the pass ran on a TAINTED session only
+ * because its net guard is `on`. Written only under these modeRefs (the first-party Paradigm read pass and the Tier A
+ * contained-check pass); absent on an untainted session's pass. Only the value true is ever written.
+ */
+export const APPROVAL_AUTO_GUARDED_MODE_REFS = ['mode:ask:first-party-read', 'mode:auto-work:check'] as const;
+/**
  * approval.auto{callId} / tool.brokered{callId} (8.0:local-lane C6'a2-4): `call:<ULID>`, minted at random by the kernel
  * for one brokered call an Always rule passed (never derived from the args); the two rows of that call carry the same id.
  */
@@ -1425,8 +1471,12 @@ export const SESSION_MEMORY_ID_PATTERN = /^wm-[1-9]\d{0,8}$/;
 /** offer.retired{why} (CLOSED, T-2026-10-21-008): 'continued' = the reply the offer answered continued (a Stop hook). */
 export const OFFER_RETIRE_REASONS = ['continued'] as const;
 export type OfferRetireReason = (typeof OFFER_RETIRE_REASONS)[number];
-/** session.anomaly{why} (CLOSED, T-2026-10-21-008): 'result-without-turn' = a result arrived with no outstanding turn. */
-export const SESSION_ANOMALY_REASONS = ['result-without-turn'] as const;
+/**
+ * session.anomaly{why} (CLOSED, T-2026-10-21-008): 'result-without-turn' = a result arrived with no outstanding turn;
+ * 'sweep-timeout' (8.2.4 gaps, #git-sweep) = the kernel's git call of a tainted session's sweep ran past its bound and
+ * was killed (no file.written rows from that sweep).
+ */
+export const SESSION_ANOMALY_REASONS = ['result-without-turn', 'sweep-timeout'] as const;
 export type SessionAnomalyReason = (typeof SESSION_ANOMALY_REASONS)[number];
 
 export const TURN_RESULT_PAIRING = Object.freeze({ key: 'turn', pattern: TURN_ID_PATTERN.source, closesThrough: true, absent: 'fifo' } as const);
@@ -2059,6 +2109,10 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('seedHash' in v) c.str('seedHash', v.seedHash, SHA256_TAGGED, 'sha256:<hex>');
       if ('edited' in v) c.bool('edited', v.edited);
       if ('flagged' in v) c.int('flagged', v.flagged, 0);
+      if ('reviewed' in v) {
+        c.int('reviewed', v.reviewed, 1);
+        if (typeof v.reviewed === 'number' && v.reviewed > FILE_REVIEW_MAX_ITEMS) c.fail('reviewed', `at most ${FILE_REVIEW_MAX_ITEMS}`);
+      }
       break;
     case 'file.written':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
@@ -2139,12 +2193,7 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('repo' in v && !isFileMarkRepo(v.repo)) c.fail('repo', 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
       break;
     case 'request.file.review':
-      if ('items' in v) reviewItems(c, v.items, ['repo', 'root', 'path', 'postHash'], (p, r) => {
-        if ('repo' in r && !isFileMarkRepo(r.repo)) c.fail(`${p}/repo`, 'must be a repo key (sha256:<hex>) or memory:<absolute dir>');
-        if ('root' in r && !isInstallPath(r.root)) c.fail(`${p}/root`, 'must be an absolute path');
-        if ('path' in r && !isRepoRelPath(r.path)) c.fail(`${p}/path`, 'must be a repo-relative path');
-        if ('postHash' in r) c.str(`${p}/postHash`, r.postHash, SHA256_TAGGED, 'sha256:<hex>');
-      });
+      if ('items' in v) reviewItems(c, v.items, FILE_REVIEW_ITEM_KEYS, (p, r) => fileReviewItem(c, p, r));
       if ('shownHash' in v) c.str('shownHash', v.shownHash, SHA256_TAGGED, 'sha256:<hex> (the list and diffs the human was shown)');
       break;
     case 'request.paradigm.review':
@@ -2186,6 +2235,11 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       // C7: a rewind carries no notes or include; its shownHash binds the since list the human was shown (an ended session)
       if (v.via === 'rewind' && ('notes' in v || 'include' in v)) c.fail('via', 'a rewind carries no notes or include');
       if (('notes' in v || 'include' in v) && !('shownHash' in v)) c.fail('shownHash', 'edited notes or sections commit against the seed shown (shownHash)');
+      // 8.2.4 gaps: the checkpoint review's per-file ticks (the files the human marked reviewed; a rewind has none)
+      if ('reviewed' in v) {
+        reviewItems(c, v.reviewed, FILE_REVIEW_ITEM_KEYS, (p, r) => fileReviewItem(c, p, r), 'reviewed');
+        if (v.via !== 'checkpoint') c.fail('reviewed', 'only a checkpoint review ticks files reviewed');
+      }
       break;
     case 'request.mcp.outside':
       if ('id' in v) c.str('id', v.id, MCP_SERVER_ID_PATTERN, 'an MCP server id (<source>:<owner>:<name>)');

@@ -21,11 +21,11 @@ describe('standing grant contracts (F6)', () => {
   it('closed values ride the clientApiId descriptor', () => {
     expect((CLIENT_API_DESCRIPTOR as unknown as { standingGrant: unknown }).standingGrant).toEqual({ tuples: [...STANDING_TUPLES], repoTuples: [...STANDING_REPO_TUPLES], revokeReasons: [...STANDING_REVOKE_REASONS], presencePrefix: STANDING_PRESENCE_PREFIX, maxMs: STANDING_GRANT_MAX_MS });
     expect(STANDING_GRANT_MAX_MS).toBe(12 * 3600_000);
-    expect(CLIENT_API_ID).toBe('sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4');
+    expect(CLIENT_API_ID).toBe('sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c');
   });
   it('approval.auto.miss is a sensitive kind whose why and inputHash are sensitive fields; approval.auto gains anchoredInputHash', () => {
     expect(defaultLabelsFor('approval.auto.miss').sensitivity).toBe('sensitive');
     expect(EVENT_KINDS['approval.auto.miss']!.fieldLabels).toEqual({ why: 'sensitive', inputHash: 'sensitive' });
-    expect(RESERVED_PAYLOAD_FIELDS['approval.auto']).toEqual({ anchoredInputHash: '8.0:TD-2026-10-20-086' });
+    expect(RESERVED_PAYLOAD_FIELDS['approval.auto']).toEqual({ anchoredInputHash: '8.0:TD-2026-10-20-086', guarded: '8.2.4:approvals' });
   });
 });

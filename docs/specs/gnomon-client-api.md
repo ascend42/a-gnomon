@@ -8,7 +8,7 @@ Everything a community client needs is published by `@a-company/gnomon-contracts
 ## Identity
 
 - clientApi: `gnomon-rpc:v1`
-- clientApiId: `sha256:7d061decb6a4c1d058eda38bbf6b3b0863de08469ed93d7862492a16d359d1b4` (pinned in `schemas/client-api.ids.json`)
+- clientApiId: `sha256:19ca24f9bff939d10869b6effde7874c421e8e51b2f5ff4531ac2d0efcf40b2c` (pinned in `schemas/client-api.ids.json`)
 - kitId: `sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a` (`kit:v1`)
 - clientApiId = sha256(canonicalJson(descriptor) + "\n" + kitId); modAbiId is not an input.
 
@@ -74,7 +74,7 @@ Named reasons (additive; render an unknown one opaquely): `voice-off`, `voice-no
 
 A client renders an unknown value of these opaquely and never drops the item; every other closed set changing is a v2.
 
-- `card.kind`: `permission`, `budget`, `knot`, `tend`, `verdict`, `merge-conflict`, `gate-class`, `install`, `fallback`, `ask-user`, `plan`, `api-token`, `voice-share`, `voice-arm`, `grant`, `handoff`, `declassify`, `peer-pair`, `reconsider`, `strictness`, `incident`, `daemon-stop`, `loop-trust`, `loop-choice`, `outside-text`, `session-reset`
+- `card.kind`: `permission`, `budget`, `knot`, `tend`, `verdict`, `merge-conflict`, `gate-class`, `install`, `fallback`, `ask-user`, `plan`, `api-token`, `voice-share`, `voice-arm`, `grant`, `handoff`, `declassify`, `peer-pair`, `reconsider`, `strictness`, `incident`, `daemon-stop`, `loop-trust`, `loop-choice`, `outside-text`, `session-reset`, `file-review`, `netguard-resume`
 - `card.state`: `pending`, `held`, `decided`, `expired`
 - `card.flags`: `hidden-chars`, `bidi`, `voice-phrase`, `peer`, `irreversible`, `claim-mismatch`
 - `presence`: `fresh`, `cached`, `cli`, `voice-armed`, `click`
