@@ -209,12 +209,14 @@ describe('#net-guard only the session spawn carries spawnMarker (Aegis 824 Q1 (3
   it('one marker is minted (supervisor.ts) and set as spawnMarker on exactly one launch; gnomon_run relaunches use the marker-free extras', () => {
     // the definition, the session's call and (Aegis 824 M6) each gnomon_run's own marker, rendered by launch() not as spawnMarker:
     expect(where(/makeSpawnMarker\(/)).toEqual(['kernel/supervisor/net-guard.ts', 'kernel/supervisor/net-run-verb.ts', 'kernel/supervisor/supervisor.ts']);
-    expect(where(/spawnMarker\s*:/)).toEqual(['kernel/supervisor/supervisor.ts']);
+    // the session spawn's marker, and (M6) the gnomon_run launch's OWN marker (never the session's)
+    expect(where(/spawnMarker\s*:/)).toEqual(['kernel/supervisor/supervisor.ts', 'kernel/supervisor/supervisor.ts']);
     expect(where(/spawnMarker\?\s*:/)).toEqual(['platform/darwin/session-sbpl.ts']); // the field's declaration
     const sup = all.find((x) => x.f === 'kernel/supervisor/supervisor.ts')!.c;
     // the one launch with the marker is the session spawn, the same statement block that records the SpawnRecord
     const line = sup.split('\n').filter((l) => /spawnMarker\s*:/.test(l));
-    expect(line).toHaveLength(1);
+    expect(line).toHaveLength(2);
+    expect(line[1]).toMatch(/extras: marker \? \{ \.\.\.s\.launchExtras, spawnMarker: marker \} : s\.launchExtras/);
     expect(line[0]).toMatch(/const spawnExtras: DarwinSessionExtras = marker \? \{ \.\.\.extras, spawnMarker: marker\.markerPath \} : extras;/);
     expect(sup.match(/extras: spawnExtras/g)).toHaveLength(1);
     expect(sup).toMatch(/launchExtras: extras\b/); // gnomon_run relaunches (launch(argv)) never carry the session marker
