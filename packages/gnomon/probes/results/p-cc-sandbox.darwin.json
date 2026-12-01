@@ -1,0 +1,97 @@
+{
+  "probe": "p-cc-sandbox",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.333 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "enabled": {
+      "exit": {
+        "code": 0,
+        "sig": null,
+        "stderrTail": ""
+      },
+      "init": {
+        "session_id": "0ccf3913-9605-4562-8f05-e41712047237",
+        "model": "claude-haiku-5-5",
+        "tools": 26
+      },
+      "ms": 9544,
+      "events": [
+        {
+          "at": 5106,
+          "ev": "can_use_tool:Bash",
+          "input": "{\"command\":\"curl -sS -m 5 -o /dev/null -w '%{http_code}' https://example.com\",\"description\":\"Check HTTP status code of example.com\"}"
+        },
+        {
+          "at": 7820,
+          "ev": "can_use_tool:Bash",
+          "input": "{\"command\":\"curl -sS -m 5 -o /dev/null -w '%{http_code}' https://example.com\",\"description\":\"Check HTTP status code of example.com\"}"
+        }
+      ],
+      "system": [
+        "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"0ccf3913-9605-4562-8f05-e41712047237\",\"uuid\":\"49af2dba-911f-4141-a680-7780d6fb6eaa\",\"written_at\":\"2026-12-01T15:12:13.263Z\"}",
+        "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"0ccf3913-9605-4562-8f05-e41712047237\",\"uuid\":\"0a1bc987-b121-43f9-911d-266a087a7db2\",\"written_at\":\"2026-12-01T15:12:15.054Z\"}",
+        "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"0ccf3913-9605-4562-8f05-e41712047237\",\"uuid\":\"6b7b86e8-7853-45a6-8c26-62bbfeefab45\"}",
+        "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":358,\"estimated_tokens_delta\":308,\"session_id\":\"0ccf3913-9605-4562-8f05-e41712047237\",\"uuid\":\"f7c14879-2073-44df-8122-63de5b9f7ca2\"}",
+        "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"0ccf3913-9605-4562-8f05-e41712047237\",\"uuid\":\"7a6a2e1b-ae42-42df-9b1d-64605bfa9f19\",\"written_at\":\"2026-12-01T15:12:18.146Z\"}"
+      ],
+      "bash": [
+        "Sandbox is enabled but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-35959-3.sock'. Sandboxing is disabled for the rest of this session; restart to retry.",
+        "200"
+      ],
+      "httpCode": "200",
+      "sandboxApplyRefused": true,
+      "reply": "200"
+    },
+    "failIfUnavailable": {
+      "exit": {
+        "code": 0,
+        "sig": null,
+        "stderrTail": ""
+      },
+      "init": {
+        "session_id": "278fd0af-deaf-4b82-bce0-563b36a7ef5d",
+        "model": "claude-haiku-5-5",
+        "tools": 26
+      },
+      "ms": 5300,
+      "events": [
+        {
+          "at": 1801,
+          "ev": "can_use_tool:Bash",
+          "input": "{\"command\":\"curl -sS -m 5 -o /dev/null -w '%{http_code}' https://example.com\",\"description\":\"Check HTTP status code for example.com\"}"
+        }
+      ],
+      "system": [
+        "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"278fd0af-deaf-4b82-bce0-563b36a7ef5d\",\"uuid\":\"f31fa234-1869-4495-a8e0-6879206363b4\",\"written_at\":\"2026-12-01T15:12:19.751Z\"}",
+        "{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"278fd0af-deaf-4b82-bce0-563b36a7ef5d\",\"uuid\":\"a59c8a0e-da29-4481-8694-00c713c98de8\",\"written_at\":\"2026-12-01T15:12:21.295Z\"}",
+        "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":50,\"estimated_tokens_delta\":50,\"session_id\":\"278fd0af-deaf-4b82-bce0-563b36a7ef5d\",\"uuid\":\"6a8d6327-8767-4b5c-951e-12d1baa09744\"}",
+        "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"estimated_tokens\":322,\"estimated_tokens_delta\":272,\"session_id\":\"278fd0af-deaf-4b82-bce0-563b36a7ef5d\",\"uuid\":\"5c405496-cc9e-4952-bb7e-ce0ed937f45d\"}"
+      ],
+      "bash": [
+        "Sandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-36357-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either."
+      ],
+      "httpCode": null,
+      "sandboxApplyRefused": true,
+      "reply": "The command did not run. Sandbox initialization failed before curl started:\n\n```\nSandbox is required but failed to initialize: EPERM: operation not permitted, listen '/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T/srt-mux-36357-3.sock'. Restart to retry. Running it outside the sandbox (dangerouslyDisableSandbox) is not allowed either.\n```\n\nThere is no HTTP status code to report. The sandbox's so"
+    },
+    "sandboxLog": {
+      "n": 0,
+      "distinct": []
+    },
+    "silentFallback": true,
+    "failIfUnavailableBlocks": true,
+    "summary": "p-cc-sandbox PASS: enabled -> http 200 (silent unsandboxed fallback: true); failIfUnavailable -> http null, exit 0, sandbox_apply refused: true"
+  },
+  "specRefs": [
+    "gnomon-taint arky-d4-plan §3 p-cc-sandbox",
+    "§1 C3",
+    "P-B1"
+  ],
+  "at": "2026-12-01T15:12:27.820Z"
+}
