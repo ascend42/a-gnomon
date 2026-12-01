@@ -7,23 +7,23 @@
     "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
     "node": "v26.0.0"
   },
-  "verdict": "partial",
+  "verdict": "pass",
   "evidence": {
-    "summary": "P-C1 PARTIAL (ad-hoc: mechanism ok, anchor/team pending the signed run): a_seaChannelIsUnixSocket=true b_tokenPidIsSeaPpidIsApp=true c_probeRequirementPasses=true c_productionIdentifierFails=true d_pythonParentRefused=true d_adhocCopyRefused=true e_orphanRefused=true",
-    "signed": false,
-    "signingNote": "GNOMON_PROBE_ADHOC=1",
+    "summary": "P-C1 PASS: a_seaChannelIsUnixSocket=true b_tokenPidIsSeaPpidIsApp=true c_probeRequirementPasses=true c_productionIdentifierFails=true d_pythonParentRefused=true d_adhocCopyRefused=true e_orphanRefused=true c_positiveAccepted=true",
+    "signed": true,
+    "signingNote": null,
     "seaSignature": {
       "signed": true,
       "identifier": "gnomon.kernel.probe",
-      "teamIdentifier": "not set",
-      "adhoc": true,
+      "teamIdentifier": "SW4BMQ8PNL",
+      "adhoc": false,
       "runtime": true,
       "entitlements": [
         "com.apple.security.cs.allow-jit"
       ],
       "getTaskAllow": false
     },
-    "requirement": "identifier \"gnomon.wrapper.probe\"",
+    "requirement": "identifier \"gnomon.wrapper.probe\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
     "claims": {
       "a_seaChannelIsUnixSocket": true,
       "b_tokenPidIsSeaPpidIsApp": true,
@@ -31,25 +31,26 @@
       "c_productionIdentifierFails": true,
       "d_pythonParentRefused": true,
       "d_adhocCopyRefused": true,
-      "e_orphanRefused": true
+      "e_orphanRefused": true,
+      "c_positiveAccepted": true
     },
     "positive": {
       "status": 0,
-      "appPid": 78646,
-      "seaPid": 78651,
+      "appPid": 18314,
+      "seaPid": 18353,
       "reply": {
         "sea": {
-          "pid": 78651,
-          "ppid": 78646,
+          "pid": 18353,
+          "ppid": 18314,
           "fd0": "socket",
           "fd1": "socket"
         },
         "readlineOverSocket": true,
         "tool": {
-          "accept": false,
-          "adhoc": true,
+          "accept": true,
+          "adhoc": false,
           "badEntitlements": [],
-          "cdhash": "63112b9ad2c33c40d2e43c0cc7236dc930cb49e4",
+          "cdhash": "08ada8c2ca783fbcfb393a4c77135ea99d99444a",
           "family": "unix",
           "fd3ClosedAfterToken": true,
           "fd3IsSocket": true,
@@ -58,32 +59,73 @@
           "hardenedRuntime": true,
           "ok": true,
           "peerIdentifier": "gnomon.wrapper.probe",
-          "peerTeam": null,
-          "pid": 78658,
+          "peerTeam": "SW4BMQ8PNL",
+          "pid": 18354,
           "ppidStable": true,
-          "requirement": "identifier \"gnomon.wrapper.probe\"",
-          "seaPid": 78651,
-          "seaPpid": 78646,
-          "seaPpidAfter": 78646,
+          "requirement": "identifier \"gnomon.wrapper.probe\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
+          "seaPid": 18353,
+          "seaPpid": 18314,
+          "seaPpidAfter": 18314,
           "soType": "stream",
-          "tokenPid": 78646,
+          "tokenPid": 18314,
           "tokenPidIsSeaPpid": true,
           "valid": true,
           "validity": 0,
-          "why": [
-            "adhoc"
-          ]
+          "why": []
         }
       }
     },
     "notProduction": {
       "status": 0,
-      "appPid": 78659,
-      "seaPid": 78660,
+      "appPid": 18357,
+      "seaPid": 18358,
       "reply": {
         "sea": {
-          "pid": 78660,
-          "ppid": 78659,
+          "pid": 18358,
+          "ppid": 18357,
+          "fd0": "socket",
+          "fd1": "socket"
+        },
+        "readlineOverSocket": true,
+        "tool": {
+          "accept": false,
+          "adhoc": false,
+          "badEntitlements": [],
+          "cdhash": "08ada8c2ca783fbcfb393a4c77135ea99d99444a",
+          "family": "unix",
+          "fd3ClosedAfterToken": true,
+          "fd3IsSocket": true,
+          "getTaskAllow": false,
+          "guestStatus": 0,
+          "hardenedRuntime": true,
+          "ok": true,
+          "peerIdentifier": "gnomon.wrapper.probe",
+          "peerTeam": "SW4BMQ8PNL",
+          "pid": 18359,
+          "ppidStable": true,
+          "requirement": "identifier \"gnomon.wrapper\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
+          "seaPid": 18358,
+          "seaPpid": 18357,
+          "seaPpidAfter": 18357,
+          "soType": "stream",
+          "tokenPid": 18357,
+          "tokenPidIsSeaPpid": true,
+          "valid": false,
+          "validity": -67050,
+          "why": [
+            "requirement"
+          ]
+        }
+      }
+    },
+    "adhocApp": {
+      "status": 0,
+      "appPid": 18360,
+      "seaPid": 18361,
+      "reply": {
+        "sea": {
+          "pid": 18361,
+          "ppid": 18360,
           "fd0": "socket",
           "fd1": "socket"
         },
@@ -92,7 +134,7 @@
           "accept": false,
           "adhoc": true,
           "badEntitlements": [],
-          "cdhash": "63112b9ad2c33c40d2e43c0cc7236dc930cb49e4",
+          "cdhash": "c3dd7ab77e463b5bf98f71c7d8d59ce09776c484",
           "family": "unix",
           "fd3ClosedAfterToken": true,
           "fd3IsSocket": true,
@@ -102,14 +144,14 @@
           "ok": true,
           "peerIdentifier": "gnomon.wrapper.probe",
           "peerTeam": null,
-          "pid": 78661,
+          "pid": 18375,
           "ppidStable": true,
-          "requirement": "identifier \"gnomon.wrapper\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
-          "seaPid": 78660,
-          "seaPpid": 78659,
-          "seaPpidAfter": 78659,
+          "requirement": "identifier \"gnomon.wrapper.probe\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
+          "seaPid": 18361,
+          "seaPpid": 18360,
+          "seaPpidAfter": 18360,
           "soType": "stream",
-          "tokenPid": 78659,
+          "tokenPid": 18360,
           "tokenPidIsSeaPpid": true,
           "valid": false,
           "validity": -67050,
@@ -120,57 +162,14 @@
         }
       }
     },
-    "adhocApp": {
-      "status": 0,
-      "appPid": 78662,
-      "seaPid": 78663,
-      "reply": {
-        "sea": {
-          "pid": 78663,
-          "ppid": 78662,
-          "fd0": "socket",
-          "fd1": "socket"
-        },
-        "readlineOverSocket": true,
-        "tool": {
-          "accept": false,
-          "adhoc": true,
-          "badEntitlements": [],
-          "cdhash": "63112b9ad2c33c40d2e43c0cc7236dc930cb49e4",
-          "family": "unix",
-          "fd3ClosedAfterToken": true,
-          "fd3IsSocket": true,
-          "getTaskAllow": false,
-          "guestStatus": 0,
-          "hardenedRuntime": true,
-          "ok": true,
-          "peerIdentifier": "gnomon.wrapper.probe",
-          "peerTeam": null,
-          "pid": 78664,
-          "ppidStable": true,
-          "requirement": "identifier \"gnomon.wrapper.probe\"",
-          "seaPid": 78663,
-          "seaPpid": 78662,
-          "seaPpidAfter": 78662,
-          "soType": "stream",
-          "tokenPid": 78662,
-          "tokenPidIsSeaPpid": true,
-          "valid": true,
-          "validity": 0,
-          "why": [
-            "adhoc"
-          ]
-        }
-      }
-    },
     "python": {
       "status": 0,
-      "appPid": 78665,
-      "seaPid": 78666,
+      "appPid": 18376,
+      "seaPid": 18377,
       "reply": {
         "sea": {
-          "pid": 78666,
-          "ppid": 78665,
+          "pid": 18377,
+          "ppid": 18376,
           "fd0": "socket",
           "fd1": "socket"
         },
@@ -189,14 +188,14 @@
           "ok": true,
           "peerIdentifier": "Python-555549442f7563d23f633a46b18516b533171bbb",
           "peerTeam": null,
-          "pid": 78667,
+          "pid": 18378,
           "ppidStable": true,
-          "requirement": "identifier \"gnomon.wrapper.probe\"",
-          "seaPid": 78666,
-          "seaPpid": 78665,
-          "seaPpidAfter": 78665,
+          "requirement": "identifier \"gnomon.wrapper.probe\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
+          "seaPid": 18377,
+          "seaPpid": 18376,
+          "seaPpidAfter": 18376,
           "soType": "stream",
-          "tokenPid": 78665,
+          "tokenPid": 18376,
           "tokenPidIsSeaPpid": true,
           "valid": false,
           "validity": -67050,
@@ -210,13 +209,13 @@
     },
     "orphan": {
       "launch": {
-        "appPid": 78668,
-        "seaPid": 78669,
+        "appPid": 18379,
+        "seaPid": 18380,
         "orphaned": true
       },
       "reply": {
         "sea": {
-          "pid": 78669,
+          "pid": 18380,
           "ppid": 1,
           "fd0": "socket",
           "fd1": "socket"
@@ -229,9 +228,9 @@
           "fd3ClosedAfterToken": true,
           "fd3IsSocket": true,
           "ok": false,
-          "pid": 78670,
-          "requirement": "identifier \"gnomon.wrapper.probe\"",
-          "seaPid": 78669,
+          "pid": 18381,
+          "requirement": "identifier \"gnomon.wrapper.probe\" and anchor apple generic and certificate leaf[subject.OU] = SW4BMQ8PNL",
+          "seaPid": 18380,
           "seaPpid": 1,
           "soType": "stream",
           "stage": "LOCAL_PEERTOKEN"
@@ -246,5 +245,5 @@
     "G-HLP-05",
     "G-HLP-06"
   ],
-  "at": "2026-11-30T23:33:39.105Z"
+  "at": "2026-12-01T21:45:44.701Z"
 }
