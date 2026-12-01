@@ -1215,6 +1215,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     home,
     userHome: () => supSeams.userHome ?? osUserHome(),
     toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
+    // Mika M2: the Resume card names the session as the rail does (sessionNames is built below; read at card time)
+    sessionName: (hsid) => sessionNames.nameOf(hsid),
   });
   // Aegis H1: the push config snapshot (the human's credential helper and ssh settings only), taken at daemon start
   void gitVerbs.refreshPushConfig().catch(() => undefined);

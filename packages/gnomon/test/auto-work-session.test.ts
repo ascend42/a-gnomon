@@ -89,6 +89,7 @@ function rig(o: { decide?: (card: Record<string, unknown>) => string; real?: boo
     home: gh,
     userHome: () => os.homedir(),
     available: () => true,
+    sessionName: (h: string) => (h === HSID ? 'Fix the billing totals' : null),
     run: o.real ? async (i, ro) => {
       runs.push(i);
       return runWorkCheck(i, ro);
@@ -208,6 +209,8 @@ describe('G-AWK-08: suspension on gate-class changes', () => {
     const run = r.cards.find((c) => (c.input.detail as Record<string, unknown>).op === 'work.check')!;
     expect(resume && run).toBeTruthy();
     expect(resume.input).toMatchObject({ kind: 'permission', decisions: ['allow', 'deny'] });
+    // Mika M2: the card names the session as the rail does, never an hsid prefix ("hsid:v1:")
+    expect((resume.input.lines as string[])[0]).toBe('Resume auto-work in Fix the billing totals');
     r.decide(run.cardId, 'allow');
     expect((await p).ok).toBe(true);
     expect(r.kinds('approval.auto')).toHaveLength(1); // only the first, pre-change run

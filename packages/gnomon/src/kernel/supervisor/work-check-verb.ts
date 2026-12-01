@@ -133,6 +133,8 @@ export interface WorkCheckVerbOptions {
   /** TEST SEAMS */
   run?: (i: WorkCheckRunInput, o?: WorkCheckRunOptions) => Promise<WorkCheckResult>;
   runOptions?: WorkCheckRunOptions;
+  /** Mika M2: the session's name as the rail shows it (the SessionNames fold); the Resume card names it, never an hsid prefix */
+  sessionName?: (hsid: string) => string | null;
 }
 
 interface SessionState {
@@ -285,7 +287,7 @@ export class WorkCheckVerb {
     const st = this.#state(s.hsid);
     const b = this.#o.broker;
     if (st.resumeCard || !b || typeof b.decisionOf !== 'function') return;
-    const lines = RESUME_LINES(`session ${s.hsid.slice(0, 8)}`, paths, new Date());
+    const lines = RESUME_LINES(this.#o.sessionName?.(s.hsid) ?? `session ${s.hsid.slice(-8)}`, paths, new Date());
     const detail = { op: 'auto-work.resume', hsid: s.hsid, paths: [...paths] };
     let cardId: string;
     try {
