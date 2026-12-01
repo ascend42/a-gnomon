@@ -17,6 +17,26 @@ context:
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
+  instruction-like:
+    description: >-
+      #instruction-like (taint arc §4c, G-TNT-24): PURE classifier for model
+      and kernel strings shown in the checkpoint review and carried by the
+      seed. sanitize(text) strips bidi, zero-width, Unicode tag and C0/C1
+      control characters and returns {text, stripped} (offsets in the
+      returned text, one per run) so the view can mark each place.
+      instructionSpans(text, {repoRoot?}) returns merged [{start, end, why}]
+      for role and framing tags, phrases addressed to a model, tool names in
+      imperative sentences, `| sh` and interpreter pipes, URLs and markdown
+      links or images, hex and base64 blobs over 40 characters, secret and
+      env-like names, and paths outside the repo. Tuned for few false
+      positives on engineering prose (fixtures in the test). Highlights never
+      block Restart; the human's own messages are never passed through it.
+      reviewText() = sanitize then spans.
+    path: src/kernel/supervisor/instruction-like.ts
+    type: module
+    tags: [gnomon, kernel, supervisor, taint, paradigm-8]
+    tests:
+      - test/instruction-like.test.ts
   supervisor-mod-relay:
     description: >-
       T-2026-11-28-004 (#mod-mcp-relay in #supervisor): a Claude session's
