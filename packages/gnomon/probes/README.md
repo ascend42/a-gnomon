@@ -130,6 +130,15 @@ prompt-free half and records `partial`.
   emits a tool_result. Also: the Agent call returned at once (a background subagent) BEFORE its subagent's WebFetch
   result, and the web tools were loaded through ToolSearch first. So taint must key on the subagent's own result
   lines; the "taint on the parent Agent result" fallback would fire before the fetch.
+- **`p-taint-sources`** (8.2.5 taint arc phase 0, gnomon-taint/arky-plan §7; agent-runnable, four short haiku turns):
+  `node packages/gnomon/probes/run.mjs p-taint-sources --timeout 600000`. Probe-local plugin skill, probe-local stdio
+  MCP server (`echo-mcp.mjs`), `gh issue view` + `curl`, one Agent. Finding (2.1.333): (a) `Skill` input is
+  `{skill: "<plugin>:<name>"}`; its tool_result is only `Launching skill: …`; the BODY arrives in a following user
+  line (stream: `isSynthetic: true`, has `uuid`, no `parent_tool_use_id`; transcript: `isMeta: true` with
+  `sourceToolUseID` = the Skill call's id); (b) `gh`/`curl` results are ordinary Bash tool_results with the
+  tool_use id; (c) MCP tools are `mcp__<server>__<tool>`, same name in `can_use_tool`; (d) subagent tool_use lines
+  carry `parent_tool_use_id` = the Agent call, whose input holds `subagent_type`; (e) every main-chain stream line
+  carries `uuid`. A background Agent gives a second `result` line when it ends.
 - **P-C1 `p16-wrapper-peertoken`** (blocks C1-C3, wrapper code identity). FOUNDER-RUN for `pass`; ad-hoc gives
   `partial`. Builds three parts into a private tmp dir: `wrapper-probe.rs` (std-only `rustc`, the Gnomon.app stand-in,
   identifier `gnomon.wrapper.probe`, hardened runtime; it makes the channel with `UnixStream::pair()`), the probe SEA

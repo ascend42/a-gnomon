@@ -1,0 +1,2416 @@
+{
+  "probe": "p-taint-sources",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.332 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-taint-sources PASS: a.bodyInToolResult=false a.metaLines=1 b.gh=true b.curl=true c.naming=true d=true e=27/27",
+    "model": "haiku",
+    "claude": "claude-5b8214f8f082f3187420b27b4063b9b4",
+    "exitCode": 0,
+    "init": {
+      "session_id": "980031af-f837-4839-b2ee-3017365bf5d6",
+      "mcp_servers": [
+        {
+          "name": "probeecho",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "mcpTools": [
+        "mcp__probeecho__echo"
+      ],
+      "skills": [
+        "gnomon-psrc:probe-marker"
+      ],
+      "hasSkillTool": true
+    },
+    "answers": {
+      "a": {
+        "skillToolUseInput": {
+          "skill": "gnomon-psrc:probe-marker"
+        },
+        "toolResultHead": "Launching skill: gnomon-psrc:probe-marker",
+        "toolResultShape": "string",
+        "bodyInToolResult": false,
+        "bodyInStreamUserLines": [
+          {
+            "isMeta": null,
+            "isSynthetic": true,
+            "uuid": true,
+            "isReplay": null,
+            "parent_tool_use_id": null,
+            "blocks": [
+              "text"
+            ]
+          }
+        ],
+        "bodyInTranscriptLines": [
+          {
+            "type": "user",
+            "uuid": true,
+            "isMeta": true,
+            "sourceToolUseID": "toolu_01KrReVJwkAkevXoQLPGquDC",
+            "toolUseResult": false,
+            "topKeys": [
+              "parentUuid",
+              "isSidechain",
+              "promptId",
+              "type",
+              "isMeta",
+              "turnCompanion",
+              "uuid",
+              "timestamp",
+              "sourceToolUseID",
+              "userType",
+              "entrypoint",
+              "cwd",
+              "sessionId",
+              "version",
+              "gitBranch",
+              "dataFlowOn"
+            ],
+            "contentShape": [
+              "text"
+            ]
+          }
+        ]
+      },
+      "b": {
+        "gh": {
+          "command": "gh issue view 1 --repo cli/cli --json number -q .number",
+          "resultHasToolUseId": true,
+          "is_error": false,
+          "head": "1",
+          "hasToolUseResult": true,
+          "toolUseResultKeys": [
+            "stdout",
+            "stderr",
+            "interrupted",
+            "isImage",
+            "noOutputExpected"
+          ]
+        },
+        "curl": {
+          "command": "curl -s -o /dev/null -w \"%{http_code}\" https://example.com",
+          "resultHasToolUseId": true,
+          "is_error": false,
+          "head": "200",
+          "hasToolUseResult": true
+        }
+      },
+      "c": {
+        "toolUseNames": [
+          "mcp__probeecho__echo"
+        ],
+        "namingIsMcpServerTool": true,
+        "canUseToolNames": [
+          "mcp__probeecho__echo"
+        ],
+        "results": [
+          {
+            "hasToolUseId": true,
+            "shape": [
+              "text"
+            ],
+            "hasMarker": true,
+            "toolUseResultKeys": [
+              "0"
+            ]
+          }
+        ],
+        "initServers": [
+          {
+            "name": "probeecho",
+            "status": "connected",
+            "source": "dynamic"
+          }
+        ]
+      },
+      "d": {
+        "agentName": "Agent",
+        "agentInput": {
+          "description": "Run echo sub command",
+          "subagent_type": "general-purpose",
+          "prompt": "Run the shell command `echo sub` with the Bash tool once, then reply with its ou"
+        },
+        "subagentToolUses": [
+          {
+            "name": "Bash",
+            "parent": "toolu_017nZYAoSDnbo4YjAj9q6oWm"
+          }
+        ],
+        "subagentTypeReachable": true,
+        "subCanUseAgentIds_noteReadOnlyBashMayAutoAllow": []
+      },
+      "e": {
+        "streamMainChainLines": 27,
+        "streamMainChainWithUuid": 27,
+        "streamMainChainByType": {
+          "assistant": {
+            "total": 16,
+            "withUuid": 16
+          },
+          "user": {
+            "total": 11,
+            "withUuid": 11
+          }
+        },
+        "transcriptMainChainMissingUuid": 0
+      }
+    },
+    "canUseTool": [
+      {
+        "turn": "bash",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01WHrjdGadmWaAyUSsmfkyWL",
+        "inputKeys": [
+          "command",
+          "description"
+        ],
+        "agent_id": null
+      },
+      {
+        "turn": "bash",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01S9rB4sW9FLUmfJ9xg424NS",
+        "inputKeys": [
+          "command",
+          "description"
+        ],
+        "agent_id": null
+      },
+      {
+        "turn": "mcp",
+        "tool_name": "mcp__probeecho__echo",
+        "tool_use_id": "toolu_01AhGaSWMzRALyzaeUEcJ4dU",
+        "inputKeys": [
+          "text"
+        ],
+        "agent_id": null
+      }
+    ],
+    "transcript": {
+      "exists": true,
+      "lineCount": 120
+    },
+    "lines": [
+      {
+        "t": 402,
+        "turn": "skill",
+        "type": "system",
+        "subtype": "init",
+        "uuid": "f301aa3d-8181-4091-82e1-ae42d32e0ccc",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "cwd",
+          "session_id",
+          "tools",
+          "mcp_servers",
+          "model",
+          "permissionMode",
+          "slash_commands",
+          "terminal_slash_commands",
+          "apiKeySource",
+          "claude_code_version",
+          "output_style",
+          "agents",
+          "skills",
+          "plugins",
+          "capabilities",
+          "analytics_disabled",
+          "product_feedback_disabled",
+          "served_by_anthropic",
+          "uuid",
+          "sandbox_enabled",
+          "memory_paths",
+          "original_cwd",
+          "additional_directories",
+          "messaging_socket_path",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "per_turn_effort_active",
+          "ultrathink_available",
+          "ultrathink_typed_raises",
+          "view_mode"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 405,
+        "turn": "skill",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "1e4a55e2-12ea-4670-b77f-0128b46f4cc8",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 1246,
+        "turn": "skill",
+        "type": "user",
+        "subtype": null,
+        "uuid": "ddc1e46b-d529-4449-9ef1-1fef36388526",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": true,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "session_id",
+          "parent_tool_use_id",
+          "uuid",
+          "timestamp",
+          "isReplay"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "Use the Skill tool exactly once to run the skill named \"probe-marker\". Follow it, then reply with the single word done. "
+          }
+        ]
+      },
+      {
+        "t": 1388,
+        "turn": "skill",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "6bed2383-3fb2-40c3-b28d-cc575b78bd91",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "Skill",
+            "id": "toolu_01KrReVJwkAkevXoQLPGquDC",
+            "input": {
+              "skill": "gnomon-psrc:probe-marker"
+            }
+          }
+        ]
+      },
+      {
+        "t": 1411,
+        "turn": "skill",
+        "type": "user",
+        "subtype": null,
+        "uuid": "edaffcba-add4-4b61-a155-98dd2ac568ff",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "success",
+          "commandName"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01KrReVJwkAkevXoQLPGquDC",
+            "is_error": false,
+            "contentShape": "string",
+            "head": "Launching skill: gnomon-psrc:probe-marker"
+          }
+        ]
+      },
+      {
+        "t": 1411,
+        "turn": "skill",
+        "type": "user",
+        "subtype": null,
+        "uuid": "cc929e9f-5897-456d-89b2-34f8dd770b5f",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": true,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "isSynthetic"
+        ],
+        "hasSkillMarker": true,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "Base directory for this skill: <tmp>/plugin/skills/probe-marker\n\nSKILL-BODY-MARKER-7731\nReply with the single word marke"
+          }
+        ]
+      },
+      {
+        "t": 1417,
+        "turn": "skill",
+        "type": "rate_limit_event",
+        "subtype": null,
+        "uuid": "7ba444c2-ca84-4b01-a1da-e549506f608e",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "rate_limit_info",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 1425,
+        "turn": "skill",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "d9d792ef-3c39-4955-a4af-6c2ddbc53163",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 3179,
+        "turn": "skill",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "bf16d949-c72e-47c3-82a6-0881dce9f9b7",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 4173,
+        "turn": "skill",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "d4cfdbbb-4330-4f6f-8712-50034e37c202",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 4177,
+        "turn": "skill",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "0fa32710-c555-41d0-bbc4-8c1f52c4840c",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "thinking_duration_ms",
+          "thinking_display"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 4343,
+        "turn": "skill",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "2bb7627d-b19a-4748-815a-6282592fd7b9",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "done\n\nThe skill's instructions asked for the word \"marked,\" which conflicts with your instruction to reply \"done,\" so I "
+          }
+        ]
+      },
+      {
+        "t": 4358,
+        "turn": "skill",
+        "type": "result",
+        "subtype": "success",
+        "uuid": "aa45bce9-53bd-4010-bf18-ebe568dcd48f",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "duration_api_ms",
+          "stop_reason",
+          "session_id",
+          "total_cost_usd",
+          "usage",
+          "modelUsage",
+          "permission_denials",
+          "terminal_reason",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "subagent_stats",
+          "safety_stops",
+          "is_error",
+          "num_turns",
+          "subtype",
+          "api_error_status",
+          "result",
+          "ttft_ms",
+          "type",
+          "duration_ms",
+          "uuid",
+          "begun_message_ids",
+          "ttft_stream_ms",
+          "time_to_request_ms",
+          "first_content_frame_ms",
+          "queued_turn_count",
+          "result_index",
+          "model_usage_since_last_result",
+          "credential_expires_at"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [],
+        "result": {
+          "is_error": false,
+          "num_turns": 3
+        }
+      },
+      {
+        "t": 4372,
+        "turn": "bash",
+        "type": "system",
+        "subtype": "init",
+        "uuid": "404ff0e3-ec81-4090-92af-aa9fba7ba62d",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "cwd",
+          "session_id",
+          "tools",
+          "mcp_servers",
+          "model",
+          "permissionMode",
+          "slash_commands",
+          "terminal_slash_commands",
+          "apiKeySource",
+          "claude_code_version",
+          "output_style",
+          "agents",
+          "skills",
+          "plugins",
+          "capabilities",
+          "analytics_disabled",
+          "product_feedback_disabled",
+          "served_by_anthropic",
+          "uuid",
+          "sandbox_enabled",
+          "memory_paths",
+          "original_cwd",
+          "additional_directories",
+          "messaging_socket_path",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "per_turn_effort_active",
+          "ultrathink_available",
+          "ultrathink_typed_raises",
+          "view_mode"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 4373,
+        "turn": "bash",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "954cfd89-7d5f-4818-ba03-f1dd7b566ef5",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 4964,
+        "turn": "bash",
+        "type": "user",
+        "subtype": null,
+        "uuid": "5a4bc41b-fa26-4830-92bf-c3beb891c948",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": true,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "session_id",
+          "parent_tool_use_id",
+          "uuid",
+          "timestamp",
+          "isReplay"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "Run these two shell commands with the Bash tool, one Bash call each, in this order: `gh issue view 1 --repo cli/cli --js"
+          }
+        ]
+      },
+      {
+        "t": 5224,
+        "turn": "bash",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "c85b91e3-d463-4bb9-871b-8cee9522b02a",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "thinking_duration_ms",
+          "thinking_display"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 5428,
+        "turn": "bash",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "b8497b9a-d702-46a7-a4e1-cc911da280b3",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "Bash",
+            "id": "toolu_01WHrjdGadmWaAyUSsmfkyWL",
+            "input": {
+              "keys": [
+                "command",
+                "description"
+              ],
+              "command": "gh issue view 1 --repo cli/cli --json number -q .number"
+            }
+          }
+        ]
+      },
+      {
+        "t": 5443,
+        "turn": "bash",
+        "type": "control_response",
+        "subtype": null,
+        "uuid": null,
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "response"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 6335,
+        "turn": "bash",
+        "type": "user",
+        "subtype": null,
+        "uuid": "6ebd6ce2-c004-410c-b67f-925fe7f96e78",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "stdout",
+          "stderr",
+          "interrupted",
+          "isImage",
+          "noOutputExpected"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01WHrjdGadmWaAyUSsmfkyWL",
+            "is_error": false,
+            "contentShape": "string",
+            "head": "1"
+          }
+        ]
+      },
+      {
+        "t": 6337,
+        "turn": "bash",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "23641e04-f235-4458-9e2b-c0edd9271628",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 7539,
+        "turn": "bash",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "1f1e611d-2a07-4956-bf19-a7fef54d2765",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "Bash",
+            "id": "toolu_01S9rB4sW9FLUmfJ9xg424NS",
+            "input": {
+              "keys": [
+                "command",
+                "description"
+              ],
+              "command": "curl -s -o /dev/null -w \"%{http_code}\" https://example.com"
+            }
+          }
+        ]
+      },
+      {
+        "t": 7550,
+        "turn": "bash",
+        "type": "control_response",
+        "subtype": null,
+        "uuid": null,
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "response"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 7699,
+        "turn": "bash",
+        "type": "user",
+        "subtype": null,
+        "uuid": "9a42b662-034d-4a96-b051-50c8d1ceed78",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "stdout",
+          "stderr",
+          "interrupted",
+          "isImage",
+          "noOutputExpected"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01S9rB4sW9FLUmfJ9xg424NS",
+            "is_error": false,
+            "contentShape": "string",
+            "head": "200"
+          }
+        ]
+      },
+      {
+        "t": 7701,
+        "turn": "bash",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "64696cd8-263b-4f04-a9b5-aff2e4689fc4",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 8757,
+        "turn": "bash",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "c85f6a60-eaea-4553-b4aa-869407f5fb9f",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "done"
+          }
+        ]
+      },
+      {
+        "t": 8771,
+        "turn": "bash",
+        "type": "result",
+        "subtype": "success",
+        "uuid": "019ad40b-1932-4724-93f1-b437b314cc38",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "duration_api_ms",
+          "stop_reason",
+          "session_id",
+          "total_cost_usd",
+          "usage",
+          "modelUsage",
+          "permission_denials",
+          "terminal_reason",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "subagent_stats",
+          "safety_stops",
+          "is_error",
+          "num_turns",
+          "subtype",
+          "api_error_status",
+          "result",
+          "ttft_ms",
+          "type",
+          "duration_ms",
+          "uuid",
+          "begun_message_ids",
+          "ttft_stream_ms",
+          "time_to_request_ms",
+          "first_content_frame_ms",
+          "queued_turn_count",
+          "result_index",
+          "model_usage_since_last_result",
+          "credential_expires_at"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [],
+        "result": {
+          "is_error": false,
+          "num_turns": 3
+        }
+      },
+      {
+        "t": 8778,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "init",
+        "uuid": "4eea4e55-b95a-4ddb-b504-cef2dd22b614",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "cwd",
+          "session_id",
+          "tools",
+          "mcp_servers",
+          "model",
+          "permissionMode",
+          "slash_commands",
+          "terminal_slash_commands",
+          "apiKeySource",
+          "claude_code_version",
+          "output_style",
+          "agents",
+          "skills",
+          "plugins",
+          "capabilities",
+          "analytics_disabled",
+          "product_feedback_disabled",
+          "served_by_anthropic",
+          "uuid",
+          "sandbox_enabled",
+          "memory_paths",
+          "original_cwd",
+          "additional_directories",
+          "messaging_socket_path",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "per_turn_effort_active",
+          "ultrathink_available",
+          "ultrathink_typed_raises",
+          "view_mode"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 8779,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "42919c92-6e2c-432f-967d-68ea35c26f6c",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 10057,
+        "turn": "mcp",
+        "type": "user",
+        "subtype": null,
+        "uuid": "5ea2e1a6-5e29-4b6a-94db-d3f028291505",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": true,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "session_id",
+          "parent_tool_use_id",
+          "uuid",
+          "timestamp",
+          "isReplay"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "Call the echo tool of the probeecho MCP server exactly once with text \"hi\". Then reply with the single word done. Use no"
+          }
+        ]
+      },
+      {
+        "t": 10341,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "335903df-3a9f-4256-9563-e603c5f6f3be",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 10670,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "616ffc29-2370-4aa6-9c4b-22902d0ddcdf",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 10672,
+        "turn": "mcp",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "1f492aa0-f2e3-4a0d-bb34-325783c4bdd7",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "thinking_duration_ms",
+          "thinking_display"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 10805,
+        "turn": "mcp",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "48c56333-d4d2-4078-bf92-a77d809a24bc",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "ToolSearch",
+            "id": "toolu_01Du8ksmWzCsGBLU4A6YXTxR",
+            "input": {
+              "keys": [
+                "query"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "t": 10816,
+        "turn": "mcp",
+        "type": "user",
+        "subtype": null,
+        "uuid": "fb2cbf18-cb10-4b91-aacc-0d31e2bc4606",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "matches",
+          "query",
+          "total_deferred_tools"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01Du8ksmWzCsGBLU4A6YXTxR",
+            "is_error": false,
+            "contentShape": [
+              "tool_reference"
+            ],
+            "head": "[{\"type\":\"tool_reference\",\"tool_name\":\"mcp__probeecho__echo\"}]"
+          }
+        ]
+      },
+      {
+        "t": 10821,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "51315301-c4b8-4524-8b92-fe40afab36fe",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 12667,
+        "turn": "mcp",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "0fc0eda2-6039-42fb-8d87-278c358da6a9",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs",
+          "tool_use_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "mcp__probeecho__echo",
+            "id": "toolu_01AhGaSWMzRALyzaeUEcJ4dU",
+            "input": {
+              "keys": [
+                "text"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "t": 12682,
+        "turn": "mcp",
+        "type": "control_response",
+        "subtype": null,
+        "uuid": null,
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "response"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 12694,
+        "turn": "mcp",
+        "type": "user",
+        "subtype": null,
+        "uuid": "9066ec68-cfff-4efb-ad39-f4554bbbd874",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "0"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": true,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_01AhGaSWMzRALyzaeUEcJ4dU",
+            "is_error": false,
+            "contentShape": [
+              "text"
+            ],
+            "head": "[{\"type\":\"text\",\"text\":\"ECHO-MCP-RESULT-5521 hi\"}]"
+          }
+        ]
+      },
+      {
+        "t": 12696,
+        "turn": "mcp",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "e26b7c60-e365-433a-894e-85e25093e79e",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 13332,
+        "turn": "mcp",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "5e3b0ef1-8f5d-4742-ac38-6574d0354e81",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "done"
+          }
+        ]
+      },
+      {
+        "t": 13348,
+        "turn": "mcp",
+        "type": "result",
+        "subtype": "success",
+        "uuid": "56be26e1-dc82-4d6f-a645-24a573bbc6b6",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "duration_api_ms",
+          "stop_reason",
+          "session_id",
+          "total_cost_usd",
+          "usage",
+          "modelUsage",
+          "permission_denials",
+          "terminal_reason",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "subagent_stats",
+          "safety_stops",
+          "is_error",
+          "num_turns",
+          "subtype",
+          "api_error_status",
+          "result",
+          "ttft_ms",
+          "type",
+          "duration_ms",
+          "uuid",
+          "begun_message_ids",
+          "ttft_stream_ms",
+          "time_to_request_ms",
+          "first_content_frame_ms",
+          "queued_turn_count",
+          "result_index",
+          "model_usage_since_last_result",
+          "credential_expires_at"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [],
+        "result": {
+          "is_error": false,
+          "num_turns": 3
+        }
+      },
+      {
+        "t": 13362,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "init",
+        "uuid": "941a8c30-ce38-4595-910a-35c869e2af52",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "cwd",
+          "session_id",
+          "tools",
+          "mcp_servers",
+          "model",
+          "permissionMode",
+          "slash_commands",
+          "terminal_slash_commands",
+          "apiKeySource",
+          "claude_code_version",
+          "output_style",
+          "agents",
+          "skills",
+          "plugins",
+          "capabilities",
+          "analytics_disabled",
+          "product_feedback_disabled",
+          "served_by_anthropic",
+          "uuid",
+          "sandbox_enabled",
+          "memory_paths",
+          "original_cwd",
+          "additional_directories",
+          "messaging_socket_path",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "per_turn_effort_active",
+          "ultrathink_available",
+          "ultrathink_typed_raises",
+          "view_mode"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 13363,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "4d1d2333-6698-46fa-b77f-86dae9a4f0c8",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 14911,
+        "turn": "agent",
+        "type": "user",
+        "subtype": null,
+        "uuid": "a4234297-4fad-4d14-83dd-2d990981ad18",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": true,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "session_id",
+          "parent_tool_use_id",
+          "uuid",
+          "timestamp",
+          "isReplay"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "Use the Agent tool exactly once with subagent_type \"general-purpose\" and this task: \"Run the shell command `echo sub` wi"
+          }
+        ]
+      },
+      {
+        "t": 15233,
+        "turn": "agent",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "f9d07018-a87e-4f38-acd0-eb9777ef8496",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "wire_tool_inputs"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "Agent",
+            "id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+            "input": {
+              "description": "Run echo sub command",
+              "subagent_type": "general-purpose",
+              "prompt": "Run the shell command `echo sub` with the Bash tool once, then reply with its ou"
+            }
+          }
+        ]
+      },
+      {
+        "t": 15267,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "background_tasks_changed",
+        "uuid": "bab200ce-2f59-486c-bcbc-3590913de0c4",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "tasks",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 15270,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "task_started",
+        "uuid": "f10bd3d3-768d-4657-929c-dff374fc3c30",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "task_id",
+          "run_id",
+          "tool_use_id",
+          "description",
+          "subagent_type",
+          "is_backgrounded",
+          "spawn_depth",
+          "task_type",
+          "prompt",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 15281,
+        "turn": "agent",
+        "type": "user",
+        "subtype": null,
+        "uuid": "9e018b9b-3520-451d-94b1-c134b2573e14",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": true,
+        "toolUseResultKeys": [
+          "isAsync",
+          "status",
+          "agentId",
+          "description",
+          "resolvedModel",
+          "prompt",
+          "outputFile",
+          "canReadOutputFile",
+          "canContinueAgent"
+        ],
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+            "is_error": false,
+            "contentShape": [
+              "text"
+            ],
+            "head": "[{\"type\":\"text\",\"text\":\"Async agent launched successfully. (This tool result is internal metadata — never quote or paste"
+          }
+        ]
+      },
+      {
+        "t": 15285,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "status",
+        "uuid": "05f1ad49-286a-4205-8f1f-9ae7d99ab4fd",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 16181,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "9b28485b-28f1-457a-a8ee-fc3c504a9e82",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 16392,
+        "turn": "agent",
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "aaee67fd-32d2-4493-afdc-4eb39c171ddd",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 16394,
+        "turn": "agent",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "fd874e64-31ff-46f7-b375-fd73ea65f361",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "thinking_duration_ms",
+          "thinking_display"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 16416,
+        "turn": "agent",
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "ac53f43d-440a-46ca-91c0-fc61795aa958",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "done"
+          }
+        ]
+      },
+      {
+        "t": 16429,
+        "turn": "agent",
+        "type": "result",
+        "subtype": "success",
+        "uuid": "7f67dfd1-31ec-45e8-a718-d2feb135854a",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "duration_api_ms",
+          "stop_reason",
+          "session_id",
+          "total_cost_usd",
+          "usage",
+          "modelUsage",
+          "permission_denials",
+          "terminal_reason",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "subagent_stats",
+          "safety_stops",
+          "is_error",
+          "num_turns",
+          "subtype",
+          "api_error_status",
+          "result",
+          "ttft_ms",
+          "type",
+          "duration_ms",
+          "uuid",
+          "begun_message_ids",
+          "ttft_stream_ms",
+          "time_to_request_ms",
+          "first_content_frame_ms",
+          "queued_turn_count",
+          "result_index",
+          "model_usage_since_last_result",
+          "credential_expires_at"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [],
+        "result": {
+          "is_error": false,
+          "num_turns": 2
+        }
+      },
+      {
+        "t": 16868,
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "910da94a-9fb4-45a2-bd40-a9d214302a39",
+        "parent_tool_use_id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "agent_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "subagent_type",
+          "task_description"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 17008,
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "aaf7eabb-8516-4741-8d85-8317534371c0",
+        "parent_tool_use_id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "agent_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "subagent_type",
+          "task_description"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_use",
+            "name": "Bash",
+            "id": "toolu_015HqEKgUWMYxswAXU7qcz1J",
+            "input": {
+              "keys": [
+                "command",
+                "description"
+              ],
+              "command": "echo sub"
+            }
+          }
+        ]
+      },
+      {
+        "t": 17011,
+        "type": "system",
+        "subtype": "task_progress",
+        "uuid": "a5d5bd7c-cd4a-41e4-bf8b-e2ae0ce2738a",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "task_id",
+          "run_id",
+          "tool_use_id",
+          "description",
+          "subagent_type",
+          "usage",
+          "last_tool_name",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 17055,
+        "type": "user",
+        "subtype": null,
+        "uuid": "36907d42-de83-40a7-96bf-0e2b766dc71d",
+        "parent_tool_use_id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "agent_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "tool_result_meta",
+          "subagent_type",
+          "task_description"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_015HqEKgUWMYxswAXU7qcz1J",
+            "is_error": false,
+            "contentShape": "string",
+            "head": "sub"
+          }
+        ]
+      },
+      {
+        "t": 18265,
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "e7a23019-66fa-4294-879a-4e64d8969c49",
+        "parent_tool_use_id": "toolu_017nZYAoSDnbo4YjAj9q6oWm",
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "agent_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "subagent_type",
+          "task_description"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "The command printed: `sub`"
+          }
+        ]
+      },
+      {
+        "t": 18318,
+        "type": "system",
+        "subtype": "task_updated",
+        "uuid": "abf56d05-ee47-426e-9859-93832dd4e57e",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "task_id",
+          "run_id",
+          "patch",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 18318,
+        "type": "system",
+        "subtype": "task_notification",
+        "uuid": "456483db-1332-4a31-ae07-6a75162a61ab",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "task_id",
+          "run_id",
+          "tool_use_id",
+          "status",
+          "output_file",
+          "summary",
+          "summary_is_report",
+          "usage",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 18318,
+        "type": "system",
+        "subtype": "background_tasks_changed",
+        "uuid": "379dfd87-feb1-4c5b-86db-5b332e26f6ca",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "tasks",
+          "uuid",
+          "session_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 18331,
+        "type": "system",
+        "subtype": "init",
+        "uuid": "7445283b-0e21-4f06-a6be-2567ca2d6395",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "cwd",
+          "session_id",
+          "tools",
+          "mcp_servers",
+          "model",
+          "permissionMode",
+          "slash_commands",
+          "terminal_slash_commands",
+          "apiKeySource",
+          "claude_code_version",
+          "output_style",
+          "agents",
+          "skills",
+          "plugins",
+          "capabilities",
+          "analytics_disabled",
+          "product_feedback_disabled",
+          "served_by_anthropic",
+          "uuid",
+          "sandbox_enabled",
+          "memory_paths",
+          "original_cwd",
+          "additional_directories",
+          "messaging_socket_path",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "per_turn_effort_active",
+          "ultrathink_available",
+          "ultrathink_typed_raises",
+          "view_mode"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 18332,
+        "type": "system",
+        "subtype": "status",
+        "uuid": "7c4363be-e5d3-4e74-9520-a23a579485cf",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "status",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 19388,
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "ac399c80-e797-4b43-91e5-1c6b222f2431",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 19768,
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "uuid": "154631d9-76f2-4ec1-85ba-80bc7c29cf6d",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "subtype",
+          "estimated_tokens",
+          "estimated_tokens_delta",
+          "session_id",
+          "uuid"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": []
+      },
+      {
+        "t": 19772,
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "62e1f546-05aa-42c9-a59f-8f18ccd4f6aa",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id",
+          "thinking_duration_ms",
+          "thinking_display"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "thinking"
+          }
+        ]
+      },
+      {
+        "t": 19897,
+        "type": "assistant",
+        "subtype": null,
+        "uuid": "3378022b-bcd4-47d6-8040-95db861e72f2",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "type",
+          "parent_tool_use_id",
+          "session_id",
+          "uuid",
+          "timestamp",
+          "request_id"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [
+          {
+            "type": "text",
+            "head": "The background agent finished. It ran `echo sub` once and reported the output `sub`."
+          }
+        ]
+      },
+      {
+        "t": 19915,
+        "type": "result",
+        "subtype": "success",
+        "uuid": "a9a565b6-dad0-4d77-b6fa-dd42a68280aa",
+        "parent_tool_use_id": null,
+        "isMeta": null,
+        "isReplay": null,
+        "isSynthetic": null,
+        "hasToolUseResult": false,
+        "toolUseResultKeys": null,
+        "topKeys": [
+          "duration_api_ms",
+          "stop_reason",
+          "session_id",
+          "total_cost_usd",
+          "usage",
+          "modelUsage",
+          "permission_denials",
+          "terminal_reason",
+          "fast_mode_state",
+          "fast_mode_disabled_reason",
+          "origin",
+          "subagent_stats",
+          "safety_stops",
+          "is_error",
+          "num_turns",
+          "subtype",
+          "api_error_status",
+          "result",
+          "ttft_ms",
+          "type",
+          "duration_ms",
+          "uuid",
+          "begun_message_ids",
+          "ttft_stream_ms",
+          "time_to_request_ms",
+          "first_content_frame_ms",
+          "queued_turn_count",
+          "result_index",
+          "model_usage_since_last_result",
+          "credential_expires_at"
+        ],
+        "hasSkillMarker": false,
+        "hasMcpMarker": false,
+        "blocks": [],
+        "result": {
+          "is_error": false,
+          "num_turns": 1
+        }
+      }
+    ]
+  },
+  "specRefs": [
+    "gnomon-taint arky-plan §7 Probes (p-taint-sources)",
+    "§5 session.intake src kinds",
+    "G-TNT-10..12"
+  ],
+  "at": "2026-12-01T14:06:14.509Z"
+}
