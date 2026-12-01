@@ -266,7 +266,16 @@ pub fn parse_cli(argv: &[String]) -> Option<Result<Vec<String>, String>> {
     if argv.get(2).map(String::as_str) != Some("--") {
         return Some(Err("usage: gnomon-wrapper --cli -- <gnomon args...>".into()));
     }
-    Some(Ok(argv[3..].to_vec()))
+    let args = &argv[3..];
+    // Aegis L2 (defence in depth): the passthrough never starts a kernel. `up`, `dev up` and `--wrapper` would make the
+    // signed app the parent of a kernel whose channel the caller made; the identity check refuses that too (pid-mismatch).
+    let starts_kernel = args.first().map(String::as_str) == Some("up")
+        || (args.first().map(String::as_str) == Some("dev") && args.get(1).map(String::as_str) == Some("up"))
+        || args.iter().any(|a| a == "--wrapper" || a.starts_with("--wrapper="));
+    if starts_kernel {
+        return Some(Err("gnomon-wrapper --cli refuses `up`, `dev up` and `--wrapper`: the app starts its own kernel; run bare `gnomon` to open it".into()));
+    }
+    Some(Ok(args.to_vec()))
 }
 
 /// The CLI child's argv after node: `--disable-sigusr1 <gnomon.js> <args...>` (the only node flag, first).
@@ -334,6 +343,18 @@ mod tests {
         assert_eq!(parse_cli(&argv(&["w", "--cli", "--"])), Some(Ok(vec![])));
         assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "identity", "status", "--", "--cli"])), Some(Ok(argv(&["identity", "status", "--", "--cli"]))));
         assert_eq!(cli_args(Path::new("/k/gnomon.js"), &argv(&["daemon", "stop"])), argv(&["--disable-sigusr1", "/k/gnomon.js", "daemon", "stop"]));
+    }
+
+    #[test]
+    fn falsifier_the_cli_passthrough_refuses_up_dev_up_and_wrapper() {
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [&["up"][..], &["up", "--wrapper"], &["dev", "up", "--home", "/h"], &["dev", "up", "--home", "/h", "--wrapper"], &["status", "--wrapper"], &["status", "--wrapper=1"]] {
+            let mut a = argv(&["w", "--cli", "--"]);
+            a.extend(argv(bad));
+            assert!(matches!(parse_cli(&a), Some(Err(_))), "{bad:?}");
+        }
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "dev", "status"])), Some(Ok(argv(&["dev", "status"]))));
+        assert_eq!(parse_cli(&argv(&["w", "--cli", "--", "status", "up"])), Some(Ok(argv(&["status", "up"]))));
     }
 
     #[test]
