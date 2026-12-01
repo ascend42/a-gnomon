@@ -146,7 +146,8 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
   it('G-TNT-11: a learned tool rule passing an unknown server\'s call does not stop the taint on its result', async () => {
     const r = rig({ alwaysRule: ruleFor(['mcp__probeecho__echo']) });
     const s = await r.open([req('req-m', 'mcp__probeecho__echo', { text: 'hi' }, 'toolu_m1'), write('req-w')]);
-    expect(await waitFor(() => r.pending().length === 1)).toBe(true);
+    // the Write card can be raised before the MCP result comes back: wait for the intake itself
+    expect(await waitFor(() => r.of('session.intake', s.hsid).length === 1)).toBe(true);
     expect(r.of('session.intake', s.hsid).map((x) => x.payload)).toEqual([expect.objectContaining({ cause: 'mcp-outside', toolUseId: 'toolu_m1' })]);
   }, 30_000);
 
