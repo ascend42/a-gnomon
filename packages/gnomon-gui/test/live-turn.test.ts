@@ -375,10 +375,10 @@ describe('review a11y: the working row', () => {
     const html = readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');
     expect(html).toMatch(/<span id="turn-say" class="sr-only" role="status" aria-live="polite"><\/span>/);
     expect(app).toMatch(/return h\(doc, 'div', \{ class: `trow role-working\$\{open \? ' open' : ''\}` \}, key, list\)/);
-    expect(app).toMatch(/const who = agentLabel\(\) === 'local model' \? 'The local model is' : 'Claude is';\s*const text = `\$\{who\} \$\{workParts\(w\.live, now\)\.aria\}`;/);
+    expect(app).toMatch(/const who = agentLabel\(\) === 'local model' \? 'The local model is' : 'Claude is';\s*const ws = workShown\(w, now\);\s*const text = ws\.say \?\? `\$\{who\} \$\{ws\.aria\}`;/);
     expect(app).toMatch(/const SAY_HOLD_MS = 2000;/);
     // the key: a button with aria-expanded, its words in title; the list is a plain labelled list, step clocks aria-hidden
-    expect(app).toMatch(/class: 'work-key', role: 'button', tabindex: '0', 'aria-expanded': String\(open\), 'data-act': k, 'data-item': it\.key, title: w\.label/);
+    expect(app).toMatch(/class: `work-key\$\{it\.held \? ' held' : ''\}`, role: 'button', tabindex: '0', 'aria-expanded': String\(open\), 'data-act': k, 'data-item': it\.key, title: w\.title/);
     expect(app).toMatch(/h\(doc, 'ol', \{ class: 'steps', 'data-item': it\.key, 'aria-label': "This turn's steps" \}/);
     expect(app).not.toMatch(/role: 'log'/);
     expect(app).toMatch(/class: 'step-clock', 'data-since': st\.since, 'aria-hidden': 'true'/);
