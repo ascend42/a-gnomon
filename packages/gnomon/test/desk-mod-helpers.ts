@@ -36,7 +36,7 @@ export interface DeskModSpec {
   credentials?: readonly string[];
   version?: string;
   /** founder TD: requires.loopback the manifest declares (Constellation's app port) */
-  loopback?: readonly number[];
+  loopback?: readonly unknown[];
   /** fixtures: offer replies (golden carries a `shown`) and negatives (golden `shown: null`) */
   offerFixtures: readonly string[];
   negativeFixtures: readonly string[];

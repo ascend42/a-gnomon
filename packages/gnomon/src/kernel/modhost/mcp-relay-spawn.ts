@@ -27,6 +27,10 @@
  *      core.sshCommand gains `-o ProxyCommand=nc -X connect -x 127.0.0.1:<port> %h %p` (sshProxyOption). No other host.
  *      The manifest's declared loopback ports (requires.loopback, RelaySpec.loopback) are allowed as
  *      `localhost:<port>` in the profile (Constellation's app); never a port in the ephemeral range.
+ *      Founder TD (Constellation's random port): a `{fromFile, key}` entry (RelaySpec.loopbackFiles) is read now, at
+ *      each spawn, from its fixed path under the app-data dir (loopback-file.ts: no symlink, the uid's, a regular file,
+ *      size cap, port 1024..65535); its port goes on ModMcpNetwork.loopbackFile. A file that fails any check gives no
+ *      allow and a refusal line (RelaySpawned.loopbackRefused, reported as `mcp.relay.refused{what:'loopback'}`).
  */
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -46,6 +50,7 @@ import { RelayRefused } from './mcp-relay.js';
 import { EgressProxy } from './egress-proxy.js';
 import { noEvents, type ManifestEventSink } from '../manifest/refusal.js';
 import type { ModMcpNetwork } from '../sandbox/mod-mcp.js';
+import { appDataDirOf, loopbackFilePortsOf } from './loopback-file.js';
 
 export interface RelaySpawnContext {
   /** the Gnomon home */
@@ -85,6 +90,10 @@ export interface RelaySpawnContext {
   remotes?: (root: string) => string[];
   /** test seam: a write root's remote URLs (default remoteUrlsOf through the snapshot config) */
   remoteUrls?: (root: string) => string[];
+  /** test seam: the app-data dir loopback files are read under (default appDataDirOf(userHome)) */
+  appDataDir?: string;
+  /** test seam: the uid a loopback file must belong to (default the daemon's) */
+  uid?: number;
 }
 
 export interface RelaySpawned {
@@ -99,6 +108,8 @@ export interface RelaySpawned {
   network: ModMcpNetwork;
   /** founder TD: the credential host:port pairs its EgressProxy admits (empty without a credential grant) */
   credentialPairs: Array<{ host: string; port: number }>;
+  /** founder TD: one line per loopback file that gave no port (its card word and why); empty when all were read */
+  loopbackRefused: string[];
 }
 
 const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
@@ -361,12 +372,15 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   // 6. the network: none, or the server's own EgressProxy to its granted hosts
   const hosts = [...new Set(spec.egressHosts ?? [])];
   const loopback = loopbackPortsOf(spec.loopback);
+  const files = loopbackFilePortsOf(ctx.appDataDir ?? appDataDirOf(ctx.userHome, platform), spec.loopbackFiles, ctx.uid !== undefined ? { uid: ctx.uid } : {});
+  const loopbackFile = files.ports;
+  const lb = { ...(loopback.length ? { loopback } : {}), ...(loopbackFile.length ? { loopbackFile } : {}) };
   let proxy: EgressProxy | null = null;
-  let network: ModMcpNetwork = { kind: 'none', ...(loopback.length ? { loopback } : {}) };
+  let network: ModMcpNetwork = { kind: 'none', ...lb };
   if (hosts.length || credentialPairs.length) {
     proxy = new EgressProxy({ name: spec.mod, hosts: new Set(hosts), pairs: credentialPairs, emit: ctx.emit ?? noEvents, ...(ctx.egressDial ? { dial: ctx.egressDial } : {}) });
     await proxy.listen();
-    network = { kind: 'proxy', port: proxy.port, ...(loopback.length ? { loopback } : {}) };
+    network = { kind: 'proxy', port: proxy.port, ...lb };
   }
   try {
     // ssh to a credential host rides the proxy: the snapshot's ssh command gains the ProxyCommand (command-line -o wins
@@ -394,7 +408,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
       const p = proxy;
       child.once('exit', () => void p.close());
     }
-    return { child, profileHash: plan.profileHash, policy, notes, dirs, network, credentialPairs };
+    return { child, profileHash: plan.profileHash, policy, notes, dirs, network, credentialPairs, loopbackRefused: files.refused };
   } catch (err) {
     if (proxy) await proxy.close();
     throw err;

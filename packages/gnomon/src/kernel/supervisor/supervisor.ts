@@ -1780,6 +1780,7 @@ export class SessionSupervisor {
             // Aegis condition 8: names only, never env values
             await this.#o.log('session.sandbox', { hsid, phase: 'mod-mcp-profile', server: spec.server, profile: 'mod-mcp', profileHash: r.profileHash, policyHash: policyHash(r.policy), extended: spec.extended, writeRoots: spec.grant.writeRoots.map((w) => w.env), credentials: [...spec.grant.credentials], ...(r.notes.length ? { notes: r.notes } : {}) }, { session: hsid }).catch(() => undefined);
             for (const n of r.notes) port.event('mcp.relay.refused', { hsid, server: spec.server, name: spec.mod, what: 'credentials', why: n });
+            for (const n of r.loopbackRefused ?? []) port.event('mcp.relay.refused', { hsid, server: spec.server, name: spec.mod, what: 'loopback', why: n }); // founder TD: fail closed, said why
             return { child: r.child, profileHash: r.profileHash };
           },
           answer: (controlId, response) => void this.#write(s, drv.mcpResponseLine(controlId, response), { answer: 'mcp', requestId: controlId, channel: 'mod-mcp-relay' }).catch(() => undefined),

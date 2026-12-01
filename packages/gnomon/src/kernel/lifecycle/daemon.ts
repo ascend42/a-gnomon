@@ -1231,7 +1231,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       // founder TD: a git credential grant reaches its remotes (a pull brings outside text in); a declared loopback port
       // reaches a local app whose content Gnomon cannot see: unknown, as before M1
       if (r.grant.credentials.includes('git') && r.grant.writeRoots.length > 0) return 'egress';
-      return r.loopback?.length ? 'open' : 'none';
+      return r.loopback?.length || r.loopbackFiles?.length ? 'open' : 'none';
     },
   });
   let offerRouter: OfferRouter | null = null;

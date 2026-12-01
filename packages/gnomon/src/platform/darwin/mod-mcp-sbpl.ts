@@ -28,13 +28,14 @@
  * (its EgressProxy admits only the write roots' remote host:port pairs; ssh rides it as a ProxyCommand, so the profile
  * still allows only the proxy port). `loopback` (either form) adds `(allow network-outbound (remote ip
  * "localhost:<port>"))` per port the manifest declares (requires.loopback; 1024..49151, never the ephemeral range the
- * kernel's own proxies listen in); profile v3.
+ * kernel's own proxies listen in); profile v3. `loopbackFile` (v4) adds the same allow for a port the kernel read at
+ * spawn from a declared loopback file (Constellation's connection.json; 1024..65535, never the server's own proxy port).
  */
 import * as path from 'node:path';
 import { realpathLoose, type SessionPolicy } from '../../kernel/manifest/policy.js';
 import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
 
-export const MOD_MCP_PROFILE_VERSION = 3; // 3: founder TD — declared loopback ports (requires.loopback); 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
+export const MOD_MCP_PROFILE_VERSION = 4; // 4: founder TD — a loopback file's port (requires.loopback {fromFile, key}, read at spawn, 1024..65535); 3: founder TD — declared loopback ports (requires.loopback); 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
 
 /** The git-credential allowances of one server (only ever for a first-party mod that declares credentials: ['git']). */
 export interface ModMcpCredentialAllow {
@@ -81,11 +82,19 @@ export function credentialAllowSbpl(c: ModMcpCredentialAllow | undefined): strin
 }
 
 /** Aegis 824 M1: a relayed server's network — none, or only its own mod EgressProxy port on loopback; plus any declared loopback ports. */
-export type ModMcpNetwork = { kind: 'none'; loopback?: readonly number[] } | { kind: 'proxy'; port: number; loopback?: readonly number[] };
+export type ModMcpNetwork =
+  | { kind: 'none'; loopback?: readonly number[]; loopbackFile?: readonly number[] }
+  | { kind: 'proxy'; port: number; loopback?: readonly number[]; loopbackFile?: readonly number[] };
 
 /** Declared loopback ports: registered or user range only (the ephemeral range 49152..65535 is the kernel proxies'). */
 export const LOOPBACK_PORT_MIN = 1024;
 export const LOOPBACK_PORT_MAX = 49151;
+/**
+ * Founder TD: a port the kernel READ from a declared loopback file at spawn (Constellation's connection.json; the app
+ * listens on a random port, so the ephemeral range is allowed): 1024..65535, never the server's own proxy port.
+ */
+export const LOOPBACK_FILE_PORT_MIN = 1024;
+export const LOOPBACK_FILE_PORT_MAX = 65535;
 
 /** The network lines (rendered after the session's own network lines and before the credential allows). */
 export function modMcpNetworkSbpl(n: ModMcpNetwork): string[] {
@@ -97,6 +106,11 @@ export function modMcpNetworkSbpl(n: ModMcpNetwork): string[] {
   for (const p of [...new Set(n.loopback ?? [])].sort((a, b) => a - b)) {
     if (!Number.isInteger(p) || p < LOOPBACK_PORT_MIN || p > LOOPBACK_PORT_MAX) throw new SbplError(`loopback port not allowed: ${String(p)}`);
     if (n.kind === 'proxy' && p === n.port) continue;
+    out.push(`(allow network-outbound (remote ip "localhost:${p}"))`);
+  }
+  for (const p of [...new Set(n.loopbackFile ?? [])].sort((a, b) => a - b)) {
+    if (!Number.isInteger(p) || p < LOOPBACK_FILE_PORT_MIN || p > LOOPBACK_FILE_PORT_MAX) throw new SbplError(`loopback file port not allowed: ${String(p)}`);
+    if ((n.kind === 'proxy' && p === n.port) || (n.loopback ?? []).includes(p)) continue;
     out.push(`(allow network-outbound (remote ip "localhost:${p}"))`);
   }
   return out;

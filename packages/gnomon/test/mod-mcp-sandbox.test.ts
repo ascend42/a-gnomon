@@ -92,8 +92,8 @@ describe('the mod-mcp policy derivation (one builder)', () => {
   it('the profile has its own header and version; the credential allowances appear only with a grant', () => {
     const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
     const plain = modMcpProfileSbpl(p, GOLDEN_EXTRAS, undefined, { kind: 'none' });
-    expect(MOD_MCP_PROFILE_VERSION).toBe(3);
-    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v3 /);
+    expect(MOD_MCP_PROFILE_VERSION).toBe(4);
+    expect(plain.split('\n')[0]).toMatch(/^;; gnomon mod-mcp profile v4 /);
     expect(plain).not.toMatch(/\(allow network-outbound|\(allow process-exec/);
     const creds = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: '/x/git-credential-osxkeychain' }, { kind: 'none' });
     const lines = creds.split('\n');

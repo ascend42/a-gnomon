@@ -7,7 +7,7 @@ Constellation puts the user's local idea map on the Desk. It has no view and no 
 
 Each offer's restraint text says when not to offer it. The playbook is `skills/constellation-desk/SKILL.md`. Outside Gnomon it falls back to plain one-sentence suggestions. An automation offer is deferred to O2, where it will sit behind a confirmation and a disabled save.
 
-It requires no capability and lists no egress. The MCP server talks only to the Constellation app on loopback: the manifest declares `requires.loopback: [4747]`, the one local port the relayed server's sandbox may reach.
+It requires no capability and lists no egress. The MCP server talks only to the Constellation app on loopback: the manifest declares `requires.loopback: [4747, {fromFile: "Constellation/connection.json", key: "port"}]`: the default port, and the port the desktop app records in its `connection.json` (it listens on a random port). Gnomon reads that file from `~/Library/Application Support/Constellation/` each time it starts the server, and allows only that port; a missing, linked, foreign or malformed file gives no port.
 
 A Constellation "sky" world is planned (L3: worlds are first-party only, for now). It is not declared here yet, because manifest:v1 has no world field and its validator refuses unknown keys.
 

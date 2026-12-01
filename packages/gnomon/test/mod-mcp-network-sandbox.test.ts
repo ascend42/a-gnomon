@@ -4,7 +4,9 @@
  *   - granted egress: the server reaches a granted host only through its own mod EgressProxy (an ungranted host is
  *     refused, with `mod.effect.refused`), still cannot connect to the listener directly, and the proxy closes when the
  *     server exits;
- *   - founder TD: a declared loopback port (requires.loopback, Constellation's app) is reachable, no other port is.
+ *   - founder TD: a declared loopback port (requires.loopback, Constellation's app) is reachable, no other port is;
+ *   - founder TD: a loopback file's port (Constellation's connection.json, read at spawn; an ephemeral port) is
+ *     reachable, no other port is; a file that fails its checks gives no allow and a refusal line.
  * The EgressProxy's dialer is the test seam: a local plain-HTTP server stands in for the internet (nothing leaves the
  * machine). Only processes this test spawns are ever signalled.
  */
@@ -62,22 +64,22 @@ describe.skipIf(!SANDBOX_OK)('Aegis 824 M1 a relayed mod server network (darwin,
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const spec = (script: string, egressHosts?: string[], loopback?: number[]): RelaySpec => ({ mod: 'acme.web', server: 'gm_acme_web', launch: { command: '/bin/sh', args: ['-c', script], env: {} }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false, ...(egressHosts ? { egressHosts } : {}), ...(loopback ? { loopback } : {}) });
-  const runToExit = async (s: RelaySpec): Promise<{ out: string; network: unknown; proxyPort: number | null }> => {
+  const spec = (script: string, egressHosts?: string[], loopback?: number[], loopbackFiles?: RelaySpec['loopbackFiles']): RelaySpec => ({ mod: 'acme.web', server: 'gm_acme_web', launch: { command: '/bin/sh', args: ['-c', script], env: {} }, launchHash: 'h', tier: 'local', grant: { writeRoots: [], credentials: [] }, ungranted: [], extended: false, ...(egressHosts ? { egressHosts } : {}), ...(loopback ? { loopback } : {}), ...(loopbackFiles ? { loopbackFiles } : {}) });
+  const runToExit = async (s: RelaySpec, extra: Partial<RelaySpawnContext> = {}): Promise<{ out: string; network: unknown; proxyPort: number | null; loopbackRefused: string[] }> => {
     // the neutral cwd is re-made per spawn (it must be empty); remove it between runs
     const neutral = path.join(ctx.home, 'sessions', 'abc-mcp');
     if (fs.existsSync(neutral)) {
       fs.chmodSync(neutral, 0o700);
       fs.rmSync(neutral, { recursive: true });
     }
-    const r = await prepareRelaySpawn(s, ctx, 0);
+    const r = await prepareRelaySpawn(s, { ...ctx, ...extra }, 0);
     kids.push(r.child);
     r.child.stdin?.end();
     let out = '';
     r.child.stdout?.on('data', (d) => (out += String(d)));
     r.child.stderr?.on('data', (d) => (out += String(d)));
     await new Promise<void>((res) => r.child.once('exit', () => res()));
-    return { out, network: r.network, proxyPort: r.network.kind === 'proxy' ? r.network.port : null };
+    return { out, network: r.network, proxyPort: r.network.kind === 'proxy' ? r.network.port : null, loopbackRefused: r.loopbackRefused };
   };
 
   it('no egress grant: no network (a loopback listener is unreachable)', async () => {
@@ -140,6 +142,39 @@ describe.skipIf(!SANDBOX_OK)('Aegis 824 M1 a relayed mod server network (darwin,
     } finally {
       app!.closeAllConnections();
       await new Promise<void>((r) => app!.close(() => r()));
+    }
+  }, 30_000);
+
+  it("founder TD: a loopback file's port (Constellation connection.json, ephemeral) is reachable; another port is not; a linked file gives none", async () => {
+    // the app on a random port (the ephemeral range: what CONSTELLATION_PORT=0 gets), recorded in its connection file
+    const app = http.createServer((_q, r) => r.end('FILEAPP-OK'));
+    await new Promise<void>((r) => app.listen(0, '127.0.0.1', () => r()));
+    const appPort = (app.address() as net.AddressInfo).port;
+    const appData = path.join(root, 'appdata');
+    fs.mkdirSync(path.join(appData, 'Constellation'), { recursive: true });
+    const conn = path.join(appData, 'Constellation', 'connection.json');
+    fs.writeFileSync(conn, JSON.stringify({ port: appPort, token: 't', pid: process.pid, version: '0' }), { mode: 0o600 });
+    const files = [{ fromFile: 'Constellation/connection.json', key: 'port' }];
+    try {
+      const script = [`curl -sSf --noproxy '*' -m 3 http://127.0.0.1:${appPort}/ && echo " APP-REACHED"`, `curl -sSf --noproxy '*' -m 3 http://127.0.0.1:${sitePort}/ && echo " SITE-REACHED"`, 'echo DONE'].join('; ');
+      const { out, network, loopbackRefused } = await runToExit(spec(script, undefined, undefined, files), { appDataDir: appData });
+      expect(network).toEqual({ kind: 'none', loopbackFile: [appPort] });
+      expect(loopbackRefused).toEqual([]);
+      expect(out).toContain('FILEAPP-OK APP-REACHED');
+      expect(out).not.toContain('SITE-REACHED');
+      expect(out).toContain('DONE');
+      // fail closed: the same file behind a symlink gives no allow, and the app is not reachable
+      const real = path.join(root, 'conn-real.json');
+      fs.renameSync(conn, real);
+      fs.symlinkSync(real, conn);
+      const linked = await runToExit(spec(script, undefined, undefined, files), { appDataDir: appData });
+      expect(linked.network).toEqual({ kind: 'none' });
+      expect(linked.loopbackRefused).toEqual(["localhost port from Constellation's connection.json: symlink (no loopback allow)"]);
+      expect(linked.out).not.toContain('APP-REACHED');
+      expect(linked.out).toContain('DONE');
+    } finally {
+      app.closeAllConnections();
+      await new Promise<void>((r) => app.close(() => r()));
     }
   }, 30_000);
 });

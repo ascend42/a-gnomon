@@ -84,7 +84,12 @@ components:
       Constellation): at most LOOPBACK_PORTS_MAX ports 1024..49151, only with
       provides.mcp, never beside knowledge or the summary/usage reads; on the
       install card and the widening surface as `localhost:<port>` (field
-      egress). manifestHash = sha256(canonical
+      egress). An entry may be {fromFile, key} (ManifestLoopbackFile;
+      checkLoopbackFromFile: 1..4 plain segments under the app-data dir;
+      checkLoopbackFileKey), shown as loopbackFileWord ("localhost port from
+      Constellation's connection.json"); loopbackWords gives both forms. The
+      grant.egress row carries only requires.egress hosts (egressHostsOf),
+      never a loopback word. manifestHash = sha256(canonical
       JSON); detectWidening = additions by field (effects, egress,
       capabilities, events, tools, views, commands, keybindings, knowledge).
       egress.ts — Anthropic hosts (anthropic.com, claude.ai, claude.com and

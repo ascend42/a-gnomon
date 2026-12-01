@@ -62,7 +62,7 @@ import type { RowVerifier } from '../identity/registry.js';
 import { consumeBoundPresence } from '../identity/presence.js';
 import { registerSeams } from '../internal-seams.js';
 import { appendGrantRow, appendSignedGrantRows, buildGrantRows, rowsOfDecision, type GrantRow, type GrantRowInput, checkAgainstGrants, effectiveInstall, historicalFirstPartyPins, isHistoricalFirstPartyPin, pinDirKey, readGrants, type GrantInstallRow, type ResolvedGrants } from './grants.js';
-import { COMMAND_UNSAFE, compareVersions, detectWidening, MANIFEST_FILE, readManifest, type ManifestMcpConfig, type ManifestV2, type ReadManifestResult, type TrustTier, type WideningEntry } from './manifest.js';
+import { COMMAND_UNSAFE, compareVersions, detectWidening, loopbackWords, MANIFEST_FILE, readManifest, type ManifestMcpConfig, type ManifestV2, type ReadManifestResult, type TrustTier, type WideningEntry } from './manifest.js';
 import { ManifestRefusal, noEvents, type ManifestEventSink } from './refusal.js';
 import { computePackageHash, diffTrees, hashPinnedTree, hashSourceTree, modDir, pinnedDir, pruneEmptyModDir, refuseSnapshot, removeTree, snapshotFolder, type SnapshotResult, type TreeDiff, type TreeFile } from './snapshot.js';
 
@@ -150,7 +150,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // founder TD (after Aegis 824 M1): 1.2.0 declares requires.loopback [4747], the Constellation app's port, which a
   // relayed server needs (no network otherwise). The 1.1.0 pin stays (superseded, not retired): an existing install
   // keeps its first-party tier and runs with no loopback until the person approves the Update card for 1.2.0
-  'sha256:aba4123e5a21650db1ae55076db4355864671bb6ff1894273c7462f668beec54', // packages/gnomon-mods/constellation 1.2.0 (gnomon.constellation)
+  // founder TD (Constellation listens on a random port): 1.3.0 adds requires.loopback {fromFile: Constellation/
+  // connection.json, key: port}, the port the kernel reads at spawn. The 1.2.0 pin stays (superseded): an existing
+  // install runs with 4747 only until the person approves the Update card for 1.3.0
+  'sha256:5c918021f0a2fb07683f6e0ff9dbacd9d5610ec74fabd7992393a0bc8cd96541', // packages/gnomon-mods/constellation 1.3.0 (gnomon.constellation)
+  'sha256:aba4123e5a21650db1ae55076db4355864671bb6ff1894273c7462f668beec54', // packages/gnomon-mods/constellation 1.2.0 (superseded by 1.3.0)
   'sha256:1473214df42c5efe6f6d95739064d12e817515501591738c669c457e0a5f81c9', // packages/gnomon-mods/constellation 1.1.0 (superseded by 1.2.0)
   // S1.3: the dimension mod (the one writer of dimension rows; echoes the current modAbiId, declares two tools).
   // S1.4 P0 retired the 1.0.0 pin (sha256:7e79c843…): dim-shape.mjs was rebuilt from the tightened contract as
@@ -549,6 +553,11 @@ function sha(s: string): string {
   return `sha256:${createHash('sha256').update(s, 'utf8').digest('hex')}`;
 }
 
+/** The manifest's declared egress hosts (requires.egress), sorted: the grant.egress row's hosts. */
+function egressHostsOf(m: ManifestV2): string[] {
+  const eg = m.requires?.egress;
+  return Array.isArray(eg) ? eg.map((e) => e.host).sort() : [];
+}
 type Surface = Pick<InstallCardDetail, 'effects' | 'egress' | 'capabilities' | 'events' | 'tools' | 'views' | 'commands' | 'keybindings' | 'knowledge' | 'mcp' | 'hooks' | 'offers' | 'opaque'>;
 function surfaceOf(m: ManifestV2): Surface {
   const p = m.provides ?? {};
@@ -565,7 +574,7 @@ function surfaceOf(m: ManifestV2): Surface {
     opaque,
     // S1.4: the effects a command declares count too, so a mod whose only `write` is on a command says so on its card
     effects: [...new Set([...(p.tools ?? []).flatMap((t) => t.effects), ...(p.commands ?? []).flatMap((c) => c.effects ?? [])])].sort(),
-    egress: [...(Array.isArray(eg) ? eg.map((e) => e.host).sort() : []), ...(m.requires?.loopback ?? []).map((p) => `localhost:${p}`)],
+    egress: [...(Array.isArray(eg) ? eg.map((e) => e.host).sort() : []), ...loopbackWords(m.requires?.loopback)],
     capabilities: [...(m.requires?.capabilities ?? [])].sort(),
     events: [...(p.events ?? [])].sort(),
     tools: (p.tools ?? []).map((t) => t.name).sort(),
@@ -1164,7 +1173,9 @@ export function prepareInstall(home: string, name: string, cardId: string, decis
     const inputs: GrantRowInput[] = [
       { kind: 'grant.trust', manifestHash: mh, tier, cardId },
       ...(surf.capabilities.length ? [{ kind: 'grant.capability' as const, manifestHash: mh, capabilities: surf.capabilities, ...(readPaths.length ? { read: readPaths } : {}), cardId }] : []),
-      ...(surf.egress.length ? [{ kind: 'grant.egress' as const, manifestHash: mh, hosts: surf.egress, cardId }] : []),
+      // founder TD: the loopback words (localhost:<port>, the file word) are shown on the card but are not hosts: the
+      // grant.egress row carries only the hosts (checkEgressHost refuses a port), the trust grant covers the loopback
+      ...(egressHostsOf(manifest).length ? [{ kind: 'grant.egress' as const, manifestHash: mh, hosts: egressHostsOf(manifest), cardId }] : []),
       ...(bind ? [{ kind: 'grant.publisher' as const, publisher: manifest.publisher, host: bind.host, namespace: bind.namespace, cardId }] : []),
       { kind: 'grant.install', name, manifestHash: mh, packageHash, cardId, source, ...(read.upgradedHash ? { upgradedHash: read.upgradedHash } : {}) }, // LAST
     ];

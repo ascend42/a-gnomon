@@ -29,7 +29,11 @@ components:
   mod-mcp-sandbox:
     description: >-
       #mod-mcp-sandbox (T-2026-11-28-004, Aegis option (b) condition 4,
-      addendum 4/5/14): the `mod-mcp` profile, v3 (founder TD after M1:
+      addendum 4/5/14): the `mod-mcp` profile, v4 (founder TD:
+      ModMcpNetwork.loopbackFile adds localhost:<port> per port the kernel
+      read from a declared loopback file, 1024..65535
+      (LOOPBACK_FILE_PORT_MIN/MAX), never the server's own proxy port or a
+      repeat; v3, founder TD after M1:
       ModMcpNetwork.loopback adds localhost:<port> per declared
       requires.loopback port, 1024..49151 only (LOOPBACK_PORT_MIN/MAX), with
       either form; sshProxyOption(port) is the ssh -o ProxyCommand through the

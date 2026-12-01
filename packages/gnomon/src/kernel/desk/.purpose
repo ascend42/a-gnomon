@@ -437,10 +437,13 @@ components:
       `open` (unrelayed, the session's network) is unknown; a mod with network
       is never no. Founder TD: a relayed server with a git credential grant
       and a write root is `egress` (yes: a pull brings outside text in); one
-      with declared loopback ports and no egress is `open` (unknown).
+      with declared loopback ports or loopback files and no egress is `open`
+      (unknown).
       modEgressHosts(m) (mcp-passthrough) gives a desk mod's
       checked egress hosts, carried on RelaySpec.egressHosts; modLoopbackPorts(m)
-      its requires.loopback ports, carried on RelaySpec.loopback. Daemon port
+      its requires.loopback ports, carried on RelaySpec.loopback;
+      modLoopbackFiles(m) its {fromFile, key} entries, carried on
+      RelaySpec.loopbackFiles (read at spawn). Daemon port
       mcpOutsideOf(hsid, sessionName) (mcpOutsidePort over McpServers.servedId /
       firstPartyServed) is on the DaemonHandle and wired into
       SupervisorOptions.mcpOutsideOf (#intake-sources taints mcp-outside on a

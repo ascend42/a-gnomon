@@ -149,6 +149,12 @@ components:
       1.2.0 (founder TD after Aegis 824 M1) declares requires.loopback [4747],
       the Constellation app's default port: the relayed server's mod-mcp
       profile allows only localhost:4747 (1.1.0 pin kept, superseded).
+      1.3.0 (founder TD: the desktop app listens on a random port,
+      CONSTELLATION_PORT=0) adds {fromFile: Constellation/connection.json,
+      key: port}: the kernel reads the app's connection file under
+      ~/Library/Application Support at each relay spawn and allows that one
+      port, failing closed (the card reads "localhost port from
+      Constellation's connection.json"; 1.2.0 pin kept, superseded).
       The L3 "sky" world is not declared yet, because manifest:v1 has no world
       field. Offer fixtures plus goldens include a two-blocks negative. Tier
       first-party (packageHash pinned); tested in

@@ -41,7 +41,7 @@ import type { RowVerifier } from '../identity/registry.js';
 import type { ApprovalBroker } from '../broker/broker.js';
 import { checkEgressHost } from '../manifest/egress.js';
 import { checkAgainstGrants, effectiveInstall, grantsPath, pinDirKey, readGrants } from '../manifest/grants.js';
-import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
+import { MANIFEST_FILE, readManifest, resolveMcpLaunch, validateMcpUserConfig, type ManifestLoopbackFile, type ManifestMcp, type ManifestV2, type McpUserConfig, type TrustTier } from '../manifest/manifest.js';
 import { computePackageHash, hashPinnedTree, modDir, pinnedDir } from '../manifest/snapshot.js';
 import { isUserPaused, modNames } from '../modhost/control.js';
 import { cardPlace, planGrant, type GrantPlan, type WriteRootPin } from './mcp-write-roots.js';
@@ -321,6 +321,8 @@ export interface RelaySpec {
   egressHosts?: string[];
   /** founder TD: the manifest's declared loopback ports (requires.loopback); the profile allows `localhost:<port>` for each */
   loopback?: number[];
+  /** founder TD: the manifest's loopback files ({fromFile, key}); the kernel reads each port at spawn (fail closed) */
+  loopbackFiles?: ManifestLoopbackFile[];
 }
 
 /** Aegis 824 M1: a desk mod's egress hosts (readDeskMods already refused a mod whose declared hosts are not all granted). */
@@ -333,7 +335,13 @@ export function modEgressHosts(m: Pick<DeskMod, 'manifest'>): string[] {
 /** Founder TD: a desk mod's declared loopback ports (validated at load: 1024..49151). */
 export function modLoopbackPorts(m: Pick<DeskMod, 'manifest'>): number[] {
   const l = m.manifest.requires?.loopback;
-  return Array.isArray(l) ? [...new Set(l.filter((p) => Number.isInteger(p)))].sort((a, b) => a - b) : [];
+  return Array.isArray(l) ? [...new Set(l.filter((p): p is number => typeof p === 'number' && Number.isInteger(p)))].sort((a, b) => a - b) : [];
+}
+
+/** Founder TD: a desk mod's loopback files ({fromFile, key}, validated at load). */
+export function modLoopbackFiles(m: Pick<DeskMod, 'manifest'>): ManifestLoopbackFile[] {
+  const l = m.manifest.requires?.loopback;
+  return Array.isArray(l) ? l.filter((p): p is ManifestLoopbackFile => typeof p === 'object' && p !== null).map((p) => ({ fromFile: p.fromFile, key: p.key })) : [];
 }
 
 /** T-2026-11-29-008: what a server that needs approval would be granted at allow (names and words only, no value). */
@@ -442,7 +450,7 @@ export function mergeDeskMcp(repo: Record<string, unknown>, mods: readonly DeskM
       if (opts.relay) {
         // TD-2026-11-28-361 (founder call 1): every mod server goes through the SDK relay; env values never reach mcp.json
         servers[server] = { type: 'sdk', name: server };
-        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, egressHosts: modEgressHosts(m), ...(modLoopbackPorts(m).length ? { loopback: modLoopbackPorts(m) } : {}), ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
+        relayed.push({ mod: m.name, server, launch, launchHash, tier: m.tier ?? 'local', grant, ungranted, extended, egressHosts: modEgressHosts(m), ...(modLoopbackPorts(m).length ? { loopback: modLoopbackPorts(m) } : {}), ...(modLoopbackFiles(m).length ? { loopbackFiles: modLoopbackFiles(m) } : {}), ...(ungranted.length ? { approval: approvalOf(m.name, e, m.tier, ungranted) } : {}) });
       } else if (extended) {
         // Aegis condition 9 / addendum 14: no relay on this platform ⇒ a server with write roots or credentials is refused
         // (never the stdio path: inside the session sandbox it would either fail or need the session to hold its grant)

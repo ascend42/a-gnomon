@@ -32,7 +32,17 @@ components:
       EgressProxy `pairs`, so the server gets the proxy with no egress grant;
       the snapshot's core.sshCommand gains sshProxyOption(port) so ssh rides
       the proxy; RelaySpawned.credentialPairs says which. Declared loopback
-      ports (RelaySpec.loopback, loopbackPortsOf) go on ModMcpNetwork. The
+      ports (RelaySpec.loopback, loopbackPortsOf) go on ModMcpNetwork. Founder
+      TD (Constellation's random port): loopback-file.ts readLoopbackFilePort /
+      loopbackFilePortsOf read each RelaySpec.loopbackFiles {fromFile, key} at
+      spawn, unsandboxed, from appDataDirOf(userHome) only: lstat every dir
+      and the file (no symlink, the uid's), a regular file of at most
+      LOOPBACK_FILE_MAX_BYTES opened O_NOFOLLOW with the same dev/inode, the
+      JSON key an integer 1024..65535; the port goes on
+      ModMcpNetwork.loopbackFile; a failure gives no allow and a line on
+      RelaySpawned.loopbackRefused, which the supervisor reports as
+      mcp.relay.refused{what:'loopback'} (test/loopback-file.test.ts,
+      test/mod-mcp-network-sandbox.test.ts). The
       supervisor wires ctx.emit to the relay port's events (with hsid).
       EgressProxy: modEgressDecide admits a pair exactly (any port it names,
       after the effect check); ConnectProxy answers CONNECT with the request's

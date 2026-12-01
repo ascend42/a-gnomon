@@ -7,11 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { modMcpNetworkSbpl, modMcpProfileSbpl } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError } from '../src/platform/darwin/session-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, MOD_MCP_PROXY_ENV } from '../src/kernel/sandbox/mod-mcp.js';
-import { modEgressHosts, modLoopbackPorts } from '../src/kernel/desk/mcp-passthrough.js';
+import { modEgressHosts, modLoopbackFiles, modLoopbackPorts } from '../src/kernel/desk/mcp-passthrough.js';
 import { credentialPairsOf, loopbackPortsOf, remoteTarget, sshResolve } from '../src/kernel/modhost/mcp-relay-spawn.js';
 import { modEgressDecide } from '../src/kernel/modhost/egress-proxy.js';
 import { sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
-import { validateManifest } from '../src/kernel/manifest/manifest.js';
+import { detectWidening, loopbackFileWord, loopbackWords, validateManifest } from '../src/kernel/manifest/manifest.js';
 import type { ManifestV2 } from '../src/kernel/manifest/manifest.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
 
@@ -123,5 +123,34 @@ describe('founder TD: declared loopback ports (Constellation)', () => {
     expect(() => ok({ egress: 'none', loopback: [4747] })).not.toThrow();
     for (const bad of [[80], [49152], [4747, 4747], ['4747'], [1, 2, 3, 4, 5].map((n) => 4000 + n)]) expect(() => ok({ loopback: bad })).toThrow();
     expect(() => ok({ loopback: [4747] }, { provides: {} })).toThrow();
+  });
+});
+
+describe('founder TD: a loopback file names the port (Constellation connection.json)', () => {
+  const base = { manifest: 2, kind: 'mod', publisher: 'gnomon', name: 'constellation', version: '1.0.0', abi: 'mod-abi:v1', provides: { mcp: [{ command: 'constellation-mcp', args: [] }] } };
+  const ok = (loopback: unknown): unknown => validateManifest({ ...base, requires: { egress: 'none', loopback } } as never, { tier: 'first-party' } as never);
+  const f = { fromFile: 'Constellation/connection.json', key: 'port' };
+  it('the manifest takes {fromFile, key} beside ports; a bad path, key, extra field or repeat refuses', () => {
+    expect(() => ok([4747, f])).not.toThrow();
+    for (const fromFile of ['/etc/passwd', '../x.json', 'a/../b', '.hidden/x', 'a/./b', 'a//b', '', 'a/b/c/d/e', 'x'.repeat(129), 'a\\b', 'a/b.']) expect(() => ok([{ fromFile, key: 'port' }]), fromFile).toThrow();
+    for (const key of ['', '1port', 'po-rt', 'x'.repeat(33), 3]) expect(() => ok([{ fromFile: f.fromFile, key }])).toThrow();
+    expect(() => ok([{ ...f, extra: 1 }])).toThrow();
+    expect(() => ok([f, { ...f }])).toThrow();
+    expect(() => ok([f, 4741, 4742, 4743, 4744])).toThrow();
+  });
+  it('the card word, the widening surface and the RelaySpec split', () => {
+    expect(loopbackFileWord(f)).toBe("localhost port from Constellation's connection.json");
+    expect(loopbackWords([4747, f])).toEqual(['localhost:4747', "localhost port from Constellation's connection.json"]);
+    const m = (loopback: unknown[]): ManifestV2 => ({ ...base, requires: { egress: 'none', loopback } }) as unknown as ManifestV2;
+    expect(detectWidening(m([4747]), m([4747, f])).map((w) => w.field)).toContain('egress');
+    expect(modLoopbackPorts({ manifest: m([4747, f]) })).toEqual([4747]);
+    expect(modLoopbackFiles({ manifest: m([4747, f]) })).toEqual([f]);
+  });
+  it('the profile allows a file port 1024..65535 (the ephemeral range included), never twice, and refuses out of range', () => {
+    const lines = modMcpNetworkSbpl({ kind: 'none', loopback: [4747], loopbackFile: [55123, 4747] }).filter((l) => l.startsWith('(allow'));
+    expect(lines).toEqual(['(allow network-outbound (remote ip "localhost:4747"))', '(allow network-outbound (remote ip "localhost:55123"))']);
+    const proxy = modMcpNetworkSbpl({ kind: 'proxy', port: 50123, loopbackFile: [50123] }).filter((l) => l.startsWith('(allow'));
+    expect(proxy).toEqual(['(allow network-outbound (remote ip "localhost:50123"))']);
+    for (const p of [80, 1023, 65536, 1.5]) expect(() => modMcpNetworkSbpl({ kind: 'none', loopbackFile: [p] })).toThrow(SbplError);
   });
 });
