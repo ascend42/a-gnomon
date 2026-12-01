@@ -1167,6 +1167,47 @@ components:
     tests:
       - test/luna-824-kernel-wording.test.ts
       - test/auto-work-session.test.ts
+  net-guard:
+    description: >-
+      #net-guard (8.2.4 D4 chunk D3; arky-d4-plan §2a-2c, §2g, §2h; spec §3.4.6) in
+      src/kernel/supervisor/net-guard.ts plus the supervisor sequence. States off | arming | on | failed |
+      unavailable (status.sessions[].outside.netGuard). The first intake arms it in #intake's synchronous prefix
+      (every can_use_tool held); Continue runs the guarded respawn: held requests denied with the fixed line, cards
+      expired, the old tree stopped and swept (only attributed pids; unattributed fails sweep-not-empty), the
+      SessionEgressProxy started, --resume of the same hsid and uuid under the guarded profile, verified (profile
+      hash, init, a claude-pid CONNECT) then session.netguard{on} and the kernel-origin continue turn naming
+      gnomon_run. Failure ends the session netguard-failed with a hand-only resume-with-network card. D7: the
+      first-party Paradigm read pass and the Tier A gnomon_check steer and auto pass come back ONLY at `on`.
+    path: src/kernel/supervisor/net-guard.ts
+    type: module
+    aspects: [~no-egress-when-tainted]
+    flows: [$tainted-egress-guard]
+    signals: ['!session.netguard', '!net.refused', '!net.window']
+    tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
+    tests:
+      - test/net-guard.test.ts
+      - test/net-guard-session.test.ts
+      - test/net-guard-lifts.test.ts
+  net-run-verb:
+    description: >-
+      #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec
+      §3.4.6) in src/kernel/supervisor/net-run-verb.ts. Served by #kernel-mcp only to a guarded spawn. Input
+      {command, cwd? inside the roots, timeoutMs? <= 600000}. The tool permission passes as a kernel verb, then
+      ALWAYS its own card: permission kind, allow | deny (no Always), hand-only, cached presence; the full command
+      (never cut), the #net-class host and the hosts the session proxy refused. Loop sessions refused with no
+      card. On Allow the kernel runs /bin/zsh -c <command> under the session's ORIGINAL un-guarded profile with
+      s.env minus the proxy vars, detached, DaemonChildren kind net-run, group killed at exit, timeout and session
+      close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
+      session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
+    path: src/kernel/supervisor/net-run-verb.ts
+    type: module
+    gates: ['^net-run-gate']
+    aspects: [~no-egress-when-tainted]
+    flows: [$tainted-egress-guard]
+    signals: ['!net.run', '!session.intake']
+    tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
+    tests:
+      - test/net-run-session.test.ts
   prefix-policy:
     description: >-
       #prefix-policy (TD-2026-10-20-294, Aegis H1/M1/M3) in
@@ -1204,3 +1245,10 @@ components:
       - test/approval-prefix-scope.test.ts
       - test/always-prefix-rules.test.ts
       - test/permission-session.test.ts
+flows:
+  tainted-egress-guard:
+    description: >-
+      $tainted-egress-guard (arky-d4-plan §6): intake arms the guard and holds; Continue; deny held and expire
+      cards; stop and sweep the old tree; proxy up and --resume guarded; verify and session.netguard{on}; the
+      continue turn; the D7 lifts live; gnomon_run cards and WebFetch windows are the only egress besides the API.
+    steps: ['#intake', '#outside-text-choice', '#net-guard', '#session-egress', '#net-run-verb']
