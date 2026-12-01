@@ -108,6 +108,16 @@ export function ceilingOf(level: StrictnessLevel | null): RunMode {
  * mode.loosen:auto-work may cover it). Any other jump into auto-work goes through auto-edits first.
  */
 /** Luna 8.2.4 §2: the strictness card's line for entering auto-work. */
+/** Mika M6 (card.approvals_824 loosen_auto_work): the loosen-to-auto-work card's lines. */
+export function autoWorkLoosenLines(folder: string | null, session: boolean, from: RunMode): string[] {
+  const name = folder ? path.basename(folder) || folder : null;
+  return [
+    `Loosen ${name ?? 'this folder'} to auto-work`,
+    AUTO_WORK_LOOSEN_LINE,
+    `scope: ${session ? 'this session only' : 'every new session in this folder'}${folder ? ` · in ${folder}` : ''}`,
+    `Allow needs Touch ID; deny or no answer keeps ${from}`,
+  ];
+}
 export const AUTO_WORK_LOOSEN_LINE = 'tests, builds, lint and type checks would run with no card, contained: no network, no changes to package.json or other protected files';
 
 export function autoWorkStepRefusal(from: RunMode, to: RunMode): string | null {
@@ -478,7 +488,9 @@ export class RunModeControl {
       return { changed: true, applied: true, scope, from, to, effective: stricterMode(to, ceiling), presence: 'none' };
     }
     // loosening: one gesture plus fresh presence, through a strictness card
-    const card = await this.#raiseLoosen(asker, scope, from, to);
+    // Mika M6: the folder the card names (a session's cwd; a repo named by its path; else a live session's of that repo)
+    const folder = hsid ? (this.#d.sessions.scope(hsid)?.cwd ?? null) : typeof p.repo === 'string' && path.isAbsolute(p.repo) ? p.repo : (this.#d.sessions.live().find((x) => x.repoKey === repo)?.cwd ?? null);
+    const card = await this.#raiseLoosen(asker, scope, from, to, folder);
     this.#pending.set(key, { cardId: card.cardId, to });
     return { changed: false, pending: true, cardId: card.cardId, scope, from, to };
   }
@@ -507,7 +519,7 @@ export class RunModeControl {
     return this.request(asker, { hsid, to });
   }
 
-  async #raiseLoosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode): Promise<CardV1> {
+  async #raiseLoosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode, folder: string | null = null): Promise<CardV1> {
     const sc = scope.hsid ? this.#d.sessions.scope(scope.hsid) : null;
     const where = scope.hsid ? `session ${SHORT(scope.hsid)}${sc ? ` (${sc.cwd})` : ''}` : `repo ${SHORT(scope.repo)}`;
     const what =
@@ -522,8 +534,9 @@ export class RunModeControl {
       ...(scope.hsid ? { hsid: scope.hsid } : {}),
       attended: true,
       detail: { op: 'mode.loosen', scope: { repo: scope.repo, hsid: scope.hsid }, from, to, connId: asker.connId },
-      // Luna 8.2.4 §2: entering auto-work is titled by its folder; the presence line stays
-      lines: to === 'auto-work' ? [`Loosen ${scope.hsid && sc ? sc.cwd : SHORT(scope.repo)} to auto-work`, what, `Allow needs Touch ID; deny or no answer keeps ${from}`] : [`Loosen run mode: ${where} ${from} → ${to}`, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, `Allow needs Touch ID; deny or no answer keeps ${from}`],
+      // Luna 8.2.4 §2, Mika M6: entering auto-work is titled by its folder's NAME (a title ellipsizes at its end, so a
+      // full path lost "to auto-work"); the full path is on the scope line, which stays: the two scopes ask different consent
+      lines: to === 'auto-work' ? autoWorkLoosenLines(folder, !!scope.hsid, from) : [`Loosen run mode: ${where} ${from} → ${to}`, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, `Allow needs Touch ID; deny or no answer keeps ${from}`],
       decisions: ['allow', 'deny'],
       timeoutMs: this.#d.timeoutMs ?? LOOSEN_TIMEOUT_MS,
       effect: async (decision, ctx) => {
