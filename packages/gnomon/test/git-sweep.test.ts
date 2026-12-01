@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { attrNeutral, EMPTY_TREE, gitSweepPaths, hashPaths, kernelGitEnv, parseNameOnlyZ, parseStatusZ, runGit, statusPaths, sweepDiff, sweepGitEnv, underPrefix } from '../src/kernel/supervisor/git-sweep.js';
 import { gitFacts } from '../src/kernel/supervisor/reset-checkpoint.js';
+import { gitFileName } from '../src/kernel/git/scratch.js';
 
 const H1 = `sha256:${'1'.repeat(64)}`;
 const H2 = `sha256:${'2'.repeat(64)}`;
@@ -45,6 +46,11 @@ describe('#git-sweep: pure', () => {
     // a file that went clean keeps its hash in the baseline: dirty again with the same bytes is no new write
     const again = sweepDiff(sweepDiff(next, new Map()).next, new Map([['edited.ts', H2]]));
     expect(again.changed).toEqual([]);
+  });
+
+  it('the kernel git is git.exe on win32 (no extensionless git there, and never a shell shim), git elsewhere', () => {
+    expect(gitFileName('win32')).toBe('git.exe');
+    for (const p of ['darwin', 'linux'] as const) expect(gitFileName(p)).toBe('git');
   });
 
   it('git runs with the anchored config and no optional locks', () => {

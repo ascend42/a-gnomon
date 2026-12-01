@@ -114,13 +114,21 @@ interface GitCall {
 
 let GIT_BIN: string | null = null;
 
+/**
+ * The file name gitBinary looks for in each PATH dir: `git.exe` on win32 (Git for Windows puts no extensionless `git`
+ * on PATH, and the kernel spawns without a shell, so a .cmd/.bat shim is never a candidate), `git` elsewhere.
+ */
+export function gitFileName(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'git.exe' : 'git';
+}
+
 /** git's absolute path, resolved ONCE from the kernel's PATH (realpath) and version-checked (Aegis M4). */
 export function gitBinary(from: Readonly<Record<string, string | undefined>> = process.env): string {
   if (GIT_BIN) return GIT_BIN;
   let found: string | null = null;
   for (const d of (from.PATH ?? '/usr/bin:/bin').split(path.delimiter)) {
     if (!d || !path.isAbsolute(d)) continue;
-    const c = path.join(d, 'git');
+    const c = path.join(d, gitFileName());
     try {
       fs.accessSync(c, fs.constants.X_OK);
       if (fs.statSync(c).isFile()) {

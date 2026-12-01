@@ -247,6 +247,13 @@ export function paradigmTextOf(root: string | null, id: string, idKnown: boolean
   if (root === null) return { textWhy: 'not-found' };
   const file = (seam ?? paradigmEntryFile)(root, id);
   if (file === null) return { textWhy: 'not-found' };
+  // a symlinked entry is unreadable, never followed. win32 has no O_NOFOLLOW (open follows the link, so a dangling
+  // one read as not-found there): lstat first on every platform; O_NOFOLLOW still closes the swap race where it exists.
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) return { textWhy: 'unreadable' };
+  } catch (err) {
+    return { textWhy: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'not-found' : 'unreadable' };
+  }
   let fd: number;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));

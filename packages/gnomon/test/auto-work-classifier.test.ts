@@ -1,6 +1,7 @@
 /**
  * #auto-work classifier falsifiers (8.2.4 plan §B; spec §3.4.1 G-AWK-12..17) and closureOfRoots (G-AWK-18). Pure:
- * fixtures live under os.tmpdir() and every path is built with path.join (Windows-safe; no POSIX literals).
+ * fixtures live under os.tmpdir() and every path is built with path.join (Windows-safe; no POSIX literals). Fixture
+ * paths are realpathSync.native, as the classifier's are: on win32 the JS realpath keeps an 8.3 short name (RUNNER~1).
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -22,7 +23,7 @@ function repo(files: Record<string, string>): string {
   const r = path.join(base, `repo${n++}`);
   for (const [rel, body] of Object.entries(files)) mk(path.join(r, ...rel.split('/')), body);
   fs.mkdirSync(r, { recursive: true });
-  return fs.realpathSync(r);
+  return fs.realpathSync.native(r);
 }
 function ctx(roots: string[], extra: Partial<AutoWorkContext> = {}): AutoWorkContext {
   return { roots, pathDirs: [bin], home: path.join(base, 'priv-home'), tmpdir: path.join(base, 'priv-tmp'), cacheDir: path.join(base, 'cache'), userHome, ...extra };
@@ -38,7 +39,7 @@ const why = (input: AutoWorkInput, c: AutoWorkContext) => {
 };
 
 beforeAll(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gn-awk-')));
+  base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gn-awk-')));
   bin = path.join(base, 'bin');
   for (const p of ['npm', 'pnpm', 'yarn', 'bun', 'npx', 'cargo', 'go']) mk(path.join(bin, p), '#!/bin/sh\n');
   userHome = path.join(base, 'home');
@@ -52,7 +53,7 @@ describe('G-AWK-12: families, and the package manager from the root lockfile onl
     const v = ok({ command: 'test' }, ctx([r], { pathDirs: [path.join(r, 'tools'), bin] }));
     expect(v.family).toBe('js');
     expect(v.pm).toBe('npm');
-    expect(v.argv).toEqual([fs.realpathSync(path.join(bin, 'npm')), 'test']);
+    expect(v.argv).toEqual([fs.realpathSync.native(path.join(bin, 'npm')), 'test']);
     expect(v.cwd).toBe(r);
     expect(v.env.CI).toBe('1');
     expect(v.env.npm_config_offline).toBe('true');
@@ -135,7 +136,7 @@ describe('G-AWK-14: argv0 is resolved on the session PATH to a realpath outside 
   it('a PATH dir inside a root is skipped; with nothing else, refused', () => {
     const r = repo({ 'package.json': pkg({ test: 't' }), 'package-lock.json': '{}', 'node_modules/.bin/npm': '' });
     expect(why({ command: 'test' }, ctx([r], { pathDirs: [path.join(r, 'node_modules', '.bin')] }))).toBe('bad-input');
-    expect(ok({ command: 'test' }, ctx([r], { pathDirs: [path.join(r, 'node_modules', '.bin'), bin] })).argv[0]).toBe(fs.realpathSync(path.join(bin, 'npm')));
+    expect(ok({ command: 'test' }, ctx([r], { pathDirs: [path.join(r, 'node_modules', '.bin'), bin] })).argv[0]).toBe(fs.realpathSync.native(path.join(bin, 'npm')));
   });
   it('a PATH binary that is a symlink into a root refuses (the search stops at the hit)', () => {
     const r = repo({ 'package.json': pkg({ test: 't' }), 'package-lock.json': '{}', 'evil/npm': '' });

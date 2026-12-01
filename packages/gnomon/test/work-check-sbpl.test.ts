@@ -5,6 +5,7 @@
  * and persistence denies last; the registry refuses linux and win32; a root at or above $HOME is refused. The
  * enforcement half under sandbox-exec is test/work-check-sandbox.test.ts (darwin).
  */
+import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATE_CLASS_NAMES, gateClassPathRule } from '../src/kernel/manifest/layers.js';
 import { PERSISTENCE_PATHS, type PolicyPath } from '../src/kernel/manifest/policy.js';
@@ -120,11 +121,13 @@ describe('#work-check SBPL (pure)', () => {
   });
 
   it('a root at or above $HOME is refused', () => {
-    expect(rootAboveHome('/Users/u', UH)).toBe(true);
-    expect(rootAboveHome('/Users', UH)).toBe(true);
-    expect(rootAboveHome('/', UH)).toBe(true);
-    expect(rootAboveHome('/Users/u/code/app', UH)).toBe(false);
-    expect(rootAboveHome('/Users/u2', UH)).toBe(false);
+    // real paths, as the backend passes them: path.resolve gives this host's form (a drive and backslashes on win32)
+    const r = (p: string): string => path.resolve(p);
+    expect(rootAboveHome(r('/Users/u'), r(UH))).toBe(true);
+    expect(rootAboveHome(r('/Users'), r(UH))).toBe(true);
+    expect(rootAboveHome(r('/'), r(UH))).toBe(true);
+    expect(rootAboveHome(r('/Users/u/code/app'), r(UH))).toBe(false);
+    expect(rootAboveHome(r('/Users/u2'), r(UH))).toBe(false);
   });
 
   it('registry: darwin only; linux and win32 refuse sandbox-unavailable and are not available', () => {

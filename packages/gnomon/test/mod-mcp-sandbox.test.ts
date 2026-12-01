@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
-import { DARWIN_LAUNCHERS, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
+import { DARWIN_LAUNCHERS, helperDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath, sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
 import { credentialPairsOf, sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
@@ -102,6 +102,21 @@ describe('the mod-mcp policy derivation (one builder)', () => {
     expect(allowAt).toBeGreaterThan(denyAt); // rendered after the credential denies (last match wins)
     expect(creds).toContain('(allow process-exec (literal "/x/git-credential-osxkeychain"))');
     expect(lines.at(-3)).toMatch(/^\(deny process-exec \(regex #"\/GnomonHelper/); // the M5 helper denies stay last
+  });
+  it('Aegis 824 M1: the mod-mcp network lines render after every session network line, before the credential allows and the helper denies', () => {
+    const p = buildModMcpPolicy(GOLDEN_INPUT, { neutralCwd: neutral });
+    const sb = modMcpProfileSbpl(p, GOLDEN_EXTRAS, { agentSockets: ['/private/tmp/com.apple.launchd.x/Listeners'], keychainHelper: null }, { kind: 'proxy', port: 50123 }).split('\n');
+    const blanket = sb.indexOf('(deny network-outbound)');
+    expect(blanket).toBeGreaterThan(0);
+    for (const [i, l] of sb.entries()) if (/^\(deny network-outbound \(remote ip/.test(l)) expect(i).toBeLessThan(blanket);
+    const proxyAt = sb.indexOf('(allow network-outbound (remote ip "localhost:50123"))');
+    const agentAt = sb.findIndex((l) => l.startsWith('(allow network-outbound (remote unix-socket'));
+    expect(proxyAt).toBeGreaterThan(blanket);
+    expect(agentAt).toBeGreaterThan(proxyAt);
+    const helper = helperDenySbpl();
+    expect(sb.slice(sb.length - 1 - helper.length, sb.length - 1)).toEqual(helper);
+    // the kernel socket (an agentSockets entry of the extras) stays denied: no allow names it
+    expect(sb.some((l) => l.startsWith('(allow') && l.includes('agent.sock'))).toBe(false);
   });
   it('only the known agent socket forms are allowed', () => {
     const home = '/gnomon-golden-nonexistent/home';
