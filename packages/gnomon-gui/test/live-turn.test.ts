@@ -11,7 +11,13 @@ import { HeightIndex } from '../src/core/virtual.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const H = 'hsid:v1:01M5E2G1TRBTMST63ZAY9V0W7D';
-const at = (hms: string): string => `2026-10-21T${hms}Z`;
+// Mika 8.2.4: the instants are built from LOCAL parts, so '01:57' reads 01:57 in every zone (the activity line shows
+// local time); TZ is never pinned, so a regression back to the UTC slice fails here
+const at = (hms: string): string => {
+  const [h, m, sec] = hms.split(':');
+  const secs = Number(sec);
+  return new Date(2026, 9, 21, Number(h), Number(m), Math.floor(secs), Math.round((secs % 1) * 1000)).toISOString();
+};
 const ev = (seq: number, hms: string, line: Record<string, unknown>, type: string): Row => ({ seq, kind: 'turn.event', view: 'full', at: at(hms), session: H, payload: { hsid: H, type, seq, line: JSON.stringify(line) } });
 const row = (seq: number, kind: string, hms: string, payload: Record<string, unknown> = {}): Row => ({ seq, kind, view: 'full', at: at(hms), session: H, payload: { hsid: H, ...payload } });
 const echo = (seq: number, hms: string, text: string): Row => ({ seq, kind: 'composer', connId: 'local', session: H, payload: text, at: at(hms) });
