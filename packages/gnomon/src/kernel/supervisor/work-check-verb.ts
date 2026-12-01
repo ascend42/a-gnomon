@@ -412,7 +412,8 @@ export class WorkCheckVerb {
       if (s.mode === 'auto-work' && !s.loop && (s.tainted !== true || s.netGuard === 'on') && !s.local && !st.suspended && s.work?.permitted === true && b && typeof b.auto === 'function') {
         try {
           // log before effect: no approval.auto row ⇒ no auto pass (the card is raised instead)
-          await b.auto({ hsid: s.hsid, tool: WORK_CHECK_TOOL, path: v.cwd, inputHash: hc.argvHash, modeRef: AUTO_WORK_CHECK_MODE_REF });
+          // 8.2.4 gaps: a tainted session's pass (only at netGuard `on`) says so on its row
+          await b.auto({ hsid: s.hsid, tool: WORK_CHECK_TOOL, path: v.cwd, inputHash: hc.argvHash, modeRef: AUTO_WORK_CHECK_MODE_REF, ...(s.tainted === true ? { guarded: true as const } : {}) });
           auto = true;
         } catch {
           auto = false;

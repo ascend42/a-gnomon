@@ -3511,8 +3511,8 @@ export class SessionSupervisor {
     }
     // ^session-taint-clamp: a tainted session gets neither pass; the card says the read asks first (Luna 1b)
     // D7 (§5.1): the first-party Paradigm read pass comes back ONLY when the net guard is `on` (the Paradigm stdio
-    // server then has no network); outside reads and every other guard state keep the clamp. The plan's
-    // approval.auto{guarded:true} needs a contract move (approval.auto's field list): not written until it lands
+    // server then has no network); outside reads and every other guard state keep the clamp. Its row says
+    // approval.auto{guarded:true} (8.2.4 gaps)
     const guardedRead = s.taint !== null && ref === FIRST_PARTY_READ_MODE_REF && s.netGuard === 'on';
     const taintRead = s.taint !== null && ref !== null && !guardedRead;
     if (s.taint !== null && !guardedRead) ref = null;
@@ -3520,7 +3520,7 @@ export class SessionSupervisor {
     if (ref !== null && mayAuto(ref) && b && typeof b.auto === 'function') {
       let logged = false;
       try {
-        await b.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: plan.inputHash, modeRef: ref });
+        await b.auto({ hsid: s.hsid, tool: ev.toolName, inputHash: plan.inputHash, modeRef: ref, ...(guardedRead ? { guarded: true as const } : {}) });
         logged = true;
       } catch {
         logged = false;

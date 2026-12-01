@@ -714,8 +714,9 @@ export class ApprovalBroker {
    * started it ("/"; absent: the model's) and the callId its tool.brokered row carries too.
    */
   // TD-2026-11-29-483: hsid null = a kernel act no session asked for (the claude-binary repin auto-pass's notify row)
-  async auto(p: { hsid: string | null; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string }): Promise<void> {
-    await this.#o.log('approval.auto', { ...(p.hsid !== null ? { hsid: p.hsid } : {}), tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}) }, p.hsid !== null ? { session: p.hsid } : {});
+  // 8.2.4 gaps (D7): guarded:true = a tainted session's pass that applies only because its net guard is `on`
+  async auto(p: { hsid: string | null; tool: string; inputHash: string; modeRef: string; path?: string; author?: 'human'; callId?: string; guarded?: true }): Promise<void> {
+    await this.#o.log('approval.auto', { ...(p.hsid !== null ? { hsid: p.hsid } : {}), tool: p.tool, ...(p.path !== undefined ? { path: p.path } : {}), inputHash: p.inputHash, modeRef: p.modeRef, ...(p.author === 'human' ? { author: 'human' } : {}), ...(p.callId !== undefined ? { callId: p.callId } : {}), ...(p.guarded === true ? { guarded: true } : {}) }, p.hsid !== null ? { session: p.hsid } : {});
   }
 
   /**

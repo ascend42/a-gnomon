@@ -188,6 +188,8 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
     expect(await waitFor(() => r.answers().some((a) => a.id === 'req-pd'), 10_000)).toBe(true);
     expect(r.answers().find((a) => a.id === 'req-pd')!.behavior).toBe('allow');
     expect(r.of('approval.auto', s.hsid).filter((x) => x.payload.tool === 'mcp__paradigm__paradigm_status').map((x) => x.payload.modeRef)).toEqual(['mode:ask:first-party-read']);
+    // 8.2.4 gaps: the lifted pass's row says guarded:true
+    expect(r.of('approval.auto', s.hsid).filter((x) => x.payload.tool === 'mcp__paradigm__paradigm_status').map((x) => x.payload.guarded)).toEqual([true]);
     expect(await waitFor(() => r.pending('permission').length === 1)).toBe(true);
     expect(r.answers().some((a) => a.id === 'req-out')).toBe(false);
 

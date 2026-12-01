@@ -918,8 +918,8 @@ A running sandbox cannot be tightened and nested Seatbelt is refused, so a taint
 
 #### 3.4.8 Passes returned under the guard (8.2.4 D7, `^session-taint-clamp` amended; G-TNT-50, G-TNT-51)
 - Each lift applies only on a tainted session whose `netGuard === 'on'`, read in the same expression as the clamp; `arming`, `failed`, `unavailable` and win32 keep the 8.2.4 clamp.
-- **First-party Paradigm reads** (`mode:ask:first-party-read`) pass again; outside reads stay clamped. The plan's `approval.auto{guarded:true}` needs a contract move (approval.auto's field list) and is not written yet.
-- **Tier A `gnomon_check`**: the F1 steer and the auto pass accept a tainted session at `on` (`VerbSession.netGuard`); the check card's taint line drops `check` there.
+- **First-party Paradigm reads** (`mode:ask:first-party-read`) pass again, and the row says `approval.auto{guarded: true}`; outside reads stay clamped.
+- **Tier A `gnomon_check`**: the F1 steer and the auto pass accept a tainted session at `on` (`VerbSession.netGuard`), and a tainted session's pass row says `approval.auto{guarded: true}`; the check card's taint line drops `check` there.
 - **Unchanged:** tool-scope rules (H3), Always offered fresh, outside reads, steering-write cards, WebFetch always-ask, the outside-text choice and hold, and `gnomon_run` (always a card).
 - **Egress gaps closed:** a `gnomon_git_push` Always rule never matches a tainted session (RuleBook `ctx.tainted`); a mod-bridge tool whose mod holds network (a network tool, or required egress hosts; `BridgeTool.network`) skips the bridge auto pass and the rule pass on a tainted session and gets a card.
 - Falsifiers: **G-TNT-49** (plan 30) gnomon_run card, run and group kill; **G-TNT-50** (plan 38) the lifts only at `on`; **G-TNT-51** (plan 39) git.push and network mod tools on a tainted session.

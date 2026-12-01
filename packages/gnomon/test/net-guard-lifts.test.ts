@@ -43,7 +43,7 @@ function verb(rows: Array<{ kind: string; payload: Record<string, unknown> }>, a
     home: fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-lifts-home-')),
     userHome: () => os.homedir(),
     available: () => true,
-    broker: { raise: async () => ({ cardId: 'card:x' }) as never, decisionOf: async () => 'deny', auto: async (p: { modeRef: string }) => void autos.push(p.modeRef) } as never,
+    broker: { raise: async () => ({ cardId: 'card:x' }) as never, decisionOf: async () => 'deny', auto: async (p: { modeRef: string; guarded?: true }) => void autos.push(p.guarded ? `${p.modeRef}+guarded` : p.modeRef) } as never,
     run: async () => ({ exitCode: 0, timedOut: false, ms: 1, stdout: 'ok', stderr: '', profileHash: `sha256:${'c'.repeat(64)}` }),
   });
 }
@@ -65,12 +65,17 @@ describe('G-TNT-50: Tier A gnomon_check comes back on a tainted session only at 
     const v = verb(rows, autos);
     const on = await v.call('gnomon_check', { command: 'test' }, session(d, 'on'));
     expect(on.ok).toBe(true);
-    expect(autos).toEqual(['mode:auto-work:check']);
+    // 8.2.4 gaps: the tainted session's pass row says approval.auto{guarded:true}
+    expect(autos).toEqual(['mode:auto-work:check+guarded']);
     for (const g of ['arming', 'failed', 'unavailable', undefined] as const) {
       const r = await v.call('gnomon_check', { command: 'test' }, session(d, g));
       expect(r.text, String(g)).toBe('The human did not approve this check.');
     }
-    expect(autos).toEqual(['mode:auto-work:check']);
+    expect(autos).toEqual(['mode:auto-work:check+guarded']);
+    // an untainted session's pass carries no guarded flag
+    const clean = await v.call('gnomon_check', { command: 'test' }, session(d, undefined, false));
+    expect(clean.ok).toBe(true);
+    expect(autos).toEqual(['mode:auto-work:check+guarded', 'mode:auto-work:check']);
   });
 
   it("the check card's taint line drops `check` at `on` (taint no longer changes the card)", () => {
