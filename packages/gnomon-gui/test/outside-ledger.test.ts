@@ -95,7 +95,7 @@ describe('§4a the key and §4b the ledger', () => {
     const o = small({ intakes: 9, cards: 4, written: 5, steers: 2 });
     const g = ledgerGroup(o, { full, showAll: false, loading: false, local: false, runMode: 'auto-work', choiceSeen: { choice: 'continue', via: 'prompt', at: AT2 }, noChoice: false });
     expect(g[0]).toMatchObject({ kind: 'intake', time: HM, noun: 'web page', source: 'docs.stripe.com', via: '' });
-    expect(g.find((l) => l.kind === 'more')).toMatchObject({ more: 6, open: false });
+    expect(g.find((l) => l.kind === 'more')).toMatchObject({ more: 8, open: false });
     const lines = Object.fromEntries(g.filter((l) => l.kind === 'line').map((l) => [(l as { label: string }).label, (l as { value: string }).value]));
     expect(lines).toEqual({ asks: 'checks in auto-work · reads outside this folder', Always: 'Touch ID or your password', cards: '4 changed · 2 reads, 1 check, 1 Always', written: 'src/a.ts, src/b.ts, src/c.ts and 2 more', steers: 'CLAUDE.md · 1 lore entry', choice: `continued ${HM2} · by you` });
     const all = ledgerGroup(o, { full, showAll: true, loading: false, local: false, runMode: 'manual', choiceSeen: null, noChoice: false });

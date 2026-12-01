@@ -381,9 +381,9 @@ export function ledgerGroup(o: OutsideSmall, x: LedgerOpts): LedgerLine[] {
     return { kind: 'intake', index, time, noun, source: s.shown, sourceTitle: s.title, via: sub, name: `${noun} ${s.shown}${time ? ` at ${time}` : ''}, show what came in`, at: v.at };
   });
   const total = Math.max(o.intakes, x.full?.count ?? 0, o.first.length);
-  if (total > 3) {
+  if (total > Math.min(3, rows.length) && (total > 3 || rows.length < total)) {
     const open = x.showAll && !!x.full;
-    out.push({ kind: 'more', more: total - 3, open, busy: x.loading });
+    out.push({ kind: 'more', more: Math.max(0, total - rows.length), open, busy: x.loading });
   }
   const asks: string[] = [];
   if (!x.local) {
