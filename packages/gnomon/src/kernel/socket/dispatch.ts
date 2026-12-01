@@ -487,6 +487,12 @@ export interface HumanRequestPort {
   sessionReset?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; decide: Parameters<ApprovalPort['approve']>[0] }, payload: unknown) => Promise<unknown>;
   /** #session-reset (Luna A1, ^session-reset-gate): request.session.back{hsid} — Back from the reset review; no presence (it narrows) */
   sessionBack?: (asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown) => Promise<unknown>;
+  /**
+   * #file-review (8.2.4 D6, ^file-review-gate): request.file.marks{repo?} (the live marks with diffs), request.file.review
+   * {items, shownHash} and request.paradigm.review{items} (one cached-presence press bound to the list). Human on gui or
+   * device only. Dispatcher-only.
+   */
+  fileReview?: (kind: 'request.file.marks' | 'request.file.review' | 'request.paradigm.review', asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; decide: Parameters<ApprovalPort['approve']>[0] }, payload: unknown) => Promise<unknown>;
   sessionNames?: {
     rename(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
     namesFor(principal: string): Array<{ hsid: string; name: string }>;
@@ -1135,6 +1141,17 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.sessionBack({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.2.4 D6 (#file-review, ^file-review-gate): the live marks, and the human's review of them (gui/device human only)
+      if ((pa?.kind === 'request.file.marks' || pa?.kind === 'request.file.review' || pa?.kind === 'request.paradigm.review') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.fileReview) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          const decide = { connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), isLive: () => !ctx.closed && conns.get(s.connId) === s };
+          return await o.requests.fileReview(pa.kind, { connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, decide }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

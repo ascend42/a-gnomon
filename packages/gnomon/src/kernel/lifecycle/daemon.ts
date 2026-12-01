@@ -176,6 +176,7 @@ import { taintedUuidsOf } from '../supervisor/taint.js';
 import { foldOutside } from '../supervisor/intake.js';
 import { sessionOutsideRequest } from '../supervisor/outside-request.js';
 import { MARK_WATCH_KINDS } from '../supervisor/mark-watch.js';
+import { checkpointMarks, fileMarksRequest, fileReviewRequest, paradigmReviewRequest, type FileReviewDeps } from '../supervisor/file-review.js';
 import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionBackRequest, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
 import { REWIND_SINCE_KINDS, sessionRewindRequest } from '../supervisor/rewind.js';
 import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
@@ -1972,6 +1973,17 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),
         live: (hsid) => supervisor.resetStateOf(hsid),
         rows: () => kernelRows(RESET_FOLD_KINDS),
+        // #file-review (§4d): the checkpoint review's per-file ticks; Restart writes file.reviewed under the same card
+        marks: {
+          list: (root) => checkpointMarks(supervisor.marks, root),
+          review: async (items, by, cardId, shownHash, connId) => {
+            for (const it of items) {
+              const p = { repo: it.repo, root: it.root, path: it.path, postHash: it.postHash, by, cardId, shownHash };
+              await log.append({ kind: 'file.reviewed', principal: kernelPrincipal, payload: p, connId });
+              supervisor.marks.apply('file.reviewed', p);
+            }
+          },
+        },
         readDraft: (hsid) => readDraft(path.join(home, 'sessions', hsidShortOf(hsid))),
         claudeProjectsDir: path.join(seams.supervisor?.userHome ?? osUserHome(), '.claude', 'projects'),
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
@@ -1994,6 +2006,24 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
           spawn: (principal, r) => supervisor.rewindSpawn(principal, r),
         }, a, p),
       }, asker, payload),
+      // 8.2.4 D6 (#file-review, ^file-review-gate): the live marks with diffs, and the human's batch review (one press, F6)
+      fileReview: (kind: 'request.file.marks' | 'request.file.review' | 'request.paradigm.review', asker: Parameters<typeof fileReviewRequest>[1], payload: unknown) => {
+        const deps: FileReviewDeps = {
+          marks: supervisor.marks,
+          append: (k, p, ids) => log.append({ kind: k, principal: kernelPrincipal, payload: { ...p }, ...(ids.session ? { session: ids.session } : {}), connId: ids.connId }).then(() => undefined),
+          confirm: async (decide, c) => {
+            const card = await broker.raise({ kind: 'session-reset', requestedBy: c.requestedBy, attended: true, handOnly: true, detail: { op: c.op, shownHash: c.shownHash, by: 'you' }, lines: c.lines, decisions: ['allow', 'deny'] as never });
+            try {
+              await broker.approve(decide as Parameters<typeof broker.approve>[0], { cardId: card.cardId, decision: 'allow' });
+            } catch (err) {
+              await broker.expire(card.cardId, 'refused').catch(() => false);
+              throw err;
+            }
+            return { cardId: card.cardId };
+          },
+        };
+        return kind === 'request.file.marks' ? fileMarksRequest(deps, asker, payload) : kind === 'request.file.review' ? fileReviewRequest(deps, asker, payload) : paradigmReviewRequest(deps, asker, payload);
+      },
       // #session-reset (Luna A1): Back from the reset review; narrows only, so no presence (request.session.back)
       sessionBack: (asker: Parameters<typeof sessionBackRequest>[1], payload: unknown) => sessionBackRequest({
         ownerOf: (hsid) => supervisor.ownerOf(hsid) ?? sessionNames.ownerOf(hsid),

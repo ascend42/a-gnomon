@@ -32,6 +32,7 @@ import { HARDENED_GIT_FLAGS } from '../git/scratch.js';
 import { execTool, gitPath, localGitEnv, type Exec } from '../git/verb-exec.js';
 import { buildCheckpointFacts, composeSeed, notesEdited, reviewNotes, validateCheckpointNotes, CHECKPOINT_WAIT_MS, type CheckpointFacts, type CheckpointNotes, type CheckpointSection, type DiffStatInput, type HumanTurnInput, type SteeringInput, type TodoInput } from './checkpoint.js';
 import { paradigmSteers, steeringPath } from './intake-sources.js';
+import { seedHashWithTicks } from './file-review.js';
 
 /** The one-shot kernel verb (kernel-mcp, server `gnomon`). */
 export const CHECKPOINT_TOOL = 'gnomon_checkpoint';
@@ -501,14 +502,24 @@ export interface SessionResetDeps {
   spawn(principal: string, r: { fromHsid: string; fold: ResetFold; seed: string; seedHash: string }): Promise<{ hsid: string }>;
   /** carry the old session's human name to the new one (no name: nothing) */
   carryName?(asker: ResetAsker, fromHsid: string, toHsid: string): Promise<void>;
+  /**
+   * #file-review (§4d): the live marks under the reset session's root (the review's per-file ticks) and the writer of
+   * file.reviewed for the ticked ones (under the same card). Absent ⇒ no ticks are offered or accepted.
+   */
+  marks?: {
+    list(root: string): Array<{ repo: string; root: string; path: string; postHash: string | null }>;
+    review(items: ReadonlyArray<{ repo: string; root: string; path: string; postHash: string }>, by: string, cardId: string, shownHash: string, connId: string): Promise<void>;
+  };
   /** #session-rewind (C7): request.session.reset{via:'rewind'} (rewind.ts sessionRewindRequest); absent ⇒ UNSUPPORTED */
   rewind?(asker: ResetAsker, p: { hsid: string; shownHash?: string }): Promise<Record<string, unknown>>;
 }
 
-const RESET_KEYS = ['hsid', 'via', 'notes', 'include', 'shownHash'];
+const RESET_KEYS = ['hsid', 'via', 'notes', 'include', 'shownHash', 'reviewed'];
 const SEED_HASH = /^sha256:[0-9a-f]{64}$/;
 
-function parseResetPayload(payload: unknown): { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } {
+type ReviewTick = { repo: string; root: string; path: string; postHash: string };
+
+function parseResetPayload(payload: unknown): { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string; reviewed?: ReviewTick[] } {
   if (!isObj(payload)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset takes {hsid, via, notes?, include?, shownHash?}');
   const extra = Object.keys(payload).filter((k) => !RESET_KEYS.includes(k));
   if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.session.reset takes {hsid, via, notes?, include?, shownHash?} (unknown: ${extra.slice(0, 4).join(', ')})`);
@@ -517,7 +528,14 @@ function parseResetPayload(payload: unknown): { hsid: string; via: 'rewind' | 'c
   if (via !== 'checkpoint' && via !== 'rewind') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset needs via \'checkpoint\' or \'rewind\'', { field: 'via' });
   // #session-rewind: a rewind carries no notes or include (its shownHash binds the since list shown)
   if (via === 'rewind' && (payload.notes !== undefined || payload.include !== undefined)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'a rewind carries no notes or include', { field: 'via' });
-  const out: { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string } = { hsid, via };
+  const out: { hsid: string; via: 'rewind' | 'checkpoint'; notes?: CheckpointNotes; include?: CheckpointSection[]; shownHash?: string; reviewed?: ReviewTick[] } = { hsid, via };
+  // #file-review (§4d): the per-file `reviewed` ticks of the checkpoint review (a rewind gets no automatic reviews)
+  if (payload.reviewed !== undefined) {
+    const r = payload.reviewed;
+    const ok = (t: unknown): t is ReviewTick => isObj(t) && Object.keys(t).length === 4 && typeof t.repo === 'string' && typeof t.root === 'string' && typeof t.path === 'string' && typeof t.postHash === 'string' && SEED_HASH.test(t.postHash);
+    if (via !== 'checkpoint' || !Array.isArray(r) || r.length > 256 || !r.every(ok)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.session.reset{reviewed} is a checkpoint\'s list of {repo, root, path, postHash}', { field: 'reviewed' });
+    out.reviewed = r;
+  }
   if (payload.notes !== undefined) {
     // empty notes are allowed here (the seed then says "(no notes)"); the row leaves them out
     const empty = isObj(payload.notes) && Object.keys(payload.notes).length === 0;
@@ -577,7 +595,19 @@ export async function sessionResetRequest(d: SessionResetDeps, asker: ResetAsker
   const root = fold.open.worktree ?? fold.open.cwd;
   const git = await (d.git ?? gitFacts)(root, fold.headAt ?? fold.anchorHead);
   const { review, facts } = checkpointReview({ fold, git, phase, ...(live?.startedAt ? { startedAt: live.startedAt } : {}), draft, ...(p.notes ? { notes: p.notes } : {}), ...(p.include ? { include: p.include } : {}), ...(live?.todos ? { liveTodos: live.todos } : {}), repoRoot: root });
-  if (p.shownHash === undefined) return { ...review };
+  // #file-review (§4d): the files the tainted session wrote, each with a `reviewed` tick; the ticked items fold into seedHash
+  const fileMarks = d.marks?.list(root) ?? [];
+  const ticks = p.reviewed ?? [];
+  if (ticks.length && !d.marks) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'no files to mark reviewed here', { field: 'reviewed' });
+  for (const t of ticks) {
+    const m = fileMarks.find((x) => x.repo === t.repo && x.root === t.root && x.path === t.path);
+    if (!m) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `not a live mark: ${t.path}`, { why: 'not-live', path: t.path });
+    if (m.postHash !== t.postHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', `Not restarted: ${t.path} changed since it was shown`, { why: 'changed-since-shown', path: t.path });
+  }
+  review.seedHash = seedHashWithTicks(review.seedHash, ticks);
+  const ticked = new Set(ticks.map((t) => `${t.repo}\u0000${t.root}\u0000${t.path}`));
+  const markRows = fileMarks.map((m) => ({ ...m, reviewed: ticked.has(`${m.repo}\u0000${m.root}\u0000${m.path}`) }));
+  if (p.shownHash === undefined) return { ...review, ...(d.marks ? { marks: markRows } : {}) };
   // the commit: Restart waits for Claude's notes (Luna §6 progress state)
   if (phase === 'writing') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'Restart waits for Claude\'s notes', { why: 'waiting-for-notes' });
   if (review.seedHash !== p.shownHash) throw new RpcRefusal('CAS_LOST', 'seed-changed', 'Not restarted: what you see changed before Gnomon sent it', { seedHash: review.seedHash });
@@ -590,7 +620,9 @@ export async function sessionResetRequest(d: SessionResetDeps, asker: ResetAsker
     'a new session starts from what you kept · this session stops when it starts · the outside text stays out',
     `${facts.messages.length} of your messages · ${facts.files.length + facts.filesMore} files changed · ${review.flagged} passages flagged`,
   ];
-  await d.confirm(asker.decide, { hsid: p.hsid, seedHash: review.seedHash, lines, requestedBy: asker.principal });
+  const { cardId } = await d.confirm(asker.decide, { hsid: p.hsid, seedHash: review.seedHash, lines, requestedBy: asker.principal });
+  // §4d: Restart commits file.reviewed for the ticked rows under the same presence card
+  if (ticks.length && d.marks) await d.marks.review(ticks, asker.principal, cardId, review.seedHash, asker.connId);
   await d.append('checkpoint.reviewed', { hsid: p.hsid, seedHash: review.seedHash, edited: notesEdited(draft, review.notes), flagged: review.flagged }, { session: p.hsid, connId: asker.connId });
   const to = await d.spawn(asker.principal, { fromHsid: p.hsid, fold, seed: review.seed, seedHash: review.seedHash });
   await d.carryName?.(asker, p.hsid, to.hsid).catch(() => undefined);

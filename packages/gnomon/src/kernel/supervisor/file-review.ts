@@ -1,0 +1,214 @@
+/**
+ * @symbol #file-review
+ * @symbol #file-marks
+ * Gnomon taint arc D6 §4c (arky-d4-plan; decision F6, batch review): `^file-review-gate`. The human reviews the files
+ * (and Paradigm entries) tainted sessions wrote, to retire their marks.
+ *
+ *   request.file.marks{repo?}            the live marks: path, root, writer and time, the file's current hash, and its
+ *                                        diff against the writer's anchor HEAD (untracked or no anchor: the whole
+ *                                        file), computed from git now (no content copy is stored); plus the live
+ *                                        Paradigm writes (id'd, and id-unknown under the writer's hsid) and the
+ *                                        shownHash of exactly this list
+ *   request.file.review{items, shownHash} human on gui or device, cached presence (one card bound to the list, F6).
+ *                                        Each file is re-hashed: one that differs from its postHash is refused
+ *                                        changed-since-shown; the list's diffs are recomputed and must give shownHash.
+ *                                        Then one file.reviewed{repo, root, path, postHash, by, cardId, shownHash} each.
+ *   request.paradigm.review{items}       the same gate; one paradigm.reviewed{repo, op, id, by, cardId} each (an
+ *                                        id-unknown write is named by its writer's hsid)
+ *
+ * Agents, peers, voice and loops: FORBIDDEN (Aegis requirement 6). The kernel writes the request row before the effect.
+ */
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { validateKindPayload } from '@a-company/gnomon-contracts';
+import { RpcRefusal } from '../socket/rpc.js';
+import type { LiveMark } from './file-marks.js';
+import { sweepGitEnv } from './git-sweep.js';
+import type { MarkWatch } from './mark-watch.js';
+
+/** A diff shown to the human is cut past this many code units (the cut is part of what shownHash binds). */
+export const REVIEW_DIFF_CAP = 256 * 1024;
+const REVIEW_GIT_TIMEOUT_MS = 30_000;
+
+export interface ReviewAsker {
+  connId: string;
+  principal: string | undefined;
+  principalClass: string;
+  credential: string | undefined;
+  /** the connection's broker context: the one press on the review card is decided with it */
+  decide: unknown;
+}
+
+export interface FileReviewDeps {
+  marks: MarkWatch;
+  append(kind: string, payload: Record<string, unknown>, ids: { session?: string; connId: string }): Promise<void>;
+  /** raise the review card bound to shownHash and decide it with the asker's press (throws when refused) */
+  confirm(decide: unknown, card: { shownHash: string; lines: string[]; requestedBy: string; op: 'file-review' | 'paradigm-review' }): Promise<{ cardId: string }>;
+  /** seam: the diff of one mark (tests) */
+  diffOf?(m: { root: string | null; rel: string; hsid: string; repo: string }): Promise<string>;
+}
+
+export interface ShownFile {
+  repo: string;
+  root: string | null;
+  path: string;
+  /** the file's current hash (what the diff shows); the review binds it */
+  postHash: string | null;
+  /** the latest tainted write's hash */
+  markHash: string;
+  hsid: string;
+  at: string;
+  lastAt: string;
+  diff: string;
+  untracked: boolean;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const sha = (s: string | Buffer): string => `sha256:${createHash('sha256').update(s).digest('hex')}`;
+
+function human(asker: Omit<ReviewAsker, 'decide'>, kind: string): string {
+  if (asker.principalClass !== 'human' || (asker.credential !== 'gui' && asker.credential !== 'device') || !asker.principal) {
+    throw new RpcRefusal('FORBIDDEN', 'matrix', `${kind} is the human's, on a gui or device connection`);
+  }
+  return asker.principal;
+}
+
+function git(root: string, args: readonly string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile('git', [...args], { cwd: root, env: sweepGitEnv(), timeout: REVIEW_GIT_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (err, out) => resolve(err ? null : String(out)));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/** The mark's diff against the writer's anchor HEAD; untracked there (or no anchor, or a memory dir): the whole file. */
+async function defaultDiff(marks: MarkWatch, m: { root: string | null; rel: string; hsid: string; repo: string }): Promise<{ diff: string; untracked: boolean }> {
+  const cut = (s: string): string => (s.length > REVIEW_DIFF_CAP ? `${s.slice(0, REVIEW_DIFF_CAP)}\n… (cut)` : s);
+  if (m.root === null) return { diff: '', untracked: true };
+  const abs = path.join(m.root, ...m.rel.split('/'));
+  const head = m.repo.startsWith('memory:') ? null : marks.anchorOf(m.hsid);
+  if (head !== null) {
+    const known = await git(m.root, ['cat-file', '-e', `${head}:./${m.rel}`]);
+    if (known !== null) {
+      const d = await git(m.root, ['diff', '--no-ext-diff', '--no-color', '--no-textconv', head, '--', `./${m.rel}`]);
+      if (d !== null) return { diff: cut(d), untracked: false };
+    }
+  }
+  try {
+    return { diff: cut(fs.readFileSync(abs, 'utf8')), untracked: true };
+  } catch {
+    return { diff: '', untracked: true };
+  }
+}
+
+/** shownHash: sha256 of the canonical list (each item's repo, root, path, postHash and its diff as rendered). */
+export function shownHashOf(items: ReadonlyArray<{ repo: string; root: string | null; path: string; postHash: string | null; diff: string }>): string {
+  const rows = items.map((i) => [i.repo, i.root, i.path, i.postHash, i.diff] as const).sort((a, b) => (`${a[0]}\u0000${a[1]}\u0000${a[2]}` < `${b[0]}\u0000${b[1]}\u0000${b[2]}` ? -1 : 1));
+  return sha(JSON.stringify(rows));
+}
+
+async function shownOf(d: FileReviewDeps, m: LiveMark): Promise<ShownFile> {
+  const abs = m.root !== null ? path.join(m.root, ...m.rel.split('/')) : null;
+  const postHash = abs ? d.marks.hashFile(abs) : null;
+  const df = d.diffOf ? { diff: await d.diffOf({ root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo }), untracked: false } : await defaultDiff(d.marks, { root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo });
+  return { repo: m.repo, root: m.root, path: m.rel, postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: df.diff, untracked: df.untracked };
+}
+
+/** ^file-review-gate: request.file.marks{repo?} — the live marks with their diffs, and the hash that binds the list. */
+export async function fileMarksRequest(d: FileReviewDeps, asker: Omit<ReviewAsker, 'decide'>, payload: unknown): Promise<Record<string, unknown>> {
+  human(asker, 'request.file.marks');
+  const p = payload === undefined || payload === null ? {} : payload;
+  if (!isObj(p)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.file.marks takes {repo?}');
+  const row = { ...(p.repo !== undefined ? { repo: p.repo } : {}) };
+  const errs = validateKindPayload('request.file.marks', { ...p });
+  if (errs.length || Object.keys(p).some((k) => k !== 'repo')) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.file.marks takes {repo?}${errs.length ? `: ${errs.slice(0, 2).join('; ')}` : ''}`);
+  await d.append('request.file.marks', row, { connId: asker.connId });
+  const repo = typeof p.repo === 'string' ? p.repo : undefined;
+  const files: ShownFile[] = [];
+  for (const m of d.marks.list(repo)) files.push(await shownOf(d, m));
+  const paradigm = d.marks.paradigmList(repo);
+  return { files, paradigm, shownHash: shownHashOf(files) };
+}
+
+/** ^file-review-gate: request.file.review{items, shownHash} — the human reviewed exactly these files as shown. */
+export async function fileReviewRequest(d: FileReviewDeps, asker: ReviewAsker, payload: unknown): Promise<Record<string, unknown>> {
+  const by = human(asker, 'request.file.review');
+  if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items' && k !== 'shownHash') || !Array.isArray(payload.items) || typeof payload.shownHash !== 'string') {
+    throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.file.review takes {items, shownHash}');
+  }
+  const row = { items: payload.items, shownHash: payload.shownHash };
+  const errs = validateKindPayload('request.file.review', row);
+  if (errs.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.file.review: ${errs.slice(0, 3).join('; ')}`);
+  const items = payload.items as Array<{ repo: string; root: string; path: string; postHash: string }>;
+  // each item is a live mark, and the file is still what was shown (the kernel re-hashes it now)
+  const shown: ShownFile[] = [];
+  for (const it of items) {
+    const m = d.marks.list(it.repo).find((x) => x.rel === it.path && x.root === it.root);
+    if (!m) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `not a live mark: ${it.path}`, { why: 'not-live', path: it.path });
+    const s = await shownOf(d, m);
+    if (s.postHash !== it.postHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', `Not reviewed: ${it.path} changed since it was shown`, { why: 'changed-since-shown', path: it.path });
+    shown.push(s);
+  }
+  if (shownHashOf(shown) !== payload.shownHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', 'Not reviewed: what you see changed before Gnomon recorded it', { why: 'changed-since-shown' });
+  await d.append('request.file.review', row, { connId: asker.connId });
+  const lines = [
+    items.length === 1 ? `Mark ${items[0]!.path} reviewed` : `Mark ${items.length} files reviewed`,
+    'files written after outside text · reading them no longer brings the outside text back',
+  ];
+  const { cardId } = await d.confirm(asker.decide, { shownHash: payload.shownHash, lines, requestedBy: by, op: 'file-review' });
+  for (const it of items) {
+    const p = { repo: it.repo, root: it.root, path: it.path, postHash: it.postHash, by, cardId, shownHash: payload.shownHash };
+    await d.append('file.reviewed', p, { connId: asker.connId });
+    d.marks.apply('file.reviewed', p);
+  }
+  return { reviewed: items.length, cardId, shownHash: payload.shownHash };
+}
+
+/** ^file-review-gate: request.paradigm.review{items} — Paradigm entries (an id-unknown write: id = its writer's hsid). */
+export async function paradigmReviewRequest(d: FileReviewDeps, asker: ReviewAsker, payload: unknown): Promise<Record<string, unknown>> {
+  const by = human(asker, 'request.paradigm.review');
+  if (!isObj(payload) || Object.keys(payload).some((k) => k !== 'items') || !Array.isArray(payload.items)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.paradigm.review takes {items}');
+  const row = { items: payload.items };
+  const errs = validateKindPayload('request.paradigm.review', row);
+  if (errs.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.paradigm.review: ${errs.slice(0, 3).join('; ')}`);
+  const items = payload.items as Array<{ repo: string; op: string; id: string }>;
+  const live = d.marks.paradigmList();
+  for (const it of items) {
+    if (!live.some((w) => w.op === it.op && w.id === it.id)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `not a live Paradigm mark: ${it.id}`, { why: 'not-live', id: it.id });
+  }
+  await d.append('request.paradigm.review', row, { connId: asker.connId });
+  const shownHash = sha(JSON.stringify(items.map((i) => [i.repo, i.op, i.id]).sort()));
+  const lines = [items.length === 1 ? `Mark ${items[0]!.id} reviewed` : `Mark ${items.length} Paradigm entries reviewed`, 'entries written after outside text · reading them no longer brings the outside text back'];
+  const { cardId } = await d.confirm(asker.decide, { shownHash, lines, requestedBy: by, op: 'paradigm-review' });
+  for (const it of items) {
+    const p = { repo: it.repo, op: it.op, id: it.id, by, cardId };
+    await d.append('paradigm.reviewed', p, { connId: asker.connId });
+    d.marks.apply('paradigm.reviewed', p);
+  }
+  return { reviewed: items.length, cardId };
+}
+
+/**
+ * §4d: the checkpoint review's per-file ticks. The live marks under the reset session's root (the review view's rows),
+ * and the ticked items folded into the seed hash (so the one press binds the seed AND the ticks).
+ */
+export function checkpointMarks(marks: MarkWatch, root: string): Array<{ repo: string; root: string; path: string; postHash: string | null }> {
+  let real = root;
+  try {
+    real = fs.realpathSync(root);
+  } catch {
+    /* the root as given */
+  }
+  return marks.list().filter((m) => m.root === real).map((m) => ({ repo: m.repo, root: real, path: m.rel, postHash: marks.hashFile(path.join(real, ...m.rel.split('/'))) }));
+}
+
+/** seedHash with the reviewed ticks folded in (no ticks ⇒ the seed hash unchanged). */
+export function seedHashWithTicks(seedHash: string, ticks: ReadonlyArray<{ repo: string; root: string; path: string; postHash: string }>): string {
+  if (ticks.length === 0) return seedHash;
+  const rows = ticks.map((t) => [t.repo, t.root, t.path, t.postHash]).sort();
+  return sha(JSON.stringify([seedHash, rows]));
+}
