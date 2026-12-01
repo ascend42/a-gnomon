@@ -8,8 +8,10 @@
  *   pure     parseStatusZ (`git status -z --porcelain=v1 -uall`), parseNameOnlyZ (`git diff --name-only -z`),
  *            underPrefix (repo-top paths → root-relative), sweepDiff (baseline map vs current map → the new writes
  *            and the next baseline)
- *   impure   gitSweepPaths(root, {anchorHead?}) runs git with execFile (cwd = root) and hashPaths reads the files.
- *            They never kill or signal anything: no timeout, no kill. git runs with the anchored command-scope config
+ *   impure   gitSweepPaths(root, {anchorHead?, timeoutMs?}) runs git with execFile (cwd = root) and hashPaths reads the
+ *            files. Addendum 2: with `timeoutMs` (the kernel passes SWEEP_GIT_TIMEOUT_MS) a git the kernel spawned itself
+ *            past the bound is killed (execFile's own child, nothing else) and the sweep is 'timeout': the caller writes
+ *            no rows and records sweep-timeout. Nothing else is ever signalled. git runs with the anchored command-scope config
  *            (#shell-readonly ANCHOR_GIT_CONFIG: no fsmonitor, hooks, pager or credential helper) and
  *            GIT_OPTIONAL_LOCKS=0 (status takes no index lock).
  *
@@ -105,15 +107,30 @@ export function sweepGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return env;
 }
 
-/** Run git in `root`; resolves its stdout, or null on any failure. No timeout and no kill: git ends on its own. */
-export function runGit(root: string, args: readonly string[], env: NodeJS.ProcessEnv = sweepGitEnv()): Promise<string | null> {
+/** Addendum 2: the sweep's bound on one git call (the git child the kernel spawned is killed past it). */
+export const SWEEP_GIT_TIMEOUT_MS = 30_000;
+
+/** A git call's outcome: its stdout, a timeout (its own child killed), or null on any other failure. */
+export type GitOut = string | null | { timeout: true };
+
+/** Run git in `root`. Without `timeoutMs` git ends on its own; with it, ONLY this git child is killed past the bound. */
+export function runGitBounded(root: string, args: readonly string[], env: NodeJS.ProcessEnv = sweepGitEnv(), timeoutMs?: number): Promise<GitOut> {
   return new Promise((resolve) => {
     try {
-      execFile('git', [...args], { cwd: root, env, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, (err, out) => resolve(err ? null : String(out)));
+      execFile('git', [...args], { cwd: root, env, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'utf8', ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' as const } : {}) }, (err, out) => {
+        if (err && timeoutMs && (err as { killed?: boolean }).killed === true) resolve({ timeout: true });
+        else resolve(err ? null : String(out));
+      });
     } catch {
       resolve(null);
     }
   });
+}
+
+/** Run git in `root`; resolves its stdout, or null on any failure. No timeout and no kill: git ends on its own. */
+export async function runGit(root: string, args: readonly string[], env: NodeJS.ProcessEnv = sweepGitEnv()): Promise<string | null> {
+  const r = await runGitBounded(root, args, env);
+  return typeof r === 'string' ? r : null;
 }
 
 /**
@@ -121,17 +138,20 @@ export function runGit(root: string, args: readonly string[], env: NodeJS.Proces
  * not ignored ones), plus, given the anchor HEAD, `git diff --name-only -z <anchor>` (content the session committed
  * since the anchor). null when git fails (the caller treats the sweep as not done).
  */
-export async function gitSweepPaths(root: string, o: { anchorHead?: string | null; env?: NodeJS.ProcessEnv } = {}): Promise<string[] | null> {
+export async function gitSweepPaths(root: string, o: { anchorHead?: string | null; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<string[] | null | 'timeout'> {
   const env = o.env ?? sweepGitEnv();
   const [status, prefix] = await Promise.all([
-    runGit(root, ['-c', 'core.quotepath=off', 'status', '-z', '--porcelain=v1', '-uall'], env),
-    runGit(root, ['rev-parse', '--show-prefix'], env),
+    runGitBounded(root, ['-c', 'core.quotepath=off', 'status', '-z', '--porcelain=v1', '-uall'], env, o.timeoutMs),
+    runGitBounded(root, ['rev-parse', '--show-prefix'], env, o.timeoutMs),
   ]);
+  if (typeof status === 'object' && status !== null) return 'timeout';
+  if (typeof prefix === 'object' && prefix !== null) return 'timeout';
   if (status === null || prefix === null) return null;
   const pre = prefix.trim();
   const out = new Set(underPrefix(statusPaths(parseStatusZ(status)), pre));
   if (o.anchorHead && /^[0-9a-f]{40,64}$/.test(o.anchorHead)) {
-    const committed = await runGit(root, ['diff', '--name-only', '--no-renames', '-z', o.anchorHead, '--'], env);
+    const committed = await runGitBounded(root, ['diff', '--name-only', '--no-renames', '-z', o.anchorHead, '--'], env, o.timeoutMs);
+    if (typeof committed === 'object' && committed !== null) return 'timeout';
     if (committed === null) return null;
     for (const p of underPrefix(parseNameOnlyZ(committed), pre)) out.add(p);
   }

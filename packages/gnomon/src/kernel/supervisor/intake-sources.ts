@@ -32,12 +32,13 @@ export function causeOfSrc(src: IntakeSrc): TaintCause {
     case 'bash': return 'bash-network';
     case 'skill': return 'plugin-skill';
     case 'peer': return 'peer-handoff';
+    case 'file': return 'inherited-file';
   }
 }
 
 /** The tool a held source's intake row names when only the source is left (an evicted id). */
 export function toolOfSrc(src: IntakeSrc): string {
-  return src.kind === 'bash' ? 'Bash' : src.kind === 'skill' ? 'Skill' : src.kind === 'mcp' ? `mcp__${src.server}__${src.tool}` : src.kind === 'search' ? 'WebSearch' : 'WebFetch';
+  return src.kind === 'file' ? (src.via === 'paradigm' || src.via === 'context' ? 'Read' : src.via) : src.kind === 'bash' ? 'Bash' : src.kind === 'skill' ? 'Skill' : src.kind === 'mcp' ? `mcp__${src.server}__${src.tool}` : src.kind === 'search' ? 'WebSearch' : 'WebFetch';
 }
 
 /** bash-network's source: the class and the host when #net-class saw a plain one. */

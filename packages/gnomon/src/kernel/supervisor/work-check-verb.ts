@@ -513,7 +513,15 @@ const shortOf = (hsid: string): string => hsid.replace(/[^A-Za-z0-9_-]/g, '').sl
  * Luna 3a: the contained-check card. Title, the k-line, then the kernel's why-it-asks line; a tainted session's card
  * carries the taint line (#session-taint 1b) instead of a why line. `paused` is the suspension's paths, or null.
  */
-export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
+export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard' | 'unreviewed'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
+  const lines = checkCardLines0(s, shown, relCwd, paused);
+  // #file-marks (F8): in a repo with unreviewed code marks the card says so (the check itself stays contained)
+  const n = s.unreviewed ?? 0;
+  if (n > 0) lines.splice(1, 0, n === 1 ? '1 file written after outside text isn\'t reviewed' : `${n} files written after outside text aren't reviewed`);
+  return lines;
+}
+
+function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
   const title = `Allow contained check ${shown.slice(0, 400)}`;
   const kLine = `contained: no network, can't change protected files · in ${relCwd}`;
   // D7 (§5.2): under the guard taint no longer changes a check card, so the line drops `check`

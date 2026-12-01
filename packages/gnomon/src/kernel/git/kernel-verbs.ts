@@ -72,6 +72,8 @@ export interface VerbSession {
    * auto pass come back ONLY at `on`; every other state (absent included) keeps the clamp.
    */
   netGuard?: 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
+  /** #file-marks (F8): the repo's live marks on non-doc files (the check card's kernel line); absent or 0 ⇒ none */
+  unreviewed?: number;
   /** Aegis M2: this session's profile carries the kernel-worktree denies (darwin kernelWorktrees); else no worktree verb */
   worktreesGuarded: boolean;
   /** slice C1 (Aegis H1): a local-model session's brokered call: no Always rule, no auto pass, always the verb's card */

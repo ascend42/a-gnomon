@@ -185,6 +185,31 @@ export function todosOfInput(input: unknown): Array<{ content: string; status: s
   return input.todos.filter((t): t is Record<string, unknown> => isObj(t) && typeof t.content === 'string').map((t) => ({ content: t.content as string, status: typeof t.status === 'string' ? t.status : 'pending' }));
 }
 
+/** One Claude Code task (TaskCreate / TaskUpdate, 2.1.333): its id (Claude numbers them 1, 2, … in creation order). */
+export interface TaskItem { id: string; content: string; status: string }
+
+/**
+ * Claude Code 2.1.333 has no TodoWrite: TaskCreate{subject, description?} adds a pending task (the next number) and
+ * TaskUpdate{taskId, status?, subject?} changes one (`deleted` removes it). The list that results, or null when the
+ * input names nothing usable. Pure.
+ */
+export function tasksOfToolUse(prev: readonly TaskItem[], name: string, input: unknown): TaskItem[] | null {
+  if (!isObj(input)) return null;
+  if (name === 'TaskCreate') {
+    const subject = typeof input.subject === 'string' && input.subject ? input.subject : typeof input.description === 'string' && input.description ? input.description : null;
+    if (subject === null) return null;
+    const id = String(prev.reduce((n, t) => Math.max(n, Number(t.id) || 0), 0) + 1);
+    return [...prev, { id, content: subject, status: 'pending' }];
+  }
+  if (name === 'TaskUpdate') {
+    const id = typeof input.taskId === 'string' ? input.taskId : typeof input.taskId === 'number' ? String(input.taskId) : null;
+    if (id === null || !prev.some((t) => t.id === id)) return null;
+    if (input.status === 'deleted') return prev.filter((t) => t.id !== id);
+    return prev.map((t) => (t.id === id ? { ...t, ...(typeof input.status === 'string' ? { status: input.status } : {}), ...(typeof input.subject === 'string' && input.subject ? { content: input.subject } : {}) } : t));
+  }
+  return null;
+}
+
 /** Carry each item's changedAt: unchanged (same content and status) keeps the earlier time, else `at`. */
 export function nextTodos(prev: readonly TodoInput[], list: ReadonlyArray<{ content: string; status: string }>, at: string): TodoInput[] {
   const was = new Map(prev.map((t) => [`${t.content}\u0000${t.status}`, t.changedAt]));

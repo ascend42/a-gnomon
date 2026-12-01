@@ -175,6 +175,7 @@ import { ResultPolicy, resultPolicySourceOf, rulePassesOf } from '../local/resul
 import { taintedUuidsOf } from '../supervisor/taint.js';
 import { foldOutside } from '../supervisor/intake.js';
 import { sessionOutsideRequest } from '../supervisor/outside-request.js';
+import { MARK_WATCH_KINDS } from '../supervisor/mark-watch.js';
 import { foldResetLog, readDraft, RESET_FOLD_KINDS, sessionBackRequest, sessionResetRequest, type ResetLogRow } from '../supervisor/reset-checkpoint.js';
 import { REWIND_SINCE_KINDS, sessionRewindRequest } from '../supervisor/rewind.js';
 import { hsidShort as hsidShortOf } from '@a-company/gnomon-contracts';
@@ -1419,6 +1420,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // #session-rewind (C7): probe p-rewind-at passed on the CLI path (--resume A --fork-session --session-id B --resume-session-at)
     rewindMode: () => 'cli',
     rewindRows: () => kernelRows(REWIND_SINCE_KINDS),
+    // #file-marks (8.2.4 D5): the kernel-signed mark rows, folded once on the first read check
+    markRows: () => kernelRows(MARK_WATCH_KINDS),
     // founder ruling: the new session keeps the old one's title (the human's choice on the outside-text card is the authority)
     carryName: async (principal, fromHsid, toHsid) => {
       const name = sessionNames.nameOf(fromHsid);

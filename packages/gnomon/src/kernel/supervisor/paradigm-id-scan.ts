@@ -83,6 +83,15 @@ export function recoveryWriteOp(op: string): boolean {
   return /^paradigm_session[._]checkpoint$/.test(op) || /^paradigm_handoff([._]|$)/.test(op) || /^paradigm_session[._]handoff/.test(op);
 }
 
+/**
+ * Addendum 2: the write families whose id-less tainted rows are id-unknown (lore, decision, task, notebook, habits,
+ * protocol). Ops that carry no model-written content (reindex) and `.purpose` writes (tracked as file marks on the
+ * path, by the sweep) are not id-unknown; session-recovery writes are tracked as `recovery`.
+ */
+export function idUnknownOp(op: string): boolean {
+  return /^paradigm_(lore|decision|task|notebook|habits?|protocol)([._]|$)/.test(op);
+}
+
 /** The log kinds foldParadigmMarks reads. */
 export const PARADIGM_MARK_FOLD_KINDS: readonly string[] = Object.freeze(['paradigm.written', 'paradigm.reviewed']);
 
@@ -117,7 +126,7 @@ export function foldParadigmMarks(rows: Iterable<MarkLogRow>, o: { kernelPrincip
       const w: ParadigmWrite = { op: p.op, hsid, at: r.at, repo: hsid && o.repoOf ? o.repoOf(hsid) : null };
       const id = typeof p.id === 'string' ? p.id : null;
       if (id !== null) ids.set(id, w);
-      else unknown.push(w);
+      else if (idUnknownOp(p.op)) unknown.push(w);
       if (recoveryWriteOp(p.op)) recovery.push({ ...w, id });
     } else if (r.kind === 'paradigm.reviewed' && typeof p.id === 'string') {
       const id = p.id;

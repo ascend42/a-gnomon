@@ -28,7 +28,9 @@ export type IntakeSrc =
   | { kind: 'mcp'; server: string; tool: string }
   | { kind: 'bash'; class: NetClass; host?: string }
   | { kind: 'skill'; plugin: string; skill: string }
-  | { kind: 'peer'; from: string };
+  | { kind: 'peer'; from: string }
+  // #file-marks (8.2.4 D4): a read of a live mark — the mark's repo, repo-relative path and hash, how it was read, the writer
+  | { kind: 'file'; repo: string; path: string; markHash: string; via: 'Read' | 'Grep' | 'Bash' | 'paradigm' | 'context'; fromHsid?: string };
 
 /** A URL that has no host the contract accepts (an IPv6 literal, a bad URL) is named by this reserved host (RFC 2606). */
 export const UNKNOWN_HOST = 'unknown.invalid';
@@ -365,5 +367,5 @@ export function foldOutside(rows: Iterable<LogRow>, key: { hsid?: string; uuid?:
 
 /** The src kind a cause's intake row carries (spawn causes carry none: they are not intakes). */
 export const INTAKE_KIND_OF: Readonly<Partial<Record<TaintCause, IntakeSrcKind>>> = Object.freeze({
-  'web-fetch': 'web', 'web-search': 'search', 'peer-handoff': 'peer', 'bash-network': 'bash', 'mcp-outside': 'mcp', 'plugin-skill': 'skill',
+  'web-fetch': 'web', 'web-search': 'search', 'peer-handoff': 'peer', 'bash-network': 'bash', 'mcp-outside': 'mcp', 'plugin-skill': 'skill', 'inherited-file': 'file',
 });

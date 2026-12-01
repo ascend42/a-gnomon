@@ -130,7 +130,7 @@ import { claudeCodeAdapter, type ClaudeCodeAdapter, hookFactsOf, hookStoredLine,
 import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
-import { ensureTranscriptScope } from './transcript-dir.js';
+import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
@@ -139,6 +139,11 @@ import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
 import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_REFUSED_LOGGED, repoHookCard, repoKeyOf, type RepoHook } from './repo-hooks.js';
+import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit } from './mark-watch.js';
+import type { MarkLogRow } from './file-marks.js';
+import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
+import { gitSweepPaths, hashPaths, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
+import { paradigmWriteIdOf } from './paradigm-id-scan.js';
 import { buildRepoContext, memoryChainOf, REPO_CONTEXT_ENV, REPO_CONTEXT_SETTINGS, repoContextLines, repoContextRow, repoSettingsInfo, repoSettingsLines, type RepoContext } from './repo-context.js';
 import type { LocalLaneConfig } from '../local/config.js';
 import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRefused, type TraceOpenOptions, type TraceStream } from '../trace/capture.js';
@@ -148,11 +153,11 @@ import { ruleRepoKeysOf } from './repo-identity.js';
 import { markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
-import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow } from './reset-checkpoint.js';
+import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, tasksOfToolUse, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow, type TaskItem } from './reset-checkpoint.js';
 import { FIRST_PARTY_PARADIGM_NAME } from '../desk/mcp-servers.js';
 import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type SinceGit } from './rewind.js';
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
-import { ccToolAlwaysOffer, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
+import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
 import { bashSrcOf, causeOfSrc, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
@@ -187,6 +192,16 @@ export const QUEUE_LOW = 32;
 export const HISTORY_CAP = 32;
 /** the detector's per-session memory of tool_use ids (oldest forgotten first) */
 export const TOOL_ID_CAP = 1024;
+
+/** #git-sweep (§4a): the kernel verbs whose result runs a sweep in a tainted session (gnomon_check, gnomon_run). */
+function isSweepVerb(tool: string | undefined): boolean {
+  return tool === kernelToolName(WORK_CHECK_TOOL) || tool === kernelToolName(NET_RUN_TOOL);
+}
+
+/** #file-marks (F8): the kernel's line on a Bash or gnomon_check card in a repo with unreviewed code marks. */
+export function unreviewedLine(n: number): string {
+  return n === 1 ? '1 file written after outside text isn\'t reviewed' : `${n} files written after outside text aren't reviewed`;
+}
 function bounded(m: Map<string, string>, k: string, v: string): void {
   m.set(k, v);
   while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value!);
@@ -423,6 +438,13 @@ export interface SupervisorOptions {
   netGuard?: { available?: boolean; procSource?: ProcSource | null; peer?: PeerPidSource; dial?: EgressDial; verifyMs?: number; sweepMs?: number; windowMs?: number };
   /** #session-rewind (§3d): the kernel rows the since list is built from (REWIND_SINCE_KINDS; kernel-signed only). Absent ⇒ none. */
   rewindRows?: () => Iterable<ResetLogRow>;
+  /**
+   * #file-marks (8.2.4 D5): the kernel-signed MARK_WATCH_KINDS rows (file.*, paradigm.*, rewind.anchor, session.open),
+   * folded once on the first lookup into the live marks. Absent ⇒ only the rows this process writes.
+   */
+  markRows?: () => Iterable<MarkLogRow>;
+  /** #file-marks: seam for the retirement check's anchor blob (tests); absent ⇒ `git cat-file` (bounded, the kernel's child) */
+  markAnchorBlob?: (root: string, head: string, rel: string) => string | null;
   /** #session-rewind (§3d): git numstat, untracked and commits since the anchor HEAD. Absent ⇒ rewind.ts rewindGit. */
   rewindGit?: (root: string, base: string | null) => Promise<SinceGit>;
   /** #session-rewind / #session-reset (founder ruling): the new session keeps the old one's title. Absent ⇒ nothing carried. */
@@ -730,6 +752,12 @@ interface Session {
   ckpt?: { phase: CheckpointPhase; startedAt: string; used: boolean; notes: CheckpointNotes | null; timer: ReturnType<typeof setTimeout> | null; backCardId: string | null };
   /** #reset-checkpoint (§4b): the latest TodoWrite list the kernel saw (tool_use inputs), each item's changedAt kept */
   todos?: TodoInput[];
+  /** #reset-checkpoint: the TaskCreate / TaskUpdate list (Claude Code 2.1.333 replaced TodoWrite); it feeds `todos` */
+  tasks?: TaskItem[];
+  /** #file-marks (§4b): read-class tool_uses waiting on their result (Read, Grep, Bash, first-party Paradigm reads; bounded) */
+  readUses?: Map<string, { tool: string; input: unknown }>;
+  /** #file-marks (§4b, F12): the live marks on the staged context this session spawned with (the open's Review banner) */
+  contextMarks?: MarkHit[];
   /** #wire's stdout queue: a release of held requests runs in line order */
   enqueue?: (f: () => Promise<void>) => void;
   /** #net-guard (§2a): off | arming (every can_use_tool held) | on | failed | unavailable */
@@ -1098,6 +1126,10 @@ export class SessionSupervisor {
   readonly #gitVerbs: GitVerbs | undefined;
   readonly #workCheck: WorkCheckVerb | undefined;
   readonly #netRun: NetRunVerb | undefined;
+  /** #file-marks (8.2.4 D5): the live marks on what tainted sessions wrote, and the read checks */
+  readonly #marks: MarkWatch;
+  /** #git-sweep (§4a): per tainted session, the baseline (root → path → hash) and the sweep chain; kept across a guarded respawn */
+  readonly #sweeps = new Map<string, { base: Map<string, Map<string, string | null>>; ready: Promise<void>; chain: Promise<void> }>();
   readonly #identity: SessionIdentity | null;
   readonly #sessionPath: string | null;
   /** Aegis M: the in-home node dir on the session PATH is write-denied in every session profile */
@@ -1143,6 +1175,7 @@ export class SessionSupervisor {
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
     this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}) }) : undefined;
+    this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
     // TD-2026-10-21-077: the session PATH, once: config, else the per-platform default (the running node's dir, an OS fact)
@@ -1395,7 +1428,13 @@ export class SessionSupervisor {
     // its session's taint (never re-marked inherited: the hsid is the same) and is guarded unless it is the open resume
     const seamLoop = g ? undefined : this.#o.loopOriginFor?.({ cwd: req.cwd });
     const inherited = !!r && !g && this.#inheritsTaint(uuid);
-    const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited);
+    // #file-marks (§4b, F12): a live mark on the staged context (CLAUDE*.md, .claude/**, the cwd's Claude memory dir)
+    // makes the session spawn guarded and tainted inherited-file (a spawn cause: no prompt; the open shows the banner)
+    const spawnRoots = [req.cwd, ...(req.worktree ? [req.worktree] : [])];
+    const ctxHits = g ? [] : this.#spawnContextHits(spawnRoots, req.cwd, userHome);
+    // §4b auto-recovery: a live tainted checkpoint or handoff write in this repo ⇒ the Paradigm server skips recovery
+    const recoveryOff = !g && this.#recoveryLive(repoKeyOf(spawnRoots));
+    const wantGuard = this.#guardAvailable() && (g ? g.open !== true : !!seamLoop || inherited || ctxHits.length > 0);
     let proxy: SessionEgressProxy | null = null;
     const refusedHosts: string[] = [];
     let permit: PermitV1 | null = null;
@@ -1453,6 +1492,7 @@ export class SessionSupervisor {
         memoryImports: repoCtx?.importTargets ?? [], // P8-D97 (F3)
         claudeTranscripts: transcriptPrep === null, // TD-2026-10-19-814 item 1: Claude Code saves transcripts under ~/.claude/projects (--resume)
         ...(this.#platform === 'darwin' ? { claudeTranscriptScope: { uuid, cwds: transcriptCwds } } : {}), // T-2026-10-21-013
+        ...claudeTasksInput(this.#platform, userClaudeDir, uuid, (reason) => this.#o.log('session.sandbox', { hsid, phase: 'tasks-withheld', reason }, { session: hsid })), // v14 (p-tasks-writes): only THIS spawn's ~/.claude/tasks/<uuid> (TaskCreate/TaskUpdate/TaskList)
         claudeSessionEnv: uuid, // Aegis H1: only THIS session's ~/.claude/session-env/<uuid> (Claude Code mkdirs it before any command hook)
         // T-2026-10-23-004: deny-by-default writes — the session's own TMPDIR (its per-user /private/var/folders dir) is writable
         ...(this.#platform !== 'win32' && env.TMPDIR ? { tmpdir: env.TMPDIR } : {}),
@@ -1500,7 +1540,7 @@ export class SessionSupervisor {
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
       // #session-reset (§4d): a reset session's first-party Paradigm server never recovers the tainted session's state
-      const desk1 = req.resetFrom ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
+      const desk1 = req.resetFrom || recoveryOff ? withAutoRecoveryOff(desk0, FIRST_PARTY_PARADIGM_NAME) : desk0;
       // #net-guard (§2c step 6, D8): a guarded (or open-resumed tainted) session's Paradigm server stamps what it writes
       const desk = wantGuard || g?.open === true ? withProvenance(desk1, FIRST_PARTY_PARADIGM_NAME) : desk1;
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
@@ -1701,6 +1741,10 @@ export class SessionSupervisor {
       const taintAtSpawn: TaintCause[] = [];
       if (s.loopOrigin && markTaint(s, 'loop-origin')) taintAtSpawn.push('loop-origin');
       if (inherited && markTaint(s, 'inherited')) taintAtSpawn.push('inherited');
+      if (ctxHits.length && markTaint(s, 'inherited-file')) {
+        taintAtSpawn.push('inherited-file');
+        s.contextMarks = ctxHits;
+      }
       // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
       if (r && !g) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
@@ -1714,6 +1758,11 @@ export class SessionSupervisor {
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
       }, { session: hsid });
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
+      // #file-marks: the session's place (its rows and Paradigm writes are placed by it); a spawn-time taint takes the
+      // sweep baseline now, and each marked context file is an intake row (via 'context': the open's Review banner)
+      this.#marks.place(hsid, repoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
+      if (s.taint !== null) this.#sweepBaseline(s);
+      for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', { kind: 'file', repo: h.repo, path: h.path, markHash: h.markHash, via: 'context', ...(h.fromHsid ? { fromHsid: h.fromHsid } : {}) });
       // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
       if (proxy) {
         if (!g) await this.#guardRow(s, 'arming');
@@ -1859,6 +1908,9 @@ export class SessionSupervisor {
     if (s.watch) clearInterval(s.watch);
     s.watch = null;
     await this.#expirePending(s, 'session-exited');
+    // #git-sweep (§4a): stop, drain and exit sweep synchronously (awaited here); a guarded respawn keeps the baseline
+    if (s.taint !== null || this.#sweeps.has(s.hsid)) await this.#sweep(s).catch(() => undefined);
+    if (!s.guardRespawn) this.#sweeps.delete(s.hsid);
     for (const w of [...s.controlWaiters.values()]) w(null); // a switch in flight learns the session is gone
     s.controlWaiters.clear();
     // #net-guard: a process replaced by its guarded respawn keeps the spawn permit (the respawn runs on it)
@@ -1949,6 +2001,20 @@ export class SessionSupervisor {
           if (t.name === 'TodoWrite' && ev.parentToolUseId === null) {
             const list = todosOfInput(t.input);
             if (list) s.todos = nextTodos(s.todos ?? [], list, new Date().toISOString());
+          }
+          // Claude Code 2.1.333: TaskCreate / TaskUpdate replaced TodoWrite; the task list feeds the same todos
+          if ((t.name === 'TaskCreate' || t.name === 'TaskUpdate') && ev.parentToolUseId === null) {
+            const tasks = tasksOfToolUse(s.tasks ?? [], t.name, t.input);
+            if (tasks) {
+              s.tasks = tasks;
+              s.todos = nextTodos(s.todos ?? [], tasks.map((x) => ({ content: x.content, status: x.status })), new Date().toISOString());
+            }
+          }
+          // #file-marks (§4b): a read-class tool_use waits on its result (main chain and subagents)
+          if (t.id !== null && this.#readClass(s, t.name)) {
+            const m = (s.readUses ??= new Map());
+            m.set(t.id, { tool: t.name, input: t.input });
+            while (m.size > TOOL_ID_CAP) m.delete(m.keys().next().value as string);
           }
           // Aegis 8.2.4 M2: a web tool_use id is kept apart; one dropped unresolved taints at once (fail closed)
           if (t.id !== null && taintCauseOf(t.name) !== null) {
@@ -2044,7 +2110,15 @@ export class SessionSupervisor {
           // a rejected call carries no content; an error result counts (its body can carry outside text)
           if (r.decision === 'reject') {
             s.writeUses?.delete(r.toolUseId);
+            s.readUses?.delete(r.toolUseId);
             continue;
+          }
+          // #file-marks (§4b): a read of a live mark is an intake, here in the stream reader, before the next can_use_tool
+          const readUse = s.readUses?.get(r.toolUseId);
+          s.readUses?.delete(r.toolUseId);
+          if (readUse) {
+            const hit = this.#readHit(s, readUse.tool, readUse.input, r);
+            if (hit) await this.#intake(s, 'inherited-file', { kind: 'file', repo: hit.repo, path: hit.path, markHash: hit.markHash, via: hit.via, ...(hit.fromHsid ? { fromHsid: hit.fromHsid } : {}) }, { tool: readUse.tool, toolUseId: r.toolUseId });
           }
           if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
           else if (held?.kind === 'skill') {
@@ -2055,8 +2129,12 @@ export class SessionSupervisor {
             const parts = mcpToolParts(tool);
             if (parts && this.#mcpOutside(s, parts.server) !== 'no') await this.#intake(s, 'mcp-outside', mcpSrcOf(parts), { tool: tool!, toolUseId: r.toolUseId });
           }
-          if (!r.isError) await this.#recordWrite(s, r.toolUseId);
+          const pw = s.writeUses?.get(r.toolUseId);
+          if (!r.isError) await this.#recordWrite(s, r.toolUseId, r.text ?? '');
           else s.writeUses?.delete(r.toolUseId);
+          // #git-sweep (§4a): after each Bash, gnomon_check or gnomon_run result (and a Paradigm `.purpose` write) in a
+          // tainted session, the worktree's new content is recorded as file.written{tool:'sweep'}
+          if (s.taint !== null && (tool === 'Bash' || isSweepVerb(tool) || (pw?.op !== undefined && /^paradigm_purpose([._]|$)/.test(pw.op)))) await this.#sweep(s);
         }
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
@@ -2306,25 +2384,28 @@ export class SessionSupervisor {
    * postHash, tainted} (the kernel hashes the file NOW, after the result line); an accepted first-party Paradigm write
    * writes paradigm.written{hsid, op, id?, tainted}. A path outside the session roots or unreadable is not recorded.
    */
-  async #recordWrite(s: Session, toolUseId: string): Promise<void> {
+  async #recordWrite(s: Session, toolUseId: string, resultText = ''): Promise<void> {
     const w = s.writeUses?.get(toolUseId);
     if (!w) return;
     s.writeUses!.delete(toolUseId);
     const tainted = s.taint !== null;
     if (w.path !== undefined) {
+      // #file-marks (D5): the row names its repo (repoKeyOf) and root (the realpath it was written under); a write into
+      // the cwd's Claude memory dir (outside the roots) is its own repo, memory:<dir>
       const rel = this.#repoRel(s, w.path);
-      if (rel === null) return;
+      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(path.isAbsolute(w.path) ? memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())) : null);
+      if (place === null) return;
       let postHash: string;
       try {
-        postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(rel.abs)).digest('hex')}`;
+        postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(place.abs)).digest('hex')}`;
       } catch {
         return;
       }
       if (tainted) {
         s.writtenAfter = (s.writtenAfter ?? 0) + 1;
-        if (steeringPath(rel.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+        if (rel === null || steeringPath(place.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
       }
-      await this.#o.log('file.written', { hsid: s.hsid, path: rel.rel, tool: w.tool, postHash, tainted }, { session: s.hsid }).catch(() => undefined);
+      await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
       return;
     }
     if (w.op === undefined) return;
@@ -2332,11 +2413,195 @@ export class SessionSupervisor {
       s.writtenAfter = (s.writtenAfter ?? 0) + 1;
       if (paradigmSteers(w.op)) s.steersAfter = (s.steersAfter ?? 0) + 1;
     }
-    await this.#o.log('paradigm.written', { hsid: s.hsid, op: w.op, ...(w.id ? { id: w.id } : {}), tainted }, { session: s.hsid }).catch(() => undefined);
+    // #paradigm-id-scan (D5): the id a create minted, parsed from its result; none ⇒ the row has no id (id-unknown for
+    // the content families only; reindex and `.purpose` writes are not: the sweep marks the `.purpose` path)
+    const id = paradigmWriteIdOf(w.op, resultText, w.id);
+    await this.#markLog('paradigm.written', { hsid: s.hsid, op: w.op, ...(id ? { id } : {}), tainted }, { session: s.hsid });
+  }
+
+  /** #file-marks: write a mark row and fold it into the live marks (a row that fails to append is not folded) */
+  async #markLog(kind: string, payload: Record<string, unknown>, ids: { session?: string } = {}): Promise<boolean> {
+    try {
+      await this.#o.log(kind, payload, ids);
+    } catch {
+      return false;
+    }
+    this.#marks.apply(kind, payload);
+    return true;
+  }
+
+  /** #file-marks: the session's repo key (its roots realpath'd: #always-rules' repoKeyOf) */
+  #repoKey(s: Session): string {
+    return repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
+  }
+
+  /** #file-marks (§4b): the live mark store (the daemon's review RPCs read and write through it) */
+  get marks(): MarkWatch {
+    return this.#marks;
+  }
+
+  /** #file-marks (§4b, F12): the live marks on what a new session in these roots stages or loads (never throws) */
+  #spawnContextHits(roots: readonly string[], cwd: string, userHome: string): MarkHit[] {
+    try {
+      return this.#marks.contextHits(roots, claudeMemoryDirs(cwd, userHome));
+    } catch {
+      return [];
+    }
+  }
+
+  /** §4b auto-recovery (never throws: a failed fold leaves recovery on, as today) */
+  #recoveryLive(repo: string): boolean {
+    try {
+      return this.#marks.recoveryLive(repo);
+    } catch {
+      return false;
+    }
+  }
+
+  /** #file-marks (F8): the repo's live marks on non-doc files (never throws) */
+  #unreviewed(s: Session): number {
+    try {
+      return this.#marks.codeMarks(this.#repoKey(s));
+    } catch {
+      return 0;
+    }
+  }
+
+  /** #file-marks (§4b): is this tool_use one whose result may carry a file's text (or a Paradigm entry's)? */
+  #readClass(s: Session, tool: string): boolean {
+    if (tool === 'Read' || tool === 'Grep' || tool === 'Bash') return true;
+    return tool.startsWith(FIRST_PARTY_TOOL_PREFIX) && this.#o.firstPartyMcp?.(s.hsid) === true;
+  }
+
+  /**
+   * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
+   * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
+   */
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): (MarkHit & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | null {
+    if (s.taint !== null) return null;
+    try {
+      if (!this.#marks.any()) return null;
+      const inp = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+      const cwd = s.cwd;
+      const repo = this.#repoKey(s);
+      const abs = (p: string, base = cwd): string => path.resolve(base, p);
+      const fileOrScope = (p: string): MarkHit | null => {
+        try {
+          if (fs.statSync(p).isDirectory()) return this.#marks.scopeHit(p);
+        } catch {
+          return this.#marks.scopeHit(p);
+        }
+        return this.#marks.readHit(p, repo);
+      };
+      if (tool === 'Read') {
+        if (r.isError || typeof inp.file_path !== 'string') return null;
+        const h = this.#marks.readHit(abs(inp.file_path), repo);
+        return h ? { ...h, via: 'Read' } : null;
+      }
+      if (tool === 'Grep') {
+        if (r.isError) return null;
+        const g = grepContentPaths(r.text ?? '', input);
+        if (g.kind === 'none') return null;
+        for (const c of g.candidates) {
+          const h = this.#marks.readHit(abs(c), repo);
+          if (h) return { ...h, via: 'Grep' };
+        }
+        if (g.scope !== null) {
+          const h = this.#marks.scopeHit(abs(g.scope || '.'));
+          if (h) return { ...h, via: 'Grep' };
+        }
+        return null;
+      }
+      if (tool === 'Bash') {
+        const command = typeof inp.command === 'string' ? inp.command : '';
+        const home = this.#userHome();
+        const rd = bashReaderOperands(command, { home });
+        for (const p of rd.paths) {
+          const h = fileOrScope(abs(p));
+          if (h) return { ...h, via: 'Bash' };
+        }
+        const gc = gitContentScope(command, {
+          home,
+          isPath: (c, a) => {
+            try {
+              fs.statSync(path.resolve(cwd, c ?? '', a));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        });
+        const roots = [s.cwd, ...(s.worktree ? [s.worktree] : [])];
+        for (const hit of gc.hits) {
+          const scopes = hit.cwd === null || hit.repoWide ? roots : [...hit.paths.map((p) => abs(p, abs(hit.cwd!))), ...hit.topPaths.map((p) => abs(p, s.worktree ?? s.cwd))];
+          for (const sc of scopes) {
+            const h = this.#marks.scopeHit(sc);
+            if (h) return { ...h, via: 'Bash' };
+          }
+        }
+        if (rd.opaque || gc.opaque) {
+          const h = this.#marks.scopeHit(cwd);
+          if (h) return { ...h, via: 'Bash' };
+        }
+        return null;
+      }
+      // a first-party Paradigm read (a write's result is a write, recorded above; never a read check)
+      if (paradigmWriteOf(tool, input)) return null;
+      const h = this.#marks.paradigmHit(r.text ?? '', repo);
+      return h ? { ...h, via: 'paradigm' } : null;
+    } catch (err) {
+      this.#o.logger?.component('#file-marks').warn('read check failed', { tool, err: String(err).slice(0, 200) });
+      return null;
+    }
+  }
+
+  /** #git-sweep (§4a): take the baseline at first taint (the worktree's dirty files then are pre-taint content) */
+  #sweepBaseline(s: Session): void {
+    if (this.#sweeps.has(s.hsid)) return;
+    const st = { base: new Map<string, Map<string, string | null>>(), ready: Promise.resolve(), chain: Promise.resolve() };
+    this.#sweeps.set(s.hsid, st);
+    const roots = [...new Set([s.cwd, ...(s.worktree ? [s.worktree] : [])].map(realLoose))];
+    st.ready = (async () => {
+      for (const root of roots) {
+        const paths = await gitSweepPaths(root, { timeoutMs: SWEEP_GIT_TIMEOUT_MS });
+        if (paths === 'timeout') await this.#o.log('session.sandbox', { hsid: s.hsid, phase: 'sweep-timeout', at: 'baseline' }, { session: s.hsid }).catch(() => undefined);
+        st.base.set(root, Array.isArray(paths) ? await hashPaths(root, paths) : new Map());
+      }
+    })().catch(() => undefined);
+  }
+
+  /**
+   * #git-sweep (§4a): diff the worktree against the baseline and write file.written{tool:'sweep', tainted:true} for each
+   * file whose content is new. Serialised per session; awaited by the caller (the stream reader, and the exit path).
+   * A git call past SWEEP_GIT_TIMEOUT_MS is killed (the kernel's own git child only): no rows, sweep-timeout recorded.
+   */
+  #sweep(s: Session): Promise<void> {
+    this.#sweepBaseline(s);
+    const st = this.#sweeps.get(s.hsid)!;
+    const head = s.rewindAnchor?.head ?? null;
+    st.chain = st.chain.then(async () => {
+      await st.ready;
+      for (const [root, base] of st.base) {
+        const paths = await gitSweepPaths(root, { anchorHead: head, timeoutMs: SWEEP_GIT_TIMEOUT_MS });
+        if (paths === 'timeout') {
+          await this.#o.log('session.sandbox', { hsid: s.hsid, phase: 'sweep-timeout' }, { session: s.hsid }).catch(() => undefined);
+          continue;
+        }
+        if (paths === null) continue;
+        const { changed, next } = sweepDiff(base, await hashPaths(root, paths));
+        st.base.set(root, next);
+        for (const c of changed) {
+          s.writtenAfter = (s.writtenAfter ?? 0) + 1;
+          if (steeringPath(c.path)) s.steersAfter = (s.steersAfter ?? 0) + 1;
+          await this.#markLog('file.written', { hsid: s.hsid, path: c.path, tool: 'sweep', postHash: c.postHash, tainted: true, repo: this.#repoKey(s), root }, { session: s.hsid });
+        }
+      }
+    }).catch(() => undefined);
+    return st.chain;
   }
 
   /** #intake-sources (C4): a path relative to the first session root (kernel worktree first) that holds it, '/'-separated */
-  #repoRel(s: Session, p: string): { rel: string; abs: string } | null {
+  #repoRel(s: Session, p: string): { rel: string; abs: string; root: string } | null {
     if (!path.isAbsolute(p)) return null;
     const real = (x: string): string => {
       try {
@@ -2351,7 +2616,7 @@ export class SessionSupervisor {
       if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const out = rel.split(path.sep).join('/');
       if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
-      return { rel: out, abs };
+      return { rel: out, abs, root };
     }
     return null;
   }
@@ -2377,6 +2642,7 @@ export class SessionSupervisor {
   #intake(s: Session, cause: TaintCause, src: IntakeSrc, at?: { tool: string; toolUseId: string }): Promise<void> {
     const now = new Date().toISOString();
     const first = markTaint(s, cause, now);
+    if (first) this.#sweepBaseline(s); // #git-sweep (§4a): the baseline is the worktree at first taint
     const place = s.chain.placeOf(at?.toolUseId);
     const row: IntakeRow = {
       hsid: s.hsid, uuid: s.uuid, intakeId: `intake:${ulid()}`, cause, ...(at ? { tool: at.tool, toolUseId: at.toolUseId } : {}), at: now, via: place.via,
@@ -2416,6 +2682,7 @@ export class SessionSupervisor {
   #intakeChoice(s: Session, row: IntakeRow): boolean {
     if ((s.taintChoice ?? null) !== null || s.loopOrigin !== undefined) return false;
     if (s.taint && (s.taint.cause === 'loop-origin' || s.taint.cause === 'inherited')) return false;
+    if (s.contextMarks?.length) return false; // F12: a spawn-time marked context is a spawn cause (guarded, banner, no prompt)
     const up = s.upfrontAllowed;
     if (up && row.toolUseId !== undefined && up.has(row.toolUseId)) {
       const cardId = up.values().next().value as string;
@@ -2994,7 +3261,7 @@ export class SessionSupervisor {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
     const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, worktreesGuarded: this.#platform === 'darwin', work };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, unreviewed: this.#unreviewed(s), worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -3343,7 +3610,10 @@ export class SessionSupervisor {
     const upSrc = taintLine === null && loopBy === null && s.taint === null && (s.taintChoice ?? null) === null && plan.cardKind === 'permission' ? this.#upfrontSrc(s, ev) : null;
     const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), { autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' }) : null);
     if (upSrc) entry.upfront = true;
-    const carded = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
+    const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
+    // #file-marks (F8): a Bash card in a repo with unreviewed code marks carries the kernel's line (prefix rules still pass)
+    const unrev = ev.toolName === 'Bash' && plan.cardKind === 'permission' ? this.#unreviewed(s) : 0;
+    const carded = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,

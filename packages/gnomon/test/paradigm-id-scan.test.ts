@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FileMarks, type MarkLogRow } from '../src/kernel/supervisor/file-marks.js';
 import {
-  extractParadigmIds, foldParadigmMarks, paradigmConsumedPath, paradigmReadTaint, paradigmSteeringLive, paradigmWriteIdOf, recoveryMarkLive, recoveryWriteOp,
+  extractParadigmIds, foldParadigmMarks, paradigmConsumedPath, paradigmReadTaint, paradigmSteeringLive, paradigmWriteIdOf, idUnknownOp, recoveryMarkLive, recoveryWriteOp,
 } from '../src/kernel/supervisor/paradigm-id-scan.js';
 
 const ROOT = path.join(os.tmpdir(), 'gn-pids', 'repo');
@@ -63,11 +63,19 @@ describe('#paradigm-id-scan: the fold and the read check', () => {
   });
 
   it('id-unknown rows are retired by a review naming the writer hsid and op', () => {
-    const pm = foldParadigmMarks([pw('paradigm_purpose.add_component'), pw('paradigm_lore.record')], { repoOf: () => REPO });
-    expect(pm.unknown.map((u) => u.op)).toEqual(['paradigm_purpose.add_component', 'paradigm_lore.record']);
+    const pm = foldParadigmMarks([pw('paradigm_habits.record'), pw('paradigm_lore.record')], { repoOf: () => REPO });
+    expect(pm.unknown.map((u) => u.op)).toEqual(['paradigm_habits.record', 'paradigm_lore.record']);
     expect(pm.unknown[0]!.repo).toBe(REPO);
-    const after = foldParadigmMarks([pw('paradigm_purpose.add_component'), pw('paradigm_lore.record'), pr('paradigm_lore.record', W)]);
-    expect(after.unknown.map((u) => u.op)).toEqual(['paradigm_purpose.add_component']);
+    const after = foldParadigmMarks([pw('paradigm_habits.record'), pw('paradigm_lore.record'), pr('paradigm_lore.record', W)]);
+    expect(after.unknown.map((u) => u.op)).toEqual(['paradigm_habits.record']);
+  });
+
+  it('addendum 2: reindex and .purpose writes are never id-unknown (the sweep marks the .purpose path); content families are', () => {
+    const pm = foldParadigmMarks([pw('paradigm_reindex'), pw('paradigm_purpose.add_component'), pw('paradigm_session.checkpoint'), pw('paradigm_decision.record'), pw('paradigm_protocol.record'), pw('paradigm_notebook.add')]);
+    expect(pm.unknown.map((u) => u.op)).toEqual(['paradigm_decision.record', 'paradigm_protocol.record', 'paradigm_notebook.add']);
+    expect(pm.recovery.map((u) => u.op)).toEqual(['paradigm_session.checkpoint']);
+    expect(idUnknownOp('paradigm_task.create')).toBe(true);
+    expect(idUnknownOp('paradigm_reindex')).toBe(false);
   });
 
   it('a read naming a live id taints; a reviewed or absent id does not; whole ids only', () => {
@@ -84,11 +92,11 @@ describe('#paradigm-id-scan: the fold and the read check', () => {
     expect(paradigmSteeringLive(marks, none, REPO)).toBe(true);
     expect(paradigmSteeringLive(marks, none, OTHER)).toBe(false);
     expect(paradigmReadTaint('anything', { liveIds: [], steering: paradigmSteeringLive(marks, none, REPO) })).toEqual({ why: 'steering' });
-    const unk = foldParadigmMarks([pw('paradigm_purpose.add_component')], { repoOf: () => OTHER });
+    const unk = foldParadigmMarks([pw('paradigm_lore.record')], { repoOf: () => OTHER });
     expect(paradigmSteeringLive(FileMarks.fromRows([]), unk, OTHER)).toBe(true);
     expect(paradigmSteeringLive(FileMarks.fromRows([]), unk, REPO)).toBe(false);
     // unplaced id-unknown rows count for every repo
-    expect(paradigmSteeringLive(FileMarks.fromRows([]), foldParadigmMarks([pw('paradigm_purpose.add_component')]), REPO)).toBe(true);
+    expect(paradigmSteeringLive(FileMarks.fromRows([]), foldParadigmMarks([pw('paradigm_lore.record')]), REPO)).toBe(true);
   });
 
   it('a live tainted checkpoint or handoff turns auto-recovery off in its repo until reviewed', () => {

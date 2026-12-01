@@ -376,6 +376,34 @@ export interface ToolResultSeen {
   toolUseId: string;
   isError: boolean;
   decision: string | null;
+  /**
+   * #file-marks (8.2.4 D4 §4b): the result's text (a string content, or its text blocks joined), capped at
+   * TOOL_RESULT_TEXT_CAP code units, for the kernel's synchronous read checks (Grep paths, Paradigm ids). Never logged.
+   */
+  text?: string;
+}
+
+/** #file-marks: the most of a tool_result's text the read checks look at (a longer result is cut; the checks fail closed). */
+export const TOOL_RESULT_TEXT_CAP = 2 * 1024 * 1024;
+
+/** A tool_result block's content as text: a string, or its `text` blocks joined by newlines; capped. */
+export function toolResultText(content: unknown): string {
+  let t = '';
+  if (typeof content === 'string') t = content;
+  else if (Array.isArray(content)) {
+    const parts: string[] = [];
+    let n = 0;
+    for (const b of content) {
+      if (b === null || typeof b !== 'object' || (b as Record<string, unknown>).type !== 'text') continue;
+      const x = (b as Record<string, unknown>).text;
+      if (typeof x !== 'string') continue;
+      parts.push(x);
+      n += x.length + 1;
+      if (n > TOOL_RESULT_TEXT_CAP) break;
+    }
+    t = parts.join('\n');
+  }
+  return t.length > TOOL_RESULT_TEXT_CAP ? t.slice(0, TOOL_RESULT_TEXT_CAP) : t;
 }
 
 /** A control request id we answer: printable, bounded (p01b: Claude sends UUIDs). */
@@ -451,7 +479,7 @@ export function parseStreamLine(line: string): AdapterEvent {
       const metas = Array.isArray(o.tool_result_meta) ? (o.tool_result_meta as unknown[]).map(obj) : [];
       const toolResults = content.map(obj).filter((c): c is Record<string, unknown> => c !== null && c.type === 'tool_result' && typeof c.tool_use_id === 'string').map((c) => {
         const meta = metas.find((x) => x !== null && x.id === c.tool_use_id);
-        return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision) };
+        return { toolUseId: c.tool_use_id as string, isError: c.is_error === true, decision: str(obj(meta?.permission_decision)?.decision), text: toolResultText(c.content) };
       });
       return { kind: 'user', type: 'user', replay: o.isReplay === true, toolResults, uuid: str(o.uuid), parentToolUseId: str(o.parent_tool_use_id), content: m?.content ?? null, ...(o.isSynthetic === true ? { synthetic: true } : {}) };
     }

@@ -16,6 +16,7 @@ import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
@@ -183,9 +184,11 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
     expect(await waitFor(() => r.of('file.written', s.hsid).length === 2)).toBe(true);
     const sha = `sha256:${createHash('sha256').update('x').digest('hex')}`;
-    expect(r.of('file.written', s.hsid).map((x) => x.payload)).toEqual([
-      { hsid: s.hsid, path: 'a.txt', tool: 'Write', postHash: sha, tainted: false },
-      { hsid: s.hsid, path: 'README.md', tool: 'Write', postHash: sha, tainted: true },
+    // D5: the row names its repo (repoKeyOf) and the realpath root it was written under
+    const place = { repo: repoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) };
+    expect(r.of('file.written', s.hsid).filter((x) => x.payload.tool !== 'sweep').map((x) => x.payload)).toEqual([
+      { hsid: s.hsid, path: 'a.txt', tool: 'Write', postHash: sha, tainted: false, ...place },
+      { hsid: s.hsid, path: 'README.md', tool: 'Write', postHash: sha, tainted: true, ...place },
     ]);
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ written: 1, steers: 1 });
   }, 30_000);
