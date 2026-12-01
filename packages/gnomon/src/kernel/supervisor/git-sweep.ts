@@ -152,8 +152,8 @@ export async function gitSweepPaths(root: string, o: { anchorHead?: string | nul
   if (o.anchorHead && /^[0-9a-f]{40,64}$/.test(o.anchorHead)) {
     const committed = await runGitBounded(root, ['diff', '--name-only', '--no-renames', '-z', o.anchorHead, '--'], env, o.timeoutMs);
     if (typeof committed === 'object' && committed !== null) return 'timeout';
-    if (committed === null) return null;
-    for (const p of underPrefix(parseNameOnlyZ(committed), pre)) out.add(p);
+    // an anchor git can't resolve (gone, or never a commit here) loses only the committed half: the status still sweeps
+    if (committed !== null) for (const p of underPrefix(parseNameOnlyZ(committed), pre)) out.add(p);
   }
   return [...out].sort();
 }

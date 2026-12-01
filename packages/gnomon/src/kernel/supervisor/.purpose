@@ -972,6 +972,37 @@ components:
     gates: ['^file-review-gate']
     tests:
       - test/file-marks.test.ts
+  file-review:
+    description: >
+      #file-review (8.2.4 D6 §4c-4d, decision F6; spec §3.4.7) in
+      src/kernel/supervisor/file-review.ts. ^file-review-gate:
+      request.file.marks{repo?} lists the live marks with diffs against the
+      writer's anchor HEAD (computed from git now) and the shownHash of the
+      list; request.file.review{items, shownHash} is the human's on gui or
+      device only, re-hashes each file (changed-since-shown refused),
+      recomputes shownHash, takes one cached-presence press bound to it and
+      writes !file.reviewed per item; request.paradigm.review writes
+      !paradigm.reviewed (an id-unknown write is named by its writer hsid).
+      checkpointMarks / seedHashWithTicks feed the checkpoint review's
+      per-file ticks (folded into seedHash, committed under the Restart card).
+      The impure mark wiring (lazy log fold, read/scope/Paradigm/context
+      checks, lazy retirement writing !file.mark.retired) is
+      src/kernel/supervisor/mark-watch.ts (#file-marks).
+    path: src/kernel/supervisor/file-review.ts
+    gates: ['^file-review-gate']
+    signals: ['!file.reviewed', '!paradigm.reviewed', '!file.mark.retired', '!request.file.marks', '!request.file.review', '!request.paradigm.review']
+    tests:
+      - test/file-review.test.ts
+  session-rewind:
+    description: >
+      #session-rewind (8.2.4 taint arc C7, spec §3.4.4) in
+      src/kernel/supervisor/rewind.ts: request.session.reset{via:'rewind'}
+      builds the since list from the kernel rows after the anchor and git
+      against the anchor HEAD, binds it to sinceHash and spawns the rewound
+      session (no automatic file reviews).
+    path: src/kernel/supervisor/rewind.ts
+    gates: ['^session-reset-gate']
+    signals: ['!rewind.since', '!request.session.back']
   read-detect:
     description: >-
       #read-detect (8.2.4 D4 §4b, decision F7; spec §3.4.7) in
@@ -1210,6 +1241,7 @@ components:
       close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
       session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
     path: src/kernel/supervisor/net-run-verb.ts
+    gates: ['^net-run-gate']
     type: module
     gates: ['^net-run-gate']
     aspects: [~no-egress-when-tainted]

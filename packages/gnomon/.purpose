@@ -573,6 +573,24 @@ gates:
     prizes: []
     tags: [gnomon, taint, security]
     oracles: [G-TNT-18]
+  net-run-gate:
+    description: >-
+      ^net-run-gate (8.2.4 D4, founder F3, spec §3.4.6; #net-run-verb;
+      portal.yaml): gnomon_run is served only to a guarded session; every
+      call raises its own card (allow | deny, no Always, hand only, cached
+      presence, human on gui or device only); loop sessions are refused.
+    prizes: []
+    tags: [gnomon, taint, security]
+  file-review-gate:
+    description: >-
+      ^file-review-gate (8.2.4 D6, founder F5/F6, spec §3.4.7; #file-review;
+      portal.yaml): request.file.marks / request.file.review /
+      request.paradigm.review are the human's on gui or device only; a
+      review re-hashes each file (changed-since-shown refused), is bound to
+      shownHash and takes one cached-presence press for the list.
+    prizes: []
+    tags: [gnomon, taint, security]
+    oracles: [G-TNT-56]
   session-reset-gate:
     description: >-
       ^session-reset-gate (8.2.4 taint arc C6, spec §3.4.4; #session-reset;
