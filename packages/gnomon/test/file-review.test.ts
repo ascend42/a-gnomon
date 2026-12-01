@@ -2,6 +2,7 @@
  * #file-marks / #file-review (8.2.4 D5–D6, arky-d4-plan §4a–4e): the kernel's mark wiring (mark-watch.ts) and the
  * review RPCs (file-review.ts), without a session. G-TNT-56 (review), G-TNT-58 (retirement), G-TNT-59 (F8 words).
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -106,6 +107,34 @@ describe('#file-marks wiring (mark-watch)', () => {
     await fileReviewRequest(w.deps, GUI, { items: after.files.map((f) => ({ repo: f.repo, root: f.root, path: f.path, postHash: f.postHash })), shownHash: after.shownHash });
     expect(w.marks.list(REPO)).toEqual([]);
     expect(w.marks.any()).toBe(false);
+  });
+
+  it('G-TNT-67 (Aegis 8.2.4 M2): a -diff attribute cannot hide content (--text); binary and non-UTF-8 files are flagged; a cut diff is reviewed alone', async () => {
+    const w = world({ 'a.ts': 'evil()', 'bin.dat': 'x\u0000y', 'latin.txt': 'x' });
+    fs.writeFileSync(path.join(dir, 'latin.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9])); // latin-1 'café'
+    const big = 'z'.repeat(300 * 1024);
+    const deps = { ...w.deps, diffOf: async (m: { rel: string }) => (m.rel === 'a.ts' ? big : `diff of ${m.rel}`) };
+    const listed = (await fileMarksRequest(deps, GUI, {})) as { files: Array<{ repo: string; root: string; path: string; postHash: string; truncated: boolean; binary: boolean; nonUtf8: boolean }>; shownHash: string };
+    const by = Object.fromEntries(listed.files.map((f) => [f.path, [f.truncated, f.binary, f.nonUtf8]]));
+    expect(by).toEqual({ 'a.ts': [true, false, false], 'bin.dat': [false, true, false], 'latin.txt': [false, false, true] });
+    const item = (f: { repo: string; root: string; path: string; postHash: string }) => ({ repo: f.repo, root: f.root, path: f.path, postHash: f.postHash });
+    await expect(fileReviewRequest(deps, GUI, { items: listed.files.map(item), shownHash: listed.shownHash })).rejects.toMatchObject({ refusal: { data: expect.objectContaining({ why: 'truncated-alone', path: 'a.ts' }) } });
+    const one = listed.files.filter((f) => f.path === 'a.ts');
+    await fileReviewRequest(deps, GUI, { items: one.map(item), shownHash: shownHashOf(((await fileMarksRequest(deps, GUI, {})) as { files: Array<{ path: string } & Parameters<typeof shownHashOf>[0][number]> }).files.filter((f) => f.path === 'a.ts')) });
+    expect(w.marks.list(REPO).map((m) => m.rel).sort()).toEqual(['bin.dat', 'latin.txt']);
+    // the real diff: a `-diff` attribute would print "Binary files differ"; --text shows the content
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    g('init', '-q');
+    fs.writeFileSync(path.join(dir, 'h.txt'), 'before\n');
+    fs.writeFileSync(path.join(dir, '.gitattributes'), 'h.txt -diff\n');
+    g('add', '-A');
+    g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'base');
+    const head = g('rev-parse', 'HEAD').trim();
+    fs.writeFileSync(path.join(dir, 'h.txt'), 'HIDDEN PAYLOAD\n');
+    const rows: MarkLogRow[] = [{ kind: 'rewind.anchor', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W, head } }, { kind: 'file.written', at: '2026-12-01T00:00:01.000Z', payload: { hsid: W, path: 'h.txt', tool: 'Write', postHash: sha('HIDDEN PAYLOAD\n'), tainted: true, repo: REPO, root: dir } }];
+    const marks = new MarkWatch({ rows: () => rows });
+    const real = (await fileMarksRequest({ ...w.deps, marks, diffOf: undefined }, GUI, { repo: REPO })) as { files: Array<{ path: string; diff: string }> };
+    expect(real.files.find((f) => f.path === 'h.txt')!.diff).toContain('+HIDDEN PAYLOAD');
   });
 
   it('Paradigm: a live id in the text, or a steering mark, taints a read; an id-unknown write is listed under its writer hsid', () => {

@@ -1005,6 +1005,12 @@ components:
       The impure mark wiring (lazy log fold, read/scope/Paradigm/context
       checks, lazy retirement writing !file.mark.retired) is
       src/kernel/supervisor/mark-watch.ts (#file-marks).
+      Aegis 8.2.4 M2: the diff runs git diff --text --no-ext-diff
+      --no-textconv (a -diff attribute, binary guess, external diff or
+      textconv can't hide content); each file says truncated, binary (a NUL
+      in the first 8000 bytes) and nonUtf8 (contentFlags); a truncated item
+      is reviewed alone, never in a batch (refused why truncated-alone)
+      (G-TNT-67).
     path: src/kernel/supervisor/file-review.ts
     gates: ['^file-review-gate']
     signals: ['!file.reviewed', '!paradigm.reviewed', '!file.mark.retired', '!request.file.marks', '!request.file.review', '!request.paradigm.review']

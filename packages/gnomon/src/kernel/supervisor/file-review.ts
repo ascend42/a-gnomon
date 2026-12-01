@@ -71,6 +71,12 @@ export interface ShownFile {
    * diff and bind the mark's hash as postHash.
    */
   state: 'live' | 'deleted' | 'root-gone';
+  /** Aegis 8.2.4 M2: the diff was cut at REVIEW_DIFF_CAP: the item can only be reviewed alone (opened whole) */
+  truncated: boolean;
+  /** Aegis 8.2.4 M2: the file holds a NUL byte (shown as text anyway, --text) */
+  binary: boolean;
+  /** Aegis 8.2.4 M2: the file's bytes are not valid UTF-8 (what the diff shows may not be what a reader sees) */
+  nonUtf8: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -93,23 +99,65 @@ function git(root: string, args: readonly string[]): Promise<string | null> {
   });
 }
 
-/** The mark's diff against the writer's anchor HEAD; untracked there (or no anchor, or a memory dir): the whole file. */
-async function defaultDiff(marks: MarkWatch, m: { root: string | null; rel: string; hsid: string; repo: string }): Promise<{ diff: string; untracked: boolean }> {
-  const cut = (s: string): string => (s.length > REVIEW_DIFF_CAP ? `${s.slice(0, REVIEW_DIFF_CAP)}\n… (cut)` : s);
-  if (m.root === null) return { diff: '', untracked: true };
+/** Aegis 8.2.4 M2: what a file's bytes are (a NUL byte in the first 8000 = binary, as git decides; invalid UTF-8). */
+export function contentFlags(buf: Buffer | null): { binary: boolean; nonUtf8: boolean } {
+  if (buf === null) return { binary: false, nonUtf8: false };
+  let nonUtf8 = false;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    nonUtf8 = true;
+  }
+  return { binary: buf.subarray(0, 8000).includes(0), nonUtf8 };
+}
+
+/**
+ * The mark's diff against the writer's anchor HEAD; untracked there (or no anchor, or a memory dir): the whole file.
+ * Aegis 8.2.4 M2: `--text --no-ext-diff --no-textconv`, so a `-diff` attribute, a binary guess, an external diff or a
+ * textconv filter can't hide content from the human.
+ */
+async function defaultDiff(marks: MarkWatch, m: { root: string | null; rel: string; hsid: string; repo: string }): Promise<{ diff: string; untracked: boolean; truncated: boolean }> {
+  let truncated = false;
+  const cut = (s: string): string => {
+    if (s.length <= REVIEW_DIFF_CAP) return s;
+    truncated = true;
+    return `${s.slice(0, REVIEW_DIFF_CAP)}\n… (cut)`;
+  };
+  if (m.root === null) return { diff: '', untracked: true, truncated };
   const abs = path.join(m.root, ...m.rel.split('/'));
   const head = m.repo.startsWith('memory:') ? null : marks.anchorOf(m.hsid);
   if (head !== null) {
     const known = await git(m.root, ['cat-file', '-e', `${head}:./${m.rel}`]);
     if (known !== null) {
-      const d = await git(m.root, ['diff', '--no-ext-diff', '--no-color', '--no-textconv', head, '--', `./${m.rel}`]);
-      if (d !== null) return { diff: cut(d), untracked: false };
+      const d = await git(m.root, ['diff', '--text', '--no-ext-diff', '--no-color', '--no-textconv', head, '--', `./${m.rel}`]);
+      if (d !== null) {
+        const diff = cut(d);
+        return { diff, untracked: false, truncated };
+      }
     }
   }
   try {
-    return { diff: cut(fs.readFileSync(abs, 'utf8')), untracked: true };
+    const diff = cut(fs.readFileSync(abs, 'utf8'));
+    return { diff, untracked: true, truncated };
   } catch {
-    return { diff: '', untracked: true };
+    return { diff: '', untracked: true, truncated: false };
+  }
+}
+
+function readCapped(abs: string | null): Buffer | null {
+  if (abs === null) return null;
+  try {
+    const st = fs.lstatSync(abs);
+    if (!st.isFile()) return null;
+    const fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, 4 * 1024 * 1024));
+      return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
   }
 }
 
@@ -121,11 +169,12 @@ export function shownHashOf(items: ReadonlyArray<{ repo: string; root: string | 
 
 async function shownOf(d: FileReviewDeps, m: LiveMark): Promise<ShownFile> {
   const state = m.deleted ? 'deleted' : m.root !== null && rootGone(m.root) ? 'root-gone' : 'live';
-  if (state !== 'live') return { repo: m.repo, root: m.root, path: m.rel, postHash: m.postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: '', untracked: false, state };
+  if (state !== 'live') return { repo: m.repo, root: m.root, path: m.rel, postHash: m.postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: '', untracked: false, state, truncated: false, binary: false, nonUtf8: false };
   const abs = m.root !== null ? path.join(m.root, ...m.rel.split('/')) : null;
   const postHash = abs ? d.marks.hashFile(abs) : null;
-  const df = d.diffOf ? { diff: await d.diffOf({ root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo }), untracked: false } : await defaultDiff(d.marks, { root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo });
-  return { repo: m.repo, root: m.root, path: m.rel, postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: df.diff, untracked: df.untracked, state };
+  const df = d.diffOf ? ((x: string) => ({ diff: x, untracked: false, truncated: x.length > REVIEW_DIFF_CAP }))(await d.diffOf({ root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo })) : await defaultDiff(d.marks, { root: m.root, rel: m.rel, hsid: m.hsid, repo: m.repo });
+  const flags = contentFlags(readCapped(abs));
+  return { repo: m.repo, root: m.root, path: m.rel, postHash, markHash: m.postHash, hsid: m.hsid, at: m.at, lastAt: m.lastAt, diff: df.diff, untracked: df.untracked, state, truncated: df.truncated, ...flags };
 }
 
 /** ^file-review-gate: request.file.marks{repo?} — the live marks with their diffs, and the hash that binds the list. */
@@ -237,6 +286,9 @@ export async function fileReviewRequest(d: FileReviewDeps, asker: ReviewAsker, p
     if (s.postHash !== it.postHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', `Not reviewed: ${it.path} changed since it was shown`, { why: 'changed-since-shown', path: it.path });
     shown.push(s);
   }
+  // Aegis 8.2.4 M2: a cut diff is not what the file holds; such an item is reviewed alone, opened whole
+  const cutItem = shown.find((x) => x.truncated);
+  if (cutItem && shown.length > 1) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `Not reviewed: ${cutItem.path} is too long to show in a batch; open it and review it on its own`, { why: 'truncated-alone', path: cutItem.path });
   if (shownHashOf(shown) !== payload.shownHash) throw new RpcRefusal('CAS_LOST', 'changed-since-shown', 'Not reviewed: what you see changed before Gnomon recorded it', { why: 'changed-since-shown' });
   await d.append('request.file.review', row, { connId: asker.connId });
   const lines = [
