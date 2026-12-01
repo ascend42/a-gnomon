@@ -52,6 +52,9 @@ components:
       kernel-principal rows are read. render.ts reads the kernel taint card line
       as a second k-line and adds `· Touch ID` to each Always choice. modes.ts:
       auto-work in the menu (never in Shift-Tab), T3 in ONE branch
+      (Aegis 8.2.4 M5: core/standing.ts grantRequest leaves mode.loosen:auto-work
+      out of the default today's-grant bundle; only grantRequest(repo,
+      {autoWork:true}) adds it)
       (autoWorkOffer / T3_DISABLED_WITH_REASON), standing grant note.
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
