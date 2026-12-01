@@ -201,6 +201,23 @@ components:
       - test/kernel-mcp-session.test.ts
     oracles: [G-GIT-08]
   supervisor:
+    transcript-scope: >-
+      T-2026-10-21-013 (session profile v13, probe p-projects-writes; spec
+      §16 "Session denies v13"). transcript-dir.ts ensureTranscriptScope(
+      userClaudeDir, uuid, cwds) runs before every darwin Claude spawn
+      (#spawnClaudeAt; uuid = the spawn's own: the resume's, or a fork's
+      kernel-minted N; cwds = req.cwd and its realpath): it pre-creates
+      projects, projects/<enc>, <enc>/<uuid> and <enc>/memory at 0700 where
+      nothing is, lstat-refusing a symlink, a non-dir, a foreign uid or a
+      group/world-writable dir, and an existing own <uuid>.jsonl that is a
+      link, not a regular file, or hard-linked. The policy input gets
+      claudeTranscriptScope{uuid, cwds}; a refusal sets claudeTranscripts
+      false (the WHOLE carve is withheld), and the prep reason or the
+      policy's allowWriteRefused is logged session.sandbox{phase:
+      'transcripts-withheld'}; a resume then refuses (transcripts-withheld).
+      win32 passes no scope (the whole-projects carve). Tests:
+      test/session-profile.test.ts (data, pre-create), G-SBX-10 in
+      test/session-sandbox.test.ts (enforced).
     mod-tool-bridge: >-
       S1.4-P2 (#mod-tool-bridge, the supervisor half; SupervisorOptions.
       modBridge). mcp.json: after the desk merge and the kernel's own entry,

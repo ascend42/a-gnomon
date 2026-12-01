@@ -2987,7 +2987,7 @@ export class SessionSupervisor {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
     const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), worktreesGuarded: this.#platform === 'darwin', work };
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -3089,7 +3089,20 @@ export class SessionSupervisor {
     // allow (no row ⇒ deny), never a card, never an Always rule, never `updatedPermissions` (allowLine carries none).
     // The row is the audit record, NOT the gate: the bridge refuses manual mode and loop sessions itself (Aegis M2).
     // Any other name under the bridge's prefix is denied with no card. Manual mode was already denied above.
-    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX)) {
+    // D7 gap (^session-taint-clamp, arky-d4-plan §5): on a tainted session a listed tool whose MOD holds network (a
+    // tool of it declares `network`, or it requires egress hosts) never auto-passes: it falls through to a card (no rule)
+    // the same derivation the bridge's own gate uses (bridgeHeld): a held session never gets the audit row or the allow
+    const bridgeHeldNow = ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) ? bridgeHeld({ loop: s.loopOrigin !== undefined, mode, planApproved: s.planApproved }) : null;
+    let bridgeCard = false;
+    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) && s.taint !== null && bridgeHeldNow === null) {
+      try {
+        const name = ev.toolName.slice(BRIDGE_TOOL_PREFIX.length);
+        bridgeCard = this.#o.modBridge?.tools().find((x) => x.name === name)?.network === true;
+      } catch {
+        bridgeCard = false; // an unreadable list: the bridge branch below denies
+      }
+    }
+    if (ev.toolName.startsWith(BRIDGE_TOOL_PREFIX) && !bridgeCard) {
       const name = ev.toolName.slice(BRIDGE_TOOL_PREFIX.length);
       let listed = false;
       try {
@@ -3097,8 +3110,7 @@ export class SessionSupervisor {
       } catch {
         listed = false;
       }
-      // the same derivation the bridge's own gate uses (bridgeHeld): a held session never gets the audit row or the allow
-      const held = bridgeHeld({ loop: s.loopOrigin !== undefined, mode, planApproved: s.planApproved });
+      const held = bridgeHeldNow;
       let logged = false;
       if (listed && held === null && mayAuto('mod-tool') && b && typeof b.auto === 'function') {
         try {
@@ -3147,7 +3159,7 @@ export class SessionSupervisor {
     const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
     // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
     // kernel line naming gnomon_check (the check then runs contained, with no card)
-    if (mode === 'auto-work' && loopBy === null && s.taint === null && ev.toolName === 'Bash' && this.#workCheck) {
+    if (mode === 'auto-work' && loopBy === null && (s.taint === null || s.netGuard === 'on') && ev.toolName === 'Bash' && this.#workCheck) {
       let line: string | null = null;
       try {
         line = this.#workCheck.steerLine(ev.input.command, this.#verbSession(s));
@@ -3224,8 +3236,12 @@ export class SessionSupervisor {
       }
     }
     // ^session-taint-clamp: a tainted session gets neither pass; the card says the read asks first (Luna 1b)
-    const taintRead = s.taint !== null && ref !== null;
-    if (s.taint !== null) ref = null;
+    // D7 (§5.1): the first-party Paradigm read pass comes back ONLY when the net guard is `on` (the Paradigm stdio
+    // server then has no network); outside reads and every other guard state keep the clamp. The plan's
+    // approval.auto{guarded:true} needs a contract move (approval.auto's field list): not written until it lands
+    const guardedRead = s.taint !== null && ref === FIRST_PARTY_READ_MODE_REF && s.netGuard === 'on';
+    const taintRead = s.taint !== null && ref !== null && !guardedRead;
+    if (s.taint !== null && !guardedRead) ref = null;
     // ^loop-origin-clamp: behind mayAuto like every other pass (loopBy is already null here; the clamp stays the gate)
     if (ref !== null && mayAuto(ref) && b && typeof b.auto === 'function') {
       let logged = false;
@@ -3244,7 +3260,7 @@ export class SessionSupervisor {
     const ruleKeys = (s.ruleKeys ??= ruleRepoKeysOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]));
     // Aegis 8.2.4 H3: a tool-scope rule that would have passed this call untainted (only so the card can say so)
     let taintTool = false;
-    if (plan.cardKind === 'permission' && mayAuto('rule:') && b && typeof b.auto === 'function') {
+    if (plan.cardKind === 'permission' && !bridgeCard && mayAuto('rule:') && b && typeof b.auto === 'function') {
       // S-L1: an exact (repo, tool, inputHash) match of a kernel-derived `always` rule ⇒ allow with no card, approval.auto first
       let rule: { ruleId: string } | null = null;
       // Aegis M2: prefix rules never apply in manual mode (exact rules do); M3: the match is bound to the session roots;
@@ -3384,6 +3400,8 @@ export class SessionSupervisor {
     const a = e.cardKind ? answerFor(e.cardKind, decision, note) : { behavior: 'deny' as const, message: 'Denied.' };
     // #net-guard (§2g): an allowed WebFetch in a guarded session opens its window BEFORE the allow is written
     if (a.behavior === 'allow' && e.toolName === 'WebFetch' && e.toolUseId !== null) await this.#openWindow(s, e.toolUseId, e.input);
+    // D7 gap: a carded mod-bridge call (a network mod on a tainted session) the human allowed is a kernel-allowed call
+    if (a.behavior === 'allow' && e.toolName.startsWith(BRIDGE_TOOL_PREFIX) && e.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(e.toolUseId)) boundedSet(s.bridgeAllowed, e.toolUseId);
     const line = a.behavior === 'allow' ? drv.allowLine(requestId, e.input) : drv.denyLine(requestId, a.message);
     await this.#write(s, line, { answer: a.behavior, requestId, cardId: e.cardId, decision });
   }

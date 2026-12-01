@@ -21,6 +21,7 @@ export const GOLDEN_INPUT: SessionPolicyInput = {
   memorySubtree: `${G}/home`,
   memoryImports: [`${G}/home/notes.md`],
   claudeTranscripts: true,
+  claudeTranscriptScope: { uuid: '01234567-89ab-cdef-0123-456789abcdef', cwds: [`${G}/repo`] }, // v13 (T-2026-10-21-013): the darwin supervisor's shape
   claudeSessionEnv: '01234567-89ab-cdef-0123-456789abcdef',
   tmpdir: `${G}/tmp/T`,
   sessionCache: `${G}/cache`,

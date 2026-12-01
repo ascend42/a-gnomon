@@ -19,19 +19,19 @@ const policy = buildSessionPolicy(GOLDEN_INPUT);
 const lines = (sb: string): string[] => sb.split('\n');
 
 describe('#net-guard the guarded session profile (text)', () => {
-  it('v12; the un-guarded profile carries no guard rule and no marker', () => {
-    expect(SESSION_PROFILE_VERSION).toBe(12);
+  it('v13 (v12 + T-2026-10-21-013); the un-guarded profile carries no guard rule and no marker', () => {
+    expect(SESSION_PROFILE_VERSION).toBe(13);
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS);
     expect(sb).not.toContain('(deny network-outbound)\n');
     expect(sb).not.toContain('nsurlsessiond');
     expect(sb).not.toContain('file-read-data');
-    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v12 \(spec/);
+    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v13 \(spec/);
   });
 
   it('the only outbound allows are the proxy port and the kernel socket, after every other network line', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     const L = lines(sb);
-    expect(L[0]).toMatch(/^;; gnomon session profile v12 guarded /);
+    expect(L[0]).toMatch(/^;; gnomon session profile v13 guarded /);
     const allows = L.filter((l) => l.startsWith('(allow network'));
     expect(allows).toEqual([`(allow network-outbound (remote ip "localhost:51234"))`, `(allow network-outbound (remote unix-socket (path-literal "${guard.kernelSock}")))`]);
     const blanket = L.indexOf('(deny network-outbound)');

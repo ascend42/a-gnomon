@@ -229,6 +229,23 @@ components:
       loads; (c) the readers include the user's own unsandboxed Claude Code;
       (d) a link planted inside projects (e.g. MEMORY.md -> ~/.zshrc) can
       redirect a later write by the host's Claude Code outside projects.
+      NARROWED (T-2026-10-21-013, profile v13, probe p-projects-writes;
+      spec §16 "Session denies v13"; test G-SBX-10): on darwin the
+      supervisor passes claudeTranscriptScope{uuid, cwds:[cwd, realpath]}
+      and the carve is ONLY, per projects/<enc> the cwds encode to,
+      <enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** (subagents,
+      tool-results) and <enc>/memory/** (auto-memory); projects, <enc>,
+      <enc>/<uuid> and memory are literal re-denied, pre-created 0700 by
+      supervisor/transcript-dir.ts ensureTranscriptScope (lstat: link,
+      non-dir, foreign uid, group/world-writable, or an own .jsonl that is
+      a link / not a file / hard-linked refuses). A fork carves its new
+      uuid N only. Any refusal withholds the WHOLE carve
+      (transcripts-withheld; a resume is refused). A sibling session's
+      transcript, a new file in <enc> and another <enc> are write-denied.
+      Stated residual: <enc>/memory is shared by every session of that cwd
+      (a tainted session can plant auto-memory a sibling loads; the taint
+      arc's file.written memory rows cover it later). win32 keeps the
+      whole-projects carve (no scope).
       SESSION-ENV (hooks fix 2026-10-21; Aegis H1/M1 rework, profile v8): a
       second carve-back scoped to THIS session only, ~/.claude/session-env/<uuid>
       (subpath, class session-env), supervisor input claudeSessionEnv: <uuid>

@@ -25,8 +25,11 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v12)', () => {
-  it('session SBPL bytes for a rich fixed input are the v12 bytes', () => {
+describe('the session profile bytes (golden; session profile v13)', () => {
+  it('session SBPL bytes for a rich fixed input are the v13 bytes', () => {
+    // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
+    // session's <enc>/<uuid>.jsonl (literal), <enc>/<uuid> and <enc>/memory, and projects + <enc> are literal re-denied
+    // (v12: 14558 bytes, sha256 be71d0e6…10e4)
     // v12 (8.2.4 D4 chunk D2): the un-guarded bytes differ from v11 only in the header's version digit (same length);
     // the guarded variant and the spawn marker render only when passed (test/session-sbpl-guarded.test.ts)
     // v9 (9a668cb7, and this branch before Aegis review I2): 12433 bytes, sha256 fe8f9fe5…7d99, unchanged by the relay.
@@ -36,9 +39,9 @@ describe('the session profile bytes (golden; session profile v12)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(12);
-    expect(sb.length).toBe(14558);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('be71d0e6cc82b32d30762c4d72f186cf6c6e5b0776e9b8b75a060ab9280810e4');
+    expect(SESSION_PROFILE_VERSION).toBe(13);
+    expect(sb.length).toBe(15629);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('dc10e34d81d1efc951624ac20b670dbdf42414772baa929664470489d71cfe73');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];
     expect(nested.length).toBe(4); // 2 roots × (the deny line + its re-deny after the carve-backs)
   });
@@ -54,8 +57,8 @@ describe('the mod-mcp policy derivation (one builder)', () => {
     expect(p.denyWrite.some((d) => d.path === neutral && d.match === 'subpath')).toBe(true);
   });
   it('the plain form equals the local-session mcpPolicy it replaced (no write roots, no temp denies)', () => {
-    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeSessionEnv: undefined, claudeTmp: undefined } as SessionPolicyInput;
-    for (const k of ['claudeTranscripts', 'claudeSessionEnv', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
+    const local: SessionPolicyInput = { ...GOLDEN_INPUT, claudeTranscripts: undefined, claudeTranscriptScope: undefined, claudeSessionEnv: undefined, claudeTmp: undefined } as SessionPolicyInput;
+    for (const k of ['claudeTranscripts', 'claudeTranscriptScope', 'claudeSessionEnv', 'claudeTmp'] as const) delete (local as Record<string, unknown>)[k];
     const before = buildSessionPolicy({ ...local, homeReadable: [{ path: neutral, match: 'subpath' }], extraDenyWrite: [...(local.extraDenyWrite ?? []), { path: neutral, match: 'subpath', class: 'binary' }] });
     expect(buildSessionPolicy(modMcpPolicyInput(local, { neutralCwd: neutral }))).toEqual(before);
   });

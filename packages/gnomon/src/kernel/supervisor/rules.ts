@@ -181,6 +181,9 @@ export interface PrefixMatchContext {
    * Aegis 8.2.4 H3 (F6 carve-out, ^session-taint-clamp): the session is tainted (or its taint is unknown). Tool-scope rules
    * (`match:'tool'`, the Claude Code MCP branch and the brokered `mcp:` branch) never match while true: their input is
    * unbounded and model-written. Exact, prefix, file and repo-edits rules keep matching.
+   * 8.2.4 D7 (arky-d4-plan §5): a `gnomon_git_push` rule never matches while true either: a push is egress, and the
+   * net guard's claim (no egress but a human card) would be false if an Always rule could send a tainted session's
+   * commits out.
    */
   tainted?: boolean;
 }
@@ -616,6 +619,8 @@ export class RuleBook {
   }
 
   #matchOne(repoKey: string, tool: string, hash: string, toolInput: unknown, ctx: PrefixMatchContext | undefined, now: number): AlwaysRule | null {
+    // 8.2.4 D7: a tainted session's push is always the verb's card (git.push Always rules are egress)
+    if (tool === 'gnomon_git_push' && ctx?.tainted === true) return null;
     const live = [...this.#rules.values()].filter((r) => r.repoKey === repoKey && this.isOn(r.ruleId, now));
     // TD-2026-11-29-483: a Claude Code MCP tool rule: same tool, same op, the server still the verified one, never in manual
     if (CC_RULE_TOOL.test(tool) && ctx?.prefixRules && ctx.ccMcpTrusted === true && ctx.tainted !== true) {

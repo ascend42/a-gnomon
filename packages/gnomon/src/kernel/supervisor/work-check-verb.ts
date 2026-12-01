@@ -239,7 +239,8 @@ export class WorkCheckVerb {
    * usual. Only a command the classifier ACCEPTS in an offered family is steered.
    */
   steerLine(command: unknown, s: WorkSession): string | null {
-    if (s.mode !== 'auto-work' || s.tainted === true || s.loop || typeof command !== 'string' || !this.available()) return null;
+    // D7 (§5.2): a tainted session is steered again only when its net guard is `on`
+    if (s.mode !== 'auto-work' || (s.tainted === true && s.netGuard !== 'on') || s.loop || typeof command !== 'string' || !this.available()) return null;
     const bc = bashCheckOf(command);
     if (!bc) return null;
     const ctx = this.#ctx(s, 0);
@@ -407,7 +408,8 @@ export class WorkCheckVerb {
       const b = this.#o.broker;
       let auto = false;
       // Aegis 8.2.4 M4: and only for a call whose own permission request the kernel approved (taint ordering)
-      if (s.mode === 'auto-work' && !s.loop && s.tainted !== true && !s.local && !st.suspended && s.work?.permitted === true && b && typeof b.auto === 'function') {
+      // D7 (§5.2): the auto pass comes back on a tainted session only at netGuard `on` (the check is contained either way)
+      if (s.mode === 'auto-work' && !s.loop && (s.tainted !== true || s.netGuard === 'on') && !s.local && !st.suspended && s.work?.permitted === true && b && typeof b.auto === 'function') {
         try {
           // log before effect: no approval.auto row ⇒ no auto pass (the card is raised instead)
           await b.auto({ hsid: s.hsid, tool: WORK_CHECK_TOOL, path: v.cwd, inputHash: hc.argvHash, modeRef: AUTO_WORK_CHECK_MODE_REF });
@@ -511,10 +513,11 @@ const shortOf = (hsid: string): string => hsid.replace(/[^A-Za-z0-9_-]/g, '').sl
  * Luna 3a: the contained-check card. Title, the k-line, then the kernel's why-it-asks line; a tainted session's card
  * carries the taint line (#session-taint 1b) instead of a why line. `paused` is the suspension's paths, or null.
  */
-export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
+export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
   const title = `Allow contained check ${shown.slice(0, 400)}`;
   const kLine = `contained: no network, can't change protected files · in ${relCwd}`;
-  const taint = s.taint ? taintCardLine(s.taint as SessionTaint, s.mode === 'auto-work' ? ['check'] : []) : null;
+  // D7 (§5.2): under the guard taint no longer changes a check card, so the line drops `check`
+  const taint = s.taint ? taintCardLine(s.taint as SessionTaint, s.mode === 'auto-work' && s.netGuard !== 'on' ? ['check'] : []) : null;
   if (s.taint) return taint ? [title, taint, kLine] : [title, kLine];
   const why = s.loop ? 'asks because a loop started this session' : paused !== null ? `asks because auto-work is paused${paused[0] ? `: ${paused[0]} changed` : ''}` : s.mode !== 'auto-work' ? `asks because run mode is ${s.mode}` : null;
   return why ? [title, kLine, why] : [title, kLine];

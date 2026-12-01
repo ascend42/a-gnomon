@@ -180,6 +180,31 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
     expect(fs.existsSync(path.join(w.cwd, 'ran.txt'))).toBe(false);
   }, 90_000);
 
+  it('G-TNT-50: at `on` the first-party Paradigm read passes again (approval.auto first); an outside read still asks; a tainted session with no guard keeps the read clamp', async () => {
+    const r = await rig();
+    const outside = path.join(w.userHome, 'notes.txt');
+    fs.writeFileSync(outside, 'x');
+    const s = await r.guarded([req('req-pd', 'mcp__paradigm__paradigm_status', {}), req('req-out', 'Read', { file_path: outside })]);
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-pd'), 10_000)).toBe(true);
+    expect(r.answers().find((a) => a.id === 'req-pd')!.behavior).toBe('allow');
+    expect(r.of('approval.auto', s.hsid).filter((x) => x.payload.tool === 'mcp__paradigm__paradigm_status').map((x) => x.payload.modeRef)).toEqual(['mode:ask:first-party-read']);
+    expect(await waitFor(() => r.pending('permission').length === 1)).toBe(true);
+    expect(r.answers().some((a) => a.id === 'req-out')).toBe(false);
+
+    // no guard backend (unavailable): the same read on a tainted session is a card
+    const r2 = await rig({ netGuard: { available: false } } as Opts);
+    setMode(w, { reloadPerTurn: true, permissionAsk: { steps: [...webIntake], hold: true } });
+    const s2 = await r2.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    await r2.sup.send(HUMAN, { hsid: s2.hsid, text: 'go' });
+    expect(await waitFor(() => r2.pending('outside-text').length === 1, 10_000)).toBe(true);
+    setMode(w, { reloadPerTurn: true, permissionAsk: { steps: [req('req-pd2', 'mcp__paradigm__paradigm_status', {})], hold: true } });
+    await r2.approve(r2.pending('outside-text')[0]!.cardId, 'continue');
+    await r2.sup.send(HUMAN, { hsid: s2.hsid, text: 'again' });
+    expect(await waitFor(() => r2.pending('permission').length === 1, 10_000)).toBe(true);
+    expect(r2.of('approval.auto', s2.hsid).filter((x) => x.payload.tool === 'mcp__paradigm__paradigm_status')).toEqual([]);
+    expect(r2.sup.outsideOf(s2.hsid)).toMatchObject({ netGuard: 'unavailable' });
+  }, 90_000);
+
   it('an un-guarded session never lists or serves gnomon_run', async () => {
     const r = await rig();
     setMode(w, { permissionAsk: { steps: [call('mcp-x', { command: 'echo hi' })], hold: true, awaitMcp: true } });
