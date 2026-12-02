@@ -906,7 +906,12 @@ components:
       tainted session now carries the line, naming the latest source
       (TaintLineSource: host or server, subagent, "the latest of N"):
       "<cause>." on a card taint did not change, "<cause>, so <what
-      changed>." on one it did (counted in Session.cardsChanged).
+      changed>." on one it did (counted in Session.cardsChanged). 8.2.5
+      (Luna S6): the consequence is the shared contracts taintConsequence(mode)
+      (re-exported here; manual S6a, ask/auto-edits S6b, auto-work S6c);
+      upfrontIntakeLine(t, mode) and the outside-text card body pass the
+      session's run mode now; the GUI's transcript note keeps the mode at
+      intake.
     path: src/kernel/supervisor/taint.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]

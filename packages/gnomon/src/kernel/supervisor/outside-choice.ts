@@ -11,7 +11,7 @@ export type RewindWhy = OutsideRewindWhy;
 /** Luna §2: the card's title after the session name (the GUI prefixes `<session name>: `). */
 export const OUTSIDE_TEXT_TITLE = 'outside text came in';
 
-/** Luna §2: the card body (two lines). `consequence` is taint.ts taintConsequence. */
+/** Luna §2: the card body (two lines). `consequence` is the shared contracts taintConsequence(mode) (Luna 8.2.5 S6). */
 export function outsideTextBody(consequence: string): string[] {
   return [`If you continue, this session keeps going under stricter rules for the rest of its life: ${consequence}.`, "Claude's tool requests wait here until you choose."];
 }

@@ -48,9 +48,12 @@ describe('#session-taint card line (Luna 824 taint wording §0, §4c)', () => {
     expect(taintCauseSentence({ cause: 'skill-template', at: 'nope' })).toBe("This session read a skill's text");
   });
   it('§1: the up-front line lists only the passes on now; MCP says why its output counts', () => {
-    expect(upfrontIntakeLine({ cause: 'web-fetch', at, host: 'docs.stripe.com' }, { autoWork: false, outsideReads: true })).toBe('Allowing this brings a web page from docs.stripe.com into this session. After that, for the rest of the session, Always takes Touch ID or your password, and reads outside this folder ask first.');
-    expect(upfrontIntakeLine({ cause: 'mcp-outside', at, server: 'browser' }, { autoWork: true, outsideReads: true })).toBe("Allowing this brings output from the browser MCP server into this session. browser isn't marked as only reading your machine, so its output counts as outside text. After that, for the rest of the session, Always takes Touch ID or your password, and contained checks and reads outside this folder ask first.");
-    expect(taintConsequence({ autoWork: false, outsideReads: false })).toBe('Always takes Touch ID or your password');
+    expect(upfrontIntakeLine({ cause: 'web-fetch', at, host: 'docs.stripe.com' }, 'ask')).toBe('Allowing this brings a web page from docs.stripe.com into this session. After that, for the rest of the session, Always takes Touch ID or your password, and reads outside this folder ask first.');
+    expect(upfrontIntakeLine({ cause: 'mcp-outside', at, server: 'browser' }, 'auto-work')).toBe("Allowing this brings output from the browser MCP server into this session. browser isn't marked as only reading your machine, so its output counts as outside text. After that, for the rest of the session, Always takes Touch ID or your password, and contained checks and reads outside this folder ask first.");
+    // 8.2.5 Luna S6: the shared contracts function, by run mode (S6a / S6b / S6c)
+    expect(taintConsequence('manual')).toBe('Always takes Touch ID or your password');
+    expect(taintConsequence('auto-edits')).toBe('Always takes Touch ID or your password, and reads outside this folder ask first');
+    expect(taintConsequence('auto-work')).toBe('Always takes Touch ID or your password, and contained checks and reads outside this folder ask first');
   });
   it('§2, §9, §10: the outside-text card body, voice lines and the held-reset line', () => {
     expect(outsideTextBody('Always takes Touch ID or your password')).toEqual(['If you continue, this session keeps going under stricter rules for the rest of its life: Always takes Touch ID or your password.', "Claude's tool requests wait here until you choose."]);
