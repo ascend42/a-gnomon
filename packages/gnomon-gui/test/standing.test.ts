@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { A_FOLDER, autoWorkGrantRequest, cutFolder, dayKey, feedItemOf, folderMapOf, folderName, folderOfRepo, GRANT_END_AUTO_WORK, grantCoversFor, KERNEL_PRINCIPAL, grantRequest, revokeRequest, shouldOffer, STANDING_TUPLES, standingStatusOf, todaysGrantCovers, todaysGrantOf } from '../src/core/standing.js';
+import { A_FOLDER, autoWorkGrantRequest, cutFolder, dayKey, feedItemOf, folderMapOf, folderName, folderOfRepo, GRANT_END_AUTO_WORK, grantCoversFor, KERNEL_PRINCIPAL, grantRequest, OFFER_LEAD, revokeOutcome, revokeRequest, shouldOffer, STANDING_TUPLES, standingStatusOf, todaysGrantCovers, todaysGrantOf } from '../src/core/standing.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const G = 'card:01HZZZZZZZZZZZZZZZZZZZZZZG';
@@ -53,6 +53,9 @@ describe('standing feed: status and rows', () => {
     const folders = new Map([[REPO, 'app']]);
     expect(feedItemOf({ principal: K, seq: 1, kind: 'grant.standing', payload: { grantId: G, tuples: ['permission:always', 'mode.loosen:auto-work'], repos: [REPO] } }, undefined, { folders })!.text).toBe("Today's grant is on (2 kinds, auto-work in app included) until the screen locks");
     expect(feedItemOf({ principal: K, seq: 1, kind: 'grant.standing', payload: { grantId: G, tuples: ['permission:always'], repos: [REPO] } })!.text).toBe("Today's grant is on (1 kinds) until the screen locks");
+    // Mika 825: a grant that includes auto-work says so as an info toast; the plain bundle stays a feed line
+    expect(feedItemOf({ principal: K, seq: 1, kind: 'grant.standing', payload: { grantId: G, tuples: ['mode.loosen:auto-work'], repos: [REPO] } }, undefined, { folders })!.toast).toBe(true);
+    expect(feedItemOf({ principal: K, seq: 1, kind: 'grant.standing', payload: { grantId: G, tuples: ['permission:always'], repos: [REPO] } })!.toast).toBe(false);
     const end = (reason: string, held: boolean) => feedItemOf({ principal: K, seq: 2, kind: 'grant.standing.revoked', payload: { grantId: G, reason } }, undefined, { heldAutoWork: () => held })!.text;
     expect(end('human', false)).toBe("Today's grant ended: you revoked it");
     expect(end('system-sleep', true)).toBe(`Today's grant ended: the Mac slept${GRANT_END_AUTO_WORK}`);
@@ -88,6 +91,8 @@ describe('luna 825: today’s grant as ONE (content.todays_grant)', () => {
     expect(t.tuples).toEqual(['mode.loosen:auto-edits', 'permission:always', 'voice.widen', 'mode.loosen:auto-work']);
     expect(t.reposByTuple.get('mode.loosen:auto-work')).toEqual([R2]);
     expect(todaysGrantCovers(t, new Map([[R2, 'web']]))).toEqual(['switched a folder to auto-edits', 'made an "always" rule', 'opened the mic past Talk (Dictate, Send word, Pieces)', 'switched web to auto-work']);
+    // Mika 825: every repo tuple names its folder (the settings line has no trailing '· in <folder>')
+    expect(todaysGrantCovers(t, new Map([[REPO, 'app'], [R2, 'web']]))).toEqual(['switched app to auto-edits', 'made an "always" rule in app', 'opened the mic past Talk (Dictate, Send word, Pieces)', 'switched web to auto-work']);
     expect(todaysGrantOf(standingStatusOf({ standing: { built: true, active: [] } }))).toBeNull();
   });
   it('a repo tuple covers only the repos its grant names; a session with no repo is never covered', () => {
@@ -139,8 +144,19 @@ describe('standing feed: the page wiring (source read)', () => {
     expect(feed).not.toMatch(/'approve'/); // founder decision with Aegis: a toast never decides a card
     expect(feed).toContain("closeLabel: 'Not today'");
     // Mika #5: the offer names what is granted, no vague "these" / "they"
-    expect(feed).toMatch(/const OFFER_TEXT = 'Let Gnomon handle today\\'s approvals\? One password now: mode switches, "always" rules, voice and same-build restarts then notify you instead of asking, until the screen locks';/);
+    expect(OFFER_LEAD).toBe("Let Gnomon handle today's approvals?");
+    expect(feed).toContain('const OFFER_TEXT = `${OFFER_LEAD} ` + \'One password now: mode switches, "always" rules, voice and same-build restarts then notify you instead of asking, until the screen locks\';');
     expect(feed).toContain("kind: i.kind === 'joined' ? 'warn' : 'info'");
+  });
+  it('Mika 825: Revoke settles every request and says what happened (a partial failure is not "not revoked")', () => {
+    expect(revokeOutcome(2, 0)).toBeNull();
+    expect(revokeOutcome(2, 2)).toBe('the grant was not revoked');
+    expect(revokeOutcome(1, 1, 'the kernel refused')).toBe('the kernel refused');
+    expect(revokeOutcome(3, 1)).toBe('revoked 2 of 3 grants; 1 still on');
+    expect(revokeOutcome(2, 1, 'not found')).toBe('revoked 1 of 2 grants; 1 still on: not found');
+    expect(feed).toContain("Promise.allSettled(ids.map((id) => c.call('log.append', revokeRequest(id))))");
+    expect(app).toContain("Promise.allSettled(grantIds.split(' ').filter(Boolean).map((id) => c.call('log.append', revokeRequest(id))))");
+    expect(feed + app).not.toMatch(/Promise\.all\([^)]*revokeRequest/);
   });
   it('app.ts mounts the module once and forwards live rows and status reads (a minimal mount)', () => {
     expect(app.match(/mountStandingFeed\(/g)).toHaveLength(1);

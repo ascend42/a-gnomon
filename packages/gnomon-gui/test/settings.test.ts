@@ -253,13 +253,14 @@ describe('luna 825: Settings › Today’s grant is ONE over every live grant (c
     expect(r).toMatchObject({ kind: 'revoke', label: 'Today’s grant · on · 3 uses · until 21:00 or the screen locks', grantIds: ['sg:1', 'sg:2'] });
     const note = (r as { note: string }).note;
     expect(note).toContain('switched web to auto-work');
-    expect(note).toContain('in a folder, web');
+    expect(note).not.toContain(' · in '); // Mika 825: no trailing folder list; each repo tuple names its own
+    expect(note).toBe('covers: opened the mic past Talk (Dictate, Send word, Pieces); switched web to auto-work');
     expect(note).not.toContain('sha256');
   });
   it('off: G14 says where auto-work is asked for, naming the focused folder', () => {
     const off = { ...STATUS, standing: { built: true, active: [] } };
     const r = rows(input({ status: off, mode: { ...MODE, cwd: ['', 'Users', 'me', 'billing-app'].join('/') } })).find((x) => x.id === 'standing') as { how: string };
-    expect(r.how).toBe('Offered as “Let Gnomon handle these today” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in billing-app” on that offer, or run mode ▾ › auto-work with today’s grant.');
+    expect(r.how).toBe('Offered as “Let Gnomon handle today\'s approvals?” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in billing-app” on that offer, or run mode ▾ › auto-work with today’s grant.');
   });
   it('the sheet sends every id to one revoke, and the page ends each (one request per grant)', () => {
     const sheet = readFileSync(path.join(ROOT, 'src', 'ui', 'settings-sheet.ts'), 'utf8');

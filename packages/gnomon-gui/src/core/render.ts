@@ -418,7 +418,7 @@ export interface CardView {
   /** #gui-outside-ledger (Luna 824 §2): an outside-text card's face (session name, times, rewind state, the press in flight) */
   outsideText?: OutsideTextView | null;
   /** #gui-checkpoint-review (Luna 824 §6): a session-reset card's short face in the pile */
-  sessionReset?: { title: string; kLine: string } | null;
+  sessionReset?: { text: string; title: string; kLine: string } | null;
   /** #gui-net-guard (Luna D9 §5): the failed-restart card's face (op netguard-resume) */
   netGuardResume?: NetGuardResumeView | null;
   /** #gui-net-guard (Luna D9 §3): a Run with network card's face from its verified net-run node */
@@ -442,6 +442,8 @@ export interface NetGuardResumeView {
   /** a resume that didn't start: its reason */
   resumeFailed: string | null;
   busy: string | null;
+  /** Mika 825 S12: the hashed detail.by ('gnomon' ⇒ the head says `by gnomon`, never the session's principal) */
+  by?: string | null;
 }
 
 /** #gui-outside-ledger: what the outside-text card's face needs beyond the kernel's lines (display only). */
@@ -460,6 +462,8 @@ export interface OutsideTextView {
   spawnFailed: string | null;
   /** the key pressed and not yet answered */
   busy: 'continue' | 'rewind' | 'checkpoint' | null;
+  /** Mika 825 S12: the hashed detail.by ('gnomon' ⇒ the head says `by gnomon`, never the session's principal) */
+  by?: string | null;
 }
 
 /** C5'b: what a brokered card's scoped Always names (display text: a server's own words are untrusted). */
@@ -1702,6 +1706,24 @@ export function mdBlocks(doc: MiniDoc, src: string): MiniEl[] {
   return out;
 }
 
+/** Mika 825 S12: a kernel-raised card (detail.by 'gnomon') says `by gnomon`; the session's principal is only who it's about. */
+function kernelRequester(v: CardView, by: string | null | undefined): string {
+  return by === 'gnomon' ? 'gnomon' : shortRequester(v.requestedBy, v.localNs);
+}
+/** Mika 825 S9d: a key's long form, readable without a pointer: aria-describedby names this sr-only span (`<id>-l`). */
+export function describedBy(noteId: string, long: string | undefined): string {
+  return long ? `${noteId}-l` : noteId;
+}
+/** S9d: the visible short note (title= keeps the long form for a pointer) and, when there is one, the sr-only long form. */
+function noteWithLong(doc: MiniDoc, id: string, note: string, long: string | undefined): MiniEl[] {
+  const n = h(doc, 'span', { class: 'always-note', ...(long ? { title: long } : {}) }, note);
+  n.setAttribute('id', id); // the allowlist takes no id: set here, a constant shape
+  if (!long) return [n];
+  const l = h(doc, 'span', { class: 'sr-only' }, long);
+  l.setAttribute('id', `${id}-l`);
+  return [n, l];
+}
+
 /* ── #gui-outside-ledger: the outside-text card (Luna 824 §2) ──────────────────────────────────────────────────── */
 
 const OUTSIDE_CAUSE_LINE = /^(?:This session|One of this session|A loop started this session)/;
@@ -1727,12 +1749,8 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
   const lead = o.refused ? rewindRefusedLines(o.since ?? o.at) : o.spawnFailed ? [`The new session didn’t start: ${o.spawnFailed}. This session is still here, waiting for your choice.`] : [];
   const busyAttrs = (d: string): Record<string, string> => (o.busy ? (o.busy === d ? { 'aria-busy': 'true' } : { 'aria-disabled': 'true' }) : {});
   const keyEl = (x: OutsideCardKey): MiniEl =>
-    h(doc, 'button', { class: `key${x.pri ? ' pri' : ''} key-words`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}` } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (OUTSIDE_CARD.busy[x.decision] ?? x.text) : x.text);
-  const noteEl = (x: OutsideCardKey): MiniEl => {
-    const n = h(doc, 'span', { class: 'always-note', ...(x.long ? { title: x.long } : {}) }, x.note ?? '');
-    n.setAttribute('id', `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}`); // the allowlist takes no id: set here, a constant shape
-    return n;
-  };
+    h(doc, 'button', { class: `key${x.pri ? ' pri' : ''} key-words`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': describedBy(`ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}`, x.long) } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (OUTSIDE_CARD.busy[x.decision] ?? x.text) : x.text);
+  const noteEl = (x: OutsideCardKey): MiniEl[] => noteWithLong(doc, `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}`, x.note ?? '', x.long);
   const cont = k.keys.find((x) => x.decision === 'continue');
   const resets = k.keys.filter((x) => x.decision !== 'continue');
   const refusedRow = o.refused ? `Rewind isn’t available here: the saved conversation changed after ${localHm(o.since ?? o.at) || 'the outside text came in'}.` : k.rewindGone;
@@ -1745,7 +1763,7 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
       v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
       v.project ? ' · ' : null,
       h(doc, 'span', { class: 'card-kind' }, 'outside text'), ' · ',
-      h(doc, 'span', { class: 'card-requester' }, `by ${shortRequester(v.requestedBy, v.localNs)}`), ' ',
+      h(doc, 'span', { class: 'card-requester' }, `by ${kernelRequester(v, o.by)}`), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag, tag0?.handle ? ' ' : null, tag0?.handle ? h(doc, 'span', { class: 'handle' }, tag0.handle) : null)),
     h(doc, 'p', { class: 'card-title wraps', title: `${o.sessionName}: outside text came in` }, `${o.sessionName}: outside text came in`),
     cause ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, cause) : null,
@@ -1755,9 +1773,9 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
     resets.length || refusedRow
       ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': OUTSIDE_CARD.group },
           h(doc, 'span', { class: 'always-h' }, OUTSIDE_CARD.group),
-          ...k.keys.filter((x) => x.decision === 'rewind' && !o.refused).map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))),
+          ...k.keys.filter((x) => x.decision === 'rewind' && !o.refused).map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))),
           refusedRow ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, refusedRow)) : null,
-          ...k.keys.filter((x) => x.decision === 'checkpoint').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))))
+          ...k.keys.filter((x) => x.decision === 'checkpoint').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))))
       : null,
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'div', { class: 'bar', 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar-i' })),
@@ -1778,12 +1796,8 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
   const idOf = (d: string): string => `ng-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${d}`;
   const busyAttrs = (d: string): Record<string, string> => (o.busy ? (o.busy === d ? { 'aria-busy': 'true' } : { 'aria-disabled': 'true' }) : {});
   const keyEl = (x: ResumeKey): MiniEl =>
-    h(doc, 'button', { class: `key key-words${x.decision === 'allow' ? ' pri' : x.decision === 'deny' ? ' quiet' : ''}`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': idOf(x.decision) } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (RESUME_CARD.busy[x.decision] ?? x.text) : x.text);
-  const noteEl = (x: ResumeKey): MiniEl => {
-    const n = h(doc, 'span', { class: 'always-note', ...(x.long ? { title: x.long } : {}) }, x.note ?? '');
-    n.setAttribute('id', idOf(x.decision));
-    return n;
-  };
+    h(doc, 'button', { class: `key key-words${x.decision === 'allow' ? ' pri' : x.decision === 'deny' ? ' quiet' : ''}`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': describedBy(idOf(x.decision), x.long) } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (RESUME_CARD.busy[x.decision] ?? x.text) : x.text);
+  const noteEl = (x: ResumeKey): MiniEl[] => noteWithLong(doc, idOf(x.decision), x.note ?? '', x.long);
   const rows = keys.filter((x) => x.decision !== 'deny');
   const leave = keys.find((x) => x.decision === 'deny');
   const title = resumeTitle(o.sessionName);
@@ -1795,16 +1809,16 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
       h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ',
       v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
       v.project ? ' · ' : null,
-      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, `by ${shortRequester(v.requestedBy, v.localNs)}`), ' ',
+      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, `by ${kernelRequester(v, o.by)}`), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
     h(doc, 'p', { class: 'card-title wraps', title }, title), // Mika 824 S3: the title wraps, never cut twice
     h(doc, 'span', { class: 'k-line kernel-owned' }, resumeKLine(o.at, o.why)),
     h(doc, 'div', { class: 'card-body kernel-owned' }, o.resumeFailed ? h(doc, 'p', { class: 'ot-lead' }, `The resumed session didn’t start: ${o.resumeFailed}. The session is still stopped.`) : null, h(doc, 'p', null, RESUME_CARD.body)),
     keys.length
       ? h(doc, 'div', { class: 'always-choices open ot-choices', role: 'group', 'aria-label': 'how to go on' },
-          ...rows.filter((x) => x.decision === 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))),
+          ...rows.filter((x) => x.decision === 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))),
           o.rewindGone && !keys.some((x) => x.decision === 'rewind') ? h(doc, 'div', { class: 'always-row ot-gone' }, h(doc, 'span', { class: 'always-note' }, o.rewindGone)) : null,
-          ...rows.filter((x) => x.decision !== 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), noteEl(x))))
+          ...rows.filter((x) => x.decision !== 'rewind').map((x) => h(doc, 'div', { class: 'always-row' }, keyEl(x), ...noteEl(x))))
       : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
     leave ? h(doc, 'div', { class: 'card-keys ng-leave' }, keyEl(leave)) : null,
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
@@ -1814,11 +1828,11 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
 }
 
 /**
- * Luna 824 §6 (N7): the session-reset card's short face in the pile: `Restart <name> from a checkpoint`, the k-line
+ * Luna 824 §6 (N7): the session-reset card's short face in the pile: `<name>: restart from a checkpoint` (S18), the k-line
  * (`ready to review · 2 flagged` or `Claude is writing its notes…`) and ONE key, Review, which unfolds the review view
  * over the chat (ui/checkpoint-review.ts). Restart itself is in the view (one press, Luna A4); Back is the card's deny.
  */
-function renderSessionResetCard(ctx: RenderCtx, v: CardView, r: { title: string; kLine: string }): MiniEl {
+function renderSessionResetCard(ctx: RenderCtx, v: CardView, r: { text: string; title: string; kLine: string }): MiniEl {
   const { doc } = ctx;
   return h(
     doc,
@@ -1830,7 +1844,7 @@ function renderSessionResetCard(ctx: RenderCtx, v: CardView, r: { title: string;
       v.project ? ' · ' : null,
       h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by you'), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
-    h(doc, 'p', { class: 'card-title', title: r.title }, r.title),
+    h(doc, 'p', { class: 'card-title', title: r.title }, r.text), // S18 (Mika 825): the cut face, the whole title in title=
     h(doc, 'span', { class: 'k-line kernel-owned' }, r.kLine),
     h(doc, 'div', { class: 'card-keys' }, h(doc, 'button', { class: 'key pri', type: 'button', 'data-reset-review': v.hsid ?? '', 'data-card-id': v.cardId }, 'Review')),
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),

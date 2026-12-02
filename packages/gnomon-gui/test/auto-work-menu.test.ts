@@ -140,6 +140,20 @@ describe('luna 825: auto-work in today’s grant (menu.run_mode_825.auto_work_gr
     const fn = app.slice(app.indexOf('async function autoWorkGrant('), app.indexOf('async function resumeAutoWork('));
     expect(fn).not.toMatch(/'approve'/); // neither entry decides the card
   });
+  it('Mika 825: "asking…" shows: the busy repaint waits for the row\'s click, focus stays on the row, the menu stays open', () => {
+    const app = readFileSync(path.join(ROOT, 'src/ui/app.ts'), 'utf8');
+    // onBusy fires inside the press: the repaint is deferred, never run while the click is still dispatching
+    expect(app).toMatch(/onBusy: \(\) => queueMicrotask\(\(\) => \{\s*if \(!\$\('mode-menu'\)\.hidden\) paintModeMenu\(\);\s*\}\),/);
+    // the outside-click check reads the path fixed at dispatch: a row repainted by its own click is still inside
+    expect(app).toMatch(/if \(\$\('mode-menu'\)\.hidden\) return;\s*\/\/[^\n]*\n\s*if \(!e\.composedPath\(\)\.some\(\(n\) => n instanceof Element && n\.classList\.contains\('mode-wrap'\)\)\) closeModeMenu\(\);/);
+    expect(app).not.toContain("if (!(e.target as HTMLElement).closest('.mode-wrap')) closeModeMenu();");
+    // the repaint brings focus back to the row with the same data-* key (the grant row's value changes to 'asking')
+    const paint = app.slice(app.indexOf('function paintModeMenu(): void {'), app.indexOf('function paintModeMenuRows('));
+    expect(paint).toContain('const had = menu.contains(document.activeElement) ? modeRowKey(document.activeElement as HTMLElement) : null;');
+    expect(paint).toContain('if (had) refocusModeRow(menu, had);');
+    expect(app).toMatch(/MODE_ROW_KEYS = \['data-mode', 'data-mode-scope', 'data-revoke-rule', 'data-open-rules', 'data-resume-auto-work', 'data-auto-work-grant'\]/);
+    expect(app).toContain('same.find((x) => x.getAttribute(k.name) === k.value) ?? (same.length === 1 ? same[0] : undefined)');
+  });
 });
 
 describe('G-GAW-02: auto-work paused (Luna §4, founder T2)', () => {

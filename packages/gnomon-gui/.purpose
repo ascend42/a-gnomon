@@ -79,6 +79,13 @@ components:
       cards go through it. S17 the rail's ◌ is ink in its own span. S18 the
       checkpoint review title '<rail title>: restart from a checkpoint'
       (reviewTitle, 32ch cut, whole title in title= and the aria-label).
+      Mika 825 review fixes: S12 the outside-text and failed-restart cards read
+      the hashed detail.by (the kernel raises them with the session as
+      requestedBy): 'gnomon' says 'by gnomon', else shortRequester. S9d a key's
+      long form sits in an sr-only span (`<note id>-l`) that its
+      aria-describedby names (render.ts describedBy / noteWithLong, and the
+      session sheet), title= stays for a pointer. S18 the short session-reset
+      card uses reviewTitle too (shortCard {text, title, kLine}).
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
       test/click-identity.test.ts, test/outside-ledger.test.ts,
@@ -117,6 +124,14 @@ components:
       Today's grant shows the union, Revoke ends every live grant (one
       request each), G12 and G14. styles.css: .toast-acts-2 and the run mode
       menu's busy row (aria-disabled, still focusable).
+      Mika 825 review fixes: onBusy repaints the menu after the row's click
+      (queueMicrotask), the outside-click check reads e.composedPath() (a row
+      repainted by its own click is still inside), and paintModeMenu puts
+      focus back on the row with the same data-* key, so 'asking…' shows. G10
+      minted with auto-work is an info toast. Revoke settles every request
+      (allSettled) and revokeOutcome says how many ended. Covers: every repo
+      tuple names its folder, no trailing '· in <folder>'. G14 quotes the
+      offer's OFFER_LEAD exactly ('Let Gnomon handle today's approvals?').
       Not built: G8/G9 (standing-ready toast), G15/G16 (kernel card words).
       Tests: test/auto-work-menu.test.ts, test/standing.test.ts,
       test/settings.test.ts, test/toasts.test.ts.

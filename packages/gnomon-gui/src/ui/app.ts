@@ -56,7 +56,7 @@ import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
-import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
+import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
 import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
@@ -2153,9 +2153,11 @@ const standingFeed = mountStandingFeed(document, {
   focusRepo: () => (focused ? (store.sessions.get(focused)?.repo ?? null) : null),
   // luna 825: the opt-in key's folder and eligibility; the menu's asking row repaints on a request's start and end
   focusMode: () => sessionModeOf(status, focused),
-  onBusy: () => {
+  // Mika 825: onBusy fires inside the row's own click; repainting there detached the target before the outside-click
+  // check ran, so the menu closed and 'asking…' never showed. The repaint waits for the click; focus stays on the row.
+  onBusy: () => queueMicrotask(() => {
     if (!$('mode-menu').hidden) paintModeMenu();
-  },
+  }),
   notice,
   toast: (text, o) => toasts().show(text, o),
   focusCard: (cardId) => focusCard(cardId, 'grant card'),
@@ -2554,10 +2556,11 @@ async function revokeGrant(grantIds: string): Promise<void> {
   if (!client) return notice('not connected: the grant was not revoked', 'fail', { source: 'revoke' });
   const c = client;
   try {
-    await Promise.all(grantIds.split(' ').filter(Boolean).map((id) => c.call('log.append', revokeRequest(id))));
-    notice(null, 'info', { source: 'revoke' });
-  } catch (err) {
-    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the grant was not revoked', 'fail', { source: 'revoke' });
+    // Mika 825: allSettled, so a partial failure says how many ended instead of 'not revoked'
+    const rs = await Promise.allSettled(grantIds.split(' ').filter(Boolean).map((id) => c.call('log.append', revokeRequest(id))));
+    const err = rs.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason;
+    const msg = revokeOutcome(rs.length, rs.filter((r) => r.status === 'rejected').length, err instanceof RpcError ? refusalText(err.refusal) : null);
+    notice(msg, msg ? 'fail' : 'info', { source: 'revoke' });
   } finally {
     await refreshStatus();
   }
@@ -4160,8 +4163,25 @@ function paintMode(): void {
   standingFeed.repaint(); // luna 825: the offer's opt-in key follows the focused folder (renamed or removed)
 }
 
+/** Mika 825: the data-* attributes a run mode menu row is keyed by (focus comes back to the same row after a repaint). */
+const MODE_ROW_KEYS = ['data-mode', 'data-mode-scope', 'data-revoke-rule', 'data-open-rules', 'data-resume-auto-work', 'data-auto-work-grant'] as const;
 function paintModeMenu(): void {
   const menu = $('mode-menu');
+  const had = menu.contains(document.activeElement) ? modeRowKey(document.activeElement as HTMLElement) : null;
+  paintModeMenuRows(menu);
+  if (had) refocusModeRow(menu, had);
+}
+function modeRowKey(el: HTMLElement): { name: string; value: string } | null {
+  const row = el.closest<HTMLElement>(MODE_ROW_KEYS.map((k) => `[${k}]`).join(', '));
+  const name = row ? MODE_ROW_KEYS.find((k) => row.hasAttribute(k)) : undefined;
+  return row && name ? { name, value: row.getAttribute(name) ?? '' } : null;
+}
+/** the row with the same data-* value; the auto-work grant row changes its value (offer → asking), so its key alone */
+function refocusModeRow(menu: HTMLElement, k: { name: string; value: string }): void {
+  const same = [...menu.querySelectorAll<HTMLElement>(`[${k.name}]`)];
+  (same.find((x) => x.getAttribute(k.name) === k.value) ?? (same.length === 1 ? same[0] : undefined))?.focus({ preventScroll: true });
+}
+function paintModeMenuRows(menu: HTMLElement): void {
   clear(menu);
   const v = currentMode();
   if (!v) return closeModeMenu();
@@ -4312,6 +4332,7 @@ function outsideTextView(hsid: string, cardId: string, card: Record<string, unkn
     sessionName: s ? sessionTitle(s) : hsid.slice(-10), at, before: beforeIntake(hsid, at), atStart: false,
     rewindWhy: (o?.rewindWhy ?? (d0.rewindWhy === 'off' || d0.rewindWhy === 'no-anchor' || d0.rewindWhy === 'transcript-changed' ? d0.rewindWhy : null)) as OutsideSmall['rewindWhy'],
     since: o?.since ?? at, held: o?.held ?? null, refused: o?.rewind === 'refused', spawnFailed: null, busy: outsideBusy.get(cardId) ?? null,
+    by: typeof d0.by === 'string' ? d0.by : null, // Mika 825 S12
   };
 }
 /** the session-reset card's phase for its short face: `writing` until the kernel's card says notes are ready */
@@ -4370,6 +4391,7 @@ function netGuardResumeView(hsid: string, cardId: string, card: Record<string, u
   return {
     sessionName: s ? sessionTitle(s) : hsid.slice(-10), at: f.failedAt ?? (typeof card.raisedAt === 'string' ? card.raisedAt : null), why, anchorAt, before: beforeIntake(hsid, anchorAt),
     rewindGone: d0.rewind === 'available' ? null : `Rewind isn’t available here: ${rewindWhyWords(rw, o?.since ?? null)}.`, resumeFailed: null, busy: ngBusy.get(cardId) ?? null,
+    by: typeof d0.by === 'string' ? d0.by : null, // Mika 825 S12
   };
 }
 /** Luna D9 §5 (A2): Rewind or Restart from a checkpoint on the failed-restart card: the page opens the reset review */
@@ -5811,7 +5833,8 @@ function wire(): void {
   });
   document.addEventListener('click', (e) => {
     if ($('mode-menu').hidden) return;
-    if (!(e.target as HTMLElement).closest('.mode-wrap')) closeModeMenu();
+    // the path is fixed at dispatch: a row repainted by its own click is still inside the menu (Mika 825)
+    if (!e.composedPath().some((n) => n instanceof Element && n.classList.contains('mode-wrap'))) closeModeMenu();
   });
   // #gui-folder-field: the New session sheet is aria-modal, so Tab stays inside it (the voice drawer's trapNext)
   document.addEventListener('keydown', (e) => {

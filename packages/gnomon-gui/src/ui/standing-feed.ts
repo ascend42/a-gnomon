@@ -19,13 +19,13 @@
  * inline styles this module once set never applied).
  */
 import { autoWorkAvailable, autoWorkOffer, type SessionModeView } from '../core/modes.js';
-import { AUTO_WORK_TUPLE, cutFolder, dayKey, feedItemOf, folderMapOf, folderName, grantRequest, holdsAutoWork, isKernelPrincipal, revokeRequest, shouldOffer, STANDING_ROW_KINDS, standingStatusOf, todaysGrantOf, type FeedItem } from '../core/standing.js';
+import { AUTO_WORK_TUPLE, cutFolder, dayKey, feedItemOf, folderMapOf, folderName, grantRequest, holdsAutoWork, isKernelPrincipal, OFFER_LEAD, revokeOutcome, revokeRequest, shouldOffer, STANDING_ROW_KINDS, standingStatusOf, todaysGrantOf, type FeedItem } from '../core/standing.js';
 import type { ToastKind } from '../core/toasts.js';
 import type { ToastHandle, ToastKey, ToastOptions } from './toasts.js';
 
 const OFFER_DAY_KEY = 'gnomon.standing.offeredDay';
 const MAX_ITEMS = 50;
-const OFFER_TEXT = 'Let Gnomon handle today\'s approvals? One password now: mode switches, "always" rules, voice and same-build restarts then notify you instead of asking, until the screen locks';
+const OFFER_TEXT = `${OFFER_LEAD} ` + 'One password now: mode switches, "always" rules, voice and same-build restarts then notify you instead of asking, until the screen locks';
 const OFFER_TITLE = 'One password now; mode switches, "always" rules, voice and same-build restarts then just notify you until the screen locks';
 /** G3 (luna 825): the opt-in key's title, after the whole folder path. */
 const offerAutoWorkTitle = (path: string, folder: string): string => `${path}\nOne password now, as Make it standing, and switching ${folder} to auto-work then notifies you instead of asking, until the screen locks. It doesn’t switch it now. Auto-work stays contained: no network, no changes to package.json or other protected files.`;
@@ -203,8 +203,12 @@ export function mountStandingFeed(doc: Document, d: StandingFeedDeps): StandingF
     const c = d.client();
     if (!c) return;
     // content.todays_grant: Revoke ends every live grant (each a tighten, no presence)
-    void Promise.all(ids.map((id) => c.call('log.append', revokeRequest(id))))
-      .catch(() => d.notice('the grant was not revoked', 'fail'))
+    // Mika 825: allSettled, so a partial failure says how many ended instead of 'not revoked'
+    void Promise.allSettled(ids.map((id) => c.call('log.append', revokeRequest(id))))
+      .then((rs) => {
+        const msg = revokeOutcome(rs.length, rs.filter((r) => r.status === 'rejected').length);
+        if (msg) d.notice(msg, 'fail');
+      })
       .finally(() => void d.refresh());
   });
 

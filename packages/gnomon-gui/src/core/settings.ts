@@ -22,7 +22,7 @@ import type { FolderFieldView } from './folder-field.js';
 import { CLIENT_API_ID, type VoicePreset } from '@a-company/gnomon-contracts';
 import { GUI_COMMANDS, PRESETS, WORKSHOP_PLACES, resolveMotion, resolveTheme, type Layout, type ThemeChoice } from './commands.js';
 import { autoWorkStepOff, defaultScope, MODE_HELP, planFor, RUN_MODES, type AutoWorkOffer, type SessionModeView } from './modes.js';
-import { cutFolder, folderMapOf, folderName, folderOfRepo, isKernelPrincipal, standingStatusOf, todaysGrantCovers, todaysGrantOf } from './standing.js';
+import { cutFolder, folderMapOf, folderName, isKernelPrincipal, OFFER_LEAD, standingStatusOf, todaysGrantCovers, todaysGrantOf } from './standing.js';
 import { clientBusy, clientOf } from './voice-client.js';
 import { canAttach, voiceStatusOf } from './voice.js';
 import { rungOf, RUNG_NAME } from './voice-ladder.js';
@@ -251,7 +251,7 @@ const timeOf = (iso: string): string => {
  * G14 (luna 825): Settings › Today's grant, off: how it is offered, and where auto-work is asked for (never here).
  * `<folder>` is the focused session's folder name, else `a folder`.
  */
-export const TODAYS_GRANT_HOW = (cwd: string | null): string => `Offered as “Let Gnomon handle these today” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in ${cwd ? cutFolder(folderName(cwd)) : 'a folder'}” on that offer, or run mode ▾ › auto-work with today’s grant.`;
+export const TODAYS_GRANT_HOW = (cwd: string | null): string => `Offered as “${OFFER_LEAD}” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in ${cwd ? cutFolder(folderName(cwd)) : 'a folder'}” on that offer, or run mode ▾ › auto-work with today’s grant.`;
 
 export function settingsModel(i: SettingsInput): SettingsSection[] {
   const fmt = i.time ?? timeOf;
@@ -358,7 +358,7 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
       id: 'standing',
       label: `Today’s grant · on · ${g.uses} use${g.uses === 1 ? '' : 's'} · until ${fmt(g.expiresAt)} or the screen locks`,
       grantIds: g.grantIds,
-      note: `covers: ${todaysGrantCovers(g, folders).join('; ')}${g.repos.length ? ` · in ${[...new Set(g.repos.map((r) => folderOfRepo(r, folders)))].join(', ')}` : ''}`,
+      note: `covers: ${todaysGrantCovers(g, folders).join('; ')}`, // Mika 825: each repo tuple names its folder
     });
   else permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: st.pendingCardId ? 'waiting on its card in the stack' : 'off', how: st.pendingCardId ? 'Decide its grant card in the stack.' : TODAYS_GRANT_HOW(i.mode?.cwd ?? null) });
   // S4 (#gui-click-approvals): the Touch ID switch and this launch's click unlock (status.clickApprovals only)

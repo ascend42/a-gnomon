@@ -6,7 +6,7 @@
  *   - The feed's state comes ONLY from the kernel: `status.standing` (the live grants) and the kernel-signed rows
  *     `grant.standing` (minted), `grant.standing.used` (each use: the notify row, shown as a toast and in the list)
  *     and `grant.standing.revoked`. Never from a mod or the page's own guess.
- *   - `shouldOffer` decides when to show "Let Gnomon handle these today": a pending card a grant could cover, no
+ *   - `shouldOffer` decides when to show "Let Gnomon handle today's approvals?": a pending card a grant could cover, no
  *     live grant, and not offered yet today (the day key is the page's localStorage, a presentation preference).
  *   - The requests are `log.append{kind:'request.grant.standing', payload:{tuples, repos}}` (the kernel raises one
  *     `grant` card the same gesture approves; one presence) and `{kind:'request.grant.standing.revoke',
@@ -101,6 +101,8 @@ export function isKernelPrincipal(principal: unknown, kernel?: string | null): b
 export const FOLDER_CUT = 22;
 /** What a repo the page can't map to a folder is called. */
 export const A_FOLDER = 'a folder';
+/** The once-a-day offer toast's first words (G14 in Settings quotes them exactly). */
+export const OFFER_LEAD = "Let Gnomon handle today's approvals?";
 
 /** The last segment of a folder path (either separator; trailing ones ignored), or the path itself when it has none. */
 export function folderName(path: string): string {
@@ -142,6 +144,23 @@ function tupleTextIn(tuple: string, folder: string): string | null {
   return REPO_TUPLES.has(tuple) ? t.replace(A_FOLDER, folder) : t;
 }
 
+/** A repo tuple's covers item: the folder in its words, or ` in <folder>` after them (`made an "always" rule in app`). */
+function coverTextIn(tuple: string, folder: string): string {
+  const t = (STANDING_TUPLE_TEXT as Record<string, string>)[tuple] ?? tuple;
+  if (t.includes(A_FOLDER)) return t.replace(A_FOLDER, folder);
+  return folder === A_FOLDER ? t : `${t} in ${folder}`;
+}
+
+/**
+ * Mika 825: Revoke ends every live grant, one request each; the result says what happened. All ended ⇒ null (no
+ * notice); none ⇒ `the grant was not revoked` (or the kernel's reason); some ⇒ how many ended and how many are still on.
+ */
+export function revokeOutcome(total: number, failed: number, why?: string | null): string | null {
+  if (failed <= 0) return null;
+  if (failed >= total) return why || 'the grant was not revoked';
+  return `revoked ${total - failed} of ${total} grants; ${failed} still on${why ? `: ${why}` : ''}`;
+}
+
 /** G13: what ended today's grant, in words (grant.standing.revoked{reason}, STANDING_REVOKE_REASONS). */
 export const GRANT_END_WORDS: Readonly<Record<string, string>> = Object.freeze({
   human: 'you revoked it',
@@ -179,7 +198,7 @@ export function feedItemOf(row: { seq?: unknown; kind?: unknown; payload?: unkno
     const repos = Array.isArray(p.repos) ? p.repos : [];
     // G10: minted with auto-work names the folder it covers
     const aw = tuples.includes(AUTO_WORK_TUPLE) ? `, auto-work in ${repos.length ? repos.map((r) => folderOfRepo(r, folders)).join(', ') : A_FOLDER} included` : '';
-    return { seq: row.seq, kind: 'minted', grantId: p.grantId, text: `Today's grant is on (${tuples.length} kinds${aw}) until the screen locks`, toast: false };
+    return { seq: row.seq, kind: 'minted', grantId: p.grantId, text: `Today's grant is on (${tuples.length} kinds${aw}) until the screen locks`, toast: aw !== '' }; // Mika 825: auto-work's grant landed: say so
   }
   if (row.kind === 'grant.standing.revoked') {
     const why = GRANT_END_WORDS[String(p.reason)] ?? 'it was revoked';
@@ -196,7 +215,7 @@ export function dayKey(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-/** Offer "Let Gnomon handle these today" at the first presence-needing card of the day with no live grant. */
+/** Offer "Let Gnomon handle today's approvals?" at the first presence-needing card of the day with no live grant. */
 export function shouldOffer(pendingKinds: Iterable<string>, view: StandingView, offeredDay: string | null, today: string): boolean {
   if (!view.built || view.active.length > 0 || view.pendingCardId || offeredDay === today) return false;
   for (const k of pendingKinds) if (OFFER_KINDS.has(k)) return true;
@@ -265,8 +284,9 @@ export function todaysGrantCovers(t: TodaysGrant, folders: ReadonlyMap<string, s
   const out: string[] = [];
   for (const tuple of t.tuples) {
     const repos = t.reposByTuple.get(tuple) ?? [];
-    if (tuple === AUTO_WORK_TUPLE) {
-      for (const r of repos.length ? repos : [null]) out.push(tupleTextIn(tuple, folderOfRepo(r, folders))!);
+    // Mika 825: every repo tuple names its folder (one item per repo), so the line needs no trailing `· in <folder>`
+    if (REPO_TUPLES.has(tuple)) {
+      for (const r of repos.length ? repos : [null]) out.push(coverTextIn(tuple, folderOfRepo(r, folders)));
     } else out.push((STANDING_TUPLE_TEXT as Record<string, string>)[tuple] ?? tuple);
   }
   return out;

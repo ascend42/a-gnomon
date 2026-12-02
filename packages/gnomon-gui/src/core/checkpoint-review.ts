@@ -172,10 +172,14 @@ export const REVIEW = Object.freeze({
 
 export const SECTION_HEAD: Readonly<Record<SectionKey, string>> = Object.freeze({ messages: 'your messages', files: 'files changed', steering: 'steers later work', tasks: 'tasks' });
 
-/** The short card's title and k-line (Luna §6: `Restart <name> from a checkpoint`; `ready to review · 2 flagged`). */
-export function shortCard(name: string, m: Pick<ReviewModel, 'phase' | 'flagged'> | null): { title: string; kLine: string } {
+/**
+ * The short card's face and k-line (S18 as the review's h2, Mika 825: `<name cut at 32>: restart from a checkpoint` on
+ * the face, the whole title in title=; `ready to review · 2 flagged`).
+ */
+export function shortCard(name: string, m: Pick<ReviewModel, 'phase' | 'flagged'> | null): { text: string; title: string; kLine: string } {
   const writing = !m || m.phase === 'writing';
-  return { title: `Restart ${name} from a checkpoint`, kLine: writing ? REVIEW.writing : `ready to review${m.flagged ? ` · ${m.flagged} flagged` : ''}` };
+  const t = reviewTitle(name);
+  return { text: t.text, title: t.title ?? t.text, kLine: writing ? REVIEW.writing : `ready to review${m.flagged ? ` · ${m.flagged} flagged` : ''}` };
 }
 
 /** Luna §6 count line: `3 passages read like instructions` or `no passages flagged`. */
