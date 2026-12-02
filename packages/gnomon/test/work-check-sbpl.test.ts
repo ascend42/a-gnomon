@@ -12,7 +12,8 @@ import { PERSISTENCE_PATHS, type PolicyPath } from '../src/kernel/manifest/polic
 import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.js';
 import { rootAboveHome, WORK_CHECK_BACKENDS, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
-import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
+import { developerDirShapeOk, workCheckDeveloperDir } from '../src/platform/darwin/work-check-linker.js';
+import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckCargoTargetRegex, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const UH = '/Users/u';
 const HOME = '/Users/u/.gnomon';
@@ -67,9 +68,9 @@ describe('#work-check SBPL (pure)', () => {
   });
 
   it('v2 (Aegis 825 §1): node_modules deny, then the .vite-temp carve-out and its symlink deny, then every other gate-class regex and denyWrite AGAIN', () => {
-    expect(WORK_CHECK_PROFILE_VERSION).toBe(2);
+    expect(WORK_CHECK_PROFILE_VERSION).toBe(3);
     const text = workCheckProfileSbpl(input());
-    expect(text.split('\n')[0]).toContain('work-check profile v2');
+    expect(text.split('\n')[0]).toContain('work-check profile v3');
     const ls = lines(text);
     const nm = idx(ls, (l) => l === `(deny file-write* file-link (regex #"${workCheckNodeModulesRegex(ROOT)}"))`);
     const carve = idx(ls, (l) => l === `(allow file-write* (regex #"${workCheckViteTempRegex(ROOT)}"))`);
@@ -120,6 +121,58 @@ describe('#work-check SBPL (pure)', () => {
     // the vite temp bundle's name is not a test config to the gate-class rule (Aegis: positive)
     expect(gateClassPathRule('vitest.config.ts.timestamp-1733161234567-9f3ab2c1d.mjs')).toBeNull();
     expect(gateClassPathRule('vite.config.mts.timestamp-1733161234567-0a.mjs')).toBeNull();
+  });
+
+  it('v3 (Aegis 825 §2): cargo reads are read-only subpaths and literals; the secrets are denied last; a Cargo root gets its target dirs write-denied', () => {
+    const CH = '/Users/u/.cargo';
+    const secrets = ['credentials', 'credentials.toml', 'config', 'config.toml'].map((n) => `${CH}/${n}`);
+    const ls = lines(workCheckProfileSbpl(input({
+      toolchainReal: ['/opt/homebrew', `${CH}/bin`, '/Users/u/.rustup/toolchains'],
+      readReal: [`${CH}/registry`, `${CH}/git`],
+      readLiteralReal: ['/Users/u/.rustup/settings.toml', '/private/var/db/xcode_select_link'],
+      cargoTargetRootsReal: [ROOT],
+      lastDenyReal: [...workCheckLastDenyPaths(UH, HOME), ...secrets],
+    })));
+    const read = ls.find((l) => l.startsWith('(allow file-read* ') && l.includes('(literal "/")'))!;
+    expect(read).toContain(`(subpath "${CH}/registry")`);
+    expect(read).toContain(`(subpath "${CH}/git")`);
+    expect(read).toContain('(literal "/Users/u/.rustup/settings.toml")');
+    expect(read).toContain('(literal "/private/var/db/xcode_select_link")');
+    expect(read).not.toContain(`(subpath "${CH}")`);
+    // read-only: no write or exec allow names the registry, git or settings
+    for (const l of ls.filter((x) => x.startsWith('(allow') && /file-write|process-exec/.test(x))) for (const p of [`${CH}/registry`, `${CH}/git`, 'settings.toml']) expect(l).not.toContain(p);
+    // the secrets: in the LAST deny, which follows every allow
+    const last = ls[ls.length - 1]!;
+    expect(last.startsWith('(deny file-read* file-write* file-link')).toBe(true);
+    for (const p of secrets) expect(last).toContain(`(subpath "${p}")`);
+    // the target deny follows the gate-class denies and precedes the session denyWrite's second rendering
+    const tgt = idx(ls, (l) => l === `(deny file-write* file-link (regex #"${workCheckCargoTargetRegex(ROOT)}"))`);
+    const gate = idx(ls, (l) => l.startsWith('(deny file-write* file-link') && l.includes('[Pp][Aa][Cc][Kk]'));
+    expect(tgt).toBe(gate + 1);
+    expect(ls[tgt + 1]).toContain(`(subpath "${ROOT}/.git/hooks")`);
+    // a root without a Cargo.toml: no target deny
+    expect(workCheckProfileSbpl(input())).not.toContain('[Tt][Aa][Rr][Gg][Ee][Tt]');
+  });
+
+  it('v3: the target regex is any depth, any case, and only below its root', () => {
+    const r = new RegExp(workCheckCargoTargetRegex(ROOT));
+    for (const rel of ['target', 'target/debug/build/x/build-script-build', 'crates/a/target/debug/deps/libm.dylib', 'TARGET/x', 'Target']) expect(r.test(`${ROOT}/${rel}`), rel).toBe(true);
+    for (const rel of ['targets/x', 'src/target.rs', 'xtarget/y', 'src/lib.rs']) expect(r.test(`${ROOT}/${rel}`), rel).toBe(false);
+    expect(r.test('/Users/u/code/other/target/x')).toBe(false);
+  });
+
+  it('Aegis 825 §3: the developer dir is the CLT or an /Applications app, root-owned all the way up, outside $HOME and the roots', () => {
+    expect(developerDirShapeOk('/Library/Developer/CommandLineTools')).toBe(true);
+    expect(developerDirShapeOk('/Applications/Xcode.app/Contents/Developer')).toBe(true);
+    expect(developerDirShapeOk('/Applications/Xcode-beta.app/Contents/Developer')).toBe(true);
+    for (const p of ['/Applications/X/Y.app/Contents/Developer', '/Users/u/Applications/Xcode.app/Contents/Developer', '/Library/Developer', '/Library/Developer/CommandLineTools/usr', '/Applications/Xcode.app/Contents']) expect(developerDirShapeOk(p), p).toBe(false);
+    const seams = (uid: (p: string) => number | null) => ({ realpath: (p: string) => p.replace(/^\/\//, '/'), uidOf: uid, xcodeSelect: () => '//Applications/Xcode.app/Contents/Developer' });
+    expect(workCheckDeveloperDir([ROOT], UH, seams(() => 0))).toEqual({ dir: '/Applications/Xcode.app/Contents/Developer' });
+    expect(workCheckDeveloperDir([ROOT], UH, seams((p) => (p === '/Applications/Xcode.app' ? 501 : 0))).dir).toBeNull();
+    expect(workCheckDeveloperDir(['/Applications'], UH, seams(() => 0)).dir).toBeNull();
+    expect(workCheckDeveloperDir([ROOT], '/Applications', seams(() => 0)).dir).toBeNull();
+    expect(workCheckDeveloperDir([ROOT], UH, { ...seams(() => 0), xcodeSelect: () => null }).dir).toBeNull();
+    expect(workCheckDeveloperDir([ROOT], UH, { ...seams(() => 0), xcodeSelect: () => '/opt/dev' }).dir).toBeNull();
   });
 
   it('v2: the symlink-create deny names .vite-temp itself and its direct children, any case', () => {

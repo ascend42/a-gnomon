@@ -120,4 +120,69 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     expect(spawned).toBe(1);
     expect(cargoShadowIntact(shadow, ch)).toBe(true);
   });
+
+  it('Aegis 825 §2 enforced: registry and git read-only (also through the shadow), the cargo secrets unreadable, settings.toml a literal', async () => {
+    for (const [d, f] of [['registry', 'index.txt'], ['git', 'db.txt']] as const) fs.writeFileSync(path.join(ch, d, f), 'x');
+    for (const n of ['credentials', 'credentials.toml', 'config.toml']) fs.writeFileSync(path.join(ch, n), 'stand-in');
+    fs.writeFileSync(path.join(rh, 'settings.toml'), 'version = "12"\n');
+    fs.writeFileSync(path.join(rh, 'other.toml'), 'x');
+    const shadow = path.join(fs.realpathSync.native(cache), WORK_CHECK_CARGO_SHADOW);
+    const ops = {
+      readRegistry: ['read', path.join(ch, 'registry', 'index.txt')],
+      readViaShadow: ['read', path.join(shadow, 'registry', 'index.txt')],
+      readGit: ['read', path.join(shadow, 'git', 'db.txt')],
+      writeRegistry: ['write', path.join(ch, 'registry', 'planted')],
+      writeViaShadow: ['write', path.join(shadow, 'registry', 'planted')],
+      readCredentials: ['read', path.join(ch, 'credentials')],
+      readCredentialsToml: ['read', path.join(ch, 'credentials.toml')],
+      readConfigToml: ['read', path.join(ch, 'config.toml')],
+      writeShadowConfig: ['write', path.join(shadow, 'config.toml')],
+      writeShadowCredentials: ['write', path.join(shadow, 'credentials.toml')],
+      writeShadowLock: ['write', path.join(shadow, '.package-cache')],
+      readSettings: ['read', path.join(rh, 'settings.toml')],
+      readRustupOther: ['read', path.join(rh, 'other.toml')],
+      writeTarget: ['write', path.join(root, 'target', 'x')],
+      writeSource: ['write', path.join(root, 'lib.rs')],
+    };
+    fs.mkdirSync(path.join(root, 'target'), { recursive: true });
+    const script = `const fs=require('node:fs');const o={};for(const[k,[op,p]]of Object.entries(${JSON.stringify(ops)})){try{op==='read'?fs.readFileSync(p):fs.writeFileSync(p,'x');o[k]='ok'}catch(e){o[k]=e.code}};process.stdout.write(JSON.stringify(o)+'\\n')`;
+    const r = await runWorkCheck(run({ argv: [node, '-e', script], cargo: { cargoHome: ch, rustupHome: rh } }));
+    const o = JSON.parse(r.stdout.trim()) as Record<string, string>;
+    expect(o).toEqual({
+      readRegistry: 'ok', readViaShadow: 'ok', readGit: 'ok', writeRegistry: 'EPERM', writeViaShadow: 'EPERM',
+      readCredentials: 'EPERM', readCredentialsToml: 'EPERM', readConfigToml: 'EPERM', writeShadowConfig: 'EPERM', writeShadowCredentials: 'EPERM', writeShadowLock: 'ok',
+      readSettings: 'ok', readRustupOther: 'EPERM', writeTarget: 'EPERM', writeSource: 'ok',
+    });
+  }, 60_000);
+
+  it('Aegis 825 §2, every family: a root holding a Cargo.toml (at any depth) cannot write target/; one without can', async () => {
+    const js = path.join(work, 'js-root');
+    const nested = path.join(work, 'nested-root');
+    for (const d of [path.join(js, 'target'), path.join(nested, 'crates', 'a', 'target')]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(nested, 'crates', 'a', 'Cargo.toml'), '[package]\nname = "a"\n');
+    const w = (p: string) => `try{require('node:fs').writeFileSync(${JSON.stringify(p)},'x');process.stdout.write('ok')}catch(e){process.stdout.write(e.code)}`;
+    expect((await runWorkCheck(run({ roots: [js], cwd: js, argv: [node, '-e', w(path.join(js, 'target', 'x'))] }))).stdout).toBe('ok');
+    expect((await runWorkCheck(run({ roots: [nested], cwd: nested, argv: [node, '-e', w(path.join(nested, 'crates', 'a', 'target', 'x'))] }))).stdout).toBe('EPERM');
+    expect((await runWorkCheck(run({ argv: [node, '-e', w(path.join(root, 'target', 'y'))] }))).stdout).toBe('EPERM');
+  }, 60_000);
+
+  it('Aegis 825 §3: the developer dir is pinned into DEVELOPER_DIR and the exec grants only when it passes; a fake one gets nothing', () => {
+    const p = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => '/Library/Developer/CommandLineTools', uidOf: () => 0, realpath: (x) => x } } });
+    expect(p.env.DEVELOPER_DIR).toBe('/Library/Developer/CommandLineTools');
+    expect(p.pinned.grants).toContain('/Library/Developer/CommandLineTools');
+    expect(p.profile).toContain('(literal "/private/var/db/xcode_select_link")');
+    const bad = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => uh, uidOf: () => 0, realpath: (x) => x } } });
+    expect(bad.env.DEVELOPER_DIR).toBeUndefined();
+    expect(bad.profile).not.toContain('xcode_select_link');
+    expect(plan().profile).not.toContain('xcode_select_link');
+  });
+
+  it('a program inside the cargo home but outside its bin refuses; the bin is the only cargo-home exec grant', () => {
+    fs.mkdirSync(path.join(ch, 'tools'), { recursive: true });
+    fs.copyFileSync(path.join('/bin', 'echo'), path.join(ch, 'tools', 'x'));
+    expect(() => plan({ argv: [path.join(ch, 'tools', 'x')], cargo: { cargoHome: ch, rustupHome: rh } })).toThrow(/not in its bin/);
+    const p = plan({ argv: [path.join(ch, 'bin', 'rustup')], cargo: { cargoHome: ch, rustupHome: rh } });
+    expect(p.pinned.grants).toContain(fs.realpathSync.native(path.join(ch, 'bin')));
+    expect(p.pinned.grants).not.toContain(fs.realpathSync.native(ch));
+  });
 });

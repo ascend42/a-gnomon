@@ -28,7 +28,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AutoWorkOffReason } from '@a-company/gnomon-contracts';
@@ -38,6 +38,7 @@ import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manife
 import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../git/verb-exec.js';
 import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
+import { workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
 import { darwinFloor } from './session.js';
 import { LOOP_CHECK_CREDENTIAL_STORES } from './loop-check.js';
 import { assertNoProtectedGrant, nodeRuntimeDirs, type ChildLaunchPlan } from './transport.js';
@@ -57,6 +58,11 @@ export const WORK_CHECK_BREW_DIRS: readonly string[] = Object.freeze(['bin', 'li
 export const WORK_CHECK_CARGO_SHADOW = 'cargo';
 export const WORK_CHECK_CARGO_TARGET = 'cargo-target';
 export const WORK_CHECK_CARGO_LINKS: readonly string[] = Object.freeze(['registry', 'git']);
+/** Aegis 825 §2: last-denied (path AND realpath, as subpaths) under the real and the shadow CARGO_HOME: registry tokens and config (rustc-wrapper). */
+export const WORK_CHECK_CARGO_SECRETS: readonly string[] = Object.freeze(['credentials', 'credentials.toml', 'config', 'config.toml']);
+/** How far the kernel looks for a Cargo.toml in a root (the target deny); past either bound it denies anyway (fail closed). */
+export const WORK_CHECK_CARGO_SCAN_DIRS = 4000;
+export const WORK_CHECK_CARGO_SCAN_DEPTH = 6;
 /** The env names only the cargo family's plan sets (dropped from every other family's env: fail closed). */
 export const WORK_CHECK_CARGO_ENV: readonly string[] = Object.freeze(['CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_HOME', 'RUSTUP_AUTO_INSTALL', 'CARGO_NET_OFFLINE', 'DEVELOPER_DIR']);
 /** Plan §B Limits: 15 minutes. */
@@ -71,12 +77,12 @@ export const WORK_CHECK_PROFILE = Object.freeze({
   name: 'work-check' as const,
   version: WORK_CHECK_PROFILE_VERSION,
   allow: Object.freeze({
-    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
-    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', 'v2: node_modules/.vite-temp and its direct children (no symlink, no hard link; gate-class names inside stay denied)', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
+    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR", 'v3 cargo: <CARGO_HOME>/registry and git (by realpath, read only), <RUSTUP_HOME>/settings.toml (literal), /private/var/db/xcode_select_link (literal)']),
+    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names, node_modules and (v3, a root holding Cargo.toml) every target dir', 'v2: node_modules/.vite-temp and its direct children (no symlink, no hard link; gate-class names inside stay denied)', "the contained checks' own cache (v3 cargo: the shadow CARGO_HOME and the target dir live there)", "the run's private HOME and TMPDIR"]),
     network: 'none, loopback included (F4)',
-    exec: 'the system dirs, the toolchain dirs and the roots',
+    exec: 'the system dirs, the toolchain dirs and the roots; v3 cargo: <CARGO_HOME>/bin, <RUSTUP_HOME>/toolchains and the pinned developer dir (the Command Line Tools or /Applications/<x>.app/Contents/Developer, root-owned)',
   }),
-  deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths']),
+  deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths', 'v3 cargo, last: credentials, credentials.toml, config and config.toml of the real and the shadow CARGO_HOME (path and realpath)', 'v3, every family: writes to <root>/…/target/… for a root holding Cargo.toml']),
 });
 
 export interface WorkCheckLaunchInput {
@@ -118,6 +124,8 @@ export interface WorkCheckLaunchInput {
 export interface WorkCheckCargoInput {
   cargoHome: string;
   rustupHome: string;
+  /** TEST SEAM: the developer dir lookup (default xcode-select -p, root ownership by lstat) */
+  linker?: DeveloperDirSeams;
 }
 
 export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
@@ -138,6 +146,38 @@ export interface WorkCheckCargoPins {
   rustupHome: string;
   /** `<cache>/cargo` */
   shadow: string;
+  /** Aegis 825 §3: the developer dir granted read+exec and named by DEVELOPER_DIR (absent: no linker grant) */
+  developerDir?: string;
+}
+
+/**
+ * Aegis 825 §2 (every family): whether a root holds a Cargo.toml, so its target dirs are write-denied. The root, then a
+ * breadth-first look (no links followed; node_modules and .git skipped) bounded by WORK_CHECK_CARGO_SCAN_DIRS and
+ * WORK_CHECK_CARGO_SCAN_DEPTH; past a bound, or on a read error, it answers true (fail closed: the deny costs a js
+ * repo nothing but a dir named target).
+ */
+export function workCheckRootHoldsCargo(rootReal: string, maxDirs = WORK_CHECK_CARGO_SCAN_DIRS, maxDepth = WORK_CHECK_CARGO_SCAN_DEPTH): boolean {
+  let level = [rootReal];
+  let seen = 0;
+  for (let depth = 0; level.length; depth++) {
+    const next: string[] = [];
+    for (const d of level) {
+      if (++seen > maxDirs) return true;
+      let ents;
+      try {
+        ents = readdirSync(d, { withFileTypes: true });
+      } catch {
+        return true;
+      }
+      for (const e of ents) {
+        if (e.name.toLowerCase() === 'cargo.toml') return true;
+        if (e.isDirectory() && !['node_modules', '.git'].includes(e.name.toLowerCase())) next.push(path.join(d, e.name));
+      }
+    }
+    if (next.length && depth + 1 > maxDepth) return true;
+    level = next;
+  }
+  return false;
 }
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -280,6 +320,28 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     if (!cargoShadowIntact(shadow, cargoHome)) refuse(`the cargo shadow ${shadow} is not as the kernel made it`);
     cargo = { cargoHome, rustupHome, shadow };
   }
+  // Aegis 825 §2-3: the cargo grants. read+exec <CARGO_HOME>/bin and <RUSTUP_HOME>/toolchains; read registry/ and git/
+  // by realpath; the settings.toml literal; the developer dir when it passes §3 (plus the xcode_select link literal)
+  const cargoExec: string[] = [];
+  const cargoRead: string[] = [];
+  const cargoLiteral: string[] = [];
+  const cargoSecrets: string[] = [];
+  if (cargo) {
+    for (const d of [path.join(cargo.cargoHome, 'bin'), path.join(cargo.rustupHome, 'toolchains')]) if (existsSync(d)) cargoExec.push(real(d));
+    for (const n of WORK_CHECK_CARGO_LINKS) if (existsSync(path.join(cargo.cargoHome, n))) cargoRead.push(real(path.join(cargo.cargoHome, n)));
+    const settings = path.join(cargo.rustupHome, 'settings.toml');
+    if (existsSync(settings)) cargoLiteral.push(settings, real(settings));
+    const dev = workCheckDeveloperDir(rootsReal, userHome, i.cargo!.linker);
+    if (dev.dir) {
+      cargo.developerDir = dev.dir;
+      cargoExec.push(dev.dir);
+      cargoLiteral.push(WORK_CHECK_XCODE_SELECT_LINK);
+    }
+    for (const b of [cargo.cargoHome, i.cargo!.cargoHome, cargo.shadow]) for (const n of WORK_CHECK_CARGO_SECRETS) cargoSecrets.push(path.join(b, n), real(path.join(b, n)));
+  }
+  // the argv0 rule for a program inside the cargo home: only <CARGO_HOME>/bin, never the home (it holds the secrets)
+  const argv0Grant = cargo && within(argv0Real, cargo.cargoHome) ? path.dirname(argv0Real) : workCheckExecGrant(argv0Real, userHome);
+  if (cargo && within(argv0Real, cargo.cargoHome) && argv0Grant !== real(path.join(cargo.cargoHome, 'bin'))) refuse(`the program ${argv0Real} is in the cargo home but not in its bin`, { exec: argv0Real });
   const lastDeny = workCheckLastDenyPaths(userHome, homeReal, real);
   const keys = path.join(homeReal, 'keys');
   const creds = LOOP_CHECK_CREDENTIAL_STORES.map((c) => real(path.join(userHome, ...c.split('/'))));
@@ -288,16 +350,20 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   // a Homebrew node: the brew prefix's code dirs only (Aegis 8.2.4 L3: never var/ or etc/, which hold data and config)
   const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? WORK_CHECK_BREW_DIRS.map((d) => path.join(parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep, d)).filter(existsSync) : []))(nodeReal.split(path.sep));
   // argv0's runtime dirs (<prefix>/lib) only when its prefix is granted (outside $HOME)
-  const argv0Runtime = within(argv0Real, userHome) ? [] : nodeRuntimeDirs(argv0Real).filter(existsSync).map(real);
+  const argv0Runtime = within(argv0Real, userHome) || (cargo && within(argv0Real, cargo.cargoHome)) ? [] : nodeRuntimeDirs(argv0Real).filter(existsSync).map(real);
   const toolchainIn = (i.toolchain ?? []).map((t) => [t, real(t)] as const);
-  const toolchainReal = [...new Set([workCheckExecGrant(nodeReal, userHome), ...brew, workCheckExecGrant(argv0Real, userHome), ...argv0Runtime, ...toolchainIn.map(([, r]) => r)])];
+  const toolchainReal = [...new Set([workCheckExecGrant(nodeReal, userHome), ...brew, argv0Grant, ...argv0Runtime, ...toolchainIn.map(([, r]) => r), ...cargoExec])];
   assertNoProtectedGrant(rootsReal, [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([...toolchainReal, ...nodeRuntimeDirs(nodeReal).map(real)], [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([privateReal, ...(cacheReal ? [cacheReal] : [])], [userHome], [keys, ...creds]);
+  // the cargo reads: never $HOME, the Gnomon home or a credential store, and never a cargo secret
+  assertNoProtectedGrant([...cargoRead, ...cargoLiteral], [userHome, homeReal, ...cargoSecrets], [keys, homeReal, ...creds]);
+  // Aegis 825 §2 (every family): a root holding a Cargo.toml gets its target dirs write-denied
+  const cargoTargetRootsReal = rootsReal.filter((r) => workCheckRootHoldsCargo(r));
   for (const e of [argv0Real, nodeReal]) for (const f of [homeReal, ...lastDeny]) if (within(e, f)) refuse(`the work-check profile would exec ${e}, inside ${f}`, { exec: e });
   let profile = '';
   try {
-    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: lastDeny, execDenyReal: WORK_CHECK_EXEC_DENY.map(real) });
+    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: [...lastDeny, ...cargoSecrets], execDenyReal: WORK_CHECK_EXEC_DENY.map(real), readReal: cargoRead, readLiteralReal: [...new Set(cargoLiteral)], cargoTargetRootsReal });
   } catch (err) {
     if (err instanceof WorkCheckSbplError) refuse(err.message);
     throw err;
@@ -308,6 +374,7 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   for (const k of WORK_CHECK_CARGO_ENV) delete env[k];
   if (cargo) {
     Object.assign(env, { CARGO_HOME: cargo.shadow, CARGO_TARGET_DIR: path.join(cacheReal!, WORK_CHECK_CARGO_TARGET), RUSTUP_HOME: cargo.rustupHome, RUSTUP_AUTO_INSTALL: '0', CARGO_NET_OFFLINE: 'true' });
+    if (cargo.developerDir) env.DEVELOPER_DIR = cargo.developerDir;
   }
   // Aegis H1: the tools' cache variables name the checks' own cache, whatever the caller built (fail closed: with no
   // cache they are dropped, so a tool falls back to the private HOME, never to the session's cache)
@@ -557,7 +624,7 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g));
     // Aegis 825 §2: the cargo homes, the shadow's links and the exec link too
     const c = plan.pinned.cargo;
-    const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome));
+    const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome) || (c.developerDir !== undefined && workCheckDeveloperDir(plan.pinned.roots, realpathSync.native(i.userHome ?? homedir()), i.cargo!.linker, c.developerDir).dir !== c.developerDir));
     const viaMoved = plan.pinned.execVia !== undefined && (moved(plan.pinned.execVia, plan.pinned.argv0) || !lstatSync(plan.pinned.execVia).isSymbolicLink());
     if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved || cargoMoved || viaMoved) {
       refuse('a work-check path moved between the plan and the spawn');

@@ -22,7 +22,14 @@
  *   4. the Gnomon home read+write denied, then ONLY the private dir and the checks' own cache `<x>-wccache` (both inside
  *      it) re-allowed — Aegis H1: the SESSION's tool cache is never in this profile;
  *   5. last: read+write denied for the Gnomon keys dir, the credential stores (LOOP_CHECK_CREDENTIAL_STORES) and the
- *      persistence paths (PERSISTENCE_PATHS).
+ *      persistence paths (PERSISTENCE_PATHS); v3 (8.2.5 B2, Aegis 825 §2): for a cargo run also the cargo secrets
+ *      (credentials, credentials.toml, config, config.toml of the real and the shadow CARGO_HOME, each path AND its
+ *      realpath, as subpaths).
+ * v3 (8.2.5 B2, Aegis 825 §2-3): read-only grants (`readReal`, subpaths: the real cargo registry/ and git/ by realpath)
+ * and literal reads (`readLiteralReal`: rustup's settings.toml, /private/var/db/xcode_select_link); in EVERY family's
+ * profile a write deny of `<root>/…/target/…` (any depth, any case) for each root holding a Cargo.toml (rendered with
+ * the gate-class denies, so a run never plants a build-script binary or a proc-macro dylib a later human
+ * `cargo build` loads; cargo's own target dir is the checks' cache).
  * F4: NO network-* rule at all, loopback included. No mach-lookup (P-B2), no AppleEvents, no IPC beyond pipes.
  * Pure: posix paths only, no filesystem access (the kernel side, kernel/sandbox/work-check.ts, realpaths every input).
  */
@@ -32,7 +39,7 @@ import { GATE_CLASS_NAMES } from '../../kernel/manifest/layers.js';
 import type { PolicyPath } from '../../kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, helperDenySbpl, policyPathSbpl, SbplError } from './session-sbpl.js';
 
-export const WORK_CHECK_PROFILE_VERSION = 2;
+export const WORK_CHECK_PROFILE_VERSION = 3;
 
 /** The exec dirs P-B2 measured with (the system's own; the toolchain and the roots are added per run). */
 export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', '/usr/bin', '/usr/sbin', '/usr/libexec']);
@@ -75,6 +82,12 @@ export interface WorkCheckProfileInput {
   lastDenyReal: readonly string[];
   /** the launchers to deny (default WORK_CHECK_EXEC_DENY; the kernel passes them realpath'd) */
   execDenyReal?: readonly string[];
+  /** v3 (Aegis 825 §2): read-only subpaths (the real cargo registry/ and git/, by realpath) */
+  readReal?: readonly string[];
+  /** v3 (Aegis 825 §2-3): read-only literals (rustup's settings.toml, the xcode_select link) */
+  readLiteralReal?: readonly string[];
+  /** v3 (Aegis 825 §2): the roots holding a Cargo.toml: `<root>/…/target/…` write-denied, every family */
+  cargoTargetRootsReal?: readonly string[];
 }
 
 /** Names per gate-class file regex (keeps each SBPL string literal well under the reader's limit). */
@@ -155,6 +168,12 @@ export function workCheckViteTempSymlinkRegex(rootReal: string): string {
   return `^${reEscape(rootReal)}/(.*/)?${ci('node_modules')}/\\.${ci(WORK_CHECK_VITE_TEMP.slice(1))}(/[^/]+)?$`;
 }
 
+/** v3 (Aegis 825 §2): the cargo target-dir write deny below one root holding a Cargo.toml (any depth, any case). */
+export function workCheckCargoTargetRegex(rootReal: string): string {
+  q(rootReal);
+  return `^${reEscape(rootReal)}/(.*/)?${ci('target')}(/.*)?$`;
+}
+
 export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
   if (!i.rootsReal.length) throw new WorkCheckSbplError('a work check needs at least one root');
   const roots = uniq(i.rootsReal);
@@ -169,8 +188,11 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     '(subpath "/usr/lib")', '(subpath "/System/Library")', '(subpath "/bin")', '(subpath "/usr/bin")',
     lit(WORK_CHECK_HOSTS_FILE),
     ...[...runtime, ...toolchain, ...roots, ...own].map(sub),
+    ...(i.readReal ?? []).map(sub),
+    ...(i.readLiteralReal ?? []).map(lit),
   ]);
-  const meta = uniq([WORK_CHECK_HOSTS_LINK, ...[...roots, ...own, ...runtime, ...toolchain, WORK_CHECK_HOSTS_FILE].flatMap(ancestors)]);
+  const meta = uniq([WORK_CHECK_HOSTS_LINK, ...[...roots, ...own, ...runtime, ...toolchain, WORK_CHECK_HOSTS_FILE, ...(i.readReal ?? []), ...(i.readLiteralReal ?? [])].flatMap(ancestors)]);
+  const targetRoots = uniq(i.cargoTargetRootsReal ?? []).filter((t) => roots.includes(t));
   // the session's write denies that lie inside a root (the rest are outside every write allow already)
   let denyWrite: string[];
   try {
@@ -206,6 +228,8 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     ...roots.map((r) => `(allow file-write* ${rx(workCheckViteTempRegex(r))})`),
     ...roots.map((r) => `(deny file-write-create (require-all (vnode-type SYMLINK) ${rx(workCheckViteTempSymlinkRegex(r))}))`),
     ...roots.map((r) => `(deny file-write* file-link ${workCheckGateClassRegexes(r, WORK_CHECK_EXTRA_DENY_DIRS).map(rx).join(' ')})`),
+    // v3 (Aegis 825 §2): a root holding a Cargo.toml: its target dirs (cargo's own is the checks' cache)
+    ...targetRoots.map((r) => `(deny file-write* file-link ${rx(workCheckCargoTargetRegex(r))})`),
     ...(denyWrite.length ? [`(deny file-write* file-link ${denyWrite.join(' ')})`] : []),
     // 3. exec denies: launchers + the keychain CLI, the helper (and its bundle unreadable), the keychain git helper
     `(deny process-exec* ${uniq(i.execDenyReal ?? WORK_CHECK_EXEC_DENY).map(lit).join(' ')})`,
