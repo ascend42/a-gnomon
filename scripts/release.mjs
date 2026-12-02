@@ -14,6 +14,9 @@
  *   - and paradigm, whose exact dependency on @a-company/gnomon would otherwise not resolve for users, can never be
  *     published before gnomon and its platform packages are (the release ORDER).
  * Anything missing, or a registry answer other than found / 404, fails the release before anything is published.
+ * Then (8.2.5) package-lock.json must name each published platform package at its package.json version, never as a
+ * versionless placeholder (platformLockProblems; `node scripts/refresh-platform-lock.mjs --check --if-published` runs
+ * the same check in CI), so paradigm is never published over a lock that crashes npm ci.
  *
  *   node scripts/release.mjs              preflight, then changeset publish (exit code is changesets')
  *   node scripts/release.mjs --check      preflight only
@@ -65,8 +68,62 @@ export function npmHasVersion(name, version) {
   throw new Error(`npm view ${name}@${version} failed (exit ${r.status ?? r.signal}): ${text.trim().split('\n').slice(-3).join(' | ')}`);
 }
 
-/** Every reason the CI release must not run (empty = changesets will skip all manual-only packages). */
-export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersion } = {}) {
+/** A platform package's lock key at any depth; group 2 is the package name. */
+export const PLATFORM_LOCK_KEY = /(^|\/)node_modules\/(@a-company\/gnomon-darwin-[^/]+)$/;
+
+/** The checkout's package-lock.json, parsed. */
+export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+
+/**
+ * Every way the lock's platform-package entries are wrong for this checkout (empty = fine). A matching lock key is
+ * wrong when it is a versionless placeholder (`{ "optional": true }`, which crashes every npm ci once that version is
+ * on npm) or its version is not the platform package.json's; a published platform package with no lock entry is
+ * wrong too. `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
+ * With `ifPublished`, a platform package whose version is NOT on npm yet is skipped (between the version bump and the
+ * founder's publish the placeholder is legitimate); a registry error is a problem (fail closed). Pure given
+ * `hasVersion`; `hasVersion` is asked once per platform package, and never without `ifPublished`.
+ */
+export function platformLockProblems({ lock, platforms, root = REPO, hasVersion = npmHasVersion, ifPublished = true } = {}) {
+  const expected = platforms ?? manualOnlyPackages(root).filter((p) => p.name.startsWith('@a-company/gnomon-darwin-'));
+  const byName = new Map();
+  for (const [key, entry] of Object.entries(lock?.packages ?? {})) {
+    const m = PLATFORM_LOCK_KEY.exec(key);
+    if (!m) continue;
+    if (!byName.has(m[2])) byName.set(m[2], []);
+    byName.get(m[2]).push([key, entry]);
+  }
+  const problems = [];
+  for (const name of byName.keys()) {
+    if (!expected.some((p) => p.name === name)) problems.push(`package-lock.json names ${name}, which has no platform package.json in this checkout`);
+  }
+  for (const p of expected) {
+    if (ifPublished) {
+      let published;
+      try {
+        published = hasVersion(p.name, p.version);
+      } catch (e) {
+        problems.push(`${p.name}@${p.version}: cannot confirm whether it is on npm (${e instanceof Error ? e.message : String(e)})`);
+        continue;
+      }
+      if (!published) continue;
+    }
+    const entries = byName.get(p.name) ?? [];
+    if (entries.length === 0) problems.push(`package-lock.json has no entry for ${p.name} (${p.version} is on npm)`);
+    for (const [key, entry] of entries) {
+      const v = entry && typeof entry === 'object' ? entry.version : undefined;
+      if (!v) problems.push(`package-lock.json ${key} is a versionless placeholder; ${p.name}@${p.version} is on npm, so npm ci crashes ("Invalid Version:")`);
+      else if (v !== p.version) problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
+    }
+  }
+  if (problems.length) problems.push('repair: node scripts/refresh-platform-lock.mjs, then commit package-lock.json to main');
+  return problems;
+}
+
+/**
+ * Every reason the CI release must not run (empty = changesets will skip all manual-only packages, and the lock's
+ * platform entries match the published platform packages). `lock` defaults to `root`'s package-lock.json.
+ */
+export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersion, lock } = {}) {
   const problems = [];
   for (const p of manualOnlyPackages(root)) {
     let found;
@@ -78,6 +135,17 @@ export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersi
     }
     if (!found) problems.push(`${p.name}@${p.version} is not on npm`);
   }
+  // Only once the packages are on npm: a missing package is the problem to fix first, and the lock check would just
+  // repeat the registry question for it.
+  if (problems.length === 0) {
+    let parsed = lock;
+    try {
+      parsed ??= readLock(root);
+    } catch (e) {
+      problems.push(`cannot read package-lock.json (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (parsed) problems.push(...platformLockProblems({ lock: parsed, root, hasVersion }));
+  }
   return problems;
 }
 
@@ -85,19 +153,22 @@ export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersi
  * The release: preflight, then `changeset publish`. `run(cmd, args)` returns an exit code (injected in tests).
  * Returns the process exit code.
  */
-export function runRelease({ root = REPO, hasVersion = npmHasVersion, run, checkOnly = false, write = (s) => process.stderr.write(s) } = {}) {
-  const problems = releasePreflightProblems({ root, hasVersion });
+export function runRelease({ root = REPO, hasVersion = npmHasVersion, lock, run, checkOnly = false, write = (s) => process.stderr.write(s) } = {}) {
+  const problems = releasePreflightProblems({ root, hasVersion, lock });
   if (problems.length) {
+    const lockOnly = problems.every((p) => /package-lock\.json|^repair:/.test(p));
     write(
       'release: refused, nothing published.\n' +
         problems.map((p) => `  - ${p}\n`).join('') +
-        'Gnomon and its platform packages are published only from the founder\'s Mac, BEFORE paradigm (paradigm depends on\n' +
-        'the exact @a-company/gnomon version). Run `npm run publish:gnomon` there (it gates, then publishes the platform\n' +
-        'packages, then gnomon), then re-run this release.\n',
+        (lockOnly
+          ? 'The lock must name the published platform package before paradigm ships (every npm ci reads it).\n'
+          : 'Gnomon and its platform packages are published only from the founder\'s Mac, BEFORE paradigm (paradigm depends on\n' +
+            'the exact @a-company/gnomon version). Run `npm run publish:gnomon` there (it gates, then publishes the platform\n' +
+            'packages, then gnomon), then re-run this release.\n'),
     );
     return 1;
   }
-  write('release: preflight ok (gnomon and its platform packages are on npm; changesets will skip them)\n');
+  write('release: preflight ok (gnomon and its platform packages are on npm, the lock names them; changesets will skip them)\n');
   if (checkOnly) return 0;
   return run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['changeset', 'publish']);
 }
