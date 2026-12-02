@@ -57,7 +57,11 @@ export const MAX_CHECKS_PER_SESSION = 2;
  * npx tools are offered one by one. 8.2.5: measured 2026-12-02 by probes/p-work-check-families through the BUILT
  * classifyAutoWork + runWorkCheck under profile v2 (results/p-work-check-families.darwin.json; test/work-check-offered
  * .test.ts keeps this list ⊆ its passes): js, npx tsc, npx vitest (the .vite-temp carve-out, the hosts file, the kernel's
- * --no-fsModuleCache) and npx eslint pass. cargo is brief B2; go is not installed on the build Mac.
+ * --no-fsModuleCache) and npx eslint pass. go is not installed on the build Mac.
+ * cargo (8.2.5 B2, profile v3): NOT offered. Measured 2026-12-02: every cargo, linker, build.rs and proc-macro negative is
+ * refused and `cargo check|clippy` pass, but every link step (cargo test, a build.rs crate) fails with Xcode selected:
+ * its /usr/bin/cc shim stats Xcode.app/Contents/Info.plist and loads Contents/SharedFrameworks, outside the Developer
+ * dir Aegis 825 §3 grants. With the Command Line Tools selected every pass holds (results: evidence.cargo.cltVariant).
  */
 export const AUTO_WORK_OFFERED: Readonly<{ families: readonly WorkCheckFamily[]; npx: readonly NpxTool[] }> = Object.freeze({ families: Object.freeze(['js', 'npx'] as WorkCheckFamily[]), npx: Object.freeze(['tsc', 'vitest', 'eslint'] as NpxTool[]) });
 

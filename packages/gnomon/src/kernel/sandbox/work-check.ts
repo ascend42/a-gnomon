@@ -63,6 +63,8 @@ export const WORK_CHECK_CARGO_SECRETS: readonly string[] = Object.freeze(['crede
 /** How far the kernel looks for a Cargo.toml in a root (the target deny); past either bound it denies anyway (fail closed). */
 export const WORK_CHECK_CARGO_SCAN_DIRS = 4000;
 export const WORK_CHECK_CARGO_SCAN_DEPTH = 6;
+/** B2 measured: the system LibreSSL config cargo's and rustup's libcurl read at startup (a literal read, cargo only). */
+export const WORK_CHECK_OPENSSL_CNF = '/private/etc/ssl/openssl.cnf';
 /** The env names only the cargo family's plan sets (dropped from every other family's env: fail closed). */
 export const WORK_CHECK_CARGO_ENV: readonly string[] = Object.freeze(['CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_HOME', 'RUSTUP_AUTO_INSTALL', 'CARGO_NET_OFFLINE', 'DEVELOPER_DIR']);
 /** Plan §B Limits: 15 minutes. */
@@ -77,10 +79,10 @@ export const WORK_CHECK_PROFILE = Object.freeze({
   name: 'work-check' as const,
   version: WORK_CHECK_PROFILE_VERSION,
   allow: Object.freeze({
-    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR", 'v3 cargo: <CARGO_HOME>/registry and git (by realpath, read only), <RUSTUP_HOME>/settings.toml (literal), /private/var/db/xcode_select_link (literal)']),
+    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR", 'v3 cargo: <CARGO_HOME>/registry and git (by realpath, read only), <RUSTUP_HOME>/settings.toml (literal), /private/var/db/xcode_select_link (literal), /private/etc/ssl/openssl.cnf (literal; libcurl\'s LibreSSL init, measured)']),
     write: Object.freeze(['the roots, minus the session denyWrite, gate-class names, node_modules and (v3, a root holding Cargo.toml) every target dir', 'v2: node_modules/.vite-temp and its direct children (no symlink, no hard link; gate-class names inside stay denied)', "the contained checks' own cache (v3 cargo: the shadow CARGO_HOME and the target dir live there)", "the run's private HOME and TMPDIR"]),
     network: 'none, loopback included (F4)',
-    exec: 'the system dirs, the toolchain dirs and the roots; v3 cargo: <CARGO_HOME>/bin, <RUSTUP_HOME>/toolchains and the pinned developer dir (the Command Line Tools or /Applications/<x>.app/Contents/Developer, root-owned)',
+    exec: 'the system dirs, the toolchain dirs and the roots; v3 cargo: <CARGO_HOME>/bin, <RUSTUP_HOME>/toolchains, the pinned developer dir (the Command Line Tools or /Applications/<x>.app/Contents/Developer, root-owned) and the checks\' cargo target dir (test binaries, build scripts)',
   }),
   deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths', 'v3 cargo, last: credentials, credentials.toml, config and config.toml of the real and the shadow CARGO_HOME (path and realpath)', 'v3, every family: writes to <root>/…/target/… for a root holding Cargo.toml']),
 });
@@ -331,6 +333,9 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     for (const n of WORK_CHECK_CARGO_LINKS) if (existsSync(path.join(cargo.cargoHome, n))) cargoRead.push(real(path.join(cargo.cargoHome, n)));
     const settings = path.join(cargo.rustupHome, 'settings.toml');
     if (existsSync(settings)) cargoLiteral.push(settings, real(settings));
+    // measured (B2 probe): cargo and rustup link the system libcurl, whose LibreSSL init reads this file at startup and
+    // exits when it cannot ("Auto configuration failed"); root-owned system config, no secret. Read literal only. Needs Aegis sign-off.
+    cargoLiteral.push(WORK_CHECK_OPENSSL_CNF);
     const dev = workCheckDeveloperDir(rootsReal, userHome, i.cargo!.linker);
     if (dev.dir) {
       cargo.developerDir = dev.dir;
@@ -363,7 +368,7 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   for (const e of [argv0Real, nodeReal]) for (const f of [homeReal, ...lastDeny]) if (within(e, f)) refuse(`the work-check profile would exec ${e}, inside ${f}`, { exec: e });
   let profile = '';
   try {
-    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: [...lastDeny, ...cargoSecrets], execDenyReal: WORK_CHECK_EXEC_DENY.map(real), readReal: cargoRead, readLiteralReal: [...new Set(cargoLiteral)], cargoTargetRootsReal });
+    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: [...lastDeny, ...cargoSecrets], execDenyReal: WORK_CHECK_EXEC_DENY.map(real), readReal: cargoRead, readLiteralReal: [...new Set(cargoLiteral)], cargoTargetRootsReal, execReal: cargo ? [path.join(cacheReal!, WORK_CHECK_CARGO_TARGET)] : [] });
   } catch (err) {
     if (err instanceof WorkCheckSbplError) refuse(err.message);
     throw err;

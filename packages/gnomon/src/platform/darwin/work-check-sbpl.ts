@@ -86,6 +86,11 @@ export interface WorkCheckProfileInput {
   readReal?: readonly string[];
   /** v3 (Aegis 825 §2-3): read-only literals (rustup's settings.toml, the xcode_select link) */
   readLiteralReal?: readonly string[];
+  /**
+   * v3 (B2 measured): exec-only subpaths inside the checks' own cache: cargo's target dir `<x>-wccache/cargo-target`
+   * (cargo test runs the test binaries and every build script from there). Read/write come from the cache allow.
+   */
+  execReal?: readonly string[];
   /** v3 (Aegis 825 §2): the roots holding a Cargo.toml: `<root>/…/target/…` write-denied, every family */
   cargoTargetRootsReal?: readonly string[];
 }
@@ -206,7 +211,7 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
-    `(allow process-exec* ${uniq([...WORK_CHECK_SYSTEM_EXEC, ...toolchain, ...roots]).map(sub).join(' ')})`,
+    `(allow process-exec* ${uniq([...WORK_CHECK_SYSTEM_EXEC, ...toolchain, ...roots, ...(i.execReal ?? [])]).map(sub).join(' ')})`,
     '(allow signal (target same-sandbox))',
     '(allow process-info* (target same-sandbox))',
     '(allow sysctl-read)',

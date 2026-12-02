@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
-import { cargoShadowIntact, makeCargoShadow, makeWorkCheckCache, runWorkCheck, workCheckLaunchPlan, WORK_CHECK_CARGO_SHADOW, WORK_CHECK_CARGO_TARGET, type WorkCheckLaunchInput, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { cargoShadowIntact, makeCargoShadow, makeWorkCheckCache, runWorkCheck, workCheckLaunchPlan, WORK_CHECK_CARGO_SHADOW, WORK_CHECK_CARGO_TARGET, WORK_CHECK_OPENSSL_CNF, type WorkCheckLaunchInput, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
 
 const floor = darwinFloor();
 const node = fs.realpathSync.native(process.execPath);
@@ -80,10 +80,16 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     expect(p.env.RUSTUP_AUTO_INSTALL).toBe('0');
     expect(p.env.CARGO_NET_OFFLINE).toBe('true');
     expect(p.pinned.cargo?.cargoHome).toBe(fs.realpathSync.native(ch));
+    // measured grants (B2, Aegis sign-off pending): exec of the checks' cargo target dir, the openssl.cnf literal; cargo only
+    const exec = p.profile.split('\n').find((l) => l.startsWith('(allow process-exec* '))!;
+    expect(exec).toContain(`(subpath "${path.join(cacheReal, WORK_CHECK_CARGO_TARGET)}")`);
+    expect(p.profile).toContain(`(literal "${WORK_CHECK_OPENSSL_CNF}")`);
     const js = plan();
     expect(js.env.CARGO_HOME).toBeUndefined();
     expect(js.env.DEVELOPER_DIR).toBeUndefined();
     expect(js.pinned.cargo).toBeUndefined();
+    expect(js.profile).not.toContain(WORK_CHECK_CARGO_TARGET);
+    expect(js.profile).not.toContain(WORK_CHECK_OPENSSL_CNF);
   });
 
   it('a cargo home inside a root, equal to $HOME or containing it, or a broken shadow, refuses', () => {

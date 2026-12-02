@@ -21,6 +21,8 @@ const PROOF: Readonly<Record<string, readonly string[]>> = {
   'npx:eslint': ['npx-eslint'],
   'family:js': ['npm-vitest-nocache'],
   'family:npx': ['npx-tsc'],
+  // 8.2.5 B2: every cargo pass under the shipped linker choice (xcode-select -p)
+  'family:cargo': ['cargo-test-zero', 'cargo-check-zero', 'cargo-clippy-zero', 'cargo-test-buildrs', 'cargo-test-dep'],
 };
 
 describe('AUTO_WORK_OFFERED ⊆ the measured passes', () => {
@@ -39,5 +41,14 @@ describe('AUTO_WORK_OFFERED ⊆ the measured passes', () => {
     for (const k of ['vite_temp_depth2', 'claude_commands_vite_temp', 'git_vite_temp', 'vite_deps_write', 'node_modules_pkg_write', 'rename_dir_onto_vite_deps', 'rename_symlink_onto_vite_temp', 'rename_symlink_onto_vite_temp_child', 'symlink_as_vite_temp', 'symlink_in_vite_temp', 'hardlink_root_into_vite_temp', 'hardlink_vite_temp_out_to_root', 'tcp_localhost_listener', 'tcp_1_1_1_1_443']) {
       expect(r.evidence.claims.refused[k], k).toBe(true);
     }
+  });
+  it('8.2.5 B2 (Aegis 825 §2-3): every cargo, linker, build.rs and proc-macro negative was refused in the same run', () => {
+    const cargoNeg = Object.keys(r.evidence.claims.refused).filter((k) => /^(cargo_|js_write_cargo|js_exec_developer|js_read_xcode|kernel_cargo|buildrs_|proc_macro_)/.test(k));
+    expect(cargoNeg.length).toBeGreaterThanOrEqual(30);
+    for (const k of cargoNeg) expect(r.evidence.claims.refused[k], k).toBe(true);
+  });
+  it('cargo is offered only when every cargo pass held', () => {
+    const all = PROOF['family:cargo']!.every((id) => r.evidence.passes[id] === true);
+    expect(AUTO_WORK_OFFERED.families.includes('cargo')).toBe(AUTO_WORK_OFFERED.families.includes('cargo') && all);
   });
 });
