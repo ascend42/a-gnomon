@@ -29,3 +29,8 @@ export * as appZip from './kernel/lifecycle/app-zip.js';
 // TD-2026-10-22-769 (#local-config-request): the gnomon-local runner that ships with this build, verified against the
 // tree hash compiled in (prepack, the release scripts and test/local-config-request.test.ts read it from dist)
 export * as bundledRunner from './kernel/local/bundled-runner.js';
+// 8.2.5 (arky-825 §1): the work-check runner, the #auto-work classifier and the offered families, for the measurement
+// probe probes/p-work-check-families (it runs the BUILT kernel's classifyAutoWork + runWorkCheck)
+export * as workCheck from './kernel/sandbox/work-check.js';
+export * as autoWork from './kernel/supervisor/auto-work.js';
+export { AUTO_WORK_OFFERED, workCheckToolchain } from './kernel/supervisor/work-check-verb.js';

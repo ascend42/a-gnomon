@@ -174,7 +174,18 @@ components:
       the Agent call returning before its subagent's fetch result;
       p16-wrapper-peertoken (P-C1, #wrapper-identity) runs a Rust probe app ->
       socketpair -> probe SEA -> Swift tool on fd 3 (ad-hoc partial; the signed
-      run is founder-run). probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
+      run is founder-run). 8.2.5 (arky-825 §1, Aegis 825):
+      p-work-check-families runs the BUILT kernel (dist: autoWork
+      .classifyAutoWork + workCheck.runWorkCheck, workCheckToolchain per
+      family) under profile v2: passes npx tsc, npx vitest (gnomon-contracts),
+      npm test running vitest with a .ts config (a fresh repo fails on
+      vitest's .vitest-cache mkdir by design; passes with fsModuleCache off),
+      npx eslint (flat config); every Aegis carve-out, rename and link
+      negative, TCP, a probe-made secret outside the roots and a js-family
+      exec of rustc must be refused; records a populated-dir rename onto
+      .vite-temp and a setsid survivor (§A.2 vii). Results feed
+      AUTO_WORK_OFFERED (test/work-check-offered.test.ts).
+      probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
       cleanups on SIGINT/SIGTERM/ctx.signal for founder-run probes, ask()
       rejects on abort — wkwebview-load.swift, helper/) is shared code, not a
       probe id. p12 pins its whole tree with a committed package-lock.json

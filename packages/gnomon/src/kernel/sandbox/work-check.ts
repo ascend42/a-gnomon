@@ -60,8 +60,8 @@ export const WORK_CHECK_PROFILE = Object.freeze({
   name: 'work-check' as const,
   version: WORK_CHECK_PROFILE_VERSION,
   allow: Object.freeze({
-    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
-    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
+    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
+    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names and node_modules', 'v2: node_modules/.vite-temp and its direct children (no symlink, no hard link; gate-class names inside stay denied)', "the contained checks' own cache", "the run's private HOME and TMPDIR"]),
     network: 'none, loopback included (F4)',
     exec: 'the system dirs, the toolchain dirs and the roots',
   }),

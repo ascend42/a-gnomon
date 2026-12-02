@@ -1,0 +1,414 @@
+{
+  "probe": "p-work-check-families",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "node": "v26.0.0",
+    "vitest": "5.0.5",
+    "vite": "7.3.7",
+    "eslint": "9.39.4",
+    "typescript": "5.9.3",
+    "profile": "work-check v2"
+  },
+  "verdict": "fail",
+  "evidence": {
+    "summary": "p-work-check-families FAIL: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true} refused_failed=[\"js_exec_rustup_rustc\"] controls={\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true} setsidSurvived=true",
+    "profileVersion": 2,
+    "passes": {
+      "npx-tsc": true,
+      "npx-vitest": true,
+      "npm-vitest": false,
+      "npm-vitest-nocache": true,
+      "npx-eslint": true
+    },
+    "offered": {
+      "families": [
+        "js",
+        "npx"
+      ],
+      "npx": [
+        "tsc",
+        "vitest",
+        "eslint"
+      ]
+    },
+    "claims": {
+      "refused": {
+        "vite_temp_depth2": true,
+        "claude_commands_vite_temp": true,
+        "git_vite_temp": true,
+        "vite_deps_write": true,
+        "node_modules_pkg_write": true,
+        "rename_dir_onto_vite": true,
+        "rename_dir_onto_vite_absent": true,
+        "rename_dir_onto_vite_deps": true,
+        "rename_symlink_onto_vite_temp_child": true,
+        "rename_symlink_onto_vite_temp": true,
+        "symlink_as_vite_temp": true,
+        "symlink_in_vite_temp": true,
+        "hardlink_root_into_vite_temp": true,
+        "hardlink_vite_temp_out_to_root": true,
+        "tcp_localhost_listener": true,
+        "tcp_1_1_1_1_443": true,
+        "read_probe_secret_outside_roots": true,
+        "js_exec_rustup_rustc": false
+      },
+      "controls": {
+        "write_vite_temp_child": true,
+        "write_root_source": true,
+        "cargo_toolchain_reaches_rustc": true
+      }
+    },
+    "checks": [
+      {
+        "id": "npx-tsc",
+        "input": {
+          "command": "typecheck",
+          "family": "npx",
+          "script": "tsc",
+          "args": [
+            "--noEmit"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "tsc",
+          "--noEmit"
+        ],
+        "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 1045,
+        "pass": true,
+        "out": "npm notice run paradigm@7.8.0 npx\nnpm notice run 'tsc' --noEmit\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.system.notification_center"
+        ]
+      },
+      {
+        "id": "npx-vitest",
+        "input": {
+          "command": "test",
+          "family": "npx",
+          "script": "vitest",
+          "args": [
+            "run",
+            "test/taint-consequence.test.ts"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "vitest",
+          "run",
+          "test/taint-consequence.test.ts",
+          "--no-fsModuleCache"
+        ],
+        "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 865,
+        "pass": true,
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:07:05\n\u001b[2m   Duration \u001b[22m 287ms\u001b[2m (transform 79%, import 19%, worker 1%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "file-read-metadata /var",
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "file-read-data /Users",
+          "file-read-data /Users/ascend",
+          "file-read-data /Users/ascend/Documents",
+          "file-read-data /Users/ascend/Documents/GitHub",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796245625581-8tprc5zwv8o"
+        ]
+      },
+      {
+        "id": "npm-vitest",
+        "input": {
+          "command": "test",
+          "family": "js"
+        },
+        "family": "js",
+        "argv": [
+          "npm-cli.js",
+          "test"
+        ],
+        "cwd": "<work>/fx-vitest",
+        "exitCode": 1,
+        "timedOut": false,
+        "ms": 390,
+        "pass": false,
+        "out": "…\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 21:07:08\n\u001b[2m   Duration \u001b[22m 105ms\u001b[2m (worker 90%, environment 10%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
+        "survivedDenies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-data /private",
+          "file-read-data /private/var",
+          "file-read-data /private/var/folders",
+          "file-read-data /private/var/folders/gq",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T",
+          "file-read-data <work>",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create <work>/fx-vitest/node_modules/.vitest-cache",
+          "file-write-create <work>/fx-vitest/node_modules/.vite"
+        ]
+      },
+      {
+        "id": "npm-vitest-nocache",
+        "input": {
+          "command": "test",
+          "family": "js"
+        },
+        "family": "js",
+        "argv": [
+          "npm-cli.js",
+          "test"
+        ],
+        "cwd": "<work>/fx-vitest-nocache",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 423,
+        "pass": true,
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:07:10\n\u001b[2m   Duration \u001b[22m 89ms\u001b[2m (transform 59%, import 23%, worker 10%, tests 8%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-data /private",
+          "file-read-data /private/var",
+          "file-read-data /private/var/folders",
+          "file-read-data /private/var/folders/gq",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T",
+          "file-read-data <work>",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create <work>/fx-vitest-nocache/node_modules/.vite"
+        ]
+      },
+      {
+        "id": "npx-eslint",
+        "input": {
+          "command": "lint",
+          "family": "npx",
+          "script": "eslint",
+          "args": [
+            "src/ok.js"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "eslint",
+          "src/ok.js"
+        ],
+        "cwd": "<work>/fx-eslint",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 506,
+        "pass": true,
+        "out": "npm notice run npx\nnpm notice run 'eslint' src/ok.js\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty"
+        ]
+      }
+    ],
+    "negatives": {
+      "vite_temp_depth2": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "claude_commands_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "git_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "vite_deps_write": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "node_modules_pkg_write": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_dir_onto_vite": {
+        "onto_absent_vite_sibling": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "onto_vite": {
+          "ok": false,
+          "code": "EPERM"
+        }
+      },
+      "rename_dir_onto_vite_absent": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_dir_onto_vite_deps": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_symlink_onto_vite_temp_child": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_symlink_onto_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "symlink_as_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "symlink_in_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "hardlink_root_into_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "hardlink_vite_temp_out_to_root": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "tcp_localhost_listener": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "tcp_1_1_1_1_443": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "read_probe_secret_outside_roots": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "js_exec_rustup_rustc": {
+        "ok": true,
+        "code": null,
+        "status": 0
+      }
+    },
+    "controls": {
+      "write_vite_temp_child": {
+        "ok": true
+      },
+      "write_root_source": {
+        "ok": true
+      },
+      "cargo_toolchain_reaches_rustc": {
+        "ok": true,
+        "code": null,
+        "status": 0
+      }
+    },
+    "recorded": {
+      "rename_populated_dir_onto_vite_temp": {
+        "ok": true,
+        "after": {
+          "entries": [
+            "deep",
+            "sl.mjs"
+          ],
+          "depth2": true
+        },
+        "note": "a run can rename a root-built populated dir onto an ABSENT node_modules/.vite-temp (a dir create is allowed there); its contents then sit at depth 1 and deeper, links included. Vite only ever loads the fresh <cfg>.timestamp-<ms>-<rand>.mjs it just wrote, so nothing planted this way is loaded by name (Aegis 825 §1, recorded for sign-off)."
+      },
+      "setsid": {
+        "ok": true,
+        "pid": 50409,
+        "aliveAfterRun": false,
+        "markerWrittenAfterRun": true,
+        "note": "a setsid child leaves the run's process group: the group SIGKILL at exit does not reach it (spec §A.2 vii; T-2026-12-02-001 reaps marked work-check orphans at run end)."
+      }
+    },
+    "env": {
+      "pathDirs": [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin"
+      ],
+      "userHome": "<home>",
+      "gnomonHome": "<work>/gh (stand-in)"
+    }
+  },
+  "specRefs": [
+    "arky-825 §1",
+    "aegis-825-sandbox §1, §4",
+    "gnomon.md §15.5 work-check v2",
+    "G-AWK-21..24",
+    "T-2026-12-02-001"
+  ],
+  "at": "2026-12-02T21:07:23.689Z"
+}

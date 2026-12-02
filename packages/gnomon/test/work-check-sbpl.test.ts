@@ -12,7 +12,7 @@ import { PERSISTENCE_PATHS, type PolicyPath } from '../src/kernel/manifest/polic
 import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.js';
 import { rootAboveHome, WORK_CHECK_BACKENDS, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
-import { WORK_CHECK_EXTRA_DENY_DIRS, workCheckGateClassRegexes, workCheckProfileSbpl, WorkCheckSbplError } from '../src/platform/darwin/work-check-sbpl.js';
+import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const UH = '/Users/u';
 const HOME = '/Users/u/.gnomon';
@@ -64,6 +64,68 @@ describe('#work-check SBPL (pure)', () => {
     expect(ls[gate]!.startsWith('(deny file-write* file-link ')).toBe(true);
     expect(ls[session]!.startsWith('(deny file-write* file-link ')).toBe(true);
     for (const l of ls.slice(linkAllow + 1)) if (/^\(allow [^)]*file-link/.test(l)) expect(l).not.toContain(ROOT);
+  });
+
+  it('v2 (Aegis 825 §1): node_modules deny, then the .vite-temp carve-out and its symlink deny, then every other gate-class regex and denyWrite AGAIN', () => {
+    expect(WORK_CHECK_PROFILE_VERSION).toBe(2);
+    const text = workCheckProfileSbpl(input());
+    expect(text.split('\n')[0]).toContain('work-check profile v2');
+    const ls = lines(text);
+    const nm = idx(ls, (l) => l === `(deny file-write* file-link (regex #"${workCheckNodeModulesRegex(ROOT)}"))`);
+    const carve = idx(ls, (l) => l === `(allow file-write* (regex #"${workCheckViteTempRegex(ROOT)}"))`);
+    const sym = idx(ls, (l) => l === `(deny file-write-create (require-all (vnode-type SYMLINK) (regex #"${workCheckViteTempSymlinkRegex(ROOT)}")))`);
+    const gate = idx(ls, (l) => l.startsWith('(deny file-write* file-link') && l.includes('[Pp][Aa][Cc][Kk]'));
+    const session = (from: number) => ls.findIndex((l, k) => k > from && l.startsWith('(deny file-write* file-link') && l.includes(`(subpath "${ROOT}/.git/hooks")`));
+    expect(nm).toBeGreaterThan(0);
+    expect(session(0)).toBeLessThan(nm);
+    expect(carve).toBe(nm + 1);
+    expect(sym).toBe(carve + 1);
+    expect(gate).toBe(sym + 1);
+    expect(session(gate)).toBe(gate + 1);
+    // the carve-out is file-write* only: no file-link allow names it, and it is the ONLY root write allow after the root allow
+    expect(ls.filter((l) => l.includes('vite-temp') && /file-link/.test(l) && l.startsWith('(allow'))).toEqual([]);
+    const rootAllow = idx(ls, (l) => l.startsWith('(allow file-write*') && l.includes(`(subpath "${ROOT}")`));
+    const escRoot = ROOT.split('/').join('\\/');
+    expect(ls.slice(rootAllow + 1).filter((l) => l.startsWith('(allow') && /file-write\*/.test(l) && (l.includes(ROOT) || l.includes(escRoot)))).toEqual([ls[carve]]);
+    // the post-carve-out gate line covers every gate-class dir except node_modules (the carve-out must stay open)
+    expect(ls[gate]).toContain('[Cc][Ll][Aa][Uu][Dd][Ee]');
+    expect(ls[gate]).toContain('[Gg][Ii][Tt]');
+    expect(ls[gate]).not.toContain('[Nn][Oo][Dd][Ee]_[Mm][Oo][Dd][Uu][Ll][Ee][Ss]');
+  });
+
+  it('v2: the rendered rules, applied in order (last match wins), write-allow only .vite-temp and its direct children', () => {
+    // a tiny evaluator over the rendered write rules inside the root: the root allow first, then each later rule in order
+    const ls = lines(workCheckProfileSbpl(input()));
+    const rootAllow = idx(ls, (l) => l.startsWith('(allow file-write*') && l.includes(`(subpath "${ROOT}")`));
+    const rules = ls.slice(rootAllow + 1).filter((l) => /^\((allow|deny) file-write\*/.test(l)).map((l) => ({
+      allow: l.startsWith('(allow'),
+      tests: [...l.matchAll(/\(regex #"((?:[^"\\]|\\.)*)"\)/g)].map((m) => new RegExp(m[1]!)).map((r) => (p: string) => r.test(p))
+        .concat([...l.matchAll(/\(subpath "([^"]+)"\)/g)].map((m) => (p: string) => p === m[1] || p.startsWith(`${m[1]}/`))),
+    }));
+    const writable = (rel: string): boolean => {
+      const p = `${ROOT}/${rel}`;
+      let ok = true;
+      for (const r of rules) if (r.tests.some((t) => t(p))) ok = r.allow;
+      return ok;
+    };
+    for (const rel of ['node_modules/.vite-temp', 'node_modules/.vite-temp/vitest.config.ts.timestamp-1733-9f3a.mjs', 'packages/x/node_modules/.vite-temp/vite.config.mts.timestamp-1-a.mjs', 'src/index.ts']) expect(writable(rel), rel).toBe(true);
+    for (const rel of [
+      'node_modules/.vite-temp/a/b', 'node_modules/.vite/deps/x.js', 'node_modules/.vite', 'node_modules/.vite/vitest/results.json', 'node_modules/x/index.js', 'node_modules/.bin/vitest',
+      'Node_Modules/.vite-temp/x', 'node_modules/.VITE-TEMP/x', 'node_modules/x/.vite-temp/y',
+      // Aegis: `(.*/)?` must not re-open a gate dir or a gate-class name inside the carve-out
+      '.claude/commands/node_modules/.vite-temp/x.md', '.git/node_modules/.vite-temp/x', '.github/node_modules/.vite-temp', '.git/hooks/node_modules/.vite-temp/x',
+      'node_modules/.vite-temp/package.json', 'node_modules/.vite-temp/vitest.config.ts', 'node_modules/.vite-temp/.env', 'node_modules/.vite-temp/CLAUDE.md',
+      'package.json', '.git/config',
+    ]) expect(writable(rel), rel).toBe(false);
+    // the vite temp bundle's name is not a test config to the gate-class rule (Aegis: positive)
+    expect(gateClassPathRule('vitest.config.ts.timestamp-1733161234567-9f3ab2c1d.mjs')).toBeNull();
+    expect(gateClassPathRule('vite.config.mts.timestamp-1733161234567-0a.mjs')).toBeNull();
+  });
+
+  it('v2: the symlink-create deny names .vite-temp itself and its direct children, any case', () => {
+    const r = new RegExp(workCheckViteTempSymlinkRegex(ROOT));
+    for (const rel of ['node_modules/.vite-temp', 'node_modules/.vite-temp/x', 'a/node_modules/.vite-temp/x', 'NODE_MODULES/.Vite-Temp/x']) expect(r.test(`${ROOT}/${rel}`), rel).toBe(true);
+    for (const rel of ['node_modules/.vite-tempx', 'src/.vite-temp/x', 'node_modules/xvite-temp']) expect(r.test(`${ROOT}/${rel}`), rel).toBe(false);
   });
 
   it('gate-class regexes agree with gateClassPathRule, any case and depth', () => {

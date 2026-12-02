@@ -85,8 +85,17 @@ components:
   work-check:
     description: >-
       #work-check (8.2.4 auto-work Tier A, TD-2026-11-30-560, B1): the
-      `work-check` profile, v1, its header line `;; gnomon work-check profile
-      v1`. Kernel side sandbox/work-check.ts, darwin generator
+      `work-check` profile, v2 (8.2.5; v1 in 8.2.4), its header line `;;
+      gnomon work-check profile v2`. v2 (arky-825 §1, Aegis 825 §1, measured by
+      probes/p-work-check-families): after the node_modules deny, the ONE
+      carve-out node_modules/.vite-temp and its direct children (exact case,
+      file-write* only, never file-link; workCheckViteTempRegex), a
+      symlink-create deny on the same names (any case;
+      workCheckViteTempSymlinkRegex), then every other gate-class regex
+      (workCheckGateClassRegexes(root, omitDirs)) and the session denyWrite
+      AGAIN; reads /private/etc/hosts (literal) and /etc metadata so
+      localhost resolves with no mach-lookup. Never .vite/deps, .vite/vitest
+      or .vitest-cache. Kernel side sandbox/work-check.ts, darwin generator
       platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,
       no looser than probe P-B2 measured (no mach-lookup, no extra reads).
       Rule order (last match wins): allows (exec: /bin, /usr/bin, /usr/sbin,
@@ -139,7 +148,8 @@ components:
       - test/work-check-sbpl.test.ts
       - test/work-check-sandbox.test.ts
       - test/auto-work-off-reason.test.ts
-    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19]
+      - test/work-check-offered.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19, G-AWK-21]
   session-egress:
     description: >-
       #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;

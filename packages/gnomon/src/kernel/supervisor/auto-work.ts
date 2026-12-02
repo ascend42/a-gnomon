@@ -155,7 +155,7 @@ export const TOOL_SPECS: Readonly<Record<string, ToolSpec>> = Object.freeze({
   js: { flags: {}, positional: 'path' },
   tsc: { flags: { '--noEmit': 'bool', '--pretty': 'bool', '--build': 'bool', '-b': 'bool', '--project': 'path', '-p': 'path', '--incremental': 'bool', '--listFilesOnly': 'bool' }, positional: 'none' },
   vitest: { flags: { '--run': 'bool', '-t': 'lit', '--testNamePattern': 'lit', '--passWithNoTests': 'bool', '--bail': 'int', '--reporter': ['default', 'verbose', 'dot', 'basic', 'json'], '--silent': 'bool', '--no-color': 'bool' }, positional: 'path' },
-  eslint: { flags: { '--quiet': 'bool', '--max-warnings': 'int', '--format': ['stylish', 'json'], '-f': ['stylish', 'json'], '--no-color': 'bool', '--ext': 'lit' }, positional: 'path' },
+  eslint: { flags: { '--quiet': 'bool', '--max-warnings': 'int', '--format': ['stylish', 'json'], '-f': ['stylish', 'json'], '--no-color': 'bool' }, positional: 'path' },
   cargo: { flags: { '--workspace': 'bool', '--all-targets': 'bool', '--lib': 'bool', '--bins': 'bool', '--tests': 'bool', '--release': 'bool', '--locked': 'bool', '--frozen': 'bool', '-p': 'lit', '--package': 'lit', '--features': 'lit', '--all-features': 'bool', '--no-default-features': 'bool', '-q': 'bool', '--quiet': 'bool', '-v': 'bool', '--verbose': 'bool', '--no-fail-fast': 'bool' }, positional: 'none' },
   'cargo-test': { flags: {}, positional: 'lit' },
   go: { flags: { '-v': 'bool', '-race': 'bool', '-short': 'bool', '-cover': 'bool', '-run': 'lit', '-count': 'int', '-timeout': 'lit', '-failfast': 'bool', '-json': 'bool' }, positional: 'gopkg', single: true },
@@ -335,7 +335,9 @@ export function classifyAutoWork(input: AutoWorkInput, ctx: AutoWorkContext): Au
       const bad = checkArgs(args, [TOOL_SPECS[tool]!], roots, tool === 'vitest' ? VITEST_SUBS : undefined);
       if (bad) return refuse('bad-input', bad);
       program = 'npx';
-      tail = ['--no-install', tool, ...args];
+      // 8.2.5 (measured, p-work-check-families): vitest's fsModuleCache (default on) persists transformed modules that a
+      // later run EXECUTES, so the profile never lets a run write it; the kernel turns it off instead of failing the run
+      tail = ['--no-install', tool, ...args, ...(tool === 'vitest' ? ['--no-fsModuleCache'] : [])];
       break;
     }
     case 'cargo': {

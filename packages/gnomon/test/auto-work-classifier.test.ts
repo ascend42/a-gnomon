@@ -80,10 +80,12 @@ describe('G-AWK-12: families, and the package manager from the root lockfile onl
   it('npx --no-install tsc|vitest|eslint with closed flag lists', () => {
     const r = repo({ 'package.json': pkg({}), 'package-lock.json': '{}', 'src/a.test.ts': '' });
     expect(ok({ command: 'typecheck', family: 'npx', args: ['--noEmit'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'tsc', '--noEmit']);
-    expect(ok({ command: 'test', family: 'npx', args: ['run', '-t', 'a test name', 'src/a.test.ts'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'vitest', 'run', '-t', 'a test name', 'src/a.test.ts']);
+    expect(ok({ command: 'test', family: 'npx', args: ['run', '-t', 'a test name', 'src/a.test.ts'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'vitest', 'run', '-t', 'a test name', 'src/a.test.ts', '--no-fsModuleCache']);
     expect(ok({ command: 'lint', family: 'npx', args: ['--max-warnings', '0', 'src'] }, ctx([r])).argv.slice(2, 3)).toEqual(['eslint']);
     for (const args of [['--config', 'evil.config.ts'], ['--root', 'x'], ['--reporter', 'evil.js'], ['-t']]) expect(why({ command: 'test', family: 'npx', args }, ctx([r]))).toBe('bad-input');
     expect(why({ command: 'lint', family: 'npx', args: ['--rulesdir', 'x'] }, ctx([r]))).toBe('bad-input');
+    // 8.2.5: ESLint 9 flat config rejects --ext, so the classifier no longer offers it
+    expect(why({ command: 'lint', family: 'npx', args: ['--ext', '.ts', 'src'] }, ctx([r]))).toBe('bad-input');
     expect(why({ command: 'run', family: 'npx', script: 'jest' }, ctx([r]))).toBe('bad-input');
   });
   it('cargo test|build|check|clippy --offline; config and unstable flags refused', () => {

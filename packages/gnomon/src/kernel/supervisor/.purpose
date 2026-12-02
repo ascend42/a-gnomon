@@ -1208,7 +1208,8 @@ components:
       home-root). Families js (<pm> test | <pm> run <script>; pm from the
       ROOT lockfile only; script matches SCRIPT_RE and exists in the nearest
       package.json; positional path args only), npx (--no-install
-      tsc|vitest|eslint, closed flags), cargo (test|build|check|clippy
+      tsc|vitest|eslint, closed flags; 8.2.5: eslint has no --ext, vitest
+      gets the kernel's --no-fsModuleCache), cargo (test|build|check|clippy
       --offline, closed flags), go (test|build|vet, ./... default,
       GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local). Every arg
       printable ASCII, `--` refused, each passes argMatchRefusal
@@ -1237,8 +1238,9 @@ components:
       profileHash; never argv text, paths or output). ^auto-work-gate: no
       card only in auto-work, not a loop, not tainted, not local, not
       suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js and
-      npx tsc, measured in the profile; npx vitest, eslint, cargo and go not
-      offered), profile available, and approval.auto{modeRef:
+      npx tsc, vitest, eslint, measured in the v2 profile by
+      p-work-check-families and kept ⊆ its passes by
+      test/work-check-offered.test.ts, G-AWK-22; cargo and go not offered), profile available, and approval.auto{modeRef:
       'mode:auto-work:check'} written before the spawn; else a cached-class
       allow/deny permission card, no Always. ALWAYS contained (runWorkCheck);
       the classification is re-run and compared before the spawn. Aegis M1:

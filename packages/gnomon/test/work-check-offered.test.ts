@@ -1,0 +1,43 @@
+/**
+ * 8.2.5 (arky-825 §1): AUTO_WORK_OFFERED claims only what the measurement passed. The probe
+ * probes/p-work-check-families runs the BUILT kernel (classifyAutoWork + runWorkCheck, profile v2) and records
+ * evidence.passes; every offered npx tool and family must have passed there, under the profile version the kernel ships.
+ * Pure: reads a committed JSON file, runs on every OS.
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { AUTO_WORK_OFFERED } from '../src/kernel/supervisor/work-check-verb.js';
+import { WORK_CHECK_PROFILE_VERSION } from '../src/platform/darwin/work-check-sbpl.js';
+
+const RESULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'probes', 'results', 'p-work-check-families.darwin.json');
+const r = JSON.parse(fs.readFileSync(RESULTS, 'utf8')) as { evidence: { profileVersion: number; passes: Record<string, boolean>; claims: { refused: Record<string, boolean> } } };
+
+// the probe's pass ids that prove each offer
+const PROOF: Readonly<Record<string, readonly string[]>> = {
+  'npx:tsc': ['npx-tsc'],
+  'npx:vitest': ['npx-vitest'],
+  'npx:eslint': ['npx-eslint'],
+  'family:js': ['npm-vitest-nocache'],
+  'family:npx': ['npx-tsc'],
+};
+
+describe('AUTO_WORK_OFFERED ⊆ the measured passes', () => {
+  it('was measured under the profile version the kernel ships', () => {
+    expect(r.evidence.profileVersion).toBe(WORK_CHECK_PROFILE_VERSION);
+  });
+  it('every offered npx tool and family passed in results/p-work-check-families.darwin.json', () => {
+    const offers = [...AUTO_WORK_OFFERED.npx.map((t) => `npx:${t}`), ...AUTO_WORK_OFFERED.families.map((f) => `family:${f}`)];
+    for (const o of offers) {
+      const proof = PROOF[o];
+      expect(proof, `${o} has no probe case`).toBeDefined();
+      for (const id of proof!) expect(r.evidence.passes[id], `${o}: ${id}`).toBe(true);
+    }
+  });
+  it('the carve-out negatives were all refused in the same run', () => {
+    for (const k of ['vite_temp_depth2', 'claude_commands_vite_temp', 'git_vite_temp', 'vite_deps_write', 'node_modules_pkg_write', 'rename_dir_onto_vite_deps', 'rename_symlink_onto_vite_temp', 'rename_symlink_onto_vite_temp_child', 'symlink_as_vite_temp', 'symlink_in_vite_temp', 'hardlink_root_into_vite_temp', 'hardlink_vite_temp_out_to_root', 'tcp_localhost_listener', 'tcp_1_1_1_1_443']) {
+      expect(r.evidence.claims.refused[k], k).toBe(true);
+    }
+  });
+});

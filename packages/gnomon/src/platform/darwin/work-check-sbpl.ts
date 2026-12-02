@@ -5,15 +5,18 @@
  * work-check row, §3.4.1 G-AWK-01..05; arky-8.2.4-plan.md §B "The profile"). DEFAULT-DENY, the loop-check-sbpl.ts
  * shape, generated from realpath'd inputs and no looser than what probe P-B2 measured (probes/p-work-check,
  * results/p-work-check.darwin.json: `npm test`, `node --test` and `npx --no-install tsc --noEmit` pass with NO
- * mach-lookup and no read beyond the first cut). Rule order (SBPL: the last matching rule wins):
+ * mach-lookup and no read beyond the first cut; v2: probes/p-work-check-families, results/p-work-check-families.darwin.json). Rule order (SBPL: the last matching rule wins):
  *   1. allows — exec: the system dirs, the toolchain dirs and the roots; read: the Node runtime, /usr/lib,
  *      /System/Library, /bin, /usr/bin, the toolchain, the roots, the checks' own cache and the run's private dir (its
- *      HOME and TMPDIR); write: the roots, the private dir, the checks' own cache, /dev/null;
+ *      HOME and TMPDIR); v2: the hosts file (literal) and the /etc link's metadata, so `localhost` resolves; write: the roots, the private dir, the checks' own cache, /dev/null;
  *      hard links (Aegis B1): file-link denied everywhere, re-allowed only where writes are, re-denied with every
  *      write deny below (link(2) also needs write on the source: P-B2 measured both);
  *   2. write re-denies inside the roots: the session policy's denyWrite (git control files, steering files, worktree
  *      guards) and every gate-class name (manifest/layers.ts gateClassPathRule, any case, any depth) plus
- *      node_modules — a contained run cannot change what the next contained run executes;
+ *      node_modules — a contained run cannot change what the next contained run executes. v2 (8.2.5, Aegis 825 §1,
+ *      binding order): the node_modules deny, then the ONE carve-out `node_modules/.vite-temp` and its direct children
+ *      (exact case, file-write* only, never file-link) with a symlink-create deny on the same names, then every other
+ *      gate-class dir and file regex and the session denyWrite AGAIN;
  *   3. exec denies: the launchers (open, osascript, lsregister, launchctl, shortcuts, automator), the helper (and its
  *      bundle unreadable), git-credential-osxkeychain (any copy, by name; unreadable) and /usr/bin/security;
  *   4. the Gnomon home read+write denied, then ONLY the private dir and the checks' own cache `<x>-wccache` (both inside
@@ -29,7 +32,7 @@ import { GATE_CLASS_NAMES } from '../../kernel/manifest/layers.js';
 import type { PolicyPath } from '../../kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, helperDenySbpl, policyPathSbpl, SbplError } from './session-sbpl.js';
 
-export const WORK_CHECK_PROFILE_VERSION = 1;
+export const WORK_CHECK_PROFILE_VERSION = 2;
 
 /** The exec dirs P-B2 measured with (the system's own; the toolchain and the roots are added per run). */
 export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', '/usr/bin', '/usr/sbin', '/usr/libexec']);
@@ -37,6 +40,21 @@ export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', 
 export const WORK_CHECK_EXEC_DENY: readonly string[] = Object.freeze([...DARWIN_LAUNCHERS, '/usr/bin/security']);
 /** Write-denied below every root beyond gateClassPathRule: a run never rewrites the deps the next run executes (node_modules is gate-class since Aegis 8.2.4 M3; kept here so the deny never depends on that list). */
 export const WORK_CHECK_EXTRA_DENY_DIRS: readonly string[] = Object.freeze(['node_modules']);
+/**
+ * v2 (8.2.5, arky-825 §1, Aegis 825 §1): the one write carve-out inside node_modules. Vite (and so vitest) bundles a TS
+ * config into `<nearest node_modules>/.vite-temp/<cfg>.timestamp-<ms>-<rand>.mjs`, imports it and unlinks it. Exact
+ * case, `.vite-temp` itself and its DIRECT children only (depth 2 stays denied); file-write* only, never file-link.
+ * NEVER `.vite/deps` (optimized deps are code a later run executes).
+ */
+export const WORK_CHECK_VITE_TEMP = '.vite-temp';
+/**
+ * v2 (8.2.5, measured by probes/p-work-check-families): vite resolves `localhost` at startup (dns.lookup, its
+ * client-inject plugin), and getaddrinfo answers it from the hosts file with NO mach-lookup when that file is readable
+ * (the literal and the `/etc` link's metadata, nothing else). Any other name still fails (no mDNSResponder, no
+ * opendirectoryd: no DNS channel). Read only.
+ */
+export const WORK_CHECK_HOSTS_FILE = '/private/etc/hosts';
+export const WORK_CHECK_HOSTS_LINK = '/etc';
 
 export interface WorkCheckProfileInput {
   /** the kernel's child node (its runtime dirs are readable) */
@@ -89,11 +107,11 @@ function ancestors(p: string): string[] {
  * Not rendered (accepted, documented for Aegis): the rule's `non-ascii` and `win-alias` classes — on APFS a lookalike or
  * 8.3 name is a different file that no tool loads as the real one.
  */
-export function workCheckGateClassRegexes(rootReal: string): string[] {
+export function workCheckGateClassRegexes(rootReal: string, omitDirs: readonly string[] = []): string[] {
   q(rootReal);
   const r = `^${reEscape(rootReal)}/(.*/)?`;
   const end = '[. ]*$';
-  const dirs = uniq([...GATE_CLASS_NAMES.dirs, ...WORK_CHECK_EXTRA_DENY_DIRS]).map(ci).join('|');
+  const dirs = uniq([...GATE_CLASS_NAMES.dirs, ...WORK_CHECK_EXTRA_DENY_DIRS]).filter((d) => !omitDirs.includes(d)).map(ci).join('|');
   // the SBPL reader refuses a long string literal ("Error reading string", measured near 3.5k): the file names go in chunks
   const files: string[] = [];
   for (let k = 0; k < GATE_CLASS_NAMES.files.length; k += WORK_CHECK_REGEX_NAMES) files.push(GATE_CLASS_NAMES.files.slice(k, k + WORK_CHECK_REGEX_NAMES).map(ci).join('|'));
@@ -114,6 +132,29 @@ export function workCheckGateClassRegexes(rootReal: string): string[] {
   ];
 }
 
+/** The node_modules write deny below one root (any case, any depth): rendered BEFORE the .vite-temp carve-out. */
+export function workCheckNodeModulesRegex(rootReal: string): string {
+  q(rootReal);
+  return `^${reEscape(rootReal)}/(.*/)?(${WORK_CHECK_EXTRA_DENY_DIRS.map(ci).join('|')})[. ]*(/.*)?$`;
+}
+
+/**
+ * The v2 carve-out below one root (Aegis 825 §1): `<root>/…/node_modules/.vite-temp` and its direct children, exact
+ * case. Write-allowed (file-write* only) right after the node_modules deny; every other gate-class dir and file regex
+ * and the session denyWrite are rendered AGAIN after it, so its any-depth prefix can never re-open
+ * `.claude/…/node_modules/.vite-temp` or `.git/node_modules/.vite-temp`.
+ */
+export function workCheckViteTempRegex(rootReal: string): string {
+  q(rootReal);
+  return `^${reEscape(rootReal)}/(.*/)?node_modules/${reEscape(WORK_CHECK_VITE_TEMP)}(/[^/]+)?$`;
+}
+
+/** Aegis 825 §1: no symlink may be CREATED as `.vite-temp` or a direct child of it (any case: wider than the carve-out). */
+export function workCheckViteTempSymlinkRegex(rootReal: string): string {
+  q(rootReal);
+  return `^${reEscape(rootReal)}/(.*/)?${ci('node_modules')}/\\.${ci(WORK_CHECK_VITE_TEMP.slice(1))}(/[^/]+)?$`;
+}
+
 export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
   if (!i.rootsReal.length) throw new WorkCheckSbplError('a work check needs at least one root');
   const roots = uniq(i.rootsReal);
@@ -126,9 +167,10 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
   const reads = uniq([
     '(literal "/")', '(literal "/dev/null")', '(literal "/dev/urandom")', '(literal "/dev/random")',
     '(subpath "/usr/lib")', '(subpath "/System/Library")', '(subpath "/bin")', '(subpath "/usr/bin")',
+    lit(WORK_CHECK_HOSTS_FILE),
     ...[...runtime, ...toolchain, ...roots, ...own].map(sub),
   ]);
-  const meta = uniq([...roots, ...own, ...runtime, ...toolchain].flatMap(ancestors));
+  const meta = uniq([WORK_CHECK_HOSTS_LINK, ...[...roots, ...own, ...runtime, ...toolchain, WORK_CHECK_HOSTS_FILE].flatMap(ancestors)]);
   // the session's write denies that lie inside a root (the rest are outside every write allow already)
   let denyWrite: string[];
   try {
@@ -155,9 +197,16 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     // both paths): denied everywhere, re-allowed only where writes are, and re-denied with every write deny below
     '(deny file-link)',
     `(allow file-link ${[...roots, ...own].map(sub).join(' ')})`,
-    // 2. inside the roots: the session's denyWrite, then every gate-class name (the next run's closure stays fixed)
+    // 2. inside the roots: the session's denyWrite, then every gate-class name (the next run's closure stays fixed).
+    // v2 order (Aegis 825 §1, binding): the node_modules deny, then the .vite-temp carve-out (file-write* only, never
+    // file-link) and its symlink-create deny, then every OTHER gate-class dir and file regex and the session's
+    // denyWrite AGAIN, so the carve-out's any-depth prefix re-opens nothing gate-class
     ...(denyWrite.length ? [`(deny file-write* file-link ${denyWrite.join(' ')})`] : []),
-    ...roots.map((r) => `(deny file-write* file-link ${workCheckGateClassRegexes(r).map(rx).join(' ')})`),
+    ...roots.map((r) => `(deny file-write* file-link ${rx(workCheckNodeModulesRegex(r))})`),
+    ...roots.map((r) => `(allow file-write* ${rx(workCheckViteTempRegex(r))})`),
+    ...roots.map((r) => `(deny file-write-create (require-all (vnode-type SYMLINK) ${rx(workCheckViteTempSymlinkRegex(r))}))`),
+    ...roots.map((r) => `(deny file-write* file-link ${workCheckGateClassRegexes(r, WORK_CHECK_EXTRA_DENY_DIRS).map(rx).join(' ')})`),
+    ...(denyWrite.length ? [`(deny file-write* file-link ${denyWrite.join(' ')})`] : []),
     // 3. exec denies: launchers + the keychain CLI, the helper (and its bundle unreadable), the keychain git helper
     `(deny process-exec* ${uniq(i.execDenyReal ?? WORK_CHECK_EXEC_DENY).map(lit).join(' ')})`,
     ...helperDenySbpl(),
