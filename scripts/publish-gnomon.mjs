@@ -21,9 +21,11 @@
  * A package already on npm at this version is skipped, so a run interrupted after step 2 can simply be re-run.
  *
  *   node scripts/publish-gnomon.mjs [--release] [--dry-run]
+ *   node scripts/publish-gnomon.mjs --help | -h    print this and exit 0 (nothing runs)
+ * Any other argument is refused with exit 2 and this usage before the gate runs, so a typo cannot publish.
  */
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { manualOnlyPackages, npmHasVersion, REPO } from './release.mjs';
 
@@ -146,8 +148,39 @@ export function runPublish({
   return 0;
 }
 
-function main() {
-  return runPublish({ steps: publishPlan({ release: process.argv.includes('--release') }), dry: process.argv.includes('--dry-run') });
+/**
+ * The command line, read before anything runs. Pure. Returns { help: true } for --help / -h, { error } for any argument
+ * that is not --release / --dry-run (a typo like --dryrun must never fall through to a real publish), else
+ * { release, dry }.
+ */
+export function parseArgs(argv) {
+  const known = new Set(['--release', '--dry-run']);
+  if (argv.some((a) => a === '--help' || a === '-h')) return { help: true };
+  const unknown = argv.filter((a) => !known.has(a));
+  if (unknown.length) return { error: `unknown argument${unknown.length > 1 ? 's' : ''}: ${unknown.join(' ')}` };
+  return { release: argv.includes('--release'), dry: argv.includes('--dry-run') };
+}
+
+/** The usage: this file's header comment, without the comment markers and the @symbol line. Pure. */
+export function usageFrom(source) {
+  const m = /\/\*\*([\s\S]*?)\*\//.exec(source);
+  if (!m) return 'usage: node scripts/publish-gnomon.mjs [--release] [--dry-run]\n';
+  const lines = m[1].split(/\r?\n/).map((l) => l.replace(/^\s*\* ?/, ''));
+  return `${lines.filter((l) => !l.startsWith('@symbol')).join('\n').trim()}\n`;
+}
+
+function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
+  const usage = () => usageFrom(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
+  if (args.help) {
+    process.stdout.write(usage());
+    return 0;
+  }
+  if (args.error) {
+    process.stderr.write(`publish:gnomon: ${args.error}; nothing ran\n\n${usage()}`);
+    return 2;
+  }
+  return runPublish({ steps: publishPlan({ release: args.release }), dry: args.dry });
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

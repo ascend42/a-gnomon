@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import * as release from '../../../scripts/release.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { lockNotOnMain, publishPlan, runPublish } from '../../../scripts/publish-gnomon.mjs';
+import { lockNotOnMain, parseArgs, publishPlan, runPublish, usageFrom } from '../../../scripts/publish-gnomon.mjs';
 import { PKG_ROOT } from './helpers.js';
 
 const REPO = path.resolve(PKG_ROOT, '..', '..');
@@ -161,5 +161,25 @@ describe('founder publish order', () => {
     const asked: string[] = [];
     expect(lockNotOnMain((a: string[]) => (asked.push(a.join(' ')), { status: 0 }))).toBeNull();
     expect(asked).toEqual([DIRTY, FETCH, MAIN]);
+  });
+
+  it('--help / -h and unknown flags never reach the plan (a typo cannot publish)', () => {
+    expect(parseArgs(['--help'])).toEqual({ help: true });
+    expect(parseArgs(['--release', '-h'])).toEqual({ help: true });
+    for (const typo of [['--dryrun'], ['--dry-run', '--relase'], ['release'], ['-n']]) {
+      const r = parseArgs(typo);
+      expect(r.error).toContain('unknown argument');
+      expect(r.release).toBeUndefined();
+    }
+    expect(parseArgs([])).toEqual({ release: false, dry: false });
+    expect(parseArgs(['--release', '--dry-run'])).toEqual({ release: true, dry: true });
+  });
+
+  it('the usage is the script header, without comment markers or the @symbol line', () => {
+    const usage: string = usageFrom(readFileSync(path.join(REPO, 'scripts', 'publish-gnomon.mjs'), 'utf8'));
+    expect(usage).toContain('node scripts/publish-gnomon.mjs [--release] [--dry-run]');
+    expect(usage).toContain('--help | -h');
+    expect(usage).not.toContain('@symbol');
+    expect(usage).not.toMatch(/^\s*\*/m);
   });
 });
