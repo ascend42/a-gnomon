@@ -1247,6 +1247,9 @@ components:
       each run's leader is tracked in DaemonChildren (kind work-check, the
       daemon passes `children`); Aegis H1: closeSession removes the
       session's checks' cache `<home>/sessions/<x>-wccache`.
+      8.2.5 (Aegis 825 §4, G-AWK-23): workCheckToolchain(family, userHome)
+      and the toolchain option are per family; only cargo gets
+      ~/.rustup/toolchains.
       Suspension: closureOfRoots snapshot at the first check, recomputed
       before each; a change writes auto-work.suspended{gate-class-changed}
       and raises ONE Resume card (allow re-snapshots, writes

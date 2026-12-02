@@ -1258,7 +1258,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     broker,
     home,
     userHome: () => supSeams.userHome ?? osUserHome(),
-    toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
+    // Aegis 825 §4: per family (only cargo reaches the rustup toolchains)
+    toolchain: (family) => workCheckToolchain(family, supSeams.userHome ?? osUserHome()),
     // Aegis M1: each contained run is a tracked child (its group is killed at daemon stop)
     children,
     // Mika M2: the Resume card names the session as the rail does (sessionNames is built below; read at card time)

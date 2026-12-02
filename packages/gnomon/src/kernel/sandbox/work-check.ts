@@ -97,8 +97,12 @@ export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
   profile: string;
   profileHash: string;
   cwd: string;
-  /** what the plan realpath'd, re-checked before the spawn */
-  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string }>;
+  /**
+   * what the plan realpath'd, re-checked before the spawn. Aegis 825 §5: every grant too — `node` (the child node's
+   * realpath), `toolchainIn` (each caller toolchain entry → its realpath) and `grants` (every read+exec dir the profile
+   * names, each must still realpath to itself).
+   */
+  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[] }>;
 }
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -112,6 +116,19 @@ const refuse = (why: string, detail: Record<string, unknown> = {}): never => {
 export function workCheckLastDenyPaths(userHomeReal: string, homeReal: string, realFn: (p: string) => string = (p) => p): string[] {
   const under = (rel: string): string => realFn(path.posix.join(userHomeReal, rel));
   return [...new Set([path.posix.join(homeReal, 'keys'), ...LOOP_CHECK_CREDENTIAL_STORES.map(under), ...PERSISTENCE_PATHS.map((x) => under(x.rel))])];
+}
+
+/**
+ * Aegis 825 §4, the argv0 rule (also the node prefix): the read+exec grant for a program at `exeReal` (a realpath). Its
+ * install prefix (two dirs up) when the program lies outside the user's home; under the home ONLY its own dir (a prefix
+ * like ~/.cargo or ~/.local holds credentials and data), refused when that dir is the home itself. The result still goes
+ * through assertNoProtectedGrant.
+ */
+export function workCheckExecGrant(exeReal: string, userHomeReal: string): string {
+  if (!within(exeReal, userHomeReal)) return path.dirname(path.dirname(exeReal));
+  const dir = path.dirname(exeReal);
+  if (dir === userHomeReal || within(userHomeReal, dir)) refuse(`the program ${exeReal} lies directly in your home folder: a work check never grants it`, { exec: exeReal });
+  return dir;
 }
 
 /** A root at or above the user's home is never a work-check root (plan §B Grant checks). */
@@ -147,11 +164,14 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   const lastDeny = workCheckLastDenyPaths(userHome, homeReal, real);
   const keys = path.join(homeReal, 'keys');
   const creds = LOOP_CHECK_CREDENTIAL_STORES.map((c) => real(path.join(userHome, ...c.split('/'))));
-  // toolchain: the node install and argv0's install (their prefix, never $HOME or anything containing it), plus the caller's
-  const prefix = (e: string): string => path.dirname(path.dirname(e));
+  // toolchain: the node install and argv0's install (Aegis 825 §4: their prefix outside $HOME, only their own dir under
+  // it, refused directly in it), plus the caller's per-family dirs
   // a Homebrew node: the brew prefix's code dirs only (Aegis 8.2.4 L3: never var/ or etc/, which hold data and config)
   const brew = ((parts) => (parts.indexOf('Cellar') > 0 ? WORK_CHECK_BREW_DIRS.map((d) => path.join(parts.slice(0, parts.indexOf('Cellar')).join(path.sep) || path.sep, d)).filter(existsSync) : []))(nodeReal.split(path.sep));
-  const toolchainReal = [...new Set([prefix(nodeReal), ...brew, prefix(argv0Real),...nodeRuntimeDirs(argv0Real).filter(existsSync).map(real), ...(i.toolchain ?? []).map(real)])];
+  // argv0's runtime dirs (<prefix>/lib) only when its prefix is granted (outside $HOME)
+  const argv0Runtime = within(argv0Real, userHome) ? [] : nodeRuntimeDirs(argv0Real).filter(existsSync).map(real);
+  const toolchainIn = (i.toolchain ?? []).map((t) => [t, real(t)] as const);
+  const toolchainReal = [...new Set([workCheckExecGrant(nodeReal, userHome), ...brew, workCheckExecGrant(argv0Real, userHome), ...argv0Runtime, ...toolchainIn.map(([, r]) => r)])];
   assertNoProtectedGrant(rootsReal, [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([...toolchainReal, ...nodeRuntimeDirs(nodeReal).map(real)], [userHome, homeReal], [keys, homeReal, ...creds]);
   assertNoProtectedGrant([privateReal, ...(cacheReal ? [cacheReal] : [])], [userHome], [keys, ...creds]);
@@ -179,7 +199,7 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     sandbox: 'full',
     profile,
     profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
-    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal }),
+    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]) }),
   };
 }
 
@@ -407,7 +427,9 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
       }
     };
     const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
-    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink()) {
+    // Aegis 825 §5: the grants too (the child node, each caller toolchain entry, every read+exec dir the profile names)
+    const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g));
+    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved) {
       refuse('a work-check path moved between the plan and the spawn');
     }
     const t0 = Date.now();

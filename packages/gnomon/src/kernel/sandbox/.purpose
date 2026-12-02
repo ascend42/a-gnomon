@@ -138,6 +138,12 @@ components:
       pipes, so a grandchild holding stdout neither holds the run nor
       outlives it; onSpawn hands the leader to DaemonChildren (kind
       work-check). Residual: a setsid'd process outlives the run, contained. Aegis 8.2.4
+      8.2.5 Aegis 825 §4 (G-AWK-23): workCheckExecGrant(exeReal,
+      userHomeReal), the argv0 rule for argv0 and the node install: the
+      prefix outside $HOME, only its own dir under it (argv0's <prefix>/lib
+      dropped then), refused when that dir is $HOME; §5 (G-AWK-24): the plan
+      pins node, toolchainIn and every grant, runWorkCheck re-checks them
+      before the spawn. Aegis 8.2.4
       L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
       lib, Cellar, opt, share), never var/etc. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.

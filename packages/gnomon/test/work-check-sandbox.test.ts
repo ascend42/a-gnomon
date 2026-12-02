@@ -20,7 +20,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
-import { runWorkCheck, workCheckAvailable, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { runWorkCheck, workCheckAvailable, workCheckLaunchPlan, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { workCheckToolchain } from '../src/kernel/supervisor/work-check-verb.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 
 const floor = darwinFloor();
@@ -286,6 +287,47 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     await expect(runWorkCheck(base({ cwd: uh }), { exec })).rejects.toThrow(/not inside a root/);
     expect(spawned).toBe(0);
     expect(fs.existsSync(path.join(gh, 'sessions', 'wctest-wc1'))).toBe(false);
+  });
+
+  it('Aegis 825 §4: argv0 under $HOME grants only its own dir; directly in $HOME refuses; a js run cannot exec a cargo toolchain', async () => {
+    const binDir = path.join(uh, '.cargo', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(uh, '.cargo', 'credentials.toml'), 'token = "x"\n');
+    const tool = path.join(binDir, 'tool');
+    fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const priv = path.join(gh, 'sessions', 'wcarg-wc1');
+    fs.mkdirSync(priv, { recursive: true, mode: 0o700 });
+    const plan = workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: priv, roots: [root], cwd: root, argv: [tool], env: {}, nodePath: node });
+    expect(plan.profile).toContain(`(subpath "${fs.realpathSync.native(binDir)}")`);
+    expect(plan.profile).not.toContain(`(subpath "${fs.realpathSync.native(path.join(uh, '.cargo'))}")`);
+    expect(plan.pinned.grants).toContain(fs.realpathSync.native(binDir));
+    expect(plan.pinned.node).toBe(node);
+    const direct = path.join(uh, 'tool-in-home');
+    fs.writeFileSync(direct, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    expect(() => workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: priv, roots: [root], cwd: root, argv: [direct], env: {}, nodePath: node })).toThrow(/directly in your home/);
+    fs.rmSync(priv, { recursive: true, force: true });
+    // per family: only cargo gets the rustup toolchains; a js run's profile cannot exec what lies there
+    const tc = path.join(uh, '.rustup', 'toolchains', 'stable', 'bin');
+    fs.mkdirSync(tc, { recursive: true });
+    fs.writeFileSync(path.join(tc, 'rustc'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    expect(workCheckToolchain('js', uh)).toEqual([]);
+    expect(workCheckToolchain('npx', uh)).toEqual([]);
+    expect(workCheckToolchain('cargo', uh)).toEqual([path.join(uh, '.rustup', 'toolchains')]);
+    const rustc = path.join(tc, 'rustc');
+    const js = await runWorkCheck(base({ argv: [node, '-e', `const r=require('node:child_process').spawnSync(${JSON.stringify(rustc)});process.stdout.write(String(r.error?.code ?? r.status))`], toolchain: workCheckToolchain('js', uh) }));
+    expect(js.stdout).toBe('EPERM');
+    const cargo = await runWorkCheck(base({ argv: [node, '-e', `const r=require('node:child_process').spawnSync(${JSON.stringify(rustc)});process.stdout.write(String(r.error?.code ?? r.status))`], toolchain: workCheckToolchain('cargo', uh) }));
+    expect(cargo.stdout).toBe('0');
+  });
+
+  it('Aegis 825 §5: a grant that no longer resolves to its pin refuses before any spawn', async () => {
+    let spawned = 0;
+    const exec = async () => {
+      spawned++;
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    };
+    await expect(runWorkCheck(base({ argv: [node, '-e', '1'], toolchain: [path.join(work, 'no-such-toolchain')] }), { exec })).rejects.toThrow(/moved/);
+    expect(spawned).toBe(0);
   });
 
   it('caps and redacts the output the agent sees', async () => {

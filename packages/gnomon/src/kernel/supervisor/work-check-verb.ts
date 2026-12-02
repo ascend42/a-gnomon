@@ -131,8 +131,8 @@ export interface WorkCheckVerbOptions {
   available?: () => boolean | { available: true } | { available: false; why: WorkCheckMachineReason };
   /** families / npx tools offered (default AUTO_WORK_OFFERED) */
   offered?: { families: readonly WorkCheckFamily[]; npx: readonly NpxTool[] };
-  /** further toolchain prefixes for the profile (read + exec) */
-  toolchain?: () => readonly string[];
+  /** further toolchain prefixes for the profile (read + exec), per family (Aegis 825 §4: js and npx get none of cargo's) */
+  toolchain?: (family: WorkCheckFamily) => readonly string[];
   /** TEST SEAMS */
   run?: (i: WorkCheckRunInput, o?: WorkCheckRunOptions) => Promise<WorkCheckResult>;
   runOptions?: WorkCheckRunOptions;
@@ -447,7 +447,7 @@ export class WorkCheckVerb {
       const t0 = Date.now();
       try {
         r = await (this.#o.run ?? runWorkCheck)(
-          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain() },
+          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family) },
           { ...(this.#o.runOptions ?? {}), ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
         );
       } catch (e) {
@@ -467,9 +467,9 @@ export class WorkCheckVerb {
     }
   }
 
-  #toolchain(): string[] {
+  #toolchain(family: WorkCheckFamily): string[] {
     try {
-      return [...(this.#o.toolchain?.() ?? [])].filter((d) => path.isAbsolute(d) && fs.existsSync(d));
+      return [...(this.#o.toolchain?.(family) ?? [])].filter((d) => path.isAbsolute(d) && fs.existsSync(d));
     } catch {
       return [];
     }
@@ -584,10 +584,11 @@ export function gateClassTargets(tool: string, input: Record<string, unknown>, r
 }
 
 /**
- * Toolchain prefixes the profile needs beyond node/Homebrew and argv0's own prefix (work-check.ts adds those): the
- * rustup toolchains behind the ~/.cargo/bin proxies. Only dirs that exist; the credential stores (~/.cargo/credentials*)
- * stay denied last by the profile.
+ * Toolchain prefixes the profile needs beyond node/Homebrew and argv0's own dir (work-check.ts adds those), PER FAMILY
+ * (8.2.5, Aegis 825 §4): only cargo gets the rustup toolchains behind the ~/.cargo/bin proxies; js and npx get none,
+ * so a js run cannot exec rustc. Only dirs that exist; the credential stores (~/.cargo/credentials*) stay denied last.
  */
-export function workCheckToolchain(userHome: string): string[] {
+export function workCheckToolchain(family: WorkCheckFamily, userHome: string): string[] {
+  if (family !== 'cargo') return [];
   return [path.join(userHome, '.rustup', 'toolchains')].filter((d) => fs.existsSync(d));
 }
