@@ -858,6 +858,13 @@ export const AUTO_WORK_PATH_MAX = 1024;
  */
 export const WORK_CHECK_FAMILIES = ['js', 'npx', 'cargo', 'go'] as const;
 export type WorkCheckFamily = (typeof WORK_CHECK_FAMILIES)[number];
+/**
+ * work.check{family} on the row (CLOSED, 8.2.5:auto-work, arky-825 §3b): the input families plus `unknown`, for a
+ * requested or refused row whose call named no family the classifier accepted (the kernel no longer guesses `js`).
+ * A ran or failed row always names a real family. WorkCheckFamily stays the input type.
+ */
+export const WORK_CHECK_ROW_FAMILIES = [...WORK_CHECK_FAMILIES, 'unknown'] as const;
+export type WorkCheckRowFamily = (typeof WORK_CHECK_ROW_FAMILIES)[number];
 /** work.check{phase} (CLOSED): requested (before any card or spawn), then one of refused | ran | failed. */
 export const WORK_CHECK_PHASES = ['requested', 'refused', 'ran', 'failed'] as const;
 export type WorkCheckPhase = (typeof WORK_CHECK_PHASES)[number];
@@ -2081,7 +2088,9 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
     case 'work.check':
       if ('phase' in v) c.closedEnum('phase', v.phase, WORK_CHECK_PHASES);
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
-      if ('family' in v) c.closedEnum('family', v.family, WORK_CHECK_FAMILIES);
+      if ('family' in v) c.closedEnum('family', v.family, WORK_CHECK_ROW_FAMILIES);
+      // 8.2.5:auto-work: only a check that never ran may say it had no family
+      if (v.family === 'unknown' && v.phase !== 'requested' && v.phase !== 'refused') c.fail('family', "'unknown' only on a requested or refused check");
       for (const k of ['argvHash', 'closureHash', 'profileHash'] as const) if (k in v) c.str(k, v[k], SHA256_TAGGED, 'sha256:<hex>');
       if ('exitCode' in v && (typeof v.exitCode !== 'number' || !Number.isInteger(v.exitCode) || v.exitCode < -1 || v.exitCode > 255)) c.fail('exitCode', 'must be an integer exit code (-1 = killed)');
       if ('ms' in v && (typeof v.ms !== 'number' || !Number.isSafeInteger(v.ms) || v.ms < 0 || v.ms > WORK_CHECK_MS_MAX)) c.fail('ms', `must be an integer 0..${WORK_CHECK_MS_MAX}`);

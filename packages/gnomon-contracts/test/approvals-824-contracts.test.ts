@@ -101,6 +101,8 @@ describe('8.2.4:approvals F2: entering auto-work takes fresh presence', () => {
   });
   it('the descriptor carries autoWork and armedVia', () => {
     expect(CLIENT_API_DESCRIPTOR.autoWork.families).toEqual(['js', 'npx', 'cargo', 'go']);
+    // 8.2.5:auto-work: the row's family adds 'unknown' (requested|refused only); the input families do not move
+    expect(CLIENT_API_DESCRIPTOR.autoWork.rowFamilies).toEqual(['js', 'npx', 'cargo', 'go', 'unknown']);
     expect(CLIENT_API_DESCRIPTOR.autoWork.modeRefs).toEqual(['mode:auto-work:check']);
     expect(CLIENT_API_DESCRIPTOR.clickApprovals.armedVia).toEqual(['arm', 'off-card', 'app-identity']);
   });
@@ -138,6 +140,11 @@ describe('8.2.4:approvals: closed payloads', () => {
     bad('work.check', { ...r, phase: 'refused' });
     bad('work.check', { ...r, why: 'busy' });
     bad('work.check', { ...r, family: 'make' });
+    // 8.2.5:auto-work: 'unknown' only on a check that never ran
+    ok('work.check', { ...r, family: 'unknown' });
+    ok('work.check', { ...r, family: 'unknown', phase: 'refused', why: 'bad-input' });
+    bad('work.check', { ...r, family: 'unknown', phase: 'ran', exitCode: 0, ms: 10 });
+    bad('work.check', { ...r, family: 'unknown', phase: 'failed', why: 'timeout', exitCode: -1, ms: 10 });
     bad('work.check', { ...r, argv: ['npm', 'test'] });
     bad('work.check', { ...r, phase: 'refused', why: 'bad-input', exitCode: 0 });
   });
