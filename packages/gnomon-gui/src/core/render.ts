@@ -31,6 +31,7 @@ import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type 
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 import { repinFace, repinPresence } from './mcp-outside.js';
 import { F8_KEY, F8_LINE, F8_TITLE, NET_RUN_KEYS, REFUSED_NAME_TAIL, REPIN_KEYS, RESUME_CARD, resumeKeys, resumeKLine, resumeTitle, type NetRunFace, type ResumeKey } from './net-guard.js';
+import { kernelPrincipalOf } from './standing.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
 export const BIDI_LEGEND = Object.values(BIDI_GLYPHS).join(' ');
@@ -536,9 +537,11 @@ export interface ComposedTitle {
  * `p:<ns>/<name>` whose `<ns>` is the connected home's namespace (`localNs`, from the handshake's own principal, the
  * one trust set, where the name is unique) shows its name (`claude` for `p:7k2m9q4x/claude`). Any other namespace, a
  * foreign principal (`…@rootKeyId8`), anything odd, or no known local namespace shows WHOLE. The full principal stays
- * in the card head's title= and in its details.
+ * in the card head's title= and in its details. The home's own kernel (kernelPrincipalOf) reads `gnomon` (S12).
  */
 export function shortRequester(requestedBy: string, localNs: string | null | undefined): string {
+  // luna 825 S12: the connected home's kernel principal reads `gnomon` on every card it raises ('kernel' never shows)
+  if (typeof localNs === 'string' && requestedBy === kernelPrincipalOf(`p:${localNs}/`)) return 'gnomon';
   const m = PRINCIPAL_ID_PATTERN.exec(requestedBy);
   return m && typeof localNs === 'string' && m[1] === localNs ? m[2]! : requestedBy;
 }
@@ -1726,7 +1729,7 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
   const keyEl = (x: OutsideCardKey): MiniEl =>
     h(doc, 'button', { class: `key${x.pri ? ' pri' : ''} key-words`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}` } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (OUTSIDE_CARD.busy[x.decision] ?? x.text) : x.text);
   const noteEl = (x: OutsideCardKey): MiniEl => {
-    const n = h(doc, 'span', { class: 'always-note' }, x.note ?? '');
+    const n = h(doc, 'span', { class: 'always-note', ...(x.long ? { title: x.long } : {}) }, x.note ?? '');
     n.setAttribute('id', `ot-n-${v.cardId.replace(/[^A-Za-z0-9_-]/g, '')}-${x.decision}`); // the allowlist takes no id: set here, a constant shape
     return n;
   };
@@ -1742,7 +1745,7 @@ function renderOutsideTextCard(ctx: RenderCtx, v: CardView, o: OutsideTextView, 
       v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
       v.project ? ' · ' : null,
       h(doc, 'span', { class: 'card-kind' }, 'outside text'), ' · ',
-      h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
+      h(doc, 'span', { class: 'card-requester' }, `by ${shortRequester(v.requestedBy, v.localNs)}`), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag, tag0?.handle ? ' ' : null, tag0?.handle ? h(doc, 'span', { class: 'handle' }, tag0.handle) : null)),
     h(doc, 'p', { class: 'card-title wraps', title: `${o.sessionName}: outside text came in` }, `${o.sessionName}: outside text came in`),
     cause ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, cause) : null,
@@ -1777,7 +1780,7 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
   const keyEl = (x: ResumeKey): MiniEl =>
     h(doc, 'button', { class: `key key-words${x.decision === 'allow' ? ' pri' : x.decision === 'deny' ? ' quiet' : ''}`, type: 'button', 'data-decision': x.decision, 'data-card-id': v.cardId, 'aria-label': x.name, ...(x.note ? { 'aria-describedby': idOf(x.decision) } : {}), ...busyAttrs(x.decision) }, o.busy === x.decision ? (RESUME_CARD.busy[x.decision] ?? x.text) : x.text);
   const noteEl = (x: ResumeKey): MiniEl => {
-    const n = h(doc, 'span', { class: 'always-note' }, x.note ?? '');
+    const n = h(doc, 'span', { class: 'always-note', ...(x.long ? { title: x.long } : {}) }, x.note ?? '');
     n.setAttribute('id', idOf(x.decision));
     return n;
   };
@@ -1792,7 +1795,7 @@ function renderNetGuardResumeCard(ctx: RenderCtx, v: CardView, o: NetGuardResume
       h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ',
       v.project ? h(doc, 'span', { class: `card-project pink h${v.project.hue}` }, `■ ${v.project.name}`) : null,
       v.project ? ' · ' : null,
-      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by gnomon'), ' ',
+      h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, `by ${shortRequester(v.requestedBy, v.localNs)}`), ' ',
       h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
     h(doc, 'p', { class: 'card-title wraps', title }, title), // Mika 824 S3: the title wraps, never cut twice
     h(doc, 'span', { class: 'k-line kernel-owned' }, resumeKLine(o.at, o.why)),

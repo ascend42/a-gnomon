@@ -14,9 +14,9 @@
  *
  * Every time here is LOCAL (core/clock.ts localHm), never the UTC slice.
  */
-import { TAINT_CAUSES, type TaintCause } from '@a-company/gnomon-contracts';
+import { TAINT_CAUSES, type RunMode, type TaintCause } from '@a-company/gnomon-contracts';
 import { localHm } from './clock.js';
-import { causeNoun, causeSentence, CONSEQUENCE, consequenceOf, parseOutsideSmall, type IntakeSrcView } from './outside.js';
+import { causeNoun, causeSentence, consequenceOf, parseOutsideSmall, type IntakeSrcView } from './outside.js';
 
 export { TAINT_CAUSES, type TaintCause };
 
@@ -42,8 +42,6 @@ export const TAINT_CAUSE_WORDS: Readonly<Record<TaintCause, { sentence: string; 
   Object.fromEntries(TAINT_CAUSES.map((c) => [c, { sentence: sentenceWords(c), noun: causeNoun(c) }])) as Record<TaintCause, { sentence: string; noun: string }>,
 );
 
-/** Luna §1 consequence sentences, by lane. */
-export const TAINT_CONSEQUENCE = CONSEQUENCE;
 export const TAINT_CHIP_TEXT = 'outside text';
 export const TAINT_SHEET_LABEL = 'outside text';
 const STAYS = 'It stays for the rest of this session.';
@@ -55,19 +53,26 @@ export function taintSentence(t: SessionTaintView): string {
   return causeSentence({ cause: known(t.cause) ? t.cause : 'unknown', at: t.at, ...(t.src ? { src: t.src } : {}), ...(t.via ? { via: t.via } : {}), ...(t.subagentType ? { subagentType: t.subagentType } : {}) });
 }
 
-export function taintConsequence(t: SessionTaintView): string {
-  return consequenceOf(t.cause);
+/**
+ * Luna 825 S6: this session's consequence in a run mode (contracts taintConsequence by mode; a local cause keeps S6d).
+ * Named apart from the contracts' taintConsequence(mode), which it calls.
+ */
+export function sessionTaintConsequence(t: SessionTaintView, mode: RunMode): string {
+  return consequenceOf(t.cause, mode);
 }
 
-/** The header chip (1a): face `outside text`, title and sr-only tail `<cause>. <consequence>. It stays …`. */
-export function taintChip(t: SessionTaintView | null): { text: string; title: string } | null {
+/** The header chip (1a): face `outside text`, title and sr-only tail `<cause>. <consequence>. It stays …` (mode now). */
+export function taintChip(t: SessionTaintView | null, mode: RunMode): { text: string; title: string } | null {
   if (!t) return null;
-  return { text: TAINT_CHIP_TEXT, title: `${taintSentence(t)}. ${taintConsequence(t)}. ${STAYS}` };
+  return { text: TAINT_CHIP_TEXT, title: `${taintSentence(t)}. ${sessionTaintConsequence(t, mode)}. ${STAYS}` };
 }
 
-/** The transcript note (1d): `<cause>. From now on in this session, <consequence>.` */
-export function taintNote(t: SessionTaintView): string {
-  return `${taintSentence(t)}. From now on in this session, ${taintConsequence(t)}.`;
+/**
+ * The transcript note (1d): `<cause>. From now on in this session, <consequence>.` A record, frozen when written: the
+ * consequence of the mode when the outside text came in (store.ts chatItems reads it from the mode rows around it).
+ */
+export function taintNote(t: SessionTaintView, modeAtIntake: RunMode): string {
+  return `${taintSentence(t)}. From now on in this session, ${sessionTaintConsequence(t, modeAtIntake)}.`;
 }
 
 /** The session sheet readout (1c): `outside text` · `<noun> · <hh:mm>`, the full cause sentence in title=. */

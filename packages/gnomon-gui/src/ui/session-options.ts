@@ -114,7 +114,7 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
         ...(a.kbd ? { 'aria-keyshortcuts': a.kbd } : {}),
         ...(a.busy || a.disabled ? { 'aria-disabled': 'true' } : {}),
         ...(a.busy ? { 'aria-busy': 'true' } : {}),
-      }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note' }, a.note), `sopt-n-${a.id}`)));
+      }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note', ...(a.long ? { title: a.long } : {}) }, a.note), `sopt-n-${a.id}`)));
       if (a.ruleAfter) list.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }));
     }
     sheet.append(head as unknown as Node, h(doc, 'div', { class: 'sopt-body' }, read) as unknown as Node, list as unknown as Node, h(doc, 'div', { class: 'sopt-tab', 'aria-hidden': 'true' }) as unknown as Node);

@@ -65,9 +65,24 @@ components:
       8.2.4 taint arc contract move (TD-2026-12-01-726): the new causes
       bash-network, mcp-outside and plugin-skill read with the unknown-cause words
       (`outside text`) until the GUI chunk brings Luna's.
+      8.2.5 taint should-fixes (Mika 824 review, luna 825): S6 the consequence
+      follows the run mode through the contracts taintConsequence(mode)
+      (outside.ts consequenceOf(cause, mode); the GUI's own is renamed
+      sessionTaintConsequence; local causes keep S6d): the key and chip titles
+      use the mode now, the transcript note the mode when the outside text came
+      in (store.ts modeAtRow from approval.mode.set rows). S7 the activity
+      line's ◌ part replaces the intake tools in 'other tool' and sits before
+      the duration (store.ts activityIntakeSplit). S9 the rewind note's three
+      faces (rewindNote) with the long form in title= (rewindLong). S10 the
+      checkpoint mirror's ¦ takes no advance. S12 shortRequester reads 'gnomon'
+      for the home's kernel principal; the outside-text and failed-restart
+      cards go through it. S17 the rail's ◌ is ink in its own span. S18 the
+      checkpoint review title '<rail title>: restart from a checkpoint'
+      (reviewTitle, 32ch cut, whole title in title= and the aria-label).
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
-      test/click-identity.test.ts.
+      test/click-identity.test.ts, test/outside-ledger.test.ts,
+      test/outside-surfaces.test.ts, test/desk.test.ts.
     path: src/core/session-flags.ts
     type: module
     signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']

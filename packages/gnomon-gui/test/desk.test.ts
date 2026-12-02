@@ -7,7 +7,7 @@ import { projectHue } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import { cardContentHash, h, KERNEL_TITLED_KINDS, localNsOf, mdBlocks, mdInline, permissionTitleOf, raisedLine, renderCard, shortRequester, splitCardBlock, stampWord, TITLE_ARG_MAX, toolInputHash, voiceTagOf, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { localHm } from '../src/core/clock.js';
-import { activitySummary, failedExit, foldActivity, groupHue, GuiStore, isLiveState, sessionNote, sessionTitle, splitActivePast, type ChatItem, type Row } from '../src/core/store.js';
+import { activityIntakeSplit, activitySummary, activityToolClass, failedExit, foldActivity, groupHue, GuiStore, isLiveState, sessionNote, sessionTitle, splitActivePast, type ChatItem, type Row } from '../src/core/store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -204,13 +204,25 @@ describe('S3 the card sheet and the stack pile', () => {
     expect(det.text).toContain('requested by p:7k2m9q4x/claude · hsid:v1:A · billing');
     expect(det.text).toContain('command: pnpm test');
   });
+  it('Mika 824 S7: the ◌ part replaces the intake tools in "other tool" and sits before the duration', () => {
+    expect(activityIntakeSplit('09:05–09:06 · 1 other tool · 2s of work', 1)).toEqual({ head: '09:05–09:06', tail: ' · 2s of work' });
+    expect(activityIntakeSplit('09:05–09:06 · read 6 files · 3 other tools · 41s of work', 2)).toEqual({ head: '09:05–09:06 · read 6 files · 1 other tool', tail: ' · 41s of work' });
+    // a live line has no duration yet: the ◌ part goes last (before the live clock)
+    expect(activityIntakeSplit('09:05 · read 1 file', 0)).toEqual({ head: '09:05 · read 1 file', tail: '' });
+    expect(activityToolClass({ role: 'tool', text: 'WebFetch · docs.stripe.com' })).toBe('other');
+    expect(activityToolClass({ role: 'tool', text: 'Read · a.ts' })).toBe('read');
+    expect(activityToolClass({ role: 'auto', text: 'x' })).toBeNull();
+  });
   it('Aegis L2: the short requester mark shortens ONLY in the local trust set (the handshake principal\'s namespace)', () => {
     const ns = localNsOf('p:7k2m9q4x/human');
     expect(ns).toBe('7k2m9q4x');
     expect(localNsOf(null)).toBeNull();
     expect(localNsOf('weird')).toBeNull();
     expect(shortRequester('p:7k2m9q4x/claude', ns)).toBe('claude');
-    expect(shortRequester('p:7k2m9q4x/kernel', ns)).toBe('kernel');
+    // luna 825 S12: the connected home's kernel principal reads 'gnomon'; another home's kernel shows whole
+    expect(shortRequester('p:7k2m9q4x/kernel', ns)).toBe('gnomon');
+    expect(shortRequester('p:0a1b2c3d/kernel', ns)).toBe('p:0a1b2c3d/kernel');
+    expect(shortRequester('p:7k2m9q4x/kernel', null)).toBe('p:7k2m9q4x/kernel');
     // another namespace (another home's trust set) shows whole, never as a bare name
     expect(shortRequester('p:0a1b2c3d/claude', ns)).toBe('p:0a1b2c3d/claude');
     // no known local namespace (not connected): nothing shortens

@@ -48,6 +48,8 @@ export interface SheetAction {
   id: ActionId;
   name: string;
   note: string;
+  /** S9d: the note's whole thought (title=), the outside-text Rewind's */
+  long?: string;
   kbd?: string;
   /** the danger group (after the rule) */
   danger?: boolean;
@@ -128,7 +130,7 @@ export function actionsFor(s: SheetSession): SheetAction[] {
   const out = s.outside?.verbs ?? [];
   if (!out.length) return base;
   // Luna 824 §4d: the outside-text verbs sit right under the ledger, before the usual actions, set off by a rule
-  return [...out.map((v, i): SheetAction => ({ id: v.id, name: v.name, note: v.note, ...(v.disabled ? { disabled: true } : {}), ...(i === out.length - 1 ? { ruleAfter: true } : {}) })), ...base];
+  return [...out.map((v, i): SheetAction => ({ id: v.id, name: v.name, note: v.note, ...(v.long ? { long: v.long } : {}), ...(v.disabled ? { disabled: true } : {}), ...(i === out.length - 1 ? { ruleAfter: true } : {}) })), ...base];
 }
 function baseActions(s: SheetSession): SheetAction[] {
   const chat: SheetAction = { id: 'open-chat', name: 'Open chat', note: 'show it in the centre' };

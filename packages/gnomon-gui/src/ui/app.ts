@@ -41,7 +41,7 @@ import { bindInlineRename, planRename, renameRequest, type RenameBinding } from 
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
-import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
+import { activityIntakeSplit, activityToolClass, chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workShown } from '../core/live-turn.js';
 import { stepFoldKey, stepParts, stepsFoldKey, stepText, withStepFolds } from '../core/turn-steps.js';
@@ -347,7 +347,7 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   // #gui-outside-ledger (Luna 824 §7b): the link notes (a reset's rows may land in the kernel feed, not this transcript)
   const links = focused && !rawView ? linksOf(focused) : null;
   const linkSig = links ? `${links.from?.hsid ?? ''}>${links.to?.hsid ?? ''}:${links.from ? nameOfHsid(links.from.hsid) : ''}:${links.to ? nameOfHsid(links.to.hsid) : ''}` : '';
-  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}\u0000${held ?? ''}\u0000${linkSig}`;
+  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}\u0000${held ?? ''}\u0000${linkSig}\u0000${focused ? (sessionModeOf(status, focused)?.effective ?? '') : ''}`;
   // #gui-board-turn: the chat's items asked for while the raw view is on are memoized apart (never the view's memo)
   const own = rawView === rawMode;
   const m = own ? memo : chatMemo;
@@ -359,7 +359,9 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   const rows = sinceRow ? [...earlierRows(store.transcript(sinceRow.fromHsid), sinceRow.anchor), ...rows0] : rows0;
   // the kernel feed has no conversation: it stays the raw row list
   const raw = rawView || !focused;
-  const base2 = chatItems(rows, { raw, live });
+  // Luna 825 S6: the taint note's consequence is the mode when the outside text came in (mode rows), else the mode now
+  const modeNow = focused ? sessionModeOf(status, focused)?.effective : undefined;
+  const base2 = chatItems(rows, { raw, live, ...(modeNow ? { mode: modeNow } : {}) });
   // S2.5: tool and auto rows fold into one activity line (raw mode and the kernel feed never fold)
   // raw rows fold the same way: an expanded one shows its whole line under it
   // #gui-turn-steps: the working key's list unfolds (and a step to its rows, rowDetail: the raw fold's redaction)
@@ -662,8 +664,16 @@ function markIntake(el: HTMLElement, it: FoldedItem, hsid: string): HTMLElement 
   const marks = intakeMarks(hsid);
   if (!marks.size) return el;
   if (it.role === 'activity') {
-    const ins = kidsOf(it).map((c) => marks.get(c.key)).filter((x): x is IntakeView => !!x);
-    if (ins.length) el.insertBefore(h(doc, 'span', { class: 'intake-sum', title: MARK_STEP_TITLE }, ` · ${intakeSummary(ins)}`) as unknown as Node, el.querySelector('.live-clock'));
+    const kids = kidsOf(it).filter((c) => marks.has(c.key));
+    const ins = kids.map((c) => marks.get(c.key)!);
+    if (!ins.length) return el;
+    // Mika 824 S7: the ◌ part replaces those tools in "other tool" and sits before the duration
+    const { head, tail } = activityIntakeSplit(it.text, kids.filter((c) => activityToolClass(c) === 'other').length);
+    const first = el.firstChild;
+    if (first && first.nodeType === 3) first.textContent = `${expandedActs.has(it.key) ? '▾' : '▸'} ${head}`;
+    const clock = el.querySelector('.live-clock');
+    el.insertBefore(h(doc, 'span', { class: 'intake-sum', title: MARK_STEP_TITLE }, `${head ? ' · ' : ''}${intakeSummary(ins)}`) as unknown as Node, clock);
+    if (tail) el.insertBefore(doc.createTextNode(tail) as unknown as Node, clock);
     return el;
   }
   if (marks.has(it.key)) {
@@ -1197,7 +1207,8 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, removedText !== undefined ? removedText : `${mic}${rm && !replaced ? `${MARK}${note.text ? ' ' : ''}` : ''}${note.text}`),
+    // Mika 824 S17 (W§5): the ◌ is ink, never the need tone: it sits in its own span
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
     rm && !replaced && removedText === undefined ? h(doc, 'span', { class: 'sr-only' }, rm.name) : null,
   ) as unknown as HTMLElement;
 }
@@ -3893,7 +3904,9 @@ function paintTaintChip(): void {
   const hsid = focused;
   const o = hsid ? outsideNow(hsid) : null;
   const t = hsid ? sessionTaintOf(status, hsid, store.transcript(hsid)) : null;
-  const title0 = o?.first[0] ? outsideKeyTitle(o.first[0]) : (taintChip(t)?.title ?? '');
+  // Luna 825 S6: the consequence follows the run mode now (paused auto-work is still auto-work; unknown reads manual)
+  const mode = sessionModeOf(status, hsid)?.effective ?? 'manual';
+  const title0 = o?.first[0] ? outsideKeyTitle(o.first[0], mode) : (taintChip(t, mode)?.title ?? '');
   // #gui-net-guard (Luna D9 §1, N1): `outside text · no network ▾` / `outside text · restarting ▾` while the session runs
   const live = !!hsid && isLiveState(store.sessions.get(hsid)?.state ?? 'seen');
   const nk = hsid && o && live ? headKey(guardStateOf(hsid), o.first[0] ? causeSentence(o.first[0]) : null, guardOf(hsid).onAt) : null;
@@ -4044,7 +4057,7 @@ async function openReview(hsid: string): Promise<void> {
   const s = store.sessions.get(hsid);
   const proj = s?.repo && s.repo !== UNSCOPED ? s.repo : null;
   const g = store.groups().find((x) => x.sessions.some((y) => y.hsid === hsid));
-  await review?.open(hsid, s ? sessionFullTitle(s) : hsid.slice(-10), proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null);
+  await review?.open(hsid, s ? sessionFullTitle(s) : '' /* S18d: 'This session' */, proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null);
 }
 /** the ledger model for the sheet (Luna §4b–§4d) */
 function sheetOutside(hsid: string, live: boolean) {

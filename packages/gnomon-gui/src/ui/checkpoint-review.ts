@@ -17,7 +17,7 @@
  */
 import { h, type MiniDoc, type MiniEl } from '../core/render.js';
 import {
-  charCount, countLine, fileStat, foot, groupN, leftOutHead, messageWho, NOTE_CAPS, NOTE_FIELDS, orderedFiles, overCap, parseReview, refusalState, resetRequest, REVIEW, sectionHead, segments, writingClock,
+  charCount, countLine, fileStat, foot, groupN, leftOutHead, messageWho, NOTE_CAPS, NOTE_FIELDS, orderedFiles, overCap, parseReview, refusalState, resetRequest, REVIEW, reviewTitle, sectionHead, segments, writingClock,
   type FootState, type Marked, type NoteKey, type ReviewModel, type SectionKey,
 } from '../core/checkpoint-review.js';
 import { tickMarksOf, TICK, type TickMark } from '../core/file-review.js';
@@ -91,9 +91,13 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
     }
   }
 
-  function markedEl(m: Marked, cls = ''): MiniEl {
+  /**
+   * `zeroWidth` (Mika 824 S10): in the mirror over a note's textarea the `¦` takes no advance (a zero-width wrapper,
+   * the glyph absolute inside it), so the caret and the visible text never drift apart after a stripped point.
+   */
+  function markedEl(m: Marked, cls = '', zeroWidth = false): MiniEl {
     return h(doc, 'span', cls ? { class: cls } : null, ...segments(m).map((s) =>
-      s.stripped ? h(doc, 'span', { class: 'ck-strip', title: REVIEW.strippedTitle, 'aria-label': REVIEW.strippedTitle }, '¦') : s.why ? h(doc, 'span', { class: 'ck-mark', tabindex: '-1', title: s.why }, s.text) : s.text));
+      s.stripped ? (zeroWidth ? h(doc, 'span', { class: 'ck-strip zw', title: REVIEW.strippedTitle, 'aria-label': REVIEW.strippedTitle }, h(doc, 'span', { class: 'ck-strip-g' }, '¦')) : h(doc, 'span', { class: 'ck-strip', title: REVIEW.strippedTitle, 'aria-label': REVIEW.strippedTitle }, '¦')) : s.why ? h(doc, 'span', { class: 'ck-mark', tabindex: '-1', title: s.why }, s.text) : s.text));
   }
 
   function section(k: SectionKey, body: Array<MiniEl | null>, extra: MiniEl | null = null): MiniEl {
@@ -141,7 +145,7 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   function mirrorKids(k: NoteKey, text: string): Array<MiniEl | string> {
     const ns = cur?.m.noteSpans[k];
     const m: Marked = ns && ns.text === text ? ns : { text, spans: [], stripped: [] };
-    return [markedEl(m), '\n'];
+    return [markedEl(m, '', true), '\n'];
   }
 
   function paint(refocus: boolean): void {
@@ -157,9 +161,10 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
     const f = foot(cur.foot.kind === 'ready' && m.phase === 'writing' ? { kind: 'writing' } : cur.foot, { armed: d.armed(), over });
     const writing = m.phase === 'writing';
     const ordered = orderedFiles(m.files);
-    const card = h(doc, 'section', { class: `card kind-session-reset long${cur.project ? ` pe-h${cur.project.hue}` : ''}`, role: 'group', 'aria-label': 'Restart from a checkpoint' },
+    const t = reviewTitle(cur.title);
+    const card = h(doc, 'section', { class: `card kind-session-reset long${cur.project ? ` pe-h${cur.project.hue}` : ''}`, role: 'group', 'aria-label': t.label },
       h(doc, 'header', { class: 'card-head k' }, h(doc, 'span', { class: 'fam' }, '◇ session'), ' · ', cur.project ? h(doc, 'span', { class: `card-project pink h${cur.project.hue}` }, `■ ${cur.project.name}`) : null, cur.project ? ' · ' : null, h(doc, 'span', { class: 'card-kind' }, 'restart'), ' · ', h(doc, 'span', { class: 'card-requester' }, 'by you'), ' ', h(doc, 'span', { class: 'chip card-voice kernel-owned' }, 'hand only')),
-      h(doc, 'h2', { class: 'card-title' }, `Restart ${cur.title} from a checkpoint`),
+      h(doc, 'h2', { class: 'card-title', ...(t.title ? { title: t.title } : {}) }, t.text),
       h(doc, 'span', { class: 'k-line kernel-owned' }, REVIEW.meta),
       h(doc, 'p', { class: 'ck-count-line', title: REVIEW.countTitle }, countLine(m.flagged),
         m.flagged ? ' ' : null, m.flagged ? h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'next', 'aria-label': `Next flagged passage, ${Math.min(cur.flagAt + 2, m.flagged)} of ${m.flagged}` }, REVIEW.next) : null,

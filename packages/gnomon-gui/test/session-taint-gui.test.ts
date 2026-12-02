@@ -51,9 +51,12 @@ describe('G-GTN-01: the outside text chip, sheet row and note (Luna §1a, 1c, 1d
     expect(taintSentence({ cause: 'something-new', at: null })).toBe('This session read outside text');
   });
   it('the chip: face `outside text`, title = cause, consequence, stays (by lane)', () => {
-    expect(taintChip(null)).toBeNull();
-    expect(taintChip({ cause: 'web-search', at: AT })).toEqual({ text: 'outside text', title: `This session read web search results at ${HM}. Always takes Touch ID or your password, and contained checks and reads outside this folder ask first. It stays for the rest of this session.` });
-    expect(taintChip({ cause: 'skill-template', at: AT })!.title).toContain('Always rules for tools that can’t be undone are paused for the model; your / runs are not affected.');
+    expect(taintChip(null, 'auto-work')).toBeNull();
+    expect(taintChip({ cause: 'web-search', at: AT }, 'auto-work')).toEqual({ text: 'outside text', title: `This session read web search results at ${HM}. Always takes Touch ID or your password, and contained checks and reads outside this folder ask first. It stays for the rest of this session.` });
+    // luna 825 S6: by the run mode now (S6a manual, S6b ask / auto-edits); local causes keep S6d whatever the mode
+    expect(taintChip({ cause: 'web-search', at: AT }, 'auto-edits')!.title).toContain('. Always takes Touch ID or your password, and reads outside this folder ask first. It stays');
+    expect(taintChip({ cause: 'web-search', at: AT }, 'manual')!.title).toContain('. Always takes Touch ID or your password. It stays');
+    expect(taintChip({ cause: 'skill-template', at: AT }, 'manual')!.title).toContain('Always rules for tools that can’t be undone are paused for the model; your / runs are not affected.');
   });
   it('the sheet row follows run mode: `<noun> · <hh:mm>`, the sentence in title', () => {
     expect(taintSheetRow({ cause: 'web-fetch', at: AT })).toEqual({ label: 'outside text', value: `web page · ${HM}`, title: `This session read a web page at ${HM}.` });
@@ -80,9 +83,20 @@ describe('G-GTN-01: the outside text chip, sheet row and note (Luna §1a, 1c, 1d
       { seq: 2, kind: 'session.tainted', session: H, principal: KERNEL, at: AT, payload: { hsid: H, cause: 'web-search' } },
       { seq: 3, kind: 'tool.result.sent', session: H, principal: KERNEL, at: AT, payload: { hsid: H, policy: 'send' } },
     ];
-    const notes = chatItems(rows).items.filter((i) => i.role === 'system');
-    expect(notes.map((i) => i.text)).toEqual([taintNote({ cause: 'web-fetch', at: AT })]);
+    const notes = chatItems(rows, { mode: 'auto-work' }).items.filter((i) => i.role === 'system');
+    expect(notes.map((i) => i.text)).toEqual([taintNote({ cause: 'web-fetch', at: AT }, 'auto-work')]);
     expect(notes[0]!.text).toBe(`This session read a web page at ${HM}. From now on in this session, Always takes Touch ID or your password, and contained checks and reads outside this folder ask first.`);
+    // no mode known: manual (the fail-safe reading)
+    expect(chatItems(rows).items.find((i) => i.role === 'system')!.text).toBe(`This session read a web page at ${HM}. From now on in this session, Always takes Touch ID or your password.`);
+  });
+  it('luna 825 S6: the note is a record: the mode when the outside text came in, read from the mode rows around it', () => {
+    const t: Row = { seq: 5, kind: 'session.tainted', session: H, principal: KERNEL, at: AT, payload: { hsid: H, cause: 'web-fetch' } };
+    const set = (seq: number, from: string, to: string): Row => ({ seq, kind: 'approval.mode.set', session: H, principal: KERNEL, at: AT, payload: { scope: { hsid: H }, from, to, by: 'p:0123abcd/me', presence: 'fresh' } });
+    const note = (rows: Row[]) => chatItems(rows, { mode: 'manual' }).items.find((i) => i.text.startsWith('This session read'))!.text;
+    // switched to ask before it: ask's words, though the mode now is manual
+    expect(note([set(1, 'manual', 'ask'), t])).toContain('your password, and reads outside this folder ask first.');
+    // switched later (auto-work → auto-edits after it): the mode it came in under was auto-work
+    expect(note([t, set(9, 'auto-work', 'auto-edits')])).toContain('and contained checks and reads outside this folder ask first.');
   });
   it('the page draws the `outside text ▾` key after run mode ▾ (8.2.4 C8: the chip became a key, Luna 824 §4a), plain, kernel-owned', () => {
     const html = readFileSync(path.join(ROOT, 'static/index.html'), 'utf8');

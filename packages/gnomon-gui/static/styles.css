@@ -957,6 +957,8 @@ html, body {
 .snote { font-size: var(--fs-label); color: var(--sec); white-space: nowrap; }
 .snote.tone-need { color: var(--warn-ink); font-weight: 500; }
 .snote.tone-fail { color: var(--fail); font-weight: 500; }
+/* Mika 824 S17 (W§5): the outside-text ◌ in a rail note is ink, never a hue, whatever the note's tone */
+.snote .rail-mark { color: var(--ink); font-weight: 400; }
 .session-row.state-failed { border-left: 0; }
 
 /* ── header (board header-5b, design-system gnomon.voice.header; refs/header-5b.html option C): four things, the
@@ -2314,6 +2316,10 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .ck-wrap .ck-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 .ck-wrap .ck-mark.at { outline: 2px solid var(--key-edge); outline-offset: 1px; }
 .ck-wrap .ck-strip { color: var(--sec); font-size: var(--fs-label); padding: 0 2px; }
+/* Mika 824 S10: in the mirror the ¦ takes no advance (a zero-width wrapper, the glyph absolute in it), so the caret
+   over the textarea and the visible text never drift apart after a stripped point */
+.ck-wrap .ck-strip.zw { display: inline-block; position: relative; width: 0; padding: 0; }
+.ck-wrap .ck-strip.zw > .ck-strip-g { position: absolute; left: 0; transform: translateX(-50%); }
 .ck-wrap .ck-foot-note { align-self: center; font-size: var(--fs-label); color: var(--ink2); }
 .ck-wrap .ck-writing .live-clock { font-variant-numeric: tabular-nums; }
 /* #gui-net-guard and #gui-file-review (Gnomon 8.2.4 D9; Luna D9; Mika N3-N9). Existing parts only: the k-line, the

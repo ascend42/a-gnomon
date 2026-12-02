@@ -20,7 +20,7 @@
  */
 import { cardContentHash } from './card-hash.js';
 import { localHm } from './clock.js';
-import type { LedgerLine } from './outside.js';
+import { rewindLong, rewindNote, type LedgerLine } from './outside.js';
 
 export type NetGuardState = 'off' | 'arming' | 'on' | 'failed' | 'unavailable';
 export type NetGuardFailWhy = 'sweep-not-empty' | 'proxy-failed' | 'spawn-failed' | 'profile-mismatch' | 'no-init' | 'no-connect' | 'resume-changed';
@@ -279,6 +279,8 @@ export interface ResumeKey {
   text: string;
   name: string;
   note: string | null;
+  /** S9d: the note's whole thought (title=) */
+  long?: string;
 }
 export const RESUME_CARD = Object.freeze({
   body: 'Gnomon stopped the session so nothing would run with network after outside text came in. Nothing runs until you choose.',
@@ -293,7 +295,7 @@ export const resumeVoice = (name: string): string => `${name} couldn’t restart
 export function resumeKeys(decisions: readonly string[], o: { anchorAt: string | null; before: string }): ResumeKey[] {
   const hm = localHm(o.anchorAt);
   const out: ResumeKey[] = [];
-  if (decisions.includes('rewind')) out.push({ decision: 'rewind', text: 'Rewind to before it came in', name: hm ? `Rewind to before ${hm}` : 'Rewind to before it came in', note: `${o.before ? `back to ${o.before}` : 'back to just before it'} · files stay as they are` /* Mika 824 S9: the sheet's form, one line at 300px */ });
+  if (decisions.includes('rewind')) out.push({ decision: 'rewind', text: 'Rewind to before it came in', name: hm ? `Rewind to before ${hm}` : 'Rewind to before it came in', note: rewindNote(o.before, false), long: rewindLong(o.before, false) /* Mika 824 S9: one line at 300px */ });
   if (decisions.includes('checkpoint')) out.push({ decision: 'checkpoint', text: 'Restart from a checkpoint', name: 'Restart from a checkpoint', note: 'Claude writes notes on the work · you read and edit them first' });
   if (decisions.includes('allow')) out.push({ decision: 'allow', text: 'Resume with network under the stricter rules', name: 'Resume with network', note: 'the same conversation, with network · tool requests ask you · Always takes Touch ID or your password' });
   if (decisions.includes('deny')) out.push({ decision: 'deny', text: 'Leave it stopped', name: 'Leave it stopped', note: null });

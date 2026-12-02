@@ -18,6 +18,7 @@
  * request.session.outside{hsid} (the full ledger). Display only: nothing here is a capability; the kernel decides.
  * Never amber: outside text raises protection. GUI copy says "outside text", never "taint". Every time is LOCAL.
  */
+import { taintConsequence, type RunMode } from '@a-company/gnomon-contracts';
 import { localHm } from './clock.js';
 
 /* ── §0 the shared words ───────────────────────────────────────────────────────────────────────────────────────── */
@@ -170,11 +171,13 @@ export function causeSentence(v: IntakeView): string {
 /* ── the consequence (Luna §1 and 8.2.4) ───────────────────────────────────────────────────────────────────────── */
 
 export const LOCAL_CAUSES: ReadonlySet<string> = new Set(['local-tool-result', 'skill-template']);
-export const CONSEQUENCE = Object.freeze({
-  claude: 'Always takes Touch ID or your password, and contained checks and reads outside this folder ask first',
-  local: 'Always rules for tools that can’t be undone are paused for the model; your / runs are not affected',
-});
-export const consequenceOf = (cause: string): string => (LOCAL_CAUSES.has(cause) ? CONSEQUENCE.local : CONSEQUENCE.claude);
+/** S6d (Luna): the local causes' consequence, not run-mode dependent; it stays in the GUI. */
+export const LOCAL_CONSEQUENCE = 'Always rules for tools that can’t be undone are paused for the model; your / runs are not affected';
+/**
+ * Luna 825 S6: the consequence follows the run mode (contracts taintConsequence, the kernel's own function, so the two
+ * can't drift): manual S6a, ask and auto-edits S6b, auto-work (paused too) S6c. Local causes keep S6d.
+ */
+export const consequenceOf = (cause: string, mode: RunMode): string => (LOCAL_CAUSES.has(cause) ? LOCAL_CONSEQUENCE : taintConsequence(mode));
 export const STAYS = 'It stays for the rest of this session.';
 
 /* ── the small and full ledgers ────────────────────────────────────────────────────────────────────────────────── */
@@ -276,9 +279,12 @@ export function parseOutsideFull(v: unknown): OutsideFull | null {
 export const OUTSIDE_KEY_TEXT = 'outside text ▾';
 export const OUTSIDE_KEY_NAME = 'outside text';
 
-/** The key's title= (also its aria-describedby): `<cause sentence of the first intake>. <consequence>. It stays …`. */
-export function outsideKeyTitle(first: IntakeView): string {
-  return `${causeSentence(first)}. ${consequenceOf(first.cause)}. ${STAYS}`;
+/**
+ * The key's title= (also its aria-describedby): `<cause sentence of the first intake>. <consequence>. It stays …`. The
+ * consequence follows the run mode NOW (S6: it repaints on mode rows).
+ */
+export function outsideKeyTitle(first: IntakeView, mode: RunMode): string {
+  return `${causeSentence(first)}. ${consequenceOf(first.cause, mode)}. ${STAYS}`;
 }
 
 /* ── §4b the ledger group ──────────────────────────────────────────────────────────────────────────────────────── */
@@ -479,7 +485,24 @@ export interface OutsideVerb {
   id: OutsideVerbId;
   name: string;
   note: string;
+  /** S9d: the note's whole thought (title=) */
+  long?: string;
   disabled?: boolean;
+}
+
+/**
+ * Mika 824 S9 (luna 825, Mika's ruling): the rewind note's face, one line at 300px, the same three forms on the
+ * outside-text card, the failed-restart card and the session sheet. `before` is the local hh:mm of the last row before
+ * the outside text, or ''.
+ */
+export function rewindNote(before: string, atStart: boolean): string {
+  if (atStart) return 'back to the start · files stay';
+  return before ? `back to ${before} · files stay as they are` : 'back to before it · files stay';
+}
+/** S9d: the note's whole thought, in title= (the face line stays short). */
+export function rewindLong(before: string, atStart: boolean): string {
+  const from = atStart ? 'with your first message in the composer' : before ? `from just before ${before}` : 'from just before the outside text came in';
+  return `Starts a new session ${from}. Your files stay as they are.`;
 }
 
 /** Luna §2's table, after `Rewind isn't available here: ` (and in the sheet after `isn't available here: `). */
@@ -512,7 +535,7 @@ export function outsideVerbs(o: OutsideSmall, x: VerbOpts): OutsideVerb[] {
   const firstHm = localHm(o.first[0]?.at ?? o.since);
   const out: OutsideVerb[] = [{ id: 'outside-show', name: 'Show what came in', note: x.stepFound ? `opens the ${firstHm || 'first'} step` : 'that step isn’t on this page any more', ...(x.stepFound ? {} : { disabled: true }) }];
   if (x.restarted) return out;
-  if (o.rewind === 'available') out.push({ id: 'outside-rewind', name: x.atStart ? 'Rewind to the start' : 'Rewind to before it came in', note: x.atStart ? 'a new session with your first message · files stay as they are' : `${x.before ? `back to ${x.before}` : 'back to just before it'} · files stay as they are` });
+  if (o.rewind === 'available') out.push({ id: 'outside-rewind', name: x.atStart ? 'Rewind to the start' : 'Rewind to before it came in', note: rewindNote(x.before, x.atStart), long: rewindLong(x.before, x.atStart) });
   else out.push({ id: 'outside-rewind', name: 'Rewind to before it came in', note: `isn’t available here: ${rewindWhyWords(o.rewindWhy, o.since)}`, disabled: true });
   out.push({ id: 'outside-checkpoint', name: 'Restart from a checkpoint', note: 'you read and edit Claude’s notes first' });
   return out;
@@ -537,6 +560,8 @@ export interface OutsideCardKey {
   text: string;
   name: string;
   note: string | null;
+  /** S9d: the note's whole thought (title=) */
+  long?: string;
   pri: boolean;
 }
 
@@ -551,8 +576,8 @@ export function outsideCardKeys(decisions: readonly string[], o: { at: string | 
   let rewindGone: string | null = null;
   if (decisions.includes('rewind')) {
     keys.push(o.atStart
-      ? { decision: 'rewind', text: OUTSIDE_CARD.rewindStart, name: 'Rewind to the start', note: 'a new session with your first message in the composer · files stay as they are', pri: false }
-      : { decision: 'rewind', text: OUTSIDE_CARD.rewind, name: hm ? `Rewind to before ${hm}` : OUTSIDE_CARD.rewind, note: `${o.before ? `back to ${o.before}` : 'back to just before it'} · files stay as they are` /* Mika 824 S9: the sheet's form, one line at 300px */, pri: false });
+      ? { decision: 'rewind', text: OUTSIDE_CARD.rewindStart, name: 'Rewind to the start', note: rewindNote('', true), long: rewindLong('', true), pri: false }
+      : { decision: 'rewind', text: OUTSIDE_CARD.rewind, name: hm ? `Rewind to before ${hm}` : OUTSIDE_CARD.rewind, note: rewindNote(o.before, false), long: rewindLong(o.before, false) /* Mika 824 S9: one line at 300px */, pri: false });
   } else rewindGone = `Rewind isn’t available here: ${rewindWhyWords(o.rewindWhy, o.since ?? o.at)}.`;
   if (decisions.includes('checkpoint')) keys.push({ decision: 'checkpoint', text: OUTSIDE_CARD.checkpoint, name: OUTSIDE_CARD.checkpoint, note: OUTSIDE_CARD.checkpointNote, pri: false });
   return { keys, rewindGone };

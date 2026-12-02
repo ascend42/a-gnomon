@@ -11,7 +11,7 @@ import { localHm } from '../src/core/clock.js';
 import { isTaintCardLine, renderCard, type CardView, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { actionsFor, headState, readout, type SheetSession } from '../src/core/session-options.js';
 import { ledgerGroup, outsideVerbs, parseOutsideSmall } from '../src/core/outside.js';
-import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
+import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, REVIEW_TITLE_CUT, reviewTitle, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
 import { mcpOutsideRow, mcpOutsideRequest, repinBox, repinFace, repinPresence } from '../src/core/mcp-outside.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,10 +53,12 @@ const ot = (o: Record<string, unknown> = {}) => ({ sessionName: 'Totals are off'
 
 describe('§2 the outside-text card (N1)', () => {
   it('head, title, k-line, body, raised, keys', () => {
-    const el = renderCard({ doc: fdoc }, view({ outsideText: ot(), voice: { eligible: 'reversible', label: '' } }), block(KLINES)) as FEl;
+    // luna 825 S12: 'by gnomon' comes from shortRequester for the connected home's kernel principal
+    const el = renderCard({ doc: fdoc }, view({ requestedBy: 'p:abcd1234/kernel', localNs: 'abcd1234', outsideText: ot(), voice: { eligible: 'reversible', label: '' } }), block(KLINES)) as FEl;
     const all = el.all();
     const by = (c: string) => all.find((e) => e.className.split(' ').includes(c));
     expect(by('card-head')!.text).toContain('◇ session · ■ billing · outside text · by gnomon');
+    expect(by('card-head')!.attrs.get('title') ?? (by('card-head') as unknown as { title?: string }).title ?? '').toContain('p:abcd1234/kernel');
     expect(by('card-voice')!.text).toContain('· Continue only');
     // Mika 824 M7: never the class 'reversible' (Continue is not reversible); the approve phrase then Continue only
     expect(by('card-voice')!.text).toBe('voice · Continue only');
@@ -140,7 +142,8 @@ describe('§4 the sheet (N4)', () => {
 describe('wiring in ui/app.ts', () => {
   it('§4a the key opens the session sheet; its title is the first intake’s sentence', () => {
     expect(APP).toMatch(/\$\('taint-chip'\)\.addEventListener\('click'[\s\S]{0,200}sessionSheet\?\.open\(focused, 'opt', 'first'\)/);
-    expect(APP).toMatch(/outsideKeyTitle\(o\.first\[0\]\)/);
+    expect(APP).toMatch(/outsideKeyTitle\(o\.first\[0\], mode\)/);
+    expect(APP).toContain('const mode = sessionModeOf(status, hsid)?.effective ?? \'manual\';');
   });
   it('§4d the reset verbs decide the waiting card; Show all asks request.session.outside', () => {
     expect(APP).toMatch(/const card = outsideCardOf\(hsid\);[\s\S]{0,120}decide\(card\.cardId, via\)/);
@@ -149,7 +152,9 @@ describe('wiring in ui/app.ts', () => {
   it('§3 §5 the rail: ◌ before the note, held reads needs you, replaced reads ○ restarted', () => {
     expect(APP).toMatch(/rm\?\.held && isLiveState\(s\.state\) \? \{ text: HELD\.railNote/);
     expect(APP).toMatch(/`○ \$\{RESTARTED_NOTE\}`/);
-    expect(APP).toMatch(/\$\{rm && !replaced \? `\$\{MARK\}/);
+    // Mika 824 S17: the ◌ sits in its own ink span (never the need tone)
+    expect(APP).toContain("rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null");
+    expect(CSS).toMatch(/\.snote \.rail-mark \{ color: var\(--ink\);/);
   });
   it('§5 intake tool lines carry ◌ (aria-hidden) and ", outside text"; activity lines name the intakes', () => {
     expect(APP).toMatch(/class: 'intake-mark', 'aria-hidden': 'true', title: MARK_STEP_TITLE/);
@@ -216,6 +221,30 @@ describe('§6 the review model (N7)', () => {
     expect(resetRequest('h', { notes: null, include: null })).toEqual({ kind: 'request.session.reset', payload: { hsid: 'h', via: 'checkpoint' } });
     expect(resetRequest('h', { notes: m.notes, include: ['messages'], shownHash: m.seedHash }).payload).toMatchObject({ include: ['messages'], shownHash: m.seedHash, notes: { goal: 'g' } });
     expect(writingClock(AT, Date.parse(AT) + 42_000)).toBe('0:42');
+  });
+});
+
+describe('Mika 824 S10, S18 (luna 825): the checkpoint review', () => {
+  it('S10: in the mirror the ¦ takes no advance (a zero-width wrapper, the glyph absolute); elsewhere it keeps its width', () => {
+    expect(REVIEW_UI).toContain("return [markedEl(m, '', true), '\\n'];");
+    expect(REVIEW_UI).toMatch(/zeroWidth \? h\(doc, 'span', \{ class: 'ck-strip zw'[^}]*\}, h\(doc, 'span', \{ class: 'ck-strip-g' \}, '¦'\)\)/);
+    expect(CSS).toMatch(/\.ck-wrap \.ck-strip\.zw \{ display: inline-block; position: relative; width: 0; padding: 0; \}/);
+    expect(CSS).toMatch(/\.ck-wrap \.ck-strip\.zw > \.ck-strip-g \{ position: absolute;/);
+    // the other places (files, steering, todos) call markedEl without it
+    expect(REVIEW_UI.match(/markedEl\([^)]*, true\)/g)).toHaveLength(1);
+  });
+  it('S18: `<rail title>: restart from a checkpoint`, cut at 32 with …, the whole title in title= and the aria-label', () => {
+    expect(REVIEW_TITLE_CUT).toBe(32);
+    const long = 'Totals are off by a cent on 3-line orders. Find out why.';
+    const t = reviewTitle(long);
+    expect(t.text).toBe(`${long.slice(0, 31)}…: restart from a checkpoint`);
+    expect([...t.text.split(':')[0]!]).toHaveLength(32);
+    expect(t.title).toBe(long);
+    expect(t.label).toBe(`Restart from a checkpoint: ${long}`);
+    expect(reviewTitle('Totals are off')).toEqual({ text: 'Totals are off: restart from a checkpoint', title: 'Totals are off', label: 'Restart from a checkpoint: Totals are off' });
+    expect(reviewTitle('')).toEqual({ text: 'This session: restart from a checkpoint', title: null, label: 'Restart from a checkpoint' });
+    expect(REVIEW_UI).toContain("h(doc, 'h2', { class: 'card-title', ...(t.title ? { title: t.title } : {}) }, t.text)");
+    expect(REVIEW_UI).toContain("'aria-label': t.label");
   });
 });
 
