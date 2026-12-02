@@ -56,8 +56,8 @@ import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
-import { isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
-import { autoWorkAvailable, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
+import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
+import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
@@ -2140,6 +2140,11 @@ const standingFeed = mountStandingFeed(document, {
   refresh: () => refreshStatus(),
   pendingKinds: () => [...store.cards.values()].map((c) => String(c.kind)),
   focusRepo: () => (focused ? (store.sessions.get(focused)?.repo ?? null) : null),
+  // luna 825: the opt-in key's folder and eligibility; the menu's asking row repaints on a request's start and end
+  focusMode: () => sessionModeOf(status, focused),
+  onBusy: () => {
+    if (!$('mode-menu').hidden) paintModeMenu();
+  },
   notice,
   toast: (text, o) => toasts().show(text, o),
   focusCard: (cardId) => focusCard(cardId, 'grant card'),
@@ -2530,11 +2535,15 @@ modNotice.addEventListener('click', (e) => {
     return refreshStatus();
   });
 });
-/** Settings → Revoke: the standing feed's own request (request.grant.standing.revoke, a tighten, no presence). */
-async function revokeGrant(grantId: string): Promise<void> {
+/**
+ * Settings → Revoke: the standing feed's own request (request.grant.standing.revoke, a tighten, no presence). Today's
+ * grant is ONE over every live grant (content.todays_grant): Revoke ends all of them, one request each.
+ */
+async function revokeGrant(grantIds: string): Promise<void> {
   if (!client) return notice('not connected: the grant was not revoked', 'fail', { source: 'revoke' });
+  const c = client;
   try {
-    await client.call('log.append', revokeRequest(grantId));
+    await Promise.all(grantIds.split(' ').filter(Boolean).map((id) => c.call('log.append', revokeRequest(id))));
     notice(null, 'info', { source: 'revoke' });
   } catch (err) {
     notice(err instanceof RpcError ? refusalText(err.refusal) : 'the grant was not revoked', 'fail', { source: 'revoke' });
@@ -4135,6 +4144,7 @@ function paintMode(): void {
   $('composer-text').title = `${to}. Enter sends, Shift+Enter is a newline, Shift+Tab cycles the run mode.`;
   fitChatHead();
   if (!$('mode-menu').hidden) paintModeMenu();
+  standingFeed.repaint(); // luna 825: the offer's opt-in key follows the focused folder (renamed or removed)
 }
 
 function paintModeMenu(): void {
@@ -4154,12 +4164,15 @@ function paintModeMenu(): void {
   }
   menu.appendChild(h(doc, 'div', { class: 'mode-note mode-scope-head' }, sc.heading) as unknown as Node);
   const st = standingStatusOf(status);
-  const covers = new Set(st.active.filter((g) => !v.repo || g.repos.length === 0 || g.repos.includes(v.repo)).flatMap((g) => g.tuples));
+  const covers = grantCoversFor(st, v.repo);
   for (const e of menuEntries(v, defaultScope(v), { autoWork: autoWorkOffer(v, autoWorkAvailable(status)), grantCovers: covers })) {
     const b = h(doc, 'button', { class: `mode-item${e.current ? ' current' : ''}`, type: 'button', role: 'menuitem', 'data-mode': e.mode, 'aria-disabled': String(e.disabled) }, h(doc, 'span', { class: 'mode-name' }, e.mode), h(doc, 'span', { class: 'mode-note' }, e.note)) as unknown as HTMLButtonElement;
     b.disabled = e.disabled;
     menu.appendChild(b);
   }
+  // luna 825 (menu.run_mode_825.auto_work_grant): directly under auto-work, the first secondary row; hidden unless offered
+  const gr = autoWorkGrantRow(v, autoWorkAvailable(status), { built: st.built, anyLive: st.active.length > 0, covers, pendingCardId: st.pendingCardId }, standingFeed.asking());
+  if (gr.kind !== 'hidden') menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-auto-work-grant': gr.kind, ...(gr.kind === 'waiting' ? { 'data-card': gr.cardId } : {}), 'aria-disabled': String(gr.kind === 'asking') }, h(doc, 'span', { class: 'mode-name' }, gr.name), h(doc, 'span', { class: 'mode-note' }, gr.note)) as unknown as Node);
   if (sc.other) menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-mode-scope': sc.other.scope }, sc.other.label) as unknown as Node);
   // TD-2026-10-23-939 follow-up: an "edits in this repo" always rule stands: revoke it here (narrows: no Touch ID)
   if (v.effective === 'ask' && v.editsByRule) menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-revoke-rule': v.editsByRule }, h(doc, 'span', { class: 'mode-name' }, EDIT_RULE_REVOKE_LABEL), h(doc, 'span', { class: 'mode-note' }, EDIT_RULE_REVOKE_NOTE)) as unknown as Node);
@@ -4230,6 +4243,25 @@ async function setMode(to: RunMode, scope: ModeScope, trusted: boolean): Promise
     modeBusy = false;
     await refreshStatus();
   }
+}
+
+/**
+ * luna 825: the run mode menu's auto-work grant row. A trusted press files the request (the whole bundle plus auto-work
+ * with no grant live, the auto-work tuple only beside a live one) through the standing feed, which focuses the grant
+ * card it raises; it never decides it. Card waiting: the press focuses that card and sends nothing. Asking: ignored.
+ */
+async function autoWorkGrant(b: HTMLButtonElement, trusted: boolean): Promise<void> {
+  if (!trusted || b.getAttribute('aria-disabled') === 'true') return;
+  const v = currentMode();
+  if (!v?.repo) return;
+  if (b.dataset.autoWorkGrant === 'waiting') {
+    closeModeMenu();
+    return focusCard(b.dataset.card ?? '', 'grant card');
+  }
+  const addOn = standingStatusOf(status).active.length > 0;
+  const filed = await standingFeed.request(addOn ? autoWorkGrantRequest(v.repo) : grantRequest(v.repo, { autoWork: true }), trusted);
+  closeModeMenu();
+  if (!filed) $('mode-btn').focus(); // no card to land on: focus returns to the run mode key
 }
 
 /**
@@ -5675,9 +5707,10 @@ function wire(): void {
   $('new-session').addEventListener('click', (e) => run('session.new', e.isTrusted));
   $('mode-btn').addEventListener('click', () => ($('mode-menu').hidden ? openModeMenu() : closeModeMenu()));
   $('mode-menu').addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules], [data-resume-auto-work]') as HTMLButtonElement | null;
+    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules], [data-resume-auto-work], [data-auto-work-grant]') as HTMLButtonElement | null;
     if (!b || b.disabled) return;
     if (b.dataset.resumeAutoWork !== undefined) return void resumeAutoWork(e.isTrusted);
+    if (b.dataset.autoWorkGrant !== undefined) return void autoWorkGrant(b, e.isTrusted);
     if (b.dataset.openRules !== undefined) {
       closeModeMenu();
       return settings.open('rules');

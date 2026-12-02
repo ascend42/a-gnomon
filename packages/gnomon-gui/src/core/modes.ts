@@ -222,6 +222,50 @@ export function menuEntries(v: SessionModeView, scope: ModeScope = defaultScope(
   });
 }
 
+/* ── luna 825: auto-work in today's grant, the run mode menu's row (menu.run_mode_825.auto_work_grant) ───── */
+
+export const AUTO_WORK_GRANT_NAME = 'auto-work with today’s grant…';
+export const AUTO_WORK_GRANT_ADD_NAME = 'add auto-work to today’s grant…';
+/** G4n / G5n, by the switch's scope (Luna 825 addendum): the folder, or a session that runs its own mode. */
+export function autoWorkGrantNote(addOn: boolean, scope: ModeScope): string {
+  const what = scope === 'repo' ? 'this folder' : 'this session';
+  return addOn ? `one password now · switching ${what} to auto-work then just notifies you until the screen locks` : `one password now · switching ${what} to auto-work, and the rest of today’s grant, then just notify you until the screen locks`;
+}
+export const AUTO_WORK_GRANT_ASKING = 'asking…';
+export const AUTO_WORK_GRANT_WAITING = 'card waiting in the stack';
+
+/** What the live grants say, as the row reads it (core/standing.ts StandingView and grantCoversFor). */
+export interface GrantRowStanding {
+  built: boolean;
+  /** some grant is live on this device (then the row asks for the add-on: the auto-work tuple only) */
+  anyLive: boolean;
+  /** the tuples the live grants cover for this session's repo */
+  covers: ReadonlySet<string>;
+  pendingCardId: string | null;
+}
+
+export type AutoWorkGrantRow =
+  | { kind: 'hidden' }
+  | { kind: 'offered' | 'asking'; addOn: boolean; name: string; note: string }
+  | { kind: 'waiting'; addOn: boolean; name: string; note: string; cardId: string };
+
+/**
+ * luna 825: the secondary row under auto-work. Shown ONLY while the auto-work row is enabled and its note ends
+ * '· needs Touch ID' (offered here, from auto-edits, no live grant covering mode.loosen:auto-work for this repo), with a
+ * repo and a kernel that builds grants. Unavailable is hidden, never disabled: the auto-work row already says why.
+ * Asking: aria-disabled, still focusable. Card waiting: a press focuses that card (no new request).
+ */
+export function autoWorkGrantRow(v: SessionModeView, available: boolean, st: GrantRowStanding, asking: boolean, scope: ModeScope = defaultScope(v)): AutoWorkGrantRow {
+  if (!st.built || !v.repo) return { kind: 'hidden' };
+  const aw = menuEntries(v, scope, { autoWork: autoWorkOffer(v, available), grantCovers: st.covers }).find((e) => e.mode === 'auto-work');
+  if (!aw || aw.disabled || !aw.note.endsWith('· needs Touch ID')) return { kind: 'hidden' };
+  const addOn = st.anyLive;
+  const name = addOn ? AUTO_WORK_GRANT_ADD_NAME : AUTO_WORK_GRANT_NAME;
+  if (asking) return { kind: 'asking', addOn, name, note: AUTO_WORK_GRANT_ASKING };
+  if (st.pendingCardId) return { kind: 'waiting', addOn, name, note: AUTO_WORK_GRANT_WAITING, cardId: st.pendingCardId };
+  return { kind: 'offered', addOn, name, note: autoWorkGrantNote(addOn, scope) };
+}
+
 export type ModeScope = 'session' | 'repo';
 
 /** What each scope is called in the switch (F2: the folder is the default and first). */

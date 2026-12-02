@@ -83,7 +83,28 @@ components:
       no-sandbox-exec), an unknown reason or no field (an older kernel) keep the
       row hidden (fail safe). The path-shape guess homeShaped is gone, so a
       shared folder the kernel offers (/Users/Shared) is offered.
-      Tests: test/auto-work-menu.test.ts.
+      Grant opt-in (luna 825, Mika toast.standing_825 / run_mode_825 /
+      content.todays_grant): the day's offer toast (variant standing-offer)
+      carries ONE more quiet key on its own second keys line (ui/toasts.ts
+      key2, .toast-acts-2), 'Also auto-work in <folder>' (last segment cut at
+      22, whole path + G3 in title=), only where the focused folder could run
+      auto-work (available, autoWorkOff null, a repo and cwd, standing.built);
+      it is bound to the repo its face names when drawn and repainted on focus
+      change. modes.ts autoWorkGrantRow: the run mode menu's secondary row
+      under auto-work (offered | asking | waiting | hidden, never disabled;
+      notes follow the switch's scope). Both entries file through
+      ui/standing-feed.ts request() and focus the grant card; neither decides
+      it. core/standing.ts: autoWorkGrantRequest (the add-on, the auto-work
+      tuple only), todaysGrantOf (ONE today's grant: the union per repo, uses
+      summed, the earliest end), grantCoversFor (a repo tuple only where its
+      grant names the repo), folderMapOf / folderOfRepo (repo -> folder, else
+      'a folder'; never a repo key), feed lines G10, G10u, G13. Settings ›
+      Today's grant shows the union, Revoke ends every live grant (one
+      request each), G12 and G14. styles.css: .toast-acts-2 and the run mode
+      menu's busy row (aria-disabled, still focusable).
+      Not built: G8/G9 (standing-ready toast), G15/G16 (kernel card words).
+      Tests: test/auto-work-menu.test.ts, test/standing.test.ts,
+      test/settings.test.ts, test/toasts.test.ts.
     path: src/core/modes.ts
     type: module
     tags: [gnomon, gui, auto-work, '8.2.5']

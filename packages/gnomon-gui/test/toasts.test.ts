@@ -243,6 +243,37 @@ describe('toast region (ui/toasts.ts)', () => {
     expect(closed).toHaveBeenCalledOnce();
     expect(h.present).toBe(false);
   });
+  it('luna 825 (standing-offer): ONE more key on its own second keys line, last in DOM order; rebound or removed by its owner', () => {
+    const t = mount();
+    const press = vi.fn();
+    const press2 = vi.fn();
+    const h = t.show('offer', { persistent: true, variant: 'standing-offer', key: { label: 'Make it standing', onPress: press }, key2: { label: 'Also auto-work in app', ariaLabel: 'Make it standing, also auto-work in app', title: 'whole', onPress: press2 }, closeLabel: 'Not today' });
+    const el = region.children[0]!;
+    expect(el.className).toContain('standing-offer');
+    const lines = el.children.filter((c) => c.className.split(' ').includes('toast-acts'));
+    expect(lines.map((c) => c.className)).toEqual(['toast-acts', 'toast-acts toast-acts-2']);
+    expect(lines[1]!.children.map((c) => c.textContent)).toEqual(['Also auto-work in app']); // one key, never a list
+    expect(all(el).filter((c) => c.tagName === 'BUTTON').map((c) => c.textContent)).toEqual(['Make it standing', 'Not today', 'Also auto-work in app']);
+    expect(doc.activeElement).toBeNull(); // nothing is focused on arrival (Aegis 8.2.4 M5)
+    const k2 = lines[1]!.children[0]!;
+    expect(k2.getAttribute('aria-label')).toBe('Make it standing, also auto-work in app');
+    k2.fire('click');
+    expect(press2).toHaveBeenCalledOnce();
+    expect(press).not.toHaveBeenCalled();
+    // focus moves to another eligible folder: the same key is renamed and rebound
+    const press3 = vi.fn();
+    h.setKey2({ label: 'Also auto-work in web', onPress: press3 });
+    expect(k2.textContent).toBe('Also auto-work in web');
+    expect(k2.getAttribute('aria-label')).toBeNull();
+    k2.fire('click');
+    expect(press3).toHaveBeenCalledOnce();
+    expect(press2).toHaveBeenCalledOnce();
+    // an ineligible folder: the line goes; the key held focus, so focus goes to Make it standing
+    k2.focus();
+    h.setKey2(null);
+    expect(el.children.filter((c) => c.className.includes('toast-acts-2'))).toEqual([]);
+    expect(doc.activeElement?.textContent).toBe('Make it standing');
+  });
   it('focus: a new toast moves no element (focus stays); a focused toast leaving returns focus where it was, never to another key', () => {
     const t = mount();
     const composer = doc.createElement('textarea');

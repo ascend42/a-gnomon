@@ -226,8 +226,45 @@ describe('#gui-settings Aegis fixes (M1, M2, L1, L2/L3)', () => {
     // #gui-toast (board gnomon-notices): the offer is a persistent toast with one key, never a bottom-right button
     const feed = readFileSync(path.join(ROOT, 'src', 'ui', 'standing-feed.ts'), 'utf8');
     expect(feed).toContain("key: { label: 'Make it standing'");
-    expect(feed).not.toMatch(/standing-offer|standing-toast/);
+    // luna 825: standing-offer is a toast variant (its second keys line is .toast-acts-2); never a toast of its own
+    expect(feed).toContain("variant: 'standing-offer'");
+    expect(feed).not.toMatch(/standing-toast/);
     expect(css).not.toMatch(/\.standing-offer|\.standing-toast/);
+    expect(css).toMatch(/\.toast-acts-2 \{/);
     expect(css).toMatch(/body:has\(\.overlay:not\(\[hidden\]\)\) \.feed > \.toast-anchor/); // lifted beside the sheet, not hidden
+  });
+});
+
+describe('luna 825: Settings › Today’s grant is ONE over every live grant (content.todays_grant)', () => {
+  const R2 = `sha256:${'c'.repeat(64)}`;
+  const two = {
+    ...STATUS,
+    runModes: { sessions: [{ hsid: 'hsid:v1:X', repo: R2, cwd: ['', 'Users', 'me', 'web'].join('/') }] },
+    standing: {
+      built: true,
+      active: [
+        { grantId: 'sg:1', tuples: ['voice.widen'], repos: ['billing'], expiresAt: '2026-10-20T22:00:00.000Z', uses: 2 },
+        { grantId: 'sg:2', tuples: ['mode.loosen:auto-work'], repos: [R2], expiresAt: '2026-10-20T21:00:00.000Z', uses: 1 },
+      ],
+    },
+  };
+  it('union covers, uses summed, the earliest end; Revoke carries every grant; folders, never repo keys (G12)', () => {
+    const r = rows(input({ status: two, time: (iso) => iso.slice(11, 16) })).find((x) => x.id === 'standing')!;
+    expect(r).toMatchObject({ kind: 'revoke', label: 'Today’s grant · on · 3 uses · until 21:00 or the screen locks', grantIds: ['sg:1', 'sg:2'] });
+    const note = (r as { note: string }).note;
+    expect(note).toContain('switched web to auto-work');
+    expect(note).toContain('in a folder, web');
+    expect(note).not.toContain('sha256');
+  });
+  it('off: G14 says where auto-work is asked for, naming the focused folder', () => {
+    const off = { ...STATUS, standing: { built: true, active: [] } };
+    const r = rows(input({ status: off, mode: { ...MODE, cwd: ['', 'Users', 'me', 'billing-app'].join('/') } })).find((x) => x.id === 'standing') as { how: string };
+    expect(r.how).toBe('Offered as “Let Gnomon handle these today” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in billing-app” on that offer, or run mode ▾ › auto-work with today’s grant.');
+  });
+  it('the sheet sends every id to one revoke, and the page ends each (one request per grant)', () => {
+    const sheet = readFileSync(path.join(ROOT, 'src', 'ui', 'settings-sheet.ts'), 'utf8');
+    expect(sheet).toContain("'data-standing-revoke': r.grantIds.join(' ')");
+    const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
+    expect(app).toMatch(/grantIds\.split\(' '\)\.filter\(Boolean\)\.map\(\(id\) => c\.call\('log\.append', revokeRequest\(id\)\)\)/);
   });
 });

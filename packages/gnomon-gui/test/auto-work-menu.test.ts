@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { GUI_COMMANDS } from '../src/core/commands.js';
 import { settingsModel } from '../src/core/settings.js';
 import { FF_COPY } from '../src/core/folder-field.js';
-import { AUTO_WORK_FROM_AUTO_EDITS, AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, sessionModeOf, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
+import { AUTO_WORK_FROM_AUTO_EDITS, AUTO_WORK_GRANT_ADD_NAME, AUTO_WORK_GRANT_NAME, autoWorkGrantNote, autoWorkGrantRow, AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, sessionModeOf, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
 import { autoWorkPausedOf, cutPaths, pausedNote, RESUMED_NOTE, resumeRow } from '../src/core/session-flags.js';
 import { chatItems, type Row } from '../src/core/store.js';
 
@@ -90,6 +90,55 @@ describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
     expect(GUI_COMMANDS.find((c) => c.id === 'mode.auto-work')?.title).toBe('Mode: auto-work (this session only)');
     expect(FF_COPY.homeRest).toContain('and auto-edits and auto-work are off here.');
     for (const k of ['auto-work.suspended', 'auto-work.resumed', 'session.tainted']) expect(MODE_ROW_KINDS.has(k)).toBe(true);
+  });
+});
+
+describe('luna 825: auto-work in today’s grant (menu.run_mode_825.auto_work_grant)', () => {
+  const none = { built: true, anyLive: false, covers: new Set<string>(), pendingCardId: null };
+  it('offered under the auto-work row only while that row is enabled and needs Touch ID', () => {
+    expect(autoWorkGrantRow(view(), true, none, false)).toEqual({ kind: 'offered', addOn: false, name: AUTO_WORK_GRANT_NAME, note: autoWorkGrantNote(false, 'repo') });
+    expect(AUTO_WORK_GRANT_NAME).toBe('auto-work with today’s grant…');
+    expect(autoWorkGrantNote(false, 'repo')).toBe('one password now · switching this folder to auto-work, and the rest of today’s grant, then just notify you until the screen locks');
+    // a grant is live without auto-work: the add-on (that tuple only)
+    expect(autoWorkGrantRow(view(), true, { ...none, anyLive: true }, false)).toMatchObject({ kind: 'offered', addOn: true, name: AUTO_WORK_GRANT_ADD_NAME, note: 'one password now · switching this folder to auto-work then just notifies you until the screen locks' });
+    expect(AUTO_WORK_GRANT_ADD_NAME).toBe('add auto-work to today’s grant…');
+  });
+  it('the note follows the switch\'s scope: a session with its own run mode says "this session" (Luna addendum)', () => {
+    const own = view({ source: 'session' });
+    expect(autoWorkGrantRow(own, true, none, false)).toMatchObject({ note: 'one password now · switching this session to auto-work, and the rest of today’s grant, then just notify you until the screen locks' });
+    expect(autoWorkGrantRow(own, true, { ...none, anyLive: true }, false)).toMatchObject({ note: 'one password now · switching this session to auto-work then just notifies you until the screen locks' });
+  });
+  it('asking (aria-disabled, still focusable) and card waiting (a press focuses that card)', () => {
+    expect(autoWorkGrantRow(view(), true, none, true)).toMatchObject({ kind: 'asking', note: 'asking…' });
+    expect(autoWorkGrantRow(view(), true, { ...none, pendingCardId: 'card:g' }, false)).toMatchObject({ kind: 'waiting', note: 'card waiting in the stack', cardId: 'card:g' });
+  });
+  it('hidden, never disabled: off macOS, home, above L0, no repo, no grants built, from manual or ask, once a grant covers it', () => {
+    const hidden = { kind: 'hidden' };
+    expect(autoWorkGrantRow(view(), false, none, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view({ autoWorkOff: 'home-root' }), true, none, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view({ autoWorkOff: 'level', level: 'L1' }), true, none, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view({ repo: null, source: 'session' }), true, none, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view(), true, { ...none, built: false }, false)).toEqual(hidden);
+    for (const from of ['manual', 'ask'] as const) expect(autoWorkGrantRow(view({ chosen: from, repoMode: from, effective: from }), true, none, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view(), true, { ...none, anyLive: true, covers: new Set(['mode.loosen:auto-work']) }, false)).toEqual(hidden);
+    expect(autoWorkGrantRow(view({ chosen: 'auto-work', repoMode: 'auto-work', effective: 'auto-work' }), true, none, false)).toEqual(hidden);
+    const { autoWorkOff: _d, ...older } = view();
+    expect(autoWorkGrantRow(older, true, none, false)).toEqual(hidden);
+  });
+  it('no string carries a repo key, and none says it switches now, covers resume or names access', () => {
+    const all = [AUTO_WORK_GRANT_NAME, AUTO_WORK_GRANT_ADD_NAME, autoWorkGrantNote(false, 'repo'), autoWorkGrantNote(true, 'repo'), autoWorkGrantNote(false, 'session'), autoWorkGrantNote(true, 'session')];
+    for (const t of all) {
+      expect(t).not.toMatch(/sha256|resume|access|permission|unlimited|everything|trusted/i);
+      expect(t).toMatch(/today’s grant|screen locks/);
+    }
+  });
+  it('the page appends the row right after the auto-work entry and files it through the standing feed', () => {
+    const app = readFileSync(path.join(ROOT, 'src/ui/app.ts'), 'utf8');
+    expect(app).toMatch(/menu\.appendChild\(b\);\s*\}\s*\/\/ luna 825[^\n]*\n\s*const gr = autoWorkGrantRow\(/);
+    expect(app).toContain("standingFeed.request(addOn ? autoWorkGrantRequest(v.repo) : grantRequest(v.repo, { autoWork: true }), trusted)");
+    expect(app).toMatch(/async function autoWorkGrant\(b: HTMLButtonElement, trusted: boolean\): Promise<void> \{\s*if \(!trusted/);
+    const fn = app.slice(app.indexOf('async function autoWorkGrant('), app.indexOf('async function resumeAutoWork('));
+    expect(fn).not.toMatch(/'approve'/); // neither entry decides the card
   });
 });
 
