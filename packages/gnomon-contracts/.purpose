@@ -116,6 +116,20 @@ components:
       checkpoint | deny (Leave it stopped); request.file.marks paradigm[].text (outside text,
       PARADIGM_TEXT_MAX). Tests: test/gaps-824-contracts.test.ts (pin, inverse via
       test/gaps-824-delta.ts; C7's and D4's inverses strip it first; the taint arc's too).
+    auto-work-825-contract: >-
+      8.2.5:auto-work (arky-825 §2, §3b; the 8.2.5 batch's one clientApiId move:
+      sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1 ->
+      sha256:acd79d92c54c9a567686725bd27b0c72d6ce58b6830bd2764c4cf97dbd2631b0; kitId
+      unchanged). Contracts only. AUTO_WORK_OFF_REASONS (closed: platform, macos-version,
+      sip, no-sandbox-exec, home-root, level; a client hides the offer on an unknown
+      reason) and descriptor autoWork{why: 'status.autoWork.why', sessionOff:
+      'status.runModes.sessions[].autoWorkOff', offReasons} (#auto-work).
+      WORK_CHECK_ROW_FAMILIES = WORK_CHECK_FAMILIES + 'unknown': work.check{family} may be
+      'unknown' only on a requested or refused row (the kernel stops guessing js);
+      WorkCheckFamily stays the input type; descriptor autoWork.rowFamilies (#work-check).
+      Tests: test/auto-work-825-contracts.test.ts (pin, inverse via
+      test/auto-work-825-delta.ts with CLIENT_API_ID_8_2_4, an 8.2.4 client's reading, the
+      family rule); withoutGaps824Delta strips it first, so every older inverse still holds.
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065
@@ -1024,3 +1038,19 @@ components:
     tags: [gnomon, contracts, voice, paradigm-8]
     tests:
       - test/voice-modes.test.ts
+  contract-taint-consequence:
+    description: >-
+      Luna 8.2.5 S6: the taint consequence follows the run mode, one pure function for
+      the kernel (#supervisor's outside-text card and up-front line) and the GUI (#gui's
+      key, chip, sheet row, up-front line and transcript note), so they can't drift.
+      taintConsequence(mode): manual 'Always takes Touch ID or your password' (S6a,
+      TAINT_CONSEQUENCE_BASE); ask and auto-edits add ', and reads outside this folder
+      ask first' (S6b); auto-work, paused included, adds ', and contained checks and
+      reads outside this folder ask first' (S6c). No full stop; an unknown mode reads as
+      manual (failSafeRunMode). The local causes' wording (S6d) stays in the GUI. Not a
+      clientApiId input.
+    path: src/taint-consequence.ts
+    type: module
+    tags: [gnomon, contracts, taint, paradigm-8]
+    tests:
+      - test/taint-consequence.test.ts

@@ -19,7 +19,10 @@
  *     review, reset and rewind verbs send), in additiveEnums['refusal.reason'] and the refusal schema's reason enum.
  * Removing it gives back the id as it stood after C7 (sha256:7d061dec…), so this delta is the gaps and nothing else.
  * The taint arc's own inverse (taint-824-delta.ts) strips it first, with the rest of the arc.
+ * The 8.2.5:auto-work move (auto-work-825-delta.ts) came after it, so this inverse strips that first.
  */
+import { withoutAutoWork825Delta } from './auto-work-825-delta.js';
+
 export const GAPS_824_NEW_CARD_KINDS: readonly string[] = Object.freeze(['file-review', 'netguard-resume']);
 export const GAPS_824_NEW_ANOMALY_REASONS: readonly string[] = Object.freeze(['sweep-timeout', 'sweep-kill', 'carve-link']);
 // stripped from the two refusal-reason lists only: `unavailable` is a legitimate value in other closed enums
@@ -28,6 +31,7 @@ const NEW_VALUES = [...GAPS_824_NEW_CARD_KINDS, ...GAPS_824_NEW_ANOMALY_REASONS]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutGaps824Delta(d: any): any {
+  withoutAutoWork825Delta(d);
   const ev = d.schemas['event.v1.schema.json'];
   const rf = ev['x-gnomon-reserved-payload-fields'];
   if (rf['approval.auto']) delete rf['approval.auto'].guarded;

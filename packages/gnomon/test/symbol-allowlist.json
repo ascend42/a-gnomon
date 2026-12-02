@@ -35,6 +35,7 @@
     { "symbol": "#contract-dim-shape", "reason": "contract sub-component of #gnomon-contracts (dim-shape:v1: the dimension vocabulary, the tolerant fold and the strict write validator, Dimensions S1.2, spec §12.7); spec has no node" },
     { "symbol": "#contract-content-palette", "reason": "contract sub-component of #gnomon-contracts (content-palette:v1: the content swatches, the one OKLab distance check and the renderer resolver, Dimensions S1.2); spec has no node" },
     { "symbol": "#contract-secret-rules", "reason": "contract sub-component of #gnomon-contracts (the one secret pattern table, used by #loop-check's redactor and the dimension write validator, Dimensions S1.2 ruling O4); spec has no node" },
+    { "symbol": "#contract-taint-consequence", "reason": "contract sub-component of #gnomon-contracts; spec has no node (Luna 8.2.5 S6: the one taint consequence wording, shared by #supervisor and #gui)" },
     { "symbol": "#contract-voice-modes", "reason": "contract sub-component of #gnomon-contracts; spec has no node (serves #gnomon-voice, #send-word-matcher, #voice-origin; TD-2026-10-21-514, TD-2026-10-23-939)" },
     { "symbol": "#gnomon-mod-sdk", "reason": "package-level component of @a-company/gnomon-mod-sdk (spec §18 names the package; Appendix A has no node)" },
     { "symbol": "#gnomon-voice-io", "reason": "the darwin audio I/O binary under packages/gnomon-voice (TD-2026-10-19-298, slice V2b): a sub-component of the spec node #gnomon-voice (declared in packages/gnomon-voice/.purpose); spec has no node for the binary" },
