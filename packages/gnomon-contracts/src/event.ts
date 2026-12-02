@@ -71,7 +71,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals', '8.2.5:auto-work'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -879,6 +879,19 @@ export const WORK_CHECK_REASONS = ['bad-input', 'not-a-root', 'home-root', 'unav
 export type WorkCheckReason = (typeof WORK_CHECK_REASONS)[number];
 /** work.check{ms}: the run's wall time, at most this (the kernel's limit is 15 min; the cap leaves room). */
 export const WORK_CHECK_MS_MAX = 24 * 60 * 60_000;
+/**
+ * Why auto-work is not offered (CLOSED, 8.2.5:auto-work, arky-825 §2): the machine reasons (status.autoWork.why, absent
+ * when available) come first, then the per-session ones (status.runModes.sessions[].autoWorkOff, null when offered).
+ *   platform         not darwin (the work-check profile is darwin-only)
+ *   macos-version    darwin below the work-check floor
+ *   sip              System Integrity Protection is off, so the sandbox can't be trusted
+ *   no-sandbox-exec  /usr/bin/sandbox-exec is missing
+ *   home-root        the session's folder is the home folder, above it, or the filesystem root (realpath, case-folded)
+ *   level            the session's ceiling stops below auto-work
+ * A client that meets a reason it does not know hides the offer (fail safe), never offers it.
+ */
+export const AUTO_WORK_OFF_REASONS = ['platform', 'macos-version', 'sip', 'no-sandbox-exec', 'home-root', 'level'] as const;
+export type AutoWorkOffReason = (typeof AUTO_WORK_OFF_REASONS)[number];
 /**
  * wrapper.identity{why} (CLOSED, 8.2.4:approvals, T-2026-11-30-001): why the helper did not verify the wrapper.
  *   no-channel           no inherited channel (fd 3 absent: not a wrapper launch, or not a socket)
