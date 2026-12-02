@@ -28,7 +28,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AutoWorkOffReason } from '@a-company/gnomon-contracts';
@@ -39,6 +39,7 @@ import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../gi
 import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
+import { clearViteTemp } from '../../platform/darwin/work-check-vite-temp.js';
 import { darwinFloor } from './session.js';
 import { LOOP_CHECK_CREDENTIAL_STORES } from './loop-check.js';
 import { assertNoProtectedGrant, nodeRuntimeDirs, type ChildLaunchPlan } from './transport.js';
@@ -139,7 +140,48 @@ export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
    * realpath), `toolchainIn` (each caller toolchain entry → its realpath) and `grants` (every read+exec dir the profile
    * names, each must still realpath to itself).
    */
-  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string }>;
+  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string; viteTempParent?: string }>;
+  /**
+   * v4 (Aegis 825 must-fix A): removes the pinned `<nearest node_modules>/.vite-temp` without following a link (true
+   * when it is gone). runWorkCheck calls it before the spawn (refusing when it fails) and when the run ends. Absent when
+   * the plan has no carve-out.
+   */
+  clearViteTemp?: () => boolean;
+}
+
+/**
+ * v4 (Aegis 825 must-fix A): the run's NEAREST node_modules, the one vite writes its `.vite-temp` under: from the cwd up,
+ * while inside a root, the first `node_modules` that stats as a directory (vite's own walk). It must be a real dir (not
+ * a link) that realpaths to itself; a link there (vite would use it) or anything else answers null: no carve-out.
+ */
+export function workCheckNearestNodeModules(cwdReal: string, rootsReal: readonly string[]): string | null {
+  for (let d = cwdReal; rootsReal.some((r) => within(d, r)); d = path.dirname(d)) {
+    const nm = path.join(d, 'node_modules');
+    let st;
+    try {
+      st = lstatSync(nm);
+    } catch {
+      if (d === path.dirname(d)) break;
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      let target;
+      try {
+        target = statSync(nm);
+      } catch {
+        target = null;
+      }
+      if (target?.isDirectory()) return null;
+    } else if (st.isDirectory()) {
+      try {
+        return realpathSync.native(nm) === nm ? nm : null;
+      } catch {
+        return null;
+      }
+    }
+    if (d === path.dirname(d)) break;
+  }
+  return null;
 }
 
 /** 8.2.5 (Aegis 825 §2): what a cargo plan pinned (re-checked before the spawn). */
@@ -365,10 +407,12 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   assertNoProtectedGrant([...cargoRead, ...cargoLiteral], [userHome, homeReal, ...cargoSecrets], [keys, homeReal, ...creds]);
   // Aegis 825 §2 (every family): a root holding a Cargo.toml gets its target dirs write-denied
   const cargoTargetRootsReal = rootsReal.filter((r) => workCheckRootHoldsCargo(r));
+  // v4 (Aegis 825 must-fix A): the carve-out names only the run's nearest node_modules (pinned; none: no carve-out)
+  const viteTempParent = workCheckNearestNodeModules(cwdReal, rootsReal) ?? undefined;
   for (const e of [argv0Real, nodeReal]) for (const f of [homeReal, ...lastDeny]) if (within(e, f)) refuse(`the work-check profile would exec ${e}, inside ${f}`, { exec: e });
   let profile = '';
   try {
-    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: [...lastDeny, ...cargoSecrets], execDenyReal: WORK_CHECK_EXEC_DENY.map(real), readReal: cargoRead, readLiteralReal: [...new Set(cargoLiteral)], cargoTargetRootsReal, execReal: cargo ? [path.join(cacheReal!, WORK_CHECK_CARGO_TARGET)] : [] });
+    profile = workCheckProfileSbpl({ nodeReal, rootsReal, privateReal, ...(cacheReal ? { cacheReal } : {}), toolchainReal, homeReal, denyWrite: i.denyWrite ?? [], lastDenyReal: [...lastDeny, ...cargoSecrets], execDenyReal: WORK_CHECK_EXEC_DENY.map(real), readReal: cargoRead, readLiteralReal: [...new Set(cargoLiteral)], cargoTargetRootsReal, execReal: cargo ? [path.join(cacheReal!, WORK_CHECK_CARGO_TARGET)] : [], ...(viteTempParent ? { viteTempParentReal: viteTempParent } : {}) });
   } catch (err) {
     if (err instanceof WorkCheckSbplError) refuse(err.message);
     throw err;
@@ -395,7 +439,8 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     sandbox: 'full',
     profile,
     profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
-    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]), ...(cargo ? { cargo: Object.freeze(cargo) } : {}), ...(viaPin ? { execVia: viaPin } : {}) }),
+    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]), ...(cargo ? { cargo: Object.freeze(cargo) } : {}), ...(viaPin ? { execVia: viaPin } : {}), ...(viteTempParent ? { viteTempParent } : {}) }),
+    ...(viteTempParent ? { clearViteTemp: () => clearViteTemp(viteTempParent) } : {}),
   };
 }
 
@@ -610,6 +655,8 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
   const platform = o.platform ?? process.platform;
   if (!WORK_CHECK_BACKENDS[platform]) refuse(`no work-check sandbox profile on ${platform} (auto-work is macOS-only in 8.2.4)`, { platform });
   const dir = makeWorkCheckDir(i.home, i.sessionShort, i.index);
+  // v4 (Aegis 825 must-fix A): set once the plan pinned a .vite-temp parent; the finally clears it again
+  let viteTempEnd: (() => void) | undefined;
   try {
     const { sessionShort: _s, index: _n, timeoutMs, outputMax, ...launch } = i;
     const checkCache = makeWorkCheckCache(i.home, i.sessionShort);
@@ -631,8 +678,20 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const c = plan.pinned.cargo;
     const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome) || (c.developerDir !== undefined && workCheckDeveloperDir(plan.pinned.roots, realpathSync.native(i.userHome ?? homedir()), i.cargo!.linker, c.developerDir).dir !== c.developerDir));
     const viaMoved = plan.pinned.execVia !== undefined && (moved(plan.pinned.execVia, plan.pinned.argv0) || !lstatSync(plan.pinned.execVia).isSymbolicLink());
-    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved || cargoMoved || viaMoved) {
+    // v4: the nearest node_modules is still the pinned one (a real dir that realpaths to itself), or still none
+    const vp = plan.pinned.viteTempParent;
+    const viteMoved = (workCheckNearestNodeModules(plan.pinned.cwd, plan.pinned.roots) ?? undefined) !== vp;
+    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved || cargoMoved || viaMoved || viteMoved) {
       refuse('a work-check path moved between the plan and the spawn');
+    }
+    // v4: the run starts with no .vite-temp (nothing a run or anyone left is there); it is removed again at the end
+    if (vp !== undefined && plan.clearViteTemp) {
+      const clear = plan.clearViteTemp;
+      viteTempEnd = () => {
+        // only while the pinned node_modules is still that real dir (a run may have moved an ancestor away)
+        if (realOf(vp) === vp) clear();
+      };
+      if (!clear()) refuse(`could not remove ${path.join(vp, '.vite-temp')} before the run`);
     }
     const t0 = Date.now();
     const runOpts = { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS };
@@ -640,6 +699,20 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const max = outputMax ?? WORK_CHECK_OUTPUT_MAX;
     return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash };
   } finally {
+    try {
+      viteTempEnd?.();
+    } catch {
+      /* the next run's pre-spawn clear refuses if anything is left */
+    }
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** realpath, or null (the run-end .vite-temp check). */
+function realOf(p: string): string | null {
+  try {
+    return lstatSync(p).isDirectory() ? realpathSync.native(p) : null;
+  } catch {
+    return null;
   }
 }

@@ -13,9 +13,10 @@ import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.j
 import { rootAboveHome, WORK_CHECK_BACKENDS, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { developerDirShapeOk, workCheckDeveloperDir } from '../src/platform/darwin/work-check-linker.js';
-import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckCargoTargetRegex, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
+import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckCargoTargetRegex, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempNodeModulesRegex, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const UH = '/Users/u';
+const NM = '/Users/u/code/app/node_modules';
 const HOME = '/Users/u/.gnomon';
 const ROOT = '/Users/u/code/app';
 const input = (over: Partial<Parameters<typeof workCheckProfileSbpl>[0]> = {}): Parameters<typeof workCheckProfileSbpl>[0] => ({
@@ -27,6 +28,7 @@ const input = (over: Partial<Parameters<typeof workCheckProfileSbpl>[0]> = {}): 
   homeReal: HOME,
   denyWrite: [{ path: `${ROOT}/.git/hooks`, match: 'subpath', class: 'git' }, { path: ROOT, match: 'steering', class: 'settings' }, { path: '/Users/u/.claude', match: 'subpath', class: 'settings' }] as PolicyPath[],
   lastDenyReal: workCheckLastDenyPaths(UH, HOME),
+  viteTempParentReal: NM,
   ...over,
 });
 const lines = (s: string): string[] => s.split('\n').filter(Boolean);
@@ -67,20 +69,22 @@ describe('#work-check SBPL (pure)', () => {
     for (const l of ls.slice(linkAllow + 1)) if (/^\(allow [^)]*file-link/.test(l)) expect(l).not.toContain(ROOT);
   });
 
-  it('v2 (Aegis 825 §1): node_modules deny, then the .vite-temp carve-out and its symlink deny, then every other gate-class regex and denyWrite AGAIN', () => {
-    expect(WORK_CHECK_PROFILE_VERSION).toBe(3);
+  it('v4 (Aegis 825 §1, must-fix A): node_modules deny, then the nearest .vite-temp carve-out, its node_modules re-deny and the symlink deny, then every other gate-class regex and denyWrite AGAIN', () => {
+    expect(WORK_CHECK_PROFILE_VERSION).toBe(4);
     const text = workCheckProfileSbpl(input());
-    expect(text.split('\n')[0]).toContain('work-check profile v3');
+    expect(text.split('\n')[0]).toContain('work-check profile v4');
     const ls = lines(text);
     const nm = idx(ls, (l) => l === `(deny file-write* file-link (regex #"${workCheckNodeModulesRegex(ROOT)}"))`);
-    const carve = idx(ls, (l) => l === `(allow file-write* (regex #"${workCheckViteTempRegex(ROOT)}"))`);
+    const carve = idx(ls, (l) => l === `(allow file-write* (regex #"${workCheckViteTempRegex(NM)}"))`);
+    const vnm = idx(ls, (l) => l === `(deny file-write* file-link (regex #"${workCheckViteTempNodeModulesRegex(NM)}"))`);
     const sym = idx(ls, (l) => l === `(deny file-write-create (require-all (vnode-type SYMLINK) (regex #"${workCheckViteTempSymlinkRegex(ROOT)}")))`);
     const gate = idx(ls, (l) => l.startsWith('(deny file-write* file-link') && l.includes('[Pp][Aa][Cc][Kk]'));
     const session = (from: number) => ls.findIndex((l, k) => k > from && l.startsWith('(deny file-write* file-link') && l.includes(`(subpath "${ROOT}/.git/hooks")`));
     expect(nm).toBeGreaterThan(0);
     expect(session(0)).toBeLessThan(nm);
     expect(carve).toBe(nm + 1);
-    expect(sym).toBe(carve + 1);
+    expect(vnm).toBe(carve + 1);
+    expect(sym).toBe(vnm + 1);
     expect(gate).toBe(sym + 1);
     expect(session(gate)).toBe(gate + 1);
     // the carve-out is file-write* only: no file-link allow names it, and it is the ONLY root write allow after the root allow
@@ -94,7 +98,7 @@ describe('#work-check SBPL (pure)', () => {
     expect(ls[gate]).not.toContain('[Nn][Oo][Dd][Ee]_[Mm][Oo][Dd][Uu][Ll][Ee][Ss]');
   });
 
-  it('v2: the rendered rules, applied in order (last match wins), write-allow only .vite-temp and its direct children', () => {
+  it('v4: the rendered rules, applied in order (last match wins), write-allow only the NEAREST .vite-temp and its direct children', () => {
     // a tiny evaluator over the rendered write rules inside the root: the root allow first, then each later rule in order
     const ls = lines(workCheckProfileSbpl(input()));
     const rootAllow = idx(ls, (l) => l.startsWith('(allow file-write*') && l.includes(`(subpath "${ROOT}")`));
@@ -109,8 +113,11 @@ describe('#work-check SBPL (pure)', () => {
       for (const r of rules) if (r.tests.some((t) => t(p))) ok = r.allow;
       return ok;
     };
-    for (const rel of ['node_modules/.vite-temp', 'node_modules/.vite-temp/vitest.config.ts.timestamp-1733-9f3a.mjs', 'packages/x/node_modules/.vite-temp/vite.config.mts.timestamp-1-a.mjs', 'src/index.ts']) expect(writable(rel), rel).toBe(true);
+    for (const rel of ['node_modules/.vite-temp', 'node_modules/.vite-temp/vitest.config.ts.timestamp-1733-9f3a.mjs', 'src/index.ts']) expect(writable(rel), rel).toBe(true);
     for (const rel of [
+      // v4 (must-fix A): a nested node_modules that is not the run's nearest; .vite-temp/node_modules (bare-specifier lookup)
+      'packages/x/node_modules/.vite-temp/vite.config.mts.timestamp-1-a.mjs', 'packages/x/node_modules/.vite-temp',
+      'node_modules/.vite-temp/node_modules', 'node_modules/.vite-temp/node_modules/x/index.js', 'node_modules/.vite-temp/Node_Modules', 'node_modules/.vite-temp/node_modules.',
       'node_modules/.vite-temp/a/b', 'node_modules/.vite/deps/x.js', 'node_modules/.vite', 'node_modules/.vite/vitest/results.json', 'node_modules/x/index.js', 'node_modules/.bin/vitest',
       'Node_Modules/.vite-temp/x', 'node_modules/.VITE-TEMP/x', 'node_modules/x/.vite-temp/y',
       // Aegis: `(.*/)?` must not re-open a gate dir or a gate-class name inside the carve-out
@@ -121,6 +128,19 @@ describe('#work-check SBPL (pure)', () => {
     // the vite temp bundle's name is not a test config to the gate-class rule (Aegis: positive)
     expect(gateClassPathRule('vitest.config.ts.timestamp-1733161234567-9f3ab2c1d.mjs')).toBeNull();
     expect(gateClassPathRule('vite.config.mts.timestamp-1733161234567-0a.mjs')).toBeNull();
+  });
+
+  it('v4 (must-fix A): with no nearest node_modules there is no carve-out at all; the parent must be a node_modules inside a root', () => {
+    const none = workCheckProfileSbpl(input({ viteTempParentReal: undefined }));
+    expect(none).not.toMatch(/\(allow file-write\* \(regex/);
+    expect(none).not.toContain('.vite-temp(/[^/]+)?$');
+    expect(() => workCheckProfileSbpl(input({ viteTempParentReal: '/Users/u/code/other/node_modules' }))).toThrow(WorkCheckSbplError);
+    expect(() => workCheckProfileSbpl(input({ viteTempParentReal: `${ROOT}/lib` }))).toThrow(WorkCheckSbplError);
+    expect(() => workCheckProfileSbpl(input({ viteTempParentReal: ROOT }))).toThrow(WorkCheckSbplError);
+    // the carve-out regex is anchored to that one dir: nothing above, below or beside it
+    const r = new RegExp(workCheckViteTempRegex(NM));
+    for (const p of [`${NM}/.vite-temp`, `${NM}/.vite-temp/x.mjs`]) expect(r.test(p), p).toBe(true);
+    for (const p of [`${NM}/.vite-temp/a/b`, `${ROOT}/pkg/node_modules/.vite-temp/x`, `${ROOT}/node_modules/node_modules/.vite-temp/x`, `/x${NM}/.vite-temp/x`]) expect(r.test(p), p).toBe(false);
   });
 
   it('v3 (Aegis 825 §2): cargo reads are read-only subpaths and literals; the secrets are denied last; a Cargo root gets its target dirs write-denied', () => {

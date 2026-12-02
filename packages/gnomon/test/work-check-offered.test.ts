@@ -1,6 +1,6 @@
 /**
  * 8.2.5 (arky-825 §1): AUTO_WORK_OFFERED claims only what the measurement passed. The probe
- * probes/p-work-check-families runs the BUILT kernel (classifyAutoWork + runWorkCheck, profile v2) and records
+ * probes/p-work-check-families runs the BUILT kernel (classifyAutoWork + runWorkCheck, profile v4) and records
  * evidence.passes; every offered npx tool and family must have passed there, under the profile version the kernel ships.
  * Pure: reads a committed JSON file, runs on every OS.
  */
@@ -38,7 +38,9 @@ describe('AUTO_WORK_OFFERED ⊆ the measured passes', () => {
     }
   });
   it('the carve-out negatives were all refused in the same run', () => {
-    for (const k of ['vite_temp_depth2', 'claude_commands_vite_temp', 'git_vite_temp', 'vite_deps_write', 'node_modules_pkg_write', 'rename_dir_onto_vite_deps', 'rename_symlink_onto_vite_temp', 'rename_symlink_onto_vite_temp_child', 'symlink_as_vite_temp', 'symlink_in_vite_temp', 'hardlink_root_into_vite_temp', 'hardlink_vite_temp_out_to_root', 'tcp_localhost_listener', 'tcp_1_1_1_1_443']) {
+    for (const k of ['vite_temp_depth2', 'claude_commands_vite_temp', 'git_vite_temp', 'vite_deps_write', 'node_modules_pkg_write', 'rename_dir_onto_vite_deps', 'rename_symlink_onto_vite_temp', 'rename_symlink_onto_vite_temp_child', 'symlink_as_vite_temp', 'symlink_in_vite_temp', 'hardlink_root_into_vite_temp', 'hardlink_vite_temp_out_to_root', 'tcp_localhost_listener', 'tcp_1_1_1_1_443',
+      // v4 (Aegis 825 must-fix A): the nearest node_modules only, .vite-temp/node_modules denied, planted trees cleared at run end
+      'nested_non_nearest_vite_temp_write', 'nested_non_nearest_vite_temp_rename_onto', 'vite_temp_node_modules_mkdir', 'rename_populated_onto_vite_temp_node_modules', 'rename_populated_onto_vite_temp_child', 'rename_populated_onto_absent_vite_temp', 'rename_vite_temp_away_and_back']) {
       expect(r.evidence.claims.refused[k], k).toBe(true);
     }
   });

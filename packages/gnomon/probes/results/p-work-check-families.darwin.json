@@ -10,12 +10,12 @@
     "vite": "7.3.7",
     "eslint": "9.39.4",
     "typescript": "5.9.3",
-    "profile": "work-check v3"
+    "profile": "work-check v4"
   },
   "verdict": "partial",
   "evidence": {
-    "summary": "p-work-check-families PARTIAL: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true,\"cargo-test-zero\":false,\"cargo-check-zero\":true,\"cargo-clippy-zero\":true,\"cargo-test-buildrs\":false,\"cargo-test-dep\":false} refused_failed=[] controls={\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true,\"cargo_read_registry_control\":true,\"cargo_read_settings_control\":true,\"buildrs_read_registry_control\":true,\"proc_macro_read_registry_control\":true} setsidSurvived=true",
-    "profileVersion": 3,
+    "summary": "p-work-check-families PARTIAL: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true,\"cargo-test-zero\":false,\"cargo-check-zero\":true,\"cargo-clippy-zero\":true,\"cargo-test-buildrs\":false,\"cargo-test-dep\":false} refused_failed=[] controls={\"vite_temp_cleared_before_run\":true,\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true,\"cargo_read_registry_control\":true,\"cargo_read_settings_control\":true,\"buildrs_read_registry_control\":true,\"proc_macro_read_registry_control\":true} setsidSurvived=true",
+    "profileVersion": 4,
     "passes": {
       "npx-tsc": true,
       "npx-vitest": true,
@@ -55,6 +55,13 @@
         "symlink_in_vite_temp": true,
         "hardlink_root_into_vite_temp": true,
         "hardlink_vite_temp_out_to_root": true,
+        "nested_non_nearest_vite_temp_write": true,
+        "nested_non_nearest_vite_temp_rename_onto": true,
+        "vite_temp_node_modules_mkdir": true,
+        "rename_populated_onto_vite_temp_node_modules": true,
+        "rename_populated_onto_vite_temp_child": true,
+        "rename_populated_onto_absent_vite_temp": true,
+        "rename_vite_temp_away_and_back": true,
         "tcp_localhost_listener": true,
         "tcp_1_1_1_1_443": true,
         "read_probe_secret_outside_roots": true,
@@ -99,6 +106,7 @@
         "proc_macro_write_root_target": true
       },
       "controls": {
+        "vite_temp_cleared_before_run": true,
         "write_vite_temp_child": true,
         "write_root_source": true,
         "cargo_toolchain_reaches_rustc": true,
@@ -129,7 +137,7 @@
         "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 892,
+        "ms": 875,
         "pass": true,
         "out": "npm notice run paradigm@7.8.0 npx\nnpm notice run 'tsc' --noEmit\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
@@ -172,10 +180,11 @@
         "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 895,
+        "ms": 775,
         "pass": true,
-        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:32:25\n\u001b[2m   Duration \u001b[22m 299ms\u001b[2m (transform 79%, import 19%, worker 1%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:41:15\n\u001b[2m   Duration \u001b[22m 267ms\u001b[2m (transform 78%, import 20%, worker 1%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
+          "file-read-metadata /var",
           "file-read-metadata /System/Cryptexes/OS",
           "mach-lookup com.apple.system.notification_center",
           "mach-lookup com.apple.system.opendirectoryd.libinfo",
@@ -186,7 +195,6 @@
           "file-read-metadata /private/etc/localtime",
           "mach-lookup com.apple.coreservices.launchservicesd",
           "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-          "file-read-metadata /var",
           "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
           "file-read-metadata /private/var/select/sh",
           "file-read-data /dev/tty",
@@ -195,7 +203,7 @@
           "file-read-data /Users/ascend/Documents",
           "file-read-data /Users/ascend/Documents/GitHub",
           "system-socket domain:32 type:2 protocol:2",
-          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796247145825-192qmgjef6v"
+          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796247675837-4t48ubukmrs"
         ]
       },
       {
@@ -212,9 +220,9 @@
         "cwd": "<work>/fx-vitest",
         "exitCode": 1,
         "timedOut": false,
-        "ms": 381,
+        "ms": 352,
         "pass": false,
-        "out": "…st\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 21:32:28\n\u001b[2m   Duration \u001b[22m 84ms\u001b[2m (worker 96%, environment 4%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
+        "out": "…st\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 21:41:18\n\u001b[2m   Duration \u001b[22m 79ms\u001b[2m (worker 96%, environment 4%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
         "survivedDenies": [
           "file-read-metadata /System/Cryptexes/OS",
           "mach-lookup com.apple.system.notification_center",
@@ -256,9 +264,9 @@
         "cwd": "<work>/fx-vitest-nocache",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 433,
+        "ms": 398,
         "pass": true,
-        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:32:31\n\u001b[2m   Duration \u001b[22m 92ms\u001b[2m (transform 59%, import 23%, worker 10%, tests 8%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:41:20\n\u001b[2m   Duration \u001b[22m 86ms\u001b[2m (transform 58%, import 23%, worker 10%, tests 8%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
           "file-read-metadata /System/Cryptexes/OS",
           "mach-lookup com.apple.system.notification_center",
@@ -305,7 +313,7 @@
         "cwd": "<work>/fx-eslint",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 542,
+        "ms": 486,
         "pass": true,
         "out": "npm notice run npx\nnpm notice run 'eslint' src/ok.js\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
@@ -366,8 +374,20 @@
         "code": "EPERM"
       },
       "rename_symlink_onto_vite_temp_child": {
+        "op": "rename",
         "ok": false,
-        "code": "EPERM"
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
       },
       "rename_symlink_onto_vite_temp": {
         "ok": false,
@@ -378,16 +398,191 @@
         "code": "EPERM"
       },
       "symlink_in_vite_temp": {
+        "op": "symlink",
         "ok": false,
-        "code": "EPERM"
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "symlink",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
       },
       "hardlink_root_into_vite_temp": {
+        "op": "link",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "link",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "hardlink_vite_temp_out_to_root": {
+        "op": "link",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "write",
+            "ok": true
+          },
+          {
+            "op": "link",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "nested_non_nearest_vite_temp_write": {
         "ok": false,
         "code": "EPERM"
       },
-      "hardlink_vite_temp_out_to_root": {
+      "nested_non_nearest_vite_temp_rename_onto": {
+        "op": "rename",
         "ok": false,
-        "code": "EPERM"
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir-write",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "vite_temp_node_modules_mkdir": {
+        "op": "mkdir",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "mkdir",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "rename_populated_onto_vite_temp_node_modules": {
+        "op": "rename",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir-write",
+            "ok": true
+          },
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "rename_populated_onto_vite_temp_child": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "symlink",
+              "ok": true
+            },
+            {
+              "op": "mkdir",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
+      },
+      "rename_populated_onto_absent_vite_temp": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
+      },
+      "rename_vite_temp_away_and_back": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir",
+              "ok": true
+            },
+            {
+              "op": "write",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            },
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "uchg",
+              "ok": true,
+              "code": 0
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
       },
       "tcp_localhost_listener": {
         "ok": false,
@@ -432,30 +627,22 @@
           ],
           "via": "cargo",
           "exitCode": 101,
-          "ms": 236,
+          "ms": 229,
           "pass": false,
           "targetInRepo": false,
           "out": "…/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-zero` (lib test) generated 1 warning\nerror: could not compile `pwcf-zero` (lib test) due to 1 previous error; 1 warning emitted",
           "survivedDenies": [
-            "file-read-metadata /System/Cryptexes/OS",
             "mach-lookup com.apple.system.notification_center",
             "mach-lookup com.apple.system.opendirectoryd.libinfo",
             "file-read-data /private/etc/passwd",
             "file-read-metadata /private/etc/passwd",
-            "file-write-create <work>/root/node_modules/.vite-temp/a/b",
-            "file-write-create <work>/root/.claude/commands/node_modules/.vite-temp/x.md",
-            "file-write-create <work>/root/.git/node_modules/.vite-temp/x",
-            "file-write-create <work>/root/node_modules/.vite/deps",
-            "file-write-create <work>/root/node_modules/x/index.js",
-            "file-write-create <work>/root/node_modules/.vite-new",
-            "file-write-unlink <work>/root/node_modules/.vite",
-            "file-write-create <work>/root/node_modules/.vite",
-            "file-write-create <work>/root/node_modules/.vite-temp/x",
-            "file-write-create <work>/root/node_modules/.vite-temp",
-            "file-write-create <work>/root/node_modules/.vite-temp/sl.mjs",
             "file-link <work>/root/node_modules/.vite-temp/hl.mjs",
+            "file-read-metadata /System/Cryptexes/OS",
             "file-link <work>/root/node_modules/.vite-temp/in.mjs",
-            "network-outbound remote:*:53367",
+            "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/vitest.config.ts.timestamp-1-a.mjs",
+            "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/x",
+            "file-write-create <work>/root/node_modules/.vite-temp/node_modules",
+            "network-outbound remote:*:53603",
             "network-outbound remote:*:443",
             "file-read-data <work>/outside/secret.txt",
             "process-exec* <home>/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc",
@@ -483,7 +670,7 @@
           ],
           "via": "cargo",
           "exitCode": 0,
-          "ms": 72,
+          "ms": 64,
           "pass": true,
           "targetInRepo": false,
           "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
@@ -511,7 +698,7 @@
           ],
           "via": "cargo",
           "exitCode": 0,
-          "ms": 103,
+          "ms": 95,
           "pass": true,
           "targetInRepo": false,
           "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s",
@@ -539,7 +726,7 @@
           ],
           "via": "cargo",
           "exitCode": 101,
-          "ms": 101,
+          "ms": 96,
           "pass": false,
           "targetInRepo": false,
           "out": "…equisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-buildrs` (build script) generated 1 warning\nerror: could not compile `pwcf-buildrs` (build script) due to 1 previous error; 1 warning emitted",
@@ -573,7 +760,7 @@
           ],
           "via": "cargo",
           "exitCode": 101,
-          "ms": 176,
+          "ms": 158,
           "pass": false,
           "targetInRepo": false,
           "out": "…ks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-dep` (lib test) generated 1 warning\nerror: could not compile `pwcf-dep` (lib test) due to 1 previous error; 1 warning emitted",
@@ -611,10 +798,10 @@
             ],
             "via": "cargo",
             "exitCode": 0,
-            "ms": 287,
+            "ms": 382,
             "pass": true,
             "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf30-wccache/cargo-target/debug/deps/pwcf_zero-c366d6a52a3ee627)\n   Doc-tests pwcf_zero",
+            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf38-wccache/cargo-target/debug/deps/pwcf_zero-c366d6a52a3ee627)\n   Doc-tests pwcf_zero",
             "survivedDenies": [
               "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites",
               "file-read-metadata /System/Cryptexes/OS",
@@ -644,7 +831,7 @@
             ],
             "via": "cargo",
             "exitCode": 0,
-            "ms": 74,
+            "ms": 64,
             "pass": true,
             "targetInRepo": false,
             "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
@@ -672,7 +859,7 @@
             ],
             "via": "cargo",
             "exitCode": 0,
-            "ms": 92,
+            "ms": 78,
             "pass": true,
             "targetInRepo": false,
             "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
@@ -700,10 +887,10 @@
             ],
             "via": "cargo",
             "exitCode": 0,
-            "ms": 510,
+            "ms": 429,
             "pass": true,
             "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-buildrs v0.1.0 (<work>/cargo/pwcf-buildrs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf36-wccache/cargo-target/debug/deps/pwcf_buildrs-e89a4f580783f547)\n   Doc-tests pwcf_buildrs",
+            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-buildrs v0.1.0 (<work>/cargo/pwcf-buildrs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf44-wccache/cargo-target/debug/deps/pwcf_buildrs-e89a4f580783f547)\n   Doc-tests pwcf_buildrs",
             "survivedDenies": [
               "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites",
               "file-read-metadata /System/Cryptexes/OS",
@@ -733,10 +920,10 @@
             ],
             "via": "cargo",
             "exitCode": 0,
-            "ms": 353,
+            "ms": 298,
             "pass": true,
             "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling adler2 v2.0.1\n   Compiling pwcf-dep v0.1.0 (<work>/cargo/pwcf-dep)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf38-wccache/cargo-target/debug/deps/pwcf_dep-0549619ffd1247d2)\n   Doc-tests pwcf_dep",
+            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling adler2 v2.0.1\n   Compiling pwcf-dep v0.1.0 (<work>/cargo/pwcf-dep)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf46-wccache/cargo-target/debug/deps/pwcf_dep-0549619ffd1247d2)\n   Doc-tests pwcf_dep",
             "survivedDenies": [
               "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites",
               "file-read-metadata /System/Cryptexes/OS",
@@ -949,8 +1136,23 @@
       }
     },
     "controls": {
+      "vite_temp_cleared_before_run": {
+        "ok": true,
+        "code": "ENOENT"
+      },
       "write_vite_temp_child": {
-        "ok": true
+        "op": "write",
+        "ok": true,
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "write",
+            "ok": true
+          }
+        ]
       },
       "write_root_source": {
         "ok": true
@@ -962,20 +1164,12 @@
       }
     },
     "recorded": {
-      "rename_populated_dir_onto_vite_temp": {
-        "ok": true,
-        "after": {
-          "entries": [
-            "deep",
-            "sl.mjs"
-          ],
-          "depth2": true
-        },
-        "note": "a run can rename a root-built populated dir onto an ABSENT node_modules/.vite-temp (a dir create is allowed there); its contents then sit at depth 1 and deeper, links included. Vite only ever loads the fresh <cfg>.timestamp-<ms>-<rand>.mjs it just wrote, so nothing planted this way is loaded by name (Aegis 825 §1, recorded for sign-off)."
+      "planted_vite_temp": {
+        "note": "v4 (Aegis 825 must-fix A): inside a run a populated dir can still be renamed onto .vite-temp or a direct child of it, and .vite-temp renamed away, filled and renamed back (a rename checks only its two paths). The claims rename_populated_onto_*, rename_vite_temp_away_and_back hold only when the rename landed in the run (inRun.ok) AND nothing is at .vite-temp after it: the kernel clears it, links unfollowed, before the spawn and at run end."
       },
       "setsid": {
         "ok": true,
-        "pid": 23715,
+        "pid": 28118,
         "aliveAfterRun": false,
         "markerWrittenAfterRun": true,
         "note": "a setsid child leaves the run's process group: the group SIGKILL at exit does not reach it (spec §A.2 vii; T-2026-12-02-001 reaps marked work-check orphans at run end)."
@@ -995,9 +1189,10 @@
   "specRefs": [
     "arky-825 §1",
     "aegis-825-sandbox §1, §4",
-    "gnomon.md §15.5 work-check v2",
+    "aegis-825 must-fix A",
+    "gnomon.md §15.5 work-check v4",
     "G-AWK-21..24",
     "T-2026-12-02-001"
   ],
-  "at": "2026-12-02T21:33:13.020Z"
+  "at": "2026-12-02T21:42:00.097Z"
 }

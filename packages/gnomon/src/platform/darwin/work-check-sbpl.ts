@@ -16,7 +16,9 @@
  *      node_modules — a contained run cannot change what the next contained run executes. v2 (8.2.5, Aegis 825 §1,
  *      binding order): the node_modules deny, then the ONE carve-out `node_modules/.vite-temp` and its direct children
  *      (exact case, file-write* only, never file-link) with a symlink-create deny on the same names, then every other
- *      gate-class dir and file regex and the session denyWrite AGAIN;
+ *      gate-class dir and file regex and the session denyWrite AGAIN; v4 (8.2.5 B3, Aegis 825 must-fix A): the carve-out
+ *      names ONLY the run's nearest node_modules (the kernel computes it from the cwd, realpaths, lstat-checks and pins
+ *      it; none: no carve-out), and `.vite-temp/node_modules` (any case) is re-denied right after it;
  *   3. exec denies: the launchers (open, osascript, lsregister, launchctl, shortcuts, automator), the helper (and its
  *      bundle unreadable), git-credential-osxkeychain (any copy, by name; unreadable) and /usr/bin/security;
  *   4. the Gnomon home read+write denied, then ONLY the private dir and the checks' own cache `<x>-wccache` (both inside
@@ -39,7 +41,7 @@ import { GATE_CLASS_NAMES } from '../../kernel/manifest/layers.js';
 import type { PolicyPath } from '../../kernel/manifest/policy.js';
 import { DARWIN_LAUNCHERS, helperDenySbpl, policyPathSbpl, SbplError } from './session-sbpl.js';
 
-export const WORK_CHECK_PROFILE_VERSION = 3;
+export const WORK_CHECK_PROFILE_VERSION = 4;
 
 /** The exec dirs P-B2 measured with (the system's own; the toolchain and the roots are added per run). */
 export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', '/usr/bin', '/usr/sbin', '/usr/libexec']);
@@ -93,6 +95,11 @@ export interface WorkCheckProfileInput {
   execReal?: readonly string[];
   /** v3 (Aegis 825 §2): the roots holding a Cargo.toml: `<root>/…/target/…` write-denied, every family */
   cargoTargetRootsReal?: readonly string[];
+  /**
+   * v4 (Aegis 825 must-fix A): the run's NEAREST node_modules (from the cwd up, inside a root; realpath'd, lstat-checked
+   * a real dir, pinned by the kernel): the only `.vite-temp` the carve-out opens. Absent: no carve-out at all.
+   */
+  viteTempParentReal?: string;
 }
 
 /** Names per gate-class file regex (keeps each SBPL string literal well under the reader's limit). */
@@ -157,14 +164,24 @@ export function workCheckNodeModulesRegex(rootReal: string): string {
 }
 
 /**
- * The v2 carve-out below one root (Aegis 825 §1): `<root>/…/node_modules/.vite-temp` and its direct children, exact
- * case. Write-allowed (file-write* only) right after the node_modules deny; every other gate-class dir and file regex
- * and the session denyWrite are rendered AGAIN after it, so its any-depth prefix can never re-open
- * `.claude/…/node_modules/.vite-temp` or `.git/node_modules/.vite-temp`.
+ * The v4 carve-out (Aegis 825 §1, narrowed by must-fix A): `<nearest node_modules>/.vite-temp` and its direct children,
+ * exact case, for the ONE node_modules the kernel pinned for this run (never any depth: a nested node_modules that is
+ * not the run's nearest stays denied). Write-allowed (file-write* only) right after the node_modules deny; every other
+ * gate-class dir and file regex and the session denyWrite are rendered AGAIN after it.
  */
-export function workCheckViteTempRegex(rootReal: string): string {
-  q(rootReal);
-  return `^${reEscape(rootReal)}/(.*/)?node_modules/${reEscape(WORK_CHECK_VITE_TEMP)}(/[^/]+)?$`;
+export function workCheckViteTempRegex(nodeModulesReal: string): string {
+  q(nodeModulesReal);
+  if (path.posix.basename(nodeModulesReal) !== 'node_modules') throw new WorkCheckSbplError(`not a node_modules dir: ${JSON.stringify(nodeModulesReal)}`);
+  return `^${reEscape(nodeModulesReal)}/${reEscape(WORK_CHECK_VITE_TEMP)}(/[^/]+)?$`;
+}
+
+/**
+ * v4 (Aegis 825 must-fix A): `<nearest node_modules>/.vite-temp/node_modules` (any case, trailing dots and spaces) is
+ * write-denied right after the carve-out: node resolves a bare specifier from `.vite-temp/<cfg>.mjs` there first.
+ */
+export function workCheckViteTempNodeModulesRegex(nodeModulesReal: string): string {
+  q(nodeModulesReal);
+  return `^${reEscape(nodeModulesReal)}/${reEscape(WORK_CHECK_VITE_TEMP)}/${ci('node_modules')}[. ]*(/.*)?$`;
 }
 
 /** Aegis 825 §1: no symlink may be CREATED as `.vite-temp` or a direct child of it (any case: wider than the carve-out). */
@@ -198,6 +215,8 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
   ]);
   const meta = uniq([WORK_CHECK_HOSTS_LINK, ...[...roots, ...own, ...runtime, ...toolchain, WORK_CHECK_HOSTS_FILE, ...(i.readReal ?? []), ...(i.readLiteralReal ?? [])].flatMap(ancestors)]);
   const targetRoots = uniq(i.cargoTargetRootsReal ?? []).filter((t) => roots.includes(t));
+  const viteParent = i.viteTempParentReal;
+  if (viteParent !== undefined && !roots.some((r) => within(viteParent, r) && viteParent !== r)) throw new WorkCheckSbplError(`the .vite-temp parent ${viteParent} is not inside a root`);
   // the session's write denies that lie inside a root (the rest are outside every write allow already)
   let denyWrite: string[];
   try {
@@ -226,11 +245,12 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     `(allow file-link ${[...roots, ...own].map(sub).join(' ')})`,
     // 2. inside the roots: the session's denyWrite, then every gate-class name (the next run's closure stays fixed).
     // v2 order (Aegis 825 §1, binding): the node_modules deny, then the .vite-temp carve-out (file-write* only, never
-    // file-link) and its symlink-create deny, then every OTHER gate-class dir and file regex and the session's
+    // file-link; v4: the run's nearest node_modules only) and its symlink-create deny, then every OTHER gate-class dir and file regex and the session's
     // denyWrite AGAIN, so the carve-out's any-depth prefix re-opens nothing gate-class
     ...(denyWrite.length ? [`(deny file-write* file-link ${denyWrite.join(' ')})`] : []),
     ...roots.map((r) => `(deny file-write* file-link ${rx(workCheckNodeModulesRegex(r))})`),
-    ...roots.map((r) => `(allow file-write* ${rx(workCheckViteTempRegex(r))})`),
+    // v4: the carve-out names only the run's pinned nearest node_modules; .vite-temp/node_modules re-denied right after
+    ...(viteParent !== undefined ? [`(allow file-write* ${rx(workCheckViteTempRegex(viteParent))})`, `(deny file-write* file-link ${rx(workCheckViteTempNodeModulesRegex(viteParent))})`] : []),
     ...roots.map((r) => `(deny file-write-create (require-all (vnode-type SYMLINK) ${rx(workCheckViteTempSymlinkRegex(r))}))`),
     ...roots.map((r) => `(deny file-write* file-link ${workCheckGateClassRegexes(r, WORK_CHECK_EXTRA_DENY_DIRS).map(rx).join(' ')})`),
     // v3 (Aegis 825 §2): a root holding a Cargo.toml: its target dirs (cargo's own is the checks' cache)

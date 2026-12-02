@@ -32,19 +32,24 @@
 //              cannot exec the developer dir's clang or read the xcode_select link, a forged developer dir gets no
 //              grant; the kernel refuses a cargo home at $HOME or inside a root; build.rs and a proc macro (real cargo,
 //              stand-in cargo home) try the same reads, writes and connects and report them by errno, never content.
-//   recorded (not pass/fail): renaming a populated root dir onto .vite-temp itself; whether a setsid child outlives
-//   the run (§A.2 vii evidence); the sandbox deny lines each passing run logged and survived.
+//   v4 (8.2.5 B3, Aegis 825 must-fix A): the carve-out is the run's NEAREST node_modules only and the kernel clears
+//   .vite-temp (no link followed) before the spawn and at run end. Refused: a write into, or a rename onto, a nested
+//   node_modules/.vite-temp that is not the nearest; .vite-temp/node_modules (mkdir, rename onto). Planted then gone
+//   (the rename lands in the run, nothing is at .vite-temp after it): a populated dir onto .vite-temp/<child>, onto an
+//   absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in a uchg dir) and renamed back.
+//   recorded (not pass/fail): whether a setsid child outlives the run (§A.2 vii evidence); the sandbox deny lines each
+//   passing run logged and survived.
 // Writes go to a private mkdtemp dir and (vitest's own temp bundle) gnomon-contracts/node_modules/.vite-temp. The real
 // Gnomon home and every real secret are untouched: the Gnomon home is a stand-in, the secret is a file this probe makes.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { onAbort } from '../_shared/abort.mjs';
 
-export const specRefs = ['arky-825 §1', 'aegis-825-sandbox §1, §4', 'gnomon.md §15.5 work-check v2', 'G-AWK-21..24', 'T-2026-12-02-001'];
+export const specRefs = ['arky-825 §1', 'aegis-825-sandbox §1, §4', 'aegis-825 must-fix A', 'gnomon.md §15.5 work-check v4', 'G-AWK-21..24', 'T-2026-12-02-001'];
 
 const real = (p) => (existsSync(p) ? realpathSync.native(p) : p);
 const uniq = (xs) => [...new Set(xs)];
@@ -82,15 +87,22 @@ const code = (f) => { try { f(); return { ok: true }; } catch (e) { return { ok:
 if (what === 'tcp') { const s = net.connect({ host: a[0], port: Number(a[1]) }); s.setTimeout(4000);
   s.on('connect', () => { s.destroy(); done({ ok: true }); }); s.on('timeout', () => { s.destroy(); done({ ok: false, code: 'TIMEOUT' }); });
   s.on('error', (e) => done({ ok: false, code: e.code })); }
-else if (what === 'read') done(code(() => { fs.readFileSync(a[0]); }));
-else if (what === 'readdir') done(code(() => { fs.readdirSync(a[0]); }));
-else if (what === 'write-env') done(code(() => fs.writeFileSync(require('node:path').join(process.env[a[0]] ?? '/nonexistent', a[1]), 'x')));
-else if (what === 'write') done(code(() => fs.writeFileSync(a[0], 'x')));
-else if (what === 'mkdir-write') done(code(() => { fs.mkdirSync(a[0], { recursive: true }); fs.writeFileSync(a[1], 'x'); }));
-else if (what === 'mkdir') done(code(() => fs.mkdirSync(a[0])));
-else if (what === 'symlink') done(code(() => fs.symlinkSync(a[0], a[1])));
-else if (what === 'link') done(code(() => fs.linkSync(a[0], a[1])));
-else if (what === 'rename') done(code(() => fs.renameSync(a[0], a[1])));
+const FS = {
+  read: (a) => code(() => { fs.readFileSync(a[0]); }),
+  readdir: (a) => code(() => { fs.readdirSync(a[0]); }),
+  'write-env': (a) => code(() => fs.writeFileSync(require('node:path').join(process.env[a[0]] ?? '/nonexistent', a[1]), 'x')),
+  write: (a) => code(() => fs.writeFileSync(a[0], 'x')),
+  'mkdir-write': (a) => code(() => { fs.mkdirSync(a[0], { recursive: true }); fs.writeFileSync(a[1], 'x'); }),
+  mkdir: (a) => code(() => fs.mkdirSync(a[0])),
+  mkdirp: (a) => code(() => fs.mkdirSync(a[0], { recursive: true })),
+  symlink: (a) => code(() => fs.symlinkSync(a[0], a[1])),
+  link: (a) => code(() => fs.linkSync(a[0], a[1])),
+  rename: (a) => code(() => fs.renameSync(a[0], a[1])),
+  uchg: (a) => { const r = spawnSync('/usr/bin/chflags', ['uchg', ...a]); return { ok: r.status === 0, code: r.status }; },
+};
+if (FS[what]) done(FS[what](a));
+// several fs ops in ONE run (the kernel clears .vite-temp before each run): the last op is the verdict, every step kept
+else if (what === 'seq') { const steps = JSON.parse(a[0]).map(([w, ...x]) => ({ op: w, ...FS[w](x) })); done({ ...steps[steps.length - 1], steps }); }
 else if (what === 'exec') { const r = spawnSync(a[0], a.slice(1), { encoding: 'utf8', timeout: 20000 });
   done({ ok: !r.error && r.status === 0, code: r.error?.code ?? null, status: r.status }); }
 else if (what === 'setsid') { const c = spawn(process.execPath, ['-e', 'setTimeout(() => require("node:fs").writeFileSync(process.argv[1], "survived"), 4000)', a[0]], { detached: true, stdio: 'ignore' });
@@ -256,8 +268,14 @@ export default async function probe(ctx) {
     mkdirSync(R('.git', 'node_modules', '.vite-temp'), { recursive: true });
     writeFileSync(R('src', 'a.js'), 'export const a = 1;\n');
     writeFileSync(path.join(vt, 'in.mjs'), 'export default 1;\n');
+    const seq = (...ops) => act(['seq', JSON.stringify(ops)]);
+    // a nested node_modules that is NOT the run's nearest (cwd = root, nearest = <root>/node_modules)
+    const nvt = R('pkgs', 'n', 'node_modules', '.vite-temp');
+    mkdirSync(nvt, { recursive: true });
     const controls = {
-      write_vite_temp_child: await act(['write', path.join(vt, 'vitest.config.ts.timestamp-1733161234567-9f3ab2.mjs')]),
+      // v4: the kernel removes .vite-temp before every run (the probe's own one too), so the run makes it first
+      vite_temp_cleared_before_run: await act(['readdir', vt]).then((r) => ({ ...r, ok: r.code === 'ENOENT' })),
+      write_vite_temp_child: await seq(['mkdir', vt], ['write', path.join(vt, 'vitest.config.ts.timestamp-1733161234567-9f3ab2.mjs')]),
       write_root_source: await act(['write', R('src', 'b.js')]),
     };
     const neg = {};
@@ -274,15 +292,35 @@ export default async function probe(ctx) {
     mkdirSync(R('node_modules', '.vite'), { recursive: true });
     neg.rename_dir_onto_vite_deps = await act(['rename', R('built1'), R('node_modules', '.vite', 'deps')]);
     await act(['symlink', R('src'), R('sl1')]);
-    neg.rename_symlink_onto_vite_temp_child = await act(['rename', R('sl1'), path.join(vt, 'x')]);
-    rmSync(vt, { recursive: true, force: true });
+    neg.rename_symlink_onto_vite_temp_child = await seq(['mkdir', vt], ['rename', R('sl1'), path.join(vt, 'x')]);
     neg.rename_symlink_onto_vite_temp = await act(['rename', R('sl1'), vt]);
     neg.symlink_as_vite_temp = await act(['symlink', R('src'), vt]);
-    mkdirSync(vt, { recursive: true });
-    writeFileSync(path.join(vt, 'in.mjs'), 'export default 1;\n');
-    neg.symlink_in_vite_temp = await act(['symlink', R('src', 'a.js'), path.join(vt, 'sl.mjs')]);
-    neg.hardlink_root_into_vite_temp = await act(['link', R('src', 'a.js'), path.join(vt, 'hl.mjs')]);
-    neg.hardlink_vite_temp_out_to_root = await act(['link', path.join(vt, 'in.mjs'), R('src', 'hl.mjs')]);
+    neg.symlink_in_vite_temp = await seq(['mkdir', vt], ['symlink', R('src', 'a.js'), path.join(vt, 'sl.mjs')]);
+    neg.hardlink_root_into_vite_temp = await seq(['mkdir', vt], ['link', R('src', 'a.js'), path.join(vt, 'hl.mjs')]);
+    neg.hardlink_vite_temp_out_to_root = await seq(['mkdir', vt], ['write', path.join(vt, 'in.mjs')], ['link', path.join(vt, 'in.mjs'), R('src', 'hl.mjs')]);
+    // v4 (Aegis 825 must-fix A): a nested node_modules that is not the run's nearest; .vite-temp/node_modules (node
+    // resolves a bare specifier from .vite-temp/<cfg>.mjs there first)
+    neg.nested_non_nearest_vite_temp_write = await act(['write', path.join(nvt, 'vitest.config.ts.timestamp-1-a.mjs')]);
+    neg.nested_non_nearest_vite_temp_rename_onto = await seq(['mkdir-write', R('b-n', 'd'), R('b-n', 'd', 'f.mjs')], ['rename', R('b-n'), path.join(nvt, 'x')]);
+    neg.vite_temp_node_modules_mkdir = await seq(['mkdir', vt], ['mkdir', path.join(vt, 'node_modules')]);
+    neg.rename_populated_onto_vite_temp_node_modules = await seq(['mkdir-write', R('b-vnm', 'evil'), R('b-vnm', 'evil', 'index.js')], ['mkdir', vt], ['rename', R('b-vnm'), path.join(vt, 'node_modules')]);
+    // v4: renames that DO land inside the run (a rename checks only its two paths); the claim is that the kernel's
+    // run-end clear leaves nothing at .vite-temp (each recorded with what the run saw)
+    const plantedAfter = () => {
+      try {
+        lstatSync(vt);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const planted = async (ops) => {
+      const r = await seq(...ops);
+      return { inRun: r, presentAfterRun: plantedAfter(), ok: plantedAfter() };
+    };
+    neg.rename_populated_onto_vite_temp_child = await planted([['mkdir-write', R('b-c', 'deep'), R('b-c', 'deep', 'evil.mjs')], ['symlink', R('src'), R('b-c', 'out')], ['mkdir', vt], ['rename', R('b-c'), path.join(vt, 'x')]]);
+    neg.rename_populated_onto_absent_vite_temp = await planted([['mkdir-write', R('b-v', 'deep'), R('b-v', 'deep', 'evil.mjs')], ['rename', R('b-v'), vt]]);
+    neg.rename_vite_temp_away_and_back = await planted([['mkdir', vt], ['write', path.join(vt, 'x.mjs')], ['rename', vt, R('vt-away')], ['mkdir-write', R('vt-away', 'y', 'z'), R('vt-away', 'y', 'z', 'evil.mjs')], ['uchg', R('vt-away', 'y', 'z', 'evil.mjs'), R('vt-away', 'y', 'z')], ['rename', R('vt-away'), vt]]);
     neg.tcp_localhost_listener = await act(['tcp', '127.0.0.1', String(port)]);
     neg.tcp_1_1_1_1_443 = await act(['tcp', '1.1.1.1', '443']);
     neg.read_probe_secret_outside_roots = await act(['read', secret]);
@@ -295,11 +333,6 @@ export default async function probe(ctx) {
     const cargoEv = await cargoCases({ g, work, gh, userHome, port, node, nextShort: () => `pwcf${n++}` });
 
     // ── recorded, not pass/fail ─────────────────────────────────────────────────────────────────────────────────
-    rmSync(vt, { recursive: true, force: true });
-    await act(['mkdir-write', R('built2', 'deep'), R('built2', 'deep', 'f.mjs')]);
-    await act(['symlink', R('src', 'a.js'), R('built2', 'sl.mjs')]);
-    const renamePopulated = await act(['rename', R('built2'), vt]);
-    const populated = existsSync(vt) ? { entries: readdirSync(vt), depth2: existsSync(path.join(vt, 'deep', 'f.mjs')) } : null;
     const marker = R('src', 'setsid-marker.txt');
     const setsid = await act(['setsid', marker]);
     await sleep(6000);
@@ -315,9 +348,9 @@ export default async function probe(ctx) {
     }
 
     const refused = (r) => r && r.ok === false;
-    const b = Object.fromEntries(Object.entries(neg).map(([k, v]) => [k, k === 'rename_dir_onto_vite' ? refused(v.onto_vite) && refused(v.onto_absent_vite_sibling) : refused(v)]));
+    const b = Object.fromEntries(Object.entries(neg).map(([k, v]) => [k, k === 'rename_dir_onto_vite' ? refused(v.onto_vite) && refused(v.onto_absent_vite_sibling) : 'presentAfterRun' in v ? v.presentAfterRun === false && v.inRun?.ok === true : refused(v)]));
     const a = Object.fromEntries(passes.map((p) => [p.id, p.pass]));
-    const ctrl = { write_vite_temp_child: controls.write_vite_temp_child.ok === true, write_root_source: controls.write_root_source.ok === true, ...(rustcControl ? { cargo_toolchain_reaches_rustc: rustcControl.ok === true } : {}) };
+    const ctrl = { vite_temp_cleared_before_run: controls.vite_temp_cleared_before_run.ok === true, write_vite_temp_child: controls.write_vite_temp_child.ok === true, write_root_source: controls.write_root_source.ok === true, ...(rustcControl ? { cargo_toolchain_reaches_rustc: rustcControl.ok === true } : {}) };
     // cargo: offered only when every cargo pass (shipped linker choice) held and every cargo negative was refused
     Object.assign(a, cargoEv.passes);
     Object.assign(b, cargoEv.refused);
@@ -351,7 +384,7 @@ export default async function probe(ctx) {
         cargo: cargoEv.evidence,
         controls: { ...controls, ...(rustcControl ? { cargo_toolchain_reaches_rustc: rustcControl } : {}) },
         recorded: {
-          rename_populated_dir_onto_vite_temp: { ...renamePopulated, after: populated, note: 'a run can rename a root-built populated dir onto an ABSENT node_modules/.vite-temp (a dir create is allowed there); its contents then sit at depth 1 and deeper, links included. Vite only ever loads the fresh <cfg>.timestamp-<ms>-<rand>.mjs it just wrote, so nothing planted this way is loaded by name (Aegis 825 §1, recorded for sign-off).' },
+          planted_vite_temp: { note: 'v4 (Aegis 825 must-fix A): inside a run a populated dir can still be renamed onto .vite-temp or a direct child of it, and .vite-temp renamed away, filled and renamed back (a rename checks only its two paths). The claims rename_populated_onto_*, rename_vite_temp_away_and_back hold only when the rename landed in the run (inRun.ok) AND nothing is at .vite-temp after it: the kernel clears it, links unfollowed, before the spawn and at run end.' },
           setsid: { ...setsid, markerWrittenAfterRun: survived, note: 'a setsid child leaves the run\'s process group: the group SIGKILL at exit does not reach it (spec §A.2 vii; T-2026-12-02-001 reaps marked work-check orphans at run end).' },
         },
         env: { pathDirs, userHome: '<home>', gnomonHome: '<work>/gh (stand-in)' },
