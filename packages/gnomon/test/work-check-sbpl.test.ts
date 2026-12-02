@@ -10,9 +10,10 @@ import { describe, expect, it } from 'vitest';
 import { GATE_CLASS_NAMES, gateClassPathRule } from '../src/kernel/manifest/layers.js';
 import { PERSISTENCE_PATHS, type PolicyPath } from '../src/kernel/manifest/policy.js';
 import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.js';
-import { rootAboveHome, WORK_CHECK_BACKENDS, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
+import { rootAboveHome, WORK_CHECK_BACKENDS, WORK_CHECK_OPENSSL_CNF, WORK_CHECK_PROFILE, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
-import { developerDirShapeOk, workCheckDeveloperDir } from '../src/platform/darwin/work-check-linker.js';
+import { nodeRuntimeDirs } from '../src/kernel/sandbox/transport.js';
+import { developerDirShapeOk, workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK } from '../src/platform/darwin/work-check-linker.js';
 import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckCargoTargetRegex, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempNodeModulesRegex, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const UH = '/Users/u';
@@ -128,6 +129,50 @@ describe('#work-check SBPL (pure)', () => {
     // the vite temp bundle's name is not a test config to the gate-class rule (Aegis: positive)
     expect(gateClassPathRule('vitest.config.ts.timestamp-1733161234567-9f3ab2c1d.mjs')).toBeNull();
     expect(gateClassPathRule('vite.config.mts.timestamp-1733161234567-0a.mjs')).toBeNull();
+  });
+
+  it('Aegis 825 low: the WORK_CHECK_PROFILE declaration matches the rendered profile exactly (its fixed paths, nothing else)', () => {
+    const inp = input({ readReal: ['/Users/u/.cargo/registry'], readLiteralReal: ['/Users/u/.rustup/settings.toml'], execReal: [`${HOME}/sessions/abcd1234-wccache/cargo-target`] });
+    const ls = lines(workCheckProfileSbpl(inp));
+    const paths = (l: string, kind: 'literal' | 'subpath'): string[] => [...l.matchAll(new RegExp(`\\(${kind} "([^"]+)"\\)`, 'g'))].map((m) => m[1]!);
+    const anc = (p: string): string[] => {
+      const out: string[] = [];
+      for (let d = path.posix.dirname(p); ; d = path.posix.dirname(d)) {
+        out.push(d);
+        if (d === path.posix.dirname(d)) return out;
+      }
+    };
+    const own = [inp.privateReal, inp.cacheReal!];
+    const inputs = [...inp.rootsReal, ...own, ...inp.toolchainReal, ...inp.readReal!];
+    const runtime = nodeRuntimeDirs(inp.nodeReal, path.posix);
+    const fromInput = (p: string): boolean => inputs.includes(p) || runtime.includes(p);
+    const f = WORK_CHECK_PROFILE.fixed;
+    // reads: the fixed literals and subpaths, then only input-derived ones
+    const read = ls.find((l) => l.startsWith('(allow file-read* ') && l.includes('(literal "/")'))!;
+    expect(paths(read, 'literal').filter((p) => !inp.readLiteralReal!.includes(p))).toEqual([...f.readLiteral]);
+    expect(paths(read, 'subpath').filter((p) => !fromInput(p))).toEqual([...f.readSubpath]);
+    // metadata: the fixed literals (/etc and the hosts file's ancestors), then only ancestors of an input
+    const meta = paths(ls.find((l) => l.startsWith('(allow file-read-metadata ') && l.includes('"/etc"'))!, 'literal');
+    for (const m of f.metadataLiteral) expect(meta, m).toContain(m);
+    const inputAnc = new Set([...inputs, ...inp.readLiteralReal!, inp.nodeReal, ...paths(read, 'subpath').filter(fromInput)].flatMap(anc));
+    expect(meta.filter((p) => !inputAnc.has(p))).toEqual(['/etc', '/private/etc', '/private']);
+    expect(f.metadataLiteral.filter((p) => !inputAnc.has(p))).toEqual(['/etc', '/private/etc', '/private']);
+    // write and ioctl: the roots, the run's own dirs and the fixed literal
+    const write = ls.find((l) => l.startsWith('(allow file-write* ') && l.includes(`(subpath "${ROOT}")`))!;
+    expect(paths(write, 'subpath')).toEqual([...inp.rootsReal, ...own]);
+    expect(paths(write, 'literal')).toEqual([...f.writeLiteral]);
+    expect(paths(ls.find((l) => l.startsWith('(allow file-ioctl'))!, 'literal')).toEqual([...f.ioctlLiteral]);
+    // exec: the system dirs, then only the toolchain, the roots and the exec grants
+    const exec = paths(ls.find((l) => l.startsWith('(allow process-exec* '))!, 'subpath');
+    expect(exec.filter((p) => ![...inp.toolchainReal, ...inp.rootsReal, ...inp.execReal!].includes(p))).toEqual([...f.execSubpath]);
+    // the cargo literals the kernel adds are the declared ones; v4 is in the declaration
+    expect([...f.cargoReadLiteral].sort()).toEqual([WORK_CHECK_OPENSSL_CNF, WORK_CHECK_XCODE_SELECT_LINK].sort());
+    expect(WORK_CHECK_PROFILE.version).toBe(WORK_CHECK_PROFILE_VERSION);
+    expect(JSON.stringify(WORK_CHECK_PROFILE.allow.write)).toContain('NEAREST node_modules');
+    expect(JSON.stringify(WORK_CHECK_PROFILE.allow.readMetadata)).toContain('/private/etc, /private and /');
+    // every operation an allow line grants is one the declaration names
+    const kinds = [...new Set(ls.filter((l) => l.startsWith('(allow ')).map((l) => /^\(allow ([a-z*-]+(?: [a-z*-]+)*?)(?= \(|\)$)/.exec(l)![1]!))].sort();
+    expect(kinds).toEqual(['file-ioctl', 'file-link', 'file-read*', 'file-read* file-write* file-link', 'file-read-metadata', 'file-write*', 'process-exec*', 'process-fork', 'process-info*', 'signal', 'sysctl-read']);
   });
 
   it('v4 (must-fix A): with no nearest node_modules there is no carve-out at all; the parent must be a node_modules inside a root', () => {

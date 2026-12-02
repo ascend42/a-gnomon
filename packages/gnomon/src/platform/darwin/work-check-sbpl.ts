@@ -64,6 +64,16 @@ export const WORK_CHECK_VITE_TEMP = '.vite-temp';
  */
 export const WORK_CHECK_HOSTS_FILE = '/private/etc/hosts';
 export const WORK_CHECK_HOSTS_LINK = '/etc';
+/**
+ * The fixed paths every work-check profile names, whatever the inputs (Aegis 825 low: the WORK_CHECK_PROFILE declaration
+ * lists exactly these; test/work-check-sbpl.test.ts checks the render against them). Read literals and subpaths, the
+ * metadata literals (the `/etc` link and the hosts file's ancestors `/private/etc`, `/private`, `/`; every other
+ * metadata grant is an ancestor of an input), the write and ioctl literal.
+ */
+export const WORK_CHECK_FIXED_READ_LITERALS: readonly string[] = Object.freeze(['/', '/dev/null', '/dev/urandom', '/dev/random', WORK_CHECK_HOSTS_FILE]);
+export const WORK_CHECK_FIXED_READ_SUBPATHS: readonly string[] = Object.freeze(['/usr/lib', '/System/Library', '/bin', '/usr/bin']);
+export const WORK_CHECK_FIXED_METADATA: readonly string[] = Object.freeze([WORK_CHECK_HOSTS_LINK, '/private/etc', '/private', '/']);
+export const WORK_CHECK_FIXED_WRITE_LITERALS: readonly string[] = Object.freeze(['/dev/null']);
 
 export interface WorkCheckProfileInput {
   /** the kernel's child node (its runtime dirs are readable) */
@@ -206,14 +216,13 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
   const lit = (d: string): string => `(literal ${q(d)})`;
   const rx = (r: string): string => `(regex #"${r}")`;
   const reads = uniq([
-    '(literal "/")', '(literal "/dev/null")', '(literal "/dev/urandom")', '(literal "/dev/random")',
-    '(subpath "/usr/lib")', '(subpath "/System/Library")', '(subpath "/bin")', '(subpath "/usr/bin")',
-    lit(WORK_CHECK_HOSTS_FILE),
+    ...WORK_CHECK_FIXED_READ_LITERALS.map(lit),
+    ...WORK_CHECK_FIXED_READ_SUBPATHS.map(sub),
     ...[...runtime, ...toolchain, ...roots, ...own].map(sub),
     ...(i.readReal ?? []).map(sub),
     ...(i.readLiteralReal ?? []).map(lit),
   ]);
-  const meta = uniq([WORK_CHECK_HOSTS_LINK, ...[...roots, ...own, ...runtime, ...toolchain, WORK_CHECK_HOSTS_FILE, ...(i.readReal ?? []), ...(i.readLiteralReal ?? [])].flatMap(ancestors)]);
+  const meta = uniq([...WORK_CHECK_FIXED_METADATA, ...[...roots, ...own, ...runtime, ...toolchain, ...(i.readReal ?? []), ...(i.readLiteralReal ?? [])].flatMap(ancestors)]);
   const targetRoots = uniq(i.cargoTargetRootsReal ?? []).filter((t) => roots.includes(t));
   const viteParent = i.viteTempParentReal;
   if (viteParent !== undefined && !roots.some((r) => within(viteParent, r) && viteParent !== r)) throw new WorkCheckSbplError(`the .vite-temp parent ${viteParent} is not inside a root`);
@@ -236,8 +245,8 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     '(allow sysctl-read)',
     `(allow file-read* ${reads.join(' ')})`,
     `(allow file-read-metadata ${meta.map(lit).join(' ')})`,
-    `(allow file-write* ${[...roots, ...own].map(sub).join(' ')} (literal "/dev/null"))`,
-    '(allow file-ioctl (literal "/dev/null"))',
+    `(allow file-write* ${[...[...roots, ...own].map(sub), ...WORK_CHECK_FIXED_WRITE_LITERALS.map(lit)].join(' ')})`,
+    `(allow file-ioctl ${WORK_CHECK_FIXED_WRITE_LITERALS.map(lit).join(' ')})`,
     // Aegis B1: hard links. P-B2 measured that link(2) needs write on the SOURCE and create on the target, so a link of a
     // protected or outside file into a root is refused already; file-link is named explicitly anyway (it is matched on
     // both paths): denied everywhere, re-allowed only where writes are, and re-denied with every write deny below

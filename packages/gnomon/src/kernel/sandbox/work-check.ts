@@ -36,7 +36,7 @@ import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { childNodePath } from '../lifecycle/sea.js';
 import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manifest/policy.js';
 import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../git/verb-exec.js';
-import { WORK_CHECK_EXEC_DENY, WORK_CHECK_PROFILE_VERSION, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
+import { WORK_CHECK_EXEC_DENY, WORK_CHECK_FIXED_METADATA, WORK_CHECK_FIXED_READ_LITERALS, WORK_CHECK_FIXED_READ_SUBPATHS, WORK_CHECK_FIXED_WRITE_LITERALS, WORK_CHECK_PROFILE_VERSION, WORK_CHECK_SYSTEM_EXEC, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
 import { clearViteTemp } from '../../platform/darwin/work-check-vite-temp.js';
@@ -75,17 +75,34 @@ export const WORK_CHECK_EXIT_GRACE_MS = 500;
 /** What reaches the agent of a run's stdout and stderr, each (the tail, redacted). */
 export const WORK_CHECK_OUTPUT_MAX = 16_000;
 
-/** The `work-check` profile as data (versioned; its hash goes into `work.check{profileHash}`). */
+/**
+ * The `work-check` profile as data (versioned; its canonical hash is the `profileHash` of rows written before a plan
+ * exists). Aegis 825 low: it matches the rendered profile exactly. `fixed` names the paths every profile carries whatever
+ * the inputs (the renderer uses the same constants; test/work-check-sbpl.test.ts checks the render against it); the
+ * prose names the input-derived grants.
+ */
 export const WORK_CHECK_PROFILE = Object.freeze({
   name: 'work-check' as const,
   version: WORK_CHECK_PROFILE_VERSION,
-  allow: Object.freeze({
-    read: Object.freeze(['the roots', 'the Node runtime and toolchain dirs', '/usr/lib, /System/Library, /bin, /usr/bin', 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', "the contained checks' own cache", "the run's private HOME and TMPDIR", 'v3 cargo: <CARGO_HOME>/registry and git (by realpath, read only), <RUSTUP_HOME>/settings.toml (literal), /private/var/db/xcode_select_link (literal), /private/etc/ssl/openssl.cnf (literal; libcurl\'s LibreSSL init, measured)']),
-    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names, node_modules and (v3, a root holding Cargo.toml) every target dir', 'v2: node_modules/.vite-temp and its direct children (no symlink, no hard link; gate-class names inside stay denied)', "the contained checks' own cache (v3 cargo: the shadow CARGO_HOME and the target dir live there)", "the run's private HOME and TMPDIR"]),
-    network: 'none, loopback included (F4)',
-    exec: 'the system dirs, the toolchain dirs and the roots; v3 cargo: <CARGO_HOME>/bin, <RUSTUP_HOME>/toolchains, the pinned developer dir (the Command Line Tools or /Applications/<x>.app/Contents/Developer, root-owned) and the checks\' cargo target dir (test binaries, build scripts)',
+  fixed: Object.freeze({
+    readLiteral: WORK_CHECK_FIXED_READ_LITERALS,
+    readSubpath: WORK_CHECK_FIXED_READ_SUBPATHS,
+    metadataLiteral: WORK_CHECK_FIXED_METADATA,
+    writeLiteral: WORK_CHECK_FIXED_WRITE_LITERALS,
+    ioctlLiteral: WORK_CHECK_FIXED_WRITE_LITERALS,
+    execSubpath: WORK_CHECK_SYSTEM_EXEC,
+    cargoReadLiteral: Object.freeze([WORK_CHECK_XCODE_SELECT_LINK, WORK_CHECK_OPENSSL_CNF]),
   }),
-  deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths', 'v3 cargo, last: credentials, credentials.toml, config and config.toml of the real and the shadow CARGO_HOME (path and realpath)', 'v3, every family: writes to <root>/…/target/… for a root holding Cargo.toml']),
+  allow: Object.freeze({
+    process: 'process-fork; signal and process-info* within the same sandbox; sysctl-read',
+    read: Object.freeze(['literals: /, /dev/null, /dev/urandom, /dev/random', 'subpaths: /usr/lib, /System/Library, /bin, /usr/bin', 'the Node runtime and toolchain dirs (a Homebrew node: the prefix\'s bin, lib, Cellar, opt, share)', 'the roots', "the contained checks' own cache", "the run's private HOME and TMPDIR", 'v2: /private/etc/hosts (literal; localhost resolves, no mach-lookup)', 'v3 cargo: <CARGO_HOME>/registry and git (by realpath, read only), <RUSTUP_HOME>/settings.toml (literal, path and realpath), /private/var/db/xcode_select_link (literal, with a pinned developer dir), /private/etc/ssl/openssl.cnf (literal; libcurl\'s LibreSSL init, measured)']),
+    readMetadata: Object.freeze(['v2: the /etc link (literal) and the hosts file\'s ancestors /private/etc, /private and / (literals)', 'every ancestor of each read grant above (literals)', "the ancestors of the run's private dir (literals, re-allowed after the Gnomon home deny)"]),
+    write: Object.freeze(['the roots, minus the session denyWrite, gate-class names, node_modules and (v3, a root holding Cargo.toml) every target dir', "v4: the run's NEAREST node_modules (pinned by the kernel; none: nothing) /.vite-temp and its direct children (file-write* only: no symlink, no hard link; .vite-temp/node_modules and gate-class names inside stay denied); the kernel removes that .vite-temp, no link followed, before the spawn and at run end", "the contained checks' own cache (v3 cargo: the shadow CARGO_HOME and the target dir live there)", "the run's private HOME and TMPDIR", '/dev/null (literal; also file-ioctl)']),
+    link: 'file-link only where writes are (the roots, the private dir, the checks\' cache), re-denied with every write deny',
+    network: 'none, loopback included (F4)',
+    exec: 'the system dirs (/bin, /usr/bin, /usr/sbin, /usr/libexec), the toolchain dirs and the roots; v3 cargo: <CARGO_HOME>/bin, <RUSTUP_HOME>/toolchains, the pinned developer dir (the Command Line Tools or /Applications/<x>.app/Contents/Developer, root-owned) and the checks\' cargo target dir (test binaries, build scripts)',
+  }),
+  deny: Object.freeze(['every other file', "the session's tool cache", 'network (loopback included)', 'mach-lookup', 'AppleEvents', 'the launchers, the helper, git-credential-osxkeychain and security', 'the Gnomon home', 'credential stores', 'persistence paths', 'v3 cargo, last: credentials, credentials.toml, config and config.toml of the real and the shadow CARGO_HOME (path and realpath)', 'v3, every family: writes to <root>/…/target/… for a root holding Cargo.toml', 'v4: writes to a node_modules/.vite-temp other than the nearest one, and to <nearest>/.vite-temp/node_modules']),
 });
 
 export interface WorkCheckLaunchInput {
