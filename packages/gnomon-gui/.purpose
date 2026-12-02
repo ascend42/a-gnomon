@@ -72,6 +72,21 @@ components:
     type: module
     signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']
     tags: [gnomon, gui, approvals, auto-work, '8.2.4']
+  gui-auto-work-825:
+    description: >-
+      #gui 8.2.5 auto-work (arky-825 §2, luna-825.md, design-system run_mode_825,
+      toast.standing_825, content.todays_grant). core/modes.ts autoWorkOffer reads
+      the kernel's reason (status.runModes.sessions[].autoWorkOff, closed list
+      AUTO_WORK_OFF_REASONS): null is offered; home-root reads 'off in your home
+      folder or above it' and level keeps autoWorkOffL0 (both disabled with the
+      reason, T3); a machine reason (platform, macos-version, sip,
+      no-sandbox-exec), an unknown reason or no field (an older kernel) keep the
+      row hidden (fail safe). The path-shape guess homeShaped is gone, so a
+      shared folder the kernel offers (/Users/Shared) is offered.
+      Tests: test/auto-work-menu.test.ts.
+    path: src/core/modes.ts
+    type: module
+    tags: [gnomon, gui, auto-work, '8.2.5']
   gui-net-guard:
     description: >-
       #gui-net-guard (Gnomon 8.2.4 D9; Luna luna-824-d9-wording.md §1, §3, §5, §7, §8, §10, §11).

@@ -10,14 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { GUI_COMMANDS } from '../src/core/commands.js';
 import { settingsModel } from '../src/core/settings.js';
 import { FF_COPY } from '../src/core/folder-field.js';
-import { AUTO_WORK_FROM_AUTO_EDITS, AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, homeShaped, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
+import { AUTO_WORK_FROM_AUTO_EDITS, AUTO_WORK_OFF_HOME, autoWorkAvailable, autoWorkOffer, GRANT_COVERS, menuEntries, MODE_HELP, MODE_ROW_KINDS, nextRunMode, sessionModeOf, T3_DISABLED_WITH_REASON, type SessionModeView } from '../src/core/modes.js';
 import { autoWorkPausedOf, cutPaths, pausedNote, RESUMED_NOTE, resumeRow } from '../src/core/session-flags.js';
 import { chatItems, type Row } from '../src/core/store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HSID = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
 const KERNEL = 'p:0123abcd/kernel';
-const view = (s: Partial<SessionModeView> = {}): SessionModeView => ({ hsid: HSID, repo: `sha256:${'a'.repeat(64)}`, cwd: '/Users/me/code/app', chosen: 'auto-edits', source: 'repo', repoMode: 'auto-edits', ceiling: 'auto-work', effective: 'auto-edits', level: 'L0', pendingCardId: null, ...s });
+const view = (s: Partial<SessionModeView> = {}): SessionModeView => ({ hsid: HSID, repo: `sha256:${'a'.repeat(64)}`, cwd: 'app', autoWorkOff: null, chosen: 'auto-edits', source: 'repo', repoMode: 'auto-edits', ceiling: 'auto-work', effective: 'auto-edits', level: 'L0', pendingCardId: null, ...s });
 
 describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
   it('is the fourth entry when the kernel offers it, with MODE_HELP and its Touch ID note; never in the ⇧Tab cycle', () => {
@@ -35,18 +35,35 @@ describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
     const v = view({ chosen: 'auto-work', repoMode: 'auto-work', effective: 'auto-work' });
     expect(menuEntries(v, 'repo', { autoWork: { kind: 'shown' } })[3]).toMatchObject({ current: true, note: MODE_HELP['auto-work'] });
   });
-  it('T3 (one isolated branch): hidden when the kernel does not offer it; on macOS disabled with its reason above L0 or at home', () => {
+  it('T3 (one isolated branch): the kernel says why (autoWorkOff); home-root and level are disabled with their reason', () => {
     expect(T3_DISABLED_WITH_REASON).toBe(true);
     expect(autoWorkOffer(view(), false)).toEqual({ kind: 'hidden' });
     expect(menuEntries(view({ ceiling: 'auto-work' }), 'repo', { autoWork: { kind: 'hidden' } }).map((e) => e.mode)).not.toContain('auto-work');
-    expect(autoWorkOffer(view({ level: 'L1', ceiling: 'auto-edits' }), true)).toEqual({ kind: 'disabled', note: 'only at strictness L0 · this folder is at L1' });
-    expect(autoWorkOffer(view({ cwd: '/Users/me' }), true)).toEqual({ kind: 'disabled', note: AUTO_WORK_OFF_HOME });
-    const m = menuEntries(view({ level: 'L1', ceiling: 'auto-edits' }), 'repo', { autoWork: autoWorkOffer(view({ level: 'L1' }), true) });
+    expect(autoWorkOffer(view({ level: 'L1', ceiling: 'auto-edits', autoWorkOff: 'level' }), true)).toEqual({ kind: 'disabled', note: 'only at strictness L0 · this folder is at L1' });
+    expect(autoWorkOffer(view({ autoWorkOff: 'home-root' }), true)).toEqual({ kind: 'disabled', note: AUTO_WORK_OFF_HOME });
+    expect(AUTO_WORK_OFF_HOME).toBe('off in your home folder or above it');
+    const m = menuEntries(view({ level: 'L1', ceiling: 'auto-edits' }), 'repo', { autoWork: autoWorkOffer(view({ level: 'L1', autoWorkOff: 'level' }), true) });
     expect(m[3]).toMatchObject({ mode: 'auto-work', disabled: true, note: 'only at strictness L0 · this folder is at L1' });
-    expect(homeShaped('/')).toBe(true);
-    expect(homeShaped('/Users/me/')).toBe(true);
-    expect(homeShaped('/home/me')).toBe(true);
-    expect(homeShaped('/Users/me/code')).toBe(false);
+  });
+  it('8.2.5: the four machine reasons, an unknown reason, or no field (an older kernel) keep the row hidden', () => {
+    for (const why of ['platform', 'macos-version', 'sip', 'no-sandbox-exec'] as const) expect(autoWorkOffer(view({ autoWorkOff: why }), true)).toEqual({ kind: 'hidden' });
+    const { autoWorkOff: _drop, ...older } = view();
+    expect(autoWorkOffer(older, true)).toEqual({ kind: 'hidden' });
+    // status.runModes.sessions[] read fail safe: an unknown reason reads as no field
+    const st = (x: unknown): unknown => ({ runModes: { sessions: [{ hsid: HSID, repo: 'r', chosen: 'auto-edits', ceiling: 'auto-work', effective: 'auto-edits', level: 'L0', ...(x === undefined ? {} : { autoWorkOff: x }) }] } });
+    expect(sessionModeOf(st('later-reason'), HSID)).not.toHaveProperty('autoWorkOff');
+    expect(sessionModeOf(st(undefined), HSID)).not.toHaveProperty('autoWorkOff');
+    expect(sessionModeOf(st(null), HSID)?.autoWorkOff).toBeNull();
+    expect(sessionModeOf(st('home-root'), HSID)?.autoWorkOff).toBe('home-root');
+    expect(autoWorkOffer(sessionModeOf(st('later-reason'), HSID)!, true)).toEqual({ kind: 'hidden' });
+  });
+  it('8.2.5: the GUI no longer guesses home from the path: a shared folder the kernel offers is offered', () => {
+    // /Users/Shared once read as a home folder by its shape; the kernel's autoWorkOff (null) is the only truth now
+    const shared = view({ cwd: ['', 'Users', 'Shared'].join('/'), autoWorkOff: null });
+    expect(autoWorkOffer(shared, true)).toEqual({ kind: 'shown' });
+    expect(menuEntries(shared, 'repo', { autoWork: autoWorkOffer(shared, true) })[3]).toMatchObject({ mode: 'auto-work', disabled: false });
+    const modes = readFileSync(path.join(ROOT, 'src/core/modes.ts'), 'utf8');
+    expect(modes).not.toMatch(/homeShaped/);
   });
   it('Mika M5: from manual or ask (the scope\'s own mode) the row is disabled: the kernel enters auto-work from auto-edits only', () => {
     for (const from of ['manual', 'ask'] as const) {
@@ -57,7 +74,7 @@ describe('G-GAW-01: auto-work in the run mode menu (Luna §2, T3)', () => {
     }
     expect(AUTO_WORK_FROM_AUTO_EDITS).toBe('from auto-edits only · choose auto-edits first');
     // T3's reasons come first: they hold whatever the mode
-    const home = view({ cwd: '/Users/me', chosen: 'ask', repoMode: 'ask' });
+    const home = view({ autoWorkOff: 'home-root', chosen: 'ask', repoMode: 'ask' });
     expect(menuEntries(home, 'repo', { autoWork: autoWorkOffer(home, true) })[3]!.note).toBe(AUTO_WORK_OFF_HOME);
     // Settings › Run mode · this folder says the same
     const rows = settingsModel({ theme: 'auto', motion: 'system', prefersDark: false, prefersReduced: false, layout: { name: 'desk', visible: { sessions: true, stack: true, workshop: true }, workshop: 'footer' } as never, status: null, mode: view({ chosen: 'ask', repoMode: 'ask', effective: 'ask' }), autoWork: { kind: 'shown' }, dictationDelayMs: null, connection: null, gui: { name: 'g', version: '1' }, unlock: { state: 'none', at: null, reason: null } }).flatMap((x) => x.rows).find((r) => r.id === 'folder-mode') as unknown as { options: Array<{ label: string; disabled: boolean; note: string }> };

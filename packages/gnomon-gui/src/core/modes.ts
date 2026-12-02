@@ -25,7 +25,7 @@
  *     session scope (`defaultScope`), so the switch always moves what the
  *     session actually runs under.
  */
-import { RUN_MODES, type RunMode } from '@a-company/gnomon-contracts';
+import { AUTO_WORK_OFF_REASONS, RUN_MODES, type AutoWorkOffReason, type RunMode } from '@a-company/gnomon-contracts';
 
 export { RUN_MODES, type RunMode };
 
@@ -60,6 +60,12 @@ export interface SessionModeView {
   editsByRule?: string | null;
   /** the session's folder (status.runModes.sessions[].cwd), when the kernel says it */
   cwd?: string | null;
+  /**
+   * 8.2.5:auto-work (arky-825 §2): why the kernel does not offer auto-work to this session
+   * (status.runModes.sessions[].autoWorkOff): null when it is offered, a closed reason when not, absent on an older
+   * kernel (and on a reason this page does not know: both read as "not offered", fail safe).
+   */
+  autoWorkOff?: AutoWorkOffReason | null;
 }
 
 /** The focused session's mode from `status.runModes.sessions[]`, or null (unknown session, older kernel, no status). */
@@ -87,6 +93,7 @@ export function sessionModeOf(status: unknown, hsid: string | null): SessionMode
       pendingCardId: typeof o.pendingCardId === 'string' ? o.pendingCardId : null,
       ...(typeof o.editsByRule === 'string' ? { editsByRule: o.editsByRule } : {}),
       ...(typeof o.cwd === 'string' ? { cwd: o.cwd } : {}),
+      ...(o.autoWorkOff === null ? { autoWorkOff: null } : (AUTO_WORK_OFF_REASONS as readonly unknown[]).includes(o.autoWorkOff) ? { autoWorkOff: o.autoWorkOff as AutoWorkOffReason } : {}),
     };
   }
   return null;
@@ -157,32 +164,25 @@ export function autoWorkAvailable(status: unknown): boolean {
   return !!a && typeof a === 'object' && (a as { available?: unknown }).available === true;
 }
 
-/**
- * Is a folder path the user's home, a folder above it, or `/` (the kernel refuses auto-edits and auto-work there, Aegis
- * M3)? The page has no home path, so this reads the path's shape: `/`, `/Users`, `/Users/<name>`, `/home/<name>`. The
- * kernel's refusal stays the boundary; this only picks the menu's words.
- */
-export function homeShaped(dir: string | null): boolean {
-  if (!dir) return false;
-  const d = dir.replace(/\/+$/, '') || '/';
-  return d === '/' || /^\/(Users|home)(\/[^/]+)?$/.test(d);
-}
-
 export type AutoWorkOffer = { kind: 'hidden' } | { kind: 'shown' } | { kind: 'disabled'; note: string };
 
 /**
- * T3 (still open with the founder; built Luna's recommended way). ONE isolated branch, so it is easy to flip: hidden
- * where the kernel does not offer auto-work (off macOS, or no contained sandbox); on macOS, in the home folder or a
- * folder above strictness L0, shown DISABLED with its reason. Flip T3_DISABLED_WITH_REASON to false to hide it there too.
+ * T3 (still open with the founder; built Luna's recommended way). ONE isolated branch, so it is easy to flip. The
+ * kernel says why (8.2.5:auto-work, status.runModes.sessions[].autoWorkOff; the GUI no longer guesses from the path's
+ * shape, so /Users/Shared is offered like any folder): null is offered; `home-root` and `level` are shown DISABLED with
+ * their reason; a machine reason (platform, macos-version, sip, no-sandbox-exec), a reason this page does not know, or
+ * no field at all (an older kernel) keep the row hidden (fail safe). Flip T3_DISABLED_WITH_REASON to false to hide the
+ * two folder reasons too.
  */
 export const T3_DISABLED_WITH_REASON = true;
-export const AUTO_WORK_OFF_HOME = 'off in your home folder';
+/** luna 825: the kernel's home-root reason (the session folder is the home folder, above it, or /). */
+export const AUTO_WORK_OFF_HOME = 'off in your home folder or above it';
 export const autoWorkOffL0 = (level: string | null): string => `only at strictness L0 · this folder is at ${level ?? 'no level yet'}`;
-export function autoWorkOffer(v: Pick<SessionModeView, 'cwd' | 'level'>, available: boolean): AutoWorkOffer {
+export function autoWorkOffer(v: Pick<SessionModeView, 'autoWorkOff' | 'level'>, available: boolean): AutoWorkOffer {
   if (!available) return { kind: 'hidden' };
-  const why = homeShaped(v.cwd ?? null) ? AUTO_WORK_OFF_HOME : v.level !== 'L0' ? autoWorkOffL0(v.level) : null;
-  if (why === null) return { kind: 'shown' };
-  return T3_DISABLED_WITH_REASON ? { kind: 'disabled', note: why } : { kind: 'hidden' };
+  if (v.autoWorkOff === null) return { kind: 'shown' };
+  const why = v.autoWorkOff === 'home-root' ? AUTO_WORK_OFF_HOME : v.autoWorkOff === 'level' ? autoWorkOffL0(v.level) : null;
+  return why !== null && T3_DISABLED_WITH_REASON ? { kind: 'disabled', note: why } : { kind: 'hidden' };
 }
 
 /**
