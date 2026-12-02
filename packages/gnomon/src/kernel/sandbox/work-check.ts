@@ -28,7 +28,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AutoWorkOffReason } from '@a-company/gnomon-contracts';
@@ -48,6 +48,17 @@ export const WORK_CHECK_DIR_RE = /^[A-Za-z0-9_-]{1,64}-wc[0-9]{1,9}$/;
 export const WORK_CHECK_CACHE_RE = /^[A-Za-z0-9_-]{1,64}-wccache$/;
 /** Aegis 8.2.4 L3: the Homebrew prefix dirs a run may read and exec (bin links, libs, kegs, opt links, share). */
 export const WORK_CHECK_BREW_DIRS: readonly string[] = Object.freeze(['bin', 'lib', 'Cellar', 'opt', 'share']);
+/**
+ * 8.2.5 (Aegis 825 §2): the cargo family's shadow CARGO_HOME `<x>-wccache/cargo` and target dir `<x>-wccache/cargo-target`
+ * (the classifier's AUTO_WORK_CARGO_SHADOW / AUTO_WORK_CARGO_TARGET name the same). The shadow's `registry` and `git`
+ * are kernel-made symlinks to the real dirs' realpaths, re-made and re-checked before every run; cargo's lock files and
+ * its `.global-cache` land in the private cache, never in the real CARGO_HOME.
+ */
+export const WORK_CHECK_CARGO_SHADOW = 'cargo';
+export const WORK_CHECK_CARGO_TARGET = 'cargo-target';
+export const WORK_CHECK_CARGO_LINKS: readonly string[] = Object.freeze(['registry', 'git']);
+/** The env names only the cargo family's plan sets (dropped from every other family's env: fail closed). */
+export const WORK_CHECK_CARGO_ENV: readonly string[] = Object.freeze(['CARGO_HOME', 'CARGO_TARGET_DIR', 'RUSTUP_HOME', 'RUSTUP_AUTO_INSTALL', 'CARGO_NET_OFFLINE', 'DEVELOPER_DIR']);
 /** Plan §B Limits: 15 minutes. */
 export const WORK_CHECK_TIMEOUT_MS = 15 * 60_000;
 /** Aegis M1: after the leader exits, how long the pipes may still drain before the run resolves anyway. */
@@ -91,6 +102,22 @@ export interface WorkCheckLaunchInput {
   toolchain?: readonly string[];
   /** the kernel's child node (default childNodePath()) */
   nodePath?: string;
+  /**
+   * 8.2.5 (Aegis 825 §2), the cargo family only: the real CARGO_HOME and RUSTUP_HOME (realpath'd once by the caller,
+   * cargoHomesOf). Refused when either lies inside a root or equals or contains $HOME; needs `checkCache` (the shadow
+   * CARGO_HOME lives there).
+   */
+  cargo?: WorkCheckCargoInput;
+  /**
+   * The rustup proxy case: the PATH entry (`…/cargo`, a link) the kernel execs so rustup runs as cargo. Its realpath
+   * must be argv[0], it must be a symlink named cargo outside every root; pinned and re-checked before the spawn.
+   */
+  execVia?: string;
+}
+
+export interface WorkCheckCargoInput {
+  cargoHome: string;
+  rustupHome: string;
 }
 
 export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
@@ -102,7 +129,15 @@ export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
    * realpath), `toolchainIn` (each caller toolchain entry → its realpath) and `grants` (every read+exec dir the profile
    * names, each must still realpath to itself).
    */
-  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[] }>;
+  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string }>;
+}
+
+/** 8.2.5 (Aegis 825 §2): what a cargo plan pinned (re-checked before the spawn). */
+export interface WorkCheckCargoPins {
+  cargoHome: string;
+  rustupHome: string;
+  /** `<cache>/cargo` */
+  shadow: string;
 }
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -129,6 +164,68 @@ export function workCheckExecGrant(exeReal: string, userHomeReal: string): strin
   const dir = path.dirname(exeReal);
   if (dir === userHomeReal || within(userHomeReal, dir)) refuse(`the program ${exeReal} lies directly in your home folder: a work check never grants it`, { exec: exeReal });
   return dir;
+}
+
+/**
+ * 8.2.5 (Aegis 825 §2): make (or repair) the shadow CARGO_HOME `<cacheReal>/cargo` before EVERY run: a private real
+ * dir of this uid whose `registry` and `git` are kernel-made symlinks to the realpaths of `<cargoReal>/registry` and
+ * `<cargoReal>/git` (absent when the real one is absent). Anything else at those names (a run may write the cache) is
+ * removed and re-made. Returns the shadow's path.
+ */
+export function makeCargoShadow(cacheReal: string, cargoReal: string): string {
+  const dir = path.join(cacheReal, WORK_CHECK_CARGO_SHADOW);
+  if (!privateDirOk(dir)) {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { mode: 0o700 });
+    if (!privateDirOk(dir)) refuse(`${dir} is not a private directory of this user`);
+  }
+  for (const n of WORK_CHECK_CARGO_LINKS) {
+    const want = cargoLinkTarget(cargoReal, n);
+    const at = path.join(dir, n);
+    if (cargoLinkOk(at, want)) continue;
+    rmSync(at, { recursive: true, force: true });
+    if (want) symlinkSync(want, at);
+  }
+  if (!cargoShadowIntact(dir, cargoReal)) refuse(`the cargo shadow ${dir} could not be made`);
+  return dir;
+}
+
+/** The re-check (plan and spawn): the shadow is a private real dir and each link names its real dir's realpath. */
+export function cargoShadowIntact(dir: string, cargoReal: string): boolean {
+  return privateDirOk(dir) && WORK_CHECK_CARGO_LINKS.every((n) => cargoLinkOk(path.join(dir, n), cargoLinkTarget(cargoReal, n)));
+}
+
+function cargoLinkTarget(cargoReal: string, n: string): string | null {
+  try {
+    return realpathSync.native(path.join(cargoReal, n));
+  } catch {
+    return null;
+  }
+}
+
+function cargoLinkOk(at: string, want: string | null): boolean {
+  try {
+    const st = lstatSync(at);
+    return want !== null && st.isSymbolicLink() && readlinkSync(at) === want;
+  } catch {
+    return want === null;
+  }
+}
+
+function privateDirOk(dir: string): boolean {
+  try {
+    const st = lstatSync(dir);
+    return !st.isSymbolicLink() && st.isDirectory() && (st.mode & 0o077) === 0 && (typeof process.getuid !== 'function' || st.uid === process.getuid());
+  } catch {
+    return false;
+  }
+}
+
+/** Aegis 825 §2: why a cargo home (a realpath) cannot be granted: inside a root, or equal to or containing $HOME. */
+export function workCheckCargoHomeRefusal(homeReal: string, rootsReal: readonly string[], userHomeReal: string): string | null {
+  if (rootsReal.some((r) => within(homeReal, r))) return `${homeReal} lies inside a root`;
+  if (within(userHomeReal, homeReal)) return `${homeReal} is your home folder or contains it`;
+  return null;
 }
 
 /** A root at or above the user's home is never a work-check root (plan §B Grant checks). */
@@ -161,6 +258,28 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   for (const r of rootsReal) if (rootAboveHome(r, userHome)) refuse(`the root ${r} is at or above your home folder`, { root: r });
   if (!rootsReal.some((r) => within(cwdReal, r))) refuse(`the working folder ${cwdReal} is not inside a root`, { cwd: cwdReal });
   if (rootsReal.some((r) => within(argv0Real, r))) refuse(`the program ${argv0Real} lies inside a root`, { exec: argv0Real });
+  // the rustup proxy case: the PATH link named cargo that resolves to argv[0], outside every root
+  let viaPin: string | undefined;
+  if (i.execVia !== undefined) {
+    const via = i.execVia;
+    const ok = path.isAbsolute(via) && path.basename(via) === 'cargo' && existsSync(via) && lstatSync(via).isSymbolicLink() && realpathSync.native(via) === argv0Real && !rootsReal.some((r) => within(real(path.dirname(via)), r));
+    if (!ok) refuse(`the program link ${via} does not resolve to ${argv0Real} outside the roots`, { exec: argv0Real });
+    viaPin = via;
+  }
+  // 8.2.5 Aegis 825 §2: the cargo homes (realpath'd once), never in a root, never $HOME or above; the shadow in the cache
+  let cargo: WorkCheckCargoPins | undefined;
+  if (i.cargo) {
+    const cargoHome = realpathSync.native(i.cargo.cargoHome);
+    const rustupHome = realpathSync.native(i.cargo.rustupHome);
+    for (const h of [cargoHome, rustupHome]) {
+      const why = workCheckCargoHomeRefusal(h, rootsReal, userHome);
+      if (why) refuse(why, { cargo: h });
+    }
+    if (!cacheReal) refuse('a cargo check needs the checks\' own cache (its shadow CARGO_HOME lives there)');
+    const shadow = path.join(cacheReal!, WORK_CHECK_CARGO_SHADOW);
+    if (!cargoShadowIntact(shadow, cargoHome)) refuse(`the cargo shadow ${shadow} is not as the kernel made it`);
+    cargo = { cargoHome, rustupHome, shadow };
+  }
   const lastDeny = workCheckLastDenyPaths(userHome, homeReal, real);
   const keys = path.join(homeReal, 'keys');
   const creds = LOOP_CHECK_CREDENTIAL_STORES.map((c) => real(path.join(userHome, ...c.split('/'))));
@@ -185,6 +304,11 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   }
   const env: Record<string, string> = { ...i.env, HOME: path.join(privateReal, 'home'), TMPDIR: `${path.join(privateReal, 'tmp')}/` };
   delete env.NODE_OPTIONS;
+  // the cargo env is the plan's alone (Aegis 825 §2): set from the pinned realpaths for cargo, dropped for every other family
+  for (const k of WORK_CHECK_CARGO_ENV) delete env[k];
+  if (cargo) {
+    Object.assign(env, { CARGO_HOME: cargo.shadow, CARGO_TARGET_DIR: path.join(cacheReal!, WORK_CHECK_CARGO_TARGET), RUSTUP_HOME: cargo.rustupHome, RUSTUP_AUTO_INSTALL: '0', CARGO_NET_OFFLINE: 'true' });
+  }
   // Aegis H1: the tools' cache variables name the checks' own cache, whatever the caller built (fail closed: with no
   // cache they are dropped, so a tool falls back to the private HOME, never to the session's cache)
   for (const [k, sub] of Object.entries(SESSION_CACHE_ENV)) {
@@ -193,13 +317,13 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   }
   return {
     command: SANDBOX_EXEC,
-    args: ['-p', profile, argv0Real, ...i.argv.slice(1)],
+    args: ['-p', profile, viaPin ?? argv0Real, ...i.argv.slice(1)],
     env,
     cwd: cwdReal,
     sandbox: 'full',
     profile,
     profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
-    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]) }),
+    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]), ...(cargo ? { cargo: Object.freeze(cargo) } : {}), ...(viaPin ? { execVia: viaPin } : {}) }),
   };
 }
 
@@ -417,6 +541,8 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
   try {
     const { sessionShort: _s, index: _n, timeoutMs, outputMax, ...launch } = i;
     const checkCache = makeWorkCheckCache(i.home, i.sessionShort);
+    // Aegis 825 §2: the shadow CARGO_HOME is re-made and its links re-checked before every cargo run
+    if (i.cargo) makeCargoShadow(realpathSync.native(checkCache), realpathSync.native(i.cargo.cargoHome));
     const plan = workCheckLaunchPlan({ ...launch, privateDir: dir, checkCache }, platform, o.probe, o.sip);
     // Aegis: realpath once, re-check before the spawn
     const moved = (p: string, want: string): boolean => {
@@ -429,7 +555,11 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
     // Aegis 825 §5: the grants too (the child node, each caller toolchain entry, every read+exec dir the profile names)
     const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g));
-    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved) {
+    // Aegis 825 §2: the cargo homes, the shadow's links and the exec link too
+    const c = plan.pinned.cargo;
+    const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome));
+    const viaMoved = plan.pinned.execVia !== undefined && (moved(plan.pinned.execVia, plan.pinned.argv0) || !lstatSync(plan.pinned.execVia).isSymbolicLink());
+    if (roots.length !== plan.pinned.roots.length || roots.some((r, k) => r !== plan.pinned.roots[k]) || moved(i.cwd, plan.pinned.cwd) || moved(i.argv[0]!, plan.pinned.argv0) || moved(dir, plan.pinned.privateDir) || lstatSync(dir).isSymbolicLink() || lstatSync(checkCache).isSymbolicLink() || grantMoved || cargoMoved || viaMoved) {
       refuse('a work-check path moved between the plan and the spawn');
     }
     const t0 = Date.now();

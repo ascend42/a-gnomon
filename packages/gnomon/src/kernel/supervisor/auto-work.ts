@@ -15,7 +15,13 @@
  *          can reach npm itself). bun runs `bun run test` (bare `bun test` is bun's own runner, not the script).
  *   npx    `npx --no-install tsc|vitest|eslint`, each with a closed flag list (no config, plugin, root or output
  *          option: a config file is code the tool loads).
- *   cargo  `cargo test|build|check|clippy --offline` with a closed flag list (no --config, -Z, --target-dir).
+ *   cargo  `cargo test|build|check|clippy --offline --locked` with a closed flag list (no --config, -Z, --target-dir).
+ *          8.2.5 (Aegis 825 §2): --locked is forced (Cargo.lock is not gate-class); the context's cargoHome and
+ *          rustupHome (realpath'd once, cargoHomesOf) must lie outside every root and neither equal nor contain $HOME;
+ *          the env names the checks' own shadow CARGO_HOME `<cacheDir>/cargo` (the kernel makes it, #work-check),
+ *          CARGO_TARGET_DIR `<cacheDir>/cargo-target` (never `<root>/target`), RUSTUP_HOME, RUSTUP_AUTO_INSTALL=0 and
+ *          CARGO_NET_OFFLINE. A rustup proxy argv0 (`cargo` → `rustup`) keeps its realpath as argv[0] and names the
+ *          PATH hit as `via` (rustup picks its tool by the name it was run as; the kernel pins both).
  *   go     `go test|build|vet` (`./...` when no package is named) with GOFLAGS=-mod=readonly GOPROXY=off and
  *          GOTOOLCHAIN=local; package patterns are `.` or `./…` only; no -exec/-toolexec/-overlay/-modfile/-o.
  *
@@ -95,12 +101,18 @@ export interface AutoWorkContext {
   cacheDir: string;
   /** the human's home, for the home-root refusal (default os.homedir()) */
   userHome?: string;
+  /**
+   * 8.2.5 (Aegis 825 §2), the cargo family only: the real CARGO_HOME and RUSTUP_HOME (cargoHomesOf: the kernel env or
+   * ~/.cargo, ~/.rustup, realpath'd once). Absent ⇒ a cargo check refuses `unavailable`.
+   */
+  cargoHome?: string;
+  rustupHome?: string;
   platform?: NodeJS.Platform;
   fs?: AutoWorkFs;
 }
 
 export type AutoWorkVerdict =
-  | { ok: true; family: WorkCheckFamily; argv: string[]; env: Record<string, string>; cwd: string; root: string; pm?: PackageManager }
+  | { ok: true; family: WorkCheckFamily; argv: string[]; env: Record<string, string>; cwd: string; root: string; pm?: PackageManager; via?: string }
   | { ok: false; why: WorkCheckReason; detail: string };
 
 export const nodeAutoWorkFs: AutoWorkFs = {
@@ -222,7 +234,7 @@ function nearest(dir: string, root: string, name: string, f: AutoWorkFs, platfor
   return null;
 }
 
-function resolveProgram(name: string, ctx: AutoWorkContext, roots: readonly string[], f: AutoWorkFs, platform: NodeJS.Platform): string | null {
+function resolveProgram(name: string, ctx: AutoWorkContext, roots: readonly string[], f: AutoWorkFs, platform: NodeJS.Platform): { real: string; hit: string } | null {
   const names = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name];
   for (const d of ctx.pathDirs) {
     if (!d || !path.isAbsolute(d)) continue;
@@ -234,7 +246,7 @@ function resolveProgram(name: string, ctx: AutoWorkContext, roots: readonly stri
       const real = f.realpath(p);
       // a hit decides: never continue past a binary whose realpath is in a root (fail closed)
       if (!real || roots.some((r) => insideOf(r, real, platform))) return null;
-      return real;
+      return { real, hit: p };
     }
   }
   return null;
@@ -248,8 +260,39 @@ export function autoWorkEnv(family: WorkCheckFamily, ctx: AutoWorkContext, roots
   const env: Record<string, string> = { PATH: [...new Set(keep)].join(platform === 'win32' ? ';' : ':'), HOME: ctx.home, TMPDIR: ctx.tmpdir, CI: '1', npm_config_offline: 'true' };
   for (const [k, sub] of Object.entries(SESSION_CACHE_ENV)) env[k] = path.join(ctx.cacheDir, sub);
   if (family === 'go') Object.assign(env, { GOFLAGS: '-mod=readonly', GOPROXY: 'off', GOTOOLCHAIN: 'local' });
-  if (family === 'cargo') env.CARGO_NET_OFFLINE = 'true';
+  if (family === 'cargo') {
+    // Aegis 825 §2: the checks' own shadow CARGO_HOME and target dir (the kernel re-points both at the realpath'd cache)
+    env.CARGO_NET_OFFLINE = 'true';
+    env.CARGO_HOME = path.join(ctx.cacheDir, AUTO_WORK_CARGO_SHADOW);
+    env.CARGO_TARGET_DIR = path.join(ctx.cacheDir, AUTO_WORK_CARGO_TARGET);
+    env.RUSTUP_AUTO_INSTALL = '0';
+    // the registry is read-only to a run: no cache GC attempt against it
+    env.CARGO_CACHE_AUTO_CLEAN_FREQUENCY = 'never';
+    if (ctx.rustupHome) env.RUSTUP_HOME = ctx.rustupHome;
+  }
   return env;
+}
+
+/** The shadow CARGO_HOME and the target dir, inside the checks' own cache `<x>-wccache` (Aegis 825 §2). */
+export const AUTO_WORK_CARGO_SHADOW = 'cargo';
+export const AUTO_WORK_CARGO_TARGET = 'cargo-target';
+
+/**
+ * 8.2.5 (Aegis 825 §2): the real CARGO_HOME and RUSTUP_HOME, realpath'd ONCE: the kernel's own env (absolute values
+ * only) or ~/.cargo and ~/.rustup. Null when either is missing.
+ */
+export function cargoHomesOf(userHome: string, env: NodeJS.ProcessEnv = process.env, f: AutoWorkFs = nodeAutoWorkFs): { cargoHome: string; rustupHome: string } | null {
+  const pick = (v: string | undefined, d: string): string => (v && path.isAbsolute(v) ? v : path.join(userHome, d));
+  const cargoHome = f.realpath(pick(env.CARGO_HOME, '.cargo'));
+  const rustupHome = f.realpath(pick(env.RUSTUP_HOME, '.rustup'));
+  return cargoHome && rustupHome ? { cargoHome, rustupHome } : null;
+}
+
+/** Why a cargo home cannot be used (inside a root; equal to or containing the user's home), or null. */
+export function cargoHomeRefusal(home: string, roots: readonly string[], userHomeReal: string | undefined, platform: NodeJS.Platform): string | null {
+  if (roots.some((r) => insideOf(r, home, platform))) return `${home} lies inside a root`;
+  if (userHomeReal && insideOf(home, userHomeReal, platform)) return `${home} is your home folder or contains it`;
+  return null;
 }
 
 function detectFamily(input: AutoWorkInput, cwd: string, root: string, f: AutoWorkFs, platform: NodeJS.Platform): WorkCheckFamily | string {
@@ -347,8 +390,16 @@ export function classifyAutoWork(input: AutoWorkInput, ctx: AutoWorkContext): Au
       if (!nearest(cwd, root, 'Cargo.toml', f, platform)) return refuse('bad-input', 'no Cargo.toml here');
       const bad = checkArgs(args, sub === 'test' ? [TOOL_SPECS.cargo!, TOOL_SPECS['cargo-test']!] : [TOOL_SPECS.cargo!], roots);
       if (bad) return refuse('bad-input', bad);
+      // Aegis 825 §2: the cargo homes, realpath'd once by the caller, never in a root and never $HOME or above it
+      if (!ctx.cargoHome || !ctx.rustupHome) return refuse('unavailable', 'no CARGO_HOME or RUSTUP_HOME here');
+      const uh = ctx.userHome ? (f.realpath(ctx.userHome) ?? ctx.userHome) : undefined;
+      for (const h of [ctx.cargoHome, ctx.rustupHome]) {
+        const why = cargoHomeRefusal(h, roots, uh, platform);
+        if (why) return refuse('unavailable', why);
+      }
       program = 'cargo';
-      tail = [sub, '--offline', ...args];
+      // --locked is forced (Cargo.lock is not gate-class): a run never rewrites the lock the next build trusts
+      tail = [sub, '--offline', '--locked', ...args.filter((a) => a !== '--locked')];
       break;
     }
     case 'go': {
@@ -365,9 +416,12 @@ export function classifyAutoWork(input: AutoWorkInput, ctx: AutoWorkContext): Au
     }
   }
 
-  const real = resolveProgram(program, ctx, roots, f, platform);
-  if (!real) return refuse('bad-input', `${program} is not on the session PATH outside the roots`);
-  return { ok: true, family, argv: [real, ...tail], env: autoWorkEnv(family, ctx, roots), cwd, root, ...(pm ? { pm } : {}) };
+  const hit = resolveProgram(program, ctx, roots, f, platform);
+  if (!hit) return refuse('bad-input', `${program} is not on the session PATH outside the roots`);
+  // a rustup proxy (`cargo` → rustup): rustup picks its tool by the name it runs as, so the kernel execs the PATH hit
+  // (pinned to resolve to argv[0]); argv[0] stays the realpath
+  const via = family === 'cargo' && /^rustup(\.exe)?$/i.test(path.basename(hit.real)) ? { via: hit.hit } : {};
+  return { ok: true, family, argv: [hit.real, ...tail], env: autoWorkEnv(family, ctx, roots), cwd, root, ...(pm ? { pm } : {}), ...via };
 }
 
 /* ── the Bash steer's matcher (F1; wired by B3) ───────────────────────────── */

@@ -42,7 +42,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { inputHash } from './permission.js';
-import { AUTO_WORK_COMMANDS, bashCheckOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
+import { AUTO_WORK_COMMANDS, bashCheckOf, cargoHomesOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
 import { taintCardLine, type SessionTaint } from './taint.js';
 
 export const WORK_CHECK_TOOL = 'gnomon_check';
@@ -133,6 +133,8 @@ export interface WorkCheckVerbOptions {
   offered?: { families: readonly WorkCheckFamily[]; npx: readonly NpxTool[] };
   /** further toolchain prefixes for the profile (read + exec), per family (Aegis 825 §4: js and npx get none of cargo's) */
   toolchain?: (family: WorkCheckFamily) => readonly string[];
+  /** 8.2.5 (Aegis 825 §2): the real CARGO_HOME and RUSTUP_HOME, realpath'd (default cargoHomesOf(userHome())); null ⇒ no cargo */
+  cargoHomes?: () => { cargoHome: string; rustupHome: string } | null;
   /** TEST SEAMS */
   run?: (i: WorkCheckRunInput, o?: WorkCheckRunOptions) => Promise<WorkCheckResult>;
   runOptions?: WorkCheckRunOptions;
@@ -235,7 +237,13 @@ export class WorkCheckVerb {
     if (!w) return null;
     const priv = path.join(this.#o.home, 'sessions', `${shortOf(s.hsid)}-wc${index}`);
     // Aegis H1: the checks' own cache, never the session's (runWorkCheck makes it and re-points SESSION_CACHE_ENV at it)
-    return { roots: this.#roots(s), pathDirs: w.pathDirs, home: path.join(priv, 'home'), tmpdir: path.join(priv, 'tmp'), cacheDir: workCheckCachePath(this.#o.home, shortOf(s.hsid)), userHome: this.#o.userHome() };
+    let homes: { cargoHome: string; rustupHome: string } | null = null;
+    try {
+      homes = this.#o.cargoHomes ? this.#o.cargoHomes() : cargoHomesOf(this.#o.userHome());
+    } catch {
+      homes = null;
+    }
+    return { roots: this.#roots(s), pathDirs: w.pathDirs, home: path.join(priv, 'home'), tmpdir: path.join(priv, 'tmp'), cacheDir: workCheckCachePath(this.#o.home, shortOf(s.hsid)), userHome: this.#o.userHome(), ...(homes ?? {}) };
   }
 
   #familyOffered(v: Extract<AutoWorkVerdict, { ok: true }>, _input: AutoWorkInput): boolean {
@@ -439,7 +447,7 @@ export class WorkCheckVerb {
       }
       // re-check before the spawn: the classification again (realpaths), the same argv and cwd, still not suspended for an auto pass
       const v2 = classifyAutoWork(input, ctx);
-      if (!v2.ok || v2.cwd !== v.cwd || v2.argv.join('\u0000') !== v.argv.join('\u0000')) return this.#refuse(s, hc, 'bad-input', 'The program or folder changed before the run: not run. Ask again.');
+      if (!v2.ok || v2.cwd !== v.cwd || v2.argv.join('\u0000') !== v.argv.join('\u0000') || v2.via !== v.via) return this.#refuse(s, hc, 'bad-input', 'The program or folder changed before the run: not run. Ask again.');
       if (auto && this.suspended(s.hsid)) return this.#refuse(s, hc, 'cancelled', 'Gate-class files changed before the run: not run. Ask again (it will ask the human).');
       if (this.#cancelled(s)) return this.#refuse(s, hc, 'cancelled', 'Cancelled: nothing was run.');
       s.onEffect?.();
@@ -447,7 +455,7 @@ export class WorkCheckVerb {
       const t0 = Date.now();
       try {
         r = await (this.#o.run ?? runWorkCheck)(
-          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family) },
+          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family), ...cargoRunInput(v, ctx) },
           { ...(this.#o.runOptions ?? {}), ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
         );
       } catch (e) {
@@ -581,6 +589,12 @@ export function gateClassTargets(tool: string, input: Record<string, unknown>, r
     }
   }
   return [...new Set(out)];
+}
+
+/** 8.2.5 (Aegis 825 §2): the cargo homes and the rustup proxy link a cargo run hands the kernel (nothing for other families). */
+function cargoRunInput(v: Extract<AutoWorkVerdict, { ok: true }>, ctx: AutoWorkContext): Pick<WorkCheckRunInput, 'cargo' | 'execVia'> {
+  if (v.family !== 'cargo' || !ctx.cargoHome || !ctx.rustupHome) return {};
+  return { cargo: { cargoHome: ctx.cargoHome, rustupHome: ctx.rustupHome }, ...(v.via ? { execVia: v.via } : {}) };
 }
 
 /**
