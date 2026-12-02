@@ -8,7 +8,7 @@ components:
   work-check-sbpl:
     description: >-
       #work-check darwin generator (8.2.4 B1, TD-2026-11-30-560):
-      workCheckProfileSbpl renders the default-deny `work-check` profile (v1; v3 since 8.2.5)
+      workCheckProfileSbpl renders the default-deny `work-check` profile (v1; v4 since 8.2.5)
       from realpath'd inputs; workCheckGateClassRegexes renders
       gateClassPathRule's names (layers.ts GATE_CLASS_NAMES) plus
       node_modules as case-insensitive SBPL write-deny regexes below a root,
@@ -30,11 +30,25 @@ components:
       dir) and cargoTargetRootsReal: workCheckCargoTargetRegex(root)
       `^<root>/(.*/)?target(/.*)?$` any case, write-denied right after the
       gate-class denies, in every family's profile.
+      v4 (8.2.5 B3, Aegis 825 must-fix A): viteTempParentReal (the run's
+      nearest node_modules, pinned by the kernel) is the ONLY .vite-temp the
+      carve-out names (workCheckViteTempRegex(nodeModulesReal), anchored; no
+      parent: no carve-out; refused unless a node_modules inside a root), and
+      workCheckViteTempNodeModulesRegex re-denies .vite-temp/node_modules (any
+      case) right after it. Aegis 825 low: WORK_CHECK_FIXED_READ_LITERALS,
+      _READ_SUBPATHS, _METADATA (/etc, /private/etc, /private, /) and
+      _WRITE_LITERALS are the fixed paths the renderer uses and
+      WORK_CHECK_PROFILE.fixed declares (the test checks the render).
+      darwin/work-check-vite-temp.ts (same symbol): removeTreeNoFollow /
+      clearViteTemp — lstat; a link or non-dir unlinked itself; a dir via
+      /bin/rm -rf (fts, physical), then chflags -R 0, chmod -R u+rwx and rm
+      again when a run set uchg or stripped modes; true when nothing is left.
     path: src/platform/darwin/work-check-sbpl.ts
     type: module
     tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]
     tests:
       - test/work-check-sbpl.test.ts
+      - test/work-check-sandbox.test.ts
   work-check-linker:
     description: >-
       #work-check darwin linker (8.2.5 B2, Aegis 825 §3, G-AWK-26):

@@ -182,8 +182,15 @@ components:
       vitest's .vitest-cache mkdir by design; passes with fsModuleCache off),
       npx eslint (flat config); every Aegis carve-out, rename and link
       negative, TCP, a probe-made secret outside the roots and a js-family
-      exec of rustc must be refused; records a populated-dir rename onto
-      .vite-temp and a setsid survivor (§A.2 vii). Results feed
+      exec of rustc must be refused; records a setsid survivor (§A.2 vii).
+      v4 (8.2.5 B3, Aegis 825 must-fix A): the actor's `seq` runs several fs
+      ops in one run (the kernel clears .vite-temp before each); refused: a
+      write into and a rename onto a nested non-nearest
+      node_modules/.vite-temp, .vite-temp/node_modules (mkdir, rename onto);
+      planted then gone (the rename lands in the run, nothing is at
+      .vite-temp after it): a populated dir onto .vite-temp/<child>, onto an
+      absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in
+      a uchg dir) and back; control: .vite-temp cleared before the run. Results feed
       AUTO_WORK_OFFERED (test/work-check-offered.test.ts).
       8.2.5 B2 (profile v3, Aegis 825 §2-3): cargo passes (`cargo
       test|check|clippy --offline --locked` on a zero-dep crate, a build.rs

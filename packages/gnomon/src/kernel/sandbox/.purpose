@@ -85,8 +85,9 @@ components:
   work-check:
     description: >-
       #work-check (8.2.4 auto-work Tier A, TD-2026-11-30-560, B1): the
-      `work-check` profile, v2 (8.2.5; v1 in 8.2.4), its header line `;;
-      gnomon work-check profile v2`. v2 (arky-825 §1, Aegis 825 §1, measured by
+      `work-check` profile, v4 (8.2.5: v2 the .vite-temp carve-out, v3 cargo,
+      v4 the nearest node_modules only; v1 in 8.2.4), its header line `;;
+      gnomon work-check profile v4`. v2 (arky-825 §1, Aegis 825 §1, measured by
       probes/p-work-check-families): after the node_modules deny, the ONE
       carve-out node_modules/.vite-temp and its direct children (exact case,
       file-write* only, never file-link; workCheckViteTempRegex), a
@@ -94,7 +95,18 @@ components:
       workCheckViteTempSymlinkRegex), then every other gate-class regex
       (workCheckGateClassRegexes(root, omitDirs)) and the session denyWrite
       AGAIN; reads /private/etc/hosts (literal) and /etc metadata so
-      localhost resolves with no mach-lookup. Never .vite/deps, .vite/vitest
+      localhost resolves with no mach-lookup. v4 (8.2.5 B3, Aegis 825
+      must-fix A): workCheckNearestNodeModules(cwdReal, rootsReal) — vite's
+      own walk from the cwd up, inside a root; a real dir that realpaths to
+      itself, else (a link there, none) no carve-out — is pinned
+      (pinned.viteTempParent, re-computed before the spawn) and is the ONLY
+      .vite-temp the carve-out names; .vite-temp/node_modules is re-denied.
+      runWorkCheck removes that .vite-temp with no link followed
+      (plan.clearViteTemp, platform/darwin/work-check-vite-temp.ts) before
+      the spawn (refusing when it cannot) and in finally (while the pinned
+      dir still realpaths to itself), so a tree a run renamed there is gone
+      when the run ends. WORK_CHECK_PROFILE matches the render exactly
+      (`fixed` + prose; Aegis 825 low). Never .vite/deps, .vite/vitest
       or .vitest-cache. Kernel side sandbox/work-check.ts, darwin generator
       platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,
       no looser than probe P-B2 measured (no mach-lookup, no extra reads).
