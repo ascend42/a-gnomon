@@ -363,7 +363,12 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
   let viaPin: string | undefined;
   if (i.execVia !== undefined) {
     const via = i.execVia;
-    const ok = path.isAbsolute(via) && path.basename(via) === 'cargo' && existsSync(via) && lstatSync(via).isSymbolicLink() && realpathSync.native(via) === argv0Real && !rootsReal.some((r) => within(real(path.dirname(via)), r));
+    // Aegis 825 addendum must-fix (low): only a cargo plan names a program link, and never one whose dir lies in the
+    // Gnomon home, the run's private dir or the checks' cache (a run could have planted it there)
+    if (!i.cargo) refuse(`the program link ${via} is for a cargo check only`, { exec: argv0Real });
+    const viaDir = path.isAbsolute(via) ? real(path.dirname(via)) : '';
+    for (const d of [homeReal, privateReal, ...(cacheReal ? [cacheReal] : [])]) if (viaDir && within(viaDir, d)) refuse(`the program link ${via} lies inside ${d}`, { exec: argv0Real });
+    const ok = path.isAbsolute(via) && path.basename(via) === 'cargo' && existsSync(via) && lstatSync(via).isSymbolicLink() && realpathSync.native(via) === argv0Real && !rootsReal.some((r) => within(viaDir, r));
     if (!ok) refuse(`the program link ${via} does not resolve to ${argv0Real} outside the roots`, { exec: argv0Real });
     viaPin = via;
   }

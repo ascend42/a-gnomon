@@ -114,7 +114,25 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     expect(p.pinned.execVia).toBe(path.join(bin, 'cargo'));
     fs.symlinkSync(path.join('/bin', 'echo'), path.join(bin, 'other'));
     fs.symlinkSync('other', path.join(work, 'cargo'));
-    expect(() => plan({ argv: [rustup, 'x'], execVia: path.join(work, 'cargo') })).toThrow(/does not resolve/);
+    expect(() => plan({ argv: [rustup, 'x'], execVia: path.join(work, 'cargo'), cargo: { cargoHome: ch, rustupHome: rh } })).toThrow(/does not resolve/);
+  });
+
+  it('Aegis 825 addendum: execVia refuses without a cargo plan, and when its dir is in the Gnomon home, the private dir or the cache', () => {
+    const bin = path.join(ch, 'bin');
+    const rustup = fs.realpathSync.native(path.join(bin, 'rustup'));
+    expect(() => plan({ argv: [rustup, 'x'], execVia: path.join(bin, 'cargo') })).toThrow(/cargo check only/);
+    const planted = (dir: string): string => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.rmSync(path.join(dir, 'cargo'), { force: true });
+      fs.symlinkSync(rustup, path.join(dir, 'cargo'));
+      return path.join(dir, 'cargo');
+    };
+    for (const dir of [path.join(gh, 'planted'), path.join(cache, 'planted'), path.join(gh, 'sessions', 'wccargo-wc1')]) {
+      const via = planted(dir);
+      expect(() => workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: path.join(gh, 'sessions', 'wccargo-wc1'), checkCache: cache, roots: [root], cwd: root, argv: [rustup, 'x'], env: {}, nodePath: node, execVia: via, cargo: { cargoHome: ch, rustupHome: rh } }), dir).toThrow(/lies inside/);
+    }
+    fs.rmSync(path.join(gh, 'planted'), { recursive: true, force: true });
+    fs.rmSync(path.join(cache, 'planted'), { recursive: true, force: true });
   });
 
   it('runWorkCheck re-makes a tampered shadow before the run (the links are re-checked every run)', async () => {
