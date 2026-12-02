@@ -30,19 +30,19 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { canonicalJson, type WorkCheckFamily, type WorkCheckReason } from '@a-company/gnomon-contracts';
+import { canonicalJson, type WorkCheckFamily, type WorkCheckReason, type WorkCheckRowFamily } from '@a-company/gnomon-contracts';
 import type { ApprovalBroker } from '../broker/broker.js';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { closureChanges, closureOfRoots, createFileHashCache, type RootsClosure } from '../loops/hash.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
-import { runWorkCheck, workCheckAvailable, workCheckCachePath, WORK_CHECK_PROFILE, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
+import { runWorkCheck, workCheckAvailability, workCheckCachePath, WORK_CHECK_PROFILE, type WorkCheckMachineReason, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
 import type { ChildProcess } from 'node:child_process';
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { inputHash } from './permission.js';
-import { AUTO_WORK_COMMANDS, bashCheckOf, classifyAutoWork, NPX_TOOLS, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
+import { AUTO_WORK_COMMANDS, bashCheckOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
 import { taintCardLine, type SessionTaint } from './taint.js';
 
 export const WORK_CHECK_TOOL = 'gnomon_check';
@@ -126,8 +126,8 @@ export interface WorkCheckVerbOptions {
   home: string;
   userHome: () => string;
   logger?: Logger;
-  /** whether the profile can run here (default workCheckAvailable()) */
-  available?: () => boolean;
+  /** whether the profile can run here (default workCheckAvailability()); a bare boolean names no reason ('platform' when false) */
+  available?: () => boolean | { available: true } | { available: false; why: WorkCheckMachineReason };
   /** families / npx tools offered (default AUTO_WORK_OFFERED) */
   offered?: { families: readonly WorkCheckFamily[]; npx: readonly NpxTool[] };
   /** further toolchain prefixes for the profile (read + exec) */
@@ -183,18 +183,28 @@ export class WorkCheckVerb {
   }
 
   available(): boolean {
+    return this.availability().available;
+  }
+
+  /**
+   * 8.2.5:auto-work (arky-825 §2): whether the profile runs here and, if not, the first machine reason (the closed
+   * AUTO_WORK_OFF_REASONS machine half). Fail closed: a throwing probe reads as unavailable, why 'platform'.
+   */
+  availability(): { available: true } | { available: false; why: WorkCheckMachineReason } {
     try {
-      return (this.#o.available ?? (() => workCheckAvailable()))();
+      const r = (this.#o.available ?? (() => workCheckAvailability()))();
+      if (typeof r === 'boolean') return r ? { available: true } : { available: false, why: 'platform' };
+      return r.available === true ? { available: true } : { available: false, why: r.why };
     } catch {
-      return false;
+      return { available: false, why: 'platform' };
     }
   }
 
-  /** status.autoWork{available, families, modeRefs} */
-  status(): { available: boolean; families: WorkCheckFamily[]; npx: NpxTool[]; modeRefs: string[] } {
-    const av = this.available();
+  /** status.autoWork{available, why?, families, modeRefs}: why (a machine reason) only when not available */
+  status(): { available: boolean; why?: WorkCheckMachineReason; families: WorkCheckFamily[]; npx: NpxTool[]; modeRefs: string[] } {
+    const a = this.availability();
     const off = this.#offered();
-    return { available: av, families: av ? [...off.families] : [], npx: av ? [...off.npx] : [], modeRefs: [AUTO_WORK_CHECK_MODE_REF] };
+    return { available: a.available, ...(a.available ? {} : { why: a.why }), families: a.available ? [...off.families] : [], npx: a.available ? [...off.npx] : [], modeRefs: [AUTO_WORK_CHECK_MODE_REF] };
   }
 
   /** Is auto-work suspended for this session (a gate-class change waits on the Resume card)? */
@@ -489,22 +499,24 @@ export class WorkCheckVerb {
     }
   }
 
-  async #row(s: VerbSession, phase: 'requested' | 'refused' | 'ran' | 'failed', h: { family: WorkCheckFamily; argvHash: string; closureHash: string; profileHash: string }, extra: { why?: WorkCheckReason; exitCode?: number; ms?: number } = {}): Promise<void> {
+  async #row(s: VerbSession, phase: 'requested' | 'refused' | 'ran' | 'failed', h: { family: WorkCheckRowFamily; argvHash: string; closureHash: string; profileHash: string }, extra: { why?: WorkCheckReason; exitCode?: number; ms?: number } = {}): Promise<void> {
     await this.#o.log('work.check', { phase, hsid: s.hsid, family: h.family, argvHash: h.argvHash, closureHash: h.closureHash, profileHash: h.profileHash, ...(extra.exitCode !== undefined ? { exitCode: extra.exitCode } : {}), ...(extra.ms !== undefined ? { ms: extra.ms } : {}), ...(extra.why ? { why: extra.why } : {}) }, { session: s.hsid });
   }
 
-  async #refuse(s: VerbSession, h: { family: WorkCheckFamily; argvHash: string; closureHash: string; profileHash: string }, why: WorkCheckReason, text: string): Promise<VerbResult> {
+  async #refuse(s: VerbSession, h: { family: WorkCheckRowFamily; argvHash: string; closureHash: string; profileHash: string }, why: WorkCheckReason, text: string): Promise<VerbResult> {
     await this.#row(s, 'refused', h, { why });
     return { ok: false, text };
   }
 }
 
-/** The family a row names before the classifier decided (the input's own, else js); the argvHash carries the call. */
-function guessFamily(a: unknown): WorkCheckFamily {
-  const f = a !== null && typeof a === 'object' ? (a as Record<string, unknown>).family : undefined;
-  if (f === 'js' || f === 'npx' || f === 'cargo' || f === 'go') return f;
-  const sc = a !== null && typeof a === 'object' ? (a as Record<string, unknown>).script : undefined;
-  return typeof sc === 'string' && (NPX_TOOLS as readonly string[]).includes(sc) ? 'npx' : 'js';
+/**
+ * The family a row names before the classifier decided: the input's own valid family, else 'unknown' (8.2.5:auto-work,
+ * arky-825 §3b; WORK_CHECK_ROW_FAMILIES, requested|refused rows only). No guess from the script: the argvHash carries
+ * the call.
+ */
+export function guessFamily(a: unknown): WorkCheckRowFamily {
+  const f = a !== null && typeof a === 'object' && !Array.isArray(a) ? (a as Record<string, unknown>).family : undefined;
+  return f === 'js' || f === 'npx' || f === 'cargo' || f === 'go' ? f : 'unknown';
 }
 
 const clampMs = (ms: number): number => Math.max(0, Math.min(24 * 60 * 60_000, Math.round(ms)));

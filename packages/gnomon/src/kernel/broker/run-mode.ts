@@ -72,7 +72,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { failSafeRunMode, HSID_PATTERN, RUN_MODES, type CardV1, type RunMode, type StrictnessLevel } from '@a-company/gnomon-contracts';
+import { failSafeRunMode, HSID_PATTERN, RUN_MODES, type AutoWorkOffReason, type CardV1, type RunMode, type StrictnessLevel } from '@a-company/gnomon-contracts';
 import type { KernelLog } from '../log/index.js';
 import type { RuleRow, RuleSource } from '../supervisor/rules.js';
 import { fail, type ApprovalBroker } from './broker.js';
@@ -296,6 +296,11 @@ export interface RunModeDeps {
   editRule?: (repoKey: string) => string | null;
   /** 8.2.4 #auto-work: is the work-check profile available here? Absent or false ⇒ auto-work is refused (FORBIDDEN). */
   autoWorkAvailable?: () => boolean;
+  /**
+   * 8.2.5:auto-work (arky-825 §2): the machine reason auto-work is off here (platform, macos-version, sip,
+   * no-sandbox-exec), null when the profile runs. Absent ⇒ derived from autoWorkAvailable (false reads 'platform').
+   */
+  autoWorkWhy?: () => AutoWorkOffReason | null;
   /** M2.11-lite: a REPO was tightened (the emergency brake): the daemon pauses its running loops; a throw never undoes it */
   onRepoTighten?: (repo: string, to: RunMode) => Promise<unknown> | unknown;
 }
@@ -314,6 +319,8 @@ export class RunModeControl {
   readonly #pending = new Map<string, { cardId: string; to: RunMode }>();
   /** one change at a time (two quick ⇧Tabs apply in order, each against the mode the last one left) */
   #queue: Promise<unknown> = Promise.resolve();
+  /** 8.2.5:auto-work: isHomeOrAbove per session cwd (a realpath per status read is too many; a cwd's answer is stable) */
+  readonly #homeRoot = new Map<string, boolean>();
 
   constructor(d: RunModeDeps) {
     this.#d = d;
@@ -405,6 +412,34 @@ export class RunModeControl {
       ok = false;
     }
     if (!ok) throw fail('FORBIDDEN', 'strictness-mode', 'auto-work is not available on this machine (contained checks need the macOS work-check sandbox)', { gate: 'strictness', unavailable: true });
+  }
+
+  /**
+   * 8.2.5:auto-work (arky-825 §2): why auto-work is not offered to a session (status.runModes.sessions[].autoWorkOff),
+   * null when it is. Order: the machine reason first, then the session folder (home, above it or `/`: home-root), then a
+   * ceiling below auto-work (level). Fail closed: a throwing source reads as off ('platform'). The same checks
+   * #refuseUnavailable, #refuseHomeRoot and the ceiling apply at the request, so the offer never promises a refusal.
+   */
+  autoWorkOff(cwd: string, ceiling: RunMode): AutoWorkOffReason | null {
+    let machine: AutoWorkOffReason | null;
+    try {
+      machine = this.#d.autoWorkWhy ? this.#d.autoWorkWhy() : this.#d.autoWorkAvailable?.() === true ? null : 'platform';
+    } catch {
+      machine = 'platform';
+    }
+    if (machine) return machine;
+    let home = this.#homeRoot.get(cwd);
+    if (home === undefined) {
+      try {
+        home = isHomeOrAbove(cwd, this.#d.userHome ?? os.homedir());
+      } catch {
+        home = true;
+      }
+      if (this.#homeRoot.size >= MAX_TRACKED_SESSIONS) this.#homeRoot.clear();
+      this.#homeRoot.set(cwd, home);
+    }
+    if (home) return 'home-root';
+    return ceiling === 'auto-work' ? null : 'level';
   }
 
   /** The applied change reaches the live sessions now (Aegis L2); a throwing listener never undoes the change. */
@@ -592,7 +627,7 @@ export class RunModeControl {
         } catch {
           outside = null;
         }
-        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(outside ? { outside } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
+        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, autoWorkOff: this.autoWorkOff(s.cwd, v.ceiling), ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(outside ? { outside } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
       }),
     };
   }

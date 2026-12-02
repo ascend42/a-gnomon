@@ -115,7 +115,12 @@ components:
       roots are refused. Output is capped (EXEC_OUTPUT_CAP) and redacted
       (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry
       WORK_CHECK_BACKENDS: darwin only, under darwinFloor; workCheckAvailable
-      feeds status.autoWork.available (false on linux and win32). API for the
+      feeds status.autoWork.available (false on linux and win32).
+      8.2.5:auto-work (arky-825 §2): workCheckAvailability(platform?, probe?,
+      sip?, sandboxExec?) -> {available} | {available:false, why} names the
+      FIRST machine reason of AUTO_WORK_OFF_REASONS (platform, macos-version,
+      sip, no-sandbox-exec; a throwing probe is unavailable);
+      workCheckAvailable wraps it. API for the
       #auto-work verb (B3): runWorkCheck(input, {exec?, onSpawn?}) ->
       {exitCode, timedOut, ms, stdout, stderr, profileHash}. Aegis M1: the
       default runner execContained spawns detached (own process group),
@@ -133,7 +138,8 @@ components:
     tests:
       - test/work-check-sbpl.test.ts
       - test/work-check-sandbox.test.ts
-    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05]
+      - test/auto-work-off-reason.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19]
   session-egress:
     description: >-
       #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;

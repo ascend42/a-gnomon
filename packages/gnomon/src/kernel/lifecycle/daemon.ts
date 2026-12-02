@@ -1177,6 +1177,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     configDefault: () => fuseCfg.runModes.default,
     // 8.2.4 #auto-work: the mode is offered only where the work-check profile runs
     autoWorkAvailable: () => workCheck.available(),
+    // 8.2.5:auto-work (arky-825 §2): status.runModes.sessions[].autoWorkOff leads with the machine reason
+    autoWorkWhy: () => {
+      const a = workCheck.availability();
+      return a.available ? null : a.why;
+    },
     // TD-2026-10-23-939 follow-up: "ask · edits allowed by rule" while an "edits in this repo" always rule stands
     editRule: (repoKey) => syncRuleBook().repoEditsRule(repoKey)?.ruleId ?? null,
   });

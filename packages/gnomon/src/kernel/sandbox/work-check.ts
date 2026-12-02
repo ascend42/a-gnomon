@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { AutoWorkOffReason } from '@a-company/gnomon-contracts';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { childNodePath } from '../lifecycle/sea.js';
 import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manifest/policy.js';
@@ -187,10 +188,30 @@ export const WORK_CHECK_BACKENDS: Readonly<Partial<Record<string, (i: WorkCheckL
   darwin: darwinWorkCheck,
 });
 
+/** The machine half of AUTO_WORK_OFF_REASONS (8.2.5:auto-work, arky-825 §2): why contained checks cannot run here. */
+export type WorkCheckMachineReason = Extract<AutoWorkOffReason, 'platform' | 'macos-version' | 'sip' | 'no-sandbox-exec'>;
+
+/**
+ * Whether contained checks can run here at all, and if not the FIRST machine reason (`status.autoWork{available,
+ * why}`): no backend for the platform, then the darwin floor (macOS version, then SIP), then sandbox-exec missing.
+ * Fail closed: a probe that throws reads as its floor not met.
+ */
+export function workCheckAvailability(platform: string = process.platform, probe?: MacosProbe, sip?: SipProbe, sandboxExec: string = SANDBOX_EXEC): { available: true } | { available: false; why: WorkCheckMachineReason } {
+  if (!WORK_CHECK_BACKENDS[platform]) return { available: false, why: 'platform' };
+  let floor: ReturnType<typeof darwinFloor>;
+  try {
+    floor = darwinFloor(probe, sip);
+  } catch {
+    return { available: false, why: 'macos-version' };
+  }
+  if (!floor.ok) return { available: false, why: floor.floor === 'sip' ? 'sip' : 'macos-version' };
+  if (!existsSync(sandboxExec)) return { available: false, why: 'no-sandbox-exec' };
+  return { available: true };
+}
+
 /** Whether contained checks can run here at all (`status.autoWork.available`): a backend, its floor and sandbox-exec. */
 export function workCheckAvailable(platform: string = process.platform, probe?: MacosProbe, sip?: SipProbe): boolean {
-  if (!WORK_CHECK_BACKENDS[platform]) return false;
-  return darwinFloor(probe, sip).ok && existsSync(SANDBOX_EXEC);
+  return workCheckAvailability(platform, probe, sip).available;
 }
 
 /** The launch plan for a work check on `platform`; refuses `sandbox-unavailable` where no profile can be applied. */

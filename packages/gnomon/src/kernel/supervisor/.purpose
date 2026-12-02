@@ -1253,7 +1253,12 @@ components:
       (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
       (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
       offered family ⇒ deny naming gnomon_check, why auto-work-steer).
-      status.autoWork{available, families, npx, modeRefs}. Wording is
+      status.autoWork{available, why?, families, npx, modeRefs}
+      (8.2.5:auto-work: availability() gives the first machine reason, why
+      only when not available; a throwing probe reads 'platform'). Rows
+      written before the classifier decided name the input's own valid
+      family, else 'unknown' (guessFamily, WORK_CHECK_ROW_FAMILIES; no guess
+      from the script; G-AWK-20). Wording is
       Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
       the gnomon_check JSON; checkCardLines (title "Allow contained check
       …", the contained k-line, the why-it-asks line, or the taint line);
@@ -1270,6 +1275,7 @@ components:
     tests:
       - test/luna-824-kernel-wording.test.ts
       - test/auto-work-session.test.ts
+      - test/auto-work-off-reason.test.ts
   net-guard:
     description: >-
       #net-guard (8.2.4 D4 chunk D3; arky-d4-plan §2a-2c, §2g, §2h; spec §3.4.6) in
