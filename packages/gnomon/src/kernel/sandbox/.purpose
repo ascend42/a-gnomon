@@ -143,7 +143,29 @@ components:
       prefix outside $HOME, only its own dir under it (argv0's <prefix>/lib
       dropped then), refused when that dir is $HOME; §5 (G-AWK-24): the plan
       pins node, toolchainIn and every grant, runWorkCheck re-checks them
-      before the spawn. Aegis 8.2.4
+      before the spawn.
+      8.2.5 B2, profile v3 (Aegis 825 §2-3, G-AWK-25..27): input `cargo`
+      {cargoHome, rustupHome} (realpath'd; refused in a root or at/above
+      $HOME) and `execVia` (the rustup proxy link named cargo, pinned to
+      resolve to argv[0]). makeCargoShadow/cargoShadowIntact: the shadow
+      CARGO_HOME <x>-wccache/cargo whose registry and git are kernel-made
+      links to the real dirs' realpaths, re-made before every run and
+      re-checked at plan and spawn. Cargo grants: read+exec <CARGO_HOME>/bin
+      (a program in the cargo home must be in bin; never the home),
+      <RUSTUP_HOME>/toolchains; read registry/ and git/ by realpath; literals
+      settings.toml, /private/var/db/xcode_select_link and (measured, Aegis
+      sign-off pending) /private/etc/ssl/openssl.cnf; exec of the checks'
+      cargo-target dir (test binaries, build scripts; measured, sign-off
+      pending). Last deny, path and realpath: credentials, credentials.toml,
+      config, config.toml of the real and the shadow CARGO_HOME. Env from the
+      pins (CARGO_HOME, CARGO_TARGET_DIR, RUSTUP_HOME, RUSTUP_AUTO_INSTALL=0,
+      CARGO_NET_OFFLINE, DEVELOPER_DIR), dropped for every other family.
+      Every family: workCheckRootHoldsCargo (bounded scan, fails closed) ⇒
+      <root>/(.*/)?target(/.*)? write-denied, any case. Linker
+      (platform/darwin/work-check-linker.ts workCheckDeveloperDir): the
+      realpath of xcode-select -p only when the CLT or
+      /Applications/<x>.app/Contents/Developer, root-owned up to /, outside
+      $HOME and every root; pinned and re-checked; no mach-lookup. Aegis 8.2.4
       L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
       lib, Cellar, opt, share), never var/etc. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.
@@ -155,7 +177,8 @@ components:
       - test/work-check-sandbox.test.ts
       - test/auto-work-off-reason.test.ts
       - test/work-check-offered.test.ts
-    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19, G-AWK-21]
+      - test/work-check-cargo.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19, G-AWK-21, G-AWK-25, G-AWK-26, G-AWK-27]
   session-egress:
     description: >-
       #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;

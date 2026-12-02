@@ -1227,6 +1227,17 @@ components:
       matcher, wired by B3) maps ONE literal simple command (simpleArgv)
       naming a family to the structured input, else null. Not the boundary:
       #work-check containment is.
+      8.2.5 B2 (Aegis 825 §2, G-AWK-25): the context gains cargoHome and
+      rustupHome (cargoHomesOf: the kernel env, absolute only, or ~/.cargo
+      and ~/.rustup, realpath'd once); a cargo check refuses `unavailable`
+      without them or when either lies in a root or equals or contains
+      $HOME (cargoHomeRefusal). cargo argv forces --locked (Cargo.lock is
+      not gate-class); env CARGO_HOME = <cacheDir>/cargo (the shadow),
+      CARGO_TARGET_DIR = <cacheDir>/cargo-target, RUSTUP_HOME,
+      RUSTUP_AUTO_INSTALL=0, CARGO_NET_OFFLINE, CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never.
+      A rustup proxy argv0 (cargo -> rustup) keeps the realpath as argv[0]
+      and names the PATH link as `via` (rustup picks its tool by the name it
+      runs as; RUSTUP_FORCE_ARG0 leaks into cargo-clippy and recurses).
     path: src/kernel/supervisor/auto-work.ts
     type: module
     tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
@@ -1255,6 +1266,15 @@ components:
       8.2.5 (Aegis 825 §4, G-AWK-23): workCheckToolchain(family, userHome)
       and the toolchain option are per family; only cargo gets
       ~/.rustup/toolchains.
+      8.2.5 B2 (G-AWK-25..27): option cargoHomes (default cargoHomesOf);
+      #ctx passes them to the classifier, and a cargo run hands the kernel
+      {cargo: {cargoHome, rustupHome}, execVia} (cargoRunInput); the
+      pre-spawn re-classification also compares `via`. cargo stays out of
+      AUTO_WORK_OFFERED: measured 2026-12-02 (p-work-check-families) every
+      cargo negative is refused and check/clippy pass, but a link step fails
+      with Xcode selected (its cc shim needs Xcode.app/Contents beyond the
+      Developer dir Aegis 825 §3 grants); with the Command Line Tools every
+      pass holds.
       Suspension: closureOfRoots snapshot at the first check, recomputed
       before each; a change writes auto-work.suspended{gate-class-changed}
       and raises ONE Resume card (allow re-snapshots, writes
@@ -1349,7 +1369,6 @@ components:
     path: src/kernel/supervisor/net-run-verb.ts
     gates: ['^net-run-gate']
     type: module
-    gates: ['^net-run-gate']
     aspects: [~no-egress-when-tainted]
     flows: [$tainted-egress-guard]
     signals: ['!net.run', '!session.intake']

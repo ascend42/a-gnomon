@@ -8,7 +8,7 @@ components:
   work-check-sbpl:
     description: >-
       #work-check darwin generator (8.2.4 B1, TD-2026-11-30-560):
-      workCheckProfileSbpl renders the default-deny `work-check` profile v1
+      workCheckProfileSbpl renders the default-deny `work-check` profile (v1; v3 since 8.2.5)
       from realpath'd inputs; workCheckGateClassRegexes renders
       gateClassPathRule's names (layers.ts GATE_CLASS_NAMES) plus
       node_modules as case-insensitive SBPL write-deny regexes below a root,
@@ -24,11 +24,35 @@ components:
       gate-class or protected file. Not rendered, an accepted residual: the
       rule's non-ascii and win-alias classes (on APFS a lookalike name is a
       different file no tool loads). Pure: posix strings, no fs.
+      v3 (8.2.5 B2, Aegis 825 §2): readReal (read-only subpaths: the real
+      cargo registry/ and git/), readLiteralReal (settings.toml, the
+      xcode_select link, openssl.cnf), execReal (the checks' cargo-target
+      dir) and cargoTargetRootsReal: workCheckCargoTargetRegex(root)
+      `^<root>/(.*/)?target(/.*)?$` any case, write-denied right after the
+      gate-class denies, in every family's profile.
     path: src/platform/darwin/work-check-sbpl.ts
     type: module
     tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]
     tests:
       - test/work-check-sbpl.test.ts
+  work-check-linker:
+    description: >-
+      #work-check darwin linker (8.2.5 B2, Aegis 825 §3, G-AWK-26):
+      workCheckDeveloperDir(rootsReal, userHomeReal, seams?, raw?) -> the
+      realpath of `xcode-select -p` only when exactly
+      /Library/Developer/CommandLineTools or
+      /Applications/<x>.app/Contents/Developer (developerDirShapeOk),
+      root-owned (it and every ancestor), not under $HOME, neither inside
+      nor containing a root; else {dir: null, why}. The kernel grants it
+      read+exec for a cargo run, reads /private/var/db/xcode_select_link as
+      a literal, sets DEVELOPER_DIR to it and re-checks it before the
+      spawn. No mach-lookup. Seams: xcodeSelect, uidOf, realpath.
+    path: src/platform/darwin/work-check-linker.ts
+    type: module
+    tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.5]
+    tests:
+      - test/work-check-sbpl.test.ts
+      - test/work-check-cargo.test.ts
   net-guard:
     description: >-
       #net-guard platform half (8.2.4 D4 chunk D2; arky-d4-plan §2c step 4,

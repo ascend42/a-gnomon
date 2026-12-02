@@ -185,6 +185,18 @@ components:
       exec of rustc must be refused; records a populated-dir rename onto
       .vite-temp and a setsid survivor (§A.2 vii). Results feed
       AUTO_WORK_OFFERED (test/work-check-offered.test.ts).
+      8.2.5 B2 (profile v3, Aegis 825 §2-3): cargo passes (`cargo
+      test|check|clippy --offline --locked` on a zero-dep crate, a build.rs
+      crate, a crate with a dependency already in the registry cache, else
+      skipped; lockfiles made beforehand outside the profile, offline, with a
+      throwaway CARGO_HOME) under the kernel's developer dir, and again with
+      the Command Line Tools through the linker seam (evidence only);
+      negatives with probe-made stand-in cargo and rustup homes (secrets by
+      path and realpath, registry/git writes direct and via the shadow,
+      shadow config/credentials, target writes in cargo and js, TCP, the
+      linker for js and a forged developer dir, the kernel's home refusals)
+      and a build.rs and a proc macro reporting the same ops by errno. Real
+      ~/.cargo secrets are never opened.
       probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
       cleanups on SIGINT/SIGTERM/ctx.signal for founder-run probes, ask()
       rejects on abort — wkwebview-load.swift, helper/) is shared code, not a
