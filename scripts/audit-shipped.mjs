@@ -5,8 +5,11 @@
  * which import glob), and glob's own package root is a prebuilt bundle carrying a frozen minimatch 11.0.5; the root
  * lock audited clean of neither.
  *
- *   --root       (a) `npm audit --omit=dev` on the root package-lock.json must report 0.
- *   --dist       (c) packages/paradigm/dist and packages/sentinel/dist must not inline a third-party package that
+ *   --root       (a) `npm audit --omit=dev` must report 0 on the root package-lock.json and on platform-ui's own lock
+ *                    (AUDITED_LOCKS: platform-ui is not a workspace, and its dist ships inside paradigm).
+ *   --dist       (c) paradigm's and sentinel's tsup inline records (.bundle-inputs/, scripts/record-bundle-inputs.mjs,
+ *                    from esbuild's metafile) must show no input under node_modules/ in any output. As a second check,
+ *                    packages/paradigm/dist and packages/sentinel/dist must not inline a third-party package that
  *                    should be external (BUNDLE_SIGNATURES), nor import a prebuilt-bundle entry (FORBIDDEN_IMPORTS).
  *                    paradigm's dist/mcp-bundle inlines everything by design (the kernel stages it as one file): its
  *                    dist/mcp-bundle.packages.json must name exactly the versions the audited root lock resolves.
@@ -30,6 +33,13 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 /** Built dirs of the published packages that bundle @a-company code. */
 export const SCANNED_DISTS = Object.freeze(['packages/paradigm/dist', 'packages/sentinel/dist']);
+/** Their tsup inline records (scripts/record-bundle-inputs.mjs), one dir per package. */
+export const BUNDLE_INPUT_DIRS = Object.freeze(['packages/paradigm/.bundle-inputs', 'packages/sentinel/.bundle-inputs']);
+/**
+ * Lockfiles whose runtime tree ships: the root, and platform-ui's own (not a workspace: Vite inlines its react,
+ * @xyflow, @craftjs and zustand into platform-ui/dist, which paradigm's tarball carries).
+ */
+export const AUDITED_LOCKS = Object.freeze(['.', 'packages/paradigm/platform-ui']);
 /** Inlined by design; checked through its recorded package list instead. */
 export const VENDORED_BUNDLE_DIR = 'packages/paradigm/dist/mcp-bundle';
 export const VENDORED_BUNDLE_PACKAGES = 'packages/paradigm/dist/mcp-bundle.packages.json';
@@ -54,7 +64,7 @@ export function bundledSignatures(text, signatures = BUNDLE_SIGNATURES) {
 export function forbiddenImports(text, forbidden = FORBIDDEN_IMPORTS) {
   return forbidden.filter(({ specifier }) => {
     const q = `["'\`]${escapeRe(specifier)}["'\`]`;
-    return new RegExp(`(?:\\bfrom\\s*${q}|\\bimport\\s*\\(\\s*${q}\\s*\\)|\\brequire\\s*\\(\\s*${q}\\s*\\)|\\bimport\\s*${q})`).test(text);
+    return new RegExp(`(?:\\bfrom\\s*${q}|\\bimport\\s*\\(\\s*${q}\\s*\\)|(?<![\\w$])(?:__)?require\\s*\\(\\s*${q}\\s*\\)|\\bimport\\s*${q})`).test(text);
   });
 }
 
@@ -89,8 +99,10 @@ export function vendoredBundleProblems(recorded, lock) {
   const pkgs = recorded?.packages;
   if (!Array.isArray(pkgs) || pkgs.length === 0) return [`${VENDORED_BUNDLE_PACKAGES}: no packages recorded (rebuild with build:mcp-bundle)`];
   for (const p of pkgs) {
-    const locked = lock?.packages?.[p.lockKey]?.version;
-    if (locked !== p.version) problems.push(`${VENDORED_BUNDLE_DIR} inlines ${p.name}@${p.version} from ${p.lockKey}, but package-lock.json has ${locked ?? 'no entry'}: rebuild from npm ci`);
+    const entry = lock?.packages?.[p.lockKey];
+    if (entry?.version !== p.version) problems.push(`${VENDORED_BUNDLE_DIR} inlines ${p.name}@${p.version} from ${p.lockKey}, but package-lock.json has ${entry?.version ?? 'no entry'}: rebuild from npm ci`);
+    // --omit=dev never audits a dev-only entry, so inlining one ships code (a) never checked
+    else if (entry.dev === true) problems.push(`${VENDORED_BUNDLE_DIR} inlines ${p.name}@${p.version}, a dev-only lock entry that npm audit --omit=dev never checks: make it a runtime dependency of the package that imports it`);
   }
   const names = new Set(pkgs.map((p) => p.name));
   if (names.has('glob') && !(names.has('minimatch') && names.has('path-scurry'))) {
@@ -110,9 +122,30 @@ function walk(dir, skip, out = []) {
   return out;
 }
 
+/** True for a metafile input path that lives in an installed package (any depth, either separator). */
+export const isNodeModulesInput = (input) => /(?:^|[\\/])node_modules[\\/]/.test(input);
+
+/** Problems in one inline record: every output that inlines a node_modules path, naming its packages. */
+export function bundleInputProblems(label, record) {
+  const outputs = record?.outputs;
+  if (!outputs || typeof outputs !== 'object' || Object.keys(outputs).length === 0) return [`${label}: no outputs recorded (rebuild)`];
+  const problems = [];
+  for (const [out, inputs] of Object.entries(outputs)) {
+    const pkgs = [...new Set((inputs ?? []).filter(isNodeModulesInput).map((i) => /node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)(?![\s\S]*node_modules[\\/])/.exec(i)?.[1] ?? i))];
+    if (pkgs.length) problems.push(`${label}: ${out} inlines ${pkgs.join(', ')} from node_modules; keep it external in tsup.config.ts and declare it as a dependency`);
+  }
+  return problems;
+}
+
 /** (c) */
 export function distProblems(root = REPO) {
   const problems = [];
+  for (const d of BUNDLE_INPUT_DIRS) {
+    const dir = path.join(root, d);
+    const files = existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith('.json')) : [];
+    if (files.length === 0) problems.push(`${d}: no tsup inline records (run npm run build first)`);
+    for (const f of files) problems.push(...bundleInputProblems(`${d}/${f}`, JSON.parse(readFileSync(path.join(dir, f), 'utf8'))));
+  }
   const skip = new Set([path.join(root, VENDORED_BUNDLE_DIR)]);
   for (const d of SCANNED_DISTS) {
     const dir = path.join(root, d);
@@ -146,7 +179,7 @@ function npmAudit(cwd, label) {
 }
 
 /** (a) */
-export const rootProblems = (root = REPO) => npmAudit(root, 'root package-lock.json');
+export const rootProblems = (root = REPO) => AUDITED_LOCKS.flatMap((d) => npmAudit(path.join(root, d), `${d === '.' ? 'root' : d} package-lock.json`));
 
 export const PACKED_WORKSPACES = Object.freeze(['packages/paradigm', 'packages/gnomon', 'packages/warpline']);
 export const PLATFORM_PACKAGE = 'packages/gnomon-darwin-arm64';
