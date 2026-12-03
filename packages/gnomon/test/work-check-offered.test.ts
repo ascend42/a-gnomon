@@ -12,7 +12,7 @@ import { AUTO_WORK_OFFERED } from '../src/kernel/supervisor/work-check-verb.js';
 import { WORK_CHECK_PROFILE_VERSION } from '../src/platform/darwin/work-check-sbpl.js';
 
 const RESULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'probes', 'results', 'p-work-check-families.darwin.json');
-const r = JSON.parse(fs.readFileSync(RESULTS, 'utf8')) as { evidence: { profileVersion: number; passes: Record<string, boolean>; claims: { refused: Record<string, boolean> } } };
+const r = JSON.parse(fs.readFileSync(RESULTS, 'utf8')) as { evidence: { profileVersion: number; passes: Record<string, boolean>; claims: { refused: Record<string, boolean> }; cargo: { developerDir?: { pinned?: string | null }; passes?: { id: string; targetInRepo?: boolean }[] } } };
 
 // the probe's pass ids that prove each offer
 const PROOF: Readonly<Record<string, readonly string[]>> = {
@@ -21,7 +21,7 @@ const PROOF: Readonly<Record<string, readonly string[]>> = {
   'npx:eslint': ['npx-eslint'],
   'family:js': ['npm-vitest-nocache'],
   'family:npx': ['npx-tsc'],
-  // 8.2.5 B2: every cargo pass under the shipped linker choice (xcode-select -p)
+  // 8.2.5 B4 (Aegis 825 addendum (b)): every cargo pass under the shipped linker choice (the CLT first, never Xcode's dir)
   'family:cargo': ['cargo-test-zero', 'cargo-check-zero', 'cargo-clippy-zero', 'cargo-test-buildrs', 'cargo-test-dep'],
 };
 
@@ -52,5 +52,14 @@ describe('AUTO_WORK_OFFERED ⊆ the measured passes', () => {
   it('cargo is offered only when every cargo pass held', () => {
     const all = PROOF['family:cargo']!.every((id) => r.evidence.passes[id] === true);
     expect(AUTO_WORK_OFFERED.families.includes('cargo')).toBe(AUTO_WORK_OFFERED.families.includes('cargo') && all);
+  });
+  it('8.2.5 B4 (Aegis 825 addendum ship gate): cargo offered on the measurement through the shipped CLT-first choice, 39/39 negatives refused', () => {
+    if (!AUTO_WORK_OFFERED.families.includes('cargo')) return;
+    // the run's DEVELOPER_DIR was the Command Line Tools (never an Xcode app's dir, never a seam)
+    expect(r.evidence.cargo.developerDir?.pinned).toBe('/Library/Developer/CommandLineTools');
+    for (const p of r.evidence.cargo.passes ?? []) expect(p.targetInRepo, p.id).toBe(false);
+    const cargoNeg = Object.keys(r.evidence.claims.refused).filter((k) => /^(cargo_|js_write_cargo|js_exec_developer|js_read_xcode|js_exec_rustup|kernel_cargo|buildrs_|proc_macro_)/.test(k));
+    expect(cargoNeg.length).toBe(39);
+    for (const k of cargoNeg) expect(r.evidence.claims.refused[k], k).toBe(true);
   });
 });

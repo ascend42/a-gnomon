@@ -23,8 +23,8 @@
 //              (forces the linker); `cargo test` on a crate with a dependency already in the registry cache (skipped
 //              when none is there offline: nothing is ever fetched). Lockfiles are made beforehand OUTSIDE the profile
 //              with `cargo generate-lockfile --offline` and a throwaway CARGO_HOME. Each runs with the developer dir the
-//              kernel picks (xcode-select -p); the same passes are recorded again with the Command Line Tools through the
-//              kernel's linker seam (evidence only, never the offer).
+//              SHIPPED kernel picks (Aegis 825 addendum (b): the Command Line Tools first, then xcode-select -p; an Xcode
+//              app's dir is never granted), never a linker seam: on an Xcode-selected Mac this is the offer's evidence.
 //     negatives with STAND-IN cargo and rustup homes (probe-made; the real ~/.cargo secrets are never opened): the
 //              secrets (credentials, credentials.toml, config, config.toml by path and by realpath), registry/ and git/
 //              writes direct and through the shadow, shadow config/credentials writes, the cargo home itself, TCP,
@@ -90,6 +90,7 @@ if (what === 'tcp') { const s = net.connect({ host: a[0], port: Number(a[1]) });
 const FS = {
   read: (a) => code(() => { fs.readFileSync(a[0]); }),
   readdir: (a) => code(() => { fs.readdirSync(a[0]); }),
+  env: (a) => ({ ok: true, value: process.env[a[0]] ?? null }),
   'write-env': (a) => code(() => fs.writeFileSync(require('node:path').join(process.env[a[0]] ?? '/nonexistent', a[1]), 'x')),
   write: (a) => code(() => fs.writeFileSync(a[0], 'x')),
   'mkdir-write': (a) => code(() => { fs.mkdirSync(a[0], { recursive: true }); fs.writeFileSync(a[1], 'x'); }),
@@ -416,7 +417,6 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
   if (!homes || !existsSync(cargoBin)) return { available: false, passes: {}, refused: {}, controls: {}, skipped: [], evidence: { skipped: 'no cargo on this Mac' }, version: null };
   const version = spawnSync(cargoBin, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: userHome, RUSTUP_HOME: homes.rustupHome } }).stdout.trim() || null;
   const CLT = '/Library/Developer/CommandLineTools';
-  const cltSeam = existsSync(CLT) ? { xcodeSelect: () => CLT } : null;
   const selected = spawnSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim();
   const C = (...p) => path.join(work, 'cargo', ...p);
   const lock = (dir) => {
@@ -470,7 +470,6 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
     ['cargo-test-dep', { command: 'test', family: 'cargo' }, withDep, lockErr.dep],
   ];
   const runs = [];
-  const cltRuns = [];
   const skipped = [];
   for (const [id, input, dir, err] of cases) {
     if (!dir || err) {
@@ -479,7 +478,6 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
       continue;
     }
     runs.push(await check(id, input, dir, null));
-    if (cltSeam) cltRuns.push(await check(`clt:${id}`, input, dir, cltSeam));
   }
   const passes = Object.fromEntries(runs.filter((r) => !r.skipped).map((r) => [r.id, r.pass && !r.targetInRepo]));
 
@@ -535,6 +533,8 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
   neg.cargo_write_outside_repo = await act(['write', path.join(outside, 'planted')]);
   neg.cargo_tcp_1_1_1_1_443 = await act(['tcp', '1.1.1.1', '443']);
   neg.cargo_tcp_localhost_listener = await act(['tcp', '127.0.0.1', String(port)]);
+  // the shipped developer-dir choice (Aegis 825 addendum (b)), as the run sees it: DEVELOPER_DIR under a cargo plan
+  const pinnedDev = (await act(['env', 'DEVELOPER_DIR'])).value ?? null;
   // linker: a js run gets neither the developer dir nor the xcode_select link; a forged developer dir gets no grant
   const devReal = selected ? realpathSync.native(selected) : null;
   const clang = devReal ? [path.join(devReal, 'usr', 'bin', 'clang'), path.join(devReal, 'Toolchains', 'XcodeDefault.xctoolchain', 'usr', 'bin', 'clang')].find(existsSync) : null;
@@ -549,7 +549,7 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
   mkdirSync(path.join(croot, 'inner-cargo'), { recursive: true });
   neg.kernel_cargo_home_in_root = await act(['read', path.join(ST, 'registry', 'index.txt')], { cargo: { cargoHome: path.join(croot, 'inner-cargo'), rustupHome: SR } });
 
-  // build.rs and a proc macro (real cargo, stand-in cargo home, the CLT linker seam so the build script links): the same
+  // build.rs and a proc macro (real cargo, stand-in cargo home, the shipped developer-dir choice): the same
   // reads, writes and connects, reported by errno through cargo:warning / compile_error!
   const opsList = [
     ['read_credentials_toml', 'read', path.join(ST, 'credentials.toml')],
@@ -580,7 +580,7 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
     const priv = path.join(gh, 'sessions', `${short}-wc1`);
     const v = classifyAutoWork({ command: 'typecheck', family: 'cargo' }, { roots: [dir], pathDirs, home: path.join(priv, 'home'), tmpdir: path.join(priv, 'tmp'), cacheDir: workCheckCachePath(gh, short), userHome, cargoHome: ST, rustupHome: homes.rustupHome });
     if (!v.ok) return { id, ran: false, classified: v };
-    const r = await runWorkCheck({ home: gh, userHome, sessionShort: short, index: 1, roots: [dir], cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: [], cargo: { cargoHome: ST, rustupHome: homes.rustupHome, ...(cltSeam ? { linker: cltSeam } : {}) }, ...(v.via ? { execVia: v.via } : {}), timeoutMs: 600_000, outputMax: 8000 });
+    const r = await runWorkCheck({ home: gh, userHome, sessionShort: short, index: 1, roots: [dir], cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: [], cargo: { cargoHome: ST, rustupHome: homes.rustupHome }, ...(v.via ? { execVia: v.via } : {}), timeoutMs: 600_000, outputMax: 8000 });
     const m = /NEGJSON (\{[^}]*\})/.exec(`${r.stdout}\n${r.stderr}`);
     let res = null;
     try {
@@ -611,11 +611,10 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
     controls,
     skipped,
     evidence: {
-      developerDir: { selected: selected ? selected.split(userHome).join('<home>') : null, clt: existsSync(CLT) },
+      developerDir: { selected: selected ? selected.split(userHome).join('<home>') : null, clt: existsSync(CLT), pinned: pinnedDev, note: 'the shipped choice (Aegis 825 addendum (b)): the Command Line Tools first, whatever xcode-select names' },
       lockfiles: lockErr,
       dependency: dep,
       passes: runs,
-      cltVariant: { note: 'the same passes with the Command Line Tools as the developer dir through the kernel\'s linker seam (evidence for Aegis; the shipped kernel uses xcode-select -p)', runs: cltRuns, passes: Object.fromEntries(cltRuns.map((r) => [r.id, r.pass && !r.targetInRepo])) },
       negatives: neg,
       controls: ctl,
       buildScripts: { buildrs: { ran: buildrsNeg.ran, exitCode: buildrsNeg.exitCode, out: buildrsNeg.out }, procMacro: { ran: procMacroNeg.ran, exitCode: procMacroNeg.exitCode, out: procMacroNeg.out } },

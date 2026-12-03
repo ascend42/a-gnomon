@@ -191,7 +191,7 @@ describe('gnomon_check: ^auto-work-gate', () => {
     const off = new WorkCheckVerb({ log: async () => undefined, home: gh, userHome: () => os.homedir(), available: () => false });
     expect(off.tools()).toHaveLength(0);
     expect(off.status()).toMatchObject({ available: false, families: [], modeRefs: [AUTO_WORK_CHECK_MODE_REF] });
-    expect(r.verb.status()).toMatchObject({ available: true, families: ['js', 'npx'], npx: ['tsc', 'vitest', 'eslint'] });
+    expect(r.verb.status()).toMatchObject({ available: true, families: ['js', 'npx', 'cargo'], npx: ['tsc', 'vitest', 'eslint'] });
   });
 });
 

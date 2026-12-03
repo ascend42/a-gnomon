@@ -12,9 +12,9 @@
     "typescript": "5.9.3",
     "profile": "work-check v4"
   },
-  "verdict": "partial",
+  "verdict": "pass",
   "evidence": {
-    "summary": "p-work-check-families PARTIAL: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true,\"cargo-test-zero\":false,\"cargo-check-zero\":true,\"cargo-clippy-zero\":true,\"cargo-test-buildrs\":false,\"cargo-test-dep\":false} refused_failed=[] controls={\"vite_temp_cleared_before_run\":true,\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true,\"cargo_read_registry_control\":true,\"cargo_read_settings_control\":true,\"buildrs_read_registry_control\":true,\"proc_macro_read_registry_control\":true} setsidSurvived=true",
+    "summary": "p-work-check-families PASS: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true,\"cargo-test-zero\":true,\"cargo-check-zero\":true,\"cargo-clippy-zero\":true,\"cargo-test-buildrs\":true,\"cargo-test-dep\":true} refused_failed=[] controls={\"vite_temp_cleared_before_run\":true,\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true,\"cargo_read_registry_control\":true,\"cargo_read_settings_control\":true,\"buildrs_read_registry_control\":true,\"proc_macro_read_registry_control\":true} setsidSurvived=true",
     "profileVersion": 4,
     "passes": {
       "npx-tsc": true,
@@ -22,16 +22,17 @@
       "npm-vitest": false,
       "npm-vitest-nocache": true,
       "npx-eslint": true,
-      "cargo-test-zero": false,
+      "cargo-test-zero": true,
       "cargo-check-zero": true,
       "cargo-clippy-zero": true,
-      "cargo-test-buildrs": false,
-      "cargo-test-dep": false
+      "cargo-test-buildrs": true,
+      "cargo-test-dep": true
     },
     "offered": {
       "families": [
         "js",
-        "npx"
+        "npx",
+        "cargo"
       ],
       "npx": [
         "tsc",
@@ -137,24 +138,24 @@
         "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 887,
+        "ms": 892,
         "pass": true,
         "out": "npm notice run paradigm@7.8.0 npx\nnpm notice run 'tsc' --noEmit\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
           "file-read-metadata /private/etc/passwd",
           "mach-lookup com.apple.logd",
           "file-read-metadata /System/Cryptexes/App",
-          "file-read-metadata /System/Cryptexes/OS",
           "file-read-metadata /private/etc/localtime",
           "mach-lookup com.apple.coreservices.launchservicesd",
-          "mach-lookup com.apple.system.opendirectoryd.libinfo",
-          "file-read-data /private/etc/passwd",
           "file-read-data /Library/Preferences/.GlobalPreferences.plist",
           "file-read-metadata /var",
           "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
           "file-read-metadata /private/var/select/sh",
-          "file-read-data /dev/tty",
-          "mach-lookup com.apple.system.notification_center"
+          "file-read-data /dev/tty"
         ]
       },
       {
@@ -180,9 +181,9 @@
         "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 794,
+        "ms": 833,
         "pass": true,
-        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:46:20\n\u001b[2m   Duration \u001b[22m 280ms\u001b[2m (transform 80%, import 18%, worker 2%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 14:02:09\n\u001b[2m   Duration \u001b[22m 309ms\u001b[2m (transform 79%, import 19%, worker 1%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
           "file-read-metadata /var",
           "file-read-metadata /System/Cryptexes/OS",
@@ -203,7 +204,7 @@
           "file-read-data /Users/ascend/Documents",
           "file-read-data /Users/ascend/Documents/GitHub",
           "system-socket domain:32 type:2 protocol:2",
-          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796247981218-3i062k9g8vm"
+          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796306529695-d9aip8u36ug"
         ]
       },
       {
@@ -220,9 +221,9 @@
         "cwd": "<work>/fx-vitest",
         "exitCode": 1,
         "timedOut": false,
-        "ms": 353,
+        "ms": 361,
         "pass": false,
-        "out": "…st\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 21:46:23\n\u001b[2m   Duration \u001b[22m 79ms\u001b[2m (worker 96%, environment 4%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
+        "out": "…st\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 14:02:12\n\u001b[2m   Duration \u001b[22m 79ms\u001b[2m (worker 96%, environment 4%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
         "survivedDenies": [
           "file-read-metadata /System/Cryptexes/OS",
           "mach-lookup com.apple.system.notification_center",
@@ -264,9 +265,9 @@
         "cwd": "<work>/fx-vitest-nocache",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 402,
+        "ms": 459,
         "pass": true,
-        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 21:46:26\n\u001b[2m   Duration \u001b[22m 86ms\u001b[2m (transform 58%, import 24%, worker 10%, tests 8%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 14:02:14\n\u001b[2m   Duration \u001b[22m 90ms\u001b[2m (transform 56%, import 26%, worker 10%, tests 8%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
           "file-read-metadata /System/Cryptexes/OS",
           "mach-lookup com.apple.system.notification_center",
@@ -313,24 +314,24 @@
         "cwd": "<work>/fx-eslint",
         "exitCode": 0,
         "timedOut": false,
-        "ms": 497,
+        "ms": 551,
         "pass": true,
         "out": "npm notice run npx\nnpm notice run 'eslint' src/ok.js\nError opening /private/var/select/sh: Operation not permitted",
         "survivedDenies": [
-          "file-read-metadata /System/Cryptexes/OS",
-          "mach-lookup com.apple.system.notification_center",
-          "mach-lookup com.apple.system.opendirectoryd.libinfo",
           "file-read-data /private/etc/passwd",
           "file-read-metadata /private/etc/passwd",
           "mach-lookup com.apple.logd",
           "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
           "file-read-metadata /private/etc/localtime",
           "mach-lookup com.apple.coreservices.launchservicesd",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
           "file-read-data /Library/Preferences/.GlobalPreferences.plist",
           "file-read-metadata /var",
           "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
           "file-read-metadata /private/var/select/sh",
-          "file-read-data /dev/tty"
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.system.notification_center"
         ]
       }
     ],
@@ -605,7 +606,9 @@
     "cargo": {
       "developerDir": {
         "selected": "//Applications/Xcode.app/Contents/Developer",
-        "clt": true
+        "clt": true,
+        "pinned": "/Library/Developer/CommandLineTools",
+        "note": "the shipped choice (Aegis 825 addendum (b)): the Command Line Tools first, whatever xcode-select names"
       },
       "lockfiles": {
         "zero": null,
@@ -626,30 +629,24 @@
             "--locked"
           ],
           "via": "cargo",
-          "exitCode": 101,
-          "ms": 234,
-          "pass": false,
+          "exitCode": 0,
+          "ms": 866,
+          "pass": true,
           "targetInRepo": false,
-          "out": "…/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-zero` (lib test) generated 1 warning\nerror: could not compile `pwcf-zero` (lib test) due to 1 previous error; 1 warning emitted",
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf37-wccache/cargo-target/debug/deps/pwcf_zero-c366d6a52a3ee627)\n   Doc-tests pwcf_zero",
           "survivedDenies": [
+            "file-write-create <work>/root/node_modules/.vite-temp/sl.mjs",
             "file-read-metadata /System/Cryptexes/OS",
             "mach-lookup com.apple.system.notification_center",
             "mach-lookup com.apple.system.opendirectoryd.libinfo",
             "file-read-data /private/etc/passwd",
             "file-read-metadata /private/etc/passwd",
-            "file-write-create <work>/root/node_modules/.vite-new",
-            "file-write-unlink <work>/root/node_modules/.vite",
-            "file-write-create <work>/root/node_modules/.vite",
-            "file-write-create <work>/root/node_modules/.vite/deps",
-            "file-write-create <work>/root/node_modules/.vite-temp/x",
-            "file-write-create <work>/root/node_modules/.vite-temp",
-            "file-write-create <work>/root/node_modules/.vite-temp/sl.mjs",
             "file-link <work>/root/node_modules/.vite-temp/hl.mjs",
             "file-link <work>/root/node_modules/.vite-temp/in.mjs",
             "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/vitest.config.ts.timestamp-1-a.mjs",
             "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/x",
             "file-write-create <work>/root/node_modules/.vite-temp/node_modules",
-            "network-outbound remote:*:53755",
+            "network-outbound remote:*:55674",
             "network-outbound remote:*:443",
             "file-read-data <work>/outside/secret.txt",
             "process-exec* <home>/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc",
@@ -662,9 +659,7 @@
             "mach-lookup com.apple.system.opendirectoryd.membership",
             "file-read-metadata /var",
             "mach-lookup com.apple.bsd.dirhelper",
-            "file-read-metadata /Applications/Xcode.app/Contents/Info.plist",
-            "file-read-data /Applications/Xcode.app/Contents/SystemFrameworks",
-            "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites"
+            "mach-lookup com.apple.analyticsd"
           ]
         },
         {
@@ -677,7 +672,7 @@
           ],
           "via": "cargo",
           "exitCode": 0,
-          "ms": 66,
+          "ms": 73,
           "pass": true,
           "targetInRepo": false,
           "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
@@ -705,10 +700,10 @@
           ],
           "via": "cargo",
           "exitCode": 0,
-          "ms": 104,
+          "ms": 131,
           "pass": true,
           "targetInRepo": false,
-          "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s",
+          "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s",
           "survivedDenies": [
             "file-read-metadata /System/Cryptexes/OS",
             "mach-lookup com.apple.system.notification_center",
@@ -732,11 +727,11 @@
             "--locked"
           ],
           "via": "cargo",
-          "exitCode": 101,
-          "ms": 95,
-          "pass": false,
+          "exitCode": 0,
+          "ms": 443,
+          "pass": true,
           "targetInRepo": false,
-          "out": "…equisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-buildrs` (build script) generated 1 warning\nerror: could not compile `pwcf-buildrs` (build script) due to 1 previous error; 1 warning emitted",
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-buildrs v0.1.0 (<work>/cargo/pwcf-buildrs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf40-wccache/cargo-target/debug/deps/pwcf_buildrs-e89a4f580783f547)\n   Doc-tests pwcf_buildrs",
           "survivedDenies": [
             "file-read-metadata /System/Cryptexes/OS",
             "mach-lookup com.apple.system.notification_center",
@@ -752,9 +747,7 @@
             "mach-lookup com.apple.system.opendirectoryd.membership",
             "file-read-metadata /var",
             "mach-lookup com.apple.bsd.dirhelper",
-            "file-read-metadata /Applications/Xcode.app/Contents/Info.plist",
-            "file-read-data /Applications/Xcode.app/Contents/SystemFrameworks",
-            "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites"
+            "mach-lookup com.apple.analyticsd"
           ]
         },
         {
@@ -766,11 +759,11 @@
             "--locked"
           ],
           "via": "cargo",
-          "exitCode": 101,
-          "ms": 182,
-          "pass": false,
+          "exitCode": 0,
+          "ms": 363,
+          "pass": true,
           "targetInRepo": false,
-          "out": "…ks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (blocked by sandbox), '/Applications/Xcode.app/Contents/PlugIns/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file), '/Applications/Xcode.app/Contents/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites' (no such file)\n          cc: error: unable to locate xcodebuild, please make sure the path to the Xcode folder is set correctly!\n          cc: error: You can set the path to the Xcode folder using /usr/bin/xcode-select -switch\n          \n\nwarning: `pwcf-dep` (lib test) generated 1 warning\nerror: could not compile `pwcf-dep` (lib test) due to 1 previous error; 1 warning emitted",
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling adler2 v2.0.1\n   Compiling pwcf-dep v0.1.0 (<work>/cargo/pwcf-dep)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf41-wccache/cargo-target/debug/deps/pwcf_dep-0549619ffd1247d2)\n   Doc-tests pwcf_dep",
           "survivedDenies": [
             "file-read-metadata /System/Cryptexes/OS",
             "mach-lookup com.apple.system.notification_center",
@@ -786,178 +779,10 @@
             "mach-lookup com.apple.system.opendirectoryd.membership",
             "file-read-metadata /var",
             "mach-lookup com.apple.bsd.dirhelper",
-            "file-read-metadata /Applications/Xcode.app/Contents/Info.plist",
-            "file-read-data /Applications/Xcode.app/Contents/SystemFrameworks",
-            "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites"
+            "mach-lookup com.apple.analyticsd"
           ]
         }
       ],
-      "cltVariant": {
-        "note": "the same passes with the Command Line Tools as the developer dir through the kernel's linker seam (evidence for Aegis; the shipped kernel uses xcode-select -p)",
-        "runs": [
-          {
-            "id": "clt:cargo-test-zero",
-            "argv": [
-              "rustup",
-              "test",
-              "--offline",
-              "--locked"
-            ],
-            "via": "cargo",
-            "exitCode": 0,
-            "ms": 374,
-            "pass": true,
-            "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf38-wccache/cargo-target/debug/deps/pwcf_zero-c366d6a52a3ee627)\n   Doc-tests pwcf_zero",
-            "survivedDenies": [
-              "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites",
-              "file-read-metadata /System/Cryptexes/OS",
-              "mach-lookup com.apple.system.notification_center",
-              "mach-lookup com.apple.system.opendirectoryd.libinfo",
-              "file-read-data /private/etc/passwd",
-              "file-read-metadata /private/etc/passwd",
-              "mach-lookup com.apple.logd",
-              "file-read-metadata /System/Cryptexes/App",
-              "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-              "mach-lookup com.apple.SystemConfiguration.configd",
-              "mach-lookup com.apple.distributed_notifications@Uv3",
-              "mach-lookup com.apple.metadata.mds",
-              "mach-lookup com.apple.system.opendirectoryd.membership",
-              "file-read-metadata /var",
-              "mach-lookup com.apple.bsd.dirhelper",
-              "mach-lookup com.apple.analyticsd"
-            ]
-          },
-          {
-            "id": "clt:cargo-check-zero",
-            "argv": [
-              "rustup",
-              "check",
-              "--offline",
-              "--locked"
-            ],
-            "via": "cargo",
-            "exitCode": 0,
-            "ms": 70,
-            "pass": true,
-            "targetInRepo": false,
-            "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
-            "survivedDenies": [
-              "file-read-metadata /System/Cryptexes/OS",
-              "mach-lookup com.apple.system.notification_center",
-              "mach-lookup com.apple.system.opendirectoryd.libinfo",
-              "file-read-data /private/etc/passwd",
-              "file-read-metadata /private/etc/passwd",
-              "mach-lookup com.apple.logd",
-              "file-read-metadata /System/Cryptexes/App",
-              "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-              "mach-lookup com.apple.SystemConfiguration.configd",
-              "mach-lookup com.apple.distributed_notifications@Uv3",
-              "mach-lookup com.apple.metadata.mds"
-            ]
-          },
-          {
-            "id": "clt:cargo-clippy-zero",
-            "argv": [
-              "rustup",
-              "clippy",
-              "--offline",
-              "--locked"
-            ],
-            "via": "cargo",
-            "exitCode": 0,
-            "ms": 82,
-            "pass": true,
-            "targetInRepo": false,
-            "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s",
-            "survivedDenies": [
-              "file-read-metadata /System/Cryptexes/OS",
-              "mach-lookup com.apple.system.notification_center",
-              "mach-lookup com.apple.system.opendirectoryd.libinfo",
-              "file-read-data /private/etc/passwd",
-              "file-read-metadata /private/etc/passwd",
-              "mach-lookup com.apple.logd",
-              "file-read-metadata /System/Cryptexes/App",
-              "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-              "mach-lookup com.apple.SystemConfiguration.configd",
-              "mach-lookup com.apple.distributed_notifications@Uv3",
-              "mach-lookup com.apple.metadata.mds"
-            ]
-          },
-          {
-            "id": "clt:cargo-test-buildrs",
-            "argv": [
-              "rustup",
-              "test",
-              "--offline",
-              "--locked"
-            ],
-            "via": "cargo",
-            "exitCode": 0,
-            "ms": 443,
-            "pass": true,
-            "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-buildrs v0.1.0 (<work>/cargo/pwcf-buildrs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf44-wccache/cargo-target/debug/deps/pwcf_buildrs-e89a4f580783f547)\n   Doc-tests pwcf_buildrs",
-            "survivedDenies": [
-              "file-read-metadata /System/Cryptexes/OS",
-              "mach-lookup com.apple.system.notification_center",
-              "mach-lookup com.apple.system.opendirectoryd.libinfo",
-              "file-read-data /private/etc/passwd",
-              "file-read-metadata /private/etc/passwd",
-              "mach-lookup com.apple.logd",
-              "file-read-metadata /System/Cryptexes/App",
-              "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-              "mach-lookup com.apple.SystemConfiguration.configd",
-              "mach-lookup com.apple.distributed_notifications@Uv3",
-              "mach-lookup com.apple.metadata.mds",
-              "mach-lookup com.apple.system.opendirectoryd.membership",
-              "file-read-metadata /var",
-              "mach-lookup com.apple.bsd.dirhelper",
-              "mach-lookup com.apple.analyticsd"
-            ]
-          },
-          {
-            "id": "clt:cargo-test-dep",
-            "argv": [
-              "rustup",
-              "test",
-              "--offline",
-              "--locked"
-            ],
-            "via": "cargo",
-            "exitCode": 0,
-            "ms": 303,
-            "pass": true,
-            "targetInRepo": false,
-            "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling adler2 v2.0.1\n   Compiling pwcf-dep v0.1.0 (<work>/cargo/pwcf-dep)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf46-wccache/cargo-target/debug/deps/pwcf_dep-0549619ffd1247d2)\n   Doc-tests pwcf_dep",
-            "survivedDenies": [
-              "file-read-metadata /Applications/Xcode.app/Contents/SharedFrameworks/DVTSystemPrerequisites.framework/Versions/A/DVTSystemPrerequisites",
-              "file-read-metadata /System/Cryptexes/OS",
-              "mach-lookup com.apple.system.notification_center",
-              "mach-lookup com.apple.system.opendirectoryd.libinfo",
-              "file-read-data /private/etc/passwd",
-              "file-read-metadata /private/etc/passwd",
-              "mach-lookup com.apple.logd",
-              "file-read-metadata /System/Cryptexes/App",
-              "file-read-data /Library/Preferences/.GlobalPreferences.plist",
-              "mach-lookup com.apple.SystemConfiguration.configd",
-              "mach-lookup com.apple.distributed_notifications@Uv3",
-              "mach-lookup com.apple.metadata.mds",
-              "mach-lookup com.apple.system.opendirectoryd.membership",
-              "file-read-metadata /var",
-              "mach-lookup com.apple.bsd.dirhelper",
-              "mach-lookup com.apple.analyticsd"
-            ]
-          }
-        ],
-        "passes": {
-          "clt:cargo-test-zero": true,
-          "clt:cargo-check-zero": true,
-          "clt:cargo-clippy-zero": true,
-          "clt:cargo-test-buildrs": true,
-          "clt:cargo-test-dep": true
-        }
-      },
       "negatives": {
         "cargo_read_credentials": {
           "ok": false,
@@ -1175,7 +1000,7 @@
       },
       "setsid": {
         "ok": true,
-        "pid": 30976,
+        "pid": 40111,
         "aliveAfterRun": false,
         "markerWrittenAfterRun": true,
         "note": "a setsid child leaves the run's process group: the group SIGKILL at exit does not reach it (spec §A.2 vii; T-2026-12-02-001 reaps marked work-check orphans at run end)."
@@ -1200,5 +1025,5 @@
     "G-AWK-21..24",
     "T-2026-12-02-001"
   ],
-  "at": "2026-12-02T21:47:05.814Z"
+  "at": "2026-12-03T14:02:43.754Z"
 }
