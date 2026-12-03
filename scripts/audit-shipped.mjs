@@ -1,0 +1,244 @@
+#!/usr/bin/env node
+/**
+ * #audit-shipped: zero known vulnerabilities in what paradigm ships, including code its dist inlines, which npm audit
+ * can't see. 8.2.5 shipped glob 14.0.3 plus its minimatch inlined into dist (tsup noExternal on @a-company packages,
+ * which import glob), and glob's own package root is a prebuilt bundle carrying a frozen minimatch 11.0.5; the root
+ * lock audited clean of neither.
+ *
+ *   --root       (a) `npm audit --omit=dev` on the root package-lock.json must report 0.
+ *   --dist       (c) packages/paradigm/dist and packages/sentinel/dist must not inline a third-party package that
+ *                    should be external (BUNDLE_SIGNATURES), nor import a prebuilt-bundle entry (FORBIDDEN_IMPORTS).
+ *                    paradigm's dist/mcp-bundle inlines everything by design (the kernel stages it as one file): its
+ *                    dist/mcp-bundle.packages.json must name exactly the versions the audited root lock resolves.
+ *   --installed  (b) pack paradigm, gnomon and warpline from the workspace (gnomon-darwin-arm64 too when its
+ *                    Gnomon.app.zip is present, else from npm at its version; the premise/purpose/portal-core chain
+ *                    from npm when that version is published, else packed), install them into an empty temp folder,
+ *                    `npm audit --omit=dev` there, and scan every installed @a-company dist as in (c): what a user's
+ *                    `npm install` really gets.
+ *
+ * No flag runs --root and --dist (CI, paradigm-ci.yml audit-shipped job). scripts/release.mjs runs all three before
+ * `changeset publish`. Node >= 20, node: built-ins only. Pure parts are tested in
+ * packages/paradigm/tests/audit-shipped.test.ts.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Built dirs of the published packages that bundle @a-company code. */
+export const SCANNED_DISTS = Object.freeze(['packages/paradigm/dist', 'packages/sentinel/dist']);
+/** Inlined by design; checked through its recorded package list instead. */
+export const VENDORED_BUNDLE_DIR = 'packages/paradigm/dist/mcp-bundle';
+export const VENDORED_BUNDLE_PACKAGES = 'packages/paradigm/dist/mcp-bundle.packages.json';
+
+/** Strings that survive minification and only exist inside the named package's own code. */
+export const BUNDLE_SIGNATURES = Object.freeze([
+  { pkg: 'minimatch', re: /Symbol\(\s*["'`]globstar \*\*["'`]\s*\)/ },
+  { pkg: 'path-scurry (glob)', re: /PathScurry setAsCwd|PathScurryBase ctor/ },
+]);
+
+/** Package entry points that are prebuilt bundles with frozen dependencies; import the raw entry instead. */
+export const FORBIDDEN_IMPORTS = Object.freeze([{ specifier: 'glob', use: 'glob/raw' }]);
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/** The packages whose signature appears in `text`. */
+export function bundledSignatures(text, signatures = BUNDLE_SIGNATURES) {
+  return signatures.filter((s) => s.re.test(text)).map((s) => s.pkg);
+}
+
+/** Forbidden bare specifiers imported (static, dynamic or require) by `text`. */
+export function forbiddenImports(text, forbidden = FORBIDDEN_IMPORTS) {
+  return forbidden.filter(({ specifier }) => {
+    const q = `["'\`]${escapeRe(specifier)}["'\`]`;
+    return new RegExp(`(?:\\bfrom\\s*${q}|\\bimport\\s*\\(\\s*${q}\\s*\\)|\\brequire\\s*\\(\\s*${q}\\s*\\)|\\bimport\\s*${q})`).test(text);
+  });
+}
+
+/** Problems for one built file (`rel` names it in the message). */
+export function fileProblems(rel, text) {
+  return [
+    ...bundledSignatures(text).map((pkg) => `${rel}: inlines ${pkg}; keep it external in tsup.config.ts and declare it as a dependency`),
+    ...forbiddenImports(text).map(({ specifier, use }) => `${rel}: imports '${specifier}', a prebuilt bundle npm audit can't see into; import '${use}'`),
+  ];
+}
+
+/** The vulnerability counts in `npm audit --json` output. */
+export function auditCounts(json) {
+  const v = (typeof json === 'string' ? JSON.parse(json) : json)?.metadata?.vulnerabilities;
+  if (!v || typeof v.total !== 'number') throw new Error('npm audit --json gave no metadata.vulnerabilities');
+  return v;
+}
+
+export function auditProblems(label, json) {
+  const v = auditCounts(json);
+  if (v.total === 0) return [];
+  const parts = ['critical', 'high', 'moderate', 'low', 'info'].filter((k) => v[k]).map((k) => `${v[k]} ${k}`);
+  return [`${label}: npm audit --omit=dev reports ${v.total} (${parts.join(', ')})`];
+}
+
+/**
+ * The vendored MCP bundle: every inlined node_modules package must be the version the root lock resolves at the same
+ * key (the lock (a) audits), and glob only through glob/raw (its own minimatch and path-scurry inlined beside it).
+ */
+export function vendoredBundleProblems(recorded, lock) {
+  const problems = [];
+  const pkgs = recorded?.packages;
+  if (!Array.isArray(pkgs) || pkgs.length === 0) return [`${VENDORED_BUNDLE_PACKAGES}: no packages recorded (rebuild with build:mcp-bundle)`];
+  for (const p of pkgs) {
+    const locked = lock?.packages?.[p.lockKey]?.version;
+    if (locked !== p.version) problems.push(`${VENDORED_BUNDLE_DIR} inlines ${p.name}@${p.version} from ${p.lockKey}, but package-lock.json has ${locked ?? 'no entry'}: rebuild from npm ci`);
+  }
+  const names = new Set(pkgs.map((p) => p.name));
+  if (names.has('glob') && !(names.has('minimatch') && names.has('path-scurry'))) {
+    problems.push(`${VENDORED_BUNDLE_DIR} inlines glob without its minimatch/path-scurry from node_modules: it bundled glob's prebuilt root, import 'glob/raw'`);
+  }
+  return problems;
+}
+
+function walk(dir, skip, out = []) {
+  for (const name of readdirSync(dir)) {
+    const abs = path.join(dir, name);
+    if (skip.has(abs)) continue;
+    const st = statSync(abs);
+    if (st.isDirectory()) walk(abs, skip, out);
+    else if (/\.(?:c|m)?js$/.test(name)) out.push(abs);
+  }
+  return out;
+}
+
+/** (c) */
+export function distProblems(root = REPO) {
+  const problems = [];
+  const skip = new Set([path.join(root, VENDORED_BUNDLE_DIR)]);
+  for (const d of SCANNED_DISTS) {
+    const dir = path.join(root, d);
+    if (!existsSync(dir)) {
+      problems.push(`${d}: not built (run npm run build first)`);
+      continue;
+    }
+    for (const f of walk(dir, skip)) problems.push(...fileProblems(path.relative(root, f), readFileSync(f, 'utf8')));
+  }
+  if (existsSync(path.join(root, VENDORED_BUNDLE_DIR))) {
+    const file = path.join(root, VENDORED_BUNDLE_PACKAGES);
+    if (!existsSync(file)) problems.push(`${VENDORED_BUNDLE_PACKAGES}: missing (rebuild with build:mcp-bundle)`);
+    else problems.push(...vendoredBundleProblems(JSON.parse(readFileSync(file, 'utf8')), JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'))));
+  }
+  return problems;
+}
+
+function npm(args, cwd) {
+  const r = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { cwd, encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) throw r.error;
+  return r;
+}
+
+function npmAudit(cwd, label) {
+  const r = npm(['audit', '--omit=dev', '--json'], cwd);
+  try {
+    return auditProblems(label, r.stdout);
+  } catch (e) {
+    return [`${label}: npm audit failed (exit ${r.status}): ${(r.stderr || e.message).trim().slice(0, 400)}`];
+  }
+}
+
+/** (a) */
+export const rootProblems = (root = REPO) => npmAudit(root, 'root package-lock.json');
+
+export const PACKED_WORKSPACES = Object.freeze(['packages/paradigm', 'packages/gnomon', 'packages/warpline']);
+export const PLATFORM_PACKAGE = 'packages/gnomon-darwin-arm64';
+/**
+ * The @a-company chain warpline loads from node_modules. Each comes from npm when its workspace version is already
+ * published (npm never republishes a version, so that copy is what users get), else from the workspace (the release
+ * publishes it).
+ */
+export const CHAIN_WORKSPACES = Object.freeze(['packages/premise/core', 'packages/purpose/core', 'packages/portal/core']);
+
+/** Whether name@version is on npm; a registry error throws (fail closed). */
+export function npmHasVersion(name, version) {
+  const r = npm(['view', `${name}@${version}`, 'version', '--json'], REPO);
+  if (r.status === 0) return r.stdout.trim() !== '';
+  if (/E404|404 No match/.test(r.stderr)) return false;
+  throw new Error(`npm view ${name}@${version}: ${r.stderr.trim().slice(0, 300)}`);
+}
+
+/** Problems in installed @a-company packages' built code (their dists, not the vendored MCP bundle). */
+export function installedDistProblems(app) {
+  const scope = path.join(app, 'node_modules', '@a-company');
+  if (!existsSync(scope)) return [];
+  const problems = [];
+  for (const name of readdirSync(scope)) {
+    const dist = path.join(scope, name, 'dist');
+    if (!existsSync(dist)) continue;
+    for (const f of walk(dist, new Set([path.join(dist, 'mcp-bundle')]))) problems.push(...fileProblems(`installed ${path.relative(app, f)}`, readFileSync(f, 'utf8')));
+  }
+  return problems;
+}
+
+/** (b) */
+export function installedProblems(root = REPO, { hasVersion = npmHasVersion } = {}) {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'audit-shipped-'));
+  try {
+    const tarballs = path.join(tmp, 'tarballs');
+    mkdirSync(tarballs);
+    const specs = [];
+    const pack = (dir) => {
+      // --ignore-scripts: the audit reads the manifests and the built dist; gnomon's prepack refuses a dev build and
+      // only adds first-party mods. The new file in tarballs/, not --json (pack scripts share its stdout).
+      const before = new Set(readdirSync(tarballs));
+      const r = npm(['pack', '--ignore-scripts', '--pack-destination', tarballs], path.join(root, dir));
+      if (r.status !== 0) throw new Error(`npm pack ${dir} failed: ${r.stderr.trim().slice(0, 400)}`);
+      const made = readdirSync(tarballs).filter((n) => !before.has(n) && n.endsWith('.tgz'));
+      if (made.length !== 1) throw new Error(`npm pack ${dir} made ${made.length} tarballs`);
+      specs.push(path.join(tarballs, made[0]));
+    };
+    for (const w of PACKED_WORKSPACES) pack(w);
+    for (const w of CHAIN_WORKSPACES) {
+      const { name, version } = JSON.parse(readFileSync(path.join(root, w, 'package.json'), 'utf8'));
+      if (hasVersion(name, version)) specs.push(`${name}@${version}`);
+      else pack(w);
+    }
+    const platform = JSON.parse(readFileSync(path.join(root, PLATFORM_PACKAGE, 'package.json'), 'utf8'));
+    if (existsSync(path.join(root, PLATFORM_PACKAGE, 'Gnomon.app.zip'))) pack(PLATFORM_PACKAGE);
+    else specs.push(`${platform.name}@${platform.version}`);
+    const app = path.join(tmp, 'app');
+    mkdirSync(app);
+    writeFileSync(path.join(app, 'package.json'), `${JSON.stringify({ name: 'audit-shipped-probe', private: true }, null, 2)}\n`);
+    // --os/--cpu: install the darwin-arm64 platform package on any runner, so its tree is audited too
+    const r = npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--os=darwin', '--cpu=arm64', ...specs], app);
+    if (r.status !== 0) return [`fresh install of the packed tarballs failed: ${r.stderr.trim().slice(0, 600)}`];
+    return [
+      ...npmAudit(app, `fresh install of ${PACKED_WORKSPACES.map((w) => path.basename(w)).join(', ')}, gnomon-darwin-arm64`),
+      ...installedDistProblems(app),
+    ];
+  } catch (e) {
+    return [`fresh-install audit: ${e instanceof Error ? e.message : String(e)}`];
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Every reason the shipped packages are not clean; `modes` is a subset of root, dist, installed. */
+export function shippedProblems({ root = REPO, modes = ['root', 'dist', 'installed'] } = {}) {
+  const run = { root: rootProblems, dist: distProblems, installed: installedProblems };
+  return modes.flatMap((m) => run[m](root));
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const flags = process.argv.slice(2);
+  const known = { '--root': 'root', '--dist': 'dist', '--installed': 'installed' };
+  const bad = flags.filter((f) => !(f in known));
+  if (bad.length) {
+    process.stderr.write(`audit-shipped: unknown argument ${bad.join(' ')} (use --root, --dist, --installed)\n`);
+    process.exit(2);
+  }
+  const modes = flags.length ? flags.map((f) => known[f]) : ['root', 'dist'];
+  const problems = shippedProblems({ modes });
+  if (problems.length) {
+    process.stderr.write(`audit-shipped: ${problems.length} problem(s)\n${problems.map((p) => `  - ${p}\n`).join('')}`);
+    process.exitCode = 1;
+  } else process.stdout.write(`audit-shipped: ${modes.join(', ')} clean (0 vulnerabilities, nothing third-party inlined)\n`);
+}
