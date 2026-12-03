@@ -8,6 +8,15 @@ description: >-
   rerun-dropped.yml install through .github/actions/install-deps.
 
 components:
+  audit-shipped-weekly:
+    description: >-
+      #audit-shipped, weekly (audit-shipped-weekly.yml): every Monday 06:17 UTC and on
+      workflow_dispatch, on main: `audit-shipped --root` (root and platform-ui locks) before
+      install, then builds gnomon-contracts and gnomon-gui (whose build records what the GUI
+      bundle inlines) and runs `--gui` (a full npm audit, dev included, against exactly those
+      packages). A new advisory against code frozen into a shipped bundle surfaces without a PR.
+      paradigm-ci.yml's audit-shipped job runs --root --dist on every PR.
+    tags: [ci, security]
   ci-workflow:
     description: >-
       paradigm-ci.yml ("CI"; was ci.yml, disabled by hand 2026-02-04 when

@@ -43,6 +43,16 @@ describe('CI release excludes gnomon', () => {
     expect(job).not.toMatch(/\bif:|needs:/);
   });
 
+  it('#audit-shipped: a weekly scheduled run (and workflow_dispatch) audits main\'s locks and the GUI bundle\'s inlined packages', () => {
+    const wf = readFileSync(path.join(REPO, '.github', 'workflows', 'audit-shipped-weekly.yml'), 'utf8');
+    expect(wf).toMatch(/schedule:\s*\n\s*- cron: '[^']+'/);
+    expect(wf).toContain('workflow_dispatch:');
+    expect(wf).toContain('ref: main');
+    expect(wf).toContain('run: node scripts/audit-shipped.mjs --root');
+    expect(wf).toContain('run: node scripts/audit-shipped.mjs --gui');
+    expect(wf.indexOf('--workspace=@a-company/gnomon-gui')).toBeLessThan(wf.indexOf('audit-shipped.mjs --gui'));
+  });
+
   it('the platform packages are not workspaces (changesets cannot see them)', () => {
     expect(rootPkg.workspaces).toContain('!packages/gnomon-darwin-*');
   });
