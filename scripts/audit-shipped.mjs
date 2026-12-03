@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUNDLE_INPUTS_DIR as BUNDLE_INPUTS_DIR_NAME } from './record-bundle-inputs.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -39,6 +40,12 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const SCANNED_DISTS = Object.freeze(['packages/paradigm/dist', 'packages/sentinel/dist']);
 /** Their tsup inline records (scripts/record-bundle-inputs.mjs), one dir per package. */
 export const BUNDLE_INPUT_DIRS = Object.freeze(['packages/paradigm/.bundle-inputs', 'packages/sentinel/.bundle-inputs']);
+/**
+ * Vite apps whose dist is copied into a scanned dist: `shipped` (repo-relative) holds a copy of `<app>/dist`, and
+ * `<app>/.bundle-inputs/vite.json` (recordViteInputs) names what Rollup inlined into each chunk. Inlining is their
+ * design, so each inlined package must be a runtime (non-dev) lock entry at that version: (a) audits it.
+ */
+export const VENDORED_VITE = Object.freeze([{ shipped: 'packages/paradigm/dist/sentinel-ui', app: 'packages/sentinel/ui' }]);
 /**
  * Lockfiles whose runtime tree ships: the root, and platform-ui's own (not a workspace: Vite inlines its react,
  * @xyflow, @craftjs and zustand into platform-ui/dist, which paradigm's tarball carries).
@@ -141,16 +148,81 @@ export function bundleInputProblems(label, record) {
   return problems;
 }
 
+/**
+ * Every built .js (repo-relative) that no record names as an output: a config without recordBundleInputs, a record
+ * left from an older build (chunk names change), or one never written. `recorded` holds repo-relative output keys.
+ */
+export function unrecordedOutputs(builtJs, recorded) {
+  return builtJs.filter((f) => !recorded.has(f)).map((f) => `${f}: not an output in any inline record (a stale record, or a build config without recordBundleInputs): rebuild`);
+}
+
+/**
+ * A vendored Vite bundle's inlined packages ([{name, version, lockKey}]): each must be in the lock at that version
+ * and not dev-only (`npm audit --omit=dev` never checks a dev entry).
+ */
+export function vendoredLockProblems(label, packages, lock) {
+  const problems = [];
+  for (const p of packages) {
+    const entry = lock?.packages?.[p.lockKey];
+    if (entry?.version !== p.version) problems.push(`${label} inlines ${p.name}@${p.version} from ${p.lockKey}, but package-lock.json has ${entry?.version ?? 'no entry'}: rebuild from npm ci`);
+    else if (entry.dev === true) problems.push(`${label} inlines ${p.name}@${p.version}, a dev-only lock entry npm audit --omit=dev never checks: make it a dependency of the app`);
+  }
+  return problems;
+}
+
+/** The node_modules packages among `inputs` (relative to `baseDir`), read from disk: [{name, version, lockKey}]. */
+function packagesOf(inputs, baseDir, root) {
+  const out = new Map();
+  for (const i of inputs.filter(isNodeModulesInput)) {
+    const abs = path.resolve(baseDir, i);
+    const m = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/.exec(abs);
+    if (!m || out.has(m[1])) continue;
+    const pj = path.join(m[1], 'package.json');
+    const { name, version } = existsSync(pj) ? JSON.parse(readFileSync(pj, 'utf8')) : { name: path.basename(m[1]), version: null };
+    out.set(m[1], { name, version, lockKey: path.relative(root, m[1]).split(path.sep).join('/') });
+  }
+  return [...out.values()];
+}
+
+const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
+const posix = (p) => p.split(path.sep).join('/');
+
 /** (c) */
 export function distProblems(root = REPO) {
   const problems = [];
+  const recorded = new Set();
   for (const d of BUNDLE_INPUT_DIRS) {
     const dir = path.join(root, d);
     const files = existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith('.json')) : [];
     if (files.length === 0) problems.push(`${d}: no tsup inline records (run npm run build first)`);
-    for (const f of files) problems.push(...bundleInputProblems(`${d}/${f}`, JSON.parse(readFileSync(path.join(dir, f), 'utf8'))));
+    for (const f of files) {
+      const record = readJson(path.join(dir, f));
+      problems.push(...bundleInputProblems(`${d}/${f}`, record));
+      for (const out of Object.keys(record?.outputs ?? {})) recorded.add(path.posix.join(path.posix.dirname(d), out));
+    }
+  }
+  let lock = null;
+  for (const v of VENDORED_VITE) {
+    const shipped = path.join(root, v.shipped);
+    if (!existsSync(shipped)) continue;
+    const recFile = path.join(root, v.app, BUNDLE_INPUTS_DIR_NAME, 'vite.json');
+    if (!existsSync(recFile)) {
+      problems.push(`${v.app}/${BUNDLE_INPUTS_DIR_NAME}/vite.json: missing (rebuild ${v.app})`);
+      continue;
+    }
+    const record = readJson(recFile);
+    lock ??= readJson(path.join(root, 'package-lock.json'));
+    for (const f of walk(shipped, new Set())) {
+      const key = `dist/${posix(path.relative(shipped, f))}`;
+      const inputs = record.outputs?.[key];
+      if (!inputs) continue; // left unrecorded: the check below names it
+      recorded.add(posix(path.relative(root, f)));
+      problems.push(...vendoredLockProblems(posix(path.relative(root, f)), packagesOf(inputs, path.join(root, v.app), root), lock));
+    }
   }
   const skip = new Set([path.join(root, VENDORED_BUNDLE_DIR)]);
+  const built = SCANNED_DISTS.filter((d) => existsSync(path.join(root, d))).flatMap((d) => walk(path.join(root, d), skip).map((f) => posix(path.relative(root, f))));
+  problems.push(...unrecordedOutputs(built, recorded));
   for (const d of SCANNED_DISTS) {
     const dir = path.join(root, d);
     if (!existsSync(dir)) {
@@ -196,6 +268,7 @@ export const GUI_BUNDLE_EMBED = 'packages/gnomon/src/kernel/web/gui-bundle.ts';
 export function guiBundleProblems({ record, embeddedHash, lock, audit }) {
   const pkgs = record?.packages;
   if (!Array.isArray(pkgs) || pkgs.length === 0) return [`${GUI_PACKAGES_RECORD}: no packages recorded (run npm run build --workspace=@a-company/gnomon-gui)`];
+  if (typeof embeddedHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(embeddedHash)) return [`${GUI_BUNDLE_EMBED}: no GUI_BUNDLE_HASH pin (sha256:<64 hex>) found`];
   if (record.hash !== embeddedHash) return [`${GUI_PACKAGES_RECORD} is for ${record.hash}, but ${GUI_BUNDLE_EMBED} pins ${embeddedHash}: rebuild (npm run build --workspace=@a-company/gnomon-gui)`];
   const problems = [];
   const byKey = new Map(pkgs.map((p) => [p.lockKey, p]));
