@@ -30,7 +30,18 @@ import { fileURLToPath } from 'node:url';
 import { APP_NAME, copyIntoPlatformPackage, missingFromLayout, PACKAGES, PLACEHOLDER_FRAMEWORK } from './release-darwin.mjs';
 
 const RELEASE = path.join(PACKAGES, 'gnomon', 'scripts', 'release-darwin.mjs');
-export const PACKAGE_FILES = Object.freeze(['Gnomon.app.zip', 'Gnomon.app.zip.sha256', 'README.md', 'index.js', 'package.json']);
+/**
+ * The entries of `npm pack --json` output, one per packed package. npm 11 and earlier print an array; npm 12 prints an
+ * object keyed by package name. Accepts both; anything else throws. Pure.
+ */
+export function packEntries(stdout) {
+  const out = JSON.parse(stdout);
+  if (Array.isArray(out)) return out;
+  if (out && typeof out === 'object') return Object.values(out);
+  throw new Error('npm pack --json printed neither an array nor an object');
+}
+
+export const PACKAGE_FILES =Object.freeze(['Gnomon.app.zip', 'Gnomon.app.zip.sha256', 'README.md', 'index.js', 'package.json']);
 
 const sha256File = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 function run(cmd, args, opts = {}) {
@@ -107,7 +118,7 @@ export function packRoundTrip({ arch = 'arm64', zip, keep = false } = {}) {
     // 3. npm pack (prepack/postpack only; prepublishOnly does not run)
     const tarDir = path.join(work, 'tarball');
     mkdirSync(tarDir);
-    const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', tarDir], { cwd: pkg }).stdout)[0];
+    const packed = packEntries(run('npm', ['pack', '--json', '--pack-destination', tarDir], { cwd: pkg }).stdout)[0];
     const tarball = path.join(tarDir, packed.filename);
     // 4. extract into a fresh directory, check the file set and the hash
     const extract = path.join(work, 'extract');
