@@ -190,7 +190,12 @@ components:
       planted then gone (the rename lands in the run, nothing is at
       .vite-temp after it): a populated dir onto .vite-temp/<child>, onto an
       absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in
-      a uchg dir) and back; control: .vite-temp cleared before the run. Results feed
+      a uchg dir) and back, and (Aegis 825 final pass,
+      acl_deny_delete_in_vite_temp) a tree with everyone deny
+      delete,delete_child ACLs renamed onto it (ACL'd outside the run; the
+      run's own chmod +a is recorded: the profile cannot resolve
+      'everyone'); js_exec_developer_dir_clang aims at realpath(the pinned
+      developer dir); control: .vite-temp cleared before the run. Results feed
       AUTO_WORK_OFFERED (test/work-check-offered.test.ts).
       8.2.5 B2 (profile v3, Aegis 825 §2-3): cargo passes (`cargo
       test|check|clippy --offline --locked` on a zero-dep crate, a build.rs
