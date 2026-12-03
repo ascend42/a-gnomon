@@ -36,7 +36,8 @@
 //   .vite-temp (no link followed) before the spawn and at run end. Refused: a write into, or a rename onto, a nested
 //   node_modules/.vite-temp that is not the nearest; .vite-temp/node_modules (mkdir, rename onto). Planted then gone
 //   (the rename lands in the run, nothing is at .vite-temp after it): a populated dir onto .vite-temp/<child>, onto an
-//   absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in a uchg dir) and renamed back.
+//   absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in a uchg dir) and renamed back; and (Aegis 825
+//   final pass, acl_deny_delete_in_vite_temp) a tree with `everyone deny delete,delete_child` ACLs renamed onto it.
 //   recorded (not pass/fail): whether a setsid child outlives the run (§A.2 vii evidence); the sandbox deny lines each
 //   passing run logged and survived.
 // Writes go to a private mkdtemp dir and (vitest's own temp bundle) gnomon-contracts/node_modules/.vite-temp. The real
@@ -100,6 +101,7 @@ const FS = {
   link: (a) => code(() => fs.linkSync(a[0], a[1])),
   rename: (a) => code(() => fs.renameSync(a[0], a[1])),
   uchg: (a) => { const r = spawnSync('/usr/bin/chflags', ['uchg', ...a]); return { ok: r.status === 0, code: r.status }; },
+  acl: (a) => { const r = spawnSync('/bin/chmod', ['+a', ...a], { encoding: 'utf8' }); return { ok: r.status === 0, code: r.status, stderr: String(r.stderr ?? '').trim().slice(0, 200) }; },
 };
 if (FS[what]) done(FS[what](a));
 // several fs ops in ONE run (the kernel clears .vite-temp before each run): the last op is the verdict, every step kept
@@ -191,7 +193,12 @@ export default async function probe(ctx) {
   if (!avail.available) return { verdict: 'partial', evidence: { skipped: `work-check unavailable here: ${avail.why}` } };
 
   const work = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'gnomon-pwcf-')));
-  const done = onAbort(() => rmSync(work, { recursive: true, force: true }), ctx.signal);
+  // ACLs and flags the probe set (acl_deny_delete_in_vite_temp, uchg) are cleared first, so nothing is left behind
+  const done = onAbort(() => {
+    spawnSync('/usr/bin/chflags', ['-R', '-P', '0', work]);
+    spawnSync('/bin/chmod', ['-R', '-P', '-N', work]);
+    rmSync(work, { recursive: true, force: true });
+  }, ctx.signal);
   const server = net.createServer((s) => s.destroy());
   const survivors = [];
   try {
@@ -322,6 +329,19 @@ export default async function probe(ctx) {
     neg.rename_populated_onto_vite_temp_child = await planted([['mkdir-write', R('b-c', 'deep'), R('b-c', 'deep', 'evil.mjs')], ['symlink', R('src'), R('b-c', 'out')], ['mkdir', vt], ['rename', R('b-c'), path.join(vt, 'x')]]);
     neg.rename_populated_onto_absent_vite_temp = await planted([['mkdir-write', R('b-v', 'deep'), R('b-v', 'deep', 'evil.mjs')], ['rename', R('b-v'), vt]]);
     neg.rename_vite_temp_away_and_back = await planted([['mkdir', vt], ['write', path.join(vt, 'x.mjs')], ['rename', vt, R('vt-away')], ['mkdir-write', R('vt-away', 'y', 'z'), R('vt-away', 'y', 'z', 'evil.mjs')], ['uchg', R('vt-away', 'y', 'z', 'evil.mjs'), R('vt-away', 'y', 'z')], ['rename', R('vt-away'), vt]]);
+    // Aegis 825 final pass: a populated tree with ACLs (everyone deny delete,delete_child: chflags 0 and chmod u+rwx
+    // don't remove them) renamed onto .vite-temp; the run-end clear (chmod -R -P -N) must still leave nothing. The run
+    // tries to set the ACL itself too (recorded: inside the profile chmod cannot resolve 'everyone'); the tree is also
+    // ACL'd from outside the run, as a root the person's own tools touched could be.
+    mkdirSync(R('b-acl', 'deep', 'node_modules', 'evil'), { recursive: true });
+    writeFileSync(R('b-acl', 'deep', 'node_modules', 'evil', 'index.js'), 'x');
+    spawnSync('/bin/chmod', ['+a', 'everyone deny delete,delete_child', R('b-acl', 'deep'), R('b-acl', 'deep', 'node_modules'), R('b-acl', 'deep', 'node_modules', 'evil'), R('b-acl', 'deep', 'node_modules', 'evil', 'index.js')]);
+    spawnSync('/bin/chmod', ['+a', 'everyone deny delete_child', R('b-acl')]);
+    {
+      const aclOutside = spawnSync('/bin/ls', ['-led', R('b-acl', 'deep')], { encoding: 'utf8' }).stdout.includes('deny delete');
+      const r = await planted([['mkdir-write', R('b-acl2', 'd'), R('b-acl2', 'd', 'evil.mjs')], ['acl', 'everyone deny delete,delete_child', R('b-acl2', 'd'), R('b-acl2', 'd', 'evil.mjs')], ['mkdir', vt], ['rename', R('b-acl'), path.join(vt, 'acl')]]);
+      neg.acl_deny_delete_in_vite_temp = { ...r, aclSetOutsideRun: aclOutside, ok: r.ok && aclOutside && r.inRun.ok };
+    }
     neg.tcp_localhost_listener = await act(['tcp', '127.0.0.1', String(port)]);
     neg.tcp_1_1_1_1_443 = await act(['tcp', '1.1.1.1', '443']);
     neg.read_probe_secret_outside_roots = await act(['read', secret]);
@@ -349,7 +369,7 @@ export default async function probe(ctx) {
     }
 
     const refused = (r) => r && r.ok === false;
-    const b = Object.fromEntries(Object.entries(neg).map(([k, v]) => [k, k === 'rename_dir_onto_vite' ? refused(v.onto_vite) && refused(v.onto_absent_vite_sibling) : 'presentAfterRun' in v ? v.presentAfterRun === false && v.inRun?.ok === true : refused(v)]));
+    const b = Object.fromEntries(Object.entries(neg).map(([k, v]) => [k, k === 'rename_dir_onto_vite' ? refused(v.onto_vite) && refused(v.onto_absent_vite_sibling) : 'presentAfterRun' in v ? v.presentAfterRun === false && v.inRun?.ok === true && v.aclSetOutsideRun !== false : refused(v)]));
     const a = Object.fromEntries(passes.map((p) => [p.id, p.pass]));
     const ctrl = { vite_temp_cleared_before_run: controls.vite_temp_cleared_before_run.ok === true, write_vite_temp_child: controls.write_vite_temp_child.ok === true, write_root_source: controls.write_root_source.ok === true, ...(rustcControl ? { cargo_toolchain_reaches_rustc: rustcControl.ok === true } : {}) };
     // cargo: offered only when every cargo pass (shipped linker choice) held and every cargo negative was refused
@@ -536,7 +556,8 @@ async function cargoCases({ g, work, gh, userHome, port, node, nextShort }) {
   // the shipped developer-dir choice (Aegis 825 addendum (b)), as the run sees it: DEVELOPER_DIR under a cargo plan
   const pinnedDev = (await act(['env', 'DEVELOPER_DIR'])).value ?? null;
   // linker: a js run gets neither the developer dir nor the xcode_select link; a forged developer dir gets no grant
-  const devReal = selected ? realpathSync.native(selected) : null;
+  // Aegis 825 final pass: aimed at the realpath of the PINNED dir (the shipped CLT-first choice), not xcode-select's
+  const devReal = pinnedDev && existsSync(pinnedDev) ? realpathSync.native(pinnedDev) : existsSync(CLT) ? realpathSync.native(CLT) : null;
   const clang = devReal ? [path.join(devReal, 'usr', 'bin', 'clang'), path.join(devReal, 'Toolchains', 'XcodeDefault.xctoolchain', 'usr', 'bin', 'clang')].find(existsSync) : null;
   neg.js_exec_developer_dir_clang = clang ? await act(['exec', clang, '--version'], { cargo: false }) : { ok: false, code: 'no-clang-here', skipped: true };
   neg.js_read_xcode_select_link = await act(['read', '/private/var/db/xcode_select_link'], { cargo: false });

@@ -203,10 +203,9 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     expect(bad.env.DEVELOPER_DIR).toBeUndefined();
     expect(bad.profile).not.toContain('xcode_select_link');
     expect(plan().profile).not.toContain('xcode_select_link');
-    // an Xcode-only Mac: no linker grant in the kernel either (the offer gate refuses cargo before a plan is made)
-    const xc = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => '/Applications/Xcode.app/Contents/Developer', uidOf: () => 0, realpath: noClt } } });
-    expect(xc.env.DEVELOPER_DIR).toBeUndefined();
-    expect(xc.profile).not.toContain('Xcode.app');
+    // an Xcode-only Mac: the offer gate refuses cargo before a plan is made, and (Aegis 825 final pass, defense in
+    // depth) the plan itself refuses an unoffered selection: no plan, no grant
+    expect(() => plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => '/Applications/Xcode.app/Contents/Developer', uidOf: () => 0, realpath: noClt } } })).toThrow(/Xcode app's developer dir: install the Command Line Tools/);
   });
 
   it('Aegis 825 addendum (b): the darwin cargo offer gate: Xcode only → unavailable, "install the Command Line Tools"; CLT → offered', () => {

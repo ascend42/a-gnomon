@@ -160,10 +160,11 @@ export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
   pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string; viteTempParent?: string }>;
   /**
    * v4 (Aegis 825 must-fix A): removes the pinned `<nearest node_modules>/.vite-temp` without following a link (true
-   * when it is gone). runWorkCheck calls it before the spawn (refusing when it fails) and when the run ends. Absent when
-   * the plan has no carve-out.
+   * when it is gone). runWorkCheck calls it before the spawn (refusing when it fails) and when the run ends (a failure
+   * there is reported through WorkCheckRunOptions.onViteTempLeft, never swallowed). Async (Aegis 825 final pass):
+   * the clear never holds the kernel's event loop. Absent when the plan has no carve-out.
    */
-  clearViteTemp?: () => boolean;
+  clearViteTemp?: () => Promise<boolean>;
 }
 
 /**
@@ -402,6 +403,9 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     cargoLiteral.push(WORK_CHECK_OPENSSL_CNF);
     // Aegis 825 addendum (b): the Command Line Tools first; an Xcode app's dir is never granted (no linker grant here)
     const dev = selectWorkCheckDeveloperDir(rootsReal, userHome, i.cargo!.linker);
+    // Aegis 825 final pass (defense in depth): an unoffered selection (an Xcode app's dir) refuses the plan here too,
+    // not only at the offer gate
+    if (dev.dir === null && dev.unoffered) refuse(dev.why);
     if (dev.dir) {
       cargo.developerDir = dev.dir;
       cargoExec.push(dev.dir);
@@ -580,6 +584,12 @@ export interface WorkCheckRunOptions {
   platform?: string;
   probe?: MacosProbe;
   sip?: SipProbe;
+  /**
+   * Aegis 825 final pass: called with `<node_modules>/.vite-temp` when the run-end clear could not remove it (or the
+   * pinned node_modules moved so it could not be reached). The caller tells the person (#auto-work pauses with that
+   * path): a later unsandboxed vitest there could load what the run left.
+   */
+  onViteTempLeft?: (viteTemp: string) => void | Promise<void>;
   /** test seam: the runner (default execContained: argv, no shell, its own group, capped, group SIGKILL at exit and timeout) */
   exec?: Exec;
   /** Aegis M1: the spawned leader, for the kernel's DaemonChildren (kind 'work-check'), so a daemon stop kills its group */
@@ -679,7 +689,8 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
   if (!WORK_CHECK_BACKENDS[platform]) refuse(`no work-check sandbox profile on ${platform} (auto-work is macOS-only in 8.2.4)`, { platform });
   const dir = makeWorkCheckDir(i.home, i.sessionShort, i.index);
   // v4 (Aegis 825 must-fix A): set once the plan pinned a .vite-temp parent; the finally clears it again
-  let viteTempEnd: (() => void) | undefined;
+  let viteTempEnd: (() => Promise<boolean>) | undefined;
+  let viteTempPath = '';
   try {
     const { sessionShort: _s, index: _n, timeoutMs, outputMax, ...launch } = i;
     const checkCache = makeWorkCheckCache(i.home, i.sessionShort);
@@ -711,11 +722,11 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     // v4: the run starts with no .vite-temp (nothing a run or anyone left is there); it is removed again at the end
     if (vp !== undefined && plan.clearViteTemp) {
       const clear = plan.clearViteTemp;
-      viteTempEnd = () => {
-        // only while the pinned node_modules is still that real dir (a run may have moved an ancestor away)
-        if (realOf(vp) === vp) clear();
-      };
-      if (!clear()) refuse(`could not remove ${path.join(vp, '.vite-temp')} before the run`);
+      // only while the pinned node_modules is still that real dir (a run may have moved an ancestor away: then it is
+      // reported as left, the kernel cannot say what is there)
+      viteTempPath = path.join(vp, '.vite-temp');
+      viteTempEnd = async () => realOf(vp) === vp && (await clear());
+      if (!(await clear())) refuse(`could not remove ${path.join(vp, '.vite-temp')} before the run`);
     }
     const t0 = Date.now();
     const runOpts = { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS };
@@ -723,10 +734,21 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const max = outputMax ?? WORK_CHECK_OUTPUT_MAX;
     return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash };
   } finally {
-    try {
-      viteTempEnd?.();
-    } catch {
-      /* the next run's pre-spawn clear refuses if anything is left */
+    if (viteTempEnd) {
+      let cleared = false;
+      try {
+        cleared = await viteTempEnd();
+      } catch {
+        cleared = false;
+      }
+      // Aegis 825 final pass: never swallowed; the next run's pre-spawn clear refuses too
+      if (!cleared) {
+        try {
+          await o.onViteTempLeft?.(viteTempPath);
+        } catch {
+          /* the caller's report failed: the next run still refuses */
+        }
+      }
     }
     rmSync(dir, { recursive: true, force: true });
   }

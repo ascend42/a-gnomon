@@ -105,7 +105,14 @@ components:
       (plan.clearViteTemp, platform/darwin/work-check-vite-temp.ts) before
       the spawn (refusing when it cannot) and in finally (while the pinned
       dir still realpaths to itself), so a tree a run renamed there is gone
-      when the run ends. WORK_CHECK_PROFILE matches the render exactly
+      when the run ends. Aegis 825 final pass: a run-end clear that fails
+      (or a pinned dir that moved) is never swallowed: runWorkCheck calls
+      WorkCheckRunOptions.onViteTempLeft(path) and the #auto-work verb
+      pauses auto-work with that path (auto-work.suspended, the row the GUI
+      shows), logs a #work-check warning and tells the agent not to run
+      vitest there until it is removed. A cargo plan whose developer-dir
+      selection comes back unoffered (an Xcode app's dir) refuses (defense
+      in depth behind the offer gate). WORK_CHECK_PROFILE matches the render exactly
       (`fixed` + prose; Aegis 825 low). Never .vite/deps, .vite/vitest
       or .vitest-cache. Kernel side sandbox/work-check.ts, darwin generator
       platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,

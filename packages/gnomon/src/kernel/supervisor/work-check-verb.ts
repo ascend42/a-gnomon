@@ -460,26 +460,59 @@ export class WorkCheckVerb {
       s.onEffect?.();
       let r: WorkCheckResult;
       const t0 = Date.now();
+      // Aegis 825 final pass: a .vite-temp the run-end clear could not remove is never swallowed (see #viteTempLeft)
+      let left: string | null = null;
+      const onViteTempLeft = (p: string): void => {
+        left = p;
+      };
       try {
         r = await (this.#o.run ?? runWorkCheck)(
           { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family), ...cargoRunInput(v, ctx) },
-          { ...(this.#o.runOptions ?? {}), ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
+          { ...(this.#o.runOptions ?? {}), onViteTempLeft, ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
         );
       } catch (e) {
         const why: WorkCheckReason = e instanceof LifecycleRefusal ? 'unavailable' : 'spawn-failed';
         await this.#row(s, 'failed', hc, { why, ms: clampMs(Date.now() - t0) });
-        return { ok: false, ...(cardId ? { cardId } : {}), text: why === 'unavailable' ? 'The contained sandbox could not be applied: not run.' : 'Gnomon could not start the check.' };
+        const leftNote = await this.#viteTempLeft(s, roots, hc.closureHash, left);
+        return { ok: false, ...(cardId ? { cardId } : {}), text: (why === 'unavailable' ? 'The contained sandbox could not be applied: not run.' : 'Gnomon could not start the check.') + leftNote };
       }
       const hr = { ...hc, profileHash: r.profileHash };
+      const leftNote = await this.#viteTempLeft(s, roots, hc.closureHash, left);
       if (r.timedOut) {
         await this.#row(s, 'failed', hr, { why: 'timeout', exitCode: -1, ms: clampMs(r.ms) });
-        return { ok: false, ...(cardId ? { cardId } : {}), text: frame(r, 'The check ran past its time limit and was stopped.') };
+        return { ok: false, ...(cardId ? { cardId } : {}), text: frame(r, 'The check ran past its time limit and was stopped.' + leftNote) };
       }
       await this.#row(s, 'ran', hr, { exitCode: Math.max(-1, Math.min(255, r.exitCode)), ms: clampMs(r.ms) });
-      return { ok: r.exitCode === 0, ...(cardId ? { cardId } : {}), text: frame(r, `Exit ${r.exitCode} in ${(r.ms / 1000).toFixed(1)}s${auto ? '' : ' (approved by the human)'}.`) };
+      return { ok: r.exitCode === 0, ...(cardId ? { cardId } : {}), text: frame(r, `Exit ${r.exitCode} in ${(r.ms / 1000).toFixed(1)}s${auto ? '' : ' (approved by the human)'}.${leftNote}`) };
     } finally {
       this.#busyRoots.delete(v.root);
     }
+  }
+
+  /**
+   * Aegis 825 final pass: the run-end clear could not remove `<node_modules>/.vite-temp`. A later, unsandboxed vitest
+   * there could load what the run left, so the person must learn it: auto-work pauses with that path (the existing
+   * `auto-work.suspended{why:'gate-class-changed', paths}` row the GUI shows on the run-mode key, the mode menu's
+   * Resume row and a transcript note, plus its Resume card), a #work-check warning is logged, and the agent's text says
+   * so. The next run's pre-spawn clear refuses until it is gone. Returns the text to append ('' when nothing was left).
+   */
+  async #viteTempLeft(s: WorkSession, roots: readonly string[], digest: string, left: string | null): Promise<string> {
+    if (left === null) return '';
+    let rel = left;
+    for (const r of roots) {
+      const x = toPosixRel(real(r), left);
+      if (x) {
+        rel = x;
+        break;
+      }
+    }
+    this.#o.logger?.component('#work-check').warn('.vite-temp could not be cleared after a contained check', { hsid: s.hsid, path: rel });
+    try {
+      await this.#suspend(s, 'gate-class-changed', [rel], digest);
+    } catch {
+      /* the warning above and the agent's text still say it */
+    }
+    return ` Gnomon could not clear ${rel} after the check: auto-work is paused. Do not run vitest in this repo outside Gnomon until that folder is removed.`;
   }
 
   #toolchain(family: WorkCheckFamily): string[] {

@@ -41,8 +41,13 @@ components:
       WORK_CHECK_PROFILE.fixed declares (the test checks the render).
       darwin/work-check-vite-temp.ts (same symbol): removeTreeNoFollow /
       clearViteTemp — lstat; a link or non-dir unlinked itself; a dir via
-      /bin/rm -rf (fts, physical), then chflags -R 0, chmod -R u+rwx and rm
-      again when a run set uchg or stripped modes; true when nothing is left.
+      /bin/rm -rf (fts, physical), then chflags -R -P 0, chmod -R -P -N
+      (ACLs such as everyone deny delete,delete_child), chmod -R -P u+rwx
+      and rm again when a run set uchg, ACLs or stripped modes (a non-dir:
+      chflags -h 0, chmod -h -N); true when nothing is left. Aegis 825 final
+      pass: async (spawn, awaited; 30 s bound per tool, never spawnSync on
+      the kernel loop), cwd = the pinned node_modules, relative operand
+      .vite-temp (an ancestor moved mid-clear cannot redirect it).
     path: src/platform/darwin/work-check-sbpl.ts
     type: module
     tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.4]

@@ -364,6 +364,12 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     // a link someone left AS .vite-temp: the link goes, its target stays
     fs.symlinkSync(outside, vt);
     fs.mkdirSync(path.join(root, 'pkgs', 'n', 'node_modules', '.vite-temp'), { recursive: true });
+    const aclSrc = path.join(root, 'acl-src');
+    fs.mkdirSync(path.join(aclSrc, 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(aclSrc, 'deep', 'evil.mjs'), 'x');
+    const { spawnSync } = await import('node:child_process');
+    expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete,delete_child', path.join(aclSrc, 'deep'), path.join(aclSrc, 'deep', 'evil.mjs')]).status).toBe(0);
+    expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete_child', aclSrc]).status).toBe(0);
     const PLANT = `const fs = require('fs'); const out = {};
 const code = (f) => { try { f(); return 'ok'; } catch (e) { return e.code; } };
 out.preCleared = code(() => fs.lstatSync('node_modules/.vite-temp'));
@@ -376,12 +382,16 @@ out.ontoVtNodeModules = code(() => fs.renameSync('b2', 'node_modules/.vite-temp/
 out.away = code(() => fs.renameSync('node_modules/.vite-temp', 'vt-away'));
 fs.mkdirSync('vt-away/y/z', { recursive: true }); fs.writeFileSync('vt-away/y/z/evil.mjs', 'x');
 // user flags set in the root (allowed there) ride the rename back: the clear must still remove them
+// Aegis 825 final pass: a tree with ACLs (\`everyone deny delete,delete_child\`, set in the root before the run) renamed
+// onto a .vite-temp child (chflags and chmod u+rwx don't remove ACLs; the clear's chmod -N does)
+out.aclOnto = code(() => fs.renameSync('acl-src', 'vt-away/acl'));
 out.uchg = require('child_process').spawnSync('/usr/bin/chflags', ['uchg', 'vt-away/y/z/evil.mjs', 'vt-away/y/z']).status;
 out.awayAndBack = code(() => fs.renameSync('vt-away', 'node_modules/.vite-temp'));
 out.nested = code(() => fs.writeFileSync('pkgs/n/node_modules/.vite-temp/x.mjs', 'x'));
-out.planted = fs.existsSync('node_modules/.vite-temp/x/deep/evil.mjs') && fs.existsSync('node_modules/.vite-temp/y/z/evil.mjs');
+out.planted = fs.existsSync('node_modules/.vite-temp/x/deep/evil.mjs') && fs.existsSync('node_modules/.vite-temp/y/z/evil.mjs') && fs.existsSync('node_modules/.vite-temp/acl/deep/evil.mjs');
 process.stdout.write(JSON.stringify(out) + '\\n');`;
-    const r = await runWorkCheck(base({ argv: [node, '-e', PLANT] }));
+    const left: string[] = [];
+    const r = await runWorkCheck(base({ argv: [node, '-e', PLANT] }), { onViteTempLeft: (p) => void left.push(p) });
     expect(r.exitCode, r.stderr).toBe(0);
     const out = JSON.parse(r.stdout.trim().split('\n').pop()!) as Record<string, unknown>;
     expect(out.preCleared).toBe('ENOENT');
@@ -391,11 +401,13 @@ process.stdout.write(JSON.stringify(out) + '\\n');`;
     expect(out.awayAndBack).toBe('ok');
     expect(out.planted).toBe(true);
     expect(out.uchg).toBe(0);
+    expect(out.aclOnto).toBe('ok');
     // .vite-temp/node_modules (the bare-specifier lookup) and a nested, non-nearest .vite-temp stay denied
     expect(out.vtNodeModules).toBe('EPERM');
     expect(out.ontoVtNodeModules).toBe('EPERM');
     expect(out.nested).toBe('EPERM');
     // after the run: nothing at .vite-temp, the outside target untouched
+    expect(left).toEqual([]);
     expect(() => fs.lstatSync(vt)).toThrow(/ENOENT/);
     expect(fs.readFileSync(path.join(outside, 'keep', 'f'), 'utf8')).toBe('x');
     expect(fs.existsSync(path.join(root, 'node_modules', 'dep', 'index.js'))).toBe(true);
@@ -407,4 +419,40 @@ process.stdout.write(JSON.stringify(out) + '\\n');`;
     expect(r.stdout.length).toBeLessThanOrEqual(2001);
     expect(r.stdout).not.toContain('hunter2');
   }, 60_000);
+});
+
+describe('#work-check .vite-temp clear: ACLs, flags, links (Aegis 825 final pass)', () => {
+  it('removes a tree with `everyone deny delete,delete_child` ACLs and uchg flags; a link is removed, its target kept', async () => {
+    const { removeTreeNoFollow, clearViteTemp } = await import('../src/platform/darwin/work-check-vite-temp.js');
+    const { spawnSync } = await import('node:child_process');
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gn-vt-acl-')));
+    try {
+      const nm = path.join(base, 'node_modules');
+      const vt = path.join(nm, '.vite-temp');
+      fs.mkdirSync(path.join(vt, 'node_modules', 'evil'), { recursive: true });
+      fs.writeFileSync(path.join(vt, 'node_modules', 'evil', 'index.js'), 'x');
+      fs.writeFileSync(path.join(vt, 'cfg.mjs'), 'x');
+      expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete,delete_child', vt, path.join(vt, 'node_modules'), path.join(vt, 'node_modules', 'evil'), path.join(vt, 'node_modules', 'evil', 'index.js')]).status).toBe(0);
+      expect(spawnSync('/usr/bin/chflags', ['uchg', path.join(vt, 'cfg.mjs')]).status).toBe(0);
+      expect(await clearViteTemp(nm)).toBe(true);
+      expect(() => fs.lstatSync(vt)).toThrow(/ENOENT/);
+      // a non-dir with an ACL: unlinked after chmod -h -N
+      const f = path.join(nm, 'f');
+      fs.writeFileSync(f, 'x');
+      expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete', f]).status).toBe(0);
+      expect(await removeTreeNoFollow(f)).toBe(true);
+      // a link AS the path: the link goes, its target stays
+      const tgt = path.join(base, 'keep');
+      fs.mkdirSync(tgt);
+      fs.writeFileSync(path.join(tgt, 'k'), 'x');
+      fs.symlinkSync(tgt, vt);
+      expect(await clearViteTemp(nm)).toBe(true);
+      expect(fs.readFileSync(path.join(tgt, 'k'), 'utf8')).toBe('x');
+      expect(await removeTreeNoFollow('relative/.vite-temp')).toBe(false);
+    } finally {
+      spawnSync('/bin/chmod', ['-R', '-N', base]);
+      spawnSync('/usr/bin/chflags', ['-R', '0', base]);
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

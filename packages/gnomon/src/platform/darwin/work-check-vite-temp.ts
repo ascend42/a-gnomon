@@ -10,15 +10,23 @@
  *
  * No link is ever followed: the entry is lstat'd; a symlink (or any non-dir) is unlinked itself; a directory goes to
  * `/bin/rm -rf` (BSD fts, physical walk: it verifies each dir after entering it, so a symlink swapped in mid-walk is
- * removed, never traversed), with `/usr/bin/chflags -R 0` and `/bin/chmod -R u+rwx` (physical too) and a second `rm` when user
- * flags (uchg) or stripped modes a run set would block it. Returns whether the path is gone.
+ * removed, never traversed). When a run left something rm cannot remove, `/usr/bin/chflags -R -P 0` (user flags, uchg),
+ * `/bin/chmod -R -P -N` (ACLs, e.g. `everyone deny delete,delete_child`, Aegis 825 final pass) and `/bin/chmod -R -P
+ * u+rwx` (stripped modes) run, all physical, then a second `rm`. A non-dir gets `chflags -h 0` and `chmod -h -N`.
+ *
+ * Aegis 825 final pass (low): every tool runs ASYNC (spawn, awaited; never a spawnSync that holds the kernel's event
+ * loop), with a bounded time each, and with `cwd` = the pinned parent and the RELATIVE operand (`.vite-temp`), so an
+ * ancestor renamed away mid-clear cannot redirect the walk. (`chmod -N` takes no `--`: BSD chmod reads it as a file
+ * there; the operand is a fixed relative name, never a dash.) Returns whether the path is gone.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { lstatSync, unlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { WORK_CHECK_VITE_TEMP } from './work-check-sbpl.js';
 
 const CLEAN_ENV = Object.freeze({ PATH: '/usr/bin:/bin', LANG: 'C' });
+/** each tool's bound (a huge tree a run left is refused at the next run, not waited on for minutes) */
+export const VITE_TEMP_TOOL_TIMEOUT_MS = 30_000;
 
 function gone(p: string): boolean {
   try {
@@ -29,9 +37,27 @@ function gone(p: string): boolean {
   }
 }
 
+/** one fixed tool, argv only, clean env, cwd = the pinned parent; resolves when it ends (any outcome) */
+function tool(cmd: string, args: readonly string[], cwd: string): Promise<void> {
+  return new Promise((resolve) => {
+    let c;
+    try {
+      c = spawn(cmd, [...args], { cwd, env: CLEAN_ENV, stdio: 'ignore', timeout: VITE_TEMP_TOOL_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    } catch {
+      resolve();
+      return;
+    }
+    c.once('error', () => resolve());
+    c.once('close', () => resolve());
+  });
+}
+
 /** Remove `p` without following any link (see the header). True when nothing is left at `p`. */
-export function removeTreeNoFollow(p: string): boolean {
+export async function removeTreeNoFollow(p: string): Promise<boolean> {
   if (!path.isAbsolute(p)) return false;
+  const parent = path.dirname(p);
+  const name = path.basename(p);
+  if (name.startsWith('-') || name === '.' || name === '..') return false;
   let st;
   try {
     st = lstatSync(p);
@@ -42,8 +68,9 @@ export function removeTreeNoFollow(p: string): boolean {
     try {
       unlinkSync(p);
     } catch {
-      // a uchg file: clear the link's own flags (-h), then retry once
-      spawnSync('/usr/bin/chflags', ['-h', '0', p], { env: CLEAN_ENV, stdio: 'ignore', timeout: 30_000 });
+      // a uchg or ACL-denied file: clear the link's own flags and ACL (-h), then retry once
+      await tool('/usr/bin/chflags', ['-h', '0', name], parent);
+      await tool('/bin/chmod', ['-h', '-N', name], parent);
       try {
         unlinkSync(p);
       } catch {
@@ -52,20 +79,19 @@ export function removeTreeNoFollow(p: string): boolean {
     }
     return gone(p);
   }
-  const rm = (): void => {
-    spawnSync('/bin/rm', ['-rf', '--', p], { env: CLEAN_ENV, stdio: 'ignore', timeout: 120_000 });
-  };
-  rm();
+  const rm = (): Promise<void> => tool('/bin/rm', ['-rf', '--', name], parent);
+  await rm();
   if (!gone(p)) {
-    // a run may have set user flags (uchg) or stripped a dir's modes: clear both (physical walks, links untouched)
-    spawnSync('/usr/bin/chflags', ['-R', '-P', '0', p], { env: CLEAN_ENV, stdio: 'ignore', timeout: 120_000 });
-    spawnSync('/bin/chmod', ['-R', '-P', 'u+rwx', p], { env: CLEAN_ENV, stdio: 'ignore', timeout: 120_000 });
-    rm();
+    // a run may have set user flags (uchg), ACLs or stripped a dir's modes: clear all three (physical walks, links untouched)
+    await tool('/usr/bin/chflags', ['-R', '-P', '0', name], parent);
+    await tool('/bin/chmod', ['-R', '-P', '-N', name], parent);
+    await tool('/bin/chmod', ['-R', '-P', 'u+rwx', name], parent);
+    await rm();
   }
   return gone(p);
 }
 
 /** The run's `.vite-temp`: `<nodeModulesReal>/.vite-temp`, removed with no link followed. True when it is gone. */
-export function clearViteTemp(nodeModulesReal: string): boolean {
+export function clearViteTemp(nodeModulesReal: string): Promise<boolean> {
   return removeTreeNoFollow(path.join(nodeModulesReal, WORK_CHECK_VITE_TEMP));
 }

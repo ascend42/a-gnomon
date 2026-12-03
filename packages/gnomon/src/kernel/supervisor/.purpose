@@ -1285,7 +1285,13 @@ components:
       and raises ONE Resume card (allow re-snapshots, writes
       auto-work.resumed); the supervisor calls suspendForGateClass when it
       raises a card for an edit or command on a gate-class path
-      (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
+      (gateClassTargets; gate-class-edit). Aegis 825 final pass: when
+      runWorkCheck reports (onViteTempLeft) a <node_modules>/.vite-temp its
+      run-end clear could not remove, #viteTempLeft suspends with
+      gate-class-changed and that repo-relative path (the GUI's existing
+      paused key, menu row, note and Resume card), logs a #work-check warn
+      and appends to the agent's text that vitest must not run there
+      outside Gnomon until it is removed. steerLine: the F1 Bash steer
       (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
       offered family ⇒ deny naming gnomon_check, why auto-work-steer).
       status.autoWork{available, why?, families, npx, modeRefs}
