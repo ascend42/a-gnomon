@@ -61,6 +61,13 @@ components:
       read+exec for a cargo run, reads /private/var/db/xcode_select_link as
       a literal, sets DEVELOPER_DIR to it and re-checks it before the
       spawn. No mach-lookup. Seams: xcodeSelect, uidOf, realpath.
+      Aegis 825 addendum (b): selectWorkCheckDeveloperDir is the choice
+      every caller uses (plan, offer gate, pre-spawn re-check): the Command
+      Line Tools first when present and passing §3, whatever xcode-select
+      says; otherwise xcode-select -p, but an /Applications/*.app Developer
+      dir answers {dir: null, unoffered: true, why: WORK_CHECK_INSTALL_CLT}
+      ("install the Command Line Tools"); the shape regex is kept for a
+      future measured option.
     path: src/platform/darwin/work-check-linker.ts
     type: module
     tags: [gnomon, platform, darwin, sandbox, auto-work, 8.2.5]

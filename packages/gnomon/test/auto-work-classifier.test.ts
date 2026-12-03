@@ -130,18 +130,7 @@ describe('G-AWK-12: families, and the package manager from the root lockfile onl
     expect(why({ command: 'test' }, ctx([r], { ...h, cargoHome: r }))).toBe('unavailable');
     expect(why({ command: 'test' }, ctx([r], { ...h, rustupHome: userHome }))).toBe('unavailable');
     expect(why({ command: 'test' }, ctx([r], { ...h, cargoHome: base }))).toBe('unavailable');
-    // Aegis 825 addendum (b): on darwin an Xcode-only Mac refuses cargo unavailable, naming the Command Line Tools
-    // (posix paths: forcing darwin is skipped on win32)
-    if (process.platform !== 'win32') {
-    const xcodeOnly = { realpath: (p: string) => (p === CLT_DIR ? null : p), uidOf: () => 0, xcodeSelect: () => XCODE_DIR };
-    const xv = classifyAutoWork({ command: 'test' }, ctx([r], { ...h, platform: 'darwin', linker: xcodeOnly }));
-    expect(xv.ok).toBe(false);
-    if (!xv.ok) {
-      expect(xv.why).toBe('unavailable');
-      expect(xv.detail).toContain('install the Command Line Tools');
-    }
-    expect(why({ command: 'test' }, ctx([r], { ...h, platform: 'darwin' }))).toBe('ok');
-    }
+    // the darwin cargo gate (Xcode only → unavailable) is in test/work-check-cargo.test.ts (darwin)
     // js never gets the cargo env
     const j = repo({ 'package.json': pkg({ test: 't' }), 'package-lock.json': '{}' });
     expect(ok({ command: 'test' }, ctx([j], h)).env.CARGO_HOME).toBeUndefined();

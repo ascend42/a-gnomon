@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { classifyAutoWork } from '../src/kernel/supervisor/auto-work.js';
 import { cargoShadowIntact, makeCargoShadow, makeWorkCheckCache, runWorkCheck, workCheckLaunchPlan, WORK_CHECK_CARGO_SHADOW, WORK_CHECK_CARGO_TARGET, WORK_CHECK_OPENSSL_CNF, type WorkCheckLaunchInput, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
 
 const floor = darwinFloor();
@@ -206,6 +207,21 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     const xc = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => '/Applications/Xcode.app/Contents/Developer', uidOf: () => 0, realpath: noClt } } });
     expect(xc.env.DEVELOPER_DIR).toBeUndefined();
     expect(xc.profile).not.toContain('Xcode.app');
+  });
+
+  it('Aegis 825 addendum (b): the darwin cargo offer gate: Xcode only → unavailable, "install the Command Line Tools"; CLT → offered', () => {
+    const bin = path.join(work, 'gate-bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'cargo'), '#!/bin/sh\n', { mode: 0o755 });
+    const XCODE = '/Applications/Xcode.app/Contents/Developer';
+    const ctx = (linker: { xcodeSelect: () => string; uidOf: () => number; realpath: (x: string) => string | null }) => ({ roots: [root], pathDirs: [bin], home: path.join(work, 'gh-h'), tmpdir: path.join(work, 'gh-t'), cacheDir: path.join(work, 'gh-c'), userHome: uh, cargoHome: fs.realpathSync.native(ch), rustupHome: fs.realpathSync.native(rh), platform: 'darwin' as const, linker });
+    const v = classifyAutoWork({ command: 'test', family: 'cargo' }, ctx({ xcodeSelect: () => XCODE, uidOf: () => 0, realpath: (x) => (x === '/Library/Developer/CommandLineTools' ? null : x) }));
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.why).toBe('unavailable');
+      expect(v.detail).toContain('install the Command Line Tools');
+    }
+    expect(classifyAutoWork({ command: 'test', family: 'cargo' }, ctx({ xcodeSelect: () => XCODE, uidOf: () => 0, realpath: (x) => x })).ok).toBe(true);
   });
 
   it('Aegis 825 addendum: the pre-spawn re-check re-runs the CLT-first selection; a changed choice refuses', async () => {

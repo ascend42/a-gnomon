@@ -174,10 +174,14 @@ components:
       CARGO_NET_OFFLINE, DEVELOPER_DIR), dropped for every other family.
       Every family: workCheckRootHoldsCargo (bounded scan, fails closed) ⇒
       <root>/(.*/)?target(/.*)? write-denied, any case. Linker
-      (platform/darwin/work-check-linker.ts workCheckDeveloperDir): the
-      realpath of xcode-select -p only when the CLT or
-      /Applications/<x>.app/Contents/Developer, root-owned up to /, outside
-      $HOME and every root; pinned and re-checked; no mach-lookup. Aegis 8.2.4
+      (platform/darwin/work-check-linker.ts selectWorkCheckDeveloperDir,
+      Aegis 825 addendum (b)): the Command Line Tools first when present and
+      passing §3, else the realpath of xcode-select -p; an Xcode app's
+      Developer dir is never granted; root-owned up to /, outside $HOME and
+      every root; pinned, and the pre-spawn re-check re-runs the same
+      selection; no mach-lookup. execVia (addendum must-fix): refused
+      without a cargo plan and when real(dirname(via)) lies within the Gnomon
+      home, the private dir or the checks' cache. Aegis 8.2.4
       L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
       lib, Cellar, opt, share), never var/etc. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.
