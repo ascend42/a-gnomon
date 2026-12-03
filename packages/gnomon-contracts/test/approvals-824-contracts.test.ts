@@ -34,9 +34,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4:approvals: the one contract move', () => {
-  it('pins: clientApiId is sha256:2ee22b3b…; kitId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:acd79d92…; kitId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.2.4:approvals');
-    expect(CLIENT_API_ID).toBe('sha256:2ee22b3bc0f5e856b00df6d0b0c6d7455fabf835715c62ede3a1189924f28fb1');
+    expect(CLIENT_API_ID).toBe('sha256:acd79d92c54c9a567686725bd27b0c72d6ce58b6830bd2764c4cf97dbd2631b0');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
@@ -101,6 +101,8 @@ describe('8.2.4:approvals F2: entering auto-work takes fresh presence', () => {
   });
   it('the descriptor carries autoWork and armedVia', () => {
     expect(CLIENT_API_DESCRIPTOR.autoWork.families).toEqual(['js', 'npx', 'cargo', 'go']);
+    // 8.2.5:auto-work: the row's family adds 'unknown' (requested|refused only); the input families do not move
+    expect(CLIENT_API_DESCRIPTOR.autoWork.rowFamilies).toEqual(['js', 'npx', 'cargo', 'go', 'unknown']);
     expect(CLIENT_API_DESCRIPTOR.autoWork.modeRefs).toEqual(['mode:auto-work:check']);
     expect(CLIENT_API_DESCRIPTOR.clickApprovals.armedVia).toEqual(['arm', 'off-card', 'app-identity']);
   });
@@ -138,6 +140,11 @@ describe('8.2.4:approvals: closed payloads', () => {
     bad('work.check', { ...r, phase: 'refused' });
     bad('work.check', { ...r, why: 'busy' });
     bad('work.check', { ...r, family: 'make' });
+    // 8.2.5:auto-work: 'unknown' only on a check that never ran
+    ok('work.check', { ...r, family: 'unknown' });
+    ok('work.check', { ...r, family: 'unknown', phase: 'refused', why: 'bad-input' });
+    bad('work.check', { ...r, family: 'unknown', phase: 'ran', exitCode: 0, ms: 10 });
+    bad('work.check', { ...r, family: 'unknown', phase: 'failed', why: 'timeout', exitCode: -1, ms: 10 });
     bad('work.check', { ...r, argv: ['npm', 'test'] });
     bad('work.check', { ...r, phase: 'refused', why: 'bad-input', exitCode: 0 });
   });

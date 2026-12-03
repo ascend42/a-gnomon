@@ -65,13 +65,79 @@ components:
       8.2.4 taint arc contract move (TD-2026-12-01-726): the new causes
       bash-network, mcp-outside and plugin-skill read with the unknown-cause words
       (`outside text`) until the GUI chunk brings Luna's.
+      8.2.5 taint should-fixes (Mika 824 review, luna 825): S6 the consequence
+      follows the run mode through the contracts taintConsequence(mode)
+      (outside.ts consequenceOf(cause, mode); the GUI's own is renamed
+      sessionTaintConsequence; local causes keep S6d): the key and chip titles
+      use the mode now, the transcript note the mode when the outside text came
+      in (store.ts modeAtRow from approval.mode.set rows). S7 the activity
+      line's ◌ part replaces the intake tools in 'other tool' and sits before
+      the duration (store.ts activityIntakeSplit). S9 the rewind note's three
+      faces (rewindNote) with the long form in title= (rewindLong). S10 the
+      checkpoint mirror's ¦ takes no advance. S12 shortRequester reads 'gnomon'
+      for the home's kernel principal; the outside-text and failed-restart
+      cards go through it. S17 the rail's ◌ is ink in its own span. S18 the
+      checkpoint review title '<rail title>: restart from a checkpoint'
+      (reviewTitle, 32ch cut, whole title in title= and the aria-label).
+      Mika 825 review fixes: S12 the outside-text and failed-restart cards read
+      the hashed detail.by (the kernel raises them with the session as
+      requestedBy): 'gnomon' says 'by gnomon', else shortRequester. S9d a key's
+      long form sits in an sr-only span (`<note id>-l`) that its
+      aria-describedby names (render.ts describedBy / noteWithLong, and the
+      session sheet), title= stays for a pointer. S18 the short session-reset
+      card uses reviewTitle too (shortCard {text, title, kLine}).
       Spec: G-GTN-01, G-GTN-02, G-GAW-01, G-GAW-02, G-GCA-01.
       Tests: test/session-taint-gui.test.ts, test/auto-work-menu.test.ts,
-      test/click-identity.test.ts.
+      test/click-identity.test.ts, test/outside-ledger.test.ts,
+      test/outside-surfaces.test.ts, test/desk.test.ts.
     path: src/core/session-flags.ts
     type: module
     signals: ['!session.tainted', '!auto-work.suspended', '!auto-work.resumed']
     tags: [gnomon, gui, approvals, auto-work, '8.2.4']
+  gui-auto-work-825:
+    description: >-
+      #gui 8.2.5 auto-work (arky-825 §2, luna-825.md, design-system run_mode_825,
+      toast.standing_825, content.todays_grant). core/modes.ts autoWorkOffer reads
+      the kernel's reason (status.runModes.sessions[].autoWorkOff, closed list
+      AUTO_WORK_OFF_REASONS): null is offered; home-root reads 'off in your home
+      folder or above it' and level keeps autoWorkOffL0 (both disabled with the
+      reason, T3); a machine reason (platform, macos-version, sip,
+      no-sandbox-exec), an unknown reason or no field (an older kernel) keep the
+      row hidden (fail safe). The path-shape guess homeShaped is gone, so a
+      shared folder the kernel offers (/Users/Shared) is offered.
+      Grant opt-in (luna 825, Mika toast.standing_825 / run_mode_825 /
+      content.todays_grant): the day's offer toast (variant standing-offer)
+      carries ONE more quiet key on its own second keys line (ui/toasts.ts
+      key2, .toast-acts-2), 'Also auto-work in <folder>' (last segment cut at
+      22, whole path + G3 in title=), only where the focused folder could run
+      auto-work (available, autoWorkOff null, a repo and cwd, standing.built);
+      it is bound to the repo its face names when drawn and repainted on focus
+      change. modes.ts autoWorkGrantRow: the run mode menu's secondary row
+      under auto-work (offered | asking | waiting | hidden, never disabled;
+      notes follow the switch's scope). Both entries file through
+      ui/standing-feed.ts request() and focus the grant card; neither decides
+      it. core/standing.ts: autoWorkGrantRequest (the add-on, the auto-work
+      tuple only), todaysGrantOf (ONE today's grant: the union per repo, uses
+      summed, the earliest end), grantCoversFor (a repo tuple only where its
+      grant names the repo), folderMapOf / folderOfRepo (repo -> folder, else
+      'a folder'; never a repo key), feed lines G10, G10u, G13. Settings ›
+      Today's grant shows the union, Revoke ends every live grant (one
+      request each), G12 and G14. styles.css: .toast-acts-2 and the run mode
+      menu's busy row (aria-disabled, still focusable).
+      Mika 825 review fixes: onBusy repaints the menu after the row's click
+      (queueMicrotask), the outside-click check reads e.composedPath() (a row
+      repainted by its own click is still inside), and paintModeMenu puts
+      focus back on the row with the same data-* key, so 'asking…' shows. G10
+      minted with auto-work is an info toast. Revoke settles every request
+      (allSettled) and revokeOutcome says how many ended. Covers: every repo
+      tuple names its folder, no trailing '· in <folder>'. G14 quotes the
+      offer's OFFER_LEAD exactly ('Let Gnomon handle today's approvals?').
+      Not built: G8/G9 (standing-ready toast), G15/G16 (kernel card words).
+      Tests: test/auto-work-menu.test.ts, test/standing.test.ts,
+      test/settings.test.ts, test/toasts.test.ts.
+    path: src/core/modes.ts
+    type: module
+    tags: [gnomon, gui, auto-work, '8.2.5']
   gui-net-guard:
     description: >-
       #gui-net-guard (Gnomon 8.2.4 D9; Luna luna-824-d9-wording.md §1, §3, §5, §7, §8, §10, §11).

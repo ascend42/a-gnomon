@@ -782,6 +782,11 @@ html, body {
 .mode-item:hover:not([disabled]), .mode-item:focus-visible { background: var(--fold); outline: none; }
 .mode-item:focus-visible { box-shadow: inset 0 0 0 2px var(--key-edge); } /* the fill alone is 1.27:1 day / 1.15:1 night: the ring is the .app-item focus */
 .mode-item[disabled] { color: var(--sec); cursor: not-allowed; }
+/* Mika 825 (menu.run_mode_825.busy_row, state busy): a busy row (aria-disabled, still focusable: Resume's 'busy · card
+   waiting', the grant row's 'asking…') looks busy, as .sopt-acts .mode-item[aria-disabled=true] does */
+.mode-menu .mode-item[aria-disabled="true"]:not([disabled]) { cursor: progress; }
+.mode-menu .mode-item[aria-disabled="true"]:not([disabled]) .mode-name { color: var(--sec); }
+.mode-menu .mode-item[aria-disabled="true"]:not([disabled]):hover { background: none; }
 .mode-item.current .mode-name::after { content: "  ·  current"; color: var(--sec); font-size: var(--fs-label); }
 .mode-item .mode-name { font-size: var(--fs-control); }
 .mode-item .mode-note { font-size: var(--fs-label); color: var(--sec); }
@@ -952,6 +957,8 @@ html, body {
 .snote { font-size: var(--fs-label); color: var(--sec); white-space: nowrap; }
 .snote.tone-need { color: var(--warn-ink); font-weight: 500; }
 .snote.tone-fail { color: var(--fail); font-weight: 500; }
+/* Mika 824 S17 (W§5): the outside-text ◌ in a rail note is ink, never a hue, whatever the note's tone */
+.snote .rail-mark { color: var(--ink); font-weight: 400; }
 .session-row.state-failed { border-left: 0; }
 
 /* ── header (board header-5b, design-system gnomon.voice.header; refs/header-5b.html option C): four things, the
@@ -1251,6 +1258,9 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 .toast:hover .toast-text, .toast-text:focus, .toast.fail .toast-text { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
 .toast-text:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 2px; }
 .toast-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+/* luna 825, Mika (toast.standing_825): variant standing-offer's second keys line, ONE quiet key alone, right-aligned
+   under the first (one row of three keys overlaps at every desktop width) */
+.toast-acts-2 { margin-top: 0; }
 [data-motion="full"] .toast { animation: toast-in 120ms ease-out both; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
@@ -2306,6 +2316,10 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .ck-wrap .ck-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 .ck-wrap .ck-mark.at { outline: 2px solid var(--key-edge); outline-offset: 1px; }
 .ck-wrap .ck-strip { color: var(--sec); font-size: var(--fs-label); padding: 0 2px; }
+/* Mika 824 S10: in the mirror the ¦ takes no advance (a zero-width wrapper, the glyph absolute in it), so the caret
+   over the textarea and the visible text never drift apart after a stripped point */
+.ck-wrap .ck-strip.zw { display: inline-block; position: relative; width: 0; padding: 0; }
+.ck-wrap .ck-strip.zw > .ck-strip-g { position: absolute; left: 0; transform: translateX(-50%); }
 .ck-wrap .ck-foot-note { align-self: center; font-size: var(--fs-label); color: var(--ink2); }
 .ck-wrap .ck-writing .live-clock { font-variant-numeric: tabular-nums; }
 /* #gui-net-guard and #gui-file-review (Gnomon 8.2.4 D9; Luna D9; Mika N3-N9). Existing parts only: the k-line, the

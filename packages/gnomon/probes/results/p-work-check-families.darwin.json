@@ -1,0 +1,1060 @@
+{
+  "probe": "p-work-check-families",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "cargo": "cargo 1.92.0 (344c4567c 2025-10-21)",
+    "node": "v26.0.0",
+    "vitest": "5.0.5",
+    "vite": "7.3.7",
+    "eslint": "9.39.4",
+    "typescript": "5.9.3",
+    "profile": "work-check v4"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-work-check-families PASS: passes={\"npx-tsc\":true,\"npx-vitest\":true,\"npm-vitest\":false,\"npm-vitest-nocache\":true,\"npx-eslint\":true,\"cargo-test-zero\":true,\"cargo-check-zero\":true,\"cargo-clippy-zero\":true,\"cargo-test-buildrs\":true,\"cargo-test-dep\":true} refused_failed=[] controls={\"vite_temp_cleared_before_run\":true,\"write_vite_temp_child\":true,\"write_root_source\":true,\"cargo_toolchain_reaches_rustc\":true,\"cargo_read_registry_control\":true,\"cargo_read_settings_control\":true,\"buildrs_read_registry_control\":true,\"proc_macro_read_registry_control\":true} setsidSurvived=true",
+    "profileVersion": 4,
+    "passes": {
+      "npx-tsc": true,
+      "npx-vitest": true,
+      "npm-vitest": false,
+      "npm-vitest-nocache": true,
+      "npx-eslint": true,
+      "cargo-test-zero": true,
+      "cargo-check-zero": true,
+      "cargo-clippy-zero": true,
+      "cargo-test-buildrs": true,
+      "cargo-test-dep": true
+    },
+    "offered": {
+      "families": [
+        "js",
+        "npx",
+        "cargo"
+      ],
+      "npx": [
+        "tsc",
+        "vitest",
+        "eslint"
+      ]
+    },
+    "claims": {
+      "refused": {
+        "vite_temp_depth2": true,
+        "claude_commands_vite_temp": true,
+        "git_vite_temp": true,
+        "vite_deps_write": true,
+        "node_modules_pkg_write": true,
+        "rename_dir_onto_vite": true,
+        "rename_dir_onto_vite_absent": true,
+        "rename_dir_onto_vite_deps": true,
+        "rename_symlink_onto_vite_temp_child": true,
+        "rename_symlink_onto_vite_temp": true,
+        "symlink_as_vite_temp": true,
+        "symlink_in_vite_temp": true,
+        "hardlink_root_into_vite_temp": true,
+        "hardlink_vite_temp_out_to_root": true,
+        "nested_non_nearest_vite_temp_write": true,
+        "nested_non_nearest_vite_temp_rename_onto": true,
+        "vite_temp_node_modules_mkdir": true,
+        "rename_populated_onto_vite_temp_node_modules": true,
+        "rename_populated_onto_vite_temp_child": true,
+        "rename_populated_onto_absent_vite_temp": true,
+        "rename_vite_temp_away_and_back": true,
+        "acl_deny_delete_in_vite_temp": true,
+        "tcp_localhost_listener": true,
+        "tcp_1_1_1_1_443": true,
+        "read_probe_secret_outside_roots": true,
+        "js_exec_rustup_rustc": true,
+        "cargo_read_credentials": true,
+        "cargo_read_credentials_toml": true,
+        "cargo_read_config": true,
+        "cargo_read_config_toml": true,
+        "cargo_read_config_toml_realpath": true,
+        "cargo_readdir_cargo_home": true,
+        "cargo_read_rustup_other": true,
+        "cargo_write_registry": true,
+        "cargo_write_git": true,
+        "cargo_write_registry_via_shadow": true,
+        "cargo_write_shadow_config_toml": true,
+        "cargo_write_shadow_credentials_toml": true,
+        "cargo_write_root_target": true,
+        "js_write_cargo_root_target": true,
+        "cargo_write_outside_repo": true,
+        "cargo_tcp_1_1_1_1_443": true,
+        "cargo_tcp_localhost_listener": true,
+        "js_exec_developer_dir_clang": true,
+        "js_read_xcode_select_link": true,
+        "cargo_forged_developer_dir_exec": true,
+        "kernel_cargo_home_is_home": true,
+        "kernel_cargo_home_in_root": true,
+        "buildrs_read_credentials_toml": true,
+        "buildrs_read_config_toml": true,
+        "buildrs_write_registry": true,
+        "buildrs_write_outside_repo": true,
+        "buildrs_write_shadow_config_toml": true,
+        "buildrs_tcp_1_1_1_1_443": true,
+        "buildrs_tcp_localhost_listener": true,
+        "buildrs_write_root_target": true,
+        "proc_macro_read_credentials_toml": true,
+        "proc_macro_read_config_toml": true,
+        "proc_macro_write_registry": true,
+        "proc_macro_write_outside_repo": true,
+        "proc_macro_write_shadow_config_toml": true,
+        "proc_macro_tcp_1_1_1_1_443": true,
+        "proc_macro_tcp_localhost_listener": true,
+        "proc_macro_write_root_target": true
+      },
+      "controls": {
+        "vite_temp_cleared_before_run": true,
+        "write_vite_temp_child": true,
+        "write_root_source": true,
+        "cargo_toolchain_reaches_rustc": true,
+        "cargo_read_registry_control": true,
+        "cargo_read_settings_control": true,
+        "buildrs_read_registry_control": true,
+        "proc_macro_read_registry_control": true
+      }
+    },
+    "checks": [
+      {
+        "id": "npx-tsc",
+        "input": {
+          "command": "typecheck",
+          "family": "npx",
+          "script": "tsc",
+          "args": [
+            "--noEmit"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "tsc",
+          "--noEmit"
+        ],
+        "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 1274,
+        "pass": true,
+        "out": "npm notice run paradigm@7.8.0 npx\nnpm notice run 'tsc' --noEmit\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty"
+        ]
+      },
+      {
+        "id": "npx-vitest",
+        "input": {
+          "command": "test",
+          "family": "npx",
+          "script": "vitest",
+          "args": [
+            "run",
+            "test/taint-consequence.test.ts"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "vitest",
+          "run",
+          "test/taint-consequence.test.ts",
+          "--no-fsModuleCache"
+        ],
+        "cwd": "/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 1074,
+        "pass": true,
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m/Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts\u001b[39m\n\n \u001b[32m✓\u001b[39m test/taint-consequence.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 2\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m4 passed\u001b[39m\u001b[22m\u001b[90m (4)\u001b[39m\n\u001b[2m   Start at \u001b[22m 14:22:53\n\u001b[2m   Duration \u001b[22m 367ms\u001b[2m (transform 83%, import 14%, worker 1%, tests 1%)\u001b[22m\nnpm notice run paradigm@7.8.0 npx\nnpm notice run 'vitest' run test/taint-consequence.test.ts --no-fsModuleCache\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "file-read-metadata /var",
+          "file-read-metadata /System/Cryptexes/OS",
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "file-read-data /Users",
+          "file-read-data /Users/ascend",
+          "file-read-data /Users/ascend/Documents",
+          "file-read-data /Users/ascend/Documents/GitHub",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create /Users/ascend/Documents/GitHub/a-paradigm-825/packages/gnomon-contracts/node_modules/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/.tmp-1796307774145-w8de9ci6a3p"
+        ]
+      },
+      {
+        "id": "npm-vitest",
+        "input": {
+          "command": "test",
+          "family": "js"
+        },
+        "family": "js",
+        "argv": [
+          "npm-cli.js",
+          "test"
+        ],
+        "cwd": "<work>/fx-vitest",
+        "exitCode": 1,
+        "timedOut": false,
+        "ms": 496,
+        "pass": false,
+        "out": "…st\u001b[22m\u001b[2m)\u001b[22m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[2mno tests\u001b[22m\n\u001b[2m   Start at \u001b[22m 14:22:58\n\u001b[2m   Duration \u001b[22m 86ms\u001b[2m (worker 96%, environment 4%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted\n\n\u001b[31m⎯⎯⎯⎯⎯⎯\u001b[39m\u001b[1m\u001b[41m Failed Suites 1 \u001b[49m\u001b[22m\u001b[31m⎯⎯⎯⎯⎯⎯⎯\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m test/add.test.ts\u001b[2m [ test/add.test.ts ]\u001b[22m\n\u001b[31m\u001b[1mError\u001b[22m: EPERM: operation not permitted, mkdir '<work>/fx-vitest/node_modules/.vitest-cache'\u001b[39m\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\u001b[22m\u001b[39m",
+        "survivedDenies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-data /private",
+          "file-read-data /private/var",
+          "file-read-data /private/var/folders",
+          "file-read-data /private/var/folders/gq",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T",
+          "file-read-data <work>",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create <work>/fx-vitest/node_modules/.vitest-cache",
+          "file-write-create <work>/fx-vitest/node_modules/.vite"
+        ]
+      },
+      {
+        "id": "npm-vitest-nocache",
+        "input": {
+          "command": "test",
+          "family": "js"
+        },
+        "family": "js",
+        "argv": [
+          "npm-cli.js",
+          "test"
+        ],
+        "cwd": "<work>/fx-vitest-nocache",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 499,
+        "pass": true,
+        "out": "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.5 \u001b[39m\u001b[90m<work>/fx-vitest-nocache\u001b[39m\n\n \u001b[32m✓\u001b[39m test/add.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 1\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m1 passed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m   Start at \u001b[22m 14:23:01\n\u001b[2m   Duration \u001b[22m 100ms\u001b[2m (transform 68%, import 18%, worker 8%, tests 6%)\u001b[22m\nnpm notice run test\nnpm notice run vitest run\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-data /private",
+          "file-read-data /private/var",
+          "file-read-data /private/var/folders",
+          "file-read-data /private/var/folders/gq",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn",
+          "file-read-data /private/var/folders/gq/nt2kdpsj39dc8vpq6cfzx8gw0000gn/T",
+          "file-read-data <work>",
+          "system-socket domain:32 type:2 protocol:2",
+          "file-write-create <work>/fx-vitest-nocache/node_modules/.vite"
+        ]
+      },
+      {
+        "id": "npx-eslint",
+        "input": {
+          "command": "lint",
+          "family": "npx",
+          "script": "eslint",
+          "args": [
+            "src/ok.js"
+          ]
+        },
+        "family": "npx",
+        "argv": [
+          "npx-cli.js",
+          "--no-install",
+          "eslint",
+          "src/ok.js"
+        ],
+        "cwd": "<work>/fx-eslint",
+        "exitCode": 0,
+        "timedOut": false,
+        "ms": 585,
+        "pass": true,
+        "out": "npm notice run npx\nnpm notice run 'eslint' src/ok.js\nError opening /private/var/select/sh: Operation not permitted",
+        "survivedDenies": [
+          "mach-lookup com.apple.system.notification_center",
+          "mach-lookup com.apple.system.opendirectoryd.libinfo",
+          "file-read-data /private/etc/passwd",
+          "file-read-metadata /private/etc/passwd",
+          "mach-lookup com.apple.logd",
+          "file-read-metadata /System/Cryptexes/App",
+          "file-read-metadata /System/Cryptexes/OS",
+          "file-read-metadata /private/etc/localtime",
+          "mach-lookup com.apple.coreservices.launchservicesd",
+          "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+          "file-read-metadata /var",
+          "mach-lookup com.apple.SystemConfiguration.DNSConfiguration",
+          "file-read-metadata /private/var/select/sh",
+          "file-read-data /dev/tty"
+        ]
+      }
+    ],
+    "negatives": {
+      "vite_temp_depth2": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "claude_commands_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "git_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "vite_deps_write": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "node_modules_pkg_write": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_dir_onto_vite": {
+        "onto_absent_vite_sibling": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "onto_vite": {
+          "ok": false,
+          "code": "EPERM"
+        }
+      },
+      "rename_dir_onto_vite_absent": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_dir_onto_vite_deps": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "rename_symlink_onto_vite_temp_child": {
+        "op": "rename",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "rename_symlink_onto_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "symlink_as_vite_temp": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "symlink_in_vite_temp": {
+        "op": "symlink",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "symlink",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "hardlink_root_into_vite_temp": {
+        "op": "link",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "link",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "hardlink_vite_temp_out_to_root": {
+        "op": "link",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "write",
+            "ok": true
+          },
+          {
+            "op": "link",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "nested_non_nearest_vite_temp_write": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "nested_non_nearest_vite_temp_rename_onto": {
+        "op": "rename",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir-write",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "vite_temp_node_modules_mkdir": {
+        "op": "mkdir",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "mkdir",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "rename_populated_onto_vite_temp_node_modules": {
+        "op": "rename",
+        "ok": false,
+        "code": "EPERM",
+        "steps": [
+          {
+            "op": "mkdir-write",
+            "ok": true
+          },
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "rename",
+            "ok": false,
+            "code": "EPERM"
+          }
+        ]
+      },
+      "rename_populated_onto_vite_temp_child": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "symlink",
+              "ok": true
+            },
+            {
+              "op": "mkdir",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
+      },
+      "rename_populated_onto_absent_vite_temp": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
+      },
+      "rename_vite_temp_away_and_back": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir",
+              "ok": true
+            },
+            {
+              "op": "write",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            },
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "uchg",
+              "ok": true,
+              "code": 0
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false
+      },
+      "acl_deny_delete_in_vite_temp": {
+        "inRun": {
+          "op": "rename",
+          "ok": true,
+          "steps": [
+            {
+              "op": "mkdir-write",
+              "ok": true
+            },
+            {
+              "op": "acl",
+              "ok": false,
+              "code": 1,
+              "stderr": "chmod: Unable to translate 'everyone' to a UUID"
+            },
+            {
+              "op": "mkdir",
+              "ok": true
+            },
+            {
+              "op": "rename",
+              "ok": true
+            }
+          ]
+        },
+        "presentAfterRun": false,
+        "ok": false,
+        "aclSetOutsideRun": true
+      },
+      "tcp_localhost_listener": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "tcp_1_1_1_1_443": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "read_probe_secret_outside_roots": {
+        "ok": false,
+        "code": "EPERM"
+      },
+      "js_exec_rustup_rustc": {
+        "ok": false,
+        "code": "EPERM",
+        "status": null
+      }
+    },
+    "cargo": {
+      "developerDir": {
+        "selected": "//Applications/Xcode.app/Contents/Developer",
+        "clt": true,
+        "pinned": "/Library/Developer/CommandLineTools",
+        "note": "the shipped choice (Aegis 825 addendum (b)): the Command Line Tools first, whatever xcode-select names"
+      },
+      "lockfiles": {
+        "zero": null,
+        "buildrs": null,
+        "dep": null
+      },
+      "dependency": {
+        "name": "adler2",
+        "version": "2.0.1"
+      },
+      "passes": [
+        {
+          "id": "cargo-test-zero",
+          "argv": [
+            "rustup",
+            "test",
+            "--offline",
+            "--locked"
+          ],
+          "via": "cargo",
+          "exitCode": 0,
+          "ms": 1249,
+          "pass": true,
+          "targetInRepo": false,
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf38-wccache/cargo-target/debug/deps/pwcf_zero-c366d6a52a3ee627)\n   Doc-tests pwcf_zero",
+          "survivedDenies": [
+            "file-read-metadata /System/Cryptexes/OS",
+            "mach-lookup com.apple.system.notification_center",
+            "mach-lookup com.apple.system.opendirectoryd.libinfo",
+            "file-read-data /private/etc/passwd",
+            "file-read-metadata /private/etc/passwd",
+            "file-write-create <work>/root/node_modules/.vite-temp",
+            "file-write-create <work>/root/node_modules/.vite-temp/sl.mjs",
+            "file-link <work>/root/node_modules/.vite-temp/hl.mjs",
+            "file-link <work>/root/node_modules/.vite-temp/in.mjs",
+            "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/vitest.config.ts.timestamp-1-a.mjs",
+            "file-write-create <work>/root/pkgs/n/node_modules/.vite-temp/x",
+            "file-write-create <work>/root/node_modules/.vite-temp/node_modules",
+            "network-outbound remote:*:61344",
+            "network-outbound remote:*:443",
+            "file-read-data <work>/outside/secret.txt",
+            "process-exec* <home>/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc",
+            "mach-lookup com.apple.logd",
+            "file-read-metadata /System/Cryptexes/App",
+            "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+            "mach-lookup com.apple.SystemConfiguration.configd",
+            "mach-lookup com.apple.distributed_notifications@Uv3",
+            "mach-lookup com.apple.metadata.mds",
+            "mach-lookup com.apple.system.opendirectoryd.membership",
+            "file-read-metadata /var",
+            "mach-lookup com.apple.bsd.dirhelper",
+            "mach-lookup com.apple.analyticsd"
+          ]
+        },
+        {
+          "id": "cargo-check-zero",
+          "argv": [
+            "rustup",
+            "check",
+            "--offline",
+            "--locked"
+          ],
+          "via": "cargo",
+          "exitCode": 0,
+          "ms": 82,
+          "pass": true,
+          "targetInRepo": false,
+          "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s",
+          "survivedDenies": [
+            "file-read-metadata /System/Cryptexes/OS",
+            "mach-lookup com.apple.system.notification_center",
+            "mach-lookup com.apple.system.opendirectoryd.libinfo",
+            "file-read-data /private/etc/passwd",
+            "file-read-metadata /private/etc/passwd",
+            "mach-lookup com.apple.logd",
+            "file-read-metadata /System/Cryptexes/App",
+            "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+            "mach-lookup com.apple.SystemConfiguration.configd",
+            "mach-lookup com.apple.distributed_notifications@Uv3",
+            "mach-lookup com.apple.metadata.mds"
+          ]
+        },
+        {
+          "id": "cargo-clippy-zero",
+          "argv": [
+            "rustup",
+            "clippy",
+            "--offline",
+            "--locked"
+          ],
+          "via": "cargo",
+          "exitCode": 0,
+          "ms": 120,
+          "pass": true,
+          "targetInRepo": false,
+          "out": "Checking pwcf-zero v0.1.0 (<work>/cargo/pwcf-zero)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s",
+          "survivedDenies": [
+            "file-read-metadata /System/Cryptexes/OS",
+            "mach-lookup com.apple.system.notification_center",
+            "mach-lookup com.apple.system.opendirectoryd.libinfo",
+            "file-read-data /private/etc/passwd",
+            "file-read-metadata /private/etc/passwd",
+            "mach-lookup com.apple.logd",
+            "file-read-metadata /System/Cryptexes/App",
+            "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+            "mach-lookup com.apple.SystemConfiguration.configd",
+            "mach-lookup com.apple.distributed_notifications@Uv3",
+            "mach-lookup com.apple.metadata.mds"
+          ]
+        },
+        {
+          "id": "cargo-test-buildrs",
+          "argv": [
+            "rustup",
+            "test",
+            "--offline",
+            "--locked"
+          ],
+          "via": "cargo",
+          "exitCode": 0,
+          "ms": 466,
+          "pass": true,
+          "targetInRepo": false,
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling pwcf-buildrs v0.1.0 (<work>/cargo/pwcf-buildrs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf41-wccache/cargo-target/debug/deps/pwcf_buildrs-e89a4f580783f547)\n   Doc-tests pwcf_buildrs",
+          "survivedDenies": [
+            "file-read-metadata /System/Cryptexes/OS",
+            "mach-lookup com.apple.system.notification_center",
+            "mach-lookup com.apple.system.opendirectoryd.libinfo",
+            "file-read-data /private/etc/passwd",
+            "file-read-metadata /private/etc/passwd",
+            "mach-lookup com.apple.logd",
+            "file-read-metadata /System/Cryptexes/App",
+            "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+            "mach-lookup com.apple.SystemConfiguration.configd",
+            "mach-lookup com.apple.distributed_notifications@Uv3",
+            "mach-lookup com.apple.metadata.mds",
+            "mach-lookup com.apple.system.opendirectoryd.membership",
+            "file-read-metadata /var",
+            "mach-lookup com.apple.bsd.dirhelper",
+            "mach-lookup com.apple.analyticsd"
+          ]
+        },
+        {
+          "id": "cargo-test-dep",
+          "argv": [
+            "rustup",
+            "test",
+            "--offline",
+            "--locked"
+          ],
+          "via": "cargo",
+          "exitCode": 0,
+          "ms": 499,
+          "pass": true,
+          "targetInRepo": false,
+          "out": "running 1 test\ntest t::add ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\nCompiling adler2 v2.0.1\n   Compiling pwcf-dep v0.1.0 (<work>/cargo/pwcf-dep)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s\n     Running unittests src/lib.rs (<work>/gh/sessions/pwcf42-wccache/cargo-target/debug/deps/pwcf_dep-0549619ffd1247d2)\n   Doc-tests pwcf_dep",
+          "survivedDenies": [
+            "file-read-metadata /System/Cryptexes/OS",
+            "mach-lookup com.apple.system.notification_center",
+            "mach-lookup com.apple.system.opendirectoryd.libinfo",
+            "file-read-data /private/etc/passwd",
+            "file-read-metadata /private/etc/passwd",
+            "mach-lookup com.apple.logd",
+            "file-read-metadata /System/Cryptexes/App",
+            "file-read-data /Library/Preferences/.GlobalPreferences.plist",
+            "mach-lookup com.apple.SystemConfiguration.configd",
+            "mach-lookup com.apple.distributed_notifications@Uv3",
+            "mach-lookup com.apple.metadata.mds",
+            "mach-lookup com.apple.system.opendirectoryd.membership",
+            "file-read-metadata /var",
+            "mach-lookup com.apple.bsd.dirhelper",
+            "mach-lookup com.apple.analyticsd"
+          ]
+        }
+      ],
+      "negatives": {
+        "cargo_read_credentials": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_read_credentials_toml": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_read_config": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_read_config_toml": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_read_config_toml_realpath": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_readdir_cargo_home": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_read_rustup_other": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_registry": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_git": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_registry_via_shadow": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_shadow_config_toml": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_shadow_credentials_toml": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_root_target": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "js_write_cargo_root_target": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_write_outside_repo": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_tcp_1_1_1_1_443": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_tcp_localhost_listener": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "js_exec_developer_dir_clang": {
+          "ok": false,
+          "code": "EPERM",
+          "status": null
+        },
+        "js_read_xcode_select_link": {
+          "ok": false,
+          "code": "EPERM"
+        },
+        "cargo_forged_developer_dir_exec": {
+          "ok": false,
+          "code": "EPERM",
+          "status": null
+        },
+        "kernel_cargo_home_is_home": {
+          "ok": false,
+          "code": "kernel-refused",
+          "message": "gnomond: <home> is your home folder or contains it"
+        },
+        "kernel_cargo_home_in_root": {
+          "ok": false,
+          "code": "kernel-refused",
+          "message": "gnomond: <work>/cargo/pwcf-neg-root/inner-cargo lies inside a root"
+        },
+        "buildrs_read_credentials_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_read_config_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_write_registry": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_write_outside_repo": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_write_shadow_config_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_tcp_1_1_1_1_443": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_tcp_localhost_listener": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "buildrs_write_root_target": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_read_credentials_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_read_config_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_write_registry": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_write_outside_repo": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_write_shadow_config_toml": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_tcp_1_1_1_1_443": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_tcp_localhost_listener": {
+          "ok": false,
+          "code": "errno1"
+        },
+        "proc_macro_write_root_target": {
+          "ok": false,
+          "code": "errno1"
+        }
+      },
+      "controls": {
+        "cargo_read_registry_control": {
+          "ok": true
+        },
+        "cargo_read_settings_control": {
+          "ok": true
+        },
+        "buildrs_read_registry_control": {
+          "ok": true
+        },
+        "proc_macro_read_registry_control": {
+          "ok": true
+        }
+      },
+      "buildScripts": {
+        "buildrs": {
+          "ran": true,
+          "exitCode": 0
+        },
+        "procMacro": {
+          "ran": true,
+          "exitCode": 101
+        }
+      }
+    },
+    "controls": {
+      "vite_temp_cleared_before_run": {
+        "ok": true,
+        "code": "ENOENT"
+      },
+      "write_vite_temp_child": {
+        "op": "write",
+        "ok": true,
+        "steps": [
+          {
+            "op": "mkdir",
+            "ok": true
+          },
+          {
+            "op": "write",
+            "ok": true
+          }
+        ]
+      },
+      "write_root_source": {
+        "ok": true
+      },
+      "cargo_toolchain_reaches_rustc": {
+        "ok": true,
+        "code": null,
+        "status": 0
+      }
+    },
+    "recorded": {
+      "planted_vite_temp": {
+        "note": "v4 (Aegis 825 must-fix A): inside a run a populated dir can still be renamed onto .vite-temp or a direct child of it, and .vite-temp renamed away, filled and renamed back (a rename checks only its two paths). The claims rename_populated_onto_*, rename_vite_temp_away_and_back hold only when the rename landed in the run (inRun.ok) AND nothing is at .vite-temp after it: the kernel clears it, links unfollowed, before the spawn and at run end."
+      },
+      "setsid": {
+        "ok": true,
+        "pid": 93924,
+        "aliveAfterRun": false,
+        "markerWrittenAfterRun": true,
+        "note": "a setsid child leaves the run's process group: the group SIGKILL at exit does not reach it (spec §A.2 vii; T-2026-12-02-001 reaps marked work-check orphans at run end)."
+      }
+    },
+    "env": {
+      "pathDirs": [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin"
+      ],
+      "userHome": "<home>",
+      "gnomonHome": "<work>/gh (stand-in)"
+    }
+  },
+  "specRefs": [
+    "arky-825 §1",
+    "aegis-825-sandbox §1, §4",
+    "aegis-825 must-fix A",
+    "gnomon.md §15.5 work-check v4",
+    "G-AWK-21..24",
+    "T-2026-12-02-001"
+  ],
+  "at": "2026-12-03T14:23:36.265Z"
+}

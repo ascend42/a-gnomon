@@ -30,7 +30,7 @@ import { isLoopCardKind } from './loops.js';
 import { localHm } from './clock.js';
 import { sentLabel } from './voice-presets.js';
 import { StepTracker, type StepNow, type TurnStep } from './turn-steps.js';
-import { HSID_PATTERN, projectHue, sha256Tagged, validateKindPayload } from '@a-company/gnomon-contracts';
+import { HSID_PATTERN, projectHue, RUN_MODES, sha256Tagged, validateKindPayload, type RunMode } from '@a-company/gnomon-contracts';
 import { MODE_ROW_KINDS } from './modes.js';
 import { rootRowsOf, rowsDigestCheck } from './render.js';
 import { idleNoteOf, speakerName, startRungName, VOICE_ACTIVITY_KINDS, VOICE_ROW_KINDS } from './voice.js';
@@ -1378,7 +1378,25 @@ function progressOf(line: unknown, at: string | undefined, started: boolean): Li
  * row as its one-line summary instead. A composer echo (`connId: 'local'`) hides the replay of the same text that
  * follows it, so a sent message shows once and the list only ever grows at the end.
  */
-export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: boolean } = {}): { items: ChatItem[]; hidden: number } {
+/**
+ * Luna 825 S6: the run mode when row `i` arrived, from the session's own approval.mode.set rows: the last change before
+ * it (its `to`), else the first change after it (its `from`), else `now` (the session's mode now; manual when unknown,
+ * the contracts' fail-safe reading).
+ */
+export function modeAtRow(rows: readonly Row[], i: number, now: RunMode | undefined): RunMode {
+  const ok = (v: unknown): v is RunMode => (RUN_MODES as readonly unknown[]).includes(v);
+  for (let j = i - 1; j >= 0; j--) {
+    const r = rows[j]!;
+    if (r.kind === 'approval.mode.set' && objOf(r.payload) && ok(objOf(r.payload)!.to)) return objOf(r.payload)!.to as RunMode;
+  }
+  for (let j = i + 1; j < rows.length; j++) {
+    const r = rows[j]!;
+    if (r.kind === 'approval.mode.set' && objOf(r.payload) && ok(objOf(r.payload)!.from)) return objOf(r.payload)!.from as RunMode;
+  }
+  return now ?? 'manual';
+}
+
+export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: boolean; mode?: RunMode } = {}): { items: ChatItem[]; hidden: number } {
   const items: ChatItem[] = [];
   let hidden = 0;
   const echoes: string[] = []; // composer texts not yet matched by claude's replay
@@ -1702,7 +1720,7 @@ export function chatItems(rows: readonly Row[], opts: { raw?: boolean; live?: bo
     const tainted = taintRowOf(r) ?? (!hasTaintRow && taintsSession(r) ? { cause: r.kind === 'skill.run' ? 'skill-template' : 'local-tool-result', at: r.at ?? null } : null);
     if (tainted && !taintNoted) {
       taintNoted = true;
-      push(r, 0, { role: 'system', text: taintNote(tainted) });
+      push(r, 0, { role: 'system', text: taintNote(tainted, modeAtRow(rows, rows.indexOf(r), opts.mode)) });
       continue;
     }
     if (taintRowOf(r)) continue; // a later cause: the session already has its note
@@ -1829,6 +1847,34 @@ const secsBetween = (a?: string, b?: string): number | null => {
   return Number.isFinite(x) && Number.isFinite(y) && y >= x ? Math.round((y - x) / 1000) : null;
 };
 
+/** How the activity line counts one folded row (null: not a tool row). */
+export function activityToolClass(c: Pick<ChatItem, 'role' | 'text'>): 'check' | 'read' | 'ran' | 'edited' | 'other' | null {
+  if (c.role !== 'tool') return null;
+  const name = c.text.split(' · ')[0] ?? '';
+  if (name === CONTAINED_CHECK) return 'check';
+  if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) return 'read';
+  if (/^(Bash|BashOutput)$/.test(name)) return 'ran';
+  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) return 'edited';
+  return 'other';
+}
+
+/**
+ * Mika 824 S7 (W§5): where outside text came in, the activity line's `◌` part REPLACES those tools in the "other tool"
+ * count and sits before the duration (`read 6 files · ◌ 2 web pages · 41s of work`). `otherIntakes` is how many of the
+ * line's intake tools were counted as "other"; the ◌ words go between head and tail (tail '' or ` · <N> of work`).
+ */
+export function activityIntakeSplit(text: string, otherIntakes: number): { head: string; tail: string } {
+  const parts = text.split(' · ');
+  const oi = parts.findIndex((p) => /^\d+ other tools?$/.test(p));
+  if (oi >= 0 && otherIntakes > 0) {
+    const left = Number.parseInt(parts[oi]!, 10) - otherIntakes;
+    if (left > 0) parts[oi] = `${left} other tool${left === 1 ? '' : 's'}`;
+    else parts.splice(oi, 1);
+  }
+  const wi = parts.length && parts[parts.length - 1]!.endsWith(' of work') ? parts.length - 1 : parts.length;
+  return { head: parts.slice(0, wi).join(' · '), tail: wi < parts.length ? ` · ${parts[wi]}` : '' };
+}
+
 /** S2.5: the activity line's summary of folded tool rows: `HH:MM–HH:MM · read N files · ran N commands · Ns of work`. */
 export function activitySummary(children: readonly ChatItem[], from?: string, to?: string): string {
   let read = 0;
@@ -1837,14 +1883,13 @@ export function activitySummary(children: readonly ChatItem[], from?: string, to
   let other = 0;
   const checks: string[] = [];
   for (const c of children) {
-    if (c.role !== 'tool') continue;
-    const name = c.text.split(' · ')[0] ?? '';
+    const k = activityToolClass(c);
     // Mika M4: a contained check names itself (in auto-work this line is the only place one that ran with no card shows)
-    if (name === CONTAINED_CHECK) checks.push(c.text);
-    else if (/^(Read|Glob|Grep|LS|NotebookRead)$/.test(name)) read++;
-    else if (/^(Bash|BashOutput)$/.test(name)) ran++;
-    else if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) edited++;
-    else other++;
+    if (k === 'check') checks.push(c.text);
+    else if (k === 'read') read++;
+    else if (k === 'ran') ran++;
+    else if (k === 'edited') edited++;
+    else if (k === 'other') other++;
   }
   const auto = children.filter((c) => c.role === 'auto').length;
   const start = localHm(from ?? children[0]?.at);

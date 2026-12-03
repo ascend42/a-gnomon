@@ -7,9 +7,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bashCheckOf, classifyAutoWork, SCRIPT_RE, type AutoWorkContext, type AutoWorkInput } from '../src/kernel/supervisor/auto-work.js';
+import { AUTO_WORK_CARGO_SHADOW, AUTO_WORK_CARGO_TARGET, bashCheckOf, cargoHomesOf, classifyAutoWork, SCRIPT_RE, type AutoWorkContext, type AutoWorkInput } from '../src/kernel/supervisor/auto-work.js';
+import { WORK_CHECK_CARGO_SHADOW, WORK_CHECK_CARGO_TARGET } from '../src/kernel/sandbox/work-check.js';
 import { closureChanges, closureOf, closureOfRoots, createFileHashCache, workspacePatterns } from '../src/kernel/loops/hash.js';
 
+const CLT_DIR = path.posix.join('/', 'Library', 'Developer', 'CommandLineTools');
+const XCODE_DIR = path.posix.join('/', 'Applications', 'Xcode.app', 'Contents', 'Developer');
+const CLT_HOST = { realpath: (p: string) => p, uidOf: () => 0, xcodeSelect: () => XCODE_DIR };
 let base: string;
 let bin: string;
 let userHome: string;
@@ -26,7 +30,16 @@ function repo(files: Record<string, string>): string {
   return fs.realpathSync.native(r);
 }
 function ctx(roots: string[], extra: Partial<AutoWorkContext> = {}): AutoWorkContext {
-  return { roots, pathDirs: [bin], home: path.join(base, 'priv-home'), tmpdir: path.join(base, 'priv-tmp'), cacheDir: path.join(base, 'cache'), userHome, ...extra };
+  // the darwin cargo gate's developer dir: the Command Line Tools, root-owned (never the host's own state)
+  return { roots, pathDirs: [bin], home: path.join(base, 'priv-home'), tmpdir: path.join(base, 'priv-tmp'), cacheDir: path.join(base, 'cache'), userHome, linker: CLT_HOST, ...extra };
+}
+/** stand-in cargo and rustup homes, outside every root and the user's home */
+function cargoHomes(): { cargoHome: string; rustupHome: string } {
+  const c = path.join(base, 'cargo-home');
+  const u = path.join(base, 'rustup-home');
+  fs.mkdirSync(c, { recursive: true });
+  fs.mkdirSync(u, { recursive: true });
+  return { cargoHome: fs.realpathSync.native(c), rustupHome: fs.realpathSync.native(u) };
 }
 const ok = (input: AutoWorkInput, c: AutoWorkContext) => {
   const v = classifyAutoWork(input, c);
@@ -80,22 +93,69 @@ describe('G-AWK-12: families, and the package manager from the root lockfile onl
   it('npx --no-install tsc|vitest|eslint with closed flag lists', () => {
     const r = repo({ 'package.json': pkg({}), 'package-lock.json': '{}', 'src/a.test.ts': '' });
     expect(ok({ command: 'typecheck', family: 'npx', args: ['--noEmit'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'tsc', '--noEmit']);
-    expect(ok({ command: 'test', family: 'npx', args: ['run', '-t', 'a test name', 'src/a.test.ts'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'vitest', 'run', '-t', 'a test name', 'src/a.test.ts']);
+    expect(ok({ command: 'test', family: 'npx', args: ['run', '-t', 'a test name', 'src/a.test.ts'] }, ctx([r])).argv.slice(1)).toEqual(['--no-install', 'vitest', 'run', '-t', 'a test name', 'src/a.test.ts', '--no-fsModuleCache']);
     expect(ok({ command: 'lint', family: 'npx', args: ['--max-warnings', '0', 'src'] }, ctx([r])).argv.slice(2, 3)).toEqual(['eslint']);
     for (const args of [['--config', 'evil.config.ts'], ['--root', 'x'], ['--reporter', 'evil.js'], ['-t']]) expect(why({ command: 'test', family: 'npx', args }, ctx([r]))).toBe('bad-input');
     expect(why({ command: 'lint', family: 'npx', args: ['--rulesdir', 'x'] }, ctx([r]))).toBe('bad-input');
+    // 8.2.5: ESLint 9 flat config rejects --ext, so the classifier no longer offers it
+    expect(why({ command: 'lint', family: 'npx', args: ['--ext', '.ts', 'src'] }, ctx([r]))).toBe('bad-input');
     expect(why({ command: 'run', family: 'npx', script: 'jest' }, ctx([r]))).toBe('bad-input');
   });
-  it('cargo test|build|check|clippy --offline; config and unstable flags refused', () => {
+  it('cargo test|build|check|clippy --offline --locked; config and unstable flags refused', () => {
     const r = repo({ 'Cargo.toml': '[package]\nname="x"\n' });
-    const v = ok({ command: 'test', args: ['--workspace', 'my_filter'] }, ctx([r]));
+    const c = ctx([r], cargoHomes());
+    const v = ok({ command: 'test', args: ['--workspace', 'my_filter'] }, c);
     expect(v.family).toBe('cargo');
-    expect(v.argv.slice(1)).toEqual(['test', '--offline', '--workspace', 'my_filter']);
-    expect(ok({ command: 'lint' }, ctx([r])).argv.slice(1)).toEqual(['clippy', '--offline']);
-    expect(ok({ command: 'typecheck' }, ctx([r])).argv.slice(1)).toEqual(['check', '--offline']);
-    for (const args of [['--config', 'build.rustc-wrapper="x"'], ['-Z', 'x'], ['--target-dir', 'out']]) expect(why({ command: 'build', args }, ctx([r]))).toBe('bad-input');
-    expect(why({ command: 'build', args: ['positional'] }, ctx([r]))).toBe('bad-input');
-    expect(why({ command: 'run', script: 'run' }, ctx([r]))).toBe('bad-input');
+    expect(v.argv.slice(1)).toEqual(['test', '--offline', '--locked', '--workspace', 'my_filter']);
+    expect(ok({ command: 'lint' }, c).argv.slice(1)).toEqual(['clippy', '--offline', '--locked']);
+    expect(ok({ command: 'typecheck', args: ['--locked'] }, c).argv.slice(1)).toEqual(['check', '--offline', '--locked']);
+    for (const args of [['--config', 'build.rustc-wrapper="x"'], ['-Z', 'x'], ['--target-dir', 'out']]) expect(why({ command: 'build', args }, c)).toBe('bad-input');
+    expect(why({ command: 'build', args: ['positional'] }, c)).toBe('bad-input');
+    expect(why({ command: 'run', script: 'run' }, c)).toBe('bad-input');
+  });
+  it('8.2.5 Aegis 825 §2: the cargo env names the shadow home and target in the checks cache; homes refused in a root or at/above $HOME', () => {
+    const r = repo({ 'Cargo.toml': '[package]\nname="x"\n' });
+    const h = cargoHomes();
+    const v = ok({ command: 'test' }, ctx([r], h));
+    expect(v.env.CARGO_HOME).toBe(path.join(base, 'cache', AUTO_WORK_CARGO_SHADOW));
+    expect(v.env.CARGO_TARGET_DIR).toBe(path.join(base, 'cache', AUTO_WORK_CARGO_TARGET));
+    expect(v.env.RUSTUP_HOME).toBe(h.rustupHome);
+    expect(v.env.RUSTUP_AUTO_INSTALL).toBe('0');
+    expect(v.env.CARGO_NET_OFFLINE).toBe('true');
+    expect(AUTO_WORK_CARGO_SHADOW).toBe(WORK_CHECK_CARGO_SHADOW);
+    expect(AUTO_WORK_CARGO_TARGET).toBe(WORK_CHECK_CARGO_TARGET);
+    expect(v.via).toBeUndefined(); // a plain cargo binary: no proxy link
+    // no homes, a home inside a root, the user's home itself, or a dir containing it: unavailable
+    expect(why({ command: 'test' }, ctx([r]))).toBe('unavailable');
+    expect(why({ command: 'test' }, ctx([r], { ...h, cargoHome: r }))).toBe('unavailable');
+    expect(why({ command: 'test' }, ctx([r], { ...h, rustupHome: userHome }))).toBe('unavailable');
+    expect(why({ command: 'test' }, ctx([r], { ...h, cargoHome: base }))).toBe('unavailable');
+    // the darwin cargo gate (Xcode only → unavailable) is in test/work-check-cargo.test.ts (darwin)
+    // js never gets the cargo env
+    const j = repo({ 'package.json': pkg({ test: 't' }), 'package-lock.json': '{}' });
+    expect(ok({ command: 'test' }, ctx([j], h)).env.CARGO_HOME).toBeUndefined();
+  });
+  it('a rustup proxy argv0 (cargo → rustup) keeps the realpath as argv[0] and names the PATH link as via', () => {
+    const pb = path.join(base, 'proxy-bin');
+    mk(path.join(pb, 'rustup'), '#!/bin/sh\n');
+    try {
+      fs.symlinkSync('rustup', path.join(pb, 'cargo'));
+    } catch {
+      return; // no symlinks here (win32 without the privilege): the case is darwin's
+    }
+    const r = repo({ 'Cargo.toml': '[package]\nname="x"\n' });
+    const v = ok({ command: 'typecheck' }, ctx([r], { ...cargoHomes(), pathDirs: [pb] }));
+    expect(v.argv[0]).toBe(fs.realpathSync.native(path.join(pb, 'rustup')));
+    expect(v.via).toBe(path.join(pb, 'cargo'));
+  });
+  it('cargoHomesOf: the env (absolute only) or ~/.cargo and ~/.rustup, realpath\'d; null when one is missing', () => {
+    const uh = path.join(base, 'homes-user');
+    fs.mkdirSync(path.join(uh, '.cargo'), { recursive: true });
+    expect(cargoHomesOf(uh, {})).toBeNull();
+    fs.mkdirSync(path.join(uh, '.rustup'), { recursive: true });
+    expect(cargoHomesOf(uh, { CARGO_HOME: 'relative' })).toEqual({ cargoHome: fs.realpathSync.native(path.join(uh, '.cargo')), rustupHome: fs.realpathSync.native(path.join(uh, '.rustup')) });
+    const h = cargoHomes();
+    expect(cargoHomesOf(uh, { CARGO_HOME: h.cargoHome, RUSTUP_HOME: h.rustupHome })).toEqual(h);
   });
   it('go test|build|vet with GOFLAGS=-mod=readonly GOPROXY=off; -exec/-toolexec/-o refused', () => {
     const r = repo({ 'go.mod': 'module x\n' });

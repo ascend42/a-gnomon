@@ -182,14 +182,16 @@ describe('gnomon_check: ^auto-work-gate', () => {
     await r.verb.call(WORK_CHECK_TOOL, { command: 'test', args: ['--'] }, r.session(root));
     await r.verb.call(WORK_CHECK_TOOL, { command: 'test', extra: 1 }, r.session(root));
     expect(r.kinds('work.check').filter((p) => p.phase === 'refused').map((p) => p.why)).toEqual(['bad-input', 'bad-input', 'bad-input']);
-    // npx vitest is not offered on this Mac (it writes node_modules/.vite, which the profile denies)
-    const res = await r.verb.call(WORK_CHECK_TOOL, { command: 'run', script: 'vitest', family: 'npx' }, r.session(root));
+    // a family or npx tool not offered is refused unavailable before any card (8.2.5 offers vitest and eslint: narrow it here)
+    const narrow = new WorkCheckVerb({ log: async () => undefined, home: gh, userHome: () => os.homedir(), available: () => true, offered: { families: ['js', 'npx'], npx: ['tsc'] }, run: async () => { throw new Error('must not spawn'); } });
+    const res = await narrow.call(WORK_CHECK_TOOL, { command: 'run', script: 'vitest', family: 'npx' }, r.session(root));
     expect(res.ok).toBe(false);
+    expect(res.text).toMatch(/not offered/);
     expect(r.cards).toHaveLength(0);
     const off = new WorkCheckVerb({ log: async () => undefined, home: gh, userHome: () => os.homedir(), available: () => false });
     expect(off.tools()).toHaveLength(0);
     expect(off.status()).toMatchObject({ available: false, families: [], modeRefs: [AUTO_WORK_CHECK_MODE_REF] });
-    expect(r.verb.status()).toMatchObject({ available: true, families: ['js', 'npx'], npx: ['tsc'] });
+    expect(r.verb.status()).toMatchObject({ available: true, families: ['js', 'npx', 'cargo'], npx: ['tsc', 'vitest', 'eslint'] });
   });
 });
 
@@ -280,7 +282,10 @@ describe('G-AWK-10: the Bash steer', () => {
     expect(r.verb.steerLine('npm install', r.session(root))).toBeNull();
     expect(r.verb.steerLine('npm test && rm -rf x', r.session(root))).toBeNull();
     expect(r.verb.steerLine('npm run deploy', r.session(root))).toBeNull();
-    expect(r.verb.steerLine('npx vitest run', r.session(root))).toBeNull(); // not offered
+    // 8.2.5: npx vitest is offered (measured in the v2 profile); a tool not offered is not steered
+    expect(r.verb.steerLine('npx vitest run', r.session(root))).toContain(WORK_CHECK_TOOL);
+    const narrow = new WorkCheckVerb({ log: async () => undefined, home: gh, userHome: () => os.homedir(), available: () => true, offered: { families: ['js', 'npx'], npx: ['tsc'] } });
+    expect(narrow.steerLine('npx vitest run', r.session(root))).toBeNull();
   });
 });
 
@@ -336,6 +341,36 @@ describe('G-AWK-11: the auto-work mode', () => {
     expect(standingTupleOf({ kind: 'strictness', flags: [] } as never, 'allow', detail, null)).toEqual({ tuple: 'mode.loosen:auto-work', repo: REPO });
     // tightening out of auto-work is free (no card, no presence)
     expect(await r.control.request(ASK_GUI, { hsid: HSID_A, to: 'ask' })).toMatchObject({ changed: true, presence: 'none' });
+  });
+});
+
+describe('gnomon_check: a .vite-temp the run-end clear could not remove (Aegis 825 final pass)', () => {
+  it('is never swallowed: auto-work pauses with the path (the GUI-shown row), the agent is told, a later check asks', async () => {
+    const r = rig();
+    const root = repo();
+    const warns: Array<Record<string, unknown> | undefined> = [];
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const v = new WorkCheckVerb({
+      log: async (kind, payload) => {
+        const bad = validateKindPayload(kind, payload);
+        if (bad.length) throw new Error(`${kind}: ${bad.join('; ')}`);
+        rows.push({ kind, payload });
+      },
+      logger: { component: () => ({ warn: (_m: string, d?: Record<string, unknown>) => void warns.push(d), info: () => undefined }) },
+      broker: { raise: async () => ({ cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZX' }) as never, decisionOf: () => new Promise<string>(() => undefined), auto: async (p: Record<string, unknown>) => void rows.push({ kind: 'approval.auto', payload: p }), expire: async () => true } as never,
+      home: gh, userHome: () => os.homedir(), available: () => true,
+      run: async (_i, ro) => {
+        await ro?.onViteTempLeft?.(path.join(fs.realpathSync.native(root), 'node_modules', '.vite-temp'));
+        return { exitCode: 0, timedOut: false, ms: 1, stdout: '', stderr: '', profileHash: `sha256:${'a'.repeat(64)}` };
+      },
+    });
+    const res = await v.call(WORK_CHECK_TOOL, { command: 'test' }, r.session(root));
+    expect(res.text).toContain('could not clear node_modules/.vite-temp');
+    expect(res.text).toContain('Do not run vitest');
+    const susp = rows.filter((x) => x.kind === 'auto-work.suspended').map((x) => x.payload);
+    expect(susp).toEqual([expect.objectContaining({ hsid: HSID, why: 'gate-class-changed', paths: ['node_modules/.vite-temp'] })]);
+    expect(warns).toContainEqual(expect.objectContaining({ path: 'node_modules/.vite-temp' }));
+    expect(v.suspended(HSID)).toBe(true);
   });
 });
 

@@ -13,20 +13,31 @@
  *
  *   node scripts/refresh-platform-lock.mjs        repair, print what changed
  *   node scripts/refresh-platform-lock.mjs --check exit 1 if the lock still holds a placeholder for a platform package
+ *   node scripts/refresh-platform-lock.mjs --check --if-published
+ *       (8.2.5) exit 1 if a platform lock key is a placeholder or not at the platform package.json's version, or a
+ *       published platform package has no lock entry, but only for a version already on npm (a registry error fails).
+ *       CI runs it on every PR (paradigm-ci.yml) and every push to main (release.yml); release.mjs's preflight runs
+ *       the same platformLockProblems, so a bad lock can never reach main unnoticed or ship under paradigm.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REPO } from './release.mjs';
-
-const PLATFORM = /(^|\/)node_modules\/@a-company\/gnomon-darwin-[^/]+$/;
+import { npmHasVersion, PLATFORM_LOCK_KEY as PLATFORM, platformLockProblems, readLock, REPO } from './release.mjs';
 
 /** Lock keys that are versionless platform-package placeholders. Pure. */
 export function platformPlaceholders(lock) {
   return Object.entries(lock.packages ?? {})
     .filter(([key, entry]) => PLATFORM.test(key) && entry && typeof entry === 'object' && !entry.version)
     .map(([key]) => key);
+}
+
+/**
+ * `--check --if-published`: the lock problems for `root` (empty = fine). `hasVersion` is injectable (tests stub the
+ * registry); a registry error is a problem, never a pass.
+ */
+export function checkPlatformLock({ root = REPO, lock = readLock(root), hasVersion = npmHasVersion } = {}) {
+  return platformLockProblems({ lock, root, hasVersion, ifPublished: true });
 }
 
 export function refreshPlatformLock(root = REPO) {
@@ -46,7 +57,15 @@ export function refreshPlatformLock(root = REPO) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    if (process.argv.includes('--check')) {
+    if (process.argv.includes('--check') && process.argv.includes('--if-published')) {
+      const problems = checkPlatformLock();
+      process.stdout.write(
+        problems.length
+          ? `refresh-platform-lock: the lock is wrong for a published platform package:\n${problems.map((p) => `  - ${p}\n`).join('')}`
+          : 'refresh-platform-lock: platform lock entries match every published platform package\n',
+      );
+      process.exitCode = problems.length ? 1 : 0;
+    } else if (process.argv.includes('--check')) {
       const left = platformPlaceholders(JSON.parse(readFileSync(path.join(REPO, 'package-lock.json'), 'utf8')));
       process.stdout.write(left.length ? `refresh-platform-lock: placeholder(s): ${left.join(', ')}\n` : 'refresh-platform-lock: no placeholders\n');
       process.exitCode = left.length ? 1 : 0;

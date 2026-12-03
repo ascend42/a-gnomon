@@ -8,7 +8,9 @@
  * and the voice app's notices, the update-available toast and the standing-grant offer and confirmations.
  *
  * Text is always a text node (never innerHTML). A toast may carry ONE key (Restart now, Make it standing, Re-pin):
- * the key focuses a card or files a request, it never decides a card. Fail and persistent toasts carry a 24px close
+ * the key focuses a card or files a request, it never decides a card. Variant standing-offer alone (luna 825, Mika:
+ * toast.standing_825) adds ONE more key on its own second keys line (.toast-acts.toast-acts-2, after the close, so
+ * DOM order is visual order and it is the last stop): `key2`, one extra option, never a key list. Fail and persistent toasts carry a 24px close
  * key; Esc inside a toast closes it, and the page's Esc closes the newest fail (dismissNewestFail).
  * Announcements go through the two live regions index.html already holds (#toast-say polite, #toast-alert
  * assertive), so nothing is announced by inserting a live region. Focus: a new toast never takes or drops focus
@@ -34,6 +36,11 @@ export interface ToastOptions {
   /** stays until closed or dismissed by its owner (update available, an asks-first step, the standing offer) */
   persistent?: boolean;
   key?: ToastKey;
+  /**
+   * luna 825 (variant standing-offer only): ONE more quiet key, alone on a second keys line under the first. Never
+   * preselected or focused on arrival; the owner may rebind or remove it later (handle.setKey2).
+   */
+  key2?: ToastKey;
   /** the close key's words (default "close"; the standing offer's is "Not today") */
   closeLabel?: string;
   /** called once when the person closes it (close key or Esc), not when its owner dismisses it */
@@ -58,6 +65,11 @@ export interface ToastHandle {
    * again). `dropKey`: its key goes (focus on it moves to the toast text). Nothing moves, no new toast is made.
    */
   update(text: string, o?: { dropKey?: boolean; said?: string }): void;
+  /**
+   * luna 825 (standing-offer): put, rebind or remove (null) the second keys line's one key. Nothing else moves; if the
+   * removed key held focus, focus goes to the first key (else the toast text).
+   */
+  setKey2(k: ToastKey | null): void;
 }
 
 export interface Toasts {
@@ -201,6 +213,43 @@ export function mountToasts(doc: Document, region: HTMLElement, opts: ToastMount
       acts.appendChild(close);
     }
     if (acts.childNodes.length) el.appendChild(acts);
+    // luna 825: the second keys line (one key, its own line, right-aligned under the first)
+    let acts2: HTMLElement | null = null;
+    let key2El: HTMLButtonElement | null = null;
+    let key2Press: ((e: MouseEvent) => void) | null = null;
+    const setKey2 = (k: ToastKey | null): void => {
+      if (!k) {
+        if (!acts2) return;
+        const had = !!key2El && key2El === doc.activeElement;
+        acts2.remove();
+        acts2 = key2El = key2Press = null;
+        if (had) {
+          if (keyEl) keyEl.focus();
+          else {
+            body.tabIndex = -1;
+            body.focus();
+          }
+        }
+        return;
+      }
+      if (!acts2 || !key2El) {
+        acts2 = doc.createElement('span');
+        acts2.className = 'toast-acts toast-acts-2';
+        key2El = doc.createElement('button');
+        key2El.type = 'button';
+        key2El.className = 'key quiet toast-key';
+        key2El.addEventListener('click', (e) => key2Press?.(e));
+        acts2.appendChild(key2El);
+        el.appendChild(acts2);
+      }
+      key2El.textContent = k.label;
+      if (k.title) key2El.title = k.title;
+      else key2El.removeAttribute('title');
+      if (k.ariaLabel) key2El.setAttribute('aria-label', k.ariaLabel);
+      else key2El.removeAttribute('aria-label');
+      key2Press = k.onPress;
+    };
+    if (o.key2) setKey2(o.key2);
     el.addEventListener('mouseenter', () => {
       t.hovered = true;
       stopTimer(t);
@@ -228,6 +277,9 @@ export function mountToasts(doc: Document, region: HTMLElement, opts: ToastMount
       dismiss: () => remove(t, false),
       get keyEl() {
         return keyEl;
+      },
+      setKey2: (k: ToastKey | null) => {
+        if (live.includes(t)) setKey2(k);
       },
       update: (text2: string, u: { dropKey?: boolean; said?: string } = {}) => {
         if (!live.includes(t)) return;

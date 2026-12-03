@@ -70,7 +70,10 @@ describe('§4a the key and §4b the ledger', () => {
     expect(parseOutsideSmall({ choice: 'weird', rewind: 'x', rewindWhy: 'off' })).toMatchObject({ choice: null, rewind: 'unavailable', rewindWhy: 'off' });
   });
   it('the key title', () => {
-    expect(outsideKeyTitle(small().first[0]!)).toBe(`This session read a web page from docs.stripe.com at ${HM}. Always takes Touch ID or your password, and contained checks and reads outside this folder ask first. It stays for the rest of this session.`);
+    // luna 825 S6: the consequence follows the run mode now (contracts taintConsequence)
+    expect(outsideKeyTitle(small().first[0]!, 'auto-work')).toBe(`This session read a web page from docs.stripe.com at ${HM}. Always takes Touch ID or your password, and contained checks and reads outside this folder ask first. It stays for the rest of this session.`);
+    expect(outsideKeyTitle(small().first[0]!, 'ask')).toBe(`This session read a web page from docs.stripe.com at ${HM}. Always takes Touch ID or your password, and reads outside this folder ask first. It stays for the rest of this session.`);
+    expect(outsideKeyTitle(small().first[0]!, 'manual')).toBe(`This session read a web page from docs.stripe.com at ${HM}. Always takes Touch ID or your password. It stays for the rest of this session.`);
   });
   it('intake sources by kind (the search query only here, cut at 40)', () => {
     expect(intakeSource({ cause: 'web-search', at: AT, src: { kind: 'search', query: 'stripe idempotency keys and a very long tail of words' } })).toEqual({ shown: 'stripe idempotency keys and a very long…', title: 'stripe idempotency keys and a very long tail of words' });
@@ -151,7 +154,10 @@ describe('§2 the outside-text card', () => {
     expect(rewindGone).toBeNull();
   });
   it('variants: to the start; unavailable; refused; raised line', () => {
-    expect(outsideCardKeys(['continue', 'rewind', 'checkpoint'], { at: AT, before: '', atStart: true, rewindWhy: null, since: AT }).keys[1]).toMatchObject({ text: 'Rewind to the start', note: 'a new session with your first message in the composer · files stay as they are' });
+    expect(outsideCardKeys(['continue', 'rewind', 'checkpoint'], { at: AT, before: '', atStart: true, rewindWhy: null, since: AT }).keys[1]).toMatchObject({ text: 'Rewind to the start', note: 'back to the start · files stay', long: 'Starts a new session with your first message in the composer. Your files stay as they are.' });
+    // Mika 824 S9 (luna 825, Mika's ruling): no time known reads 'back to before it · files stay'
+    expect(outsideCardKeys(['continue', 'rewind', 'checkpoint'], { at: AT, before: '', atStart: false, rewindWhy: null, since: AT }).keys[1]).toMatchObject({ note: 'back to before it · files stay', long: 'Starts a new session from just before the outside text came in. Your files stay as they are.' });
+    expect(outsideCardKeys(['continue', 'rewind', 'checkpoint'], { at: AT, before: '14:05', atStart: false, rewindWhy: null, since: AT }).keys[1]).toMatchObject({ note: 'back to 14:05 · files stay as they are', long: 'Starts a new session from just before 14:05. Your files stay as they are.' });
     expect(outsideCardKeys(['continue', 'checkpoint'], { at: AT, before: '', atStart: false, rewindWhy: 'off', since: AT }).rewindGone).toBe('Rewind isn’t available here: this Claude Code can’t start a conversation partway.');
     expect(outsideCardKeys(['continue', 'checkpoint'], { at: AT, before: '', atStart: false, rewindWhy: 'transcript-changed', since: AT }).rewindGone).toBe(`Rewind isn’t available here: the saved conversation changed after ${HM}.`);
     expect(rewindRefusedLines(AT)[0]).toBe(`Rewind didn’t run: the saved conversation changed after ${HM}, so Gnomon can’t tell what a rewind would bring back.`);

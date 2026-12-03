@@ -13,7 +13,7 @@
  *     its slot), re-places it and its tab and tether, and paints the open row's ⋯ pressed (aria-expanded).
  *   - Stop and Stop and remove take no press in the first STOP_GUARD_MS (Mika Q6).
  */
-import { h, type MiniDoc } from '../core/render.js';
+import { describedBy, h, type MiniDoc } from '../core/render.js';
 import { LEDGER_LABEL, SHOW_ALL, WRITTEN_REVIEW } from '../core/outside.js';
 import { actionsFor, CLOSE_KEY, COPIED_MS, COPY_WORDS, focusAfter, headState, ORPHAN_NEXT, ORPHAN_SENTENCE, placeSheet, readout, removeActionOf, returnTarget, shortHsid, STOP_GUARD_MS, type ActionId, type SheetOutside, type SheetSession } from '../core/session-options.js';
 import { trapTab } from './tier-picker.js';
@@ -110,11 +110,11 @@ export function mountSessionSheet(d: SessionSheetDeps): SessionSheet {
         list.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }));
       }
       list.appendChild(h(doc, 'button', {
-        class: `mode-item${a.id.startsWith('outside-') ? ' outside-verb' : ''}`, type: 'button', 'data-act': a.id, 'aria-label': a.name, 'aria-describedby': `sopt-n-${a.id}`,
+        class: `mode-item${a.id.startsWith('outside-') ? ' outside-verb' : ''}`, type: 'button', 'data-act': a.id, 'aria-label': a.name, 'aria-describedby': describedBy(`sopt-n-${a.id}`, a.long),
         ...(a.kbd ? { 'aria-keyshortcuts': a.kbd } : {}),
         ...(a.busy || a.disabled ? { 'aria-disabled': 'true' } : {}),
         ...(a.busy ? { 'aria-busy': 'true' } : {}),
-      }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note' }, a.note), `sopt-n-${a.id}`)));
+      }, h(doc, 'span', { class: 'mode-name' }, a.name), a.kbd ? h(doc, 'kbd', { 'aria-hidden': 'true' }, a.kbd) : null, withId(h(doc, 'span', { class: 'mode-note', ...(a.long ? { title: a.long } : {}) }, a.note), `sopt-n-${a.id}`), a.long ? withId(h(doc, 'span', { class: 'sr-only' }, a.long), `sopt-n-${a.id}-l`) : null)); // Mika 825 S9d
       if (a.ruleAfter) list.appendChild(h(doc, 'div', { class: 'menu-rule', role: 'separator' }));
     }
     sheet.append(head as unknown as Node, h(doc, 'div', { class: 'sopt-body' }, read) as unknown as Node, list as unknown as Node, h(doc, 'div', { class: 'sopt-tab', 'aria-hidden': 'true' }) as unknown as Node);

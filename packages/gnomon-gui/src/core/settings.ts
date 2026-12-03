@@ -22,7 +22,7 @@ import type { FolderFieldView } from './folder-field.js';
 import { CLIENT_API_ID, type VoicePreset } from '@a-company/gnomon-contracts';
 import { GUI_COMMANDS, PRESETS, WORKSHOP_PLACES, resolveMotion, resolveTheme, type Layout, type ThemeChoice } from './commands.js';
 import { autoWorkStepOff, defaultScope, MODE_HELP, planFor, RUN_MODES, type AutoWorkOffer, type SessionModeView } from './modes.js';
-import { isKernelPrincipal, standingStatusOf, STANDING_TUPLE_TEXT } from './standing.js';
+import { cutFolder, folderMapOf, folderName, isKernelPrincipal, OFFER_LEAD, standingStatusOf, todaysGrantCovers, todaysGrantOf } from './standing.js';
 import { clientBusy, clientOf } from './voice-client.js';
 import { canAttach, voiceStatusOf } from './voice.js';
 import { rungOf, RUNG_NAME } from './voice-ladder.js';
@@ -127,7 +127,8 @@ export type SettingRow =
   | { kind: 'choice'; id: string; label: string; options: SettingOption[]; note?: string }
   | { kind: 'toggle'; id: string; label: string; run: string; on: boolean; note?: string }
   | { kind: 'action'; id: string; label: string; run: string; note?: string }
-  | { kind: 'revoke'; id: string; label: string; grantId: string; note?: string }
+  // luna 825: today's grant is ONE over every live grant; Revoke ends all of them (one request per id)
+  | { kind: 'revoke'; id: string; label: string; grantIds: string[]; note?: string }
   // `how` may be '' (no how line); mark (✓ ✕ ?) leads the value in 600; grp starts a group by space; live = polite
   | { kind: 'readonly'; id: string; label: string; value: string; how: string; howId?: string; slot?: string; mark?: string; grp?: boolean; live?: boolean; keys?: FormKey[]; title?: string; chip?: { text: string; ink?: boolean } }
   // component settings-form (session 2026-10-22-gnomon-local-model): closed = its keys; open = the form
@@ -246,6 +247,12 @@ const timeOf = (iso: string): string => {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
+/**
+ * G14 (luna 825): Settings › Today's grant, off: how it is offered, and where auto-work is asked for (never here).
+ * `<folder>` is the focused session's folder name, else `a folder`.
+ */
+export const TODAYS_GRANT_HOW = (cwd: string | null): string => `Offered as “${OFFER_LEAD}” at the first card of the day that needs your password. Auto-work is in it only when you ask: “Also auto-work in ${cwd ? cutFolder(folderName(cwd)) : 'a folder'}” on that offer, or run mode ▾ › auto-work with today’s grant.`;
+
 export function settingsModel(i: SettingsInput): SettingsSection[] {
   const fmt = i.time ?? timeOf;
   const s = i.status;
@@ -340,17 +347,20 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
     permissions.push({ kind: 'readonly', id: 'session-model', label: 'Session model', value: i.sessionModel, how: 'Switch it from the chat header’s model ▾: the conversation continues, the prompt cache restarts. Claude Code checks the model; a running turn finishes first.', slot: 'session-model' });
   }
   const st = standingStatusOf(s);
-  const g = st.active[0] ?? null;
+  // content.todays_grant (luna 825): ONE "Today's grant" over every live grant: the union of what they cover, uses
+  // summed, the earliest end, Revoke ends all; folders are named (status.runModes.sessions[]), never repo keys
+  const g = todaysGrantOf(st);
+  const folders = folderMapOf(s);
   if (!st.built) permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: 'not offered by this kernel', how: 'Each decision asks on its own; nothing to set.' });
   else if (g)
     permissions.push({
       kind: 'revoke',
       id: 'standing',
       label: `Today’s grant · on · ${g.uses} use${g.uses === 1 ? '' : 's'} · until ${fmt(g.expiresAt)} or the screen locks`,
-      grantId: g.grantId,
-      note: `covers: ${g.tuples.map((t) => (STANDING_TUPLE_TEXT as Record<string, string>)[t] ?? t).join('; ')}${g.repos.length ? ` · in ${g.repos.map((r) => short(r, 16)).join(', ')}` : ''}`,
+      grantIds: g.grantIds,
+      note: `covers: ${todaysGrantCovers(g, folders).join('; ')}`, // Mika 825: each repo tuple names its folder
     });
-  else permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: st.pendingCardId ? 'waiting on its card in the stack' : 'off', how: st.pendingCardId ? 'Decide its grant card in the stack.' : 'Offered as “Let Gnomon handle these today” at the first card of the day that needs your password.' });
+  else permissions.push({ kind: 'readonly', id: 'standing', label: 'Today’s grant', value: st.pendingCardId ? 'waiting on its card in the stack' : 'off', how: st.pendingCardId ? 'Decide its grant card in the stack.' : TODAYS_GRANT_HOW(i.mode?.cwd ?? null) });
   // S4 (#gui-click-approvals): the Touch ID switch and this launch's click unlock (status.clickApprovals only)
   permissions.push(...clickApprovalRows(clickApprovalsOf(s, i.identityWhy ?? null)));
   const u = i.unlock;

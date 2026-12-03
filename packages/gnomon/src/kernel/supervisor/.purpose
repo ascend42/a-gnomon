@@ -906,7 +906,12 @@ components:
       tainted session now carries the line, naming the latest source
       (TaintLineSource: host or server, subagent, "the latest of N"):
       "<cause>." on a card taint did not change, "<cause>, so <what
-      changed>." on one it did (counted in Session.cardsChanged).
+      changed>." on one it did (counted in Session.cardsChanged). 8.2.5
+      (Luna S6): the consequence is the shared contracts taintConsequence(mode)
+      (re-exported here; manual S6a, ask/auto-edits S6b, auto-work S6c);
+      upfrontIntakeLine(t, mode) and the outside-text card body pass the
+      session's run mode now; the GUI's transcript note keeps the mode at
+      intake.
     path: src/kernel/supervisor/taint.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -1208,7 +1213,8 @@ components:
       home-root). Families js (<pm> test | <pm> run <script>; pm from the
       ROOT lockfile only; script matches SCRIPT_RE and exists in the nearest
       package.json; positional path args only), npx (--no-install
-      tsc|vitest|eslint, closed flags), cargo (test|build|check|clippy
+      tsc|vitest|eslint, closed flags; 8.2.5: eslint has no --ext, vitest
+      gets the kernel's --no-fsModuleCache), cargo (test|build|check|clippy
       --offline, closed flags), go (test|build|vet, ./... default,
       GOFLAGS=-mod=readonly GOPROXY=off GOTOOLCHAIN=local). Every arg
       printable ASCII, `--` refused, each passes argMatchRefusal
@@ -1221,6 +1227,21 @@ components:
       matcher, wired by B3) maps ONE literal simple command (simpleArgv)
       naming a family to the structured input, else null. Not the boundary:
       #work-check containment is.
+      8.2.5 B2 (Aegis 825 §2, G-AWK-25): the context gains cargoHome and
+      rustupHome (cargoHomesOf: the kernel env, absolute only, or ~/.cargo
+      and ~/.rustup, realpath'd once); a cargo check refuses `unavailable`
+      without them or when either lies in a root or equals or contains
+      $HOME (cargoHomeRefusal). cargo argv forces --locked (Cargo.lock is
+      not gate-class); env CARGO_HOME = <cacheDir>/cargo (the shadow),
+      CARGO_TARGET_DIR = <cacheDir>/cargo-target, RUSTUP_HOME,
+      RUSTUP_AUTO_INSTALL=0, CARGO_NET_OFFLINE, CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never.
+      A rustup proxy argv0 (cargo -> rustup) keeps the realpath as argv[0]
+      and names the PATH link as `via` (rustup picks its tool by the name it
+      runs as; RUSTUP_FORCE_ARG0 leaks into cargo-clippy and recurses).
+      Aegis 825 addendum (b), darwin: the cargo offer gate runs
+      selectWorkCheckDeveloperDir (#work-check-linker; seam ctx.linker) and
+      refuses cargo `unavailable`, "install the Command Line Tools", when the
+      only developer dir is an Xcode app's.
     path: src/kernel/supervisor/auto-work.ts
     type: module
     tags: [gnomon, kernel, approvals, security, auto-work, 8.2.4]
@@ -1236,24 +1257,49 @@ components:
       then refused | ran | failed (hash-only: family, argvHash, closureHash,
       profileHash; never argv text, paths or output). ^auto-work-gate: no
       card only in auto-work, not a loop, not tainted, not local, not
-      suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js and
-      npx tsc, measured in the profile; npx vitest, eslint, cargo and go not
-      offered), profile available, and approval.auto{modeRef:
+      suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js,
+      npx tsc, vitest, eslint and, since 8.2.5 B4, cargo (profile v4, the
+      CLT-first developer dir, G-AWK-28), measured by p-work-check-families
+      and kept ⊆ its passes by test/work-check-offered.test.ts, G-AWK-22;
+      go not offered), profile available, and approval.auto{modeRef:
       'mode:auto-work:check'} written before the spawn; else a cached-class
       allow/deny permission card, no Always. ALWAYS contained (runWorkCheck);
       the classification is re-run and compared before the spawn. Aegis M1:
       each run's leader is tracked in DaemonChildren (kind work-check, the
       daemon passes `children`); Aegis H1: closeSession removes the
       session's checks' cache `<home>/sessions/<x>-wccache`.
+      8.2.5 (Aegis 825 §4, G-AWK-23): workCheckToolchain(family, userHome)
+      and the toolchain option are per family; only cargo gets
+      ~/.rustup/toolchains.
+      8.2.5 B2 (G-AWK-25..27): option cargoHomes (default cargoHomesOf);
+      #ctx passes them to the classifier, and a cargo run hands the kernel
+      {cargo: {cargoHome, rustupHome}, execVia} (cargoRunInput); the
+      pre-spawn re-classification also compares `via`. cargo stays out of
+      AUTO_WORK_OFFERED: measured 2026-12-02 (p-work-check-families) every
+      cargo negative is refused and check/clippy pass, but a link step fails
+      with Xcode selected (its cc shim needs Xcode.app/Contents beyond the
+      Developer dir Aegis 825 §3 grants); with the Command Line Tools every
+      pass holds.
       Suspension: closureOfRoots snapshot at the first check, recomputed
       before each; a change writes auto-work.suspended{gate-class-changed}
       and raises ONE Resume card (allow re-snapshots, writes
       auto-work.resumed); the supervisor calls suspendForGateClass when it
       raises a card for an edit or command on a gate-class path
-      (gateClassTargets; gate-class-edit). steerLine: the F1 Bash steer
+      (gateClassTargets; gate-class-edit). Aegis 825 final pass: when
+      runWorkCheck reports (onViteTempLeft) a <node_modules>/.vite-temp its
+      run-end clear could not remove, #viteTempLeft suspends with
+      gate-class-changed and that repo-relative path (the GUI's existing
+      paused key, menu row, note and Resume card), logs a #work-check warn
+      and appends to the agent's text that vitest must not run there
+      outside Gnomon until it is removed. steerLine: the F1 Bash steer
       (auto-work, untainted, not a loop, bashCheckOf + classifier ok +
       offered family ⇒ deny naming gnomon_check, why auto-work-steer).
-      status.autoWork{available, families, npx, modeRefs}. Wording is
+      status.autoWork{available, why?, families, npx, modeRefs}
+      (8.2.5:auto-work: availability() gives the first machine reason, why
+      only when not available; a throwing probe reads 'platform'). Rows
+      written before the classifier decided name the input's own valid
+      family, else 'unknown' (guessFamily, WORK_CHECK_ROW_FAMILIES; no guess
+      from the script; G-AWK-20). Wording is
       Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
       the gnomon_check JSON; checkCardLines (title "Allow contained check
       …", the contained k-line, the why-it-asks line, or the taint line);
@@ -1270,6 +1316,7 @@ components:
     tests:
       - test/luna-824-kernel-wording.test.ts
       - test/auto-work-session.test.ts
+      - test/auto-work-off-reason.test.ts
   net-guard:
     description: >-
       #net-guard (8.2.4 D4 chunk D3; arky-d4-plan §2a-2c, §2g, §2h; spec §3.4.6) in
@@ -1333,7 +1380,6 @@ components:
     path: src/kernel/supervisor/net-run-verb.ts
     gates: ['^net-run-gate']
     type: module
-    gates: ['^net-run-gate']
     aspects: [~no-egress-when-tainted]
     flows: [$tainted-egress-guard]
     signals: ['!net.run', '!session.intake']

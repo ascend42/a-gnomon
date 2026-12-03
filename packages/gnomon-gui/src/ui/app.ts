@@ -41,7 +41,7 @@ import { bindInlineRename, planRename, renameRequest, type RenameBinding } from 
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
-import { chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
+import { activityIntakeSplit, activityToolClass, chatItems, derivedTitle, rowDetail, durationText, foldActivity, foldRaw, groupHue, rawFoldKey, GuiStore, isLiveState, replyParts, wireRowOf, sessionFullTitle, sessionNote, sessionTitle, splitActivePast, UNSCOPED, type ChatItem, type FoldedItem, type Row } from '../core/store.js';
 import { HeightIndex, visibleRange, WidthCache } from '../core/virtual.js';
 import { changedBefore, hasLive, LiveTicker, liveText, stepClockText, workShown } from '../core/live-turn.js';
 import { stepFoldKey, stepParts, stepsFoldKey, stepText, withStepFolds } from '../core/turn-steps.js';
@@ -56,8 +56,8 @@ import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
 import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
-import { isKernelPrincipal, kernelPrincipalOf, revokeRequest, standingStatusOf } from '../core/standing.js';
-import { autoWorkAvailable, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
+import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
+import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
@@ -347,7 +347,7 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   // #gui-outside-ledger (Luna 824 §7b): the link notes (a reset's rows may land in the kernel feed, not this transcript)
   const links = focused && !rawView ? linksOf(focused) : null;
   const linkSig = links ? `${links.from?.hsid ?? ''}>${links.to?.hsid ?? ''}:${links.from ? nameOfHsid(links.from.hsid) : ''}:${links.to ? nameOfHsid(links.to.hsid) : ''}` : '';
-  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}\u0000${held ?? ''}\u0000${linkSig}`;
+  const key = `${focused ?? (feedView ? 'feed' : 'empty')}${rawView ? '\u0000raw' : ''}\u0000${base.length}\u0000${mine.length}.${localRev}\u0000${store.logId ?? ''}\u0000${[...expandedActs].join(',')}\u0000${live}\u0000${held ?? ''}\u0000${linkSig}\u0000${focused ? (sessionModeOf(status, focused)?.effective ?? '') : ''}`;
   // #gui-board-turn: the chat's items asked for while the raw view is on are memoized apart (never the view's memo)
   const own = rawView === rawMode;
   const m = own ? memo : chatMemo;
@@ -359,7 +359,9 @@ function currentItems(rawView = rawMode): { items: ChatItem[]; hidden: number } 
   const rows = sinceRow ? [...earlierRows(store.transcript(sinceRow.fromHsid), sinceRow.anchor), ...rows0] : rows0;
   // the kernel feed has no conversation: it stays the raw row list
   const raw = rawView || !focused;
-  const base2 = chatItems(rows, { raw, live });
+  // Luna 825 S6: the taint note's consequence is the mode when the outside text came in (mode rows), else the mode now
+  const modeNow = focused ? sessionModeOf(status, focused)?.effective : undefined;
+  const base2 = chatItems(rows, { raw, live, ...(modeNow ? { mode: modeNow } : {}) });
   // S2.5: tool and auto rows fold into one activity line (raw mode and the kernel feed never fold)
   // raw rows fold the same way: an expanded one shows its whole line under it
   // #gui-turn-steps: the working key's list unfolds (and a step to its rows, rowDetail: the raw fold's redaction)
@@ -662,8 +664,16 @@ function markIntake(el: HTMLElement, it: FoldedItem, hsid: string): HTMLElement 
   const marks = intakeMarks(hsid);
   if (!marks.size) return el;
   if (it.role === 'activity') {
-    const ins = kidsOf(it).map((c) => marks.get(c.key)).filter((x): x is IntakeView => !!x);
-    if (ins.length) el.insertBefore(h(doc, 'span', { class: 'intake-sum', title: MARK_STEP_TITLE }, ` · ${intakeSummary(ins)}`) as unknown as Node, el.querySelector('.live-clock'));
+    const kids = kidsOf(it).filter((c) => marks.has(c.key));
+    const ins = kids.map((c) => marks.get(c.key)!);
+    if (!ins.length) return el;
+    // Mika 824 S7: the ◌ part replaces those tools in "other tool" and sits before the duration
+    const { head, tail } = activityIntakeSplit(it.text, kids.filter((c) => activityToolClass(c) === 'other').length);
+    const first = el.firstChild;
+    if (first && first.nodeType === 3) first.textContent = `${expandedActs.has(it.key) ? '▾' : '▸'} ${head}`;
+    const clock = el.querySelector('.live-clock');
+    el.insertBefore(h(doc, 'span', { class: 'intake-sum', title: MARK_STEP_TITLE }, `${head ? ' · ' : ''}${intakeSummary(ins)}`) as unknown as Node, clock);
+    if (tail) el.insertBefore(doc.createTextNode(tail) as unknown as Node, clock);
     return el;
   }
   if (marks.has(it.key)) {
@@ -1197,7 +1207,8 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     h(doc, 'span', { class: `swatch h${hue}` }),
     h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, removedText !== undefined ? removedText : `${mic}${rm && !replaced ? `${MARK}${note.text ? ' ' : ''}` : ''}${note.text}`),
+    // Mika 824 S17 (W§5): the ◌ is ink, never the need tone: it sits in its own span
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
     rm && !replaced && removedText === undefined ? h(doc, 'span', { class: 'sr-only' }, rm.name) : null,
   ) as unknown as HTMLElement;
 }
@@ -2140,6 +2151,13 @@ const standingFeed = mountStandingFeed(document, {
   refresh: () => refreshStatus(),
   pendingKinds: () => [...store.cards.values()].map((c) => String(c.kind)),
   focusRepo: () => (focused ? (store.sessions.get(focused)?.repo ?? null) : null),
+  // luna 825: the opt-in key's folder and eligibility; the menu's asking row repaints on a request's start and end
+  focusMode: () => sessionModeOf(status, focused),
+  // Mika 825: onBusy fires inside the row's own click; repainting there detached the target before the outside-click
+  // check ran, so the menu closed and 'asking…' never showed. The repaint waits for the click; focus stays on the row.
+  onBusy: () => queueMicrotask(() => {
+    if (!$('mode-menu').hidden) paintModeMenu();
+  }),
   notice,
   toast: (text, o) => toasts().show(text, o),
   focusCard: (cardId) => focusCard(cardId, 'grant card'),
@@ -2530,14 +2548,19 @@ modNotice.addEventListener('click', (e) => {
     return refreshStatus();
   });
 });
-/** Settings → Revoke: the standing feed's own request (request.grant.standing.revoke, a tighten, no presence). */
-async function revokeGrant(grantId: string): Promise<void> {
+/**
+ * Settings → Revoke: the standing feed's own request (request.grant.standing.revoke, a tighten, no presence). Today's
+ * grant is ONE over every live grant (content.todays_grant): Revoke ends all of them, one request each.
+ */
+async function revokeGrant(grantIds: string): Promise<void> {
   if (!client) return notice('not connected: the grant was not revoked', 'fail', { source: 'revoke' });
+  const c = client;
   try {
-    await client.call('log.append', revokeRequest(grantId));
-    notice(null, 'info', { source: 'revoke' });
-  } catch (err) {
-    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the grant was not revoked', 'fail', { source: 'revoke' });
+    // Mika 825: allSettled, so a partial failure says how many ended instead of 'not revoked'
+    const rs = await Promise.allSettled(grantIds.split(' ').filter(Boolean).map((id) => c.call('log.append', revokeRequest(id))));
+    const err = rs.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason;
+    const msg = revokeOutcome(rs.length, rs.filter((r) => r.status === 'rejected').length, err instanceof RpcError ? refusalText(err.refusal) : null);
+    notice(msg, msg ? 'fail' : 'info', { source: 'revoke' });
   } finally {
     await refreshStatus();
   }
@@ -3884,7 +3907,9 @@ function paintTaintChip(): void {
   const hsid = focused;
   const o = hsid ? outsideNow(hsid) : null;
   const t = hsid ? sessionTaintOf(status, hsid, store.transcript(hsid)) : null;
-  const title0 = o?.first[0] ? outsideKeyTitle(o.first[0]) : (taintChip(t)?.title ?? '');
+  // Luna 825 S6: the consequence follows the run mode now (paused auto-work is still auto-work; unknown reads manual)
+  const mode = sessionModeOf(status, hsid)?.effective ?? 'manual';
+  const title0 = o?.first[0] ? outsideKeyTitle(o.first[0], mode) : (taintChip(t, mode)?.title ?? '');
   // #gui-net-guard (Luna D9 §1, N1): `outside text · no network ▾` / `outside text · restarting ▾` while the session runs
   const live = !!hsid && isLiveState(store.sessions.get(hsid)?.state ?? 'seen');
   const nk = hsid && o && live ? headKey(guardStateOf(hsid), o.first[0] ? causeSentence(o.first[0]) : null, guardOf(hsid).onAt) : null;
@@ -4035,7 +4060,7 @@ async function openReview(hsid: string): Promise<void> {
   const s = store.sessions.get(hsid);
   const proj = s?.repo && s.repo !== UNSCOPED ? s.repo : null;
   const g = store.groups().find((x) => x.sessions.some((y) => y.hsid === hsid));
-  await review?.open(hsid, s ? sessionFullTitle(s) : hsid.slice(-10), proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null);
+  await review?.open(hsid, s ? sessionFullTitle(s) : '' /* S18d: 'This session' */, proj ? { name: proj, hue: groupHue(s!.repo ?? UNSCOPED, g?.sessions ?? [s!]) } : null);
 }
 /** the ledger model for the sheet (Luna §4b–§4d) */
 function sheetOutside(hsid: string, live: boolean) {
@@ -4135,10 +4160,28 @@ function paintMode(): void {
   $('composer-text').title = `${to}. Enter sends, Shift+Enter is a newline, Shift+Tab cycles the run mode.`;
   fitChatHead();
   if (!$('mode-menu').hidden) paintModeMenu();
+  standingFeed.repaint(); // luna 825: the offer's opt-in key follows the focused folder (renamed or removed)
 }
 
+/** Mika 825: the data-* attributes a run mode menu row is keyed by (focus comes back to the same row after a repaint). */
+const MODE_ROW_KEYS = ['data-mode', 'data-mode-scope', 'data-revoke-rule', 'data-open-rules', 'data-resume-auto-work', 'data-auto-work-grant'] as const;
 function paintModeMenu(): void {
   const menu = $('mode-menu');
+  const had = menu.contains(document.activeElement) ? modeRowKey(document.activeElement as HTMLElement) : null;
+  paintModeMenuRows(menu);
+  if (had) refocusModeRow(menu, had);
+}
+function modeRowKey(el: HTMLElement): { name: string; value: string } | null {
+  const row = el.closest<HTMLElement>(MODE_ROW_KEYS.map((k) => `[${k}]`).join(', '));
+  const name = row ? MODE_ROW_KEYS.find((k) => row.hasAttribute(k)) : undefined;
+  return row && name ? { name, value: row.getAttribute(name) ?? '' } : null;
+}
+/** the row with the same data-* value; the auto-work grant row changes its value (offer → asking), so its key alone */
+function refocusModeRow(menu: HTMLElement, k: { name: string; value: string }): void {
+  const same = [...menu.querySelectorAll<HTMLElement>(`[${k.name}]`)];
+  (same.find((x) => x.getAttribute(k.name) === k.value) ?? (same.length === 1 ? same[0] : undefined))?.focus({ preventScroll: true });
+}
+function paintModeMenuRows(menu: HTMLElement): void {
   clear(menu);
   const v = currentMode();
   if (!v) return closeModeMenu();
@@ -4154,12 +4197,15 @@ function paintModeMenu(): void {
   }
   menu.appendChild(h(doc, 'div', { class: 'mode-note mode-scope-head' }, sc.heading) as unknown as Node);
   const st = standingStatusOf(status);
-  const covers = new Set(st.active.filter((g) => !v.repo || g.repos.length === 0 || g.repos.includes(v.repo)).flatMap((g) => g.tuples));
+  const covers = grantCoversFor(st, v.repo);
   for (const e of menuEntries(v, defaultScope(v), { autoWork: autoWorkOffer(v, autoWorkAvailable(status)), grantCovers: covers })) {
     const b = h(doc, 'button', { class: `mode-item${e.current ? ' current' : ''}`, type: 'button', role: 'menuitem', 'data-mode': e.mode, 'aria-disabled': String(e.disabled) }, h(doc, 'span', { class: 'mode-name' }, e.mode), h(doc, 'span', { class: 'mode-note' }, e.note)) as unknown as HTMLButtonElement;
     b.disabled = e.disabled;
     menu.appendChild(b);
   }
+  // luna 825 (menu.run_mode_825.auto_work_grant): directly under auto-work, the first secondary row; hidden unless offered
+  const gr = autoWorkGrantRow(v, autoWorkAvailable(status), { built: st.built, anyLive: st.active.length > 0, covers, pendingCardId: st.pendingCardId }, standingFeed.asking());
+  if (gr.kind !== 'hidden') menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-auto-work-grant': gr.kind, ...(gr.kind === 'waiting' ? { 'data-card': gr.cardId } : {}), 'aria-disabled': String(gr.kind === 'asking') }, h(doc, 'span', { class: 'mode-name' }, gr.name), h(doc, 'span', { class: 'mode-note' }, gr.note)) as unknown as Node);
   if (sc.other) menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-mode-scope': sc.other.scope }, sc.other.label) as unknown as Node);
   // TD-2026-10-23-939 follow-up: an "edits in this repo" always rule stands: revoke it here (narrows: no Touch ID)
   if (v.effective === 'ask' && v.editsByRule) menu.appendChild(h(doc, 'button', { class: 'mode-item scope', type: 'button', role: 'menuitem', 'data-revoke-rule': v.editsByRule }, h(doc, 'span', { class: 'mode-name' }, EDIT_RULE_REVOKE_LABEL), h(doc, 'span', { class: 'mode-note' }, EDIT_RULE_REVOKE_NOTE)) as unknown as Node);
@@ -4233,6 +4279,25 @@ async function setMode(to: RunMode, scope: ModeScope, trusted: boolean): Promise
 }
 
 /**
+ * luna 825: the run mode menu's auto-work grant row. A trusted press files the request (the whole bundle plus auto-work
+ * with no grant live, the auto-work tuple only beside a live one) through the standing feed, which focuses the grant
+ * card it raises; it never decides it. Card waiting: the press focuses that card and sends nothing. Asking: ignored.
+ */
+async function autoWorkGrant(b: HTMLButtonElement, trusted: boolean): Promise<void> {
+  if (!trusted || b.getAttribute('aria-disabled') === 'true') return;
+  const v = currentMode();
+  if (!v?.repo) return;
+  if (b.dataset.autoWorkGrant === 'waiting') {
+    closeModeMenu();
+    return focusCard(b.dataset.card ?? '', 'grant card');
+  }
+  const addOn = standingStatusOf(status).active.length > 0;
+  const filed = await standingFeed.request(addOn ? autoWorkGrantRequest(v.repo) : grantRequest(v.repo, { autoWork: true }), trusted);
+  closeModeMenu();
+  if (!filed) $('mode-btn').focus(); // no card to land on: focus returns to the run mode key
+}
+
+/**
  * Luna §4: Resume from the run mode menu. The kernel raised ONE Resume card when it paused; this trusted gesture
  * decides it `allow` (the kernel re-snapshots the protected files and writes auto-work.resumed). Busy while it waits.
  */
@@ -4267,6 +4332,7 @@ function outsideTextView(hsid: string, cardId: string, card: Record<string, unkn
     sessionName: s ? sessionTitle(s) : hsid.slice(-10), at, before: beforeIntake(hsid, at), atStart: false,
     rewindWhy: (o?.rewindWhy ?? (d0.rewindWhy === 'off' || d0.rewindWhy === 'no-anchor' || d0.rewindWhy === 'transcript-changed' ? d0.rewindWhy : null)) as OutsideSmall['rewindWhy'],
     since: o?.since ?? at, held: o?.held ?? null, refused: o?.rewind === 'refused', spawnFailed: null, busy: outsideBusy.get(cardId) ?? null,
+    by: typeof d0.by === 'string' ? d0.by : null, // Mika 825 S12
   };
 }
 /** the session-reset card's phase for its short face: `writing` until the kernel's card says notes are ready */
@@ -4325,6 +4391,7 @@ function netGuardResumeView(hsid: string, cardId: string, card: Record<string, u
   return {
     sessionName: s ? sessionTitle(s) : hsid.slice(-10), at: f.failedAt ?? (typeof card.raisedAt === 'string' ? card.raisedAt : null), why, anchorAt, before: beforeIntake(hsid, anchorAt),
     rewindGone: d0.rewind === 'available' ? null : `Rewind isn’t available here: ${rewindWhyWords(rw, o?.since ?? null)}.`, resumeFailed: null, busy: ngBusy.get(cardId) ?? null,
+    by: typeof d0.by === 'string' ? d0.by : null, // Mika 825 S12
   };
 }
 /** Luna D9 §5 (A2): Rewind or Restart from a checkpoint on the failed-restart card: the page opens the reset review */
@@ -5675,9 +5742,10 @@ function wire(): void {
   $('new-session').addEventListener('click', (e) => run('session.new', e.isTrusted));
   $('mode-btn').addEventListener('click', () => ($('mode-menu').hidden ? openModeMenu() : closeModeMenu()));
   $('mode-menu').addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules], [data-resume-auto-work]') as HTMLButtonElement | null;
+    const b = (e.target as HTMLElement).closest('[data-mode], [data-mode-scope], [data-revoke-rule], [data-open-rules], [data-resume-auto-work], [data-auto-work-grant]') as HTMLButtonElement | null;
     if (!b || b.disabled) return;
     if (b.dataset.resumeAutoWork !== undefined) return void resumeAutoWork(e.isTrusted);
+    if (b.dataset.autoWorkGrant !== undefined) return void autoWorkGrant(b, e.isTrusted);
     if (b.dataset.openRules !== undefined) {
       closeModeMenu();
       return settings.open('rules');
@@ -5765,7 +5833,8 @@ function wire(): void {
   });
   document.addEventListener('click', (e) => {
     if ($('mode-menu').hidden) return;
-    if (!(e.target as HTMLElement).closest('.mode-wrap')) closeModeMenu();
+    // the path is fixed at dispatch: a row repainted by its own click is still inside the menu (Mika 825)
+    if (!e.composedPath().some((n) => n instanceof Element && n.classList.contains('mode-wrap'))) closeModeMenu();
   });
   // #gui-folder-field: the New session sheet is aria-modal, so Tab stays inside it (the voice drawer's trapNext)
   document.addEventListener('keydown', (e) => {

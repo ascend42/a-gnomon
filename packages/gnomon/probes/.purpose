@@ -174,7 +174,42 @@ components:
       the Agent call returning before its subagent's fetch result;
       p16-wrapper-peertoken (P-C1, #wrapper-identity) runs a Rust probe app ->
       socketpair -> probe SEA -> Swift tool on fd 3 (ad-hoc partial; the signed
-      run is founder-run). probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
+      run is founder-run). 8.2.5 (arky-825 §1, Aegis 825):
+      p-work-check-families runs the BUILT kernel (dist: autoWork
+      .classifyAutoWork + workCheck.runWorkCheck, workCheckToolchain per
+      family) under profile v2: passes npx tsc, npx vitest (gnomon-contracts),
+      npm test running vitest with a .ts config (a fresh repo fails on
+      vitest's .vitest-cache mkdir by design; passes with fsModuleCache off),
+      npx eslint (flat config); every Aegis carve-out, rename and link
+      negative, TCP, a probe-made secret outside the roots and a js-family
+      exec of rustc must be refused; records a setsid survivor (§A.2 vii).
+      v4 (8.2.5 B3, Aegis 825 must-fix A): the actor's `seq` runs several fs
+      ops in one run (the kernel clears .vite-temp before each); refused: a
+      write into and a rename onto a nested non-nearest
+      node_modules/.vite-temp, .vite-temp/node_modules (mkdir, rename onto);
+      planted then gone (the rename lands in the run, nothing is at
+      .vite-temp after it): a populated dir onto .vite-temp/<child>, onto an
+      absent .vite-temp, and .vite-temp renamed away, filled (a uchg file in
+      a uchg dir) and back, and (Aegis 825 final pass,
+      acl_deny_delete_in_vite_temp) a tree with everyone deny
+      delete,delete_child ACLs renamed onto it (ACL'd outside the run; the
+      run's own chmod +a is recorded: the profile cannot resolve
+      'everyone'); js_exec_developer_dir_clang aims at realpath(the pinned
+      developer dir); control: .vite-temp cleared before the run. Results feed
+      AUTO_WORK_OFFERED (test/work-check-offered.test.ts).
+      8.2.5 B2 (profile v3, Aegis 825 §2-3): cargo passes (`cargo
+      test|check|clippy --offline --locked` on a zero-dep crate, a build.rs
+      crate, a crate with a dependency already in the registry cache, else
+      skipped; lockfiles made beforehand outside the profile, offline, with a
+      throwaway CARGO_HOME) under the kernel's developer dir, and again with
+      the Command Line Tools through the linker seam (evidence only);
+      negatives with probe-made stand-in cargo and rustup homes (secrets by
+      path and realpath, registry/git writes direct and via the shadow,
+      shadow config/credentials, target writes in cargo and js, TCP, the
+      linker for js and a forged developer dir, the kernel's home refusals)
+      and a build.rs and a proc macro reporting the same ops by errno. Real
+      ~/.cargo secrets are never opened.
+      probes/_shared/ (browser.mjs, signing.mjs, abort.mjs — synchronous
       cleanups on SIGINT/SIGTERM/ctx.signal for founder-run probes, ask()
       rejects on abort — wkwebview-load.swift, helper/) is shared code, not a
       probe id. p12 pins its whole tree with a committed package-lock.json

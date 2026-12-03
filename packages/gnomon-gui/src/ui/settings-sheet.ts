@@ -7,7 +7,8 @@
  * nodes only, allowlisted attributes, no inline style) and routes a press:
  *
  *   - `[data-settings-run]` → the page's own `run(id)` (the palette's path), only for an id in SETTINGS_RUNS;
- *   - `[data-standing-revoke]` → `revoke(grantId)` (core/standing.ts revokeRequest through the page's client);
+ *   - `[data-standing-revoke]` → `revoke(grantIds)` (every live grant's id, space-separated: today's grant is ONE and
+ *     Revoke ends all; core/standing.ts revokeRequest per id through the page's client);
  *   - `[data-lm-act]`, `[data-lm-field]` and the form's submit → the Local model section's own press path
  *     (ui/local-model.ts; component settings-form: the form and request row kinds never run through SETTINGS_RUNS);
  *   - read-only rows have no control at all (a Check again key excepted, the section's own press path);
@@ -60,7 +61,8 @@ export interface RulesPress {
 export interface SettingsDeps {
   model: () => SettingsSection[];
   run: (id: string) => void;
-  revoke: (grantId: string) => void;
+  /** the live grants' ids, space-separated (luna 825: Revoke ends all of them) */
+  revoke: (grantIds: string) => void;
   local?: LocalPress;
   rules?: RulesPress;
   /** #gui-mcp-servers: a press on an `mcp:` key (ui/mcp-servers.ts) */
@@ -185,7 +187,7 @@ export function rowEl(doc: MiniDoc, r: SettingRow): MiniEl {
   } else if (r.kind === 'action') {
     row.appendChild(h(doc, 'button', { class: 'key', type: 'button', 'data-settings-run': r.run }, r.note ?? r.label));
   } else if (r.kind === 'revoke') {
-    row.appendChild(h(doc, 'button', { class: 'key', type: 'button', 'data-standing-revoke': r.grantId, title: 'End today’s grant now: every decision asks again' }, 'Revoke'));
+    row.appendChild(h(doc, 'button', { class: 'key', type: 'button', 'data-standing-revoke': r.grantIds.join(' '), title: 'End today’s grant now: every decision asks again' }, 'Revoke'));
     note(r.note);
   } else {
     row.setAttribute('data-readonly', 'true');

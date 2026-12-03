@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT } from './helpers.js';
+import { packEntries } from '../scripts/pack-roundtrip.mjs';
 
 const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
 
@@ -82,12 +83,19 @@ describe('G-SEC-01 darwin platform packages', () => {
       writeFileSync(path.join(d, 'stray.js'), 'must not ship');
       const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: d, encoding: 'utf8', shell: true });
       expect(r.status, r.stderr).toBe(0);
-      const files = (JSON.parse(r.stdout) as Array<{ files: Array<{ path: string }> }>)[0]!.files.map((f) => f.path).sort();
+      const files = (packEntries(r.stdout) as Array<{ files: Array<{ path: string }> }>)[0]!.files.map((f) => f.path).sort();
       expect(files).toEqual(['Gnomon.app.zip', 'Gnomon.app.zip.sha256', 'README.md', 'index.js', 'package.json']);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('packEntries reads npm pack --json from npm 11 (array) and npm 12 (object keyed by name)', () => {
+    const entry = { name: '@a-company/gnomon-darwin-arm64', filename: 'x.tgz', files: [{ path: 'index.js' }] };
+    expect(packEntries(JSON.stringify([entry]))).toEqual([entry]);
+    expect(packEntries(JSON.stringify({ [entry.name]: entry }))).toEqual([entry]);
+    expect(() => packEntries('42')).toThrow(/neither an array nor an object/);
+  });
 
   it.each(ARCHES)('gnomon-darwin-%s: index.js imports node built-ins only and never trusts the sidecar', (arch) => {
     const src = readFileSync(path.join(dirOf(arch), 'index.js'), 'utf8');

@@ -1177,6 +1177,11 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     configDefault: () => fuseCfg.runModes.default,
     // 8.2.4 #auto-work: the mode is offered only where the work-check profile runs
     autoWorkAvailable: () => workCheck.available(),
+    // 8.2.5:auto-work (arky-825 §2): status.runModes.sessions[].autoWorkOff leads with the machine reason
+    autoWorkWhy: () => {
+      const a = workCheck.availability();
+      return a.available ? null : a.why;
+    },
     // TD-2026-10-23-939 follow-up: "ask · edits allowed by rule" while an "edits in this repo" always rule stands
     editRule: (repoKey) => syncRuleBook().repoEditsRule(repoKey)?.ruleId ?? null,
   });
@@ -1253,7 +1258,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     broker,
     home,
     userHome: () => supSeams.userHome ?? osUserHome(),
-    toolchain: () => workCheckToolchain(supSeams.userHome ?? osUserHome()),
+    // Aegis 825 §4: per family (only cargo reaches the rustup toolchains)
+    toolchain: (family) => workCheckToolchain(family, supSeams.userHome ?? osUserHome()),
     // Aegis M1: each contained run is a tracked child (its group is killed at daemon stop)
     children,
     // Mika M2: the Resume card names the session as the rail does (sessionNames is built below; read at card time)

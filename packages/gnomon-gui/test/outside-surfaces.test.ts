@@ -11,7 +11,7 @@ import { localHm } from '../src/core/clock.js';
 import { isTaintCardLine, renderCard, type CardView, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { actionsFor, headState, readout, type SheetSession } from '../src/core/session-options.js';
 import { ledgerGroup, outsideVerbs, parseOutsideSmall } from '../src/core/outside.js';
-import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
+import { charCount, countLine, fileStat, foot, orderedFiles, overCap, parseReview, refusalState, resetRequest, REVIEW_TITLE_CUT, reviewTitle, segments, sectionHead, shortCard, writingClock } from '../src/core/checkpoint-review.js';
 import { mcpOutsideRow, mcpOutsideRequest, repinBox, repinFace, repinPresence } from '../src/core/mcp-outside.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,10 +53,12 @@ const ot = (o: Record<string, unknown> = {}) => ({ sessionName: 'Totals are off'
 
 describe('§2 the outside-text card (N1)', () => {
   it('head, title, k-line, body, raised, keys', () => {
-    const el = renderCard({ doc: fdoc }, view({ outsideText: ot(), voice: { eligible: 'reversible', label: '' } }), block(KLINES)) as FEl;
+    // luna 825 S12: 'by gnomon' comes from shortRequester for the connected home's kernel principal
+    const el = renderCard({ doc: fdoc }, view({ requestedBy: 'p:abcd1234/kernel', localNs: 'abcd1234', outsideText: ot(), voice: { eligible: 'reversible', label: '' } }), block(KLINES)) as FEl;
     const all = el.all();
     const by = (c: string) => all.find((e) => e.className.split(' ').includes(c));
     expect(by('card-head')!.text).toContain('◇ session · ■ billing · outside text · by gnomon');
+    expect(by('card-head')!.attrs.get('title') ?? (by('card-head') as unknown as { title?: string }).title ?? '').toContain('p:abcd1234/kernel');
     expect(by('card-voice')!.text).toContain('· Continue only');
     // Mika 824 M7: never the class 'reversible' (Continue is not reversible); the approve phrase then Continue only
     expect(by('card-voice')!.text).toBe('voice · Continue only');
@@ -75,8 +77,8 @@ describe('§2 the outside-text card (N1)', () => {
     ]);
     expect(by('always-h')!.text).toBe('or start again without it:');
     expect(all.filter((e) => e.className === 'always-note').map((e) => e.text)).toEqual(['back to 14:05 · files stay as they are', 'Claude writes notes on the work · you read and edit them first']);
-    // the note is the key's aria-describedby
-    expect(keys[1]!.attrs.get('aria-describedby')).toBe(all.find((e) => e.text.startsWith('back to 14:05'))!.attrs.get('id'));
+    // Mika 825 S9d: the key is described by the note's long form (an sr-only span beside the note, `<note id>-l`)
+    expect(keys[1]!.attrs.get('aria-describedby')).toBe(`${all.find((e) => e.text.startsWith('back to 14:05'))!.attrs.get('id')}-l`);
     expect(el.className).not.toMatch(/warn|amber/);
   });
   it('variants: unavailable, refused, spawn failed, deciding, hand only', () => {
@@ -94,7 +96,7 @@ describe('§2 the outside-text card (N1)', () => {
   });
   it('§6 the short session-reset card has one key, Review', () => {
     const el = (renderCard({ doc: fdoc }, view({ kind: 'session-reset', decisions: ['deny'], sessionReset: shortCard('Totals are off', { phase: 'ready', flagged: 2 }) }), block(['x'])) as FEl).all();
-    expect(el.find((e) => e.className === 'card-title')!.text).toBe('Restart Totals are off from a checkpoint');
+    expect(el.find((e) => e.className === 'card-title')!.text).toBe('Totals are off: restart from a checkpoint');
     expect(el.find((e) => e.className.includes('k-line'))!.text).toBe('ready to review · 2 flagged');
     expect(el.filter((e) => e.tag === 'button').map((b) => b.text)).toEqual(['Review']);
     expect(shortCard('x', null).kLine).toBe('Claude is writing its notes…');
@@ -140,7 +142,8 @@ describe('§4 the sheet (N4)', () => {
 describe('wiring in ui/app.ts', () => {
   it('§4a the key opens the session sheet; its title is the first intake’s sentence', () => {
     expect(APP).toMatch(/\$\('taint-chip'\)\.addEventListener\('click'[\s\S]{0,200}sessionSheet\?\.open\(focused, 'opt', 'first'\)/);
-    expect(APP).toMatch(/outsideKeyTitle\(o\.first\[0\]\)/);
+    expect(APP).toMatch(/outsideKeyTitle\(o\.first\[0\], mode\)/);
+    expect(APP).toContain('const mode = sessionModeOf(status, hsid)?.effective ?? \'manual\';');
   });
   it('§4d the reset verbs decide the waiting card; Show all asks request.session.outside', () => {
     expect(APP).toMatch(/const card = outsideCardOf\(hsid\);[\s\S]{0,120}decide\(card\.cardId, via\)/);
@@ -149,7 +152,9 @@ describe('wiring in ui/app.ts', () => {
   it('§3 §5 the rail: ◌ before the note, held reads needs you, replaced reads ○ restarted', () => {
     expect(APP).toMatch(/rm\?\.held && isLiveState\(s\.state\) \? \{ text: HELD\.railNote/);
     expect(APP).toMatch(/`○ \$\{RESTARTED_NOTE\}`/);
-    expect(APP).toMatch(/\$\{rm && !replaced \? `\$\{MARK\}/);
+    // Mika 824 S17: the ◌ sits in its own ink span (never the need tone)
+    expect(APP).toContain("rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null");
+    expect(CSS).toMatch(/\.snote \.rail-mark \{ color: var\(--ink\);/);
   });
   it('§5 intake tool lines carry ◌ (aria-hidden) and ", outside text"; activity lines name the intakes', () => {
     expect(APP).toMatch(/class: 'intake-mark', 'aria-hidden': 'true', title: MARK_STEP_TITLE/);
@@ -219,6 +224,30 @@ describe('§6 the review model (N7)', () => {
   });
 });
 
+describe('Mika 824 S10, S18 (luna 825): the checkpoint review', () => {
+  it('S10: in the mirror the ¦ takes no advance (a zero-width wrapper, the glyph absolute); elsewhere it keeps its width', () => {
+    expect(REVIEW_UI).toContain("return [markedEl(m, '', true), '\\n'];");
+    expect(REVIEW_UI).toMatch(/zeroWidth \? h\(doc, 'span', \{ class: 'ck-strip zw'[^}]*\}, h\(doc, 'span', \{ class: 'ck-strip-g' \}, '¦'\)\)/);
+    expect(CSS).toMatch(/\.ck-wrap \.ck-strip\.zw \{ display: inline-block; position: relative; width: 0; padding: 0; \}/);
+    expect(CSS).toMatch(/\.ck-wrap \.ck-strip\.zw > \.ck-strip-g \{ position: absolute;/);
+    // the other places (files, steering, todos) call markedEl without it
+    expect(REVIEW_UI.match(/markedEl\([^)]*, true\)/g)).toHaveLength(1);
+  });
+  it('S18: `<rail title>: restart from a checkpoint`, cut at 32 with …, the whole title in title= and the aria-label', () => {
+    expect(REVIEW_TITLE_CUT).toBe(32);
+    const long = 'Totals are off by a cent on 3-line orders. Find out why.';
+    const t = reviewTitle(long);
+    expect(t.text).toBe(`${long.slice(0, 31)}…: restart from a checkpoint`);
+    expect([...t.text.split(':')[0]!]).toHaveLength(32);
+    expect(t.title).toBe(long);
+    expect(t.label).toBe(`Restart from a checkpoint: ${long}`);
+    expect(reviewTitle('Totals are off')).toEqual({ text: 'Totals are off: restart from a checkpoint', title: 'Totals are off', label: 'Restart from a checkpoint: Totals are off' });
+    expect(reviewTitle('')).toEqual({ text: 'This session: restart from a checkpoint', title: null, label: 'Restart from a checkpoint' });
+    expect(REVIEW_UI).toContain("h(doc, 'h2', { class: 'card-title', ...(t.title ? { title: t.title } : {}) }, t.text)");
+    expect(REVIEW_UI).toContain("'aria-label': t.label");
+  });
+});
+
 describe('§8 the MCP desk (N11)', () => {
   it('how lines and keys by server state', () => {
     expect(mcpOutsideRow({ transport: 'stdio', firstParty: false, mark: 'yes', markedAt: null, why: null, listed: true, cardWaiting: false })).toEqual({ how: 'its output counts as outside text', key: { text: 'Only reads my machine… · Touch ID', op: 'mark', disabled: false } });
@@ -256,5 +285,49 @@ describe('Mika 824 M8: the in-text key underline', () => {
     const rule = /\.key\.in-text \{[^}]*\}/.exec(css)![0];
     expect(rule).toMatch(/text-decoration-color: var\(--ink2\)/);
     expect(rule).not.toMatch(/--rule/);
+  });
+});
+
+describe('Mika 825 GUI fixes: S12 by gnomon, S9d long form, S18 short card', () => {
+  const SESSION = 'p:abcd1234/s-1';
+  const ng = (o: Record<string, unknown> = {}) => ({ sessionName: 'Totals are off', at: AT, why: 'the sandbox didn’t start', anchorAt: AT, before: '14:05', rewindGone: null, resumeFailed: null, busy: null, ...o }) as CardView['netGuardResume'];
+  const reqOf = (el: FEl) => el.all().find((e) => e.className === 'card-requester')!.text;
+  it('S12: the kernel raises with the session as requestedBy and detail.by gnomon: both cards say by gnomon', () => {
+    expect(reqOf(renderCard({ doc: fdoc }, view({ requestedBy: SESSION, localNs: 'abcd1234', outsideText: ot({ by: 'gnomon' }) }), block(KLINES)) as FEl)).toBe('by gnomon');
+    expect(reqOf(renderCard({ doc: fdoc }, view({ kind: 'netguard-resume', decisions: ['rewind', 'checkpoint', 'allow', 'deny'], requestedBy: SESSION, localNs: 'abcd1234', netGuardResume: ng({ by: 'gnomon' }) }), block(['x'])) as FEl)).toBe('by gnomon');
+    // no detail.by (an older kernel): the requester as before, never 'gnomon' by guess
+    expect(reqOf(renderCard({ doc: fdoc }, view({ requestedBy: SESSION, localNs: 'abcd1234', outsideText: ot() }), block(KLINES)) as FEl)).not.toBe('by gnomon');
+    expect(APP.match(/by: typeof d0\.by === 'string' \? d0\.by : null/g)).toHaveLength(2);
+  });
+  it('S9d: a key with a long form is described by an sr-only span holding it (title= stays for a pointer)', () => {
+    for (const el of [
+      renderCard({ doc: fdoc }, view({ outsideText: ot() }), block(KLINES)) as FEl,
+      renderCard({ doc: fdoc }, view({ kind: 'netguard-resume', decisions: ['rewind', 'checkpoint', 'allow', 'deny'], netGuardResume: ng() }), block(['x'])) as FEl,
+    ]) {
+      const all = el.all();
+      const rewind = all.find((e) => e.tag === 'button' && e.attrs.get('data-decision') === 'rewind')!;
+      const id = rewind.attrs.get('aria-describedby')!;
+      expect(id).toMatch(/-rewind-l$/);
+      const sr = all.find((e) => e.attrs.get('id') === id)!;
+      expect(sr.className).toBe('sr-only');
+      expect(sr.text).toBe('Starts a new session from just before 14:05. Your files stay as they are.');
+      const note = all.find((e) => e.attrs.get('id') === id.slice(0, -2))!;
+      expect(note.attrs.get('title')).toBe(sr.text);
+      // a key with no long form keeps pointing at its visible note
+      const cp = all.find((e) => e.tag === 'button' && e.attrs.get('data-decision') === 'checkpoint')!;
+      expect(cp.attrs.get('aria-describedby')).toMatch(/-checkpoint$/);
+    }
+    expect(SHEET).toContain("'aria-describedby': describedBy(`sopt-n-${a.id}`, a.long)");
+    expect(SHEET).toContain("a.long ? withId(h(doc, 'span', { class: 'sr-only' }, a.long), `sopt-n-${a.id}-l`) : null");
+    expect(CSS).toMatch(/^\.sr-only \{/m);
+  });
+  it('S18: the short checkpoint card cuts the name like the review h2 and keeps the whole title in title=', () => {
+    const long = 'Totals are off by a cent on 3-line orders. Find out why.';
+    const c = shortCard(long, { phase: 'ready', flagged: 0 });
+    expect(c).toMatchObject({ text: reviewTitle(long).text, title: long });
+    const t = (renderCard({ doc: fdoc }, view({ kind: 'session-reset', decisions: ['deny'], sessionReset: c }), block(['x'])) as FEl).all().find((e) => e.className === 'card-title')!;
+    expect(t.text).toBe(`${long.slice(0, 31)}…: restart from a checkpoint`);
+    expect(t.attrs.get('title')).toBe(long);
+    expect(shortCard('', null)).toMatchObject({ text: 'This session: restart from a checkpoint', title: 'This session: restart from a checkpoint' });
   });
 });

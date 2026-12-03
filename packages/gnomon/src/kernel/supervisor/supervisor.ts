@@ -2883,7 +2883,7 @@ export class SessionSupervisor {
     const decisions = rw.rewind === 'available' ? (['continue', 'rewind', 'checkpoint'] as const) : (['continue', 'checkpoint'] as const);
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     const mode = this.#modeTransition(s, repoKey);
-    const lines = [OUTSIDE_TEXT_TITLE, `${taintCauseSentence(viewOfRow(row))}.`, ...outsideTextBody(taintConsequence({ autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' })), ...(rw.rewind === 'unavailable' ? [`Rewind isn't available here: ${REWIND_WHY_WORDS[rw.why]}.`] : [])];
+    const lines = [OUTSIDE_TEXT_TITLE, `${taintCauseSentence(viewOfRow(row))}.`, ...outsideTextBody(taintConsequence(mode)), ...(rw.rewind === 'unavailable' ? [`Rewind isn't available here: ${REWIND_WHY_WORDS[rw.why]}.`] : [])];
     const detail = { op: 'outside-text', hsid: s.hsid, intakeId: row.intakeId, cause: row.cause, at: row.at, by: 'gnomon', rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), voice: 'continue-only' };
     let cardId: string | null = null;
     try {
@@ -3762,7 +3762,7 @@ export class SessionSupervisor {
     // #outside-text-choice (§2a, Luna §1): an intake-class card on a clean, attended, non-loop session with no choice yet
     // carries the up-front line; its Allow is Continue (written when its result taints, in #intakeChoice)
     const upSrc = taintLine === null && loopBy === null && s.taint === null && (s.taintChoice ?? null) === null && plan.cardKind === 'permission' ? this.#upfrontSrc(s, ev) : null;
-    const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), { autoWork: mode === 'auto-work', outsideReads: mode !== 'manual' }) : null);
+    const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), mode) : null);
     if (upSrc) entry.upfront = true;
     const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
     // #file-marks (F8): a Bash card in a repo with unreviewed code marks carries the kernel's line (prefix rules still pass)

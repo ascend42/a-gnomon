@@ -125,6 +125,21 @@ export function parseReview(v: unknown): ReviewModel | null {
 
 /* ── words ─────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
+/** Mika 824 S18 (luna 825): the rail title is cut at this many characters in the review's h2. */
+export const REVIEW_TITLE_CUT = 32;
+/**
+ * Mika 824 S18, luna 825 S18a-d: the checkpoint review's h2 `<rail title>: restart from a checkpoint` (the title cut at
+ * 32 with …, so the verb survives any cut; the whole title in title=), the section's aria-label `Restart from a
+ * checkpoint: <whole title>`; no title: `This session: restart from a checkpoint`.
+ */
+export function reviewTitle(whole: string): { text: string; title: string | null; label: string } {
+  const w = whole.trim();
+  if (!w) return { text: 'This session: restart from a checkpoint', title: null, label: 'Restart from a checkpoint' };
+  const cs = [...w];
+  const shown = cs.length > REVIEW_TITLE_CUT ? `${cs.slice(0, REVIEW_TITLE_CUT - 1).join('')}…` : w;
+  return { text: `${shown}: restart from a checkpoint`, title: w, label: `Restart from a checkpoint: ${w}` };
+}
+
 export const REVIEW = Object.freeze({
   meta: 'a new session starts from what you keep here · this session stops when it starts · the outside text stays out',
   countTitle: 'Gnomon marks text that reads like instructions to a model: role tags, phrases addressed to a model, commands, links, encoded text, secret names and paths outside the repo. It can’t catch everything, so read Claude’s notes yourself.',
@@ -157,10 +172,14 @@ export const REVIEW = Object.freeze({
 
 export const SECTION_HEAD: Readonly<Record<SectionKey, string>> = Object.freeze({ messages: 'your messages', files: 'files changed', steering: 'steers later work', tasks: 'tasks' });
 
-/** The short card's title and k-line (Luna §6: `Restart <name> from a checkpoint`; `ready to review · 2 flagged`). */
-export function shortCard(name: string, m: Pick<ReviewModel, 'phase' | 'flagged'> | null): { title: string; kLine: string } {
+/**
+ * The short card's face and k-line (S18 as the review's h2, Mika 825: `<name cut at 32>: restart from a checkpoint` on
+ * the face, the whole title in title=; `ready to review · 2 flagged`).
+ */
+export function shortCard(name: string, m: Pick<ReviewModel, 'phase' | 'flagged'> | null): { text: string; title: string; kLine: string } {
   const writing = !m || m.phase === 'writing';
-  return { title: `Restart ${name} from a checkpoint`, kLine: writing ? REVIEW.writing : `ready to review${m.flagged ? ` · ${m.flagged} flagged` : ''}` };
+  const t = reviewTitle(name);
+  return { text: t.text, title: t.title ?? t.text, kLine: writing ? REVIEW.writing : `ready to review${m.flagged ? ` · ${m.flagged} flagged` : ''}` };
 }
 
 /** Luna §6 count line: `3 passages read like instructions` or `no passages flagged`. */

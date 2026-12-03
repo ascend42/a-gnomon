@@ -46,3 +46,4 @@ export * from './mod-id.js';
 export * from './secret-rules.js';
 export * from './content-palette.js';
 export * from './dim.js';
+export * from './taint-consequence.js';

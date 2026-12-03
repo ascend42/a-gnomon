@@ -396,7 +396,13 @@ components:
       autoWorkLoosenLines(folder, session, from) (Mika M6: title 'Loosen to auto-work:
       <folder>', verb first so a cut lands on the folder; the GUI shows the
       scope line as the k-line); tests test/auto-work-session.test.ts
-      G-AWK-11). RunModeDeps.taintOf (Mika S6, optional; the daemon wires
+      G-AWK-11). 8.2.5:auto-work (arky-825 §2, G-AWK-19): status.runModes
+      .sessions[].autoWorkOff (RunModeControl.autoWorkOff(cwd, ceiling)) is
+      the machine reason first (RunModeDeps.autoWorkWhy, the daemon wires
+      WorkCheckVerb.availability; absent ⇒ autoWorkAvailable, false reads
+      'platform'; a throw reads 'platform'), then home-root (isHomeOrAbove,
+      cached by cwd), then level (ceiling below auto-work), else null; test
+      test/auto-work-off-reason.test.ts. RunModeDeps.taintOf (Mika S6, optional; the daemon wires
       supervisor.taintOf) puts tainted{cause, at} on each live session of
       status.runModes.sessions (absent or throwing ⇒ not reported), per repo and per
       session, folded from KERNEL-signed approval.mode.set and

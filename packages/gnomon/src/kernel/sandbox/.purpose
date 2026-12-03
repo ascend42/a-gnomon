@@ -85,8 +85,36 @@ components:
   work-check:
     description: >-
       #work-check (8.2.4 auto-work Tier A, TD-2026-11-30-560, B1): the
-      `work-check` profile, v1, its header line `;; gnomon work-check profile
-      v1`. Kernel side sandbox/work-check.ts, darwin generator
+      `work-check` profile, v4 (8.2.5: v2 the .vite-temp carve-out, v3 cargo,
+      v4 the nearest node_modules only; v1 in 8.2.4), its header line `;;
+      gnomon work-check profile v4`. v2 (arky-825 §1, Aegis 825 §1, measured by
+      probes/p-work-check-families): after the node_modules deny, the ONE
+      carve-out node_modules/.vite-temp and its direct children (exact case,
+      file-write* only, never file-link; workCheckViteTempRegex), a
+      symlink-create deny on the same names (any case;
+      workCheckViteTempSymlinkRegex), then every other gate-class regex
+      (workCheckGateClassRegexes(root, omitDirs)) and the session denyWrite
+      AGAIN; reads /private/etc/hosts (literal) and /etc metadata so
+      localhost resolves with no mach-lookup. v4 (8.2.5 B3, Aegis 825
+      must-fix A): workCheckNearestNodeModules(cwdReal, rootsReal) — vite's
+      own walk from the cwd up, inside a root; a real dir that realpaths to
+      itself, else (a link there, none) no carve-out — is pinned
+      (pinned.viteTempParent, re-computed before the spawn) and is the ONLY
+      .vite-temp the carve-out names; .vite-temp/node_modules is re-denied.
+      runWorkCheck removes that .vite-temp with no link followed
+      (plan.clearViteTemp, platform/darwin/work-check-vite-temp.ts) before
+      the spawn (refusing when it cannot) and in finally (while the pinned
+      dir still realpaths to itself), so a tree a run renamed there is gone
+      when the run ends. Aegis 825 final pass: a run-end clear that fails
+      (or a pinned dir that moved) is never swallowed: runWorkCheck calls
+      WorkCheckRunOptions.onViteTempLeft(path) and the #auto-work verb
+      pauses auto-work with that path (auto-work.suspended, the row the GUI
+      shows), logs a #work-check warning and tells the agent not to run
+      vitest there until it is removed. A cargo plan whose developer-dir
+      selection comes back unoffered (an Xcode app's dir) refuses (defense
+      in depth behind the offer gate). WORK_CHECK_PROFILE matches the render exactly
+      (`fixed` + prose; Aegis 825 low). Never .vite/deps, .vite/vitest
+      or .vitest-cache. Kernel side sandbox/work-check.ts, darwin generator
       platform/darwin/work-check-sbpl.ts. Default-deny, the loop-check shape,
       no looser than probe P-B2 measured (no mach-lookup, no extra reads).
       Rule order (last match wins): allows (exec: /bin, /usr/bin, /usr/sbin,
@@ -115,7 +143,12 @@ components:
       roots are refused. Output is capped (EXEC_OUTPUT_CAP) and redacted
       (redactOutput, WORK_CHECK_OUTPUT_MAX), never logged. Platform registry
       WORK_CHECK_BACKENDS: darwin only, under darwinFloor; workCheckAvailable
-      feeds status.autoWork.available (false on linux and win32). API for the
+      feeds status.autoWork.available (false on linux and win32).
+      8.2.5:auto-work (arky-825 §2): workCheckAvailability(platform?, probe?,
+      sip?, sandboxExec?) -> {available} | {available:false, why} names the
+      FIRST machine reason of AUTO_WORK_OFF_REASONS (platform, macos-version,
+      sip, no-sandbox-exec; a throwing probe is unavailable);
+      workCheckAvailable wraps it. API for the
       #auto-work verb (B3): runWorkCheck(input, {exec?, onSpawn?}) ->
       {exitCode, timedOut, ms, stdout, stderr, profileHash}. Aegis M1: the
       default runner execContained spawns detached (own process group),
@@ -124,6 +157,38 @@ components:
       pipes, so a grandchild holding stdout neither holds the run nor
       outlives it; onSpawn hands the leader to DaemonChildren (kind
       work-check). Residual: a setsid'd process outlives the run, contained. Aegis 8.2.4
+      8.2.5 Aegis 825 §4 (G-AWK-23): workCheckExecGrant(exeReal,
+      userHomeReal), the argv0 rule for argv0 and the node install: the
+      prefix outside $HOME, only its own dir under it (argv0's <prefix>/lib
+      dropped then), refused when that dir is $HOME; §5 (G-AWK-24): the plan
+      pins node, toolchainIn and every grant, runWorkCheck re-checks them
+      before the spawn.
+      8.2.5 B2, profile v3 (Aegis 825 §2-3, G-AWK-25..27): input `cargo`
+      {cargoHome, rustupHome} (realpath'd; refused in a root or at/above
+      $HOME) and `execVia` (the rustup proxy link named cargo, pinned to
+      resolve to argv[0]). makeCargoShadow/cargoShadowIntact: the shadow
+      CARGO_HOME <x>-wccache/cargo whose registry and git are kernel-made
+      links to the real dirs' realpaths, re-made before every run and
+      re-checked at plan and spawn. Cargo grants: read+exec <CARGO_HOME>/bin
+      (a program in the cargo home must be in bin; never the home),
+      <RUSTUP_HOME>/toolchains; read registry/ and git/ by realpath; literals
+      settings.toml, /private/var/db/xcode_select_link and (measured, Aegis
+      sign-off pending) /private/etc/ssl/openssl.cnf; exec of the checks'
+      cargo-target dir (test binaries, build scripts; measured, sign-off
+      pending). Last deny, path and realpath: credentials, credentials.toml,
+      config, config.toml of the real and the shadow CARGO_HOME. Env from the
+      pins (CARGO_HOME, CARGO_TARGET_DIR, RUSTUP_HOME, RUSTUP_AUTO_INSTALL=0,
+      CARGO_NET_OFFLINE, DEVELOPER_DIR), dropped for every other family.
+      Every family: workCheckRootHoldsCargo (bounded scan, fails closed) ⇒
+      <root>/(.*/)?target(/.*)? write-denied, any case. Linker
+      (platform/darwin/work-check-linker.ts selectWorkCheckDeveloperDir,
+      Aegis 825 addendum (b)): the Command Line Tools first when present and
+      passing §3, else the realpath of xcode-select -p; an Xcode app's
+      Developer dir is never granted; root-owned up to /, outside $HOME and
+      every root; pinned, and the pre-spawn re-check re-runs the same
+      selection; no mach-lookup. execVia (addendum must-fix): refused
+      without a cargo plan and when real(dirname(via)) lies within the Gnomon
+      home, the private dir or the checks' cache. Aegis 8.2.4
       L3: a Homebrew node grants only the prefix's WORK_CHECK_BREW_DIRS (bin,
       lib, Cellar, opt, share), never var/etc. Residual (§A.2):
       contained runs execute repo code as the user, inside the profile.
@@ -133,7 +198,10 @@ components:
     tests:
       - test/work-check-sbpl.test.ts
       - test/work-check-sandbox.test.ts
-    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05]
+      - test/auto-work-off-reason.test.ts
+      - test/work-check-offered.test.ts
+      - test/work-check-cargo.test.ts
+    oracles: [G-AWK-01, G-AWK-02, G-AWK-03, G-AWK-04, G-AWK-05, G-AWK-19, G-AWK-21, G-AWK-25, G-AWK-26, G-AWK-27]
   session-egress:
     description: >-
       #session-egress (8.2.4 D4 chunk D2, arky-d4-plan §2e and its Addendum;

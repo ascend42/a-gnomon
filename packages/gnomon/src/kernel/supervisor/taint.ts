@@ -23,7 +23,7 @@
  * Always offer is fresh (alwaysFresh, so no click and no standing grant), and verbSession.tainted is set. Read-only Bash,
  * one-off cards, auto-edits and learned-rule matches are unchanged (F6).
  */
-import type { TaintCause } from '@a-company/gnomon-contracts';
+import { taintConsequence, type RunMode, type TaintCause } from '@a-company/gnomon-contracts';
 import type { KernelLog } from '../log/kernel-log.js';
 
 /** F5: the built-in tools whose results taint a Claude Code session. */
@@ -216,23 +216,22 @@ export function taintCardLine(t: TaintLineSource | null, changes: readonly Taint
 }
 
 /**
- * Luna §1 / §2: the stricter rules outside text brings, listing only the passes on now: `Always takes Touch ID or your
- * password`, then `, and <contained checks> and <reads outside this folder> ask first` (contained checks only in
- * auto-work; reads outside this folder only while that pass is on).
+ * Luna 8.2.5 S6: the stricter rules outside text brings, worded for the run mode, is the ONE shared function in
+ * gnomon-contracts (taintConsequence(mode): manual S6a, ask/auto-edits S6b, auto-work and paused auto-work S6c), so the
+ * kernel's card body and up-front line and the GUI's key, chip, sheet and transcript note cannot drift. Re-exported here
+ * for the kernel's callers. The kernel passes the mode NOW (#modeTransition); the GUI's first-intake transcript note keeps
+ * the mode the outside text came in under (a record).
  */
-export function taintConsequence(on: { autoWork: boolean; outsideReads: boolean }): string {
-  const asks = [...(on.autoWork ? ['contained checks'] : []), ...(on.outsideReads ? ['reads outside this folder'] : [])];
-  return asks.length ? `Always takes Touch ID or your password, and ${asks.join(' and ')} ask first` : 'Always takes Touch ID or your password';
-}
+export { taintConsequence };
 
 /**
  * Luna §1: the up-front line on an intake card (the session is attended, not a loop, has no outside text yet and no
  * choice was made). MCP adds why its output counts. Allow on the card is Continue; the line never says so.
  */
-export function upfrontIntakeLine(t: TaintLineSource, on: { autoWork: boolean; outsideReads: boolean }): string {
+export function upfrontIntakeLine(t: TaintLineSource, mode: RunMode): string {
   const lead = `Allowing this brings ${intakePhrase(t) ?? 'outside text'} into this session.`;
   const why = t.cause === 'mcp-outside' && t.server ? ` ${t.server} isn't marked as only reading your machine, so its output counts as outside text.` : '';
-  return `${lead}${why} After that, for the rest of the session, ${taintConsequence(on)}.`;
+  return `${lead}${why} After that, for the rest of the session, ${taintConsequence(mode)}.`;
 }
 
 /** The card's display block with the taint line as the node right after its title (Luna 1b: under the title). */

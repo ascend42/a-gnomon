@@ -10,6 +10,8 @@
  *   G-AWK-03/04 (Aegis B1) no write lands through a hard link, a rename or a symlink: ~/.zshrc, ~/.gitconfig (stand-in
  *            and real, the real ones only opened), <root>/package.json and <root>/.git/config;
  *   G-AWK-05 exec of open and osascript (and launchctl, security) refused.
+ * v4 (Aegis 825 must-fix A): the carve-out names only the run's nearest node_modules (pinned), and the kernel removes
+ * its .vite-temp, links unfollowed, before the spawn and when the run ends: a tree a run planted there is gone.
  * Plus (Aegis M1): the run leads its own group, resolves on exit while a grandchild holds stdout, and the group is
  * killed at exit and at the timeout. And: the private dir is removed after the run, NODE_OPTIONS never reaches the child, output is capped and redacted,
  * and a root at or above $HOME or an argv0 inside a root refuses before any spawn. Requires the session floor.
@@ -20,8 +22,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
-import { runWorkCheck, workCheckAvailable, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { runWorkCheck, workCheckAvailable, workCheckLaunchPlan, workCheckNearestNodeModules, type WorkCheckRunInput } from '../src/kernel/sandbox/work-check.js';
+import { workCheckToolchain } from '../src/kernel/supervisor/work-check-verb.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
+import { workCheckViteTempRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const floor = darwinFloor();
 const node = fs.realpathSync.native(process.execPath);
@@ -288,9 +292,167 @@ describe.skipIf(!floor.ok)('#work-check enforced under sandbox-exec (darwin)', (
     expect(fs.existsSync(path.join(gh, 'sessions', 'wctest-wc1'))).toBe(false);
   });
 
+  it('Aegis 825 §4: argv0 under $HOME grants only its own dir; directly in $HOME refuses; a js run cannot exec a cargo toolchain', async () => {
+    const binDir = path.join(uh, '.cargo', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(uh, '.cargo', 'credentials.toml'), 'token = "x"\n');
+    const tool = path.join(binDir, 'tool');
+    fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const priv = path.join(gh, 'sessions', 'wcarg-wc1');
+    fs.mkdirSync(priv, { recursive: true, mode: 0o700 });
+    const plan = workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: priv, roots: [root], cwd: root, argv: [tool], env: {}, nodePath: node });
+    expect(plan.profile).toContain(`(subpath "${fs.realpathSync.native(binDir)}")`);
+    expect(plan.profile).not.toContain(`(subpath "${fs.realpathSync.native(path.join(uh, '.cargo'))}")`);
+    expect(plan.pinned.grants).toContain(fs.realpathSync.native(binDir));
+    expect(plan.pinned.node).toBe(node);
+    const direct = path.join(uh, 'tool-in-home');
+    fs.writeFileSync(direct, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    expect(() => workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: priv, roots: [root], cwd: root, argv: [direct], env: {}, nodePath: node })).toThrow(/directly in your home/);
+    fs.rmSync(priv, { recursive: true, force: true });
+    // per family: only cargo gets the rustup toolchains; a js run's profile cannot exec what lies there
+    const tc = path.join(uh, '.rustup', 'toolchains', 'stable', 'bin');
+    fs.mkdirSync(tc, { recursive: true });
+    fs.writeFileSync(path.join(tc, 'rustc'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    expect(workCheckToolchain('js', uh)).toEqual([]);
+    expect(workCheckToolchain('npx', uh)).toEqual([]);
+    expect(workCheckToolchain('cargo', uh)).toEqual([path.join(uh, '.rustup', 'toolchains')]);
+    const rustc = path.join(tc, 'rustc');
+    const js = await runWorkCheck(base({ argv: [node, '-e', `const r=require('node:child_process').spawnSync(${JSON.stringify(rustc)});process.stdout.write(String(r.error?.code ?? r.status))`], toolchain: workCheckToolchain('js', uh) }));
+    expect(js.stdout).toBe('EPERM');
+    const cargo = await runWorkCheck(base({ argv: [node, '-e', `const r=require('node:child_process').spawnSync(${JSON.stringify(rustc)});process.stdout.write(String(r.error?.code ?? r.status))`], toolchain: workCheckToolchain('cargo', uh) }));
+    expect(cargo.stdout).toBe('0');
+  });
+
+  it('Aegis 825 §5: a grant that no longer resolves to its pin refuses before any spawn', async () => {
+    let spawned = 0;
+    const exec = async () => {
+      spawned++;
+      return { code: 0, stdout: '', stderr: '', timedOut: false };
+    };
+    await expect(runWorkCheck(base({ argv: [node, '-e', '1'], toolchain: [path.join(work, 'no-such-toolchain')] }), { exec })).rejects.toThrow(/moved/);
+    expect(spawned).toBe(0);
+  });
+
+  it('v4 (Aegis 825 must-fix A): the nearest node_modules is pinned; a link or none gives no carve-out', () => {
+    const nm = path.join(root, 'node_modules');
+    expect(workCheckNearestNodeModules(root, [root])).toBe(nm);
+    const q = path.join(root, 'pkgs', 'q');
+    fs.mkdirSync(q, { recursive: true });
+    expect(workCheckNearestNodeModules(q, [root])).toBe(nm);
+    // a link at the nearer level (vite would use it): no carve-out, never the farther real one
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(q, 'node_modules'));
+    try {
+      expect(workCheckNearestNodeModules(q, [root])).toBeNull();
+    } finally {
+      fs.unlinkSync(path.join(q, 'node_modules'));
+    }
+    // above every root: none
+    expect(workCheckNearestNodeModules(path.join(root, 'src'), [path.join(root, 'src')])).toBeNull();
+    const priv = path.join(gh, 'sessions', 'wcnm-wc1');
+    fs.mkdirSync(priv, { recursive: true, mode: 0o700 });
+    const plan = workCheckLaunchPlan({ home: gh, userHome: uh, privateDir: priv, roots: [root], cwd: q, argv: [node], env: {}, nodePath: node });
+    fs.rmSync(priv, { recursive: true, force: true });
+    expect(plan.pinned.viteTempParent).toBe(nm);
+    expect(plan.profile).toContain(`(allow file-write* (regex #"${workCheckViteTempRegex(nm)}"))`);
+  });
+
+  it('v4 (Aegis 825 must-fix A): .vite-temp is cleared before the spawn and at run end; a planted tree is gone; a nested one is denied', async () => {
+    const vt = path.join(root, 'node_modules', '.vite-temp');
+    const outside = path.join(work, 'vt-outside');
+    fs.mkdirSync(path.join(outside, 'keep'), { recursive: true });
+    fs.writeFileSync(path.join(outside, 'keep', 'f'), 'x');
+    // a link someone left AS .vite-temp: the link goes, its target stays
+    fs.symlinkSync(outside, vt);
+    fs.mkdirSync(path.join(root, 'pkgs', 'n', 'node_modules', '.vite-temp'), { recursive: true });
+    const aclSrc = path.join(root, 'acl-src');
+    fs.mkdirSync(path.join(aclSrc, 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(aclSrc, 'deep', 'evil.mjs'), 'x');
+    const { spawnSync } = await import('node:child_process');
+    expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete,delete_child', path.join(aclSrc, 'deep'), path.join(aclSrc, 'deep', 'evil.mjs')]).status).toBe(0);
+    expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete_child', aclSrc]).status).toBe(0);
+    const PLANT = `const fs = require('fs'); const out = {};
+const code = (f) => { try { f(); return 'ok'; } catch (e) { return e.code; } };
+out.preCleared = code(() => fs.lstatSync('node_modules/.vite-temp'));
+fs.mkdirSync('b1/deep', { recursive: true }); fs.writeFileSync('b1/deep/evil.mjs', 'x'); fs.symlinkSync(${JSON.stringify(outside)}, 'b1/out');
+fs.mkdirSync('node_modules/.vite-temp');
+out.ontoChild = code(() => fs.renameSync('b1', 'node_modules/.vite-temp/x'));
+out.vtNodeModules = code(() => fs.mkdirSync('node_modules/.vite-temp/node_modules'));
+fs.mkdirSync('b2/sub', { recursive: true }); fs.writeFileSync('b2/sub/evil.mjs', 'x');
+out.ontoVtNodeModules = code(() => fs.renameSync('b2', 'node_modules/.vite-temp/node_modules'));
+out.away = code(() => fs.renameSync('node_modules/.vite-temp', 'vt-away'));
+fs.mkdirSync('vt-away/y/z', { recursive: true }); fs.writeFileSync('vt-away/y/z/evil.mjs', 'x');
+// user flags set in the root (allowed there) ride the rename back: the clear must still remove them
+// Aegis 825 final pass: a tree with ACLs (\`everyone deny delete,delete_child\`, set in the root before the run) renamed
+// onto a .vite-temp child (chflags and chmod u+rwx don't remove ACLs; the clear's chmod -N does)
+out.aclOnto = code(() => fs.renameSync('acl-src', 'vt-away/acl'));
+out.uchg = require('child_process').spawnSync('/usr/bin/chflags', ['uchg', 'vt-away/y/z/evil.mjs', 'vt-away/y/z']).status;
+out.awayAndBack = code(() => fs.renameSync('vt-away', 'node_modules/.vite-temp'));
+out.nested = code(() => fs.writeFileSync('pkgs/n/node_modules/.vite-temp/x.mjs', 'x'));
+out.planted = fs.existsSync('node_modules/.vite-temp/x/deep/evil.mjs') && fs.existsSync('node_modules/.vite-temp/y/z/evil.mjs') && fs.existsSync('node_modules/.vite-temp/acl/deep/evil.mjs');
+process.stdout.write(JSON.stringify(out) + '\\n');`;
+    const left: string[] = [];
+    const r = await runWorkCheck(base({ argv: [node, '-e', PLANT] }), { onViteTempLeft: (p) => void left.push(p) });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout.trim().split('\n').pop()!) as Record<string, unknown>;
+    expect(out.preCleared).toBe('ENOENT');
+    // inside the run the renames land (a rename checks only its two paths): the run-end clear is the boundary
+    expect(out.ontoChild).toBe('ok');
+    expect(out.away).toBe('ok');
+    expect(out.awayAndBack).toBe('ok');
+    expect(out.planted).toBe(true);
+    expect(out.uchg).toBe(0);
+    expect(out.aclOnto).toBe('ok');
+    // .vite-temp/node_modules (the bare-specifier lookup) and a nested, non-nearest .vite-temp stay denied
+    expect(out.vtNodeModules).toBe('EPERM');
+    expect(out.ontoVtNodeModules).toBe('EPERM');
+    expect(out.nested).toBe('EPERM');
+    // after the run: nothing at .vite-temp, the outside target untouched
+    expect(left).toEqual([]);
+    expect(() => fs.lstatSync(vt)).toThrow(/ENOENT/);
+    expect(fs.readFileSync(path.join(outside, 'keep', 'f'), 'utf8')).toBe('x');
+    expect(fs.existsSync(path.join(root, 'node_modules', 'dep', 'index.js'))).toBe(true);
+    fs.rmSync(path.join(root, 'pkgs', 'n'), { recursive: true, force: true });
+  }, 60_000);
+
   it('caps and redacts the output the agent sees', async () => {
     const r = await runWorkCheck(base({ argv: [node, '-e', "process.stdout.write('x'.repeat(50000) + ' https://user:hunter2@example.com/repo ')"], outputMax: 2000 }));
     expect(r.stdout.length).toBeLessThanOrEqual(2001);
     expect(r.stdout).not.toContain('hunter2');
   }, 60_000);
+});
+
+describe('#work-check .vite-temp clear: ACLs, flags, links (Aegis 825 final pass)', () => {
+  it('removes a tree with `everyone deny delete,delete_child` ACLs and uchg flags; a link is removed, its target kept', async () => {
+    const { removeTreeNoFollow, clearViteTemp } = await import('../src/platform/darwin/work-check-vite-temp.js');
+    const { spawnSync } = await import('node:child_process');
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gn-vt-acl-')));
+    try {
+      const nm = path.join(base, 'node_modules');
+      const vt = path.join(nm, '.vite-temp');
+      fs.mkdirSync(path.join(vt, 'node_modules', 'evil'), { recursive: true });
+      fs.writeFileSync(path.join(vt, 'node_modules', 'evil', 'index.js'), 'x');
+      fs.writeFileSync(path.join(vt, 'cfg.mjs'), 'x');
+      expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete,delete_child', vt, path.join(vt, 'node_modules'), path.join(vt, 'node_modules', 'evil'), path.join(vt, 'node_modules', 'evil', 'index.js')]).status).toBe(0);
+      expect(spawnSync('/usr/bin/chflags', ['uchg', path.join(vt, 'cfg.mjs')]).status).toBe(0);
+      expect(await clearViteTemp(nm)).toBe(true);
+      expect(() => fs.lstatSync(vt)).toThrow(/ENOENT/);
+      // a non-dir with an ACL: unlinked after chmod -h -N
+      const f = path.join(nm, 'f');
+      fs.writeFileSync(f, 'x');
+      expect(spawnSync('/bin/chmod', ['+a', 'everyone deny delete', f]).status).toBe(0);
+      expect(await removeTreeNoFollow(f)).toBe(true);
+      // a link AS the path: the link goes, its target stays
+      const tgt = path.join(base, 'keep');
+      fs.mkdirSync(tgt);
+      fs.writeFileSync(path.join(tgt, 'k'), 'x');
+      fs.symlinkSync(tgt, vt);
+      expect(await clearViteTemp(nm)).toBe(true);
+      expect(fs.readFileSync(path.join(tgt, 'k'), 'utf8')).toBe('x');
+      expect(await removeTreeNoFollow('relative/.vite-temp')).toBe(false);
+    } finally {
+      spawnSync('/bin/chmod', ['-R', '-N', base]);
+      spawnSync('/usr/bin/chflags', ['-R', '0', base]);
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
