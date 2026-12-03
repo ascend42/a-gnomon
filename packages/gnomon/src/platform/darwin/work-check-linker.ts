@@ -1,10 +1,11 @@
 /**
  * @symbol #work-check
  *
- * The cargo family's linker on darwin (8.2.5 B2, Aegis 825 §3; spec §15.5 work-check v3, G-AWK-26). rustc links
- * through /usr/bin/cc → xcrun → the selected developer dir's clang and ld, so a cargo run gets read+exec of the
- * realpath of `xcode-select -p` ONLY when it is exactly the Command Line Tools or an `/Applications/<name>.app/Contents/
- * Developer`, root-owned (the dir and every ancestor), not under $HOME, and neither inside nor containing a root; the
+ * The cargo family's linker on darwin (8.2.5 B2, Aegis 825 §3 and addendum (b); spec §15.5 work-check v4, G-AWK-26).
+ * rustc links through /usr/bin/cc → xcrun → the developer dir's clang and ld. The Command Line Tools come first: when
+ * present and passing §3 they are pinned whatever xcode-select says; otherwise the realpath of `xcode-select -p`, but an
+ * `/Applications/<name>.app/Contents/Developer` is never granted (cargo is unoffered: "install the Command Line Tools").
+ * The pinned dir is root-owned (it and every ancestor), not under $HOME, and neither inside nor containing a root; the
  * xcode-select link is a literal read; DEVELOPER_DIR is set to the pinned path. Anything else: no linker grant (a link
  * step then fails inside the profile; fail closed). No mach-lookup is granted for it.
  */
@@ -77,4 +78,37 @@ export function workCheckDeveloperDir(rootsReal: readonly string[], userHomeReal
   if (within(dir, userHomeReal) || within(userHomeReal, dir)) return { dir: null, why: `${dir} is under or contains your home folder` };
   for (const r of rootsReal) if (within(dir, r) || within(r, dir)) return { dir: null, why: `${dir} is inside or contains the root ${r}` };
   return { dir };
+}
+
+/** The words a cargo check is refused with on a Mac whose only developer dir is an Xcode app's (Aegis 825 addendum (b)). */
+export const WORK_CHECK_INSTALL_CLT = 'install the Command Line Tools (xcode-select --install): a contained cargo check links only with them';
+
+export type WorkCheckDeveloperDirChoice = { dir: string } | { dir: null; why: string; unoffered?: true };
+
+/**
+ * Aegis 825 addendum, option (b): the Command Line Tools first. When /Library/Developer/CommandLineTools exists and
+ * passes §3 it is pinned whatever xcode-select says; otherwise the realpath of `xcode-select -p`. An Xcode app's
+ * Developer dir is never granted (it needs SharedFrameworks, Info.plist and more outside the dir): the answer is null
+ * with `unoffered` and WORK_CHECK_INSTALL_CLT, and the cargo offer gate (#auto-work) refuses cargo as unavailable.
+ * WORK_CHECK_XCODE_DEV_RE stays in the shape check for a future measured option. Called at plan time, by the offer
+ * gate, and again just before the spawn (the same selection, compared with the pin).
+ */
+export function selectWorkCheckDeveloperDir(rootsReal: readonly string[], userHomeReal: string, seams: DeveloperDirSeams = {}): WorkCheckDeveloperDirChoice {
+  const rp =
+    seams.realpath ??
+    ((p: string) => {
+      try {
+        return realpathSync.native(p);
+      } catch {
+        return null;
+      }
+    });
+  if (rp(WORK_CHECK_CLT_DIR) !== null) {
+    const clt = workCheckDeveloperDir(rootsReal, userHomeReal, seams, WORK_CHECK_CLT_DIR);
+    if (clt.dir === WORK_CHECK_CLT_DIR) return clt;
+  }
+  const sel = (seams.xcodeSelect ?? xcodeSelectPath)();
+  const selReal = sel ? rp(sel) : null;
+  if (selReal && WORK_CHECK_XCODE_DEV_RE.test(selReal)) return { dir: null, why: `${selReal} is an Xcode app's developer dir: ${WORK_CHECK_INSTALL_CLT}`, unoffered: true };
+  return workCheckDeveloperDir(rootsReal, userHomeReal, seams, sel);
 }

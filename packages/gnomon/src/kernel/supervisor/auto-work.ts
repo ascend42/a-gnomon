@@ -43,12 +43,14 @@
  * code; the profile, not this file, decides what it can reach.
  */
 import * as fs from 'node:fs';
+import { homedir } from 'node:os';
 import * as path from 'node:path';
 import type { WorkCheckFamily, WorkCheckReason } from '@a-company/gnomon-contracts';
 import { SESSION_CACHE_ENV } from '../manifest/policy.js';
 import { isHomeOrAbove } from '../broker/run-mode.js';
 import { argMatchRefusal } from './prefix-policy.js';
 import { simpleArgv } from './shell-readonly.js';
+import { selectWorkCheckDeveloperDir, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
 
 export const AUTO_WORK_COMMANDS = ['test', 'build', 'lint', 'typecheck', 'run'] as const;
 export type AutoWorkCommand = (typeof AUTO_WORK_COMMANDS)[number];
@@ -107,6 +109,11 @@ export interface AutoWorkContext {
    */
   cargoHome?: string;
   rustupHome?: string;
+  /**
+   * 8.2.5 (Aegis 825 addendum (b)), darwin cargo only. TEST SEAM: the developer dir lookup (default the CLT, then
+   * xcode-select -p). A Mac whose only developer dir is an Xcode app's refuses cargo `unavailable`.
+   */
+  linker?: DeveloperDirSeams;
   platform?: NodeJS.Platform;
   fs?: AutoWorkFs;
 }
@@ -396,6 +403,11 @@ export function classifyAutoWork(input: AutoWorkInput, ctx: AutoWorkContext): Au
       for (const h of [ctx.cargoHome, ctx.rustupHome]) {
         const why = cargoHomeRefusal(h, roots, uh, platform);
         if (why) return refuse('unavailable', why);
+      }
+      // Aegis 825 addendum (b): the Command Line Tools first; an Xcode app's Developer dir is never offered
+      if (platform === 'darwin') {
+        const dev = selectWorkCheckDeveloperDir(roots, uh ?? f.realpath(homedir()) ?? homedir(), ctx.linker);
+        if (dev.dir === null && dev.unoffered) return refuse('unavailable', dev.why);
       }
       program = 'cargo';
       // --locked is forced (Cargo.lock is not gate-class): a run never rewrites the lock the next build trusts

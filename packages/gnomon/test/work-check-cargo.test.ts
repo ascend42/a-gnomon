@@ -195,10 +195,31 @@ describe.skipIf(!floor.ok)('#work-check cargo: the shadow CARGO_HOME, the homes,
     expect(p.env.DEVELOPER_DIR).toBe('/Library/Developer/CommandLineTools');
     expect(p.pinned.grants).toContain('/Library/Developer/CommandLineTools');
     expect(p.profile).toContain('(literal "/private/var/db/xcode_select_link")');
-    const bad = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => uh, uidOf: () => 0, realpath: (x) => x } } });
+    // Aegis 825 addendum (b): with the CLT present they are pinned whatever xcode-select names; without, a forged dir gets nothing
+    const noClt = (x: string) => (x === '/Library/Developer/CommandLineTools' ? null : x);
+    expect(plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => uh, uidOf: () => 0, realpath: (x) => x } } }).env.DEVELOPER_DIR).toBe('/Library/Developer/CommandLineTools');
+    const bad = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => uh, uidOf: () => 0, realpath: noClt } } });
     expect(bad.env.DEVELOPER_DIR).toBeUndefined();
     expect(bad.profile).not.toContain('xcode_select_link');
     expect(plan().profile).not.toContain('xcode_select_link');
+    // an Xcode-only Mac: no linker grant in the kernel either (the offer gate refuses cargo before a plan is made)
+    const xc = plan({ cargo: { cargoHome: ch, rustupHome: rh, linker: { xcodeSelect: () => '/Applications/Xcode.app/Contents/Developer', uidOf: () => 0, realpath: noClt } } });
+    expect(xc.env.DEVELOPER_DIR).toBeUndefined();
+    expect(xc.profile).not.toContain('Xcode.app');
+  });
+
+  it('Aegis 825 addendum: the pre-spawn re-check re-runs the CLT-first selection; a changed choice refuses', async () => {
+    const clt = true;
+    const linker = { xcodeSelect: () => '/Applications/Xcode.app/Contents/Developer', uidOf: () => 0, realpath: (x: string) => (x === '/Library/Developer/CommandLineTools' && !clt ? null : x) };
+    let spawned = 0;
+    const exec = async () => (spawned++, { code: 0, stdout: '', stderr: '', timedOut: false });
+    await runWorkCheck(run({ cargo: { cargoHome: ch, rustupHome: rh, linker } }), { exec });
+    expect(spawned).toBe(1);
+    // the CLT vanish between the plan and the spawn: the plan (two lookups) pinned them, the re-check selects none
+    let calls = 0;
+    const flaky = { ...linker, realpath: (x: string) => (x === '/Library/Developer/CommandLineTools' ? (calls++ < 2 ? x : null) : x) };
+    await expect(runWorkCheck(run({ cargo: { cargoHome: ch, rustupHome: rh, linker: flaky } }), { exec })).rejects.toThrow(/moved between the plan and the spawn/);
+    expect(spawned).toBe(1);
   });
 
   it('a program inside the cargo home but outside its bin refuses; the bin is the only cargo-home exec grant', () => {

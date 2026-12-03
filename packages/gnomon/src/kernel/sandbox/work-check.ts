@@ -38,7 +38,7 @@ import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manife
 import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../git/verb-exec.js';
 import { WORK_CHECK_EXEC_DENY, WORK_CHECK_FIXED_METADATA, WORK_CHECK_FIXED_READ_LITERALS, WORK_CHECK_FIXED_READ_SUBPATHS, WORK_CHECK_FIXED_WRITE_LITERALS, WORK_CHECK_PROFILE_VERSION, WORK_CHECK_SYSTEM_EXEC, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
-import { workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
+import { selectWorkCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
 import { clearViteTemp } from '../../platform/darwin/work-check-vite-temp.js';
 import { darwinFloor } from './session.js';
 import { LOOP_CHECK_CREDENTIAL_STORES } from './loop-check.js';
@@ -400,7 +400,8 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     // measured (B2 probe): cargo and rustup link the system libcurl, whose LibreSSL init reads this file at startup and
     // exits when it cannot ("Auto configuration failed"); root-owned system config, no secret. Read literal only. Needs Aegis sign-off.
     cargoLiteral.push(WORK_CHECK_OPENSSL_CNF);
-    const dev = workCheckDeveloperDir(rootsReal, userHome, i.cargo!.linker);
+    // Aegis 825 addendum (b): the Command Line Tools first; an Xcode app's dir is never granted (no linker grant here)
+    const dev = selectWorkCheckDeveloperDir(rootsReal, userHome, i.cargo!.linker);
     if (dev.dir) {
       cargo.developerDir = dev.dir;
       cargoExec.push(dev.dir);
@@ -696,9 +697,10 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
     // Aegis 825 §5: the grants too (the child node, each caller toolchain entry, every read+exec dir the profile names)
     const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g));
-    // Aegis 825 §2: the cargo homes, the shadow's links and the exec link too
+    // Aegis 825 §2: the cargo homes, the shadow's links and the exec link too; the addendum: the developer dir by the SAME
+    // CLT-first selection (not only the pinned dir re-validated), so a change of choice in between refuses
     const c = plan.pinned.cargo;
-    const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome) || (c.developerDir !== undefined && workCheckDeveloperDir(plan.pinned.roots, realpathSync.native(i.userHome ?? homedir()), i.cargo!.linker, c.developerDir).dir !== c.developerDir));
+    const cargoMoved = c !== undefined && (moved(i.cargo!.cargoHome, c.cargoHome) || moved(i.cargo!.rustupHome, c.rustupHome) || !cargoShadowIntact(c.shadow, c.cargoHome) || (selectWorkCheckDeveloperDir(plan.pinned.roots, realpathSync.native(i.userHome ?? homedir()), i.cargo!.linker).dir ?? undefined) !== c.developerDir);
     const viaMoved = plan.pinned.execVia !== undefined && (moved(plan.pinned.execVia, plan.pinned.argv0) || !lstatSync(plan.pinned.execVia).isSymbolicLink());
     // v4: the nearest node_modules is still the pinned one (a real dir that realpaths to itself), or still none
     const vp = plan.pinned.viteTempParent;

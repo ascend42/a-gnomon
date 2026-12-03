@@ -13,7 +13,7 @@ import { LOOP_CHECK_CREDENTIAL_STORES } from '../src/kernel/sandbox/loop-check.j
 import { rootAboveHome, WORK_CHECK_BACKENDS, WORK_CHECK_OPENSSL_CNF, WORK_CHECK_PROFILE, workCheckAvailable, workCheckLastDenyPaths, workCheckLaunchPlan } from '../src/kernel/sandbox/work-check.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { nodeRuntimeDirs } from '../src/kernel/sandbox/transport.js';
-import { developerDirShapeOk, workCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK } from '../src/platform/darwin/work-check-linker.js';
+import { developerDirShapeOk, selectWorkCheckDeveloperDir, workCheckDeveloperDir, WORK_CHECK_CLT_DIR, WORK_CHECK_INSTALL_CLT, WORK_CHECK_XCODE_SELECT_LINK } from '../src/platform/darwin/work-check-linker.js';
 import { WORK_CHECK_EXTRA_DENY_DIRS, WORK_CHECK_PROFILE_VERSION, workCheckCargoTargetRegex, workCheckGateClassRegexes, workCheckNodeModulesRegex, workCheckProfileSbpl, WorkCheckSbplError, workCheckViteTempNodeModulesRegex, workCheckViteTempRegex, workCheckViteTempSymlinkRegex } from '../src/platform/darwin/work-check-sbpl.js';
 
 const UH = '/Users/u';
@@ -238,6 +238,36 @@ describe('#work-check SBPL (pure)', () => {
     expect(workCheckDeveloperDir([ROOT], '/Applications', seams(() => 0)).dir).toBeNull();
     expect(workCheckDeveloperDir([ROOT], UH, { ...seams(() => 0), xcodeSelect: () => null }).dir).toBeNull();
     expect(workCheckDeveloperDir([ROOT], UH, { ...seams(() => 0), xcodeSelect: () => '/opt/dev' }).dir).toBeNull();
+  });
+
+  describe('Aegis 825 addendum (b): the Command Line Tools first', () => {
+    const XCODE = '/Applications/Xcode.app/Contents/Developer';
+    const host = (clt: boolean, selected: string | null) => ({ realpath: (p: string) => (p === WORK_CHECK_CLT_DIR && !clt ? null : p.replace(/^\/\//, '/')), uidOf: () => 0, xcodeSelect: () => selected });
+    it('Xcode selected + CLT present → CLT pinned', () => {
+      expect(selectWorkCheckDeveloperDir([ROOT], UH, host(true, `/${XCODE}`))).toEqual({ dir: WORK_CHECK_CLT_DIR });
+    });
+    it('Xcode only → unoffered with "install the Command Line Tools"', () => {
+      const r = selectWorkCheckDeveloperDir([ROOT], UH, host(false, `/${XCODE}`));
+      expect(r.dir).toBeNull();
+      expect(r.dir === null && r.unoffered).toBe(true);
+      expect(r.dir === null && r.why).toContain('install the Command Line Tools');
+      expect(WORK_CHECK_INSTALL_CLT).toMatch(/^install the Command Line Tools/);
+      // the shape regex is kept for a future measured option
+      expect(developerDirShapeOk(XCODE)).toBe(true);
+    });
+    it('CLT only → CLT', () => {
+      expect(selectWorkCheckDeveloperDir([ROOT], UH, host(true, WORK_CHECK_CLT_DIR))).toEqual({ dir: WORK_CHECK_CLT_DIR });
+      expect(selectWorkCheckDeveloperDir([ROOT], UH, host(true, null))).toEqual({ dir: WORK_CHECK_CLT_DIR });
+    });
+    it('a CLT failing §3 falls back to xcode-select; nothing selected, or a forged dir, is no grant and not "unoffered"', () => {
+      const notRoot = { ...host(true, WORK_CHECK_CLT_DIR), uidOf: (p: string) => (p === WORK_CHECK_CLT_DIR ? 501 : 0) };
+      expect(selectWorkCheckDeveloperDir([ROOT], UH, notRoot).dir).toBeNull();
+      expect(selectWorkCheckDeveloperDir([ROOT], UH, { ...notRoot, xcodeSelect: () => XCODE })).toMatchObject({ dir: null, unoffered: true });
+      const none = selectWorkCheckDeveloperDir([ROOT], UH, host(false, null));
+      expect(none.dir === null && none.unoffered).toBeFalsy();
+      const forged = selectWorkCheckDeveloperDir([ROOT], UH, host(false, '/opt/dev'));
+      expect(forged.dir === null && forged.unoffered).toBeFalsy();
+    });
   });
 
   it('v2: the symlink-create deny names .vite-temp itself and its direct children, any case', () => {
