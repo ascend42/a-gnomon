@@ -302,7 +302,8 @@ export async function buildBoard({ probe = false } = {}) {
   report.totalBytes = [...files.values()].reduce((a, b) => a + b.length, 0);
   const problems = boardProblems(files);
   if (problems.length) throw new Error(`board build: ${problems.join('; ')}`);
-  return { files, report };
+  // #audit-shipped: the inputs esbuild read (relative to ROOT), for the gui-bundle package record
+  return { files, report, inputs: Object.keys(r.metafile.inputs) };
 }
 
 /**

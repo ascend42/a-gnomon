@@ -154,7 +154,7 @@ export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersi
  * The release: preflight, then `changeset publish`. `run(cmd, args)` returns an exit code (injected in tests).
  * Returns the process exit code.
  */
-export function runRelease({ root = REPO, hasVersion = npmHasVersion, lock, run, checkOnly = false, write = (s) => process.stderr.write(s), auditShipped = () => shippedProblems({ root }) } = {}) {
+export function runRelease({ root = REPO, hasVersion = npmHasVersion, lock, run, checkOnly = false, write = (s) => process.stderr.write(s), auditShipped = () => shippedProblems({ root, modes: ['root', 'dist', 'installed'] }) } = {}) {
   const problems = releasePreflightProblems({ root, hasVersion, lock });
   if (problems.length) {
     const lockOnly = problems.every((p) => /package-lock\.json|^repair:/.test(p));
@@ -172,7 +172,8 @@ export function runRelease({ root = REPO, hasVersion = npmHasVersion, lock, run,
   write('release: preflight ok (gnomon and its platform packages are on npm, the lock names them; changesets will skip them)\n');
   if (checkOnly) return 0;
   // #audit-shipped (after the build, so dist is what ships): the root lock audits 0, dist inlines no third-party package
-  // that should be external, and a fresh install of the packed tarballs audits 0 with clean installed dists
+  // that should be external, and a fresh install of the packed tarballs audits 0 with clean installed dists. The GUI
+  // bundle check (--gui) runs in gate-gnomon-publish.mjs: gnomon, which carries it, is published there, first.
   const shipped = auditShipped();
   if (shipped.length) {
     write(`release: refused, nothing published: what paradigm ships is not clean (scripts/audit-shipped.mjs).\n${shipped.map((p) => `  - ${p}\n`).join('')}`);

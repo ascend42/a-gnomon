@@ -9,6 +9,11 @@ description: >-
   (gnomon-bundle-tree:v1) and with --embed writes the generated
   packages/gnomon/src/kernel/web/gui-bundle.ts (opaque base64 + pin literal);
   --check (first step of `npm test`) fails when that file is stale.
+  #audit-shipped: every build mode also writes .bundle-inputs/gui-bundle.packages.json
+  (gitignored, never embedded): each node_modules package app.js or the board chunk
+  inlined (both esbuild metafiles; buildBoard returns its inputs), with lock key, version
+  and the tree hash. The lock marks them dev: true, so scripts/audit-shipped.mjs --gui
+  runs a full npm audit against exactly these packages (gate-gnomon-publish, weekly CI).
   The transcript (core/store.ts lineItems) reads Claude's stream-json AND
   gnomon-local's lines (a message_end reply, a tool_execution_start tool
   line); a local-model session's replies are labelled "local model"
