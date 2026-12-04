@@ -159,7 +159,9 @@ describe('#gui-board is inside the pinned tree, under budget, with no sourcemap 
 
   it('build.mjs hashes the board into the tree and --check gates it (the script says so in code)', () => {
     const src = readFileSync(path.join(ROOT, 'scripts', 'build.mjs'), 'utf8');
-    expect(src).toMatch(/for \(const \[n, b\] of \(await buildBoard\(\)\)\.files\)/);
+    // (#audit-shipped: the board build is held in `board` so its metafile inputs join the gui-bundle package record)
+    expect(src).toMatch(/const board = await buildBoard\(\);/);
+    expect(src).toMatch(/for \(const \[n, b\] of board\.files\)/);
     expect(src).toMatch(/const problems = boardProblems\(files\);/);
     expect(src).toMatch(/const unpinned = unpinnedBoardFiles\(files, embeddedFiles\(cur\)\);/);
     expect(src).toMatch(/if \(cur !== src \|\| unpinned\.length\)/);

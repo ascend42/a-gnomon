@@ -35,6 +35,24 @@ describe('CI release excludes gnomon', () => {
     }
   });
 
+  it('#audit-shipped: every PR (paradigm-ci.yml, unfiltered) audits the root lock and scans the built dist', () => {
+    const wf = readFileSync(path.join(REPO, '.github', 'workflows', 'paradigm-ci.yml'), 'utf8');
+    const job = wf.slice(wf.indexOf('\n  audit-shipped:'), wf.indexOf('\n  build:'));
+    expect(job).toContain('run: node scripts/audit-shipped.mjs --root');
+    expect(job).toContain('run: node scripts/audit-shipped.mjs --dist');
+    expect(job).not.toMatch(/\bif:|needs:/);
+  });
+
+  it('#audit-shipped: a weekly scheduled run (and workflow_dispatch) audits main\'s locks and the GUI bundle\'s inlined packages', () => {
+    const wf = readFileSync(path.join(REPO, '.github', 'workflows', 'audit-shipped-weekly.yml'), 'utf8');
+    expect(wf).toMatch(/schedule:\s*\n\s*- cron: '[^']+'/);
+    expect(wf).toContain('workflow_dispatch:');
+    expect(wf).toContain('ref: main');
+    expect(wf).toContain('run: node scripts/audit-shipped.mjs --root');
+    expect(wf).toContain('run: node scripts/audit-shipped.mjs --gui');
+    expect(wf.indexOf('--workspace=@a-company/gnomon-gui')).toBeLessThan(wf.indexOf('audit-shipped.mjs --gui'));
+  });
+
   it('the platform packages are not workspaces (changesets cannot see them)', () => {
     expect(rootPkg.workspaces).toContain('!packages/gnomon-darwin-*');
   });
@@ -76,11 +94,31 @@ describe('CI release excludes gnomon', () => {
 
   it('runs changeset publish only once both are on npm (changesets then skips them as published)', () => {
     const ran: string[][] = [];
-    const code = release.runRelease({ hasVersion: () => true, lock: goodLock, run: (cmd: string, args: string[]) => (ran.push([cmd, ...args]), 0), write: () => undefined });
+    const code = release.runRelease({ hasVersion: () => true, lock: goodLock, run: (cmd: string, args: string[]) => (ran.push([cmd, ...args]), 0), write: () => undefined, auditShipped: () => [] });
     expect(code).toBe(0);
     expect(ran).toHaveLength(1);
     expect(ran[0].slice(1)).toEqual(['changeset', 'publish']);
-    expect(release.runRelease({ hasVersion: () => true, lock: goodLock, run: () => 0, checkOnly: true, write: () => undefined })).toBe(0);
+    // --check is the registry preflight only: the shipped audit (pack, install, audit) never runs there
+    const audit = () => {
+      throw new Error('audit-shipped ran under --check');
+    };
+    expect(release.runRelease({ hasVersion: () => true, lock: goodLock, run: () => 0, checkOnly: true, write: () => undefined, auditShipped: audit })).toBe(0);
+  });
+
+  it('#audit-shipped: refuses, without running changeset publish, when what paradigm ships is not clean', () => {
+    const ran: string[][] = [];
+    let msg = '';
+    const code = release.runRelease({
+      hasVersion: () => true,
+      lock: goodLock,
+      run: (cmd: string, args: string[]) => (ran.push([cmd, ...args]), 0),
+      write: (s: string) => (msg += s),
+      auditShipped: () => ['root package-lock.json: npm audit --omit=dev reports 1 (1 high)'],
+    });
+    expect(code).toBe(1);
+    expect(ran).toEqual([]);
+    expect(msg).toContain('audit-shipped');
+    expect(msg).toContain('1 high');
   });
 
   it('refuses when the lock still holds the platform placeholder or a stale version (8.2.4 main)', () => {

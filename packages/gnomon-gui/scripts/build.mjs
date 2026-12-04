@@ -6,9 +6,12 @@
 //   --embed  writes packages/gnomon/src/kernel/web/gui-bundle.ts (the files as opaque base64 + the pin literal)
 //   --check  fails when that generated file is not byte-identical to a fresh build (the pin cannot drift), and says
 //            which board file is unpinned, or that the board chunk is over its budget or carries a sourcemap
+// Every mode also writes .bundle-inputs/gui-bundle.packages.json (#audit-shipped; gitignored, never embedded): each
+// node_modules package app.js or the board chunk inlined, from esbuild's metafiles, with its lock key and the tree
+// hash. scripts/audit-shipped.mjs --gui audits exactly those packages, dev or not (the lock marks them dev: true).
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOARD_BUDGET_BYTES, BOARD_DIR, boardProblems, buildBoard, embeddedFiles, unpinnedBoardFiles } from './board-build.mjs';
@@ -16,6 +19,8 @@ import { BOARD_BUDGET_BYTES, BOARD_DIR, boardProblems, buildBoard, embeddedFiles
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'dist', 'bundle');
 const EMBED = path.resolve(ROOT, '..', 'gnomon', 'src', 'kernel', 'web', 'gui-bundle.ts');
+const REPO = path.resolve(ROOT, '..', '..');
+export const GUI_PACKAGES_RECORD = path.join(ROOT, '.bundle-inputs', 'gui-bundle.packages.json');
 // Text files get LF on every OS (B3); everything else (the bundled woff2 fonts) is carried as raw bytes, never
 // decoded: a utf8 round-trip or a CRLF strip would corrupt a binary (S1, critique §2 S1.1).
 export const TEXT_EXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.map', '.svg', '.txt']);
@@ -54,19 +59,38 @@ export async function buildFiles() {
     define: { __GNOMON_PREVIEW__: 'false' },
     minifySyntax: true, // drops the define's dead branches (whitespace and names stay readable)
     write: false,
+    metafile: true,
     logLevel: 'silent',
   });
+  const inputs = Object.keys(r.metafile.inputs).map((i) => path.resolve(process.cwd(), i.replace(/^[a-z-]+:/, '')));
   const files = new Map();
   files.set('app.js', Buffer.from(`'use strict';\n${r.outputFiles[0].text}`, 'utf8'));
   for (const [n, b] of staticFiles()) files.set(n, b);
   // the board chunk joins the SAME tree: one hash pins app.js, static/ and board/ (Aegis S1 risk d)
-  for (const [n, b] of (await buildBoard()).files) {
+  const board = await buildBoard();
+  for (const i of board.inputs) inputs.push(path.resolve(ROOT, i.replace(/^[a-z-]+:/, '')));
+  for (const [n, b] of board.files) {
     if (files.has(n)) throw new Error(`board file ${n} collides with a GUI file`);
     files.set(n, b);
   }
   const problems = boardProblems(files);
   if (problems.length) throw new Error(`gui bundle: ${problems.join('; ')}`);
+  inlinedByBuild.set(files, inlinedPackages(inputs));
   return files;
+}
+
+const inlinedByBuild = new WeakMap();
+
+/** The node_modules packages among absolute input paths: [{name, version, lockKey}], sorted by lock key. */
+export function inlinedPackages(absInputs, repo = REPO) {
+  const out = new Map();
+  for (const abs of absInputs) {
+    const m = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/.exec(abs);
+    if (!m || out.has(m[1]) || !existsSync(path.join(m[1], 'package.json'))) continue;
+    const { name, version } = JSON.parse(readFileSync(path.join(m[1], 'package.json'), 'utf8'));
+    out.set(m[1], { name, version, lockKey: path.relative(repo, m[1]).split(path.sep).join('/') });
+  }
+  return [...out.values()].sort((a, b) => (a.lockKey < b.lockKey ? -1 : a.lockKey > b.lockKey ? 1 : 0));
 }
 
 /** Raw bytes of the board chunk in a file map. */
@@ -109,6 +133,8 @@ for (const [n, b] of files) {
   writeFileSync(path.join(OUT, n), b);
 }
 const src = embedSource(files, hash);
+mkdirSync(path.dirname(GUI_PACKAGES_RECORD), { recursive: true });
+writeFileSync(GUI_PACKAGES_RECORD, `${JSON.stringify({ schema: 'gui-bundle-packages:v1', hash, packages: inlinedByBuild.get(files) }, null, 2)}\n`);
 if (mode === '--embed') {
   writeFileSync(EMBED, src);
   process.stdout.write(`embedded ${files.size} files · ${hash}\n`);

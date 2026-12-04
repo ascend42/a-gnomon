@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { gateProblems, platformPackageProblems } from '../../../scripts/gate-gnomon-publish.mjs';
+import { GATE_AUDIT_MODES, gateProblems, platformPackageProblems } from '../../../scripts/gate-gnomon-publish.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import { sealProblems } from '../scripts/seal-npm-release.mjs';
 import { MIN_HELPER_VERSION } from '../src/kernel/identity/helper.js';
@@ -23,6 +23,8 @@ const PACKAGES = path.resolve(PKG_ROOT, '..');
 const RELEASE = (JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as { version: string }).version;
 const ARCHES = ['arm64']; // Apple silicon only in 8.0 (TD-2026-10-22-310)
 let root = '';
+// the fixture is not a repo: the #audit-shipped step is injected (its own suite is packages/paradigm/tests/audit-shipped.test.ts)
+const NO_AUDIT = { auditShipped: () => [] };
 const sha = (f: string): string => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
 /** A repo-shaped fixture: the four manifests, the arm64 platform package holding an UNSIGNED dry-run zip. */
@@ -59,15 +61,25 @@ function buildDist(release: boolean): void {
 }
 
 describe('gate-gnomon-publish', () => {
+  it('#audit-shipped: refuses a dirty tree (root, dist and gui-bundle audits run on the gated root)', async () => {
+    expect([...GATE_AUDIT_MODES]).toEqual(['root', 'dist', 'gui']);
+    let seen = '';
+    const problems: string[] = await gateProblems(root, {
+      auditShipped: (r: string) => ((seen = r), ['gui bundle inlines x@1.0.0 (node_modules/x): high: advisory']),
+    });
+    expect(seen).toBe(root);
+    expect(problems).toContain('audit-shipped: gui bundle inlines x@1.0.0 (node_modules/x): high: advisory');
+  });
+
   it('refuses a dev dist (plain npm run build)', async () => {
     buildDist(false);
-    const problems: string[] = await gateProblems(root);
+    const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems.join('\n')).toMatch(/@a-company\/gnomon: dist is a dev build, not a release/);
   });
 
   it('a release dist pinning the zips passes the dist check, but unsigned, unstapled zips are refused per arch', { timeout: 180_000 }, async () => {
     buildDist(true);
-    const problems: string[] = await gateProblems(root);
+    const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems.filter((p) => p.startsWith('@a-company/gnomon:'))).toEqual([]);
     for (const a of ARCHES) {
       const mine = problems.filter((p) => p.startsWith(`@a-company/gnomon-darwin-${a}:`)).join('\n');
@@ -79,7 +91,7 @@ describe('gate-gnomon-publish', () => {
     const zip = path.join(root, 'packages', 'gnomon-darwin-arm64', 'Gnomon.app.zip');
     const before = sha(zip);
     fs.appendFileSync(zip, 'x');
-    const again: string[] = await gateProblems(root);
+    const again: string[] = await gateProblems(root, NO_AUDIT);
     expect(again.join('\n')).toMatch(new RegExp(`dist pins arm64 zip ${before}, but the platform package's zip hashes to`));
   });
 
@@ -88,7 +100,7 @@ describe('gate-gnomon-publish', () => {
     const orig = fs.readFileSync(f, 'utf8');
     try {
       fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(orig), version: '7.0.0', scripts: { postinstall: 'echo hi' } }));
-      const problems: string[] = await gateProblems(root);
+      const problems: string[] = await gateProblems(root, NO_AUDIT);
       expect(problems.join('\n')).toMatch(new RegExp(`lockstep: .*gnomon-darwin-arm64.* version is 7\\.0\\.0, want ${RELEASE.replace(/\./g, '\\.')}`));
       expect(problems.join('\n')).toMatch(/gnomon-darwin-arm64: has scripts \(postinstall\)/);
     } finally {
@@ -97,14 +109,14 @@ describe('gate-gnomon-publish', () => {
   });
 
   it('Apple silicon only (TD-2026-10-22-310): never gates or publishes x64, and refuses an x64 optional dependency', async () => {
-    const problems: string[] = await gateProblems(root);
+    const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems.join('\n')).not.toMatch(/gnomon-darwin-x64/);
     const f = path.join(root, 'packages', 'gnomon', 'package.json');
     const orig = fs.readFileSync(f, 'utf8');
     try {
       const j = JSON.parse(orig);
       fs.writeFileSync(f, JSON.stringify({ ...j, optionalDependencies: { ...j.optionalDependencies, '@a-company/gnomon-darwin-x64': j.version } }));
-      const again: string[] = await gateProblems(root);
+      const again: string[] = await gateProblems(root, NO_AUDIT);
       expect(again.join('\n')).toMatch(new RegExp(`lockstep: .*optionalDependencies\\.@a-company/gnomon-darwin-x64 is ${RELEASE.replace(/\./g, '\\.')}, want \\(absent\\)`));
     } finally {
       fs.writeFileSync(f, orig);

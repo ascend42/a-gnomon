@@ -13,7 +13,11 @@
  *      path the shim reads, and dist/build-id.json) is THIS package's version (8.2.1: 8.2.0 shipped a stale, genuinely
  *      notarized 8.0.0 app because nothing checked it; packages/gnomon/scripts/app-version.mjs);
  *   3. @a-company/gnomon's dist is a RELEASE build (__GNOMON_RELEASE__ with a valid compiled manifest, for this version)
- *      whose compiled appZips sha256 equals each platform package's zip (scripts/seal-npm-release.mjs).
+ *      whose compiled appZips sha256 equals each platform package's zip (scripts/seal-npm-release.mjs);
+ *   4. #audit-shipped (scripts/audit-shipped.mjs --root --dist --gui): the root and platform-ui locks audit 0, the
+ *      built paradigm/sentinel dists inline no node_modules code, and no advisory (dev or not) names a package the
+ *      GUI bundle (gui-bundle.ts, inside @a-company/gnomon) inlines. Gnomon publishes before paradigm, so a dirty
+ *      tree is refused here first.
  *
  *   node scripts/gate-gnomon-publish.mjs        exit 0 = publishable; 1 = refused (every problem printed)
  */
@@ -24,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appVersionProblems } from '../packages/gnomon/scripts/app-version.mjs';
+import { shippedProblems } from './audit-shipped.mjs';
 import { gnomonVersionDrift, REPO } from './sync-gnomon-versions.mjs';
 
 // Apple silicon only in 8.0 (TD-2026-10-22-310); x64 is not published.
@@ -89,12 +94,15 @@ export async function gnomonDistProblems(root) {
   return problems;
 }
 
-/** Every reason not to publish (empty = publishable). */
-export async function gateProblems(root = REPO) {
+export const GATE_AUDIT_MODES = Object.freeze(['root', 'dist', 'gui']);
+
+/** Every reason not to publish (empty = publishable). `auditShipped(root)` is injected in tests. */
+export async function gateProblems(root = REPO, { auditShipped = (r) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES] }) } = {}) {
   const problems = gnomonVersionDrift(root).map((d) => `lockstep: ${path.relative(root, d.file)} ${d.field} is ${d.have ?? '(missing)'}, want ${d.want ?? '(absent)'}`);
   const requirement = await appRequirement();
   for (const arch of ARCHES) problems.push(...platformPackageProblems(path.join(root, 'packages', `gnomon-darwin-${arch}`), arch, requirement));
   problems.push(...(await gnomonDistProblems(root)));
+  problems.push(...auditShipped(root).map((p) => `audit-shipped: ${p}`));
   return problems;
 }
 
@@ -102,7 +110,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   gateProblems().then(
     (problems) => {
       if (problems.length === 0) {
-        process.stdout.write('gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; release dist pins them; versions in lockstep)\n');
+        process.stdout.write('gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; release dist pins them; versions in lockstep; audit-shipped clean)\n');
         return;
       }
       process.stderr.write(`gate-gnomon-publish: refused, nothing published\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);
