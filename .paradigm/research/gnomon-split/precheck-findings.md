@@ -73,3 +73,10 @@ Run against a clone of a-paradigm at `3cb593bea`; nothing in a-paradigm was writ
 - (d) `Symbols:` trailer on 20 of a 20-commit sample (1,559 of 1,581 non-merge commits overall).
 - (e) `.paradigm/.nav-reminded` appears nowhere in history.
 - Verification script: `scratchpad/verify4.py` (session-local). The clone is rebuilt from scratch in step 5, so nothing here is reused.
+
+## Step 1 done (freeze, by session a-paradigm-a5)
+
+- Freeze in place: a-paradigm origin/main == `3cb593bea`; the only open PR is #45, which touches nothing on the path list and stays Paradigm's.
+- #53 closed. Head `c0bf4af79984893b71499964d811191a65843153`. **Its base was `feat/gnomon`, not main** (merge-base `a674bddb7`), so its 12 patches were cut against an older Gnomon branch and may need `git am -3` plus hand fixes. Patches: `~/Backups/gnomon-split/patches/pr-53/`. Continues as a-gnomon T-2026-12-08-001.
+- #62 closed. Head `bedbd2d4dba11923c81e0c56d0dd75b297984e4e`, base main, merge-base `d9e2ff991`. 1 patch: `~/Backups/gnomon-split/patches/pr-62/`. Continues as a-gnomon T-2026-12-08-002.
+- Both branches are kept on origin; each patch folder holds a HEAD_SHA file.
