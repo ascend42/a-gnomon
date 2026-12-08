@@ -463,3 +463,5 @@ What the three changes do to the plan (to be worked into a revision):
 - **D1:** section 5.4's cost no longer applies after the flip. A secret scan becomes a gate before step 5's push is made public. npm provenance becomes possible later. Package metadata links will resolve.
 - **D2:** step 3 commits all untracked lore and decisions, Gnomon ones included, so they arrive in a-gnomon with history. The "G, untracked" row in section 3.2 goes away. "Pre-prepare some lore" is not yet specified.
 - **D5:** section 4.2's shim rows change. Needs a design for how `gnomon` is launched from a global paradigm install (npm does not link a dependency's bins), and an Aegis review inside the cut. Step 8's release carries security-reviewed code.
+
+**D11 (2026-12-08):** No secret scan. Gnomon's code has always been public in a-paradigm and on npm, and the records cover only the founder's own projects. The scan gate is dropped from D1 and from step 3. a-gnomon still goes public after the import.

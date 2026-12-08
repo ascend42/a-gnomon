@@ -8,7 +8,7 @@ project: "a-gnomon"
 # Options: web, backend, fullstack, api, cli, ml, mobile, game, embedded, devops, data, library, monorepo, custom
 # Set to 'auto' for auto-detection from project structure (resolved at init time)
 # See specs/disciplines.md for symbol interpretations per discipline
-discipline: backend
+discipline: monorepo
 # stack: auto     # framework preset (e.g., nextjs, fastapi, swift-ios) — auto-detected
 
 # Guidelines for AI agents working in this codebase
@@ -72,18 +72,15 @@ logging:
   # Map directory patterns to symbol types for logging
   # These are generic patterns - customize for your project structure
   symbol-mapping:
+    "packages/**": "#"
+    "apps/**": "#"
     "services/**": "#"
-    "routes/**": "#"
-    "api/**": "#"
-    "models/**": "#"
-    "lib/**": "#"
-    "utils/**": "#"
-    "core/**": "#"
+    "libs/**": "#"
+    "shared/**": "#"
+    "tools/**": "#"
     "config/**": "#"
     "middleware/**": "^"
     "auth/**": "^"
-    "guards/**": "^"
-    "policies/**": "^"
     "events/**": "!"
     "handlers/**": "!"
     "listeners/**": "!"
@@ -109,11 +106,9 @@ probe:
 # Where .purpose files should exist
 # Customize these patterns for your project structure
 purpose-required:
-  - pattern: "src/services/*"
+  - pattern: "packages/*"
     depth: 1
-  - pattern: "src/routes/*"
-    depth: 1
-  - pattern: "src/api/*"
+  - pattern: "apps/*"
     depth: 1
 
 # Custom symbols (extend the core set)
@@ -150,3 +145,7 @@ context:
   index-file: .index.yaml
   # Root documentation directory
   docs-path: docs/
+
+# Learning visibility: a-gnomon goes public after the history import (ruling D1)
+learning:
+  visibility: public

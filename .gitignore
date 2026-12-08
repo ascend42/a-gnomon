@@ -4,3 +4,20 @@ dist/
 *.log
 .env
 .env.*
+
+# Paradigm runtime data (same as a-paradigm; tasks stay out of git per ruling D4)
+.paradigm/model-cache.json
+.paradigm/orchestrations/
+.paradigm/tasks/
+.paradigm/assessments/
+.paradigm/team-state.yaml
+.paradigm/handoffs/
+.paradigm/session-breadcrumbs.json
+.paradigm/session-checkpoint.json
+.paradigm/aspect-graph.db
+.paradigm/cache/
+.paradigm/.metrics-salt
+.paradigm/university/.metrics/
+.paradigm/sentinel/
+**/.paradigm/sentinel/
+.paradigm/backups/

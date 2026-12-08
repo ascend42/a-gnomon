@@ -1,0 +1,44 @@
+id: L-2026-12-08-ascend-192925-001
+type: agent-session
+timestamp: '2026-12-08T19:29:25.763Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split: pre-step-1 checks recorded, carried PRs as tasks, config and memory prepared'
+summary: 'First working session in a-gnomon. The a-paradigm session (a-paradigm-a5) ran the shell checks Arky could not; their results are saved as precheck-findings.md. Founder ruling D11 (no secret scan) was confirmed directly by the founder; a pattern check on the step 3 PR (a-paradigm#179, 195 text files) found no secrets anyway. Open Gnomon PRs #53 and #62 became a-gnomon tasks T-2026-12-08-001/-002; the cleanup cadence is T-2026-12-08-003. config.yaml moved to the monorepo shape. 30 applicable memory files copied from the a-paradigm project. Arky is revising the cut plan for D1, D2, D5 and D11.'
+symbols_touched:
+  - '#gnomon'
+files_created:
+  - .paradigm/research/gnomon-split/precheck-findings.md
+files_modified:
+  - .paradigm/config.yaml
+decisions:
+  - id: D11
+    decision: No secret scan before a-gnomon goes public
+    rationale: 'Founder: Gnomon has never touched secrets or external services. A regex pass over PR #179''s diff found no token, key or connection-string matches.'
+  - id: carry-prs
+    decision: 'PRs #53 and #62 close on a-paradigm at the freeze and continue as a-gnomon tasks via git format-patch'
+    rationale: Paths are identical after the import, so patches apply; avoids merging Gnomon work into a-paradigm during the freeze.
+  - id: step3-scope
+    decision: Step 3 commits text research but not the 315 review screenshots (71 MB); work-log and tutorial stay untracked in a-paradigm (recommended, unruled)
+    rationale: Screenshots add bulk to public history; they are kept in the step 1 snapshot.
+learnings:
+  - 'Task ids are per repo: a-gnomon T-2026-12-08-001 (PR #53) and a-paradigm T-2026-12-08-001 (cleanup) collide in name. Prefix the repo when citing across repos.'
+  - 'paradigm doctor flags `learning` as an unrecognized config key, but `paradigm init` writes learning.visibility (packages/paradigm/src/commands/init.ts:791) and a-paradigm uses it. The schema in core/config-schema.ts is missing the key: a Paradigm bug.'
+  - Arky's plan assumed no open PRs; two open Gnomon PRs existed. The freeze check must list open PRs that touch the path list.
+verification:
+  status: partial
+  details:
+    doctor: one new warning (learning key, schema bug); pre-existing stale-references error for portal.yaml and MEMORY.md in CLAUDE.md
+    plan-revision: in progress with Arky
+tags:
+  - gnomon-split
+linked_tasks:
+  - T-2026-12-08-001
+  - T-2026-12-08-002
+  - T-2026-12-08-003
+git_context:
+  ref: b960092dd4996a3ec5b55b363119d257a4252e6e
+  branch: main
+  dirty: true
