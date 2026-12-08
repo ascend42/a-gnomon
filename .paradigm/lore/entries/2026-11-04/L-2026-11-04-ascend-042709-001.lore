@@ -1,0 +1,34 @@
+id: L-2026-11-04-ascend-042709-001
+type: milestone
+timestamp: '2026-11-04T04:27:09.841Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 8.1.1 release prepared; probe runs shipped; Gnomon CI green again
+summary: 'Merged #89 (GUI custody card + portable MCP configs; replaced #87 after a force-push was blocked; CI caught the #gui pin literal), #90 (classroom probe runs: human-confirmed, in-term, cross-lens; founder rulings: two probes clear the floor, one assessor may run both, nothing automated, classroom.reprobe ask|off), #91 (release 8.1.1, Paradigm only, Gnomon stays 8.1.0 until the kernel-custody migration is validated) and #92 (Gnomon CI green for the first time since 2026-10-23: lazy win32 empty-hooks dir, POSIX-only tests marked, path.posix in darwin SBPL builders, macos-14 to macos-15 with injected-floor tests, P12 evidence). Release checks from a fresh worktree found a fresh-clone build break (platform-ui deps) and 7 moderate advisories (glob 13 / minimatch 10). Fixed with glob ^14.0.3 in paradigm, portal-core 3.5.1 and purpose-core 3.7.1; a fresh install audits at 0. The founder publishes purpose-core, then portal-core, then paradigm.'
+symbols_touched:
+  - '#probe-runs'
+  - '#release'
+  - '#gnomon-ci'
+  - '#loop-git'
+  - '#mcp-config'
+  - '#gui'
+commit: 18ee5323
+learnings:
+  - 'Release verification from a fresh worktree catches what a long-lived checkout hides: an uninstalled non-workspace package (platform-ui) and new npm advisories.'
+  - Gnomon CI had been red for 11 days from tests merged without platform markers; a read-only triage that classifies each failure by cause found the one real bug among 15.
+verification:
+  status: pass
+  details:
+    gnomon-ci: 'all green on #92'
+    fresh-install-audit: 0 vulnerabilities
+linked_tasks:
+  - T-2026-11-04-002
+  - T-2026-11-04-003
+  - T-2026-11-04-004
+  - T-2026-10-31-001
+git_context:
+  ref: 04ac1d12a30375dd8aa67505115c26310bae8696
+  branch: fix/gui-custody-and-mcp-portability
+  dirty: true

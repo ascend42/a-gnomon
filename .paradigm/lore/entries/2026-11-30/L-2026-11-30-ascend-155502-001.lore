@@ -1,0 +1,46 @@
+id: L-2026-11-30-ascend-155502-001
+type: agent-session
+timestamp: '2026-11-30T15:55:02.117Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Test pipeline speed-up built (PR #164 merged to feat/test-pipeline)'
+summary: |-
+  Measured first (Probe, `.paradigm/research/test-time/probe-report.md`): the test count was not the cost. Real-Chrome tests were. They ran by default locally (73% of local time) and one Chrome job set the CI critical path. Also found: a duplicate build, a 6-of-5 macOS queue, ci.yml off since Feb, and two test bugs behind 3 random reds.
+
+  Built per TD-2026-11-30-757:
+  - path-filtered Chrome/P12, with no nightly;
+  - board jobs sharded three ways;
+  - duplicate build dropped;
+  - at most 5 macOS jobs;
+  - perf falsifiers off in CI;
+  - local Chrome opt-in (`test:browser`, 3 workers);
+  - paradigm CI back on.
+
+  Fixed:
+  - G-GUI-12, a token starting with '-' passed to `node -e`;
+  - the mod-host I1 silent 61 s wait;
+  - GNU grep rejecting the compliance-roster pattern, so compliance never ran on Linux.
+
+  Aegis found a mod restart-cap gap: medium severity, filed as T-2026-11-30-004.
+
+  Measured: local default run about 2¼ min (was 12½); board shards 8 and 6 min (was 17.8); macOS P12 at 13.5 min is the GUI bound.
+
+  Lesson: macOS runner queueing is account-wide. A 19 min wait on this run was not our compute.
+symbols_touched:
+  - '#gnomon-ci'
+  - '#test-browser'
+  - '#test-perf'
+  - '#paradigm-hooks'
+tags:
+  - ci
+  - testing
+  - performance
+linked_tasks:
+  - T-2026-11-30-003
+  - T-2026-11-30-004
+git_context:
+  ref: 011817dac849245d59698499d9e0851d10adf800
+  branch: main
+  dirty: true

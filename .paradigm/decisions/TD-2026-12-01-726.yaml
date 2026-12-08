@@ -1,0 +1,39 @@
+id: TD-2026-12-01-726
+timestamp: '2026-12-01T14:02:44.690Z'
+title: 'Taint arc ships in 8.2.4, on PR #172'
+decision: >-
+  The founder ruled: "do everything on this version, no more waiting until 8.2.5". Arky's whole taint-arc plan
+  (gnomon-taint/arky-plan.md, C0–C9, rewind included) goes into 8.2.4 on feat/gnomon-8.2.4-fixes, and PR #172 stays open
+  until it lands. Arky's recommended defaults stand:
+
+  - a reset rides the cached unlock;
+
+  - tool requests are held while the prompt waits;
+
+  - rewind lands before the intake's message;
+
+  - marking an MCP server local-only takes fresh presence, and http/sse servers can never be marked;
+
+  - highlights don't block Restart;
+
+  - voice may answer Continue only;
+
+  - the checkpoint is not mirrored into Paradigm's store;
+
+  - the old session stops after a reset.
+
+  First-party means Paradigm only. D4 (no-network Bash plus file taint) is still open.
+rationale: The founder wants the protections in the release now rather than in a follow-up version.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: arky
+    role: agent
+    stance: supported
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - taint
+  - release-scope

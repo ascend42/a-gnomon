@@ -1,0 +1,72 @@
+id: L-2026-11-24-ascend-171100-001
+type: milestone
+timestamp: '2026-11-24T17:11:00.538Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dimensions S1.3: the mod and the GUI data path merged, after reviews that ran the code found what reading could not'
+summary: 'PRs #113 (GUI pure modules) and #114 (the gnomon.dimension mod, dim replay and dim stats) merged into feat/gnomon-dimensions on green CI. A human on the GUI with a gesture stamp can now write dimension rows through the kernel on real sockets; every other caller is refused. Nothing is reachable from the shipped app yet.'
+symbols_touched:
+  - '#dimension-mod'
+  - '#dim-cli'
+  - '#gui-dim-map'
+  - '#gui-dim-store'
+  - '#gui-dim-live'
+  - '#gui-dim-undo'
+  - '#gui-dim-clipboard'
+  - '#gui-gesture'
+  - '#gui-mod-command'
+learnings:
+  - 'Fuzz a pure module with random valid inputs before wiring it: four defects appeared that 80 hand-written tests did not hold'
+  - An index beside a log must be healed from the log on every cold start; never fold only to where the index says the log ends
+  - Size-check untrusted input before any validator whose cost grows faster than its input
+  - An exemption in a guard test must name an exact path
+  - 'Treat a failed append as unknown, not as not-written: the row may be committed'
+verification:
+  status: pass
+  details:
+    ci: '8 of 8 on PR #113 and on PR #114 (one infrastructure re-run)'
+    merged-combination: contracts 726 passed; nine kernel, mod and relay test files 129 passed after a rebuild
+    not-run: full gnomon and GUI suites on the merged combination; nothing rendered in the app
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - mod
+  - gui
+  - fuzz
+  - review
+body: |-
+  The mod (PR #114), built in a worktree on top of the kernel pass:
+  - Commands dim.open, dim.attach, dim.op, dim.close; one apply(ops, actor); closed-shape args; no view; tools dim-view and dim-draw declared and always refusing until S1.4.
+  - It carries a generated, committed copy of the contracts validator (dim-shape.mjs), rebuilt and byte-compared by a test on every OS.
+  - Aegis found two mediums by reading. M1: a cold open folded only to the index's last seq, so a crash after an append left the mod stale for good; a closed board accepted ops with no reopen and a poisoned keyframe was then trusted. Fixed by folding to the log head and healing the index. M2: the contracts' secret scan is quadratic in a node's free strings and ran before any size check; the mod now size-checks ops first. The cap inside contracts waits for S1.4 (it needs a rebuild and repin).
+  - The builder confirmed the host can commit a row and still report an error (a failure after commit, or a lost reply), so a failed append now drops the in-memory fold.
+  - The builder loosened a contracts guard test to exempt the generated file. Aegis accepted it only as an exact path; it had matched the file name anywhere.
+  - Product limits found: one row holds 4,096 values while the contract allows 4,096 points, so a long stroke could never be saved; the host allows 20 appends per second per mod, not per caller.
+  - Filed T-2026-11-24-007: a refused mod stage leaves a pinned directory behind.
+
+  The GUI modules (PR #113): dim-map, dim-store, dim-live, dim-undo, dim-clipboard, gesture, mod-command. Three reviews:
+  - Probe fuzzed them. Held: a render yields zero ops over 700 random states; the store's scrubs match a fold from zero; the live controller never double-sends over 800 random event sequences. Confirmed by running: a stroke with off-origin points jumps when dragged and recoloured at once; an undo entry is lost when its own send fails; one permanently invalid undo blocks all older ones; a row landing before its ack is applied twice in the view.
+  - Aegis, by reading: the dash failed open (any class that was not agent or unknown drew solid); the 513th dimension would hide the open board; a null stamp was accepted optimistically.
+  - Mika, reading and running the pure functions: undo while an edit is still saving removes the wrong mark; a refused edit did not ask for a redraw; the list had no time; the map and the S1.1 board disagree on diamonds and arrowheads. She stated plainly that nothing rendered, so the visual verdict belongs to the next passes.
+  - 19 fixes, each with a test. The fix-batch fuzz found one more: a mark placed beside equal order keys did not converge in one diff.
+
+  Process:
+  - A usage limit stopped three agents at once just before it reset; all resumed with their work intact through SendMessage.
+  - Two CI jobs failed because GitHub never assigned a macOS runner; re-run, not code.
+  - The UI gate flagged pure modules. Neither the builder nor the orchestrator may write a waiver; Mika reviewed what the modules decide about paint and words, and wrote the review herself.
+  - Conditions binding the next passes are in .paradigm/research/gnomon-canvas/s1.3-p3b-p4-conditions.md.
+linked_tasks:
+  - T-2026-11-24-001
+  - T-2026-11-24-007
+linked_commits:
+  - 28e91e36
+  - 6a9bb50a
+  - 2b04a6be
+  - 7ea2086c
+git_context:
+  ref: 6a9bb50a80538c42bf9c43bccebe14af45769b52
+  branch: feat/gnomon-dims-s1.3-p3b
+  dirty: true

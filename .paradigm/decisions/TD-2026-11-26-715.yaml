@@ -1,0 +1,31 @@
+id: TD-2026-11-26-715
+timestamp: '2026-11-26T15:54:07.726Z'
+title: Agents may edit any mark on a board, not only their own; every agent change must be easy to undo
+decision: >-
+  Founder, 2026-11-26: an agent with "may draw" on a board may update, move, restyle and delete any mark, including the
+  person's and other agents' marks. This replaces the owner-only rule (`not-owner` in the shared validator) held since
+  the S1 build plan. In exchange, undoing an agent's changes must be easy (a miscommunication is fixed in one step), and
+  who changed what stays visible. Built as its own pass after S1.4 P3 merges, designed by Arky, ruled by Aegis, with
+  Luna on how an edited mark and the undo show.
+rationale: >-
+  The board is for collaborating: the agent should be able to tidy, restructure and correct, not only add beside. The
+  protection moves from "cannot touch" to "everything an agent changes is attributed and reversible".
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Owner-only edits (the S1 rule)
+    rejected_because: Too restrictive for collaboration; the founder wants agents to edit anything.
+  - option: A second opt-in grant ('may change my marks'), off by default
+    rejected_because: The founder wants edit-anything as the normal behaviour, made safe by undo rather than by a second switch.
+status: active
+tags:
+  - gnomon
+  - dimensions
+  - s1.4
+  - agents-edit
+  - undo

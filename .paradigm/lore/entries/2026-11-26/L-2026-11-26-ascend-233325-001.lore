@@ -1,0 +1,38 @@
+id: L-2026-11-26-ascend-233325-001
+type: milestone
+timestamp: '2026-11-26T23:33:25.980Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'S1.4 edit-anything mod side and live board GUI merged into feat/gnomon-dimensions (PRs #132-#136)'
+summary: |-
+  Merged on 2026-11-26, each after review gates and 9/9 CI:
+  - #132 P4a: an agent's hand on the board.
+  - #133 E1: attribution, change-sets, pinned undo, dim.undo and dim.seen, per-id foreign budgets.
+  - #134 P4b-4: the board leaf keeps held words when too short.
+  - #135 E2: the agent dim-undo tool, symmetric, named-from-view, charged before the append.
+  - #136 S1.4 P4b: the GUI is live for agents (draw key, senders, hash point per turn on the person's next press, arrival and removed lines, tail).
+  Findings:
+  - The "eight big boards don't cold-open" residual was a test-harness frame-cap hang (T-2026-11-26-003).
+  - Aegis rejected a gesture exemption for read commands, because dim.check marks presence for the pins.
+  - Two flakes were test bugs: the too-short double speak, and a whole-tree scan timeout.
+  - The hands-foot +k menu is a hard gate before P5 (T-2026-11-26-004).
+  Next: E3, the Dimensions list pass with the hands menu, P5, then the final PR to main.
+symbols_touched:
+  - '#dimension-mod'
+  - '#gui-dim-session'
+  - '#gui-board'
+  - '#contract-dim-shape'
+  - '#contract-content-palette'
+tags:
+  - gnomon
+  - dimensions
+  - s1.4
+linked_tasks:
+  - T-2026-11-26-003
+  - T-2026-11-26-004
+git_context:
+  ref: e3cc9e5f63bde771a1ba09af7c2f466a79c1bcb6
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

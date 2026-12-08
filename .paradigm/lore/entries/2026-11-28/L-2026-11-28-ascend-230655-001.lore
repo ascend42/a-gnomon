@@ -1,0 +1,47 @@
+id: L-2026-11-28-ascend-230655-001
+type: agent-session
+timestamp: '2026-11-28T23:06:55.398Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: mod MCP relay merged (PR #150); neurons can write its vault'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes with 10/10 CI at 8769f065. Aegis approved over 3 rounds and Mika approved the wording.
+
+  What it does:
+  - On darwin, every mod server runs under mod-mcp v1, behind an SDK relay.
+  - Session SBPL v10 closes the pre-existing nested-repo git escape, T-2026-11-28-008.
+  - Override store v3 pins write roots.
+  - Neurons 1.2.0 is repinned.
+  - On win32 there is no relay. Plain servers keep stdio, the cards pin nothing, and extended servers are refused with sandbox-unavailable.
+
+  CI lessons:
+  - The SBPL golden must neutralise host realpaths of launcher constants (lsregister Versions/A, Ubuntu /bin → /usr/bin).
+  - The write-root validator first refused every Windows path, which would have broken neurons setup on win32.
+  - POSIX-only tests are gated darwin,linux, with a real win32 sibling test.
+  - board-app.test.ts is flaky under load (T-2026-11-28-009): two different tests failed, then it passed on rerun.
+
+  Still open before release:
+  - the a-neurons Vault.abs fix, T-2026-11-28-005;
+  - a release-gate probe with the real constellation and neurons servers;
+  - the founder's unplugged-drive check from Mika.
+symbols_touched:
+  - '#mod-mcp-relay'
+  - '#mod-mcp-sandbox'
+  - '#mcp-write-roots'
+  - '#neurons-mod'
+  - '#session-sandbox'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - security
+linked_tasks:
+  - T-2026-11-28-004
+  - T-2026-11-28-005
+  - T-2026-11-28-008
+  - T-2026-11-28-009
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

@@ -1,0 +1,29 @@
+id: TD-2026-11-26-241
+timestamp: '2026-11-26T15:57:09.126Z'
+title: >-
+  Boards are collaborative on every side: human x human, human x agent, agent x agent, with people able to watch and
+  supervise
+decision: >-
+  Founder, 2026-11-26, widening TD-2026-11-26-715: the board is a collaborative tool between any hands. Every hand may
+  edit any mark; every change is attributed and reversible. Agents (for example Mika and Luna) will collaborate on a
+  board together while people watch and supervise changes as they land. The edit and undo model is therefore symmetric
+  across hands, and supervision (live changes by hand, a running history, stepping back, stopping or reversing one
+  hand's work) is a first-class mode the log and fold must support without a later format change.
+rationale: >-
+  The vision (gnomon-canvas-vision.md) is a shared surface where people and agents work out ideas together; owner-only
+  edits and person-only undo fit a tool, not a collaboration space.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+status: active
+tags:
+  - gnomon
+  - dimensions
+  - collaboration
+  - supervision
+  - agents-edit
+  - undo

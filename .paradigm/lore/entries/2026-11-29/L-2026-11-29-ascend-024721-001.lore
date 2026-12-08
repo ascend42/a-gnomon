@@ -1,0 +1,42 @@
+id: L-2026-11-29-ascend-024721-001
+type: agent-session
+timestamp: '2026-11-29T02:47:21.213Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: GUI follow-ups merged (PR #152); every Gnomon fix is in'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes with 10/10 CI. Mika approved it and codified two records: components.menu.upward and zones.centre.chat_head_narrow.
+
+  What it changes:
+  - Real-Chrome runs keep their temp files in a marked folder and remove it. This fixes the scoped_dir and com.google.Chrome leak that helped fill the disk.
+  - board-app.test.ts is deterministic, waiting on signals instead of paints. It also fixed a real show-chat focus bug: a press during the 500 ms hold dropped focus to BODY.
+  - Night pile cards no longer show the card behind them. Both night and day goldens were re-taken; the ~18 px foot shift is the designed fixed count slot, not a bug.
+  - One upMenu component, with arrow-key movement in the notices menu.
+  - At 1024 the chat head shows the project as a swatch only, with no stray separator.
+  - The relay stderr drain now keeps up with a spamming server; it failed on the CI Mac.
+
+  Lessons:
+  - Builders hit the 100-turn limit three times on this pass. Keep GUI batches to two or three items.
+  - The disk ran out more than once. Remove worktrees at merge and clear Chrome temp files.
+symbols_touched:
+  - '#gui-chrome-temp'
+  - '#gui-stack-pile'
+  - '#gui-up-menu'
+  - '#gui-chat-head-fit'
+  - '#mod-mcp-relay'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - gui
+linked_tasks:
+  - T-2026-11-27-007
+  - T-2026-11-28-009
+  - T-2026-11-27-003
+  - T-2026-11-27-004
+  - T-2026-11-28-007
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

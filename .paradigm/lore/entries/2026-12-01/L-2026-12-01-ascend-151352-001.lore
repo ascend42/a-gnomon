@@ -1,0 +1,27 @@
+id: L-2026-12-01-ascend-151352-001
+type: incident
+timestamp: '2026-12-01T15:13:52.270Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Probe p-guard-sbpl killed ~270 of the founder's app processes
+summary: 'The first version of p-guard-sbpl step 7b swept for processes denied a marker file, using sandbox_check, and SIGKILLed every match. App-sandboxed Mac apps, helpers and XPC services also deny that path, so about 270 user processes were killed (count 656 → 388). launchd restarted most of them (count back to 640). Main apps were checked and are running: Finder, Dock, Chrome, Claude, Slack. The builder fixed the probe: a match must be denied the marker AND allowed a control file, and the probe kills only the pid it started. The broken version was never committed.'
+symbols_touched:
+  - '#net-guard'
+errors_encountered:
+  - description: Process sweep killed processes it did not spawn
+    resolution: Marker-plus-control check and kill only self-spawned pids. The D2 sweep must also check the ppid chain or start time. Builder briefs must forbid killing any process the probe or kernel didn't spawn.
+learnings:
+  - Never let a probe or kernel sweep signal a process it cannot positively attribute to its own spawn.
+  - macOS 15.6 hides other processes' env even for the same uid; env-marker sweeps need another attribution method.
+tags:
+  - gnomon
+  - 8.2.4
+  - incident
+  - probe
+  - d4
+git_context:
+  ref: 944d998e49129a08542ce4fb25ee2d289ebd01ff
+  branch: main
+  dirty: true

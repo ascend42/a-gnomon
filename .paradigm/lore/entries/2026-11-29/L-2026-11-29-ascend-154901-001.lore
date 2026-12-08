@@ -1,0 +1,35 @@
+id: L-2026-11-29-ascend-154901-001
+type: agent-session
+timestamp: '2026-11-29T15:49:01.800Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.2 published; post-release PR #156 merged (lock, checksums, release-build pruning)'
+summary: |-
+  The founder published 8.2.2 (paradigm, gnomon, gnomon-darwin-arm64), all `latest`. A fresh install audits at 0 vulnerabilities, and the kernel inside the app is 8.2.2 at 60f33986, notarized and stapled.
+
+  The first notarize run failed with ENOSPC. Old 8.0.0 and 8.1.0 zips, plus temp dirs leaked by failed runs, were holding the space.
+
+  The founder's rule now: release builds keep only the current and the exact previous build. Post-release PR #156 merged as 75b731be with 13/13 CI. It includes:
+  - the platform lock re-resolved to the published 8.2.2;
+  - the signed checksums;
+  - E2E_VERSION 8.2.2;
+  - release-darwin step 11, which prunes by semver per arch after success;
+  - temp-dirs.mjs, which removes each script's exact temp dirs on exit, failure and signals. That fixes the leak where `fail()` called `process.exit` and skipped `finally`.
+
+  Note: the app's Info.plist still says 8.0.0. That is cosmetic, already on the backlog (T-2026-11-24-004 #16), and the release check reads the kernel version.
+symbols_touched:
+  - '#release-darwin'
+  - '#release-temp-dirs'
+  - '#gnomon-npm-packaging'
+tags:
+  - gnomon
+  - release
+  - 8.2.2
+linked_tasks:
+  - T-2026-11-29-004
+git_context:
+  ref: 75b731be50d891e64361c54f5713556146f6ea99
+  branch: main
+  dirty: true

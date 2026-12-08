@@ -1,0 +1,42 @@
+id: L-2026-11-29-ascend-001044-001
+type: agent-session
+timestamp: '2026-11-29T00:10:44.156Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes companions: neurons vault containment (a-neurons) and constellation fail-fast (a-constellation)'
+summary: |-
+  Done in companion repos for the 8.2 mod-relay release.
+
+  **a-neurons `fix/vault-containment` (0.1.1, PR opened).** Aegis approved after 3 rounds. It covers:
+  - `Vault.abs` containment, plus a real `artifact_write` kind escape;
+  - git-free ingest with a bounded in-process git reader (index-loop, ReDoS and FIFO hangs found and fixed);
+  - the auto-pull holds back dot paths, symlinks and invisible-character names, and `neurons sync` asks first;
+  - `skill_install` saves only under the sandbox, with a CLI install that previews;
+  - honest git, search, cancel and commit-failure results.
+
+  **a-constellation PR #4 (0.1.1).** Autostart fails fast inside a sandbox instead of a 60 s hang, and `openBrowser` catches the sync spawn throw.
+
+  **The real-server probe** at 07a92289 passed the relay for both servers. It found the neurons model-cache EPERM, ignored cancel, false "Saved", the wrong pull message, constellation autostart, and dropped relay stderr; all fixed.
+
+  **Lessons:**
+  - A new parser of agent-controlled bytes needs its own hostile-input review: loops, regex blowup, FIFOs, size.
+  - A human approval prompt must escape remote-controlled names.
+  - The disk filled to 151 MB during gates; clean scratch installs as you go.
+symbols_touched:
+  - '#neurons-mod'
+  - '#mod-mcp-relay'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - neurons
+  - constellation
+  - security
+linked_tasks:
+  - T-2026-11-28-005
+  - T-2026-11-28-004
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

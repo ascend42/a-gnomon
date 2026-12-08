@@ -1,0 +1,38 @@
+id: L-2026-11-29-ascend-002528-001
+type: agent-session
+timestamp: '2026-11-29T00:25:28.624Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: kernel follow-ups merged (PR #151)'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes with 10/10 CI. Aegis approved with no Important findings; all four of his nits are in.
+  - Setup skip clears when the override or grant changes. Args with mixed quotes round-trip.
+  - One resume per hsid.
+  - On a natural leader exit the kernel reaps the process group, re-sending SIGKILL at each poll. Recorded in the existing tree/treeDetail fields, so no contract move.
+  - A mod reply too large to frame gets an error reply (new host code FRAME) instead of being dropped.
+  - Relay stderr is kept with redaction:
+    - launch env and arg values, URL userinfo, and redaction across a cut;
+    - the tail goes to a private relay-events.jsonl, not kernel.log;
+    - the full per-server log lives under <home>/logs, and live sessions' dirs are never pruned.
+  - T-2026-11-27-010 L-1 to L-3.
+  Lesson: the builder lost the commit instruction across resumes. Re-state the commit and push steps in every resume.
+symbols_touched:
+  - '#mod-mcp-relay'
+  - '#daemon-children'
+  - '#mod-host'
+  - '#mcp-setup'
+  - '#session-runner'
+tags:
+  - gnomon
+  - 8.2-fixes
+linked_tasks:
+  - T-2026-11-28-006
+  - T-2026-11-28-007
+  - T-2026-11-26-003
+  - T-2026-11-27-010
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

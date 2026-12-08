@@ -1,0 +1,37 @@
+id: L-2026-11-29-ascend-144927-001
+type: agent-session
+timestamp: '2026-11-29T14:49:27.450Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.2 merged to main (PR #147)'
+summary: |-
+  The founder said "merge it". PR #147 (feat/gnomon-8.2-fixes → main) was admin-merged as 60f33986 with 13/13 CI. Main is now at 8.2.2.
+
+  It contains PRs #148 to #155:
+  - mod setup from Claude Code config;
+  - removing a session from the sidebar;
+  - the mod-MCP relay sandbox with session SBPL v10;
+  - kernel follow-ups;
+  - GUI follow-ups;
+  - the relay env marker with PATH filter;
+  - release commit 8.2.2;
+  - the board select race fix.
+
+  Companion repos were merged too: a-neurons #3 (0.1.1) and a-constellation #4 and #5.
+
+  Next: the founder publishes from the main checkout: build, release-darwin --notarize, seal, publish:gnomon, approve staged, paradigm publish. Then a post-release PR for the lock refresh, checksums and E2E_VERSION 8.2.2, plus a fresh-install audit.
+symbols_touched:
+  - '#release'
+  - '#mod-mcp-relay'
+  - '#session-names'
+  - '#mcp-setup'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - release
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

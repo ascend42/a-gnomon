@@ -1,0 +1,34 @@
+id: TD-2026-12-01-734
+timestamp: '2026-12-01T14:35:02.235Z'
+title: 'D4 ships in 8.2.4: no-network Bash in tainted sessions, file taint, friction offsets'
+decision: >-
+  The founder ruled: "yes include D4 in 8.2.4 too". Aegis's D4 is in 8.2.4:
+
+  - Bash in a tainted session runs with no network. A network command offers "run with network" on its card.
+
+  - Files written under taint carry taint (cause inherited-file) into later sessions until the human reviews them.
+  Review retires the mark at cached class.
+
+  - In return, tainted sessions get auto-work (Tier A) and the Paradigm read-op pass back.
+
+
+  The mechanism must be redesigned. Probe P-B1 showed that nested sandbox-exec is refused on macOS, so the kernel can't
+  wrap single commands in a no-network profile. Arky and Aegis to design a mechanism, for example a kernel egress proxy
+  that allows only the model API while the session is tainted.
+rationale: >-
+  The founder wants all of the taint protections in this release. No-network Bash cuts the exfiltration leg, which makes
+  it safe to give back the auto-passes that tainting takes away.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: supported
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - taint
+  - d4
+  - sandbox

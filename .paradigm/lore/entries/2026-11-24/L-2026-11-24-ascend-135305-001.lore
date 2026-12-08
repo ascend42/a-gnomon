@@ -1,0 +1,56 @@
+id: L-2026-11-24-ascend-135305-001
+type: milestone
+timestamp: '2026-11-24T13:53:05.443Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: The embedded GUI leaves the agent client and Paradigm's bundles; S1.3 planned and ruled on
+summary: 'PR #111 merged into feat/gnomon-dimensions with all CI jobs green. The Gnomon agent client went from 6,629,187 to 353,541 bytes and the Paradigm npm package from 26.4 MB to 9.8 MB unpacked, by a module-boundary change with no behaviour change. The S1.3 build-ready draft with Aegis''s rulings is filed.'
+symbols_touched:
+  - '#gnomon-ts-client'
+  - '#contract-dim-shape'
+  - '#sentinel-assets-copy'
+  - '#dimension-mod'
+  - '#mod-host'
+learnings:
+  - Verify an audit's cause with a build metafile before applying its fix; it named half the import paths
+  - Measure before-numbers from a fresh build, not from whatever dist is on disk
+  - Barrel imports are the usual way a small client drags in a daemon
+verification:
+  status: pass
+  details:
+    ci: 'all jobs green on PR #111'
+    not-run: full paradigm suite; gnomon test:perf output not captured
+tags:
+  - gnomon
+  - performance
+  - bundle-size
+  - dimensions
+  - s1.3
+body: |-
+  Performance (third package of the 2026-11-24 audit):
+  - The agent entry imported two CLI helpers and a lifecycle barrel that reached the daemon, WebEndpoint and the base64 GUI bundle. It now imports leaf modules (cli/kernel-pin.ts, cli/home-trust.ts, lifecycle/home.js, lifecycle/endpoint.js, socket/client.js).
+  - The audit named two of the four paths and its sizes came from a stale build. The builder verified with an esbuild metafile first; the audit's fix alone would have left the GUI in.
+  - agent-entry-fence.test.ts walks the import closure and checks the built file; restoring the old import fails it with the chain printed.
+  - foldDimRow's quadratic cost is documented and pinned by counted Map/Set copies, not changed. A scrub must use foldDim from a kept state. The test pins the count exactly, so a cheaper foldDimRow must update test and comment together.
+  - The Sentinel UI source map no longer ships; prepack refuses to pack a .map.
+
+  S1.3 design:
+  - Arky's draft is four passes: kernel, mod and CLI, GUI data path, leaf in the app. No contract id moves.
+  - Findings: a mod command cannot write today (effects come from tools); tool names cannot contain underscores (dim-view, dim-draw); rename has no carrier in dim-shape:v1; a top-level gesture param would move both ids.
+  - Aegis accepted A1-A7 with conditions. The term is gesture stamp, never proof: it proves nothing about a human. Lifting the GUI refusal and the read cap land in one commit. Writes need a human on the GUI and a first-party mod. A render must never fire an edit. Client repo and __proto__ keys could reach host-composed args today; fixed in P1.
+  - Founder defaults recorded as T-2026-11-24-006.
+linked_tasks:
+  - T-2026-11-24-004
+  - T-2026-11-24-006
+linked_commits:
+  - 2cb5e0ee
+  - 6799c533
+  - fe386558
+  - 37cd8be3
+  - 6e30952a
+git_context:
+  ref: 26de2246a9edcbbfd7cc7f7a1e88712d2e7fd540
+  branch: perf/agent-entry
+  dirty: true

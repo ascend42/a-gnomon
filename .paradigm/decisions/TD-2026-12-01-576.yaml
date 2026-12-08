@@ -1,0 +1,24 @@
+id: TD-2026-12-01-576
+timestamp: '2026-12-01T18:19:25.484Z'
+title: 'Mod relay network: credential-granted mods may reach their credential''s host'
+decision: >-
+  Under Aegis 824 M1, a relayed mod server with no egress grant has no network. Exception, ruled by the founder: a mod
+  with a credential grant may reach that credential's host, ssh included, without a network grant. The route is the mod
+  EgressProxy allowing CONNECT only to the credential's host and port. For ssh, git uses a ProxyCommand through that
+  proxy. No other host is reachable. Constellation's localhost app link is handled by declaring its loopback port in its
+  manifest.
+rationale: This keeps Neurons' git push working without reopening general network for mods.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: neutral
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - mods
+  - sandbox
+  - egress

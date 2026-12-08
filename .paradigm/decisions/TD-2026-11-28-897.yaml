@@ -1,0 +1,35 @@
+id: TD-2026-11-28-897
+timestamp: '2026-11-28T08:08:43.132Z'
+title: >-
+  8.2 fixes: session-hide clientApiId move approved; setup goes straight to the card; stop-and-remove for live sessions;
+  the match field is deferred
+decision: >-
+  1) The founder signs off ONE clientApiId move for item 2 (`request.session.hide` / `session.hidden`); item 1 moves no
+  contract id. 2) "Set up from your Claude Code config" goes straight to the grouped approval card, with "Review first"
+  (the pre-filled form) one press away. 3) A running session is not hidden on its own: the sidebar offers "Stop and
+  remove". 4) The optional manifest `match` field is deferred. Matching is by server name, then by command, so there is
+  no first-party repin and no Update card.
+rationale: >-
+  The founder's answers of 2026-11-28 to Arky's design (`.paradigm/research/gnomon-8.2-fixes/items-1-2-design.md`). All
+  four are the recommended options, in line with TD-2026-11-28-518 (detect and propose, one press, the trust model
+  unchanged).
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: architect
+    role: agent
+    stance: supported
+  - id: orchestrator
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#mcp-setup'
+  - '#mods-admin'
+  - '#session-names'
+  - '#client-api'
+status: active
+tags:
+  - gnomon
+  - 8.2-fixes
+  - contract

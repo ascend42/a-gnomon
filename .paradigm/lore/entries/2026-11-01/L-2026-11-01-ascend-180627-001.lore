@@ -1,0 +1,57 @@
+id: L-2026-11-01-ascend-180627-001
+type: agent-session
+timestamp: '2026-11-01T18:06:27.058Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Key custody S1–S2 merged; boot model-load freeze and kernel cert refusal fixed
+summary: 'Helper 1.11.x (caller check, kernel cert, anchor, click key) and the kernel cert, log anchor, kernel-pub seal and migration card (S2) are merged after repeated Aegis reviews. The founder''s first launch found two bugs, both fixed in #86. First, every boot ran a live tool-call generation against Ollama, which loaded a 6 GB model and froze a 16 GB Mac; the tool check is now lazy and cached by fingerprint. Second, the helper looked for the stamp section GNOMON_STAMP, but postject prefixes "__", so every kernel cert was refused.'
+symbols_touched:
+  - '#gnomon-helper'
+  - '#kernel-custody'
+  - '#log-anchor'
+  - '#kernel-sea'
+  - '#local-runner'
+  - '#gnomon-gui'
+decisions:
+  - id: s2-h3-option-b
+    decision: Narrowing-only rows (pure revokes; strictness raise and rule-disabled extension decided per row against current state) are trusted from any chain key; the daemon never refuses to start when certless
+    rationale: Founder priority is no stoppages; narrowing rows can only tighten
+  - id: dev-helper-identity
+    decision: Dev helper is a separate identity gnomon.helper.dev with keychain group SW4BMQ8PNL.gnomon.dev and its own App ID/profile
+    rationale: 'Aegis S1 H1: a shared identity would let a home-built dev kernel obtain production keys'
+errors_encountered:
+  - description: Daemon start probed Ollama with a live chat completion, loading the model and freezing the Mac
+    resolution: Boot probes metadata only; T1 runs lazily at first local session and is cached by fingerprint (#86)
+  - description: 'Helper refused every kernel cert: it looked for section GNOMON_STAMP, but postject writes __GNOMON_STAMP'
+    resolution: Helper 1.11.2 reads __GNOMON_STAMP; the refusal reason is now in status (#86)
+  - description: CI flagged gui-bundle.ts as stale, then a wrong hash from the agent worktree
+    resolution: Re-embedded with a worktree-local contracts symlink; recorded in dev gotchas memory
+  - description: macos-14 jobs cancelled by a GitHub runner brownout
+    resolution: Not code; T-2026-10-31-001 filed to migrate before 2026-11-02
+learnings:
+  - Probe a running user's machine state (ps, vm_stat, the kernel.db rows) before guessing at perf complaints
+  - Any boot-time call to a model endpoint must be metadata-only
+  - postject prefixes Mach-O section names with __
+verification:
+  status: partial
+  details:
+    ci: green except known Windows 15 and the macos-14 brownout
+    founder_signed_run: pending
+tags:
+  - gnomon
+  - custody
+  - parity
+linked_tasks:
+  - T-2026-10-31-001
+linked_commits:
+  - c219b86a
+  - f2fc73d4
+  - '96184e63'
+  - eeb1b4e8
+  - 2a382e14
+git_context:
+  ref: 2a382e143bd9f566046b44de2d3ad72beef07a18
+  branch: main
+  dirty: true

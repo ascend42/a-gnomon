@@ -1,0 +1,33 @@
+id: L-2026-11-28-ascend-081530-001
+type: incident
+timestamp: '2026-11-28T08:15:30.970Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Release 8.2.0 shipped a stale Gnomon.app; 8.2.1 fixed it and added app-version gates
+summary: |-
+  On 2026-11-27/28 the Gnomon dimensions arc was released to npm.
+  - 8.2.0's @a-company/gnomon-darwin-arm64 carried the Oct 24 Gnomon.app.zip (app 8.0.0), so `gnomon` refused to update: "the unpacked Gnomon.app is 8.0.0, not 8.2.0".
+  - Root cause: `release-darwin.mjs --notarize` failed at notarization with HTTP 403. An Apple Developer agreement had expired, so no new zip was made. The old, genuinely notarized 8.0.0 zip stayed in the platform package, and the seal and the publish gate passed it, because they checked signing and notarization but never the version.
+  - Fix (8.2.1, PR #145): a new #app-version check makes the app's kernel package.json and build-id.json equal the release version in the publish gate, the seal and release-darwin. A failed release now prints a RELEASE FAILED banner naming the stale zip.
+  - The founder accepted the Apple agreement, re-ran the release, published 8.2.1, and deprecated the three 8.2.0 packages.
+  - Follow-up: a fresh `npm ci` on main fails ("Invalid Version") while the lock holds the versionless platform placeholder. It is fixed by the post-release lock refresh (#146), which must land right after every gnomon publish.
+symbols_touched:
+  - '#gnomon-npm-packaging'
+  - '#app-version'
+learnings:
+  - 'A publish gate must check the artifact''s version, not only its signature: an old, valid artifact passes every signature check.'
+  - Apple notarization fails with HTTP 403 when a developer agreement expires; the Account Holder accepts it at developer.apple.com/account.
+  - The lock's versionless platform placeholder breaks a real `npm ci` even though `npm ci --dry-run` passes; land the post-release lock refresh immediately.
+tags:
+  - gnomon
+  - release
+  - incident
+  - '8.2'
+linked_tasks:
+  - T-2026-11-27-011
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

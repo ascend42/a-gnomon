@@ -1,0 +1,78 @@
+id: L-2026-11-25-ascend-171847-001
+type: milestone
+timestamp: '2026-11-25T17:18:47.080Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dimensions arc, 2026-11-25: S1.3 closed in review, S1.4 P0 and P1 merged, the bridge built, two design records; paused on the Fable limit'
+summary: 'After the regroup (TD-2026-11-25-236: no human testing until the end, PR per pass into feat/gnomon-dimensions, one PR to main at the end), the day ran S1.3''s close and S1.4 "agents draw" in parallel lanes. Merged: #121 and #125 (design records for an agent''s hand, and for the foot, rail, check words and Dimensions list), #122 (S1.4 P1 kernel generics: command effects, the human append reserve, APPEND_BUDGET), #124 (S1.4 P0 contracts: secret-scan cap, re-validated agent view, shared grant fold, retired first-party pins). #123 (S1.3 P4b-3) is 9/9 green and unmerged. S1.4 P2 (the in-kernel gnomon-mods MCP bridge) is fully reviewed and fixed but unpushed; S1.4 P3 (dim-view/dim-draw) is at step 3 of 11. Both builders stopped at the Fable usage limit mid-run.'
+symbols_touched:
+  - '#gui-board'
+  - '#gui-board-dock'
+  - '#gui-board-turn'
+  - '#contract-dim-shape'
+  - '#dimension-mod'
+  - '#mod-host'
+  - '#manifest-loader'
+  - '#mod-tool-bridge'
+  - '#identity'
+  - '#gnomon-probes'
+symbols_created:
+  - '#mod-tool-bridge'
+decisions:
+  - id: d1
+    decision: The agent bridge is an in-kernel SDK MCP server on the session's control channel, not a userland child
+    rationale: No process, socket or credential for an agent to steal; a socket bridge would have moved both published contract ids. Aegis accepted with conditions; the real Claude Code 2.1.332 was probed to accept two SDK servers.
+  - id: d2
+    decision: 'Nothing can draw until P5: the bridge''s production tool allowlist stays empty'
+    rationale: 'Aegis M1: the revoke key (P4b) and the dashed agent stroke (P4a) must exist before a default-on agent can write.'
+  - id: d3
+    decision: S1.4 moves no contract id
+    rationale: Two auxiliary row kinds live outside the published kind list (F1 default); scan limits, refusal codes and placement intents chosen so neither clientApiId nor modAbiId moves.
+  - id: d4
+    decision: Appendix A keeps GUI symbols allowlisted rather than as spec nodes
+    rationale: A full regeneration had credited two GUI symbols with 13 oracle ids they do not test, the section-wide spread the 2026-10-27 oracle-links decision removed.
+errors_encountered:
+  - description: 'PR #122 merged before its macOS checks finished: the merge call returned a 502 and was taken as failed, but GitHub had merged it'
+    resolution: 'Linux/Windows and macOS test+probes later passed; native(macos) and the Swift helper job were cancelled twice by runners and never re-run on that run (they pass on later PRs built on P1). Rule: read the full check list before any merge call; a 502 on a merge is unknown, not failed.'
+  - description: 'PR #123 went red on Linux and Windows in the honesty gate (G-HON-06) and the platform registry (G-WIN-05): the builder ran a hand-picked test list'
+    resolution: Fixed; every brief now requires the full packages/gnomon suite run alone before reporting.
+  - description: 'The 11 new G-DDL-08 preset tests measured a page headless Chrome had marked hidden after the palette closed: the turn strip was 0x0 and the board read 29-53px tall'
+    resolution: 'Probe found it; the harness keeps focus emulation on and every row asserts a visible page and a painted strip. Re-measured: the product had no overlap.'
+  - description: Both builders (P2 finish, P3) stopped at the Fable usage limit mid-run
+    resolution: Work committed per step with progress files; resume on Opus 5.5 from those files.
+learnings:
+  - 'Two independent reviewers plus a running tester found different classes of fault on every pass: reading reviewers found the design gaps, Probe found the tests that passed without measuring'
+  - 'A fixed wait or a hidden headless page makes a layout test pass vacuously: assert the page is visible and the measured element has size'
+  - GitHub requires a PR branch up to date with the base; with parallel PRs, the second to merge must take the integration branch and re-pin the GUI bundle
+  - Briefs must require the full suite alone before a report; gate tests (honesty, platform registry) live outside the files a builder thinks it touched
+  - Commit and a progress line per step made two mid-run stops (a turn limit, then a usage limit) lose nothing
+verification:
+  status: partial
+  details:
+    merged: '#121, #122, #124, #125'
+    green_unmerged: '#123 9/9 at a4995e35'
+    unpushed: 'S1.4 P2 (24 commits, last af4b265c; mutation run 52/52 killed; full suite, tsc and contracts not re-run after the last two commits); S1.4 P3 (2 commits, step 3 grants mid-edit: 132 uncommitted lines in model.mjs)'
+    unverified: '#122''s own native(macos) and Swift helper jobs; nothing run on the real Mac app (by founder decision, testing comes at the end)'
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - s1.4
+  - bridge
+  - review
+  - ci
+  - usage-limit
+linked_lore:
+  - L-2026-11-25-ascend-075236-001
+linked_tasks:
+  - T-2026-11-25-001
+  - T-2026-11-25-002
+  - T-2026-11-25-003
+  - T-2026-11-25-004
+  - T-2026-11-25-005
+git_context:
+  ref: e3cc9e5f63bde771a1ba09af7c2f466a79c1bcb6
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

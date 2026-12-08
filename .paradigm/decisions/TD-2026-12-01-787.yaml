@@ -1,0 +1,46 @@
+id: TD-2026-12-01-787
+timestamp: '2026-12-01T13:49:20.439Z'
+title: 'Gnomon taint arc: ask to continue or reset, ledger visibility'
+decision: >-
+  When outside text arrives in a session (WebFetch/WebSearch, Bash network results, unknown third-party MCP servers and
+  the other Aegis sources), Gnomon asks the human: continue or reset.
+
+  - Continue: the session goes on with the 8.2.4 guards (no auto-work, no auto-passed outside or Paradigm reads, no
+  tool-wide Always rules, fresh presence for new Always).
+
+  - Reset offers both of these, and there is no in-place clear:
+    - "Rewind to before it came in": restart the conversation up to the message before the intake, plus a kernel-written list of what changed since. Depends on a probe of Claude Code / Agent SDK resume-at-message.
+    - "Restart from a checkpoint": the agent writes one checkpoint file. The human reviews and edits it in one view, with kernel-built facts (files changed and diffs, the user's own messages, tasks) and instruction-like text highlighted. Then the context resets and the session recovers from it.
+  - Visibility follows Luna's direction 1 plus the ◌ marks: the outside-text chip becomes a key that opens a ledger in
+  the session sheet (what came in, what it changed, where it went, Show what came in, the reset actions), with ◌ on
+  intake steps and in the session rail.
+
+  - The Intake desk is parked until taint carries through files.
+
+  - Trusted-domain exemptions: none.
+
+  - The 8.3 no-network-Bash and file-taint trade (Aegis D4) is still to be discussed.
+rationale: >-
+  The founder wants protection without silent friction: the human chooses at the moment outside text arrives, and the
+  way back is seamless (checkpoint or rewind) rather than a lost session. Aegis showed an in-place clear is unsound
+  because the model still holds the text, and Luna's ledger gives the visibility.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: supported
+  - id: luna
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#session-taint'
+  - '#gui-session-flags'
+status: active
+tags:
+  - gnomon
+  - taint
+  - security
+  - visibility
+  - arc

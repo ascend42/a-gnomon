@@ -1,0 +1,44 @@
+id: L-2026-11-28-ascend-180740-001
+type: agent-session
+timestamp: '2026-11-28T18:07:40.397Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Mod-MCP relay: built, probed, Aegis blocks extended servers pending I1-I5'
+summary: |-
+  The relay was built on fix/gnomon-mod-relay, at 22f662fd. It covers mod-mcp profile v1, write-root pins, override store v3, credentials, and neurons 1.2.0 repinned. Real neurons writes and commits on a throwaway vault through it, and a real claude turn passes through it.
+
+  Probe facts (2.1.332):
+  - no practical tool timeout;
+  - cancelled and list_changed forwarded;
+  - concurrency only via readOnlyHint;
+  - initialize sent at start;
+  - claude's env leaks a messaging token and SSH_AUTH_SOCK to stdio servers, so the relay uses an env allowlist.
+
+  Aegis approves plain relayed servers and blocks extended ones. A repo the agent can shape can still run git config such as filter.clean inside the credentialed server:
+  - I1: planted repos in ~/.claude/projects;
+  - I2: nested repos under roots;
+  - I3: a write root overlapping the session's writable paths;
+  - I4: ~/Library subfolders narrowed to iCloud and CloudStorage only;
+  - I5: repo type:sdk entries.
+
+  I2 also closes a pre-existing escape in shipped Gnomon: the agent can write nested-repo hooks (T-2026-11-28-008). Session SBPL goes to v10.
+
+  Lesson: the threat-model list "temp dirs only" was too narrow. Derive read-denies from the session's writable set generically.
+symbols_touched:
+  - '#mod-mcp-relay'
+  - '#mod-mcp-sandbox'
+  - '#mcp-write-roots'
+  - '#session-sandbox'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - security
+linked_tasks:
+  - T-2026-11-28-004
+  - T-2026-11-28-005
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

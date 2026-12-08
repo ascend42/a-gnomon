@@ -1,0 +1,56 @@
+id: L-2026-11-30-ascend-013124-001
+type: agent-session
+timestamp: '2026-11-30T01:31:24.239Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.3: approvals friction merged (PR #159, slices A and B): cached Always, repo-keyed rules, auto-pass reads, macOS click approvals'
+summary: |-
+  Merged into feat/gnomon-8.2.3-fixes as 33bb605a, all 10 CI checks green. Decisions TD-2026-11-29-483 and -496.
+
+  Slice A:
+  - permission Always is cached class (`alwaysClassOf`); repo-edits, tainted and loop cards stay fresh;
+  - rules key on the git common dir with a verified worktree back-link (Aegis H1 closed a forged-link borrow), and legacy keys still match;
+  - per-tool Always is an allowlist for first-party Paradigm ops;
+  - auto-pass for first-party read ops and allowlisted outside reads;
+  - the claude repin auto-passes, with a one-click revert that persists across restarts;
+  - a "Rule learned · Revoke" toast.
+
+  Slice B (macOS click approvals, "Touch ID off"):
+  - arming is one presence per kernel start, from an app-bound wrapper connection; the off card's password also arms;
+  - the click table follows the wider TD-894 list, and root, CLI and alwaysFresh cards are never clicks;
+  - the scope digest sits in field 7, with golden vectors;
+  - opened, revoked and armed rows are logged, and replay checks for divergences, including a connId match;
+  - the kernel fails closed at start;
+  - clientApiId moves to b9d4e4ba.
+
+  #158 was closed as superseded (base conflict); its commits landed through #159.
+
+  Residuals for the founder:
+  - the arm prompt can be phished until app code identity ships (T-2026-11-30-001);
+  - a peer handoff accepts on one click;
+  - Claude Code sessions have no taint (T-2026-11-29-011).
+
+  Lessons:
+  - When an approved decision splits work across helper and kernel, verify that both halves shipped. TD-894 shipped only the helper half, and nobody noticed.
+  - Windows 8.3 short names are a trap in tests: use `realpathSync.native` on both sides.
+symbols_touched:
+  - '#approval-broker'
+  - '#click-approvals'
+  - '#repo-identity'
+  - '#first-party-reads'
+  - '#gui-click-approvals'
+tags:
+  - gnomon
+  - 8.2.3
+  - approvals
+  - security
+linked_tasks:
+  - T-2026-11-29-010
+  - T-2026-11-30-001
+  - T-2026-11-29-011
+git_context:
+  ref: 75b731be50d891e64361c54f5713556146f6ea99
+  branch: main
+  dirty: true
