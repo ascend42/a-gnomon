@@ -1,0 +1,12 @@
+# Products in this repo, each with its own design system (.atelier/systems/<id>/).
+# .atelier/design-system.yaml, if present, is the repo-wide base every product inherits.
+version: 1
+products:
+  gnomon:
+    name: Gnomon console
+    paths:
+      - packages/gnomon-gui/src
+      - packages/gnomon-gui/static
+      - packages/gnomon-wrapper/static
+      - packages/gnomon-mods/workshop
+    extends: none

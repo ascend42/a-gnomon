@@ -1,0 +1,5 @@
+# >>> paradigm history (managed by paradigm init/sync) >>>
+# Authored history rows (paradigm history record/validate) from two branches
+# merge line-wise; commit history itself is derived from git, never written here.
+.paradigm/history/log.jsonl merge=union
+# <<< paradigm history <<<

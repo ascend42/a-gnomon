@@ -1,0 +1,7 @@
+version: 1.0.0
+description: Gnomon, the agent kernel that adjudicates agents' work. Preparation repo; code has not moved from a-paradigm yet.
+context:
+  - The Gnomon packages still live in a-paradigm under packages/gnomon*. Do not build here until the cut plan is approved.
+  - .atelier/systems/gnomon is a copy; the a-paradigm copy governs until the move.
+features: {}
+components: {}

@@ -1,0 +1,17 @@
+version: 1.0.0
+metadata:
+  name: a-gnomon
+  created: '2026-12-08T15:42:50.527Z'
+  modified: '2026-12-08T15:42:50.531Z'
+sources:
+  purpose:
+    - path: ./
+  portal:
+    - path: ./portal.yaml
+nodes: []
+connections: []
+layout:
+  viewport:
+    x: 0
+    'y': 0
+    zoom: 1
