@@ -1,0 +1,15 @@
+id: L-2026-12-08-ascend-205857-870
+type: insight
+timestamp: '2026-12-08T20:58:57.049Z'
+author: ascend
+title: Decision TD-2026-12-08-366 recorded
+summary: Companion lore entry for decision record TD-2026-12-08-366. See .paradigm/decisions/TD-2026-12-08-366.yaml.
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-shim'
+  - '#gnomon-app-installer'
+references:
+  decision_id: TD-2026-12-08-366
+tags:
+  - companion-lore
+  - decision-reference

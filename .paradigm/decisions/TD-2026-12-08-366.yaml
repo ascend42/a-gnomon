@@ -1,0 +1,33 @@
+id: TD-2026-12-08-366
+timestamp: '2026-12-08T20:58:57.045Z'
+title: 'Gnomon split: founder rulings on Arky''s v2 open questions and the D5 launcher design'
+decision: >-
+  Accept cut plan v2 (arky-cut-plan-v2.md) and its D5 option A: a thin paradigm trampoline bin plus a launcher in
+  @a-company/gnomon, with one Aegis review before the 8.2.6 publish. Q1: leave @a-company/gnomon's own
+  gnomon/gnomond/gnomon-web bins unchanged in the cut; fix them later with Aegis. Q2: PRs #53 and #62 land as ordinary
+  a-gnomon work after step 6, not in 8.2.6. Q5: leave the voice-model mirror URL in 8.2.6; re-host and repoint it in a
+  later signed release. Q6: a G task whose id is taken gets the next free a-gnomon id plus an origin note; cross-repo
+  references use the a-gnomon:/a-paradigm: prefix. Q7: turn on GitHub secret scanning and push protection on a-gnomon in
+  step 6 (ongoing settings, not a gate; consistent with D11). The work-log and tutorial files merged in a-paradigm PR
+  #179 stay out of the import path list. The admin-merge permission extends to a-gnomon PRs, after the usual gates.
+rationale: >-
+  Keep 8.2.6 a minimal proof of the cut (the split, the launcher, seam.json, the T-004 fix), and keep follow-ups that
+  change shipped behaviour or signed contents in later releases with their own review. Work-log and tutorial are session
+  logs and Paradigm tutorial steps, not Gnomon history.
+participants:
+  - id: founder
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#gnomon'
+  - '#gnomon-shim'
+  - '#gnomon-app-installer'
+status: active
+tags:
+  - gnomon-split
