@@ -45,3 +45,8 @@ Run 2026-12-08 by session a-paradigm-a5, against a-paradigm. Input to the plan r
 ## Secret scan
 
 - Not run yet. Neither gitleaks nor trufflehog is installed.
+
+## Step 3 done
+
+- a-paradigm PR #179 merged. **New base SHA for the step 4 import: `3cb593bea`** (the merge commit). It added 195 text files under `.paradigm/`: lore 68, decisions, text research, plus 42 work-log and 6 tutorial files. The 315 review screenshots stay untracked in a-paradigm and in the snapshot.
+- Whether the work-log and tutorial files come over in the import is decided by the path list (step 2), not by step 3.
