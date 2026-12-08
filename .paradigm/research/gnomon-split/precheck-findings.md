@@ -50,3 +50,16 @@ Run 2026-12-08 by session a-paradigm-a5, against a-paradigm. Input to the plan r
 
 - a-paradigm PR #179 merged. **New base SHA for the step 4 import: `3cb593bea`** (the merge commit). It added 195 text files under `.paradigm/`: lore 68, decisions, text research, plus 42 work-log and 6 tutorial files. The 315 review screenshots stay untracked in a-paradigm and in the snapshot.
 - Whether the work-log and tutorial files come over in the import is decided by the path list (step 2), not by step 3.
+
+## Step 2 done (dry run)
+
+Run against a clone of a-paradigm at `3cb593bea`; nothing in a-paradigm was written. Script: `classify-step2.mjs`; outputs `classification.json`, `gnomon-paths.txt`, `tasks-for-human-pass.tsv`.
+
+- Totals: 774 lore, 161 decisions, 519 tasks (v1 expected 772, 159, 518 at the older base). 1,591 symbols indexed from `.purpose` files and `portal.yaml`.
+- Rule (plan v2, 3.2): each symbol resolves to its defining `.purpose` dir. G = all under `packages/gnomon*`; P = none; B = mixed. Companion lore follows its decision. Unresolved `gnomon-*` symbols count as Gnomon.
+- Review rulings made in this step:
+  - 19 decisions and 19 lore entries had no symbols but every one is tagged `gnomon` (auto-edits, loops, spec oracles, taint, mods): **G**.
+  - 15 records are Gnomon's origin (spec v1/v2, pivots, mod ideas, Move 1 kickoff), written before Gnomon symbols existed and citing `#paradigm-harness`: **B** (both repos).
+- Result: decisions G 46, B 30, P 85; lore G 223, B 139, P 412. **438 lore and decision files** are literal lines in `gnomon-paths.txt`.
+- Every literal path in the list exists at the base. The regex lines match 1,771 package files, 7 spec docs, 4 guides/plans, 7 design-system files, 13 Atelier session files, 62 research files and 0 screenshots.
+- Tasks (step 6d, not part of the import): G 136, P 312, and 71 that mention both (44 still open). The open ones need one owner chosen by hand; see `tasks-for-human-pass.tsv`.
