@@ -63,3 +63,13 @@ Run against a clone of a-paradigm at `3cb593bea`; nothing in a-paradigm was writ
 - Result: decisions G 46, B 30, P 85; lore G 223, B 139, P 412. **438 lore and decision files** are literal lines in `gnomon-paths.txt`.
 - Every literal path in the list exists at the base. The regex lines match 1,771 package files, 7 spec docs, 4 guides/plans, 7 design-system files, 13 Atelier session files, 62 research files and 0 screenshots.
 - Tasks (step 6d, not part of the import): G 136, P 312, and 71 that mention both (44 still open). The open ones need one owner chosen by hand; see `tasks-for-human-pass.tsv`.
+
+## Step 4 done (local, disposable clone)
+
+- Fresh `--no-local --single-branch` clone of a-paradigm, reset to `3cb593bea`, then `git filter-repo --paths-from-file gnomon-paths.txt` with the plan v2 message callback. 2,808 commits became **1,751**. Filtered tip `16c2d10e3f3a` ("Merge pull request ascend42/a-paradigm#179 ..."). Pack size 66.7 MiB; the largest blobs are past versions of the 4.7 MB embedded `gui-bundle.ts`, with no release archives or screenshots.
+- (a) File set equals the base filtered by the same list: 2,373 = 2,373.
+- (b) Every one of the 2,373 blobs equals the base; every fully kept top-level tree has the same hash.
+- (c) 0 unrewritten `Merge pull request #N` or `(#N)` subjects; 61 rewritten to `ascend42/a-paradigm#N`.
+- (d) `Symbols:` trailer on 20 of a 20-commit sample (1,559 of 1,581 non-merge commits overall).
+- (e) `.paradigm/.nav-reminded` appears nowhere in history.
+- Verification script: `scratchpad/verify4.py` (session-local). The clone is rebuilt from scratch in step 5, so nothing here is reused.
