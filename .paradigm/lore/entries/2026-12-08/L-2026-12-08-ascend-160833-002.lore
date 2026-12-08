@@ -1,0 +1,17 @@
+id: L-2026-12-08-ascend-160833-002
+type: insight
+timestamp: '2026-12-08T16:08:33.514Z'
+author: ascend
+title: Founder rulings on the cut plan (D1-D10)
+summary: 'The founder ruled on Arky''s cut-plan questions on 2026-12-08 (a-paradigm decision TD-2026-12-08-282). D1: the repo goes public right after the history import and a secret scan. D2: untracked Gnomon lore and decisions are committed to a-paradigm first. D3: move Gnomon-only records, copy shared ones, one manifest. D4: tasks stay out of git. D5: the installer moves to Gnomon as part of the cut. D6: own version numbering from 8.2.5. D7: fix the publish lock bug in step 6. D8: MIT. D9: a-paradigm docs link here. D10: rewrite old PR numbers in imported commits. D1, D2 and D5 differ from Arky''s recommendation, so the plan needs a revision before step 1; D5 needs an Aegis review.'
+symbols_touched:
+  - '#gnomon'
+tags:
+  - gnomon
+  - repo-split
+  - starter
+  - decision-reference
+git_context:
+  ref: 81da6b0de7f89b8cca0834eab174ba593227cf19
+  branch: main
+  dirty: true

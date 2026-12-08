@@ -1,0 +1,16 @@
+id: L-2026-12-08-ascend-160833-004
+type: human-note
+timestamp: '2026-12-08T16:08:33.716Z'
+author: ascend
+title: 'The name: Gnomon'
+summary: 'Greek gnomon: one who knows, indicator, judge; the part of a sundial that casts the shadow; a carpenter''s square. Pronounced NOH-mon. Chosen in the naming pass of 2026-10-15 because the etymology is the positioning: other tools coordinate agents, Gnomon adjudicates their work. The Atelier world ''Shadow instrument'' follows from it. Recorded in a-paradigm as decision TD-2026-12-05-952 and in neurons as n:gnomon-name-origin.'
+symbols_touched:
+  - '#gnomon'
+tags:
+  - gnomon
+  - naming
+  - starter
+git_context:
+  ref: 81da6b0de7f89b8cca0834eab174ba593227cf19
+  branch: main
+  dirty: true

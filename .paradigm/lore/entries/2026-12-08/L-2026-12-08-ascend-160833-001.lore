@@ -1,0 +1,18 @@
+id: L-2026-12-08-ascend-160833-001
+type: milestone
+timestamp: '2026-12-08T16:08:33.402Z'
+author: ascend
+title: a-gnomon created as Gnomon's own home (preparation only)
+summary: 'On 2026-12-08 the founder decided to separate Gnomon from the a-paradigm monorepo. This repo was created as a private Paradigm project with a copy of the Gnomon Atelier design system. No code has moved. Measured that day: no Gnomon package depends on a Paradigm package; Paradigm depends on Gnomon only as an exactly pinned published package; 1,540 of 1,884 commits since 2026-09-01 touched Gnomon. Everything was released and nothing was in flight, the cheapest moment to split. The a-paradigm record is decision TD-2026-12-08-146. Start at .paradigm/research/gnomon-split/START-HERE.md.'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-design-system'
+commit: 81da6b0
+tags:
+  - gnomon
+  - repo-split
+  - starter
+git_context:
+  ref: 81da6b0de7f89b8cca0834eab174ba593227cf19
+  branch: main
+  dirty: true

@@ -1,0 +1,17 @@
+id: L-2026-12-08-ascend-160833-003
+type: insight
+timestamp: '2026-12-08T16:08:33.613Z'
+author: ascend
+title: 'Why now: Gnomon as a platform connecting developers and their agents (ideation)'
+summary: 'Ideation from 2026-12-05 to 2026-12-08, nothing decided or built. Gnomon grows from a personal agent kernel into a platform for teams and friends. The differentiated part is not chat: it is safe sharing between kernels, where anything sent to another person''s agent arrives as data with provenance, never as instructions. Direction: community mods bridge Slack and Discord; any team runs its own courier server, with keypair identity and invite links plus an optional directory; payloads are signed and end-to-end encrypted; shared neurons keep local copies that survive removal. Most of the cross-kernel half is already specified in the Gnomon spec section 3.9 and unbuilt. Scoping: .paradigm/research/gnomon-platform/arky-scoping.md. Neurons: n:gnomon-team-platform-ideation, n:shared-neurons-with-local-copies.'
+symbols_touched:
+  - '#gnomon'
+tags:
+  - gnomon
+  - platform
+  - ideation
+  - starter
+git_context:
+  ref: 81da6b0de7f89b8cca0834eab174ba593227cf19
+  branch: main
+  dirty: true
