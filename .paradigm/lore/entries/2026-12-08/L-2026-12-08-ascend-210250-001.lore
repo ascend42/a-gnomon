@@ -1,0 +1,29 @@
+id: L-2026-12-08-ascend-210250-001
+type: agent-session
+timestamp: '2026-12-08T21:02:50.146Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split step 4: filter-repo import verified (1,751 commits, 2,373 files)'
+summary: 'Ran git filter-repo on a disposable clone of a-paradigm at 3cb593bea with gnomon-paths.txt and the PR-number message callback. 2,808 commits became 1,751; tip 16c2d10e3f3a. All plan v2 checks passed: identical file set (2,373), every blob equal to the base, 0 unrewritten PR references (61 rewritten), Symbols trailers on the full sample, no .nav-reminded. Pack 66.7 MiB, dominated by past versions of the embedded gui-bundle.ts. Ready for step 5, which needs the founder''s approval (Actions off, force-push, public flip).'
+symbols_touched:
+  - '#gnomon'
+files_modified:
+  - .paradigm/research/gnomon-split/precheck-findings.md
+verification:
+  status: pass
+  details:
+    a_file_set: 2373=2373
+    b_blobs: 0 mismatches
+    c_pr_refs: 0 left, 61 rewritten
+    d_trailers: 20/20
+    e_nav_reminded: absent
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-08-ascend-210047-001
+git_context:
+  ref: c09595a9c7107ea0c61f15d648c190c28de1b5c6
+  branch: main
+  dirty: true
