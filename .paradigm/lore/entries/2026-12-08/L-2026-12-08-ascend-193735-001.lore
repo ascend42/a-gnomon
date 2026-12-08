@@ -1,0 +1,34 @@
+id: L-2026-12-08-ascend-193735-001
+type: milestone
+timestamp: '2026-12-08T19:37:35.770Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Arky''s cut plan v2: D5 launcher design and seven new findings'
+summary: 'Arky revised the Gnomon cut plan (arky-cut-plan-v2.md) with D1, D2, D5 and D11 worked in. D5 design (option A): paradigm keeps a thin `gnomon` trampoline bin that checks ownership, the exact pinned version and a fixed launcher file, then imports `launcher/launch.js` from @a-company/gnomon by file URL; the installer and launcher code move into gnomon unchanged, with history kept via the path list and git mv. A single Aegis review sits at step 8, before the 8.2.6 publish. New findings: the import collides with a-gnomon''s own plan files, all a-gnomon commits (not only the scaffold) must be replayed, Actions must be off before the step 5 push, task ids collide, the voice-model mirror URL is likely dead, @a-company/gnomon''s own bins clash with paradigm''s, and PR #179 includes work-log and tutorial files.'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-shim'
+  - '#gnomon-app-installer'
+files_created:
+  - .paradigm/research/gnomon-split/arky-cut-plan-v2.md
+commit: 4a8f53e
+decisions:
+  - id: D5-design
+    decision: 'Option A: thin trampoline in paradigm, launcher in gnomon, same process (pending founder acceptance)'
+    rationale: Keeps the one-install promise (npm links only the installed package's bins), tightens version coupling, keeps the Aegis-reviewed code's history; B adds a process for no isolation gain, C breaks one-install, D needs postinstall, E breaks under hoisting.
+learnings:
+  - 'PR #179 (a-paradigm step 3) carries 42 work-log and 6 tutorial files besides lore, decisions and research: that is why it has 195 files, not about 161.'
+verification:
+  status: untested
+  details:
+    note: plan only; awaits founder rulings Q1-Q7
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-08-ascend-192925-001
+git_context:
+  ref: 4a8f53e0017c50335d47d4a322c24f6a368324c6
+  branch: chore/gnomon-split-prep
+  dirty: true
