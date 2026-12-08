@@ -1,0 +1,69 @@
+id: L-2026-12-03-ascend-143912-001
+type: agent-session
+timestamp: '2026-12-03T14:39:12.080Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon 8.2.5 batch: auto-work families, grant opt-in, taint fixes, platform-lock gate (PR #175)'
+summary: |-
+  One integration branch, feat/gnomon-8.2.5, with 32+ commits; PR #175 is open to main and not merged. Arky planned it, Luna and Mika handled design, Aegis gated the sandbox, and builders A, E, C, C2 and B1-B5 built it.
+  - Shipped: auto-work for npx vitest, eslint and cargo under work-check profile v4. The probe passed with 64/64 negatives refused.
+  - Shipped: the auto-work off reason now comes from the kernel (contract move 8.2.5:auto-work).
+  - Shipped: the "Also auto-work in <folder>" grant opt-in.
+  - Shipped: Mika's taint should-fixes.
+  - Shipped: a platform-lock CI and preflight gate, and publish:gnomon refuses unknown flags and --help.
+symbols_touched:
+  - '#work-check'
+  - '#auto-work'
+  - '#work-check-linker'
+  - '#publish-gnomon'
+  - '#release-publish'
+  - '#gui'
+  - '#gui-auto-work-825'
+  - '#gnomon-contracts'
+  - '#contract-taint-consequence'
+  - '#session-taint'
+  - '#gnomon-design-system'
+decisions:
+  - id: d1
+    decision: Cargo uses a shadow CARGO_HOME and a private CARGO_TARGET_DIR, and target/ is write-denied in Cargo roots
+    rationale: 'Aegis: lock-file literal writes are swappable, and a build.rs could plant binaries in target/ that a later human cargo build loads outside the sandbox'
+  - id: d2
+    decision: Prefer the Command Line Tools as the linker; an Xcode-only Mac leaves cargo unoffered
+    rationale: 'The Xcode linker needs Xcode.app/Contents reads (SharedFrameworks, DVT): an open-ended widening. The CLT pass every case with no new grant'
+  - id: d3
+    decision: The .vite-temp carve-out covers only the run's nearest node_modules; the kernel clears it at both ends (ACLs too), and a failed clear pauses auto-work
+    rationale: SBPL cannot block renaming a planted tree onto .vite-temp, and Node resolves bare imports from .vite-temp/node_modules first
+  - id: d4
+    decision: The platform-lock check runs in CI, in the release preflight and in publish:gnomon
+    rationale: 8.2.4 published with main still holding the versionless lock placeholder; a printed reminder was not enough
+learnings:
+  - 'Arky''s first read had the auto-work claim backwards: the families were already classified, and the limit was AUTO_WORK_OFFERED. Verify the claim before planning a build.'
+  - Aegis's pre-build ruling, then a review of each builder's diff, found three real holes (target/ planting, the .vite-temp rename, the ACL-blocked clear). Keep the gate before measuring and after each diff.
+  - Two builders hit the 100-turn limit on 4-item kernel and GUI briefs that included a probe; a briefs of 3 or fewer items when a probe or embed is involved.
+  - 'npm 12 changed npm pack --json to an object keyed by package name: tests and scripts that read [0] break.'
+verification:
+  status: partial
+  details:
+    contracts: 928/928
+    gui: full suite green
+    gnomon: 363 files pass; 3 environmental failures (npm 12, MCP bundle)
+    browser: 129/130; board-csp times out on main too
+    probe: PASS 64/64 negatives refused
+tags:
+  - gnomon
+  - 8.2.5
+  - auto-work
+  - work-check
+  - release
+linked_tasks:
+  - T-2026-12-01-001
+  - T-2026-12-01-003
+  - T-2026-12-02-001
+  - T-2026-12-03-001
+  - T-2026-12-03-002
+git_context:
+  ref: 2a0663a800c8388267fbc658f1062ca4c5d2be46
+  branch: main
+  dirty: true

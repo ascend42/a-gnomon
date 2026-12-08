@@ -1,0 +1,63 @@
+id: TD-2026-12-08-282
+timestamp: '2026-12-08T16:05:57.112Z'
+title: 'Gnomon repo split: founder rulings on cut-plan questions D1-D10'
+decision: >-
+  The founder ruled on the open questions in Arky's cut plan (.paradigm/research/gnomon-split/arky-cut-plan.md) on
+  2026-12-08. Three rulings differ from Arky's recommendation (D1, D2, D5).
+
+  - D1 visibility: a-gnomon becomes PUBLIC, like a-paradigm, so CI stays free. It flips from private to public right
+  after the history import (step 5), after a secret scan of the imported history and project data. (Arky recommended
+  private with a spending limit.)
+
+  - D2 uncommitted Gnomon lore and decisions (November and December): commit them to a-paradigm first, so they arrive in
+  a-gnomon with history; then pre-prepare some lore in a-gnomon. (Arky recommended a-gnomon only.) What "pre-prepare
+  some lore" covers is not yet specified.
+
+  - D3 project data: move Gnomon-only records, copy shared records to both, one manifest in a-paradigm as the pointer.
+  No ids renumbered.
+
+  - D4 tasks: stay ignored by git in a-gnomon.
+
+  - D5 launcher and installer: move the installer to Gnomon now, as part of the cut. (Arky recommended keeping it in
+  paradigm and publishing the shared constants as data.) This needs an Aegis review inside the cut and a design for how
+  `gnomon` is still launched from a global paradigm install, since npm does not link a dependency's bins on a global
+  install.
+
+  - D6 versions: Gnomon keeps its own numbering from 8.2.5; no promise to match Paradigm.
+
+  - D7 publish lock bug T-2026-12-03-004: fix during step 6; do not wait.
+
+  - D8 licence: MIT.
+
+  - D9 docs: a-paradigm's README and package docs link to the a-gnomon repo.
+
+  - D10 imported commit messages: rewrite `Merge pull request #N` and trailing `(#N)` to `ascend42/a-paradigm#N`.
+
+  No build or move work is started by this record. The plan's approval points for irreversible steps still stand.
+rationale: >-
+  D1: the founder asked whether anything changes, since Gnomon's CI already ran free in public a-paradigm; the only
+  change with a private repo is that runner minutes are billed (about $3 per full run), and the code is already public,
+  so he chose public. D2 and D5 are the founder's choices over the recommendation; no further reasoning was given. The
+  rest follow Arky's recommendations.
+participants:
+  - id: ascend
+    role: human
+    stance: proposed
+  - id: architect
+    role: agent
+    stance: neutral
+alternatives_considered:
+  - option: 'D1: private with an Actions spending limit (Arky''s recommendation)'
+    rejected_because: Paid CI for code that is already public; the founder chose public.
+  - option: 'D2: put untracked Gnomon records in a-gnomon only'
+    rejected_because: Founder chose to commit them to a-paradigm first.
+  - option: 'D5: launcher stays in paradigm; Gnomon publishes shared constants as data'
+    rejected_because: Founder chose to move the installer to Gnomon now.
+symbols_affected:
+  - '#gnomon'
+  - '#publish-gnomon'
+status: active
+tags:
+  - gnomon
+  - repo-split
+  - a-gnomon

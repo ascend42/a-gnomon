@@ -1,0 +1,40 @@
+id: TD-2026-11-26-310
+timestamp: '2026-11-26T16:08:57.743Z'
+title: 'Board undo is fully symmetric with no carve-outs: agents may restore removed content and may undo a person''s undo'
+decision: >-
+  Founder, 2026-11-26: Aegis's hard limits H1 (an agent's undo never restores content a person removed) and H2 (an agent
+  may not undo a person's undo) are NOT adopted. Any hand may undo any change, including restoring removed content and
+  reversing an undo, so a board can be taken back to an earlier state through discussion. All of Aegis's other
+  conditions on the edit-anything design stand: per-id foreign budgets (32 touches, 16 deletes, 16 words a turn, undo
+  ops charged like drawn ops), attribution of words on another hand's mark (wordsBy, G1), removed marks counted apart
+  and restorable per mark (G2), per-node validation of undo (G3), provenance of restored marks (G5), pinned undo sets
+  the person has not yet seen (G6), the attr digest (G7), marker and change-set identity rules, one person change-set
+  per agent turn, named-from-view, always announced, and P5 only after E0, E1 and E3.
+rationale: >-
+  The board is a fluid collaboration space: people and agents should be able to return to any earlier idea by discussing
+  it, and a hard block on agents restoring or re-applying work would make that rigid. The residual Aegis named (an agent
+  can resurface content a person deleted, including a redaction, and re-apply what a person reverted) is accepted; it is
+  bounded by the budgets, attribution, the end-of-turn announcement, the person's one-press undo, the permanent log, and
+  the secret scan re-run on every restore.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: dissented
+  - id: orchestrator
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Adopt H1 and H2 (Aegis)
+    rejected_because: 'Founder: undo must stay fluid so the team can go back to something through discussion.'
+  - option: Adopt one of H1 or H2
+    rejected_because: Same reason.
+status: active
+tags:
+  - gnomon
+  - dimensions
+  - undo
+  - security-residual
+  - founder-override

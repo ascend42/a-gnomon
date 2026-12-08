@@ -1,0 +1,29 @@
+id: TD-2026-11-28-518
+timestamp: '2026-11-28T08:01:32.722Z'
+title: 'Gnomon setup is detect-and-propose: pre-filled, one press, seamless for the person'
+decision: >-
+  Gnomon makes selections, changes and context as seamless as possible for the person. It detects what it can, for
+  example a mod's MCP server already configured in Claude Code. It pre-fills every field and proposes a one-press
+  confirmation, grouping related items on one card. Typing is only the fallback. This applies to mod and plugin setup
+  first (T-2026-11-28-001: "Set up from your Claude Code config"), to the session sidebar (T-2026-11-28-002), and as a
+  rule for other setup flows. The trust model is unchanged: anything that runs still needs its card.
+rationale: >-
+  The founder's words (2026-11-28): "pre setup for sure, want the tool to make selections / changes / context for the
+  user as seamless as possible". It extends the existing Gnomon UI-first rule (every setup step has a guided UI) from
+  "possible without the CLI" to "pre-filled and one press".
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#mods-panel'
+  - '#mcp-server-cards'
+  - '#session-names'
+status: active
+tags:
+  - gnomon
+  - ux
+  - 8.2-fixes

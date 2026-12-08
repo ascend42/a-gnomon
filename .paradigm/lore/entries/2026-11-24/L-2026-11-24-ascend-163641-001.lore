@@ -1,0 +1,66 @@
+id: L-2026-11-24-ascend-163641-001
+type: milestone
+timestamp: '2026-11-24T16:36:41.340Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dimensions S1.3 kernel pass merged: the GUI can send a mod command, under a gesture stamp and a read cap'
+summary: 'PR #112 merged into feat/gnomon-dimensions, eight of eight CI jobs green after one re-run for a macOS runner that was never assigned. The kernel serves a GUI mod.command when it carries a gesture stamp, and in the same commit every relayed command became read-only unless the host-stamped caller is a human on the GUI and the mod is first-party. No contract id moved.'
+symbols_touched:
+  - '#socket'
+  - '#mod-host'
+  - '#dimension-mod'
+  - '#gnomon-wrapper'
+learnings:
+  - A new refusal reason is a contract change when the reason list is hashed; reuse a registered reason with a detail field
+  - Derive a cap from the stamp at the point of use; an optional cap field fails open when forgotten
+  - Lift a refusal and add its replacement guard in one commit so no merged state is unguarded
+  - A security fix on one side of a protocol can invalidate advice already given to the other side; re-send it
+verification:
+  status: pass
+  details:
+    ci: '8 of 8 on PR #112 after one infrastructure re-run'
+    reviews: Aegis approve; Judge approve with fixes, all applied
+    not-run: orchestrator did not re-run the full gnomon suite locally; CI did
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - kernel
+  - security
+  - gesture-stamp
+body: |-
+  Built by Kit in a worktree; reviewed by Aegis (approve) and Judge (approve with fixes); one fix commit.
+
+  What shipped:
+  - socket/gesture.ts: per-connection counter, fan-out of 4, a step bound of 1,024, refusal before any mutation, the key stripped before the mod host. It is called a gesture stamp, never a proof: it proves nothing about a human.
+  - The command read cap is derived from the host stamp inside effectsFor, not stored as a field, so a forgotten field cannot fail open. It also caps network and spend.
+  - The host composes args.hsid and args.repo for first-party mods, strips client host keys for every mod, and composes onto a null-prototype object. Rows carry a host-stamped scope.repo.
+  - clampModAppend refuses a prototype key at any depth, with a depth bound of 32 and 4,096 visited values, before any copy.
+  - Spec rows G-MOD-16, G-MOD-17, G-MOD-18.
+
+  Decisions and surprises:
+  - A refused gesture uses the registered reason ungranted with needs: gesture. A new reason sits in a hashed list and would have moved clientApiId; the refusal-reasons test caught it.
+  - Third-party mod commands can no longer write. The SDK example's command became a read-only hello.show.
+  - Aegis found the counter could be pinned by sending a huge n. The fix (step bound) means the GUI counter must be per connection from 1, which reversed the orchestrator's earlier advice to keep it monotonic across reconnects.
+  - Judge found a vacuous assertion (x ?? kind toBe kind) carrying the whole per-class claim, and a rewritten test whose title still promised a row that can no longer exist.
+  - Appendix A was off by one against its own checker since an October change: #gnomon-wrapper was written as a node but never got a row. Seven other rows still differ; full regeneration is on the S1.4 list.
+  - Kit hit the 100-turn limit once; the pass was sized at the limit and the contract-id fix took the slack.
+
+  Open for later passes: a mod view's hsid is unverified while a command's is verified (no dims view may ship before that is fixed); an effects field on manifest commands before third-party mods ship commands.
+linked_tasks:
+  - T-2026-11-24-001
+  - T-2026-11-24-006
+  - T-2026-11-24-007
+linked_commits:
+  - 19fab555
+  - a180bccf
+  - 95cc9da9
+  - be36cfcb
+  - faa71a20
+  - 8fd18848
+git_context:
+  ref: 58f529446421fbad2e54d227b5a2d254ed1f11ca
+  branch: feat/gnomon-dims-s1.3-p3
+  dirty: true

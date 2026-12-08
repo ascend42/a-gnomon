@@ -1,0 +1,39 @@
+id: L-2026-11-30-ascend-042209-001
+type: agent-session
+timestamp: '2026-11-30T04:22:09.661Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.3: session options panel merged (PR #160)'
+summary: |-
+  Merged into feat/gnomon-8.2.3-fixes as 2784544c, 10/10 CI green. Founder's choices: Luna's option A (a sheet hung from its row, no scrim, a tether device); Delete on an ended row still removes it at once with undo; the branch and token lines are included; a session with no turn yet is called "new".
+
+  The row's wide "Stop and remove" key became a 28px `⋯`. The sheet:
+  - reads out folder, worktree, branch, model, mode, local times, turns, tokens and id (with copy);
+  - has verbs by state;
+  - is clamped below the chat head and above the composer;
+  - closes on an outside press without acting;
+  - returns focus by hsid.
+
+  Kernel changes:
+  - K1: `session.open{branch}`, read with a bounded `readGitPointer` (O_NOFOLLOW|O_NONBLOCK, isFile, 4 KiB). It also fixes the pre-existing FIFO-commondir hang on gitHash.
+  - K2: per-session usage in `status.sessions.list` (human-only, own sessions, LRU-capped).
+  - clientApiId is 61119c09 (still unreleased for 8.2.3).
+
+  Lesson: GUI times were silently UTC in places. Follow-up is T-2026-11-30-002.
+symbols_touched:
+  - '#gui-session-options'
+  - '#session-names'
+  - '#budget-fuse'
+tags:
+  - gnomon
+  - 8.2.3
+  - gui
+linked_tasks:
+  - T-2026-11-29-005
+  - T-2026-11-30-002
+git_context:
+  ref: 75b731be50d891e64361c54f5713556146f6ea99
+  branch: main
+  dirty: true

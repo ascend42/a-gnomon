@@ -1,0 +1,44 @@
+id: TD-2026-12-05-952
+timestamp: '2026-12-05T07:34:22.457Z'
+title: Why the kernel is named Gnomon (name origin and meaning)
+decision: >-
+  The Paradigm 8 kernel is named Gnomon (pronounced NOH-mon). Greek gnōmōn means "one who knows; indicator; judge". It
+  is the shadow-caster of a sundial and a carpenter's square.
+rationale: >-
+  From Fable's naming pass on 2026-10-15 (.paradigm/research/paradigm-8/13-fable-names.md and gnomon-proposal.html).
+
+
+  The brief asked for a name where purpose, paradigm, warpline, neurons, constellation and atelier intersect. The pass
+  read that intersection as instruments: made objects that read a larger order (sky, worldview) and turn it into exact,
+  legible meaning. Gnomon spans sky, craft, meaning, mind and adjudicator.
+
+
+  It ranked first because its etymology IS the positioning: other tools coordinate agents; Gnomon adjudicates their work
+  (every merge judged by tests and meaning, failing closed). The Atelier visual world follows from it: "Shadow
+  instrument", one raking light and one cast shadow, calm until something happens and then exactly one thing moves.
+
+
+  General knowledge (not from the pass): gnōmōn shares a root with gnōsis and the English word "know"; in Greek geometry
+  a gnomon is the L-shaped piece added to a square to make a larger similar square.
+participants:
+  - id: fable
+    role: agent
+    stance: proposed
+  - id: founder
+    role: human
+    stance: supported
+alternatives_considered:
+  - option: Heddle (loom wire that lifts chosen warp threads)
+    rejected_because: 'Ranked 2nd: it pairs with Shuttle and says ''beneath Warpline'', but it doesn''t carry the adjudicator meaning'
+  - option: Orrery (clockwork solar-system model)
+    rejected_because: 'Ranked 3rd: an npm squat, spelling friction and a crowded GitHub namespace'
+  - option: Treadle, Spindle, Clew, Skein, Asterism, Lodestar, Syzygy
+    rejected_because: Collisions, legibility problems or a weaker fit (see 13-fable-names.md)
+symbols_affected:
+  - '#gnomon'
+status: active
+tags:
+  - gnomon
+  - naming
+  - brand
+  - origin

@@ -1,0 +1,34 @@
+id: TD-2026-11-27-831
+timestamp: '2026-11-27T20:55:05.925Z'
+title: T-DDL-01 is a conversation, not an automatic kill bar; the final PR merges after the founder's hands-on testing
+decision: >-
+  1) T-DDL-01 has no numeric threshold that stops the whiteboard on its own. After the four weeks of use, the agent
+  brings the signals (dimensions opened, ops per dimension, exports per dimension, gnomon dim stats) to the founder.
+  Together they decide what stays, what goes and what gets consolidated. 2) The final PR #141 (feat/gnomon-dimensions to
+  main) stays open until the founder has done the hands-on testing; anything found is fixed on the integration branch
+  first.
+rationale: >-
+  The founder's words: "the point is not to try and delete and cleanup. this should be a discussion between the agent
+  and the human to determine what things stay or go / get consolidated." The board is collaborative by design
+  (TD-2026-11-26-241), so its fate is decided collaboratively too. The founder chose to test before main.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Fewer than 1 export a week stops the whiteboard
+    rejected_because: an automatic kill rule is not how the founder wants features judged
+  - option: 'Merge #141 as soon as CI is green'
+    rejected_because: the founder wants to test first
+symbols_affected:
+  - '#dimension-mod'
+  - $dimension-session
+status: active
+tags:
+  - gnomon
+  - dimensions
+  - telemetry
+  - s1.4

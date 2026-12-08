@@ -1,0 +1,38 @@
+id: TD-2026-11-30-560
+timestamp: '2026-11-30T23:17:58.358Z'
+title: 'Gnomon 8.2.4: auto-work Tier A, Claude-lane taint, wrapper code identity'
+decision: >-
+  Build Arky's plan (.paradigm/research/gnomon-approvals/arky-8.2.4-plan.md) with these founder rulings: F1 kernel verb
+  gnomon_check plus a Bash steer-deny in auto-work mode; F2 entering auto-work takes FRESH presence (not cached), L0
+  only, opt-in per repo or session, never the config default — so mode.loosen:auto-work joins STANDING_TUPLES and
+  STANDING_REPO_TUPLES in the contract move; F3 families JS pm test/run (allowlisted scripts), npx --no-install
+  tsc/vitest/eslint, cargo --offline, go; F4 no network incl. loopback in the work-check profile; F5 only
+  WebFetch/WebSearch taint (MCP web tools a residual); F6 auto-edits and learned rules keep passing on a tainted session
+  (Aegis to confirm in batch review); F7 taint is session-long, no clear; F8 helper 1.12.0 ships in 8.2.4, founder
+  signs/notarizes and does the signed p16 run, per-launch password stays if the probe fails; F9 gnomon.wrapper.dev
+  accepted only by a dev helper; F10 Tier B out.
+rationale: >-
+  Aegis floor §4: containment, not the classifier, is the boundary. The founder prefers a password to switch into
+  auto-work since it widens what runs without a card; everything else follows Arky's and Aegis's recommendations.
+participants:
+  - id: founder
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+symbols_affected:
+  - '#auto-work'
+  - '#work-check'
+  - '#session-taint'
+  - '#wrapper-identity'
+  - ^auto-work-gate
+  - ^click-armed
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - approvals
+  - security
+  - auto-work
+  - taint

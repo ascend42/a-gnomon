@@ -1,0 +1,39 @@
+id: L-2026-11-27-ascend-205701-001
+type: milestone
+timestamp: '2026-11-27T20:57:01.964Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon dimensions arc complete on feat/gnomon-dimensions; final PR #141 to main awaits the founder''s testing'
+summary: |-
+  Merged into feat/gnomon-dimensions on 2026-11-27, each pass after review and full CI:
+  - #137 E3, the edit-anything GUI;
+  - #138, the Dimensions list and the hands +k menu (closes the P5 gate T-2026-11-26-004);
+  - #139 P5: the bridge is on, with the production allowlist for dim-view/dim-draw/dim-undo, a real-kernel e2e, and the CI job gnomon-e2e-sip-stubbed, which stubs the SIP answer for the session and mod floors, fake claude only;
+  - #140, the E-fix: the person's undo clears the changed-by sign via undo.prior, and undo now packs by mark.
+  Final PR #141 (596 commits) merges into main cleanly; the founder tests first (TD-2026-11-27-831). Loid's four board pointers are installed as global notebooks. T-DDL-01 is now a conversation, not a kill bar (TD-2026-11-27-831; doc PR #142).
+  For testing: the global `gnomon` is the published 8.1.0 shim and does not contain this work. Use the local build in /Users/ascend/Documents/GitHub/a-paradigm-p4b4 (branch feat/gnomon-dimensions, built).
+symbols_touched:
+  - '#dimension-mod'
+  - '#mod-tool-bridge'
+  - '#gui-board'
+  - '#gui-dim-notices'
+  - '#contract-dim-shape'
+  - '#oracle-sandbox'
+tags:
+  - gnomon
+  - dimensions
+  - s1.4
+  - checkpoint
+linked_tasks:
+  - T-2026-11-27-006
+  - T-2026-11-27-009
+  - T-2026-11-26-004
+  - T-2026-11-27-007
+  - T-2026-11-27-008
+  - T-2026-11-27-010
+git_context:
+  ref: e3cc9e5f63bde771a1ba09af7c2f466a79c1bcb6
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

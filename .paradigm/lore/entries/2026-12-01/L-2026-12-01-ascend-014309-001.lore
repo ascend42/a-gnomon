@@ -1,0 +1,54 @@
+id: L-2026-12-01-ascend-014309-001
+type: milestone
+timestamp: '2026-12-01T01:43:09.370Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon 8.2.4 batch built, reviewed and opened as PR #172'
+summary: 'One batch branch (feat/gnomon-8.2.4-fixes, 60 commits) carries auto-work Tier A, Claude-lane session taint, the wrapper code-identity check (helper 1.12.0), six small follow-ups and Aegis/Mika review fixes. It is open as PR #172 to main and merges on the founder''s word.'
+symbols_touched:
+  - '#auto-work'
+  - '#work-check'
+  - '#work-check-sbpl'
+  - '#work-check-verb'
+  - '#session-taint'
+  - '#wrapper-identity'
+  - '#gui-session-flags'
+  - ^auto-work-gate
+  - ^session-taint-clamp
+  - ^click-armed
+  - $auto-work-check
+decisions:
+  - id: TD-2026-11-30-560
+    decision: Auto-work runs as the kernel verb gnomon_check under a contained profile. Entering it takes a fresh password, never a click. Taint is Claude-lane and session-long. App identity is checked by the helper.
+    rationale: 'Aegis floor §4: containment is the boundary, not the classifier.'
+learnings:
+  - 'Batch rule worked: builders committed to one worktree in parallel on disjoint files, staging only their own hunks (git apply --cached / commit -- paths). One CI run for the whole batch.'
+  - Builders hit the 100-turn limit on multi-item briefs (5 times). Smaller briefs (one chunk each) finished within limits.
+  - Aegis's BLOCK on hardlink/rename write-through was real coverage missing from the first probe. Probes must test link(2), rename(2) and symlink, not just open and append.
+  - A standing grant covered alwaysFresh Always cards (pre-existing for loops). It was found by a builder's test, not a review.
+  - Aegis L2's broad refusal broke the documented `gnomon up` path. Check defence-in-depth fixes against documented user paths.
+verification:
+  status: pass
+  details:
+    gnomon: 5244 passed, 4 env failures (npm 12 pack shape, unbuilt mcp bundle)
+    gui: 2240 passed
+    browser: 2529 passed
+    contracts: 844 passed
+    pr: https://github.com/ascend42/a-paradigm/pull/172
+tags:
+  - gnomon
+  - 8.2.4
+  - arc:gnomon-approvals
+  - release-batch
+linked_tasks:
+  - T-2026-11-29-009
+  - T-2026-11-29-011
+  - T-2026-11-30-001
+  - T-2026-11-30-002
+  - T-2026-12-01-001
+git_context:
+  ref: 944d998e49129a08542ce4fb25ee2d289ebd01ff
+  branch: main
+  dirty: true

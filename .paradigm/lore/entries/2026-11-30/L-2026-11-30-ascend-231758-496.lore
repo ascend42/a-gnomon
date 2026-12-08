@@ -1,0 +1,18 @@
+id: L-2026-11-30-ascend-231758-496
+type: insight
+timestamp: '2026-11-30T23:17:58.360Z'
+author: ascend
+title: Decision TD-2026-11-30-560 recorded
+summary: Companion lore entry for decision record TD-2026-11-30-560. See .paradigm/decisions/TD-2026-11-30-560.yaml.
+symbols_touched:
+  - '#auto-work'
+  - '#work-check'
+  - '#session-taint'
+  - '#wrapper-identity'
+  - ^auto-work-gate
+  - ^click-armed
+references:
+  decision_id: TD-2026-11-30-560
+tags:
+  - companion-lore
+  - decision-reference

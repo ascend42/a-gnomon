@@ -1,0 +1,35 @@
+id: L-2026-11-29-ascend-073405-001
+type: agent-session
+timestamp: '2026-11-29T07:34:05.473Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.2 release prep: release commit (#154), reap-test zombie race, board dim.select race (#155)'
+summary: |-
+  The release commit 8.2.2 merged into feat/gnomon-8.2-fixes (#154). It bumps paradigm, gnomon, gnomon-darwin-arm64 and plugin.json. The CHANGELOG carries "Requires" and "Changes you may notice". The locally run suites are green. A fresh install audits at 0. The platform lock keeps its versionless placeholder; re-resolving it breaks `npm ci`.
+
+  CI races found while getting PR #147 green:
+  - **daemon-children-tree:** on darwin, `kill(pid,0)` succeeds on a zombie. The test asserted the process was not alive while launchd hadn't yet reaped it. The fix is in the test: `isRunning` excludes Z, followed by a wait for init. The reap itself was correct.
+  - **board-app:** the preview's stand-in dimension mod didn't answer `dim.select`. The page never recorded the selection, so a settling press re-sent it and the frame counts went from 3 to 4 whenever CI answered within a frame. Fixed in the stand-in. `dim-session` now dedupes in-flight selects and exposes `status().selecting`, and the shared `settled()` helper waits on it.
+  - **p12 windows probe:** a one-off Firefox driver error, not ours.
+
+  Lesson: when a test races on CI but passes locally, reproduce the exact ordering, for example by pressing twice. Throttling alone didn't reproduce this one.
+
+  Disk ran low again, down to 4.3 GB. A staged macOS update is holding space.
+symbols_touched:
+  - '#release'
+  - '#daemon-children'
+  - '#gui-dim-session'
+  - '#gui-preview'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - release
+linked_tasks:
+  - T-2026-11-28-009
+  - T-2026-11-29-003
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

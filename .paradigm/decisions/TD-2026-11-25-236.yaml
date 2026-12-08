@@ -1,0 +1,25 @@
+id: TD-2026-11-25-236
+timestamp: '2026-11-25T14:16:46.275Z'
+title: >-
+  Dimensions arc: no human testing until the end; keep stacking PRs into feat/gnomon-dimensions; one PR to main at the
+  end
+decision: >-
+  Founder, 2026-11-25 regroup: (1) human dogfood and hallway checks are deferred to the end of the arc and done
+  iteratively with the orchestrator then; they no longer gate passes. (2) The cadence stays: a branch and PR per pass,
+  merged into feat/gnomon-dimensions after the usual review gates and CI. (3) main receives one PR with everything at
+  the end. Still standing: never publish, no CSP loosening, contract-id moves need founder sign-off.
+rationale: >-
+  The founder would rather get through more of the plan and test in one iterative pass later. Nobody else develops this
+  repo, so a long-lived integration branch has no coordination cost.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+status: active
+tags:
+  - gnomon
+  - dimensions
+  - process

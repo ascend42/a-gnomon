@@ -1,0 +1,44 @@
+id: L-2026-11-29-ascend-035337-001
+type: agent-session
+timestamp: '2026-11-29T03:53:37.168Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: relay env marker and PATH filter merged (PR #153); constellation follow-ups #4 and #5 merged'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes at 602f9f90 with 10/10 CI. Aegis approved over 2 rounds.
+
+  What the relay now does for every relayed MCP server:
+  - Gets the kernel-set GNOMON_MOD_NAME, the same as regular mods. The win32 stdio entry gets it too. It is in no hash, so no card is raised again.
+  - Filters PATH: drops empty and relative entries, anything overlapping the session-writable set or any live session's roots, and the host-named temp dirs. The server's own command dir goes first.
+  - Refuses to start when a session root sits inside the server's package, with plain words saying what to do.
+
+  a-constellation #4 and #5 are merged:
+  - fail fast under a sandbox;
+  - no opener from inside a sandbox;
+  - an absolute, root-owned opener;
+  - no paths or token in MCP text.
+
+  The probe re-run passed 13 of 14 points before this; the one fail is what this PR fixes.
+
+  Lessons:
+  - A sandboxed child can't tell it is sandboxed unless the kernel says so.
+  - On Ubuntu, /bin is a symlink to /usr/bin, and /tmp has no /private alias, so path tests must resolve against the host.
+
+  Deferred: T-2026-11-29-001 (dim-view offset), T-2026-11-29-002 (the cwd of a starting session is not yet in liveRoots).
+symbols_touched:
+  - '#mod-mcp-sandbox'
+  - '#mod-mcp-relay'
+  - '#mcp-passthrough'
+tags:
+  - gnomon
+  - 8.2-fixes
+  - security
+linked_tasks:
+  - T-2026-11-28-004
+  - T-2026-11-29-002
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

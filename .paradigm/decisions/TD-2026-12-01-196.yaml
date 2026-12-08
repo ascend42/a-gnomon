@@ -1,0 +1,31 @@
+id: TD-2026-12-01-196
+timestamp: '2026-12-01T15:02:30.072Z'
+title: 'D4 design accepted: guarded respawn, gnomon_run, file marks, all in 8.2.4'
+decision: |-
+  The founder accepted every recommended call in arky-d4-plan.md (F1 to F9, F11, F12):
+  - the guarded respawn, falling back to C4;
+  - gnomon_run carded every time;
+  - http MCP servers stay connected, with every call carded;
+  - path-sticky marks;
+  - batch review;
+  - the full set of reads that taint;
+  - a line on Bash cards in clean sessions;
+  - the failure path;
+  - Artifact and claude.ai connectors off in guarded sessions;
+  - a guarded spawn when the starting context is marked.
+
+  F10: everything ships in 8.2.4, including the Bash-reader and git detection and the Paradigm provenance label (D8).
+rationale: The founder wants the full protection in this release.
+participants:
+  - id: founder
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - taint
+  - d4

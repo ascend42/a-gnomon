@@ -1,0 +1,32 @@
+id: L-2026-12-03-ascend-205213-001
+type: agent-session
+timestamp: '2026-12-03T20:52:13.993Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dependency audit: zero vulnerabilities in the lock and in what ships (PR #177, unmerged)'
+summary: Root npm audit 8→0 and the platform-ui lock 2 high→0. Found that paradigm 8.2.5 ships frozen glob 14.0.3 and minimatch inlined through @a-company noExternal, invisible to npm audit, and that glob's own main export bundles a vulnerable minimatch 11.0.5. Fixed with glob/raw, externals plus declared dependencies, and no inlined warpline. Added scripts/audit-shipped.mjs (metafile-based, so any node_modules input fails), wired into CI, the release, the publish:gnomon gate and a weekly cron. Aegis signed off after 3 rounds. Merge pending the founder; paradigm 8.2.6 is needed to ship the fix.
+symbols_touched:
+  - '#audit-shipped'
+  - '#deps'
+  - '#paradigm-build'
+  - '#WarplineRouter'
+  - '#publish-gnomon'
+  - '#release-publish'
+  - '#gnomon-gui'
+learnings:
+  - npm audit cannot see code inlined by bundlers. A package can audit at 0 and still ship vulnerable code. Check what tsup and esbuild inline (the metafile), not only the lock.
+  - glob's '.' export is a prebuilt bundle embedding minimatch; use 'glob/raw' so minimatch resolves from node_modules.
+  - 'tsup noExternal beats external: /^@a-company\// silently re-inlined warpline despite the external entry and its comment.'
+  - 'A fresh-install audit can turn red overnight: standardwebhooks 1.4.x appeared a day after 8.2.4 measured 0. Re-measure at release time, every time.'
+tags:
+  - security
+  - dependencies
+  - release
+linked_tasks:
+  - T-2026-12-03-003
+git_context:
+  ref: 389bd54b003c07be5a25429f815b8d7efc063ef9
+  branch: main
+  dirty: true

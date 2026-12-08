@@ -1,0 +1,33 @@
+id: L-2026-11-01-ascend-183136-001
+type: agent-session
+timestamp: '2026-11-01T18:31:36.740Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'GUI could not approve the key-custody migration card; fixed in #87'
+summary: 'Founder validation of TD-2026-10-29-746 found that the S2 migration card (grant, action kernel-custody) showed only Deny. The GUI''s rootRowsOf never knew gnomon-kernel-cert-key:v1, gnomon-kernel-legacy:v2 or gnomon-log-quarantine:v1, so it failed closed. #84 shipped kernel and helper tests but no GUI test of the card. Fix: kernelCustodyLines and logQuarantineLines (rows bound to the card, exact fields, canonical P-256 key hashing to certKeyId, detail equal to rows), one line per field, the kernel''s words on the card face. Aegis signed off; his medium finding did not hold, because the helper binds the key to its own at Server.swift:196-200. Mika approved with fixes, now applied. Helper 1.11.2 signed and the app rebuilt and reinstalled; the founder''s Touch ID approval is still pending.'
+symbols_touched:
+  - '#gui'
+  - '#kernel-custody'
+  - '#web-endpoint'
+files_modified:
+  - packages/gnomon-gui/src/core/render.ts
+  - packages/gnomon-gui/test/root-rows.test.ts
+  - packages/gnomon-gui/.purpose
+  - packages/gnomon/src/kernel/web/gui-bundle.ts
+commit: ef89b62b
+learnings:
+  - A new root-row schema needs a GUI renderer and a GUI test that builds the rows with the kernel's own builder in the same change, or the card fails closed when it ships.
+  - 'Recheck reviewer findings: Aegis''s ''helper never binds the cert key'' was refuted by reading the helper''s decision.sign path.'
+verification:
+  status: partial
+  details:
+    tests: gui 1282 pass, kernel 83 pass
+    pending: founder Touch ID approval, kernelKeyCustody full
+linked_commits:
+  - ef89b62b
+git_context:
+  ref: ef89b62b9a4d81d69595a8b5d892e7cb8bdf30e2
+  branch: fix/gui-custody-card-rows
+  dirty: true

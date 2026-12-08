@@ -1,0 +1,33 @@
+id: L-2026-11-28-ascend-185709-001
+type: agent-session
+timestamp: '2026-11-28T18:57:09.128Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: remove a session from the sidebar, with undo (PR #149)'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes with 10/10 CI.
+  - **Kernel:** `request.session.hide`/`session.hidden`, folded in SessionNames. Human-only and owner-only; refused for a session that is live or starting. A resume shows the session again. `status.sessionsHidden` lists only the asker's own sessions. clientApiId moved e21ffbb2 → 4fe6765b (founder-approved), and an inverse test proves the delta.
+  - **GUI:** one-press remove with an 8 s undo; a "▸ Removed" list with Restore; "Stop and remove" for a running row; and " · removed" in the header when a removed session is opened from a card.
+  - **Fixed on the way:** the list rename never opened, because the `h()` allowlist threw on spellcheck and autocomplete. That bug was on main too.
+
+  **Lessons:**
+  1. A failure on two CI platforms that the builder had called a load flake was real. I-2 changed `stateOf`'s meaning for every caller, where tests read "exited" as "cleanup done". The fix was a separate `liveStateOf` used only by hide. Don't widen a shared state accessor for one consumer.
+  2. The host-hints source fence lives in gnomon-gui, so run the whole gnomon-gui suite, not only the targeted files.
+  3. The two branches together pushed app.js past the 1.5 MB cap; it was raised to 1.55 MB with measured sizes.
+symbols_touched:
+  - '#session-names'
+  - '#gui-session-hide'
+  - '#supervisor'
+  - '#local-session'
+tags:
+  - gnomon
+  - 8.2-fixes
+linked_tasks:
+  - T-2026-11-28-002
+  - T-2026-11-28-007
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true

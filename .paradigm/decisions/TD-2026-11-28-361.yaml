@@ -1,0 +1,50 @@
+id: TD-2026-11-28-361
+timestamp: '2026-11-28T16:59:42.713Z'
+title: >-
+  Mod MCP servers run in their own sandbox (all of them); first-party push/pull allowed; write folders may be on
+  external drives; .obsidian writable
+decision: >-
+  For T-2026-11-28-004, option (b) as Aegis recommended: the kernel spawns mod MCP servers under their own `mod-mcp`
+  sandbox profile, and the session reaches them through an SDK-type relay. The founder chose:
+
+  1) ALL mod servers move to the relay, not only those with write paths.
+
+  2) First-party mod servers may use git credentials, so neurons can push and pull from sessions.
+
+  3) Write folders may be under $HOME or on external drives (`/Volumes/<drive>/…`).
+
+  4) `<vault>/.obsidian` stays writable by the server.
+
+  Aegis's other conditions stand: writeEnv in the manifest; pinned realpath, dev and ino; git hooks and config denied in
+  write roots; minimal env; one-press card lines naming each write path; win32 refused.
+rationale: >-
+  The founder's answers of 2026-11-28 to Aegis's design
+  (`.paradigm/research/gnomon-8.2-fixes/item-4-mod-write-paths-aegis.md`). Aegis rejected option (a), granting write
+  paths in the session profile, because any injected agent could plant git hooks or Obsidian plugins. Under (b) only the
+  server writes, and the agent reaches the vault only through the server's tools. Choices 1-4 go beyond Aegis's
+  recommended defaults, so Aegis sets conditions for them before the build.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: security
+    role: agent
+    stance: neutral
+  - id: orchestrator
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: (a) add approved write paths to the session sandbox
+    rejected_because: 'any agent could then write the vault directly: plant git hooks or Obsidian plugins (code execution as the user)'
+  - option: only write-path servers on the relay
+    rejected_because: founder chose uniformity
+symbols_affected:
+  - '#mcp-passthrough'
+  - '#mcp-setup'
+  - '#oracle-sandbox'
+status: active
+tags:
+  - gnomon
+  - 8.2-fixes
+  - sandbox
+  - mods

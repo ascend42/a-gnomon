@@ -1,0 +1,74 @@
+id: TD-2026-11-29-483
+timestamp: '2026-11-29T18:34:19.772Z'
+title: 'Approval friction: Always becomes cached-class, rules key on the repo, Touch-ID-off click path ships in 8.2.3'
+decision: >-
+  For 8.2.3:
+
+  - (1) Permission-class "Always" becomes cached-class, and each learned rule shows a toast with Revoke. Destructive
+  tool Always, repo-edits Always, and Always on tainted, peer or loop sessions stay fresh. This amends S25-C2, G-BRK-05,
+  B8 and §3.1 L413-414.
+
+  - (2) Rules and standing grants key on the repo's git common dir, not on the session's root set.
+
+  - (3) The toast wording is corrected.
+
+  - (4) First-party Paradigm MCP read ops, and reads the sandbox already permits, auto-pass.
+
+  - (5) A claude-binary repin auto-passes when the signer team matches and the version strictly increases.
+
+  - (6) The TD-2026-10-29-894 Touch-ID-off switch (S4) is pulled into 8.2.3 and its kernel and GUI half is wired:
+  presence.mode root card, click.open/click.sign, a Settings switch, click-made marks.
+
+
+  Deferred:
+
+  - to 8.2.4: batched first-party mod updates, and the unlock surviving display sleep;
+
+  - to 8.3: contained auto-work, importing native rules, follow-bundle first-party mods.
+rationale: >-
+  On the founder's kernel, 19 of 19 decisions in 3-4 hours took a fresh typed password, because Touch ID fails on this
+  Mac. 14 of them came from Always, which is fresh-class by design.
+
+
+  The F6 standing grant failed silently:
+
+  - it ends at display sleep and is offered once a day;
+
+  - its repo key was too narrow;
+
+  - it needs the unlock anyway.
+
+
+  The October Touch-ID-off decision was never wired on the kernel side.
+
+
+  Aegis's floor: an agent cannot forge an approval, because the endpoint, the helper's XPC and the keys are
+  hardware-bound. The real risk is persuasion, and a visible scope plus Revoke beats a password prompt there. Fresh
+  presence stays for root-class and authority-widening acts.
+participants:
+  - id: founder
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Keep the Touch-ID switch for 8.2.4
+    rejected_because: the founder wanted the biggest relief soonest, and the helper half is already shipped
+  - option: Time-boxed 30-60 min presence tier
+    rejected_because: the 12 h cached unlock already exists; the real problems are the drop triggers and Always being fresh-class
+symbols_affected:
+  - '#broker'
+  - '#rules'
+  - '#permission'
+  - '#standing-grant'
+status: active
+tags:
+  - gnomon
+  - approvals
+  - friction
+  - 8.2.3
+  - security

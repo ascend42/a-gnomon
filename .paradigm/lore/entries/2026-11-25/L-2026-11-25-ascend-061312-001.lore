@@ -1,0 +1,47 @@
+id: L-2026-11-25-ascend-061312-001
+type: milestone
+timestamp: '2026-11-25T06:13:12.010Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'PR #119 merged: the board opens in the shipped app, and the P12 CSP gate stops flaking without getting weaker'
+summary: 'PR #119 (S1.3 P4b-1) merged into feat/gnomon-dimensions as 609e4574 on 8/8 CI. The merge had been held on a flaky P12 probe. The cause in the harness: the pinned page sat outside the launch retry, and Chrome''s fixed 45 s in-page watchdog was too close to 40-43 s macOS runs. Fixed in d8d58490 and e3cc9e5f with Aegis review: only a silent miss with no stray request is retried, at most once per engine and recorded in launchRetries; late reports are drained and judged; mounted needs both pages; the watchdog runs from a launch deadline; P12 has its own CI step. The final run was clean in every engine with zero retries.'
+symbols_touched:
+  - '#gnomon-probes'
+  - '#gnomon-ci'
+  - '#gui'
+  - '#gui-board-dock'
+learnings:
+  - 'A retry is only safe if it can never run on a page that said anything: on time, late, or through a stray request'
+  - When a second page is added to a probe, check that it inherits the first page's retry and accounting; here it inherited neither
+  - 'A fixed in-page watchdog drifts against slow runners: derive it from the host''s launch deadline'
+  - Hashing the probe's real input across passing and failing commits ruled out the PR in one step
+verification:
+  status: pass
+  details:
+    ci: 8/8 at e3cc9e5f; P12 macOS and Windows clean in every engine, 3/3 mounted, 0 retries, 0 misses
+    review: Aegis approved d8d58490 and e3cc9e5f
+    open: Firefox root cause unknown (the next miss will carry its class); counters exclude retried late rows (low)
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - p4b
+  - probes
+  - csp
+  - ci
+  - merge
+linked_lore:
+  - L-2026-11-25-ascend-052316-001
+linked_tasks:
+  - T-2026-11-25-002
+  - T-2026-11-25-001
+linked_commits:
+  - d8d58490
+  - e3cc9e5f
+  - 609e4574
+git_context:
+  ref: e3cc9e5f63bde771a1ba09af7c2f466a79c1bcb6
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

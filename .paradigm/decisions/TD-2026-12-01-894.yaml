@@ -1,0 +1,29 @@
+id: TD-2026-12-01-894
+timestamp: '2026-12-01T14:58:35.863Z'
+title: 'Taint arc GUI rulings: ended sessions can reset; same title; history shown; Continue is the main key'
+decision: >-
+  Founder rulings on Luna's questions (luna-824-taint-wording.md):
+
+  1. A session that has already ended still offers "Rewind to before it came in" and "Restart from a checkpoint". This
+  goes against Luna's recommendation, so the reset works from log folds, not only from the live Session. The written and
+  steers lists and the intake anchor are folded from file.written, paradigm.written and rewind.anchor rows.
+
+  2. The new session keeps the old title, with a "continues <name>" line.
+
+  3. After a rewind, the kept conversation shows above the divider.
+
+  4. Continue is the main key on the outside-text card.
+rationale: The founder wants the way back available even after a session has ended.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: luna
+    role: agent
+    stance: neutral
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - taint
+  - gui

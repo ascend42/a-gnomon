@@ -1,0 +1,75 @@
+id: L-2026-11-24-ascend-225951-001
+type: milestone
+timestamp: '2026-11-24T22:59:51.244Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dimensions S1.3: the board renders from the log and contains its clipboard; three passes where running the code beat reading it'
+summary: 'PRs #115 (refused mod stage cleanup) and #116 (the board handle renders from the folded dimension and reports edits as ops) merged into feat/gnomon-dimensions. PR #117 (paste, copy, cut, drop and duplicate contained before the engine) is approved by security, test and design review and waits on CI. PR #118 (the live session, the first GUI code that sends mod commands) is in its fix batch. The board is still unreachable from the shipped app.'
+symbols_touched:
+  - '#gui-board'
+  - '#mod-install'
+  - '#gnomon-probes'
+  - '#gui-dim-clipboard'
+  - '#gui-gesture'
+  - '#gui-dim-session'
+learnings:
+  - Compare re-taken goldens against the previous ones; passing a colour test does not mean the picture is right
+  - 'Containment can hold perfectly while the feature built on it loses data in ordinary use: review the use, not only the boundary'
+  - A probe that cannot run is green by absence; when it first runs, expect it to fail somewhere new
+  - Judge a browser check by what the event carried, never by engine name
+  - A test-only switch on a security rule must be compiled out, not left as a runtime option
+verification:
+  status: partial
+  details:
+    merged: '#115 and #116 on 8 of 8 CI'
+    pr-117: approved by three reviewers; orchestrator's local GUI suite 1,833 passed and the engine probe clean in Chrome and WKWebView; CI pending after two fixes; Firefox unverified locally
+    pr-118: in fix batch
+    not-run: the shipped app; WKWebView by hand; a real human drawing session
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - board
+  - clipboard
+  - containment
+  - review
+  - ci
+body: |-
+  #115, from a triage of a leftover directory: a refused stage leaves nothing; a FIFO at the manifest path used to hang the kernel (the builder's test run really blocked); a second open needed the same non-blocking flag; the new cap logic would have hidden a legacy-format mod. Open, for the founder: denied install cards keep their snapshot forever; a mod tree has no size cap (T-2026-11-24-008).
+
+  #116, the handle (Kit, two turn-limit stops):
+  - "A real edit" is the engine's own element version moving after trusted input on the board, reported when the engine is idle.
+  - Aegis, reading: an engine change nobody made was never put back and was reported at the next click as the person's edit on another hand's mark. Probe, running: the same path redrew 6,402 times in 700 ms and froze a yielded board.
+  - Probe also confirmed: a remote change to the mark in hand was reverted by the drop as the person's op; a bound arrow re-routed into the shape that did not move; a 1,500-corner zigzag collapsed to a two-point line; a 20,000-corner one blocked for 42 s.
+  - Mika, rendering: every stroke lost its tail on re-render and the re-taken goldens had recorded it (the second time goldens captured a regression); a 400% stroke was plainly stepped where the builder had judged it faint.
+  - The engine ignores a dash on strokes, frames and text, so a non-human hand carries an always-on seal there. Mika: acceptable for S1.3, not for S1.4, where a stroke must carry the hand along its length (T-2026-11-24-009).
+  - A probe-only switch that accepted untrusted input shipped in the chunk; Aegis ruled it out as a runtime option (read through the prototype chain). It became a build-time define, false in the shipped build.
+
+  #117, containment (C8):
+  - Probe could get nothing into the engine except through the sanctioned path, across pastes mid-drag, after unmount, with two boards, and with 10^6 characters.
+  - But ordinary use lost marks: after a paste the originals stayed selected, so Delete destroyed what was copied (Mika); a cut deleted more than the register took, and cutting a frame deleted its children, four of them other hands' (Aegis and Probe).
+  - Drop had one line of defence; a seventh counted patch closed it. Cmd+Arrow ran a hard-coded engine shortcut the allowlist never saw.
+  - The new test's CSP mask swallowed every row since the last read; no case proved the second-line patches because the first line always won.
+  - CI: the probe began to fail once it could run at all (it needed esbuild on a bare checkout), then failed in Firefox only, where a script-built paste event carries nothing. The probe now judges a paste by what the event carried, not by engine name.
+
+  Process facts:
+  - The real-engine board tests are skipped on CI by design. The builder and the orchestrator each run the GUI suite and the engine probe locally, alone, before a merge.
+  - A builder ran AppleScript against the system clipboard once while testing; the founder was told. Briefs now forbid touching it.
+  - GitHub left macOS jobs unassigned four times; re-run, not code.
+  - The orchestrator's temp cleanup probably deleted a reviewer's scratch directory mid-review; her review and screenshots were elsewhere and intact.
+linked_tasks:
+  - T-2026-11-24-001
+  - T-2026-11-24-007
+  - T-2026-11-24-008
+  - T-2026-11-24-009
+linked_commits:
+  - 2839d6a6
+  - fcb4d94e
+  - 2c21b611
+  - e025ee22
+git_context:
+  ref: 7511e35a2557fa0b75635a621a2a2009ef5b7cf5
+  branch: feat/gnomon-dims-s1.3-p4a
+  dirty: true

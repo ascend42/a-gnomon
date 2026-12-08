@@ -1,0 +1,42 @@
+id: L-2026-11-29-ascend-234149-001
+type: agent-session
+timestamp: '2026-11-29T23:41:49.735Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2.3: neurons grant migration fixed (PR #157); approvals-friction slices A (#158) and B started'
+summary: |-
+  PR #157 is merged into feat/gnomon-8.2.3-fixes (382f9b0b). The bug: an 8.2.2 v2 override had no grant, so neurons spawned as a plain server, hit EPERM on the vault, and no card was raised.
+
+  The fix:
+  - the relay refuses a server whose write roots aren't approved (needs-approval) and raises one prefilled setup card;
+  - the Mods row shows "Approve…";
+  - the bar names the kernel's actual reason;
+  - a declined card is remembered;
+  - size checks apply to the card.
+
+  Approvals friction (top priority; decisions TD-2026-11-29-483 and -496):
+  - **Slice A (#158), in review fixes:** cached-class Always, repo-keyed rules, first-party read auto-pass, claude repin auto-pass. Aegis found a forged worktree back-link (H1) that would let a tree borrow another repo's rules. Other fixes in review: an allowlist for per-tool Always, and a tighter outside-read set.
+  - **Slice B:** macOS click approvals, armed once per app launch, using the wider TD-894 list. Aegis's B1 found that any device.key holder could open a gui connection, so the connection must be app-bound.
+
+  Lessons:
+  - The root cause of "I thought we fixed this" was a decision (TD-894) whose helper half shipped while the kernel half was never wired.
+  - CI SIP/floor gating: Linux refusals differ in prose. Assert reason codes, not words.
+symbols_touched:
+  - '#mod-mcp-relay'
+  - '#mcp-setup'
+  - '#approval-broker'
+  - '#rules'
+tags:
+  - gnomon
+  - 8.2.3
+  - approvals
+linked_tasks:
+  - T-2026-11-29-008
+  - T-2026-11-29-006
+  - T-2026-11-29-010
+git_context:
+  ref: 75b731be50d891e64361c54f5713556146f6ea99
+  branch: main
+  dirty: true

@@ -1,0 +1,12 @@
+id: L-2026-11-26-ascend-160857-217
+type: insight
+timestamp: '2026-11-26T16:08:57.743Z'
+author: ascend
+title: Decision TD-2026-11-26-310 recorded
+summary: Companion lore entry for decision record TD-2026-11-26-310. See .paradigm/decisions/TD-2026-11-26-310.yaml.
+symbols_touched: []
+references:
+  decision_id: TD-2026-11-26-310
+tags:
+  - companion-lore
+  - decision-reference

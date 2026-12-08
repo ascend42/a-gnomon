@@ -1,0 +1,36 @@
+id: TD-2026-11-27-060
+timestamp: '2026-11-27T14:20:24.940Z'
+title: 'S1.4 P5: add the board GUI nodes to Appendix A; accept the bridge''s tool-schema cost for dogfood'
+decision: >-
+  1) P5 adds the 14 board GUI symbols to the Gnomon spec's Appendix A in their own subsection and removes their
+  deliberate exclusions from symbol-allowlist.json (T-2026-11-27-002). 2) Once the bridge is on, every Gnomon Claude
+  session carries the three dimension tool schemas. This is accepted for dogfood, measured during hands-on testing, and
+  revisited before any wider release.
+rationale: >-
+  The founder chose to have the spec's node index cover the board components after being told P1 had excluded them on
+  purpose. On the tool cost, the dogfood phase is a single-user Mac, and gating the tools per open board would need a
+  respawn or list-changed design that delays P5.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: orchestrator
+    role: agent
+    stance: supported
+  - id: architect
+    role: agent
+    stance: neutral
+alternatives_considered:
+  - option: Keep the P1 exclusions and close T-2026-11-27-002
+    rejected_because: founder wants the index to cover the board components
+  - option: Expose the board tools only to sessions with a board open
+    rejected_because: needs a respawn or list-changed design and delays P5; the cost is acceptable for single-user dogfood
+symbols_affected:
+  - '#mod-tool-bridge'
+  - '#dimension-mod'
+  - '#gui-board'
+status: active
+tags:
+  - gnomon
+  - s1.4
+  - p5

@@ -1,0 +1,61 @@
+id: L-2026-11-25-ascend-052316-001
+type: milestone
+timestamp: '2026-11-25T05:23:16.080Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Dimensions S1.3 P4b-1: the board is reachable in the app; review fixes verified, merge held on a flaky CSP probe'
+summary: 'PR #119 (open a board from the shipped app: /board, /boards, the menu row, Alt+B, edge tab; held words across link loss) went through two fix rounds after a machine crash mid-session. Aegis, Probe and Mika approved; a second batch closed their low items (old socket feeding the store after a reconnect, untrusted toast, silent held Esc, folded wording, typed-send provenance, three test gaps). 7/8 CI green; the P12 browser probe fails on Firefox/Chrome timeouts with byte-identical board input and zero CSP violations. Merge held until the probe is fixed (T-2026-11-25-002).'
+symbols_touched:
+  - '#gui'
+  - '#gui-board-dock'
+  - '#gui-board-open'
+  - '#gui-board'
+  - '#gui-dim-session'
+  - '#gui-slash-menu'
+  - '#web-endpoint'
+  - '#gnomon-probes'
+decisions:
+  - id: d1
+    decision: 'Do not merge #119 past a red P12 even though the failure is a timeout with zero CSP violations'
+    rationale: P12 is the CSP gate; overriding it by judgement makes it decorative. Fix the probe instead.
+  - id: d2
+    decision: A typed /board sent with the send key records provenance 'command', same as Enter
+    rationale: The person typed it; uses an existing enum value, no contract-id move.
+learnings:
+  - 'After a crash, check for unpushed commits and re-run the local suites before pushing: the checkpoint was 5 hours stale and #117/#118 had merged since'
+  - When a probe fails, hash its actual input across the passing and failing commits before blaming the change
+  - 'A test that asserts nothing moved (the backward Tab walk) can be green because focus never moved: give every sweep a positive landmark'
+  - 'Reviewers without a shell leave constraint checks unverified: the orchestrator runs the diff stat'
+verification:
+  status: partial
+  details:
+    local: gnomon-gui 1,947 pass at bb9b35b8; affected files 96/96 at c8a974fc; web-units 82 pass; bundle --check matches
+    ci: 7/8 green at c8a974fc; probes (macos-15) red on Firefox run-3 timeout after one re-run
+    reviews: Aegis, Probe, Mika approved; low items closed in 18787f1a
+    not-run: the human hallway test of held words on the Mac build
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - p4b
+  - board
+  - review
+  - ci
+  - probes
+  - crash-recovery
+linked_tasks:
+  - T-2026-11-25-001
+  - T-2026-11-25-002
+linked_commits:
+  - 61dcf17b
+  - eb083f36
+  - 0b792497
+  - bb9b35b8
+  - 18787f1a
+  - c8a974fc
+git_context:
+  ref: c8a974fc2c25a240411cf53bf53ac22f8a324566
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

@@ -1,0 +1,39 @@
+id: TD-2026-12-08-146
+timestamp: '2026-12-08T15:55:00.446Z'
+title: Gnomon moves to its own repo, ascend42/a-gnomon (preparation approved)
+decision: >-
+  Gnomon will be separated from the a-paradigm monorepo into its own repository, ascend42/a-gnomon, set up as a Paradigm
+  project with the Gnomon Atelier design system. The repo is private. Gnomon keeps publishing to npm from the new repo
+  when the move is done. On 2026-12-08 the founder approved PREPARATION only: the repo was created with a scaffold
+  commit (81da6b0), and Arky wrote the cut plan at .paradigm/research/gnomon-split/arky-cut-plan.md. No build or move
+  work is approved yet; each irreversible step in the plan (committing project data to public main, the force-push, the
+  first npm publish from a-gnomon, deleting Gnomon paths from a-paradigm main) needs the founder's explicit approval.
+  The plan's open questions D1-D10 are not decided.
+rationale: >-
+  The founder's view: Gnomon's development has become its own thing, far beyond the Paradigm repo. Measured on
+  2026-12-08: none of the nine Gnomon packages depend on a Paradigm package; Paradigm depends on Gnomon only as a
+  published, exactly pinned package; 1,540 of 1,884 commits since 2026-09-01 touched Gnomon; Gnomon already has its own
+  publish script, CI workflow and version. The platform ideation (n:gnomon-team-platform-ideation: relay, link,
+  community mods) needs its own front door. Timing: everything is released and nothing is in flight, which is the
+  cheapest moment; splitting after the relay and link work starts would cost more.
+participants:
+  - id: ascend
+    role: human
+    stance: proposed
+  - id: architect
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Keep Gnomon in the a-paradigm monorepo and add the relay as packages/gnomon-relay there
+    rejected_because: >-
+      Gnomon is most of the repo's activity and is becoming a platform with its own community surface; the founder chose
+      a separate home.
+  - option: Split later, after the platform arc starts
+    rejected_because: A move during in-flight relay and link work is costlier than a move while nothing is in flight.
+symbols_affected:
+  - '#gnomon'
+status: active
+tags:
+  - gnomon
+  - repo-split
+  - a-gnomon

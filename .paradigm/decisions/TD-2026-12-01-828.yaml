@@ -1,0 +1,20 @@
+id: TD-2026-12-01-828
+timestamp: '2026-12-01T18:37:27.473Z'
+title: 'Constellation relay: kernel reads connection.json for the loopback port'
+decision: >-
+  The Constellation desktop app listens on a random port, recorded in its connection.json. At relay spawn, the kernel
+  reads that file from a fixed, manifest-declared path and allows only that one localhost port in the mod-mcp profile.
+  The read is unsandboxed but strict: lstat with no symlinks, uid-owned regular file, size cap, port 1024–65535.
+  Anything invalid or missing fails closed. The install card names it, and it counts as a widening.
+rationale: The founder chose this over pinning the app to 4747, so the desktop app keeps its dynamic port.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+status: active
+tags:
+  - gnomon
+  - 8.2.4
+  - mods
+  - constellation
+  - sandbox

@@ -1,0 +1,63 @@
+id: L-2026-11-25-ascend-075236-001
+type: milestone
+timestamp: '2026-11-25T07:52:36.972Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'PR #120 merged: the latest turn stays visible under an open board'
+summary: 'PR #120 (S1.3 P4b-2 items 1 and 4) merged into feat/gnomon-dimensions as 6d44ebdd on 8/8 CI. While a board is open, a strip of at most two rows under it shows your message, then the working key or the reply with how the turn ended. Show chat and Esc in the composer fold the board. The edge tabs no longer cover the first chat bubble. The design was ruled first (Arky plan, Luna rulings, Mika specimen, Luna final). One review round: Probe blocked on a real lag (the working key showed "working…" until the next tick, because its repaint signature ignored the step label); Aegis''s lows (wireRowOf strips page-only fields from wire rows, double show chat, focus kept on repaint); Mika''s rendered fixes (UTC time in the strip and the chat, "waiting" before turn.sent, stale row count, focus ring). Then two CI-only failures after the approvals: a bundle hash built from a worktree with symlinked node_modules, and two new symbols missing from the symbols-drift allowlist.'
+symbols_touched:
+  - '#gui-board-turn'
+  - '#gui-board-dock'
+  - '#gui-wire-row'
+  - '#gui'
+  - '#web-endpoint'
+symbols_created:
+  - '#gui-board-turn'
+  - '#gui-wire-row'
+errors_encountered:
+  - description: CI said gui-bundle.ts is stale on all OSes while it matched locally in the worktree
+    resolution: The worktree's node_modules were symlinked to the main checkout, so esbuild wrote the contracts path differently in one comment. Re-embedded from a real checkout (code byte-identical).
+  - description: 'symbols-drift failed: #gui-board-turn and #gui-wire-row were neither Appendix A nodes nor allowlisted'
+    resolution: 'Allowlisted both with reasons, as #gui-board-dock is.'
+learnings:
+  - 'Never pin the GUI bundle from a worktree whose node_modules are symlinked: embed from a real checkout or give the worktree its own install'
+  - 'Every builder brief adding a Gnomon symbol must say: a spec node or a symbol-allowlist entry in the same change, and run packages/gnomon test/symbols-drift.test.ts'
+  - 'When two reviewers disagree on a finding, measure the timing both used: here the label was as designed and the lag was real'
+  - 'A brief that commits only at the end loses everything at a turn limit: ask for a commit and a progress line per step from the start'
+verification:
+  status: pass
+  details:
+    ci: 8/8 at 6d0e1f41
+    reviews: Aegis, Probe and Mika approved after one fix round, each fix shown failing when reverted (Probe) or rendered (Mika)
+    local: gnomon-gui 1,994 pass alone
+    pending: founder review of Luna's rulings (T-2026-11-25-003)
+tags:
+  - gnomon
+  - dimensions
+  - s1.3
+  - p4b-2
+  - turn-strip
+  - merge
+  - ci
+linked_lore:
+  - L-2026-11-25-ascend-061312-001
+linked_tasks:
+  - T-2026-11-25-001
+  - T-2026-11-25-003
+  - T-2026-11-25-004
+linked_commits:
+  - 32a2afbd
+  - 6f36b518
+  - 7d96e764
+  - 8a18a288
+  - f54d5ba0
+  - 1bebb460
+  - 2266687a
+  - 6d0e1f41
+  - 6d44ebdd
+git_context:
+  ref: e3cc9e5f63bde771a1ba09af7c2f466a79c1bcb6
+  branch: feat/gnomon-dims-s1.3-p4b
+  dirty: true

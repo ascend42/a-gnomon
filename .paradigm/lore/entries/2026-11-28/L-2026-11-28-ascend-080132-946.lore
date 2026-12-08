@@ -1,0 +1,15 @@
+id: L-2026-11-28-ascend-080132-946
+type: insight
+timestamp: '2026-11-28T08:01:32.724Z'
+author: ascend
+title: Decision TD-2026-11-28-518 recorded
+summary: Companion lore entry for decision record TD-2026-11-28-518. See .paradigm/decisions/TD-2026-11-28-518.yaml.
+symbols_touched:
+  - '#mods-panel'
+  - '#mcp-server-cards'
+  - '#session-names'
+references:
+  decision_id: TD-2026-11-28-518
+tags:
+  - companion-lore
+  - decision-reference

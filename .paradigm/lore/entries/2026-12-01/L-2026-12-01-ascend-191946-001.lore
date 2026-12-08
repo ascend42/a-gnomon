@@ -1,0 +1,70 @@
+id: L-2026-12-01-ascend-191946-001
+type: milestone
+timestamp: '2026-12-01T19:19:46.150Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon 8.2.4 taint arc + D4 built, reviewed and gated on PR #172'
+summary: |-
+  The whole taint arc and D4 went into 8.2.4 on feat/gnomon-8.2.4-fixes, about 130 more commits on PR #172:
+  - outside-text intake and ledger, the continue/reset choice with hold, rewind (CLI fork) and checkpoint reset, free Back;
+  - new sources: Bash network, MCP outside marks, plugin skills, instructions pin;
+  - the guarded no-network respawn with the kernel egress proxy and peer-pid attribution, gnomon_run, file marks and review, passes returned at netGuard on, the Paradigm provenance label;
+  - the transcript (v13) and tasks (v14) carve narrowing, link denies (v15), daemon couriers (v16);
+  - mod relay network rules with the credential-host exception and Constellation's connection.json port.
+  Aegis's review (B1, H1–H7, M1–M9, L1–L6) and Mika's GUI review (M1–M8 and most should-fixes) are fixed. Final gates are green apart from known environment failures; both sandbox probes were re-run.
+symbols_touched:
+  - '#session-taint'
+  - '#intake'
+  - '#outside-text-choice'
+  - '#reset-checkpoint'
+  - '#session-rewind'
+  - '#net-guard'
+  - '#session-egress'
+  - '#net-run-verb'
+  - '#file-marks'
+  - '#file-review'
+  - '#mcp-outside'
+  - '#gui-outside-ledger'
+  - '#gui-net-guard'
+  - '#gui-file-review'
+  - $tainted-egress-guard
+decisions:
+  - id: TD-2026-12-01-787
+    decision: Ask Continue or reset when outside text arrives; no in-place clear
+    rationale: Founder
+  - id: TD-2026-12-01-196
+    decision: D4 guarded respawn + gnomon_run + file marks, all in 8.2.4
+    rationale: Founder
+  - id: TD-2026-12-01-576
+    decision: Credential-granted mods reach their credential host through the proxy
+    rationale: Founder
+  - id: TD-2026-12-01-828
+    decision: Kernel reads Constellation connection.json for its loopback port
+    rationale: Founder
+errors_encountered:
+  - description: A probe step SIGKILLed about 270 of the founder's processes (sandbox_check false matches)
+    resolution: Marker plus control, ancestry, kill inside the helper with re-check; never-kill-unattributed rule in every brief (lore L-2026-12-01-ascend-151352-001)
+  - description: Builders sharing one worktree index swept each other's staged files into commits
+    resolution: Commit with git commit -- <paths> only; typecheck the committed tree
+  - description: p-netguard real-guard mode passed no guard to stream runs, so it reported a false raw-egress leak
+    resolution: Probe fixed; G-TNT-74 golden and real-sandbox falsifier added
+learnings:
+  - Builder briefs with more than about 4 items hit the 100-turn limit; split them smaller.
+  - Probes must test link, rename and symlink, not just open and append.
+  - The human's own Claude Code allow rules bypass can_use_tool; tainted spawns need permissions.ask.
+  - Verify that probe harnesses actually apply the profile under test before trusting a pass or a fail.
+tags:
+  - gnomon
+  - 8.2.4
+  - arc:gnomon-taint
+  - release-batch
+linked_tasks:
+  - T-2026-12-01-002
+  - T-2026-12-01-003
+  - T-2026-10-21-013
+git_context:
+  ref: 944d998e49129a08542ce4fb25ee2d289ebd01ff
+  branch: main
+  dirty: true

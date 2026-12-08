@@ -1,0 +1,31 @@
+id: L-2026-11-28-ascend-180311-001
+type: agent-session
+timestamp: '2026-11-28T18:03:11.929Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: '8.2 fixes: set up a mod''s MCP server from your Claude Code config (PR #148)'
+summary: |-
+  Merged into feat/gnomon-8.2-fixes as 0e3209e8, with 10/10 CI.
+  - New kernel module #mcp-setup matches an unconfigured mod server to the person's Claude Code servers: by name, then by command; user, then plugin, then local; project servers show disabled.
+  - The launch is copied kernel-side. One grouped root card raised by `request.mod.setup`, under the new portal gate `^mod-mcp-config`. sessionDenies now covers override launches. Secret args are refused on every path.
+  - GUI: one-press "Set up from your Claude Code config", a quiet "Review first", a banner, a Settings pointer, and a grouped session line that names no cause it can't know.
+  - Trap 0 found the real neurons failure: the session sandbox denies its vault. That led to the mod-MCP relay (T-2026-11-28-004).
+  - A Windows-only test failure came from a non-.exe fixture command; fixed. A one-off win32-approvals helper start failure passed on rerun.
+symbols_touched:
+  - '#mcp-setup'
+  - '#mcp-passthrough'
+  - '#mods-admin'
+  - '#gui-mods'
+tags:
+  - gnomon
+  - 8.2-fixes
+linked_tasks:
+  - T-2026-11-28-001
+  - T-2026-11-28-004
+  - T-2026-11-28-006
+git_context:
+  ref: d26ebdf3d0e391346fec9df5be81c35487d9b08d
+  branch: feat/gnomon-8.2-fixes
+  dirty: true
