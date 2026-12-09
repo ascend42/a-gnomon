@@ -3,3 +3,57 @@
 # merge line-wise; commit history itself is derived from git, never written here.
 .paradigm/history/log.jsonl merge=union
 # <<< paradigm history <<<
+
+# Carried from a-paradigm at the split (Gnomon and shared rules)
+# Paradigm custom extensions — treat as YAML for syntax highlighting and diffs
+*.purpose linguist-language=YAML
+*.persona linguist-language=YAML
+*.lore linguist-language=YAML
+*.agent linguist-language=YAML
+*.notebook linguist-language=YAML
+
+# Generated JSON Schemas are byte-compared against src/schemas.ts in tests; keep LF on every OS.
+packages/gnomon-contracts/schemas/*.json text eol=lf
+
+# Normative conformance vectors are compared byte-for-byte on every OS
+packages/gnomon-contracts/conformance/*.json text eol=lf
+
+# #gui bundle: the pinned tree hash covers these bytes, and --check byte-compares the generated embed; keep LF on every OS (B3)
+packages/gnomon-gui/static/* text eol=lf
+packages/gnomon-gui/static/fonts/*.txt text eol=lf
+# Bundled fonts (#gui S1) are hashed byte-for-byte into the pin: never convert line endings or diff them as text
+*.woff2 binary
+packages/gnomon-gui/static/fonts/*.woff2 binary
+packages/gnomon-gui/src/** text eol=lf
+# generated base64 (several MB): LF-pinned as text, but collapsed in review and never rendered as a line diff
+packages/gnomon/src/kernel/web/gui-bundle.ts text eol=lf linguist-generated=true -diff
+packages/gnomon-contracts/src/** text eol=lf
+
+# The generated client-API doc is a byte-compared fixed point (G-HON-04 rule) on every OS
+docs/specs/gnomon-client-api.md text eol=lf
+
+# First-party mods are pinned by packageHash (FIRST_PARTY_PACKAGE_HASHES): keep LF on every OS.
+packages/gnomon-mods/** text eol=lf
+# Voice decision preimage vectors, read by the TS and Swift suites (helper 1.6.0); keep LF on every OS.
+packages/gnomon-contracts/test/fixtures/*.json text eol=lf
+
+# Node scripts start with a shebang; vitest cannot parse a CRLF shebang line when a test imports one (Windows checkout). Keep LF on every OS.
+*.mjs text eol=lf
+
+# Shell hooks run under bash (Git Bash on Windows): a CRLF checkout breaks them ($'\r': command not found).
+# Plugin scripts (.cjs) and the generated hook module are byte-compared against the canonical .sh by
+# generate-hooks.mjs --check. Keep LF on every OS.
+*.sh text eol=lf
+*.cjs text eol=lf
+
+# The future-dimension fixture (G-DDL-10) is hashed from parsed JSON; keep LF on every OS anyway.
+packages/gnomon-contracts/test/fixtures/dim-future.json text eol=lf
+
+# Superseded first-party mod trees (S1.2): the tests hash them against SUPERSEDED_FIRST_PARTY_PINS; keep LF on every OS.
+packages/gnomon/test/fixtures/first-party-superseded/** text eol=lf
+
+# #net-guard: the shipped sweep helper source IS SWEEP_HELPER_C (the binary is named by its hash); keep LF on every OS.
+packages/gnomon/src/platform/darwin/native/*.c text eol=lf
+
+# #gui-board goldens (G-DDL-07) are compared as decoded pixels; never convert or diff them as text
+packages/gnomon-gui/test/goldens/**/*.png binary
