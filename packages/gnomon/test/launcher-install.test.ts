@@ -1,3 +1,4 @@
+// @gnomon-platform: darwin, linux
 /**
  * #gnomon-app-installer (T-2026-10-21-031, TD-2026-10-21-758; 8.0 M4) and #gnomon-launcher (D5, gnomon split): the
  * launcher installs the signed Gnomon.app from the platform package's zip and launches the INSTALLED app, never the

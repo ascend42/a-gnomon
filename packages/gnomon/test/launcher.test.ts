@@ -1,3 +1,4 @@
+// @gnomon-platform: darwin, linux
 /**
  * #gnomon-launcher (D5, gnomon split; from paradigm's #gnomon-shim, T-2026-10-21-030, TD-2026-10-21-758; 8.0 M3/M4):
  * launcher/launch.js works out its own package root (@a-company/gnomon) and resolves that package's platform package
