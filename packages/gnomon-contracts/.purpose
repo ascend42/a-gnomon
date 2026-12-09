@@ -773,7 +773,10 @@ components:
       JSON-RPC code map (§4.9); refuse() single constructor, refusalOf()
       accessor (+ the JSON-RPC error depth), RefusedError, validateRefusalV1,
       schemas/refusal.v1.schema.json. G-CON-02 partial: every Warpline-shaped
-      refusal validates. P8-D98 (T-2026-10-19-001): D98_REASON_ROUTES reserve
+      refusal validates. Since the repo split (step 6f) Warpline stays in
+      a-paradigm, so test/refusal-rpc.test.ts reads its enums, exit table and
+      Refusal keys from test/fixtures/warpline-refusal.snapshot.json (taken
+      at the a-paradigm commit it names) instead of the sibling source. P8-D98 (T-2026-10-19-001): D98_REASON_ROUTES reserve
       CAS_LOST stale-claim | claim-expired | claim-superseded (§7.4),
       BAD_REQUEST cursor-epoch (§5 log.read) and ENGINE draining (§2.4 rule 11),
       all in REFUSAL_REASONS.
