@@ -68,7 +68,26 @@ components:
       --verify --strict --deep -R=${WRAPPER_REQUIREMENT}, and TEAM and
       WRAPPER_REQUIREMENT are pinned lines. Darwin tests also prove the
       default: ensureApp with no verifyApp refuses an unsigned fake app
-      (reason signature, team SW4BMQ8PNL).
+      (reason signature, team SW4BMQ8PNL). Aegis step 8 re-review N1-N6:
+      every `export` token is a column-0 const/let/function/class
+      declaration and every from '<spec>' sits on an import declaration
+      (re-exports are caught mid-line, and staticSpecifiers is unanchored);
+      every process token is process.<PROCESS_MEMBERS: platform, arch, argv,
+      stderr, exitCode, pid, on, off> (plus the one SCRUB_DECL), so aliasing,
+      ?. and computed access are refused; BANNED adds getBuiltinModule,
+      _load, binding, prototype, __proto__, Reflect, defineProperty,
+      setPrototypeOf and global (GLOBAL_HINT, the reinstall text, is read
+      past); codesignVerifyApp's whole body is CODESIGN_BODY, it is never
+      assigned, and the verifier's call sites are VERIFY_CALLS (each counted);
+      the run count, run's body and the seam words outside it, and
+      gnomon-app.js's assignments and call sites are read on the raw code
+      lines too (rawCodeLines keeps a `*` line the lexer reads as code,
+      and run's body must end at the first line that is just `}`), and
+      every /* opens its line. T3: launch.js imports scrubbedEnv
+      (SIBLING_IMPORTS) and sysctl runs with it. T2: every reinstall hint
+      (REINSTALL_HOW in both files) names the global and the local install.
+      The publish gate runs test/launcher.test.ts, launcher-install.test.ts
+      and seam.test.ts (gate-gnomon-publish.mjs launcherTestProblems).
     path: launcher/launch.js
     type: module
     tags: [launcher, distribution, release, security]

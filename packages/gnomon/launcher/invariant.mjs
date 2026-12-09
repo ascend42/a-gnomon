@@ -23,6 +23,13 @@
 //   - gnomon-app.js: ensureApp and launchApp default `verifyApp = codesignVerifyApp` (nothing else assigns verifyApp),
 //     and codesignVerifyApp runs exactly `/usr/bin/codesign --verify --strict --deep -R=${WRAPPER_REQUIREMENT} <app>`
 //     with the pinned team requirement (PINNED_LINES).
+//   Aegis step 8 re-review: every `export` is a column-0 declaration and every `from '<spec>'` is on an import
+//   declaration (N1); `process` only as process.<PROCESS_MEMBERS> (N2); codesignVerifyApp's whole body is pinned, it
+//   is never assigned, and the verifier's call sites are counted (N3: CODESIGN_BODY, VERIFY_CALLS); the run, seam,
+//   assignment and call-site checks also read the raw code lines, a raw `*` line stays unless the lexer reads it as
+//   comment, run's body ends at the first line that is just `}`, and every `/*` opens its line (N4);
+//   getBuiltinModule, _load, binding (N5), prototype, __proto__, Reflect, defineProperty, setPrototypeOf and global
+//   (N6) are BANNED.
 // A lexical check: it falsifies the edits Aegis listed (test/launcher-install.test.ts), not every conceivable one.
 // node: built-ins only, so the gate can run it against an extracted tarball.
 import { lstatSync, readFileSync } from 'node:fs';
@@ -43,7 +50,7 @@ export const ALLOWED_IMPORTS = Object.freeze({
   'node:url': Object.freeze({ named: Object.freeze(['fileURLToPath']) }),
 });
 /** What launch.js may import from its sibling (never ALLOW_UNSIGNED_FOR_TESTS). */
-export const SIBLING_IMPORTS = Object.freeze(['appInstallDir', 'compiledAppZipPin', 'ensureApp', 'launchApp', 'ShimRefused']);
+export const SIBLING_IMPORTS = Object.freeze(['appInstallDir', 'compiledAppZipPin', 'ensureApp', 'launchApp', 'scrubbedEnv', 'ShimRefused']);
 
 /**
  * Tokens no launcher file may hold in code (comments aside): each evaluates code, loads code past the import
@@ -64,7 +71,31 @@ export const BANNED = Object.freeze([
   [/\bprocess\s*\[/, 'process[...]'],
   [/\bfork\s*\(/, 'fork('],
   [/\bprocess\s*\.\s*execPath\b/, "process.execPath (Gnomon never runs on the user's Node)"],
+  // Aegis step 8 re-review N5: built-ins and native bindings reached without an import
+  [/\bgetBuiltinModule\b/, 'getBuiltinModule'],
+  [/\b_load\b/, '_load'],
+  [/\bbinding\b/, 'binding'],
+  // N6: writes through a prototype or the global object
+  [/\bprototype\b/, 'prototype'],
+  [/\b__proto__\b/, '__proto__'],
+  [/\bReflect\b/, 'Reflect'],
+  [/\bdefineProperty\b/, 'defineProperty'],
+  [/\bsetPrototypeOf\b/, 'setPrototypeOf'],
+  [/\bglobal\b/, 'global'],
 ]);
+
+/**
+ * The reinstall hint's text that names `(global)`: never valid code (`npm i` is two identifiers, and `@` here is no
+ * decorator), so it can only sit in a string or a comment; the token bans read past it.
+ */
+export const GLOBAL_HINT = 'npm i -g @a-company/paradigm (global)';
+
+/**
+ * The only members of `process` the launcher may touch (Aegis step 8 re-review N2): every `process` token is
+ * `process.<one of these>` (argv never as argv[0]: BANNED), or gnomon-app.js's SCRUB_DECL. So no alias
+ * (`const { env } = process`), no `?.`, no computed access and no other member (execPath, getBuiltinModule, binding).
+ */
+export const PROCESS_MEMBERS = Object.freeze(['platform', 'arch', 'argv', 'stderr', 'exitCode', 'pid', 'on', 'off']);
 
 /** The one place gnomon-app.js may read process.env (the scrub's default source). */
 export const SCRUB_DECL = 'export function scrubbedEnv(from = process.env) {';
@@ -83,6 +114,23 @@ export const RUN_DECL = 'export async function run(args, o = {}) {';
 /** gnomon-app.js: the codesign call and its refusal, as written. */
 export const CODESIGN_CALL = "spawnSync('/usr/bin/codesign', ['--verify', '--strict', '--deep', `-R=${WRAPPER_REQUIREMENT}`, app], ";
 export const CODESIGN_REFUSAL = "if (r.status !== 0) throw new ShimRefused('signature', ";
+export const CODESIGN_DECL = 'export function codesignVerifyApp(app) {';
+/** codesignVerifyApp's whole body, statement by statement (Aegis step 8 re-review N3): nothing before, between or after. */
+export const CODESIGN_BODY = Object.freeze([
+  `const r = ${CODESIGN_CALL}{ encoding: 'utf8', timeout: 300_000, env: scrubbedEnv() });`,
+  `${CODESIGN_REFUSAL}\`\${app} is not Gnomon signed by team \${TEAM}: \${String(r.stderr || r.error?.message || '').trim().slice(0, 300)}\`);`,
+]);
+/**
+ * gnomon-app.js: each call of the verifier, and how many times it appears (N3). Every app ensureApp returns passed
+ * one of these, and launchApp verifies whatever ensureApp did not.
+ */
+export const VERIFY_CALLS = Object.freeze([
+  ['verifyApp(app);', 2], // trusted() and launchApp
+  ['verifyApp(staged);', 1],
+  ['trusted(target, version, verifyApp)', 2],
+  ['trusted(newest, undefined, verifyApp)', 1],
+  ['if (installed.verified !== true) verifyApp(app);', 1],
+]);
 /** gnomon-app.js: the team and the wrapper requirement codesign checks (a test keeps it equal to build-darwin.mjs). */
 export const PINNED_LINES = Object.freeze([
   "export const TEAM = 'SW4BMQ8PNL';",
@@ -93,6 +141,7 @@ export const PINNED_LINES = Object.freeze([
 const WORD = /[A-Za-z0-9_$]/;
 const REGEX_AFTER_WORDS = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
 const blank = (c) => (c === '\n' ? '\n' : ' ');
+const spaces = (s) => s.replace(/[^\n]/g, ' ');
 
 /**
  * Lex `src` into two texts of its exact length (offsets and line numbers line up with `src`): `code` has every
@@ -220,31 +269,96 @@ export function lex(src) {
 /** `src` with its comments blanked (same length; strings, templates and regex literals kept). */
 export const stripComments = (src) => lex(src).code;
 
-/**
- * The raw text with every line that starts `//`, `/*` or `*` blanked: a second read for the token bans that does not
- * trust the lexer (a lexer fooled into seeing a comment still leaves the code on a raw line here).
- */
-const rawCodeLines = (src) =>
-  src
-    .split('\n')
-    .map((l) => (/^\s*(?:\/\/|\/\*|\*)/.test(l) ? '' : l))
-    .join('\n');
-
-/** Every statically imported (or re-exported) specifier in `src` (comments ignored). */
-export function staticSpecifiers(src) {
-  const code = stripComments(src);
-  const out = [];
-  for (const m of code.matchAll(/^\s*(?:import|export)\b[^;'"`]*?\bfrom\s*['"]([^'"]+)['"]/gm)) out.push(m[1]);
-  for (const m of code.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm)) out.push(m[1]);
-  return out;
-}
-
-const DECL = /^import (?:([A-Za-z_$][\w$]*)|\{ ?([A-Za-z_$][\w$]*(?:, ?[A-Za-z_$][\w$]*)*),? ?\}) from '([^'\\\n]+)';[ \t]*$/;
 const lineAt = (text, idx) => {
   const start = text.lastIndexOf('\n', idx - 1) + 1;
   const end = text.indexOf('\n', idx);
   return { start, line: text.slice(start, end < 0 ? text.length : end) };
 };
+
+/**
+ * The raw text (same length: offsets line up with `src`) with its comment lines blanked: a second read that does not
+ * trust the lexer (a lexer fooled into seeing a comment still leaves the code on a raw line here). A line that starts
+ * `//` is blanked; one that starts `/*` up to its first `*\/` (what follows stays); one that starts `*` only when the
+ * lexer also reads that whole line as comment (Aegis step 8 re-review N4: `* 1; ...` continuing an expression is
+ * code). Every `/*` must open a line (slashProblems), so a `/*` the lexer misreads mid-line cannot hide lines.
+ */
+export function rawCodeLines(src, code = lex(src).code) {
+  const codeLines = code.split('\n');
+  return src
+    .split('\n')
+    .map((l, i) => {
+      if (/^\s*\/\//.test(l)) return spaces(l);
+      if (/^\s*\/\*/.test(l)) {
+        const end = l.indexOf('*/', l.indexOf('/*') + 2);
+        return end < 0 ? spaces(l) : spaces(l.slice(0, end + 2)) + l.slice(end + 2);
+      }
+      if (/^\s*\*/.test(l) && !/\S/.test(codeLines[i] ?? '')) return spaces(l);
+      return l;
+    })
+    .join('\n');
+}
+
+/** N4: every `/*` opens its line (only blanks before it), so a `/*` inside a misread regex or division is refused. */
+function slashProblems(file, src) {
+  for (const m of src.matchAll(/\/\*/g)) {
+    const { start, line } = lineAt(src, m.index);
+    if (/\S/.test(src.slice(start, m.index))) return [`${file} has a /* that does not open a line (block comments start their line): ${line.trim().slice(0, 120)}`];
+  }
+  return [];
+}
+
+/** Every statically imported (or re-exported) specifier in `src` (comments ignored), wherever it sits on its line. */
+export function staticSpecifiers(src) {
+  const code = stripComments(src);
+  const out = [];
+  // not anchored to a line start (Aegis step 8 re-review N1: `void 0; export * from '...'`)
+  for (const m of code.matchAll(/\b(?:import|export)\b[^;'"`]*?\bfrom\s*['"]([^'"]+)['"]/g)) out.push(m[1]);
+  for (const m of code.matchAll(/\bimport\s*['"]([^'"]+)['"]/g)) out.push(m[1]);
+  return out;
+}
+
+const DECL = /^import (?:([A-Za-z_$][\w$]*)|\{ ?([A-Za-z_$][\w$]*(?:, ?[A-Za-z_$][\w$]*)*),? ?\}) from '([^'\\\n]+)';[ \t]*$/;
+
+/** A launcher source's only exports: column-0 declarations (no re-export, no `export *`, no `export { }`). */
+const EXPORT_DECL = /^export (?:const|let|function|async function|class) /;
+
+/** N1: every `export` token is a column-0 declaration, and every `from '<spec>'` sits on an import declaration. */
+function exportProblems(file, code, bare, rawCode) {
+  const problems = [];
+  for (const text of [code, rawCode]) {
+    for (const m of text.matchAll(/\bexport\b/g)) {
+      const { start, line } = lineAt(text, m.index);
+      if (start === m.index && EXPORT_DECL.test(line)) continue;
+      problems.push(`${file} has an export that is not a column-0 \`export const|let|function|async function|class\` declaration (a re-export?): ${line.trim().slice(0, 120)}`);
+    }
+  }
+  for (const text of [bare, rawCode]) {
+    for (const m of text.matchAll(/\bfrom\s*['"]/g)) {
+      const { line } = lineAt(text === bare ? code : text, m.index);
+      if (DECL.test(line)) continue;
+      problems.push(`${file} has a \`from '<spec>'\` that is not on an import declaration: ${line.trim().slice(0, 120)}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * N2: every `process` token is `process.<PROCESS_MEMBERS>`, except gnomon-app.js's one SCRUB_DECL (the only
+ * process.env). `texts`: the lexed `bare` text and the raw code lines.
+ */
+function processProblems(file, texts) {
+  const problems = [];
+  for (let text of texts) {
+    if (file === 'gnomon-app.js' && text.split(SCRUB_DECL).length === 2) text = text.replace(SCRUB_DECL, spaces(SCRUB_DECL));
+    for (const m of text.matchAll(/\bprocess\b/g)) {
+      const member = /^process\.([A-Za-z_$][\w$]*)/.exec(text.slice(m.index))?.[1];
+      if (member === undefined) problems.push(`${file} reaches process other than through process.<${PROCESS_MEMBERS.join('|')}> (no alias, ?. or computed access): ${lineAt(text, m.index).line.trim().slice(0, 120)}`);
+      else if (member === 'env') problems.push(`${file} reads process.env${file === 'gnomon-app.js' ? ` other than in \`${SCRUB_DECL}\`` : ' (launch.js never may)'}`);
+      else if (!PROCESS_MEMBERS.includes(member)) problems.push(`${file} uses process.${member}: only process.${PROCESS_MEMBERS.join(', process.')} are allowed`);
+    }
+  }
+  return problems;
+}
 
 /** Problems with the `import` tokens of one launcher source (its comment-blanked `code` and its `rawCode` lines). */
 function importProblems(file, code, rawCode) {
@@ -279,28 +393,25 @@ function importProblems(file, code, rawCode) {
 /** Problems with one launcher source (empty = ok). `file` is its base name. */
 export function sourceProblems(file, src) {
   const problems = [];
-  const { code } = lex(src);
-  const rawCode = rawCodeLines(src);
+  const { code, bare } = lex(src);
+  const rawCode = rawCodeLines(src, code);
   const bad = staticSpecifiers(src).filter((s) => !Object.hasOwn(ALLOWED_IMPORTS, s) && !(file === 'launch.js' && s === SIBLING));
   if (bad.length) problems.push(`${file} imports ${bad.join(', ')}: only the built-ins ${Object.keys(ALLOWED_IMPORTS).join(', ')}${file === 'launch.js' ? ` and ${SIBLING}` : ''} are allowed`);
   problems.push(...importProblems(file, code, rawCode));
-  if (/^\s*export\s*(?:\*|\{)/m.test(code)) problems.push(`${file} re-exports (export * / export { })`);
+  problems.push(...exportProblems(file, code, bare, rawCode));
+  problems.push(...slashProblems(file, src));
+  if (/\bexport\s*(?:\*|\{)/.test(code) || /\bexport\s*(?:\*|\{)/.test(rawCode)) problems.push(`${file} re-exports (export * / export { })`);
   if (/\bimport\s*\(/.test(code) || /\bimport\s*\(/.test(rawCode)) problems.push(`${file} has a dynamic import()`);
   if (/\brequire\s*[(.]/.test(code) || /\brequire\s*[(.]/.test(rawCode)) problems.push(`${file} uses require`);
   // every call must be `createRequire(<from>).resolve(`: its result is never called as require
   for (const m of code.matchAll(/\bcreateRequire\s*\(/g)) {
     if (!/^createRequire\s*\([^()]*\)\s*\.resolve\s*\(/.test(code.slice(m.index))) problems.push(`${file} uses createRequire other than createRequire(<from>).resolve(...)`);
   }
+  const unhinted = (t) => t.split(GLOBAL_HINT).join(spaces(GLOBAL_HINT));
   for (const [re, what] of BANNED) {
-    if (re.test(code) || re.test(rawCode)) problems.push(`${file} uses ${what}: banned in the launcher (it evaluates code, loads code past the import allow-list, or runs the user's Node)`);
+    if (re.test(unhinted(code)) || re.test(unhinted(rawCode))) problems.push(`${file} uses ${what}: banned in the launcher (it evaluates code, loads code past the import allow-list, writes through a prototype or the global object, or runs the user's Node)`);
   }
-  const allowedEnv = file === 'gnomon-app.js' && code.split(SCRUB_DECL).length === 2 ? 1 : 0;
-  for (const text of [code, rawCode]) {
-    if ((text.match(/\bprocess\s*\.\s*env\b/g) ?? []).length > allowedEnv) {
-      problems.push(`${file} reads process.env${file === 'gnomon-app.js' ? ` other than in \`${SCRUB_DECL}\`` : ' (launch.js never may)'}`);
-      break;
-    }
-  }
+  problems.push(...processProblems(file, [bare, rawCode]));
   return [...new Set(problems)];
 }
 
@@ -318,7 +429,6 @@ function blockAt(src, from) {
   }
   return null;
 }
-const spaces = (s) => s.replace(/[^\n]/g, ' ');
 
 /** Problems with launch.js's API, its entries and its test seams (empty = ok). */
 export function entryProblems(src) {
@@ -326,33 +436,57 @@ export function entryProblems(src) {
   const { code, bare } = lex(src);
   if (!LAUNCHER_API_RE.test(code)) problems.push("launch.js does not export LAUNCHER_API = 'gnomon-launcher:v<n>'");
   if (/ALLOW_UNSIGNED_FOR_TESTS/.test(code)) problems.push('launch.js names ALLOW_UNSIGNED_FOR_TESTS');
-  const runs = (bare.match(/\brun\b/g) ?? []).length;
-  if (runs !== 2) problems.push(`launch.js names run ${runs} times: only its declaration and the one call in launch() are allowed`);
+  // Aegis step 8 re-review N4: the same checks on the raw code lines, so a lexer misled by a regex or a division
+  // (`if (1) /\//.test(''); run(...)`, `n++ / 1, q = run(...) / 1`) cannot hide a call or a seam
+  const rawCode = rawCodeLines(src, code);
+  for (const [text, re] of [
+    [bare, /\brun\b/g],
+    [rawCode, /\brun\s*\(/g],
+  ]) {
+    const runs = (text.match(re) ?? []).length;
+    if (runs !== 2) {
+      problems.push(`launch.js names run ${runs} times: only its declaration and the one call in launch() are allowed`);
+      break;
+    }
+  }
   // run's seams: pinned expressions inside run's body, and nowhere else
   const decls = bare.split(RUN_DECL).length - 1;
   let outside = bare;
-  if (decls !== 1) problems.push(`launch.js must declare \`${RUN_DECL}\` exactly once (found ${decls})`);
+  let rawOutside = rawCode;
+  if (decls !== 1 || rawCode.split(RUN_DECL).length !== 2) problems.push(`launch.js must declare \`${RUN_DECL}\` exactly once (found ${decls})`);
   else {
     const at = bare.indexOf(RUN_DECL);
     const blk = blockAt(bare, at + RUN_DECL.length - 1);
+    // read raw, run's body ends at the first line that is just `}` (the lexer's brace count must agree)
+    const close = /\n\}[ \t]*(?:\n|$)/.exec(src.slice(at));
     if (!blk) problems.push('launch.js: run has no body');
+    else if (!close || blk.end !== at + close.index + 1 || rawCode.indexOf(RUN_DECL) !== at) problems.push("launch.js: run's body does not end at the first line that is just `}` after its declaration");
     else {
-      outside = bare.slice(0, at) + spaces(bare.slice(at, blk.end + 1)) + bare.slice(blk.end + 1);
-      let body = blk.body;
-      for (const seam of [...RUN_SEAMS].sort((a, b) => b.length - a.length)) {
-        const s = lex(seam).bare;
-        const n = body.split(s).length - 1;
-        if (n !== 1) problems.push(`launch.js: run's body has \`${seam}\` ${n} times, not once (each test seam's value is pinned)`);
-        body = body.split(s).join(spaces(s));
+      const blankRun = (t) => t.slice(0, at) + spaces(t.slice(at, blk.end + 1)) + t.slice(blk.end + 1);
+      outside = blankRun(bare);
+      rawOutside = blankRun(rawCode);
+      for (const [text, read] of [
+        [blk.body, (seam) => lex(seam).bare],
+        [rawCode.slice(blk.start, blk.end), (seam) => seam],
+      ]) {
+        let body = text;
+        for (const seam of [...RUN_SEAMS].sort((a, b) => b.length - a.length)) {
+          const s = read(seam);
+          const n = body.split(s).length - 1;
+          if (n !== 1) problems.push(`launch.js: run's body has \`${seam}\` ${n} times, not once (each test seam's value is pinned)`);
+          body = body.split(s).join(spaces(s));
+        }
+        const left = body.match(/\b(?:o|verifyApp|installDir|ditto|open|resolve|from)\b/);
+        if (left) problems.push(`launch.js: run's body uses ${left[0]} outside its pinned seam expressions`);
       }
-      const left = body.match(/\b(?:o|verifyApp|installDir|ditto|open|resolve|from)\b/);
-      if (left) problems.push(`launch.js: run's body uses ${left[0]} outside its pinned seam expressions`);
     }
   }
   // `from`, `resolve` and `open` are ordinary words outside run (imports, path.resolve, resolveOwned's from): there
   // only their use as an object key is a seam
-  const leak = outside.match(/\b(?:o|verifyApp|installDir|ditto)\b|\b(?:open|resolve|from)\s*:/);
-  if (leak) problems.push(`launch.js names the test seam ${leak[0].replace(/\s+/g, '')} outside run's body`);
+  for (const text of [outside, rawOutside]) {
+    const leak = text.match(/\b(?:o|verifyApp|installDir|ditto)\b|\b(?:open|resolve|from)\s*:/);
+    if (leak) problems.push(`launch.js names the test seam ${leak[0].replace(/\s+/g, '')} outside run's body`);
+  }
   const decl = /^export (?:async )?function launch\((\w+)\)\s*\{/m.exec(bare);
   if (!decl) problems.push('launch.js does not export function launch(argv)');
   else {
@@ -370,7 +504,7 @@ export function entryProblems(src) {
     if (/verifyApp|installDir|ALLOW_UNSIGNED|resolve\s*:|open\s*:|from\s*:/.test(body)) problems.push('the isMain entry passes a test seam');
   }
   if ((bare.match(/^if \(isMain\)/gm) ?? []).length > 1) problems.push('launch.js has more than one isMain entry');
-  return problems;
+  return [...new Set(problems)];
 }
 
 /** Problems with gnomon-app.js's verifier defaults and its codesign check (empty = ok). */
@@ -381,18 +515,40 @@ export function appProblems(src) {
   for (const want of PINNED_LINES) if (!lines.has(want)) problems.push(`gnomon-app.js does not declare, as pinned: ${want.slice(0, 48)}...`);
   if (!/^export async function ensureApp\(\{[^)]*?\bverifyApp = codesignVerifyApp\s*[,}]/m.test(code)) problems.push('gnomon-app.js: ensureApp does not default verifyApp = codesignVerifyApp');
   if (!/^export function launchApp\(installed, args, \{[^)]*?\bverifyApp = codesignVerifyApp\s*[,}]/m.test(code)) problems.push('gnomon-app.js: launchApp does not default verifyApp = codesignVerifyApp');
-  const assigns = (bare.match(/\bverifyApp\s*(?:=(?![=>])|\?\?=|\|\|=|&&=)/g) ?? []).length;
-  if (assigns !== 2) problems.push(`gnomon-app.js assigns verifyApp ${assigns} times: only the ensureApp and launchApp defaults may`);
-  const decl = 'export function codesignVerifyApp(app) {';
-  const at = bare.indexOf(decl);
-  if (at < 0 || bare.indexOf(decl, at + 1) >= 0) problems.push(`gnomon-app.js must declare \`${decl}\` exactly once`);
+  // read lexed and raw (Aegis step 8 re-review N4: a misled lexer must not hide an assignment or a call site)
+  const rawCode = rawCodeLines(src, code);
+  for (const text of [bare, rawCode]) {
+    const assigns = (text.match(/\bverifyApp\s*(?:=(?![=>])|\?\?=|\|\|=|&&=)/g) ?? []).length;
+    if (assigns !== 2) problems.push(`gnomon-app.js assigns verifyApp ${assigns} times: only the ensureApp and launchApp defaults may`);
+    // N3: the production verifier itself is never reassigned
+    if (/\bcodesignVerifyApp\s*(?:=(?!=)|\?\?=|\|\|=|&&=)/.test(text)) problems.push('gnomon-app.js assigns codesignVerifyApp: the production verifier is never replaced');
+  }
+  // N3: each call of the verifier, as written, as many times as it is
+  for (const text of [code, rawCode]) {
+    for (const [call, want] of VERIFY_CALLS) {
+      const n = text.split(call).length - 1;
+      if (n !== want) problems.push(`gnomon-app.js has \`${call}\` ${n} times, not ${want} (the verifier's call sites are pinned)`);
+    }
+  }
+  const at = bare.indexOf(CODESIGN_DECL);
+  if (at < 0 || bare.indexOf(CODESIGN_DECL, at + 1) >= 0) problems.push(`gnomon-app.js must declare \`${CODESIGN_DECL}\` exactly once`);
   else {
-    const blk = blockAt(bare, at + decl.length - 1);
+    const blk = blockAt(bare, at + CODESIGN_DECL.length - 1);
     const body = blk ? code.slice(blk.start, blk.end) : '';
     if (body.split(CODESIGN_CALL).length !== 2) problems.push('gnomon-app.js: codesignVerifyApp does not run exactly /usr/bin/codesign --verify --strict --deep -R=${WRAPPER_REQUIREMENT} <app>');
     if (!body.includes(CODESIGN_REFUSAL)) problems.push("gnomon-app.js: codesignVerifyApp does not refuse ('signature') when codesign fails");
+    // N3: the whole body, statement by statement, read lexed and raw
+    const statements = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean);
+    const rawBody = blk ? rawCode.slice(blk.start, blk.end) : '';
+    for (const b of [body, rawBody]) {
+      const got = statements(b);
+      if (got.length !== CODESIGN_BODY.length || got.some((l, i) => l !== CODESIGN_BODY[i])) {
+        problems.push("gnomon-app.js: codesignVerifyApp's body is not exactly its two pinned statements (CODESIGN_BODY)");
+        break;
+      }
+    }
   }
-  return problems;
+  return [...new Set(problems)];
 }
 
 /**

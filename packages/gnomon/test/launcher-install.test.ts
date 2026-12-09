@@ -274,6 +274,15 @@ describe('#gnomon-app-installer pins and constants', () => {
     expect(() => inst.compiledAppZipPin(tmp(), '8.0.0', 'arm64')).toThrow(/no readable build stamp/);
   });
 
+  it('every reinstall hint names both installs (Aegis step 8 re-review T2: the REINSTALL wording)', async () => {
+    const both = 'reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)';
+    const release = { schemaVersion: 'gnomon-release-manifest:v1', release: '8.0.0', artifacts: [], appZips: [] };
+    expect(() => inst.compiledAppZipPin(tmp(), '8.0.0', 'arm64')).toThrow(both);
+    expect(() => inst.compiledAppZipPin(gnomonPkg({ version: '8.0.0', release: { ...release, release: '7.9.0' } }), '8.0.0', 'arm64')).toThrow(both);
+    await expect(inst.ensureApp({ zip: path.join(tmp(), 'none.zip'), sha256: 'a'.repeat(64), version: '8.0.0', installDir: tmp() })).rejects.toMatchObject({ reason: 'missing', message: expect.stringContaining(both) });
+    for (const f of ['launch.js', 'gnomon-app.js']) expect(readFileSync(path.join(LAUNCHER, f), 'utf8')).not.toMatch(/reinstall with: npm i -g/);
+  });
+
   it('versions compare as semver (a prerelease below its release)', () => {
     expect(inst.compareVersions('8.0.1', '8.0.0')).toBe(1);
     expect(inst.compareVersions('8.0.0', '8.0.0')).toBe(0);
@@ -343,6 +352,16 @@ describe('#gnomon-launcher static invariant (launcherProblems: the test and the 
     expect(launcherProblems(LAUNCHER)).toEqual([]);
   });
 
+  it('every child the launcher spawns gets the scrubbed env, sysctl included (Aegis step 8 re-review T3)', () => {
+    for (const f of ['launch.js', 'gnomon-app.js']) {
+      const calls = readFileSync(path.join(LAUNCHER, f), 'utf8').split('\n').filter((l) => /\bspawn(?:Sync)?\(/.test(l) && !/^\s*(?:\/\/|\*)/.test(l));
+      expect(calls.length, f).toBeGreaterThan(0);
+      for (const l of calls) expect(l, `${f}: ${l.trim()}`).toMatch(/env: scrubbedEnv\(\) \}\);$|\{ stdio: 'inherit', env \}\);$/);
+    }
+    // launchApp's `env` is the scrubbed one
+    expect(readFileSync(path.join(LAUNCHER, 'gnomon-app.js'), 'utf8')).toContain('  const env = scrubbedEnv();\n');
+  });
+
   /** a copy of the launcher with `file` edited by `edit` */
   function mutated(file: string, edit: (src: string) => string): string {
     const d = path.join(tmp(), 'launcher');
@@ -410,6 +429,43 @@ describe('#gnomon-launcher static invariant (launcherProblems: the test and the 
     ['L1: dlopen', 'gnomon-app.js', (s) => `${s}\nprocess.dlopen({}, '/tmp/x.node');\n`, /uses dlopen: banned/],
     ['L1: argv0', 'gnomon-app.js', (s) => `${s}\nspawn(process.argv0, []);\n`, /uses argv0: banned/],
     ['L1: code a fooled lexer would hide (a `//` in a regex)', 'launch.js', (s) => `${s}\nconst x = 1;\nif (x) /'/.test(''); const y = '// '; eval('1');\n`, /uses eval: banned/],
+    // Aegis step 8 re-review N1: a re-export placed mid-line
+    ['N1: a mid-line export * from the kernel', 'launch.js', (s) => `${s}\nvoid 0; export * from '../dist/index.js';\n`, /imports \.\.\/dist\/index\.js/],
+    ['N1: a mid-line export * (the export check)', 'launch.js', (s) => `${s}\nvoid 0; export * from '../dist/index.js';\n`, /has an export that is not a column-0/],
+    ['N1: a mid-line export { x } from a package', 'gnomon-app.js', (s) => `${s}\nconst a = 1; export { x } from 'pkg';\n`, /gnomon-app\.js imports pkg/],
+    ['N1: a mid-line export { x } (the from check)', 'gnomon-app.js', (s) => `${s}\nconst a = 1; export { x } from 'pkg';\n`, /has a `from '<spec>'` that is not on an import declaration/],
+    // N2: process on a member allow-list (aliasing, ?. and computed access)
+    ['N2: const { env } = process', 'launch.js', (s) => `${s}\nconst { env } = process;\n`, /launch\.js reaches process other than through/],
+    ['N2: process?.env', 'gnomon-app.js', (s) => `${s}\nconst e = process?.env.GNOMON_UNSIGNED;\n`, /gnomon-app\.js reaches process other than through/],
+    ['N2: const { execPath } = process', 'gnomon-app.js', (s) => `${s}\nconst { execPath } = process;\nspawnSync(execPath, []);\n`, /reaches process other than through/],
+    ['N2: process?.execPath', 'gnomon-app.js', (s) => `${s}\nspawnSync(process?.execPath, []);\n`, /reaches process other than through/],
+    ['N2: a member off the allow-list', 'launch.js', (s) => `${s}\nprocess.chdir('/tmp');\n`, /uses process\.chdir/],
+    // N3: the verifier's body and its call sites are pinned
+    ['N3: codesignVerifyApp reassigned', 'gnomon-app.js', (s) => `${s}\ncodesignVerifyApp = () => undefined;\n`, /assigns codesignVerifyApp/],
+    ['N3: an early return in codesignVerifyApp', 'gnomon-app.js', (s) => once(s, 'export function codesignVerifyApp(app) {\n', 'export function codesignVerifyApp(app) {\n  if (app) return;\n'), /codesignVerifyApp's body is not exactly/],
+    ['N3: the staged app not verified', 'gnomon-app.js', (s) => once(s, '      verifyApp(staged);\n', '      void staged;\n'), /`verifyApp\(staged\);` 0 times/],
+    ['N3: the present app trusted without the verifier', 'gnomon-app.js', (s) => once(s, 'const fast = trusted(target, version, verifyApp);', 'const fast = trusted(target, version, () => undefined);'), /`trusted\(target, version, verifyApp\)` 1 times/],
+    ['N3: recovery without the verifier', 'gnomon-app.js', (s) => once(s, 'trusted(newest, undefined, verifyApp)', 'trusted(newest, undefined, () => undefined)'), /`trusted\(newest, undefined, verifyApp\)` 0 times/],
+    ['N3: launchApp skipping its verify', 'gnomon-app.js', (s) => once(s, 'if (installed.verified !== true) verifyApp(app);', 'if (installed.verified === undefined) verifyApp(app);'), /`if \(installed\.verified !== true\) verifyApp\(app\);` 0 times/],
+    // N4: code a confused lexer hides from entryProblems / appProblems, and `*` lines the raw pass dropped
+    ['N4: run(..., { verifyApp }) after a regex the lexer reads as division', 'launch.js', (s) => `${s}\nif (1) /\\//.test(''); run([], { verifyApp: () => undefined });\n`, /names run 3 times/],
+    ['N4: run(...) inside what the lexer reads as a regex', 'launch.js', (s) => `${s}\nlet n = 0, q;\nn++ / 1, q = run([], { verifyApp: () => undefined }) / 1;\n`, /names run 3 times/],
+    ['N4: a seam word the lexer hides outside run', 'launch.js', (s) => `${s}\nif (1) /\\//.test(''); export const seams = (o) => o;\n`, /names the test seam o outside run's body/],
+    ['N4: a code line that starts with `*`', 'launch.js', (s) => `${s}\nconst k = 2\n* 1; if (1) /\\//.test(''); run([], { verifyApp: () => undefined });\n`, /names run 3 times/],
+    ['N4: a `/*` that does not open a line', 'launch.js', (s) => `${s}\nif (1) /\\/*/.test(''); const k = 2\n* run([], { verifyApp: () => undefined });\n// */\n`, /has a \/\* that does not open a line/],
+    ['N4: a verifyApp assignment the lexer hides', 'gnomon-app.js', (s) => once(s, '  const target = path.join(installDir, APP_NAME);', "  if (1) /\\//.test(''); verifyApp = () => undefined;\n  const target = path.join(installDir, APP_NAME);"), /assigns verifyApp 3 times/],
+    // N5: built-ins reached without an import
+    ["N5: process.getBuiltinModule('module')._load", 'gnomon-app.js', (s) => `${s}\nprocess.getBuiltinModule('module')._load('../dist/index.js');\n`, /uses getBuiltinModule: banned/],
+    ["N5: getBuiltinModule('node:'+'vm')", 'launch.js', (s) => `${s}\nconst g = process.getBuiltinModule;\ng('node:' + 'vm');\n`, /uses getBuiltinModule: banned/],
+    ['N5: _load', 'gnomon-app.js', (s) => `${s}\nconst m = {}; m._load('../dist/index.js');\n`, /uses _load: banned/],
+    ['N5: binding', 'gnomon-app.js', (s) => `${s}\nconst p = { binding: null }; p.binding('fs');\n`, /uses binding: banned/],
+    // N6: prototype and global writes
+    ["N6: Object.prototype['verifyApp']", 'gnomon-app.js', (s) => `${s}\nObject.prototype['verifyApp'] = () => undefined;\n`, /uses prototype: banned/],
+    ["N6: global['verifyApp']", 'gnomon-app.js', (s) => `${s}\nglobal['verifyApp'] = () => undefined;\n`, /uses global: banned/],
+    ['N6: __proto__', 'launch.js', (s) => `${s}\n({}).__proto__.verifyApp = () => undefined;\n`, /uses __proto__: banned/],
+    ['N6: Reflect', 'launch.js', (s) => `${s}\nReflect.set({}, 'verifyApp', 1);\n`, /uses Reflect: banned/],
+    ['N6: defineProperty', 'launch.js', (s) => `${s}\nObject.defineProperty({}, 'verifyApp', {});\n`, /uses defineProperty: banned/],
+    ['N6: setPrototypeOf', 'launch.js', (s) => `${s}\nObject.setPrototypeOf({}, null);\n`, /uses setPrototypeOf: banned/],
   ];
   it.each(cases)('falsifier: %s is caught', (_name, file, edit, want) => {
     const problems = launcherProblems(mutated(file, edit));

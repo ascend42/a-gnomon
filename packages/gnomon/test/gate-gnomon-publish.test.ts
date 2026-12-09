@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { compiledReleasePins, extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, MODS_ROOT_FILES, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems, readJsString, stampProblems } from '../../../scripts/gate-gnomon-publish.mjs';
+import { compiledReleasePins, extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, LAUNCHER_TESTS, launcherTestProblems, MODS_ROOT_FILES, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems, readJsString, stampProblems } from '../../../scripts/gate-gnomon-publish.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import { sri512 } from '../../../scripts/fetch-paradigm.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
@@ -33,7 +33,9 @@ let root = '';
 const fixturePack = (dir: string, dest: string): string => packPackage(dir, dest, { scripts: false });
 // and the fixture's version is on npm for real: the published-package check (Aegis F2.1) is injected too
 const NO_NPM = async (): Promise<string[]> => [];
-const NO_AUDIT = { auditShipped: () => [], pack: fixturePack, published: NO_NPM };
+// and the launcher's behavioural tests (check 8) are this suite's siblings: injected too (launcherTestProblems is tested below)
+const NO_TESTS = (): string[] => [];
+const NO_AUDIT = { auditShipped: () => [], pack: fixturePack, published: NO_NPM, launcherTests: NO_TESTS };
 const sha = (f: string): string => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
 /** A repo-shaped fixture: the two manifests, the arm64 platform package holding an UNSIGNED dry-run zip. */
@@ -70,12 +72,29 @@ function buildDist(release: boolean): void {
 }
 
 describe('gate-gnomon-publish', () => {
+  it('Aegis step 8 re-review residual 3: the gate runs the launcher behavioural tests and refuses when they fail', { timeout: 180_000 }, async () => {
+    expect([...LAUNCHER_TESTS]).toEqual(['test/launcher.test.ts', 'test/launcher-install.test.ts', 'test/seam.test.ts']);
+    const ran: Array<{ cmd: string; args: string[]; cwd: string }> = [];
+    const fake = (status: number | null, error?: Error) => (cmd: string, args: string[], o: { cwd: string }) => (ran.push({ cmd, args, cwd: o.cwd }), { status, error, signal: null, stdout: 'FAIL test/launcher-install.test.ts', stderr: '' });
+    expect(launcherTestProblems(root, { spawn: fake(0) })).toEqual([]);
+    expect(ran[0]).toEqual({ cmd: process.platform === 'win32' ? 'npx.cmd' : 'npx', args: ['--no-install', 'vitest', 'run', 'test/launcher.test.ts', 'test/launcher-install.test.ts', 'test/seam.test.ts'], cwd: path.join(root, 'packages', 'gnomon') });
+    expect(launcherTestProblems(root, { spawn: fake(1) })).toEqual([expect.stringMatching(/^launcher tests failed \(exit 1\): npx vitest run test\/launcher\.test\.ts .*FAIL test\/launcher-install\.test\.ts/)]);
+    expect(launcherTestProblems(root, { spawn: fake(null, new Error('ENOENT')) })[0]).toMatch(/could not run vitest .*ENOENT/);
+    // the gate's default is launcherTestProblems, on the gated root; a failure refuses the release
+    let asked = '';
+    const problems: string[] = await gateProblems(root, { ...NO_AUDIT, launcherTests: (r: string) => ((asked = r), ['launcher tests failed (exit 1)']) });
+    expect(asked).toBe(root);
+    expect(problems).toContain('launcher tests failed (exit 1)');
+    expect(gateRelease.toString()).toContain('launcherTests = launcherTestProblems');
+  });
+
   it('#audit-shipped: refuses a dirty tree (root, gui-bundle and installed audits run on the gated root)', { timeout: 180_000 }, async () => {
     expect([...GATE_AUDIT_MODES]).toEqual(['root', 'gui', 'installed']);
     let seen = '';
     const problems: string[] = await gateProblems(root, {
       pack: fixturePack,
       published: NO_NPM,
+      launcherTests: NO_TESTS,
       auditShipped: (r: string) => ((seen = r), ['gui bundle inlines x@1.0.0 (node_modules/x): high: advisory']),
     });
     expect(seen).toBe(root);
@@ -160,6 +179,7 @@ describe('gate-gnomon-publish', () => {
     let seen: { gnomon: string | null; platforms: string[] } | null = null;
     const problems: string[] = await gateProblems(root, {
       published: NO_NPM,
+      launcherTests: NO_TESTS,
       pack: (dir: string, dest: string) => {
         if (path.basename(dir) === 'gnomon') throw new Error('npm pack failed (exit 1): gnomon prepack: refusing to pack a non-release dist');
         return fixturePack(dir, dest);
@@ -196,6 +216,7 @@ describe('Aegis F2.2: the gate gates the one tarball it packs, and records it fo
     const { problems, gated, bytes } = await gateRelease(root, {
       pack: fixturePack,
       out,
+      launcherTests: NO_TESTS,
       published: async (g: { version: string }) => ((asked = g), []),
       auditShipped: (_r: string, t: { gnomon: string | null; platforms: string[] }) => {
         audited = t;

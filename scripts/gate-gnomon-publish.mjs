@@ -45,7 +45,11 @@
  *      pin the platform zip gated here, READ AS DATA (Aegis re-review N2: compiledReleasePins parses the compiled
  *      release manifest out of dist/index.js; registry code is never imported here). So gnomon@X can never pin a zip
  *      other than the one on npm. A registry error is
- *      a problem (fail closed).
+ *      a problem (fail closed);
+ *   8. (Aegis step 8 re-review residual 3) the launcher's behavioural tests pass: in packages/gnomon,
+ *      `npx --no-install vitest run test/launcher.test.ts test/launcher-install.test.ts test/seam.test.ts` exits 0
+ *      (launcherTestProblems). The verifier's call sites and the codesign default are bound by darwin tests there,
+ *      beyond what the static invariant reads.
  *
  *   node scripts/gate-gnomon-publish.mjs              exit 0 = publishable; 1 = refused (every problem printed)
  *   node scripts/gate-gnomon-publish.mjs --out <dir>  the same, keeping the gated tarballs and gated.json in <dir>
@@ -482,11 +486,12 @@ export const GATED_SCHEMA = 'gnomon-gated:v1';
  * these and never re-reads the staging folder) }.
  * `out`: keep the tarballs there (emptied first) and write gated.json when, and only when, nothing is wrong; without
  * it everything lives in a temp folder removed at the end. `auditShipped(root, tarballs)`, `pack` and
- * `published(gated)` (publishedProblems) are injected in tests (a fixture root is not packable with scripts, and is not
+ * `published(gated)` (publishedProblems) and `launcherTests(root)` (launcherTestProblems) are injected in tests (a fixture root is not packable with scripts, and is not
  * on npm); `tarballs` is { gnomon: path | null, platforms: [path] }.
  */
-export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES], tarballs }), pack = packPackage, published = (g) => publishedProblems(g), out = null } = {}) {
+export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES], tarballs }), pack = packPackage, published = (g) => publishedProblems(g), launcherTests = launcherTestProblems, out = null } = {}) {
   const problems = gnomonVersionDrift(root).map((d) => `lockstep: ${path.relative(root, d.file)} ${d.field} is ${d.have ?? '(missing)'}, want ${d.want ?? '(absent)'}`);
+  problems.push(...launcherTests(root));
   const requirement = await appRequirement();
   const version = JSON.parse(readFileSync(path.join(root, 'packages', 'gnomon', 'package.json'), 'utf8')).version;
   const gated = { schema: GATED_SCHEMA, version, packages: [], appZipPins: {}, platformZips: {} };
@@ -559,6 +564,21 @@ export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) =>
   return { problems, gated, bytes };
 }
 
+/** The launcher's behavioural tests the gate runs (check 8), relative to packages/gnomon. */
+export const LAUNCHER_TESTS = Object.freeze(['test/launcher.test.ts', 'test/launcher-install.test.ts', 'test/seam.test.ts']);
+
+/**
+ * Check 8: run LAUNCHER_TESTS with the package's own vitest (never downloaded: --no-install) in `root`/packages/gnomon;
+ * a non-zero exit, a signal or a spawn error is a problem. `spawn` is injected in tests.
+ */
+export function launcherTestProblems(root = REPO, { spawn = spawnSync } = {}) {
+  const cwd = path.join(root, 'packages', 'gnomon');
+  const r = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--no-install', 'vitest', 'run', ...LAUNCHER_TESTS], { cwd, encoding: 'utf8', timeout: 900_000 });
+  if (r.error) return [`launcher tests: could not run vitest in ${cwd} (${message(r.error)})`];
+  if (r.status !== 0) return [`launcher tests failed (exit ${r.status ?? r.signal}): npx vitest run ${LAUNCHER_TESTS.join(' ')} in packages/gnomon: ${tail(r)}`];
+  return [];
+}
+
 /** Every reason not to publish (empty = publishable): gateRelease's problems. */
 export async function gateProblems(root = REPO, opts = {}) {
   return (await gateRelease(root, opts)).problems;
@@ -580,7 +600,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   gateRelease(REPO, { out: args.out }).then(
     ({ problems }) => {
       if (problems.length === 0) {
-        process.stdout.write(`gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; the packed release dist pins them; versions in lockstep; launcher/, seam.json and the first-party gnomon-mods ship in the tarball; whatever is already on npm at this version agrees; audit-shipped clean)${args.out ? `; gated tarballs and ${GATED_RECORD} in ${args.out}` : ''}\n`);
+        process.stdout.write(`gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; the packed release dist pins them; versions in lockstep; launcher/, seam.json and the first-party gnomon-mods ship in the tarball; whatever is already on npm at this version agrees; audit-shipped clean; the launcher tests pass)${args.out ? `; gated tarballs and ${GATED_RECORD} in ${args.out}` : ''}\n`);
         return;
       }
       process.stderr.write(`gate-gnomon-publish: refused, nothing published\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);
