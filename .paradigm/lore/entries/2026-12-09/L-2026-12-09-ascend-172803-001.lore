@@ -1,0 +1,25 @@
+id: L-2026-12-09-ascend-172803-001
+type: milestone
+timestamp: '2026-12-09T17:28:03.112Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'a-gnomon settings applied, Actions on, step 6 PR #1 opened'
+summary: 'With the founder''s approval, a-gnomon got the plan 5.4 settings: Issues on, wiki and projects off, Pages off, merge commits allowed; secret scanning and push protection on (Q7), Dependabot alerts on, private vulnerability reporting on. Actions re-enabled with only GitHub-owned actions and dorny/paths-filter allowed, a read-only default workflow token, and approval required for all external contributors'' workflow runs. feat/standalone was pushed and PR #1 opened against main (the arc''s one PR); the first Gnomon CI run started on it across macOS, Windows and Linux. The main branch ruleset with required checks is added once this run shows the job names.'
+symbols_touched:
+  - '#gnomon'
+verification:
+  status: partial
+  details:
+    settings: applied and read back
+    ci: first run in progress
+    ruleset: pending job names
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-170531-001
+git_context:
+  ref: 1af199cd7c064a4d1e050645a8c3cbfa8ba06310
+  branch: feat/standalone
+  dirty: true
