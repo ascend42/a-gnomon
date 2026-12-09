@@ -421,3 +421,14 @@ Sources:
 - [Vitest: test tags](https://vitest.dev/guide/test-tags)
 - [Vitest: tags config](https://main.vitest.dev/config/tags)
 - [Vitest 4.1 release notes](https://cn.vitest.dev/blog/vitest-4-1)
+
+---
+
+## Founder rulings, 2026-12-09 (added by the session)
+
+- **R1: no.** No Windows or Linux CI for now, on PRs or on main. Windows and Linux tests are still written and kept up to date; they are just not run in CI, for speed.
+- **R2: no.** No nightly runs.
+- **R6: no.** No Linux fast job; the PR check stays on macOS.
+- R3-R5 and R7-R12: open.
+
+Recorded as a Paradigm decision.
