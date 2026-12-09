@@ -23,18 +23,20 @@ name: Re-run dropped jobs
 
 on:
   workflow_run:
-    # Only Gnomon asks for macOS runners today; CI is listed so a drop there is covered too. Other workflows are
-    # ubuntu/windows only.
-    workflows: [Gnomon, CI]
+    # Gnomon is the only workflow in this repo that asks for macOS runners. The weekly workflows are ubuntu only.
+    workflows: [Gnomon]
     types: [completed]
 
+# Read-only by default; the one job below asks for what it needs.
 permissions:
-  actions: write
-  checks: read
   contents: read
 
 jobs:
   rerun-dropped:
+    permissions:
+      actions: write
+      checks: read
+      contents: read
     if: >-
       github.event.workflow_run.run_attempt == 1 &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')

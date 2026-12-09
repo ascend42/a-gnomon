@@ -1,26 +1,37 @@
-# Gnomon (Paradigm 8.0) — PR-0 CI (research 29 §3; spec §16 rule, §19.1).
-# Platform-independent tests run on Windows from day one (A23-5). Since 8.0 M3
-# (T-2026-10-21-030) Gnomon is part of the root build/test scripts too (ci.yml,
-# Node 24, the floor for every package); this workflow keeps the cross-OS matrix through build:gnomon /
-# test:gnomon on Node 24 only.
+# Gnomon CI for ascend42/a-gnomon (research 29 §3; spec §16 rule, §19.1; cut plan v2 5.2).
+# Platform-independent tests run on Windows from day one (A23-5). The cross-OS matrix runs build:gnomon and
+# test:gnomon:ci on Node 24, the floor for every package. Paradigm is never built here: the tests that need its MCP
+# bundle (the staged lane, the tool-list fixture check) run the PUBLISHED @a-company/paradigm at the version pinned in
+# packages/gnomon/test/fixtures/paradigm-bundle.pin.json, fetched and verified by scripts/fetch-paradigm.mjs.
+# paradigm-latest-weekly.yml runs the same tests against Paradigm `latest`.
 name: Gnomon
 
 on:
   push:
-    # feat/gnomon: the integration branch runs the cross-OS matrix (incl. windows-latest) on every push, no PR needed
-    branches: [main, feat/gnomon]
+    # The launcher (packages/gnomon/launcher, D5) and seam.json are listed on their own as well: packages/gnomon*/**
+    # already covers them, and the explicit lines keep them in the trigger if that glob is ever narrowed. The root
+    # package.json, lock and tsconfig are Gnomon's own since the split; fetch-paradigm.mjs feeds the staged lane.
+    branches: [main]
     paths:
       - 'packages/gnomon*/**'
-      - 'packages/paradigm-mcp/**'
-      - 'packages/paradigm/scripts/build-mcp-bundle.mjs'
+      - 'packages/gnomon/launcher/**'
+      - 'packages/gnomon/seam.json'
       - 'docs/specs/gnomon*.md'
+      - 'scripts/fetch-paradigm.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.github/**'
   pull_request:
     paths:
       - 'packages/gnomon*/**'
-      - 'packages/paradigm-mcp/**'
-      - 'packages/paradigm/scripts/build-mcp-bundle.mjs'
+      - 'packages/gnomon/launcher/**'
+      - 'packages/gnomon/seam.json'
       - 'docs/specs/gnomon*.md'
+      - 'scripts/fetch-paradigm.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.github/**'
 
 permissions:
@@ -138,17 +149,14 @@ jobs:
       - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
         run: npm run build:gnomon
 
-      # test/paradigm-staged-lane.test.ts (darwin, linux) runs a local session against the REAL single-file Paradigm
-      # MCP bundle (packages/paradigm/dist/mcp-bundle). build:mcp-bundle compiles paradigm-mcp from source but resolves
-      # its workspace imports through their dist: build:core (logger, university-core, purpose-core, portal-core,
-      # probe-core), premise-core and sentinel's library (not its UI); gnomon is built above.
-      - name: Build the Paradigm MCP bundle (paradigm-staged-lane e2e)
+      # test/paradigm-staged-lane.test.ts and test/paradigm-tools-fixture.test.ts (darwin, linux) run the REAL
+      # single-file Paradigm MCP bundle. It is never built here (cut plan v2 4.3): fetch-paradigm.mjs runs `npm pack`
+      # of the published @a-company/paradigm at the pin (packages/gnomon/test/fixtures/paradigm-bundle.pin.json),
+      # refuses it unless the registry's dist.integrity and the tarball's sha512 both equal the pinned integrity,
+      # extracts it into .cache/paradigm/<version> and checks the bundle files against their manifest.
+      - name: Fetch the pinned Paradigm MCP bundle (paradigm-staged-lane e2e, tool-list fixture check)
         if: runner.os != 'Windows'
-        run: |
-          npm run build:core
-          npm run build --workspace=@a-company/premise-core
-          npm run build:core --workspace=@a-company/sentinel
-          npm run build:mcp-bundle --workspace=@a-company/paradigm
+        run: node scripts/fetch-paradigm.mjs
 
       # No speed falsifiers here (TD-2026-11-30-757): G-LOG-04, M3 and G-ABI-03's bounds run on demand only,
       # `npm run test:perf`.

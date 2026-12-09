@@ -1,99 +1,102 @@
 version: "2.0"
 description: >-
-  GitHub Actions workflows for the monorepo. paradigm-ci.yml builds and tests the 7.x
-  packages on Node 24 (plus a blocking Warpline job); release.yml runs
-  changesets on main; warpline-guard.yml is the advisory Warpline Guard
-  self-test; gnomon.yml is the Paradigm 8.0 Gnomon CI; rerun-dropped.yml
-  re-runs, once, jobs GitHub dropped for lack of a runner. All but
-  rerun-dropped.yml install through .github/actions/install-deps.
+  GitHub Actions workflows for ascend42/a-gnomon (cut plan v2 5.2). gnomon.yml
+  is the Gnomon CI (cross-OS matrix, real-Chrome board, probes, native legs);
+  rerun-dropped.yml re-runs, once, Gnomon jobs GitHub dropped for lack of a
+  runner; audit-shipped-weekly.yml and paradigm-latest-weekly.yml are weekly
+  checks on main. Every workflow defaults to `permissions: contents: read`; a
+  job that needs more asks for it itself. Third-party actions are pinned by
+  SHA (dorny/paths-filter); first-party actions/* by major tag. No GitHub
+  Pages, no secrets, no publishing: Gnomon publishes from the founder's Mac.
+  All but rerun-dropped.yml install through .github/actions/install-deps.
 
 components:
-  audit-shipped-weekly:
-    description: >-
-      #audit-shipped, weekly (audit-shipped-weekly.yml): every Monday 06:17 UTC and on
-      workflow_dispatch, on main: `audit-shipped --root` (root and platform-ui locks) before
-      install, then builds gnomon-contracts and gnomon-gui (whose build records what the GUI
-      bundle inlines) and runs `--gui` (a full npm audit, dev included, against exactly those
-      packages). A new advisory against code frozen into a shipped bundle surfaces without a PR.
-      paradigm-ci.yml's audit-shipped job runs --root --dist on every PR.
-    tags: [ci, security]
-  ci-workflow:
-    description: >-
-      paradigm-ci.yml ("CI"; was ci.yml, disabled by hand 2026-02-04 when
-      every push failed on pre-v2 debt; re-enabled under a new file name by
-      T-2026-11-30-003, TD-2026-11-30-757). A `changes` job (dorny/paths-
-      filter) maps each suite to its package and workspace dependency
-      closure; a suite with nothing changed is skipped (reports success,
-      never pending); a push to main runs all. Job `build` (ubuntu, Node 24):
-      npm run build, then paradigm (test:cli), paradigm-mcp and sentinel
-      tests, the root typecheck, and a publish dry run on PRs, each on its
-      own filter. Job `warpline`: the blocking Warpline suite. Gnomon runs in
-      gnomon.yml.
-    path: paradigm-ci.yml
-    tags: [ci]
-
-  release-workflow:
-    description: release.yml — changesets version/publish on push to main.
-    path: release.yml
-    tags: [ci, release]
-
-  warpline-guard-workflow:
-    description: >-
-      warpline-guard.yml — advisory (continue-on-error) Warpline Guard
-      self-test on PRs; never blocks.
-    path: warpline-guard.yml
-    tags: [ci, warpline]
-
   gnomon-ci:
     description: >-
-      gnomon.yml (research 29 §3; reshaped T-2026-11-30-003, TD-2026-11-30-757)
-      — triggered on packages/gnomon*/** and .github/**. A `changes` job
-      (dorny/paths-filter) sets `browser` (GUI, board, CSP and probe paths:
-      packages/gnomon-gui, the dimension mod and mod models, the four
+      gnomon.yml ("Gnomon"; research 29 §3; reshaped T-2026-11-30-003,
+      TD-2026-11-30-757; cut plan v2 5.2) — push to main and pull requests
+      on packages/gnomon*/** (the launcher, packages/gnomon/launcher/**,
+      and packages/gnomon/seam.json are also listed on their own),
+      docs/specs/gnomon*.md, scripts/fetch-paradigm.mjs, the root
+      package.json, lock and tsconfig.base.json, and .github/**. A `changes`
+      job (dorny/paths-filter) sets `browser` (GUI, board, CSP and probe
+      paths: packages/gnomon-gui, the dimension mod and mod models, the four
       gnomon-contracts files the board chunk carries, src/kernel/web, the
       probe harness, P09, P12, the lock, this workflow) and `native` (helper,
       voice I/O, wrapper, the kernel CLI and web surface the wrapper test
       drives); both are forced on for a push to main. No nightly. Job `test`:
       macos-15 / windows-latest / ubuntu-latest on Node 24, fail-fast off,
-      build:gnomon once then test:gnomon:ci (no rebuild, no speed falsifiers;
+      build:gnomon once, then (not on Windows) #fetch-paradigm: the PUBLISHED
+      @a-company/paradigm at the pin in
+      packages/gnomon/test/fixtures/paradigm-bundle.pin.json, held to the
+      registry's dist.integrity and the tarball sha512, for the staged lane
+      and the tool-list fixture check (Paradigm is never built here and never
+      a dependency); then test:gnomon:ci (no rebuild, no speed falsifiers;
       contracts, G-KRN-02, G-SEC-01, G-WIN-05, every security, sandbox, pin,
       contract-id, replay and honesty test) and typecheck; on macOS it also
-      runs the SIP-stubbed e2e steps (formerly gnomon-e2e-sip-stubbed) and,
-      when native is on, the native macOS steps (swift build + swift test of
-      gnomon-helper, gnomon-voice-io, the gnomon-wrapper cargo test against
-      the kernel dist it built); test needs `changes` for that and has a 30
-      min timeout. Job `board-browser` (if browser): two macos-15 jobs, each a
+      runs the SIP-stubbed e2e steps and, when native is on, the native macOS
+      steps (swift build + swift test of gnomon-helper, gnomon-voice-io, the
+      gnomon-wrapper cargo test against the kernel dist it built); 30 min
+      timeout. Job `board-browser` (if browser): two macos-15 jobs, each a
       GNOMON_BROWSER_SHARD half of board-app.test.ts plus one whole file
       (board-dims-list, board-grant-key), GNOMON_BROWSER_TESTS=1 (a missing
       Chrome fails), contracts build only. Job `probes-ci` (if browser):
       macos-15 / windows-latest, p-harness, P09, P12 (3 runs), artifacts,
       45 min timeout. Job `native` (if native): windows-latest only, the Rust
       helper. A run asks for at most 4 macOS jobs at once (test, probes, 2
-      board), one under the free plan's account-wide 5, and as few as its
-      time to green allows: on a macOS arm64 capacity shortage GitHub cancels
-      an assigned job it cannot acquire after 15 min ("not acquired by Runner
-      of type hosted"), which neither timeout-minutes nor the concurrency
-      group causes; #rerun-dropped-workflow re-runs those once. A skipped job
+      board); on a macOS arm64 capacity shortage GitHub cancels an assigned
+      job it cannot acquire after 15 min ("not acquired by Runner of type
+      hosted"), and #rerun-dropped-workflow re-runs those once. A skipped job
       reports success, so none is ever left pending.
     path: gnomon.yml
-    tags: [ci, gnomon, paradigm-8, windows-parity]
+    tags: [ci, gnomon, windows-parity]
+    related: ["#fetch-paradigm", "#paradigm-tools-fixture", "#rerun-dropped-workflow"]
 
   rerun-dropped-workflow:
     description: >-
       rerun-dropped.yml ("Re-run dropped jobs") — workflow_run on completed
-      for Gnomon and CI (the only workflows that could ask for macOS; only
-      Gnomon does today). Acts only on attempt 1 of a failure/cancelled run.
-      A non-success job is DROPPED if its check-run annotations contain "not
-      acquired by Runner" (primary) or, as a backup, it is cancelled with 0
-      steps, no runner_name and >= 10 min queued. Any non-success job that is
-      not dropped and actually ran (a runner or an executed step), or is
-      unrecognised, blocks the retry: a real failure is never retried, a
-      human decides. A run superseded by a newer run of the same workflow,
-      branch and event is not re-run. Otherwise POST rerun-failed-jobs once
-      (attempt 2 is never retried, so no loops). Writes a per-job verdict
-      table and the decision to the job summary. ubuntu-latest, permissions
-      actions:write, checks:read, contents:read; no checkout and no action
-      dependencies — it only reads the API with gh, never the head's code.
+      for Gnomon (the only workflow here that asks for macOS). Acts only on
+      attempt 1 of a failure/cancelled run. A non-success job is DROPPED if
+      its check-run annotations contain "not acquired by Runner" (primary)
+      or, as a backup, it is cancelled with 0 steps, no runner_name and
+      >= 10 min queued. Any non-success job that is not dropped and actually
+      ran (a runner or an executed step), or is unrecognised, blocks the
+      retry: a real failure is never retried, a human decides. A run
+      superseded by a newer run of the same workflow, branch and event is not
+      re-run. Otherwise POST rerun-failed-jobs once (attempt 2 is never
+      retried, so no loops). Writes a per-job verdict table and the decision
+      to the job summary. ubuntu-latest; workflow default contents:read, the
+      job asks for actions:write, checks:read, contents:read; no checkout and
+      no action dependencies — it only reads the API with gh, never the
+      head's code.
     path: rerun-dropped.yml
     tags: [ci, gnomon, security]
 
+  audit-shipped-weekly:
+    description: >-
+      #audit-shipped, weekly (audit-shipped-weekly.yml): every Monday 06:17
+      UTC and on workflow_dispatch, on main, in the modes a-gnomon keeps
+      (--root --gui): `audit-shipped --root` (the root lock, --omit=dev)
+      before install, then builds gnomon-contracts and gnomon-gui (whose
+      build records what the GUI bundle inlines) and runs `--gui` (a full npm
+      audit, dev included, against exactly those packages). A new advisory
+      against code frozen into a shipped bundle surfaces without a PR. The
+      publish gate runs the same modes before every Gnomon publish.
+    path: audit-shipped-weekly.yml
+    tags: [ci, security]
+
+  paradigm-latest-weekly:
+    description: >-
+      paradigm-latest-weekly.yml ("Paradigm latest (weekly)"; cut plan v2
+      4.3, 5.2) — every Tuesday 06:41 UTC and on workflow_dispatch, on main,
+      ubuntu-latest: build:gnomon, then `fetch-paradigm.mjs --latest`
+      (@a-company/paradigm@latest held to the registry's dist.integrity, its
+      bundle checked against its manifest), writes the pinned and latest
+      versions to the job summary, and runs paradigm-staged-lane.test.ts,
+      paradigm-stage.test.ts and (even after a lane failure)
+      paradigm-tools-fixture.test.ts with GNOMON_PARADIGM_BUNDLE at the
+      latest bundle. A red run never blocks a PR; it says whether moving the
+      pin is safe, and whether the tool-list fixtures need regenerating.
+    path: paradigm-latest-weekly.yml
+    tags: [ci, gnomon, paradigm-seam]
+    related: ["#fetch-paradigm", "#paradigm-tools-fixture"]

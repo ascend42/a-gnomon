@@ -1,8 +1,9 @@
 # #audit-shipped, weekly: a new advisory against something we froze into a shipped bundle shows up without a PR.
-# Runs on main every Monday (and by hand): `audit-shipped --root` (the root and platform-ui locks, --omit=dev) and
-# `--gui` (a FULL npm audit, dev included, against exactly the packages the Gnomon GUI bundle inlines; the lock marks
-# them dev: true, so --omit=dev never sees them). The gui-bundle record is written by gnomon-gui's build, so the
-# contracts and the GUI are built first. PRs run --root --dist in paradigm-ci.yml's audit-shipped job.
+# Runs on main every Monday (and by hand) in the audit modes a-gnomon keeps, --root and --gui (cut plan v2 5.1, 5.2):
+# `audit-shipped --root` (the root lock, --omit=dev) and `--gui` (a FULL npm audit, dev included, against exactly the
+# packages the Gnomon GUI bundle inlines; the lock marks them dev: true, so --omit=dev never sees them). The gui-bundle
+# record is written by gnomon-gui's build, so the contracts and the GUI are built first. The publish gate
+# (gate-gnomon-publish.mjs) runs the same modes before every Gnomon publish.
 name: Audit shipped (weekly)
 
 on:
@@ -30,7 +31,7 @@ jobs:
           node-version: 24
           cache: 'npm'
 
-      - name: Audit the root and platform-ui locks
+      - name: Audit the root lock
         run: node scripts/audit-shipped.mjs --root
 
       - name: Install dependencies
