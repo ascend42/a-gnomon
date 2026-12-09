@@ -38,13 +38,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ascend42/a-paradigm.git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git",
     "directory": "packages/gnomon-contracts"
   },
   "bugs": {
-    "url": "https://github.com/ascend42/a-paradigm/issues"
+    "url": "https://github.com/ascend42/a-gnomon/issues"
   },
-  "homepage": "https://github.com/ascend42/a-paradigm#readme",
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
   "keywords": [
     "paradigm",
     "gnomon",
