@@ -4,13 +4,20 @@
 // DRAFT (a-gnomon step 6g, for Aegis in step 8; lands in a-paradigm as packages/paradigm/bin/gnomon.js in step 10).
 // `gnomon` from @a-company/paradigm, a trampoline (D5, gnomon-split cut plan v2 section 4.2). npm does not link a
 // dependency's bins on a global install, so paradigm keeps this bin; the installer and launcher live in
-// @a-company/gnomon (launcher/launch.js). node: built-ins only, one dynamic import (the checked launcher path):
+// @a-company/gnomon (launcher/launch.js and its sibling launcher/gnomon-app.js). node: built-ins only, and a single
+// dynamic module load, of the checked launcher path:
 //   1. read paradigm's exact pin on @a-company/gnomon from its own package.json;
 //   2. resolve @a-company/gnomon inside THIS paradigm's install (allowedRoots / resolveOwned, Aegis M3 medium 3);
 //   3. its version must equal the pin;
-//   4. <realpath gnomon>/launcher/launch.js must be a regular file (not a symlink) whose realpath is inside gnomon;
-//   5. import it; 6. its LAUNCHER_API must be an id this paradigm accepts; 7. exit with launch(argv).
-// Missing gnomon: the REINSTALL line, exit 69. Any refusal: one line, exit 69.
+//   4. each of <realpath gnomon>/launcher/launch.js and launcher/gnomon-app.js must be a regular file (not a
+//      symlink) whose realpath is exactly that path, so a launcher/ folder symlinked elsewhere, even to another
+//      folder inside gnomon, is refused;
+//   5. load launch.js; 6. its LAUNCHER_API must be an id this paradigm accepts, and it must export a launch function;
+//   7. exit with launch(argv).
+// The path checks in steps 2-4 are the trust boundary. The LAUNCHER_API check in step 6 is a compatibility check, not
+// a security control: code that passed steps 2-4 can claim any id.
+// Missing gnomon: the REINSTALL line, exit 69. Any refusal, or a launcher that fails to load: one line, exit 69.
+// launch throwing, rejecting, or resolving a non-integer: one line, exit 70. No stack trace reaches the user.
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -18,8 +25,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ACCEPTED_LAUNCHER_APIS = Object.freeze(['gnomon-launcher:v1']);
 export const EXIT_UNSUPPORTED = 69; // EX_UNAVAILABLE
+export const EXIT_SOFTWARE = 70; // EX_SOFTWARE: the launcher failed while running
 const GNOMON = '@a-company/gnomon';
-const REINSTALL = 'Gnomon is not installed beside paradigm; reinstall with: npm i -g @a-company/paradigm';
+const HINT = 'reinstall with: npm i -g @a-company/paradigm';
+const REINSTALL = `Gnomon is not installed beside paradigm; ${HINT}`;
+const LAUNCHER_FILES = Object.freeze(['launch.js', 'gnomon-app.js']);
 
 const real = (p) => {
   try {
@@ -76,21 +86,35 @@ export function findLauncher(from = fileURLToPath(import.meta.url)) {
   } catch {
     /* reported below */
   }
-  if (typeof pin !== 'string' || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(pin)) return { refused: `paradigm's package.json pins no exact ${GNOMON} version; reinstall with: npm i -g @a-company/paradigm` };
+  if (typeof pin !== 'string' || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(pin)) return { refused: `paradigm's package.json pins no exact ${GNOMON} version; ${HINT}` };
   const g = resolveOwned(GNOMON, from, allowedRoots(paradigmRoot));
   if (!g) return { refused: REINSTALL };
   if (g.refused) return g;
-  if (g.pkg.version !== pin) return { refused: `${GNOMON} is ${g.pkg.version}, but this paradigm needs ${pin}; reinstall with: npm i -g @a-company/paradigm` };
-  const gnomonRoot = path.dirname(g.pj);
-  const launcher = path.join(gnomonRoot, 'launcher', 'launch.js');
-  let st;
-  try {
-    st = lstatSync(launcher);
-  } catch {
-    return { refused: `${GNOMON} ${pin} has no launcher/launch.js; reinstall with: npm i -g @a-company/paradigm` };
+  if (g.pkg.version !== pin) return { refused: `${GNOMON} is ${g.pkg.version}, but this paradigm needs ${pin}; ${HINT}` };
+  const gnomonRoot = path.dirname(g.pj); // g.pj is realpath'd, so this is <realpath gnomon>
+  for (const file of LAUNCHER_FILES) {
+    const want = path.join(gnomonRoot, 'launcher', file);
+    let st;
+    try {
+      st = lstatSync(want);
+    } catch {
+      return { refused: `${GNOMON} ${pin} has no launcher/${file}; ${HINT}` };
+    }
+    if (!st.isFile() || real(want) !== want) return { refused: `${want} is not a regular file inside ${gnomonRoot}; refused` };
   }
-  if (!st.isFile() || !within(real(launcher), gnomonRoot)) return { refused: `${launcher} is not a regular file inside ${gnomonRoot}; refused` };
+  const launcher = path.join(gnomonRoot, 'launcher', 'launch.js');
   return { launcher };
+}
+
+/** The first line of an error, for a one-line report. */
+function firstLine(e) {
+  let text;
+  try {
+    text = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+  } catch {
+    text = 'an unprintable error';
+  }
+  return String(text).split('\n')[0].trim() || 'an unknown error';
 }
 
 const isMain = (() => {
@@ -101,16 +125,35 @@ const isMain = (() => {
   }
 })();
 
+const fail = (line, code) => {
+  process.stderr.write(`${line}\n`);
+  process.exitCode = code;
+};
+
 if (isMain) {
   const found = findLauncher();
-  if (found.refused) {
-    process.stderr.write(`${found.refused}\n`);
-    process.exitCode = EXIT_UNSUPPORTED;
-  } else {
-    const m = await import(pathToFileURL(found.launcher).href);
-    if (!ACCEPTED_LAUNCHER_APIS.includes(m.LAUNCHER_API) || typeof m.launch !== 'function') {
-      process.stderr.write(`${found.launcher} speaks launcher API ${String(m.LAUNCHER_API)}, not one this paradigm accepts (${ACCEPTED_LAUNCHER_APIS.join(', ')}); update paradigm: npm i -g @a-company/paradigm\n`);
-      process.exitCode = EXIT_UNSUPPORTED;
-    } else process.exitCode = await m.launch(process.argv.slice(2));
+  if (found.refused) fail(found.refused, EXIT_UNSUPPORTED);
+  else {
+    let m = null;
+    try {
+      m = await import(pathToFileURL(found.launcher).href);
+    } catch (e) {
+      fail(`${found.launcher} failed to load (${firstLine(e)}); ${HINT}`, EXIT_UNSUPPORTED);
+    }
+    if (m === null) {
+      /* reported above */
+    } else if (!ACCEPTED_LAUNCHER_APIS.includes(m.LAUNCHER_API)) {
+      fail(`${found.launcher} speaks launcher API ${String(m.LAUNCHER_API)}, not one this paradigm accepts (${ACCEPTED_LAUNCHER_APIS.join(', ')}); update paradigm: npm i -g @a-company/paradigm`, EXIT_UNSUPPORTED);
+    } else if (typeof m.launch !== 'function') {
+      fail(`${found.launcher} exports no launch function; ${HINT}`, EXIT_UNSUPPORTED);
+    } else {
+      try {
+        const code = await m.launch(process.argv.slice(2));
+        if (Number.isInteger(code)) process.exitCode = code;
+        else fail(`gnomon's launcher returned ${typeof code === 'number' ? String(code) : typeof code}, not an exit code`, EXIT_SOFTWARE);
+      } catch (e) {
+        fail(`gnomon's launcher failed: ${firstLine(e)}`, EXIT_SOFTWARE);
+      }
+    }
   }
 }
