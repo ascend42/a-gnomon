@@ -1,0 +1,52 @@
+id: L-2026-12-09-ascend-160246-001
+type: agent-session
+timestamp: '2026-12-09T16:02:46.945Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split 6g merged: the D5 launcher, its invariant, seam.json and the draft trampoline'
+summary: 'Builder 6g merged into feat/standalone (5ab82114, f0a27f4f, 4faf56a9). packages/gnomon/launcher/launch.js exports LAUNCHER_API ''gnomon-launcher:v1'' and launch(argv); it resolves its own platform package within gnomon''s allowed roots and keeps every message and exit code (one wording change: ''outside this gnomon install''). gnomon-app.js is behaviourally unchanged (lock, prefixes, install dir), so old installs upgrade in place. launcher/invariant.mjs exports launcherProblems(dir) for tests and the publish gate. seam.json carries the repoId pattern with its m flag, fallback and 11 vectors, checked against the kernel. package.json gains launcher and seam.json in files and exports; bins unchanged (Q1). prepack, pack-roundtrip and sec-01 check the tarball. Parity tests close seam items 4, 8 and 9. Spec §18.1 items 9-11 rewritten; launcher/.purpose holds #gnomon-app-installer and the new #gnomon-launcher. The draft paradigm trampoline (about 115 lines, 13 tests) waits in .paradigm/research/gnomon-split/draft-trampoline/ for the step 8 Aegis review. 113 targeted tests, build and typecheck pass.'
+symbols_touched:
+  - '#gnomon-launcher'
+  - '#gnomon-app-installer'
+  - '#gnomon-shim'
+  - '#gnomon'
+symbols_created:
+  - '#gnomon-launcher'
+files_created:
+  - packages/gnomon/launcher/invariant.mjs
+  - packages/gnomon/launcher/.purpose
+  - packages/gnomon/seam.json
+  - packages/gnomon/test/seam.test.ts
+  - .paradigm/research/gnomon-split/draft-trampoline/gnomon.js
+  - .paradigm/research/gnomon-split/draft-trampoline/gnomon-trampoline.test.ts
+files_modified:
+  - packages/gnomon/launcher/launch.js
+  - packages/gnomon/launcher/gnomon-app.js
+  - packages/gnomon/test/launcher.test.ts
+  - packages/gnomon/test/launcher-install.test.ts
+  - packages/gnomon/package.json
+  - packages/gnomon/scripts/prepack.mjs
+  - packages/gnomon/scripts/pack-roundtrip.mjs
+  - docs/specs/gnomon.md
+commit: 4faf56a9
+learnings:
+  - 'For Aegis at step 8: if npm nests gnomon under paradigm but hoists the platform package to the project''s top-level node_modules, the launcher''s roots refuse it where paradigm''s roots allowed it.'
+  - 'seam.json needs the regex flag and the path: fallback, beyond the plan''s {pattern, vectors}.'
+  - launcher/.purpose and invariant.mjs ship in the tarball because files lists the folder; harmless, nothing imports them at runtime.
+verification:
+  status: partial
+  details:
+    targeted_tests: 113 pass
+    trampoline_tests: 13 pass
+    build_typecheck: pass
+    pending: version-lockstep and gate-gnomon-publish fail until 6b merges
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-154833-001
+git_context:
+  ref: 4faf56a93700378e37e2ce846be291ab4da84daa
+  branch: feat/standalone
+  dirty: true

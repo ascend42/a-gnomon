@@ -1,0 +1,107 @@
+version: "2.0"
+name: gnomon-launcher
+description: >-
+  The Gnomon launcher (D5, gnomon split; cut plan v2 section 4.2): plain JS,
+  node: built-ins only, shipped UNBUNDLED in @a-company/gnomon (files:
+  launcher; exports ./launcher -> ./launcher/launch.js). It installs or
+  upgrades the signed Gnomon.app from the platform package and launches the
+  installed app. paradigm's `gnomon` bin (#gnomon-shim, now a trampoline in
+  a-paradigm) checks launcher/launch.js and calls its launch(argv) in process.
+context:
+  - >-
+    Moved from a-paradigm's packages/paradigm/bin/ (gnomon.js became
+    launch.js, gnomon-app.js moved verbatim) in step 6g of the split. path:
+    values stay relative to packages/gnomon, the package root. Not bundled by
+    tsup, never imported by the kernel, and never imports dist/. Its static
+    invariant (invariant.mjs launcherProblems) is checked by
+    test/launcher-install.test.ts and by scripts/gate-gnomon-publish.mjs on
+    the packed tarball; prepack and pack-roundtrip refuse a tarball without
+    it. seam.json (the package root) carries the launcher API id beside the
+    repoId facts paradigm's tests compare against.
+components:
+  gnomon-launcher:
+    description: >-
+      launcher/launch.js (D5; from paradigm's #gnomon-shim, T-2026-10-21-030
+      M3, T-2026-10-21-031 M4, TD-2026-10-21-758). Exports LAUNCHER_API =
+      'gnomon-launcher:v1' and launch(argv) (argv only; resolves to the exit
+      code). It works out its own package root from import.meta.url
+      (launcher/..), reads its own package.json (must be @a-company/gnomon;
+      unreadable = the REINSTALL line), and resolves
+      @a-company/gnomon-darwin-<arch> from it within allowedRoots(gnomonRoot):
+      gnomon's own node_modules, the node_modules gnomon sits in, or in dev
+      the a-gnomon workspace's node_modules and packages/. Aegis M3 medium 3
+      kept: the platform package is realpath'd and must sit in those roots
+      with the expected name, so one planted higher in the path or reached
+      through NODE_PATH is refused ("outside this gnomon install; refused");
+      its version must equal gnomon's. macArch reads the MAC's arch (an x64
+      Node under Rosetta still gets arm64; when npm skipped the arm64 package
+      it says so). Off macOS, or without the platform package, it prints
+      "Gnomon runs on macOS only in 8.0; Windows and Linux are planned" and
+      exits 69; a genuine Intel Mac gets "Gnomon 8.0 runs on Apple silicon
+      Macs; Intel support is planned." and exits 69; an install or verify
+      refusal exits 77; anything unexpected exits 70. It hands off to
+      #gnomon-app-installer: compiledAppZipPin, ensureApp, launchApp. It
+      NEVER runs Gnomon on the user's Node. run(argv, o) is the tests-only
+      seam (platform, arch, nodeArch, from, resolve, installDir, verifyApp,
+      open); launch and the isMain entry never pass `o`. launcher/invariant.mjs
+      launcherProblems(dir) is the one static check (both files present and
+      regular, only node: imports plus the sibling, no dynamic import(), no
+      require, createRequire only for .resolve, no eval or process.execPath,
+      LAUNCHER_API exported, no test seam reachable from launch or isMain),
+      shared by the tests and the publish gate.
+    path: launcher/launch.js
+    type: module
+    tags: [launcher, distribution, release, security]
+    related: ["#gnomon-app-installer", "#gnomon-npm-packaging", "#gnomon-darwin-arm64", "#gnomon-shim", "#app-bundle"]
+    tests:
+      - test/launcher.test.ts
+      - test/launcher-install.test.ts
+      - test/seam.test.ts
+      - test/sec-01.test.ts
+  gnomon-app-installer:
+    description: >-
+      launcher/gnomon-app.js (T-2026-10-21-031, TD-2026-10-21-758; 8.0 M4;
+      moved verbatim from paradigm's bin/gnomon-app.js, so the lock name, the
+      staging, old and rejected prefixes and the install dir are unchanged
+      and an app the old paradigm installer put in place upgrades in place):
+      installs and launches the signed Gnomon.app for #gnomon-launcher, node:
+      built-ins only. compiledAppZipPin reads this arch's zip sha256 from
+      @a-company/gnomon's RELEASE build stamp (dist/build-id.json
+      release.appZips; a dev build is refused), never the platform package's
+      .sha256. ensureApp: a present, complete app of this version or newer is
+      used as is (no lock, no copy); else under acquireInstallLock
+      (<installDir>/.Gnomon.app.lock, mkdir-atomic, owner pid + nonce, a dead
+      owner's lock renamed aside and broken) it restores an app a crashed
+      swap left aside, refuses a Gnomon.app that is not ours, checks the zip
+      hash BEFORE unpacking, `ditto -x -k` into a staging dir beside the
+      target (one volume), requires exactly Gnomon.app with the release
+      layout, no top-level symlink and exactly this version, runs verifyApp
+      (codesignVerifyApp: codesign --verify --strict --deep
+      -R=WRAPPER_REQUIREMENT, team SW4BMQ8PNL, identifier gnomon.wrapper),
+      then renames the old app aside, the new one into place, and removes the
+      old; any failure keeps the old app. Target: appInstallDir
+      (/Applications when writable without sudo, else ~/Applications; the
+      kernel's app-bundle.ts rule, kept equal by test). No postinstall, no
+      sudo. Aegis M4 review: every path ends in a VERIFIED app (a present app
+      is codesign-verified before every launch; one that fails is never
+      opened, moved aside to .Gnomon.app.rejected-<time>, reported and
+      reinstalled); recovery restores an aside copy only if it verifies; the
+      lock owner is pid + process start time (ps lstart), an ownerless lock is
+      stale after 30 s, a waiter gives up after 5 min naming the lock.
+      launchApp: bare `gnomon` opens the app via /usr/bin/open (a fresh Mac
+      lands on setup, two Touch ID prompts, the desk); with arguments it runs
+      `gnomon-wrapper --cli -- <args>`, so the Rust wrapper is the ONE trust
+      root (hashes, designated requirement, env scrub, then exec of the
+      bundled node). Every child gets scrubbedEnv() (the wrapper's
+      ENV_ALLOWLIST + a fixed PATH), never process.env.
+      ALLOW_UNSIGNED_FOR_TESTS is the tests-only verifier seam. Parity tests
+      in test/launcher-install.test.ts keep WRAPPER_REQUIREMENT equal to
+      gnomon-wrapper's build-darwin.mjs, LAYOUT to release-darwin.mjs,
+      LAYOUT.kernelPackage to scripts/app-version.mjs KERNEL_PACKAGE_REL, and
+      appInstallDir to src/kernel/lifecycle/app-bundle.ts.
+    path: launcher/gnomon-app.js
+    type: module
+    tags: [launcher, distribution, release, security]
+    related: ["#gnomon-launcher", "#app-bundle", "#release-darwin", "#gnomon-npm-packaging", "#gnomon-wrapper", "#app-version"]
+    tests:
+      - test/launcher-install.test.ts

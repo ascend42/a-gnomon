@@ -1,33 +1,21 @@
-#!/usr/bin/env node
 /**
  * @symbol #release-publish
  *
- * `npm run release` (CI: .github/workflows/release.yml, changesets/action `publish:`). Runs `changeset publish`, but
- * only after a preflight proves that changesets will never try to publish a MANUAL-ONLY package.
+ * The release helpers Gnomon's own scripts share (a library: nothing runs when this file is executed). In a-paradigm
+ * this file was `npm run release` (the changesets preflight and publish for paradigm); in a-gnomon only the parts the
+ * Gnomon scripts use are left:
+ *   - manualOnlyPackages: the packages only the founder publishes, in publish order (scripts/publish-gnomon.mjs);
+ *   - npmHasVersion: is name@version on the registry, failing closed on a registry error;
+ *   - npmIntegrity: name@version's dist.integrity on the registry (throws on a registry error);
+ *   - readLock, PLATFORM_LOCK_KEY, platformLockProblems: the platform-package lock check
+ *     (scripts/refresh-platform-lock.mjs --check --if-published, scripts/publish-gnomon.mjs's lock step).
  *
- * Why: `changeset publish` publishes every non-private workspace package whose local version is not on npm.
- * @a-company/gnomon is public (paradigm depends on it, exact version) but can only be published from the founder's Mac
- * through `npm run publish:gnomon` (scripts/publish-gnomon.mjs: signed, notarized zips and a release-built dist, gated
- * by scripts/gate-gnomon-publish.mjs). Its platform packages are not workspaces, so changesets never sees them.
- * So the preflight requires every manual-only package, at the version this checkout carries, to ALREADY be on npm:
- *   - then changesets skips gnomon ("already published"), and never runs its prepublishOnly gate on a CI dev dist;
- *   - and paradigm, whose exact dependency on @a-company/gnomon would otherwise not resolve for users, can never be
- *     published before gnomon and its platform packages are (the release ORDER).
- * Anything missing, or a registry answer other than found / 404, fails the release before anything is published.
- * Then (8.2.5) package-lock.json must name each published platform package at its package.json version, never as a
- * versionless placeholder (platformLockProblems; `node scripts/refresh-platform-lock.mjs --check --if-published` runs
- * the same check in CI), so paradigm is never published over a lock that crashes npm ci.
- *
- *   node scripts/release.mjs              preflight, then changeset publish (exit code is changesets')
- *   node scripts/release.mjs --check      preflight only
- *
- * Node >= 24 (release.yml runs Node 24 on ubuntu); node: built-ins only.
+ * Node >= 24; node: built-ins only.
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shippedProblems } from './audit-shipped.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Apple silicon only in 8.0 (TD-2026-10-22-310); x64 is not published.
@@ -37,7 +25,7 @@ const readPkg = (root, dir) => JSON.parse(readFileSync(path.join(root, 'packages
 
 /**
  * The packages only the founder publishes, in publish ORDER (platform packages first: gnomon's optionalDependencies
- * name them; then gnomon: paradigm's dependency names it). [{ name, version, dir }]
+ * name them; then gnomon). [{ name, version, dir }]
  */
 export function manualOnlyPackages(root = REPO) {
   const dirs = [...ARCHES.map((a) => `gnomon-darwin-${a}`), 'gnomon'];
@@ -51,10 +39,11 @@ const npmBin = () => (process.platform === 'win32' ? 'npm.cmd' : 'npm');
 
 /**
  * Is `name@version` on the registry? true / false; throws on any answer that is neither (network, auth, registry
- * error), so callers fail closed.
+ * error), so callers fail closed. `--prefer-online`: npm caches packuments for minutes, and a version published (or
+ * approved) a moment ago must not read as missing because of a cached answer from before.
  */
 export function npmHasVersion(name, version) {
-  const r = spawnSync(npmBin(), ['view', `${name}@${version}`, 'version', '--json'], {
+  const r = spawnSync(npmBin(), ['view', `${name}@${version}`, 'version', '--json', '--prefer-online'], {
     encoding: 'utf8',
     shell: process.platform === 'win32',
   });
@@ -69,8 +58,28 @@ export function npmHasVersion(name, version) {
   throw new Error(`npm view ${name}@${version} failed (exit ${r.status ?? r.signal}): ${text.trim().split('\n').slice(-3).join(' | ')}`);
 }
 
+/**
+ * name@version's `dist.integrity` on the registry (an SRI string). Throws on a registry error or an answer that is not
+ * a sha512 SRI string, so callers fail closed. `--prefer-online` for the same reason as npmHasVersion.
+ */
+export function npmIntegrity(name, version) {
+  const r = spawnSync(npmBin(), ['view', `${name}@${version}`, 'dist.integrity', '--json', '--prefer-online'], {
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
+  const out = String(r.stdout ?? '').trim();
+  if (r.status !== 0) throw new Error(`npm view ${name}@${version} dist.integrity failed (exit ${r.status ?? r.signal}): ${`${out}\n${String(r.stderr ?? '')}`.trim().split('\n').slice(-3).join(' | ')}`);
+  const v = out === '' ? '' : JSON.parse(out);
+  const integrity = Array.isArray(v) ? v[v.length - 1] : v;
+  if (typeof integrity !== 'string' || !/^sha512-/.test(integrity)) throw new Error(`npm view ${name}@${version} dist.integrity answered ${JSON.stringify(v)}, not a sha512 SRI string`);
+  return integrity;
+}
+
 /** A platform package's lock key at any depth; group 2 is the package name. */
 export const PLATFORM_LOCK_KEY = /(^|\/)node_modules\/(@a-company\/gnomon-darwin-[^/]+)$/;
+
+/** The registry tarball of a scoped package at `version`: ${registry}@a-company/gnomon-darwin-arm64/-/gnomon-darwin-arm64-<version>.tgz. */
+const platformTarballUrl = (name, version) => `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`;
 
 /** The checkout's package-lock.json, parsed. */
 export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
@@ -78,13 +87,16 @@ export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root,
 /**
  * Every way the lock's platform-package entries are wrong for this checkout (empty = fine). A matching lock key is
  * wrong when it is a versionless placeholder (`{ "optional": true }`, which crashes every npm ci once that version is
- * on npm) or its version is not the platform package.json's; a published platform package with no lock entry is
- * wrong too. `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
+ * on npm), its version is not the platform package.json's, its `integrity` is not a sha512 SRI string, or its
+ * `resolved` is not exactly https://registry.npmjs.org/<name>/-/<basename>-<version>.tgz (Aegis F2.3: a version alone
+ * would pass an entry resolved elsewhere; the re-review: a prefix would pass another tarball of the package); a published platform package with no lock entry is wrong too. `integrityOf(name,
+ * version)` (optional; npmIntegrity in publish-gnomon's lock-check and the CLI check) is the registry's dist.integrity:
+ * an entry whose integrity differs is wrong, and an error asking is a problem (fail closed). `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
  * With `ifPublished`, a platform package whose version is NOT on npm yet is skipped (between the version bump and the
  * founder's publish the placeholder is legitimate); a registry error is a problem (fail closed). Pure given
  * `hasVersion`; `hasVersion` is asked once per platform package, and never without `ifPublished`.
  */
-export function platformLockProblems({ lock, platforms, root = REPO, hasVersion = npmHasVersion, ifPublished = true } = {}) {
+export function platformLockProblems({ lock, platforms, root = REPO, hasVersion = npmHasVersion, ifPublished = true, integrityOf } = {}) {
   const expected = platforms ?? manualOnlyPackages(root).filter((p) => p.name.startsWith('@a-company/gnomon-darwin-'));
   const byName = new Map();
   for (const [key, entry] of Object.entries(lock?.packages ?? {})) {
@@ -112,81 +124,33 @@ export function platformLockProblems({ lock, platforms, root = REPO, hasVersion 
     if (entries.length === 0) problems.push(`package-lock.json has no entry for ${p.name} (${p.version} is on npm)`);
     for (const [key, entry] of entries) {
       const v = entry && typeof entry === 'object' ? entry.version : undefined;
-      if (!v) problems.push(`package-lock.json ${key} is a versionless placeholder; ${p.name}@${p.version} is on npm, so npm ci crashes ("Invalid Version:")`);
-      else if (v !== p.version) problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
+      if (!v) {
+        problems.push(`package-lock.json ${key} is a versionless placeholder; ${p.name}@${p.version} is on npm, so npm ci crashes ("Invalid Version:")`);
+        continue;
+      }
+      if (v !== p.version) {
+        problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
+        continue;
+      }
+      // pinned exactly (Aegis re-review): a prefix would pass another tarball under the package's folder
+      const want = platformTarballUrl(p.name, p.version);
+      if (entry.resolved !== want) problems.push(`package-lock.json ${key} resolved is ${entry.resolved ?? '(missing)'}, not ${want}`);
+      if (typeof entry.integrity !== 'string' || !/^sha512-/.test(entry.integrity)) {
+        problems.push(`package-lock.json ${key} integrity is ${entry.integrity ?? '(missing)'}, not a sha512 SRI string`);
+        continue;
+      }
+      if (integrityOf) {
+        let published;
+        try {
+          published = integrityOf(p.name, p.version);
+        } catch (e) {
+          problems.push(`${p.name}@${p.version}: cannot read its dist.integrity on npm (${e instanceof Error ? e.message : String(e)})`);
+          continue;
+        }
+        if (published !== entry.integrity) problems.push(`package-lock.json ${key} integrity ${entry.integrity} is not the registry's dist.integrity ${published}`);
+      }
     }
   }
   if (problems.length) problems.push('repair: node scripts/refresh-platform-lock.mjs, then commit package-lock.json to main');
   return problems;
-}
-
-/**
- * Every reason the CI release must not run (empty = changesets will skip all manual-only packages, and the lock's
- * platform entries match the published platform packages). `lock` defaults to `root`'s package-lock.json.
- */
-export function releasePreflightProblems({ root = REPO, hasVersion = npmHasVersion, lock } = {}) {
-  const problems = [];
-  for (const p of manualOnlyPackages(root)) {
-    let found;
-    try {
-      found = hasVersion(p.name, p.version);
-    } catch (e) {
-      problems.push(`${p.name}@${p.version}: cannot confirm it is on npm (${e instanceof Error ? e.message : String(e)})`);
-      continue;
-    }
-    if (!found) problems.push(`${p.name}@${p.version} is not on npm`);
-  }
-  // Only once the packages are on npm: a missing package is the problem to fix first, and the lock check would just
-  // repeat the registry question for it.
-  if (problems.length === 0) {
-    let parsed = lock;
-    try {
-      parsed ??= readLock(root);
-    } catch (e) {
-      problems.push(`cannot read package-lock.json (${e instanceof Error ? e.message : String(e)})`);
-    }
-    if (parsed) problems.push(...platformLockProblems({ lock: parsed, root, hasVersion }));
-  }
-  return problems;
-}
-
-/**
- * The release: preflight, then `changeset publish`. `run(cmd, args)` returns an exit code (injected in tests).
- * Returns the process exit code.
- */
-export function runRelease({ root = REPO, hasVersion = npmHasVersion, lock, run, checkOnly = false, write = (s) => process.stderr.write(s), auditShipped = () => shippedProblems({ root, modes: ['root', 'dist', 'installed'] }) } = {}) {
-  const problems = releasePreflightProblems({ root, hasVersion, lock });
-  if (problems.length) {
-    const lockOnly = problems.every((p) => /package-lock\.json|^repair:/.test(p));
-    write(
-      'release: refused, nothing published.\n' +
-        problems.map((p) => `  - ${p}\n`).join('') +
-        (lockOnly
-          ? 'The lock must name the published platform package before paradigm ships (every npm ci reads it).\n'
-          : 'Gnomon and its platform packages are published only from the founder\'s Mac, BEFORE paradigm (paradigm depends on\n' +
-            'the exact @a-company/gnomon version). Run `npm run publish:gnomon` there (it gates, then publishes the platform\n' +
-            'packages, then gnomon), then re-run this release.\n'),
-    );
-    return 1;
-  }
-  write('release: preflight ok (gnomon and its platform packages are on npm, the lock names them; changesets will skip them)\n');
-  if (checkOnly) return 0;
-  // #audit-shipped (after the build, so dist is what ships): the root lock audits 0, dist inlines no third-party package
-  // that should be external, and a fresh install of the packed tarballs audits 0 with clean installed dists. The GUI
-  // bundle check (--gui) runs in gate-gnomon-publish.mjs: gnomon, which carries it, is published there, first.
-  const shipped = auditShipped();
-  if (shipped.length) {
-    write(`release: refused, nothing published: what paradigm ships is not clean (scripts/audit-shipped.mjs).\n${shipped.map((p) => `  - ${p}\n`).join('')}`);
-    return 1;
-  }
-  write('release: audit-shipped ok (0 vulnerabilities in the lock and a fresh install; nothing third-party inlined)\n');
-  return run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['changeset', 'publish']);
-}
-
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const run = (cmd, args) => {
-    const r = spawnSync(cmd, args, { cwd: REPO, stdio: 'inherit', shell: process.platform === 'win32' });
-    return r.status ?? 1;
-  };
-  process.exitCode = runRelease({ run, checkOnly: process.argv.includes('--check') });
 }

@@ -20,6 +20,8 @@
     "@a-company/gnomon-contracts": "1.1.0",
     "@excalidraw/excalidraw": "0.18.1",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -30,9 +32,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ascend42/a-paradigm.git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git",
     "directory": "packages/gnomon-gui"
   },
+  "bugs": {
+    "url": "https://github.com/ascend42/a-gnomon/issues"
+  },
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
   "engines": {
     "node": ">=24.0.0"
   }

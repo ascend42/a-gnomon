@@ -19,11 +19,11 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** A copy of just the four package.json files the lockstep covers. */
+/** A copy of just the two package.json files the lockstep covers (paradigm's pin lives in a-paradigm since the split). */
 function fixtureRepo(): string {
   const d = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-lockstep-')));
   dirs.push(d);
-  for (const p of ['gnomon', 'paradigm', 'paradigm-mcp', 'gnomon-darwin-arm64']) {
+  for (const p of ['gnomon', 'gnomon-darwin-arm64']) {
     mkdirSync(path.join(d, 'packages', p), { recursive: true });
     cpSync(path.join(REPO, 'packages', p, 'package.json'), path.join(d, 'packages', p, 'package.json'));
   }
@@ -35,7 +35,7 @@ describe('gnomon version lockstep', () => {
     expect(sync.gnomonVersionDrift()).toEqual([]);
   });
 
-  it('a drifted platform version, optional dep or paradigm dependency fails, and the sync fixes all of them', () => {
+  it('a drifted platform version or optional dep fails, and the sync fixes both', () => {
     const d = fixtureRepo();
     const edit = (p: string, f: (j: Record<string, any>) => void): void => {
       const file = path.join(d, 'packages', p, 'package.json');
@@ -45,15 +45,18 @@ describe('gnomon version lockstep', () => {
     };
     edit('gnomon-darwin-arm64', (j) => (j.version = '7.9.9'));
     edit('gnomon', (j) => (j.optionalDependencies['@a-company/gnomon-darwin-arm64'] = '^8.0.0'));
-    edit('paradigm', (j) => delete j.dependencies['@a-company/gnomon']);
-    edit('paradigm-mcp', (j) => (j.dependencies['@a-company/gnomon'] = '8.0.0'));
     const drift = sync.gnomonVersionDrift(d).map((x: { field: string }) => x.field).sort();
-    expect(drift).toEqual(['dependencies.@a-company/gnomon', 'dependencies.@a-company/gnomon', 'optionalDependencies.@a-company/gnomon-darwin-arm64', 'version']);
-    expect(sync.syncGnomonVersions(d)).toHaveLength(4);
+    expect(drift).toEqual(['optionalDependencies.@a-company/gnomon-darwin-arm64', 'version']);
+    expect(sync.syncGnomonVersions(d)).toHaveLength(2);
     expect(sync.gnomonVersionDrift(d)).toEqual([]);
     const want = read('packages/gnomon/package.json').version;
-    expect(JSON.parse(readFileSync(path.join(d, 'packages', 'paradigm', 'package.json'), 'utf8')).dependencies['@a-company/gnomon']).toBe(want);
-    expect(JSON.parse(readFileSync(path.join(d, 'packages', 'paradigm-mcp', 'package.json'), 'utf8')).dependencies['@a-company/gnomon']).toBe(want);
+    expect(JSON.parse(readFileSync(path.join(d, 'packages', 'gnomon-darwin-arm64', 'package.json'), 'utf8')).version).toBe(want);
+  });
+
+  it('the lockstep reads no paradigm package (a-gnomon has none)', () => {
+    expect(existsSync(path.join(REPO, 'packages', 'paradigm'))).toBe(false);
+    expect(existsSync(path.join(REPO, 'packages', 'paradigm-mcp'))).toBe(false);
+    expect(readFileSync(path.join(REPO, 'scripts', 'sync-gnomon-versions.mjs'), 'utf8')).not.toMatch(/'paradigm(-mcp)?'/);
   });
 });
 
@@ -79,11 +82,11 @@ describe('Apple silicon only in 8.0 (TD-2026-10-22-310)', () => {
 describe('published manifests (no unpublished dependency reaches a user)', () => {
   const gnomon = read('packages/gnomon/package.json');
 
-  it('@a-company/gnomon is public, keeps its bins, ships dist + the first-party mods, and depends on nothing but the platform packages', () => {
+  it('@a-company/gnomon is public, keeps its bins, ships dist, the first-party mods, the launcher and seam.json, and depends on nothing but the platform packages', () => {
     expect(gnomon.private).toBeUndefined();
     expect(gnomon.publishConfig?.access).toBe('public');
     expect(gnomon.bin.gnomon).toBe('dist/cli/gnomon.js');
-    expect(gnomon.files).toEqual(['dist', 'gnomon-mods']);
+    expect(gnomon.files).toEqual(['dist', 'gnomon-mods', 'launcher', 'seam.json']);
     expect(gnomon.dependencies).toBeUndefined();
     expect(Object.keys(gnomon.optionalDependencies).sort()).toEqual(ARCHES.map((a) => `@a-company/gnomon-darwin-${a}`));
     // every workspace dep is a devDependency, bundled by tsup (fence.test.ts proves dist has no bare import)
@@ -94,12 +97,5 @@ describe('published manifests (no unpublished dependency reaches a user)', () =>
 
   it('the platform packages stay out of the root workspaces (os/cpu would make npm install fail on the other arch)', () => {
     expect(read('package.json').workspaces).toContain('!packages/gnomon-darwin-*');
-  });
-
-  it('@a-company/paradigm depends on gnomon exactly and ships the gnomon shim bin beside its own bins', () => {
-    const p = read('packages/paradigm/package.json');
-    expect(p.dependencies['@a-company/gnomon']).toBe(gnomon.version);
-    expect(p.bin).toMatchObject({ paradigm: './dist/index.js', 'paradigm-mcp': './dist/mcp.js', sentinel: './dist/sentinel.js', 'sentinel-mcp': './dist/sentinel-mcp.js', gnomon: './bin/gnomon.js' });
-    expect(p.files).toContain('bin');
   });
 });

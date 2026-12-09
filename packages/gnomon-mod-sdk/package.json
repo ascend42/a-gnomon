@@ -32,9 +32,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ascend42/a-paradigm.git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git",
     "directory": "packages/gnomon-mod-sdk"
   },
+  "bugs": {
+    "url": "https://github.com/ascend42/a-gnomon/issues"
+  },
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
   "engines": {
     "node": ">=24.0.0"
   }

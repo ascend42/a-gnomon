@@ -19,6 +19,8 @@
       "import": "./dist/agent.js"
     },
     "./cli": "./dist/cli/gnomon.js",
+    "./launcher": "./launcher/launch.js",
+    "./seam.json": "./seam.json",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -28,7 +30,9 @@
   },
   "files": [
     "dist",
-    "gnomon-mods"
+    "gnomon-mods",
+    "launcher",
+    "seam.json"
   ],
   "scripts": {
     "build": "tsup && node scripts/build-stamp.mjs",
@@ -66,13 +70,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ascend42/a-paradigm.git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git",
     "directory": "packages/gnomon"
   },
   "bugs": {
-    "url": "https://github.com/ascend42/a-paradigm/issues"
+    "url": "https://github.com/ascend42/a-gnomon/issues"
   },
-  "homepage": "https://github.com/ascend42/a-paradigm#readme",
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
   "keywords": [
     "paradigm",
     "gnomon",

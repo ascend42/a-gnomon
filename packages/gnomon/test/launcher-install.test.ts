@@ -1,22 +1,30 @@
+// @gnomon-platform: darwin, linux
 /**
- * #gnomon-app-installer (T-2026-10-21-031, TD-2026-10-21-758; 8.0 M4): paradigm's `gnomon` installs the signed
- * Gnomon.app from the platform package's zip and launches the INSTALLED app, never the user's Node. Signing is out of
- * reach here, so the app check uses the test-only ALLOW_UNSIGNED_FOR_TESTS verifier on a fake app zip (ditto, macOS);
- * everything else (pinned zip hash, layout and version checks, staging beside the target, atomic swap, lock,
- * recovery) runs for real. The codesign half is proven on a signed release only (gate-gnomon-publish.mjs).
+ * #gnomon-app-installer (T-2026-10-21-031, TD-2026-10-21-758; 8.0 M4) and #gnomon-launcher (D5, gnomon split): the
+ * launcher installs the signed Gnomon.app from the platform package's zip and launches the INSTALLED app, never the
+ * user's Node. Signing is out of reach here, so the app check uses the test-only ALLOW_UNSIGNED_FOR_TESTS verifier on a
+ * fake app zip (ditto, macOS); everything else (pinned zip hash, layout and version checks, staging beside the target,
+ * atomic swap, lock, recovery) runs for real. The codesign half is proven on a signed release only
+ * (gate-gnomon-publish.mjs). Also here: the launcher's static invariant (launcher/invariant.mjs launcherProblems, the
+ * same check the publish gate runs) with its falsifiers, and the in-repo parity tests that close cut plan v2 section
+ * 4.1 items 4, 8 and 9 (WRAPPER_REQUIREMENT, LAYOUT, appInstallDir, LAYOUT.kernelPackage). Nothing outside a-gnomon is
+ * read.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, appendFileSync, copyFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync, copyFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-// @ts-expect-error -- a plain .js bin module, no declarations
-import * as inst from '../bin/gnomon-app.js';
+// @ts-expect-error -- plain .js launcher module, no declarations
+import * as inst from '../launcher/gnomon-app.js';
+import { launcherProblems } from '../launcher/invariant.mjs';
+import { appInstallDir as kernelAppInstallDir } from '../src/kernel/lifecycle/app-bundle.js';
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
-const REPO = path.resolve(BIN, '..', '..', '..');
+const LAUNCHER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'launcher');
+const PKG = path.dirname(LAUNCHER);
+const REPO = path.resolve(PKG, '..', '..');
 const darwin = process.platform === 'darwin';
 const ARCH = 'arm64'; // the one shipped arch in 8.0 (TD-2026-10-22-310)
 const UNSIGNED = inst.ALLOW_UNSIGNED_FOR_TESTS.verifyApp as (app: string) => void;
@@ -26,7 +34,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function tmp(): string {
-  const d = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-shim-inst-')));
+  const d = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-launcher-inst-')));
   dirs.push(d);
   return d;
 }
@@ -42,9 +50,9 @@ function fakeAppZip(version: string, { kernelVersion = version }: { kernelVersio
     chmodSync(path.join(c, rel), mode);
   };
   write('Info.plist', '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n');
-  // the "wrapper": proves the shim ran it in --cli mode with the args, and which env reached it
+  // the "wrapper": proves the launcher ran it in --cli mode with the args, and which env reached it
   write('MacOS/gnomon-wrapper', `#!/bin/sh\necho "WRAPPER ${version} $*"\n/usr/bin/env | /usr/bin/grep -E '^(NODE_|GNOMON_|DYLD_|ANTHROPIC_)' | /usr/bin/sed 's/^/LEAK /'\nexit 3\n`, 0o755);
-  // the "bundled node": proves which node the shim ran, and with what
+  // the "bundled node": proves which node the launcher ran, and with what
   write('Resources/node/bin/node', `#!/bin/sh\necho "BUNDLED-NODE ${version} $*"\nexit 3\n`, 0o755);
   write('Resources/kernel/package.json', JSON.stringify({ name: '@a-company/gnomon', version: kernelVersion, type: 'module' }));
   write('Resources/kernel/dist/cli/gnomon.js', '// kernel\n');
@@ -90,7 +98,7 @@ describe.runIf(darwin)('#gnomon-app-installer ensureApp (fake unsigned app, test
     expect(again).toEqual({ app: path.join(dir, 'Gnomon.app'), action: 'present', version: '8.0.0', verified: true });
     expect(verified).toEqual([path.join(dir, 'Gnomon.app')]); // the present app is verified before every launch (Aegis M4 medium 2)
     expect(statSync(path.join(dir, 'Gnomon.app')).ino).toBe(ino);
-    // an older paradigm finds a newer app: it is left alone
+    // an older launcher finds a newer app: it is left alone
     expect((await inst.ensureApp({ zip: '/nonexistent.zip', sha256: '0'.repeat(64), version: '7.99.0', installDir: dir, verifyApp: UNSIGNED })).action).toBe('present');
   });
 
@@ -224,7 +232,7 @@ describe.runIf(darwin)('#gnomon-app-installer ensureApp (fake unsigned app, test
     const script = path.join(tmp(), 'race.mjs');
     writeFileSync(
       script,
-      `import * as inst from ${JSON.stringify(pathToFileURL(path.join(BIN, 'gnomon-app.js')).href)};
+      `import * as inst from ${JSON.stringify(pathToFileURL(path.join(LAUNCHER, 'gnomon-app.js')).href)};
 import { appendFileSync } from 'node:fs';
 const r = await inst.ensureApp({ zip: ${JSON.stringify(zip)}, sha256: ${JSON.stringify(sha256)}, version: '8.0.0', installDir: ${JSON.stringify(dir)},
   verifyApp: (a) => { if (!a.includes('.staging-')) return; appendFileSync(${JSON.stringify(log)}, process.pid + '\\n'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); } });
@@ -278,41 +286,103 @@ describe('#gnomon-app-installer pins and constants', () => {
     expect(inst.appInstallDir({ home: '/Users/u', writable: () => false })).toBe('/Users/u/Applications');
   });
 
-  it('the wrapper requirement and the layout are the release script\'s', async () => {
+});
+
+describe('#gnomon-launcher parity with the rest of a-gnomon (cut plan v2 section 4.1 items 4, 8, 9)', () => {
+  it('WRAPPER_REQUIREMENT is gnomon-wrapper\'s build-darwin.mjs requirement (item 4)', async () => {
     const bd = await import(pathToFileURL(path.join(REPO, 'packages', 'gnomon-wrapper', 'scripts', 'build-darwin.mjs')).href);
     expect(inst.WRAPPER_REQUIREMENT).toBe(bd.WRAPPER_REQUIREMENT);
-    const rel = await import(pathToFileURL(path.join(REPO, 'packages', 'gnomon', 'scripts', 'release-darwin.mjs')).href);
+    expect(inst.WRAPPER_REQUIREMENT).toContain(`certificate leaf[subject.OU] = "${inst.TEAM}"`);
+  });
+
+  it('LAYOUT is release-darwin.mjs LAYOUT, relative to the .app (item 4)', async () => {
+    const rel = await import(pathToFileURL(path.join(PKG, 'scripts', 'release-darwin.mjs')).href);
     expect(inst.LAYOUT.wrapper).toBe(`Contents/${rel.LAYOUT.wrapper}`);
     expect(inst.LAYOUT.node).toBe(`Contents/${rel.LAYOUT.node}`);
     expect(inst.LAYOUT.kernelPackage).toBe(`Contents/${rel.LAYOUT.kernel}/package.json`);
     expect(inst.LAYOUT.cli).toBe(`Contents/${rel.LAYOUT.kernel}/dist/cli/gnomon.js`);
   });
+
+  it('LAYOUT.kernelPackage is the path scripts/app-version.mjs reads (item 8)', async () => {
+    const av = await import(pathToFileURL(path.join(PKG, 'scripts', 'app-version.mjs')).href);
+    expect(inst.LAYOUT.kernelPackage).toBe(av.KERNEL_PACKAGE_REL);
+  });
+
+  it('appInstallDir is the kernel\'s app-bundle.ts appInstallDir (item 9)', () => {
+    for (const home of ['/Users/u', '/Users/someone else']) {
+      for (const can of [true, false]) {
+        const writable = (dir: string): boolean => can && dir === '/Applications';
+        expect(inst.appInstallDir({ home, writable })).toBe(kernelAppInstallDir({ home, writable }));
+      }
+    }
+    // and with the real writability probe on this machine
+    expect(inst.appInstallDir()).toBe(kernelAppInstallDir());
+  });
 });
 
-describe('#gnomon-shim never loads kernel code and never runs Gnomon on the user\'s node', () => {
-  const sources = ['gnomon.js', 'gnomon-app.js'].map((f) => [f, readFileSync(path.join(BIN, f), 'utf8')] as const);
-
-  it('imports only node: built-ins and its sibling, no dynamic import, no package CLI on process.execPath', () => {
-    for (const [f, src] of sources) {
-      const specs = [...src.matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1]!);
-      expect(specs.filter((s) => !s.startsWith('node:') && s !== './gnomon-app.js'), f).toEqual([]);
-      expect(src, f).not.toMatch(/\bimport\s*\(/);
-      expect(src, f).not.toMatch(/\brequire\s*\(/);
-      expect(src, f).not.toMatch(/spawn(Sync)?\(\s*process\.execPath/);
-    }
+describe('#gnomon-launcher static invariant (launcherProblems: the test and the publish gate share it)', () => {
+  it('this repo\'s launcher passes: node: built-ins and its sibling only, no dynamic import, no require, LAUNCHER_API, no seam on launch or the CLI entry', () => {
+    expect(launcherProblems(LAUNCHER)).toEqual([]);
   });
 
-  it('the CLI entry passes no test seam (the codesign verifier and the real install dir always apply)', () => {
-    const main = sources[0][1].slice(sources[0][1].indexOf('if (isMain)'));
-    expect(main).toMatch(/run\(process\.argv\.slice\(2\)\)/);
-    expect(main).not.toMatch(/verifyApp|ALLOW_UNSIGNED|installDir/);
-    expect(sources[0][1]).not.toMatch(/ALLOW_UNSIGNED_FOR_TESTS/);
+  /** a copy of the launcher with `file` edited by `edit` */
+  function mutated(file: string, edit: (src: string) => string): string {
+    const d = path.join(tmp(), 'launcher');
+    mkdirSync(d);
+    for (const f of ['launch.js', 'gnomon-app.js']) copyFileSync(path.join(LAUNCHER, f), path.join(d, f));
+    const p = path.join(d, file);
+    const before = readFileSync(p, 'utf8');
+    const after = edit(before);
+    expect(after, 'the falsifier edit applies').not.toBe(before);
+    writeFileSync(p, after);
+    return d;
+  }
+  const once = (src: string, a: string, b: string): string => {
+    expect(src.split(a).length, `exactly one ${a}`).toBe(2);
+    return src.replace(a, b);
+  };
+
+  const cases: Array<[string, string, (s: string) => string, RegExp]> = [
+    ['a kernel import', 'launch.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport kernel from '../dist/index.js';"), /imports \.\.\/dist\/index\.js/],
+    ['a bare package import in gnomon-app.js', 'gnomon-app.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport x from 'some-package';"), /gnomon-app\.js imports some-package/],
+    ['the sibling imported by gnomon-app.js', 'gnomon-app.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport { x } from './gnomon-app.js';"), /gnomon-app\.js imports \.\/gnomon-app\.js/],
+    ['a re-export from the kernel', 'launch.js', (s) => `${s}\nexport { x } from '../dist/index.js';\n`, /imports \.\.\/dist\/index\.js/],
+    ['a dynamic import()', 'launch.js', (s) => `${s}\nawait import('node:fs');\n`, /dynamic import\(\)/],
+    ['a require', 'gnomon-app.js', (s) => `${s}\nconst r = require('fs');\n`, /uses require/],
+    ['createRequire used as require', 'launch.js', (s) => once(s, 'createRequire(from).resolve(', 'createRequire(from)('), /createRequire other than/],
+    ['eval', 'launch.js', (s) => `${s}\neval('1');\n`, /evaluates code/],
+    ['process.execPath', 'gnomon-app.js', (s) => `${s}\nspawnSync(process.execPath, []);\n`, /process\.execPath/],
+    ['no LAUNCHER_API', 'launch.js', (s) => once(s, "export const LAUNCHER_API = 'gnomon-launcher:v1';", "export const API = 'gnomon-launcher:v1';"), /does not export LAUNCHER_API/],
+    ['no launch(argv)', 'launch.js', (s) => once(s, 'export async function launch(argv) {', 'export async function start(argv) {'), /does not export function launch\(argv\)/],
+    ['launch passing a test seam', 'launch.js', (s) => once(s, 'return run([...argv]);', "return run([...argv], { installDir: '/tmp' });"), /launch\(\) calls run\(.*must pass its argv only/],
+    ['the CLI entry calling run', 'launch.js', (s) => once(s, '  launch(process.argv.slice(2)).then(', '  run(process.argv.slice(2)).then('), /isMain entry/],
+    ['the CLI entry passing a verifier', 'launch.js', (s) => once(s, '  launch(process.argv.slice(2)).then(', '  run(process.argv.slice(2), { verifyApp: () => undefined }).then('), /isMain entry/],
+    ['launch.js naming the unsigned verifier', 'launch.js', (s) => `${s}\nconst v = ALLOW_UNSIGNED_FOR_TESTS;\n`, /names ALLOW_UNSIGNED_FOR_TESTS/],
+  ];
+  it.each(cases)('falsifier: %s is caught', (_name, file, edit, want) => {
+    const problems = launcherProblems(mutated(file, edit));
+    expect(problems.some((p: string) => want.test(p)), problems.join('\n')).toBe(true);
   });
 
+  it('falsifier: a missing file, a symlinked file and a symlinked folder are caught', () => {
+    const d = path.join(tmp(), 'launcher');
+    mkdirSync(d);
+    copyFileSync(path.join(LAUNCHER, 'launch.js'), path.join(d, 'launch.js'));
+    expect(launcherProblems(d)).toContain('launcher/gnomon-app.js is missing');
+    symlinkSync(path.join(LAUNCHER, 'gnomon-app.js'), path.join(d, 'gnomon-app.js'));
+    expect(launcherProblems(d)).toContain('launcher/gnomon-app.js is not a regular file (a symlink)');
+    const link = path.join(tmp(), 'launcher');
+    symlinkSync(LAUNCHER, link);
+    expect(launcherProblems(link)).toEqual([`${link} is not a plain directory`]);
+    expect(launcherProblems(path.join(tmp(), 'nothing'))[0]).toMatch(/^no launcher folder at /);
+  });
+});
+
+describe('#gnomon-launcher end to end (fake unsigned app, test-only seams through run)', () => {
   it.runIf(darwin)('end to end: installs, then a verb runs the app\'s wrapper --cli with a scrubbed env and bare gnomon opens the app', () => {
     const node = process.execPath;
     const { zip, sha256 } = fakeAppZip('8.0.0');
-    // a paradigm install tree whose gnomon carries a release stamp pinning this zip
+    // an install tree whose gnomon carries a release stamp pinning this zip
     const root = tmp();
     const nm = path.join(root, 'node_modules', '@a-company');
     const g = path.join(nm, 'gnomon');
@@ -328,8 +398,8 @@ describe('#gnomon-shim never loads kernel code and never runs Gnomon on the user
     const script = path.join(tmp(), 'e2e.mjs');
     writeFileSync(
       script,
-      `import { run } from ${JSON.stringify(pathToFileURL(path.join(BIN, 'gnomon.js')).href)};
-import * as inst from ${JSON.stringify(pathToFileURL(path.join(BIN, 'gnomon-app.js')).href)};
+      `import { run } from ${JSON.stringify(pathToFileURL(path.join(LAUNCHER, 'launch.js')).href)};
+import * as inst from ${JSON.stringify(pathToFileURL(path.join(LAUNCHER, 'gnomon-app.js')).href)};
 const o = { arch: ${JSON.stringify(ARCH)}, resolve: () => ({ ok: true, gnomonPackage: ${JSON.stringify(g)}, platformPackage: ${JSON.stringify(p)}, version: '8.0.0' }),
   installDir: ${JSON.stringify(dir)}, verifyApp: inst.ALLOW_UNSIGNED_FOR_TESTS.verifyApp, open: ${JSON.stringify(open)} };
 const args = JSON.parse(process.argv[2]);
@@ -337,7 +407,7 @@ process.exitCode = await run(args, o);
 `,
     );
     // the caller's NODE_OPTIONS / GNOMON_* never reach the wrapper (Aegis M4 high 1; the wrapper scrubs again). The
-    // NODE_OPTIONS value is harmless to the shim's own node; the fake wrapper prints a LEAK line for any that arrive.
+    // NODE_OPTIONS value is harmless to the launcher's own node; the fake wrapper prints a LEAK line for any that arrive.
     const dirty = { ...process.env, NODE_OPTIONS: '--max-old-space-size=4096', GNOMON_HOME: '/elsewhere', GNOMON_NO_OPEN: '1', ANTHROPIC_API_KEY: 'sk' };
     const verb = spawnSync(node, [script, JSON.stringify(['identity', 'status'])], { encoding: 'utf8', env: dirty });
     expect(verb.stderr).toMatch(/installing Gnomon 8.0.0/);

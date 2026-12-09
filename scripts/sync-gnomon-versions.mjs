@@ -5,10 +5,8 @@
  * Keep the published Gnomon packages in lockstep (T-2026-10-21-030, TD-2026-10-21-758; 8.0 M3). The source of truth is
  * packages/gnomon/package.json `version`; this script makes everything else follow it, exactly (no ranges):
  *   - packages/gnomon-darwin-arm64/package.json `version` (Apple silicon only in 8.0, TD-2026-10-22-310);
- *   - packages/gnomon/package.json `optionalDependencies` for the platform package (and nothing else);
- *   - packages/paradigm/package.json `dependencies["@a-company/gnomon"]`;
- *   - packages/paradigm-mcp/package.json `dependencies["@a-company/gnomon"]` (8.0.2: it drifted, the 8.0.1 bump fixed it by hand).
- * It never bumps paradigm's own version (the 8.0.0 release bump is M5).
+ *   - packages/gnomon/package.json `optionalDependencies` for the platform package (and nothing else).
+ * Paradigm's exact pin on @a-company/gnomon lives in a-paradigm since the split (its `gnomon:bump` script moves it).
  *
  *   node scripts/sync-gnomon-versions.mjs          rewrite what drifted, print each change
  *   node scripts/sync-gnomon-versions.mjs --check  print the drift and exit 1 if any (CI; the gnomon suite's
@@ -25,8 +23,6 @@ export const platformPackageName = (arch) => `@a-company/gnomon-darwin-${arch}`;
 
 const files = (root) => ({
   gnomon: path.join(root, 'packages', 'gnomon', 'package.json'),
-  paradigm: path.join(root, 'packages', 'paradigm', 'package.json'),
-  paradigmMcp: path.join(root, 'packages', 'paradigm-mcp', 'package.json'),
   platforms: Object.fromEntries(ARCHES.map((a) => [a, path.join(root, 'packages', `gnomon-darwin-${a}`, 'package.json')])),
 });
 const read = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -53,10 +49,6 @@ export function gnomonVersionDrift(root = REPO) {
     if (name.startsWith('@a-company/gnomon-darwin-') && !ARCHES.some((a) => platformPackageName(a) === name)) {
       drift.push({ file: f.gnomon, field: `optionalDependencies.${name}`, have, want: undefined });
     }
-  }
-  for (const file of [f.paradigm, f.paradigmMcp]) {
-    const dep = read(file).dependencies?.['@a-company/gnomon'];
-    if (dep !== want) drift.push({ file, field: 'dependencies.@a-company/gnomon', have: dep, want });
   }
   return drift;
 }

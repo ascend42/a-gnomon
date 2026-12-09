@@ -18,6 +18,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT } from './helpers.js';
 import { packEntries } from '../scripts/pack-roundtrip.mjs';
+import { packageExtrasProblems } from '../scripts/prepack.mjs';
 
 const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
 
@@ -48,6 +49,21 @@ describe('G-SEC-01 kernel has zero runtime deps', () => {
     expect(pkg.private).toBeUndefined();
     expect((pkg.engines as Record<string, string>).node).toBe('>=24.0.0');
   });
+
+  // D5 (gnomon split): the launcher paradigm's trampoline imports in process ships UNBUNDLED beside dist, with the
+  // seam facts, and passes the one static invariant (node: built-ins only, no dynamic import, no seam on its entries)
+  it('the tarball carries launcher/ unbundled and seam.json, and the launcher passes its static invariant', () => {
+    expect(pkg.files).toEqual(expect.arrayContaining(['launcher', 'seam.json']));
+    expect((pkg.exports as Record<string, unknown>)['./launcher']).toBe('./launcher/launch.js');
+    expect((pkg.exports as Record<string, unknown>)['./seam.json']).toBe('./seam.json');
+    const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: PKG_ROOT, encoding: 'utf8', shell: true, maxBuffer: 64 * 1024 * 1024 });
+    expect(r.status, r.stderr).toBe(0);
+    const files = (packEntries(r.stdout) as Array<{ files: Array<{ path: string }> }>)[0]!.files.map((f) => f.path);
+    expect(files).toEqual(expect.arrayContaining(['launcher/launch.js', 'launcher/gnomon-app.js', 'seam.json']));
+    // unbundled: tsup never emits the launcher into dist (the trampoline reads launcher/launch.js by path)
+    expect(files.filter((f) => f.startsWith('dist/') && /(^|\/)(launch|gnomon-app)\.js$/.test(f))).toEqual([]);
+    expect(packageExtrasProblems(PKG_ROOT)).toEqual([]);
+  }, 60_000);
 });
 
 /**

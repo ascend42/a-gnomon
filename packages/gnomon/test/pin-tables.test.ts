@@ -7,23 +7,28 @@ import { describe, expect, it } from 'vitest';
 import * as grants from '../src/kernel/manifest/grants.js';
 import * as install from '../src/kernel/manifest/install.js';
 import * as manifestIndex from '../src/kernel/manifest/index.js';
+import * as kernelIndex from '../src/index.js';
 import { withPinTablesForTest } from '../src/kernel/testing.js';
 
 const PROBE = `sha256:${'ab'.repeat(32)}`;
 
 describe('the first-party pin tables are module-private', () => {
   it('no module of the manifest loader exports a Set, a Map or an unfrozen array', () => {
-    // the two files that hold pins and trusted keys; the index is checked by name below (it re-exports unrelated lists)
-    for (const [file, mod] of Object.entries({ 'install.ts': install, 'grants.ts': grants })) {
+    // the two files that hold pins and trusted keys, and the package entry (src/index.ts, what dist/index.js exports to
+    // every importer: the publish gate reads isCurrentFirstPartyPin from it); the manifest index is checked by name
+    // below (it re-exports unrelated lists)
+    for (const [file, mod] of Object.entries({ 'install.ts': install, 'grants.ts': grants, 'src/index.ts': kernelIndex })) {
       for (const [name, value] of Object.entries(mod as Record<string, unknown>)) {
         expect(value instanceof Set || value instanceof Map || value instanceof WeakMap || value instanceof WeakSet, `${file} exports the collection ${name}`).toBe(false);
-        if (Array.isArray(value)) expect(Object.isFrozen(value), `${file} exports the unfrozen array ${name}`).toBe(true);
+        // src/index.ts re-exports unrelated plain lists (KERNEL_MODULES): there the check is for collections only
+        if (Array.isArray(value) && mod !== kernelIndex) expect(Object.isFrozen(value), `${file} exports the unfrozen array ${name}`).toBe(true);
       }
     }
     for (const gone of ['FIRST_PARTY_PACKAGE_HASHES', 'SUPERSEDED_FIRST_PARTY_PINS', 'RETIRED_FIRST_PARTY_PINS', 'HISTORICAL_FIRST_PARTY_PINS', 'TRUSTED_MANIFEST_KEYS']) {
       expect(gone in install, gone).toBe(false);
       expect(gone in grants, gone).toBe(false);
       expect(gone in manifestIndex, gone).toBe(false);
+      expect(gone in kernelIndex, gone).toBe(false);
     }
   });
 

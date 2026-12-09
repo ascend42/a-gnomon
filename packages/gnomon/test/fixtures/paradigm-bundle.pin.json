@@ -1,0 +1,6 @@
+{
+  "schema": "gnomon-paradigm-pin:v1",
+  "package": "@a-company/paradigm",
+  "version": "8.2.6",
+  "integrity": "sha512-f40FhoNImVmem/qq831XXEOIInqCYUKZdhzj1EXU/T8+8KZUdMPycZIuBUBZvoDKW0tBtJCoDiEwVWiiJ8g+Ow=="
+}

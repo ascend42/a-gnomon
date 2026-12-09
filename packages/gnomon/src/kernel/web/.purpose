@@ -132,6 +132,7 @@ components:
       {origin|host|sec-fetch-site|gui-token}. The spec declares no signals.
     path: src/kernel/web/
     type: module
+    gates: [^web-loopback-origin]
     tags: [gnomon, kernel, web-endpoint, transport, paradigm-8, m1-4]
     tests:
       - test/web-units.test.ts
@@ -161,3 +162,21 @@ components:
       refused; RESUME_MAX_MISSES wrong tokens burn it. It authenticates a GUI
       connection only — never presence, never a card decision.
     tags: [kernel, web, auth]
+gates:
+  web-loopback-origin:
+    description: >-
+      ^web-loopback-origin (spec §11.2 rules 3-7; portal.yaml, Aegis F1.1):
+      the kernel web endpoint's only HTTP routes (GET /* static bundle,
+      POST /diag, POST /blob/:hash, WS /rpc) on the 127.0.0.1 listener.
+      rules.ts routeHttp / decideUpgrade / checkCrossSite: Host exactly
+      127.0.0.1:<port> else 421 before routing; on every non-static request
+      and upgrade the exact Origin http://127.0.0.1:<port> else 403; a
+      present Sec-Fetch-Site same-origin or none else 403 (absent passes
+      only an upgrade and the token-gated /diag and /blob). endpoint.ts
+      #onHttp: /diag and /blob need a live GUI token in X-Gnomon-Token
+      (403, socket.auth.fail gui-token); #onUpgrade: hello and auth within
+      WEB_AUTH_DEADLINE_MS (5 s) else 1008. The setup endpoint serves the
+      same routes under the same rules with ^setup-token as its auth.
+    prizes: []
+    tags: [gnomon, kernel, web-endpoint, security]
+    oracles: [G-WEB-01, G-WEB-02, G-WEB-03, G-WEB-04]

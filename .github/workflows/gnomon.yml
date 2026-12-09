@@ -1,27 +1,44 @@
-# Gnomon (Paradigm 8.0) — PR-0 CI (research 29 §3; spec §16 rule, §19.1).
-# Platform-independent tests run on Windows from day one (A23-5). Since 8.0 M3
-# (T-2026-10-21-030) Gnomon is part of the root build/test scripts too (ci.yml,
-# Node 24, the floor for every package); this workflow keeps the cross-OS matrix through build:gnomon /
-# test:gnomon on Node 24 only.
+# Gnomon CI for ascend42/a-gnomon (research 29 §3; spec §16 rule, §19.1; cut plan v2 5.2).
+# Platform-independent tests run on Windows from day one (A23-5). The cross-OS matrix runs build:gnomon and
+# test:gnomon:ci on Node 24, the floor for every package. Paradigm is never built here: the tests that need its MCP
+# bundle (the staged lane, the tool-list fixture check) run the PUBLISHED @a-company/paradigm at the version pinned in
+# packages/gnomon/test/fixtures/paradigm-bundle.pin.json, fetched and verified by scripts/fetch-paradigm.mjs.
+# paradigm-latest.yml (manual) runs the same tests against Paradigm `latest`.
+# macOS only by default (founder, 2026-12-09: faster iteration while the testing process is re-evaluated). Set the repo
+# variable GNOMON_FULL_MATRIX to 'true' to bring back the Windows and Linux legs (test, probes, native).
 name: Gnomon
 
 on:
   push:
-    # feat/gnomon: the integration branch runs the cross-OS matrix (incl. windows-latest) on every push, no PR needed
-    branches: [main, feat/gnomon]
+    # The launcher (packages/gnomon/launcher, D5) and seam.json are listed on their own as well: packages/gnomon*/**
+    # already covers them, and the explicit lines keep them in the trigger if that glob is ever narrowed. The root
+    # package.json, lock and tsconfig are Gnomon's own since the split; fetch-paradigm.mjs feeds the staged lane.
+    branches: [main]
     paths:
       - 'packages/gnomon*/**'
-      - 'packages/paradigm-mcp/**'
-      - 'packages/paradigm/scripts/build-mcp-bundle.mjs'
+      - 'packages/gnomon/launcher/**'
+      - 'packages/gnomon/seam.json'
       - 'docs/specs/gnomon*.md'
+      - 'scripts/fetch-paradigm.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.github/**'
   pull_request:
+    # labeled: adding the ci:browser label re-runs the workflow with the board and probe jobs on.
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'packages/gnomon*/**'
-      - 'packages/paradigm-mcp/**'
-      - 'packages/paradigm/scripts/build-mcp-bundle.mjs'
+      - 'packages/gnomon/launcher/**'
+      - 'packages/gnomon/seam.json'
       - 'docs/specs/gnomon*.md'
+      - 'scripts/fetch-paradigm.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.github/**'
+  # Before a release, run everything by hand: board Chrome shards, probes and the native jobs.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,11 +47,13 @@ concurrency:
   group: gnomon-${{ github.ref }}
   cancel-in-progress: true
 
-# T-2026-11-30-003 (TD-2026-11-30-757): the real-Chrome board jobs and the P09/P12 probes run only when a GUI, board or
-# CSP path changed, and always on a push to main. The native jobs run only when a native source changed (and always on
-# main). There is NO nightly. A path-filtered job is SKIPPED, never left pending: a skipped job reports success, so
+# Founder 2026-12-09 (TD-2026-12-09-462, TD-2026-12-09-916): the real-Chrome board jobs and the P09/P12 probes run only
+# when a GUI, board, CSP or probe path changed, when the PR carries the `ci:browser` label, or on a manual run
+# (workflow_dispatch, before a release). A push to main no longer forces them. The native jobs run when a native source
+# changed, always on main, and on a manual run. There are NO scheduled runs, and no Windows or Linux legs unless the
+# repo variable GNOMON_FULL_MATRIX is 'true'. A path-filtered job is SKIPPED, never left pending: a skipped job reports success, so
 # no check waits forever if one is ever made required. Security, attack, sandbox, pin, contract-id, replay and honesty
-# tests live in `test` and run on all three OSes on every PR this workflow triggers on.
+# tests live in `test` and run on macOS on every PR this workflow triggers on.
 #
 # macOS runners (T-2026-11-30-003 follow-up): a run asks for at most FOUR macOS jobs, all at once: test (which also
 # carries the e2e steps and, when native changed, the native macOS steps), probes, and two board shards. The free plan
@@ -53,8 +72,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      browser: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.browser }}
-      native: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.native }}
+      browser: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci:browser')) && 'true' || steps.f.outputs.browser }}
+      native: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'true' || steps.f.outputs.native }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -68,6 +87,8 @@ jobs:
       # web surface it re-hashes).
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         id: f
+        # a manual run turns every optional job on, so there is nothing to compare
+        if: github.event_name != 'workflow_dispatch'
         with:
           filters: |
             browser:
@@ -112,7 +133,7 @@ jobs:
         # macos-14 is retired (T-2026-10-31-001): the macOS floor refusal (need 15) runs on every host with an injected
         # version (test/session-sandbox.test.ts, parseSwVersMajor in test/macos-version.test.ts). The full enforcement
         # suite runs only on a SIP-on macOS 15+ host.
-        os: [macos-15, windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(vars.GNOMON_FULL_MATRIX == 'true' && '["macos-15","windows-latest","ubuntu-latest"]' || '["macos-15"]') }}
         node: [24]
     steps:
       - name: Checkout
@@ -123,6 +144,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: 'npm'
+
+      # Before the install (Aegis F2.4): a lock holding the platform placeholder makes npm ci crash ("Invalid
+      # Version:"), so the check must name that failure first. It needs no install: refresh-platform-lock.mjs and
+      # scripts/release.mjs import node: built-ins only, and the registry is asked with npm view.
+      - name: Platform lock check (published platform package must be locked with integrity; T-2026-12-03-004)
+        if: runner.os == 'macOS'
+        run: node scripts/refresh-platform-lock.mjs --check --if-published
 
       - name: Install dependencies
         uses: ./.github/actions/install-deps
@@ -138,17 +166,14 @@ jobs:
       - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
         run: npm run build:gnomon
 
-      # test/paradigm-staged-lane.test.ts (darwin, linux) runs a local session against the REAL single-file Paradigm
-      # MCP bundle (packages/paradigm/dist/mcp-bundle). build:mcp-bundle compiles paradigm-mcp from source but resolves
-      # its workspace imports through their dist: build:core (logger, university-core, purpose-core, portal-core,
-      # probe-core), premise-core and sentinel's library (not its UI); gnomon is built above.
-      - name: Build the Paradigm MCP bundle (paradigm-staged-lane e2e)
+      # test/paradigm-staged-lane.test.ts and test/paradigm-tools-fixture.test.ts (darwin, linux) run the REAL
+      # single-file Paradigm MCP bundle. It is never built here (cut plan v2 4.3): fetch-paradigm.mjs runs `npm pack`
+      # of the published @a-company/paradigm at the pin (packages/gnomon/test/fixtures/paradigm-bundle.pin.json),
+      # refuses it unless the registry's dist.integrity and the tarball's sha512 both equal the pinned integrity,
+      # extracts it into .cache/paradigm/<version> and checks the bundle files against their manifest.
+      - name: Fetch the pinned Paradigm MCP bundle (paradigm-staged-lane e2e, tool-list fixture check)
         if: runner.os != 'Windows'
-        run: |
-          npm run build:core
-          npm run build --workspace=@a-company/premise-core
-          npm run build:core --workspace=@a-company/sentinel
-          npm run build:mcp-bundle --workspace=@a-company/paradigm
+        run: node scripts/fetch-paradigm.mjs
 
       # No speed falsifiers here (TD-2026-11-30-757): G-LOG-04, M3 and G-ABI-03's bounds run on demand only,
       # `npm run test:perf`.
@@ -310,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: ${{ fromJSON(vars.GNOMON_FULL_MATRIX == 'true' && '["macos-15","windows-latest"]' || '["macos-15"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -380,7 +405,7 @@ jobs:
   native:
     name: native (windows-latest)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.native == 'true' && vars.GNOMON_FULL_MATRIX == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout

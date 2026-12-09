@@ -1,0 +1,73 @@
+# The staged lane against Paradigm `latest`, by hand (cut plan v2 4.3, 5.2). No schedule (founder, 2026-12-09:
+# no weekly or cron jobs); run it from the Actions tab (workflow_dispatch).
+#
+# gnomon.yml runs the Paradigm seam tests against the PINNED published @a-company/paradigm
+# (packages/gnomon/test/fixtures/paradigm-bundle.pin.json). This job runs the same tests against whatever npm calls
+# `latest` today, so a Paradigm release that breaks Gnomon's staged lane or moves its tool list shows up here before
+# anyone bumps the pin. A red run here never blocks a PR; it says the pin needs a look.
+#
+# fetch-paradigm.mjs --latest resolves the version on the registry and holds the tarball to the registry's
+# dist.integrity (there is no pin to hold it to), then checks the bundle files against their manifest.
+# GNOMON_PARADIGM_BUNDLE points the tests at that bundle instead of the pinned one.
+name: Paradigm latest (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staged-lane-latest:
+    name: staged lane against Paradigm latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-deps
+
+      # The staged lane spawns gnomon-local's dist; the kernel modules it imports run from source under vitest.
+      - name: Build (build:gnomon)
+        run: npm run build:gnomon
+
+      - name: Fetch @a-company/paradigm@latest
+        id: paradigm
+        run: node scripts/fetch-paradigm.mjs --latest
+
+      - name: Pin and latest
+        env:
+          LATEST: ${{ steps.paradigm.outputs.version }}
+        run: |
+          pinned=$(node -p "require('./packages/gnomon/test/fixtures/paradigm-bundle.pin.json').version")
+          {
+            echo "## Paradigm latest"
+            echo ""
+            echo "Pinned: $pinned. Latest on npm: $LATEST."
+            if [ "$pinned" != "$LATEST" ]; then echo "The pin is behind latest; this run says whether moving it is safe."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Staged lane (paradigm-staged-lane, paradigm-stage)
+        working-directory: packages/gnomon
+        env:
+          GNOMON_PARADIGM_BUNDLE: ${{ steps.paradigm.outputs.bundle }}
+        run: npx vitest run test/paradigm-staged-lane.test.ts test/paradigm-stage.test.ts
+
+      # !cancelled(): a staged-lane failure does not hide whether the tool list moved too.
+      - name: Tool-list fixtures against latest
+        if: ${{ !cancelled() }}
+        working-directory: packages/gnomon
+        env:
+          GNOMON_PARADIGM_BUNDLE: ${{ steps.paradigm.outputs.bundle }}
+        run: npx vitest run test/paradigm-tools-fixture.test.ts

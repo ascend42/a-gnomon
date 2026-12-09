@@ -21,3 +21,51 @@ dist/
 .paradigm/sentinel/
 **/.paradigm/sentinel/
 .paradigm/backups/
+
+# Build output and caches (carried from a-paradigm's .gitignore at the split)
+build/
+out/
+*.tsbuildinfo
+packages/**/src/**/*.js
+packages/**/src/**/*.js.map
+packages/**/src/**/*.d.ts
+packages/**/src/**/*.d.ts.map
+packages/**/src/**/*.mjs
+packages/**/src/**/*.mjs.map
+**/target/
+coverage/
+.nyc_output/
+.cache/
+.turbo/
+.vite/
+.npm/
+.eslintcache
+*.tgz
+*.tmp
+.tmp/
+.bundle-inputs/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+._*
+Thumbs.db
+
+# Local agent and tool config
+.claude/
+.mcp.json
+.cursor/mcp.json
+/docs/private/
+.atelier/sessions/*/refs/
+
+# Gnomon release output (T-2026-10-21-029, TD-2026-10-29-746, T-2026-10-21-030)
+packages/gnomon/release/
+packages/gnomon/gnomon.kernel
+packages/gnomon/node/
+packages/gnomon-darwin-*/Gnomon.app.zip
+packages/gnomon-darwin-*/Gnomon.app.zip.sha256
+packages/gnomon/gnomon-mods/
+
+# Review screenshots stay out of git (cut plan v2, 3.3)
+.paradigm/research/*/*-shots/

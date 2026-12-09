@@ -1,0 +1,85 @@
+{
+  "schema": "gnomon-warpline-refusal-snapshot:v1",
+  "source": {
+    "repo": "ascend42/a-paradigm",
+    "commit": "58cb76e97dc7231bb41dd1a3e77e3aa5b2a29e79",
+    "files": [
+      "packages/warpline/src/fabric/refusal.ts",
+      "packages/warpline/src/fabric/admit.ts",
+      "packages/warpline/src/predict.ts"
+    ]
+  },
+  "RefusalCode": [
+    "GATE_REFUSED",
+    "CLAIM_BREACH",
+    "TRUST_HELD",
+    "STALE_BASE",
+    "INTEGRITY_BROKEN",
+    "AUTH",
+    "FORBIDDEN",
+    "BAD_REQUEST",
+    "UNKNOWN_VERB",
+    "NOT_FOUND",
+    "UNSUPPORTED",
+    "ENGINE"
+  ],
+  "RefusalGate": [
+    "meaning",
+    "claim",
+    "trust",
+    "pick",
+    "transport",
+    "usage"
+  ],
+  "Retriability": [
+    "retry-identical",
+    "retry-corrected",
+    "retry-after-rebase",
+    "retry-after-resolve",
+    "retry-with-override",
+    "never"
+  ],
+  "AdmitStatus": [
+    "NOOP",
+    "FAST_ADMIT",
+    "CLEAN",
+    "KNOT",
+    "DANGLE",
+    "CLAIM-BREACH",
+    "HELD"
+  ],
+  "KnotRule": [
+    "retire-vs-edit",
+    "born-divergent",
+    "both-retype",
+    "conflicting-slot",
+    "dangle-retire"
+  ],
+  "EXIT_FOR": {
+    "GATE_REFUSED": 1,
+    "INTEGRITY_BROKEN": 1,
+    "ENGINE": 1,
+    "BAD_REQUEST": 2,
+    "UNKNOWN_VERB": 2,
+    "NOT_FOUND": 2,
+    "AUTH": 2,
+    "FORBIDDEN": 2,
+    "UNSUPPORTED": 2,
+    "CLAIM_BREACH": 3,
+    "TRUST_HELD": 4,
+    "STALE_BASE": 5
+  },
+  "RefusalKeys": [
+    "schemaVersion",
+    "code",
+    "verdict",
+    "gate",
+    "retriable",
+    "contested",
+    "contestedTotal",
+    "pointers",
+    "next",
+    "override"
+  ],
+  "MAX_CONTESTED": 32
+}

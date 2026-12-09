@@ -1,0 +1,32 @@
+id: L-2026-12-09-ascend-153349-001
+type: milestone
+timestamp: '2026-12-09T15:33:49.229Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split step 5: history imported into a-gnomon, repo made public'
+summary: 'With the founder''s approval: GitHub Actions turned off on a-gnomon; the import rebuilt from a-paradigm 3cb593bea (same tip 16c2d10e, checks a-e pass again); a-gnomon''s 11 commits replayed on top (one expected add/add conflict in arky-cut-plan.md, a-gnomon''s side kept); the filter-repo commit map committed as .paradigm/history/a-paradigm-commit-map.tsv. Force-pushed with lease over b960092 to main 90bfa636; tagged a-paradigm-import-3cb593b at 16c2d10e; no Actions run started; the repo flipped to public. All 50 a-gnomon files are byte-identical in the new history; 2,414 files in total. a-paradigm stays frozen until step 6 makes a-gnomon stand alone.'
+symbols_touched:
+  - '#gnomon'
+files_created:
+  - .paradigm/history/a-paradigm-commit-map.tsv
+commit: 90bfa636
+learnings:
+  - 'The replay had 11 a-gnomon commits, not 13 as estimated; only arky-cut-plan.md conflicted, because PR #179 had committed the v1 copy to a-paradigm.'
+  - 'filter-repo output is deterministic: the rebuild produced the same tip hash as the dry run, so a dry-run verification carries over.'
+verification:
+  status: pass
+  details:
+    visibility: public
+    actions: disabled, 0 runs
+    origin_main: 90bfa636
+    tag: a-paradigm-import-3cb593b -> 16c2d10e
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-08-ascend-210250-001
+git_context:
+  ref: 90bfa636fbd84752efd200a2415bc461ca777c11
+  branch: main
+  dirty: true

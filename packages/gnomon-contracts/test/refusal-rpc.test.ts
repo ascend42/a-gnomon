@@ -2,9 +2,12 @@
  * refusal:v1 (G-CON-02 partial: Warpline's refusal shape is a strict subset)
  * and gnomon-rpc:v1 (hello negotiation, frozen verbs, clientApiId).
  *
- * Warpline is NEVER imported: its refusal.ts/admit.ts/predict.ts sources are
- * read as text to extract the enums and the exit table, and fixtures of
- * Warpline's shape are built from them.
+ * Warpline is NEVER imported. Before the repo split its refusal.ts/admit.ts/
+ * predict.ts sources were read as text from the sibling package; Warpline
+ * stays in a-paradigm, so a-gnomon reads a snapshot of the same enums and exit
+ * table (test/fixtures/warpline-refusal.snapshot.json, taken with the same
+ * extraction at the a-paradigm commit it names; cut plan v2 step 6f: no test
+ * reads outside the repo). Fixtures of Warpline's shape are built from it.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -41,18 +44,24 @@ import {
   CARD_RESERVED_VALUES,
   type RefusalCode,
 } from '../src/index.js';
-import { jsonSchemaErrors, unionLiterals } from './helpers.js';
+import { jsonSchemaErrors } from './helpers.js';
 
-const wl = (rel: string) => readFileSync(fileURLToPath(new URL(`../../warpline/src/${rel}`, import.meta.url)), 'utf8');
-const refusalSrc = wl('fabric/refusal.ts');
-const W_CODES = unionLiterals(refusalSrc, 'RefusalCode');
-const W_GATES = unionLiterals(refusalSrc, 'RefusalGate');
-const W_RETRY = unionLiterals(refusalSrc, 'Retriability');
-const W_ADMIT = unionLiterals(wl('fabric/admit.ts'), 'AdmitStatus');
-const W_RULES = unionLiterals(wl('predict.ts'), 'KnotRule');
-const W_EXIT: Record<string, number> = Object.fromEntries(
-  [.../const EXIT_FOR[^{]*\{([^}]+)\}/.exec(refusalSrc)![1]!.matchAll(/([A-Z_]+):\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]),
-);
+const WARPLINE = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/warpline-refusal.snapshot.json', import.meta.url)), 'utf8')) as {
+  RefusalCode: string[];
+  RefusalGate: string[];
+  Retriability: string[];
+  AdmitStatus: string[];
+  KnotRule: string[];
+  EXIT_FOR: Record<string, number>;
+  RefusalKeys: string[];
+  MAX_CONTESTED: number;
+};
+const W_CODES = WARPLINE.RefusalCode;
+const W_GATES = WARPLINE.RefusalGate;
+const W_RETRY = WARPLINE.Retriability;
+const W_ADMIT = WARPLINE.AdmitStatus;
+const W_RULES = WARPLINE.KnotRule;
+const W_EXIT: Record<string, number> = WARPLINE.EXIT_FOR;
 const refusalSchema = JSON.parse(readFileSync(fileURLToPath(new URL('../schemas/refusal.v1.schema.json', import.meta.url)), 'utf8'));
 
 /** Build a refusal exactly as Warpline's shape would (no `data`, Warpline enums). */
@@ -88,12 +97,11 @@ describe('G-CON-02 (partial): Warpline refusal:v1 is a strict subset of Gnomon r
     for (const c of W_CODES) expect(exitCodeFor(c as RefusalCode)).toBe(W_EXIT[c]);
   });
   it('the Refusal interface keys are a subset of Gnomon’s', () => {
-    const body = /export interface Refusal \{([\s\S]*?)\n\}/.exec(refusalSrc)![1]!;
-    const keys = [...body.matchAll(/^\s+(\w+)\??:/gm)].map((m) => m[1]!);
+    const keys = WARPLINE.RefusalKeys;
     expect(keys.length).toBeGreaterThanOrEqual(9);
     for (const k of keys) expect(Object.keys(refusalSchema.properties)).toContain(k);
     expect(refusalOf({ refusal: refuse({ code: 'AUTH' }) })).toBeDefined();
-    expect(MAX_CONTESTED).toBe(Number(/MAX_CONTESTED = (\d+)/.exec(refusalSrc)![1]));
+    expect(MAX_CONTESTED).toBe(WARPLINE.MAX_CONTESTED);
   });
   it('every Warpline-shaped refusal validates (TS strict + JSON Schema), over the full enum product', () => {
     let n = 0;

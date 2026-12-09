@@ -1,0 +1,46 @@
+id: L-2026-12-09-ascend-154245-001
+type: agent-session
+timestamp: '2026-12-09T15:42:45.156Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split step 6 begins: installer moved into gnomon, standalone root package and lock'
+summary: 'On branch feat/standalone. First commit fafc6819: git mv of paradigm''s bin/gnomon.js and bin/gnomon-app.js to packages/gnomon/launcher/ (launch.js, gnomon-app.js) and the two shim tests to packages/gnomon/test/launcher*.test.ts, so packages/paradigm/ is gone and --follow keeps the Aegis history; Gnomon''s .gitignore and .gitattributes rules carried over (renormalize changed nothing). Step 6a f2a3529c: root package.json trimmed to Gnomon workspaces and scripts with a-gnomon URLs; lock derived from a-paradigm''s (411 entries, extraneous sentinel-ui pruned, 0 vulnerabilities); npm ci and build:gnomon green; GUI bundle hash unchanged. Then four builders started in parallel worktrees: 6g launcher (D5), 6b release scripts and gate with the T-004 fix, 6c+6f workflows and the pinned Paradigm fetch, 6d+6e portal, CLAUDE.md, README, Atelier and task import.'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-app-installer'
+  - '#gnomon-shim'
+  - '#gnomon-launcher'
+files_created:
+  - package.json
+  - package-lock.json
+  - .nvmrc
+  - .prettierrc
+  - .prettierignore
+files_modified:
+  - .gitignore
+  - .gitattributes
+  - packages/gnomon/launcher/launch.js
+  - packages/gnomon/launcher/gnomon-app.js
+  - packages/gnomon/test/launcher.test.ts
+  - packages/gnomon/test/launcher-install.test.ts
+commit: f2a3529c
+learnings:
+  - npm 12 blocks esbuild's postinstall under allowScripts; Gnomon's build works anyway through esbuild's optional platform package. Decide later whether to approve it in package.json.
+  - No Gnomon package depends on a Paradigm package; the only cross-repo couplings are tests, the CI MCP-bundle step and scripts.
+verification:
+  status: partial
+  details:
+    npm_ci: pass
+    build_gnomon: pass
+    check_bundle: pass
+    check_versions: fails until 6b
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-153349-001
+git_context:
+  ref: f2a3529c710b05d58156e4ce21b715d7d5065272
+  branch: feat/standalone
+  dirty: true

@@ -2,7 +2,9 @@
  * TD-2026-10-27-833: the first-party Paradigm MCP in LOCAL sessions from its staged, hashed copy.
  *   - #mcp-servers: an npm-global install auto-stages and is offered as first-party; a linked checkout is refused
  *     pin-mismatch until the human's request.mcp.paradigm.stage; a tampered copy is pin-mismatch (event + status).
- *   - lane e2e with the REAL single-file bundle (packages/paradigm/dist/mcp-bundle, `npm run build:mcp-bundle`): a
+ *   - lane e2e with the REAL single-file bundle (dist/mcp-bundle of the PUBLISHED @a-company/paradigm at the version
+ *     pinned in test/fixtures/paradigm-bundle.pin.json, fetched and verified by `node scripts/fetch-paradigm.mjs` into
+ *     <repo>/.cache/paradigm/<version>, read through fetchParadigm({ offline: true }); GNOMON_PARADIGM_BUNDLE overrides it for the weekly `latest` job): a
  *     local session lists Paradigm's narrow tools, a read op runs with no card, a mutate op raises one card; the
  *     server runs under its own profile (staged dir + per-session global dir readable, ~/.paradigm read-denied) with
  *     HOME at the per-session dir and the neutral cwd.
@@ -24,13 +26,27 @@ import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
+import { fetchParadigm } from '../../../scripts/fetch-paradigm.mjs';
 import { PKG_ROOT } from './helpers.js';
 import { waitFor } from './session-helpers.js';
 
 const HUMAN = 'p:abcdefgh/founder';
 const human = { connId: 'c1', principal: HUMAN, principalClass: 'human', credential: 'gui' };
 const CLI = path.join(PKG_ROOT, '..', 'gnomon-local', 'dist', 'cli.js');
-const BUNDLE = path.join(PKG_ROOT, '..', 'paradigm', 'dist', 'mcp-bundle');
+// Cut plan v2 4.3 (step 6f): never a sibling a-paradigm build. Aegis F3.1: the pinned bundle comes from
+// fetchParadigm({ offline: true }), which checks the cached tree against the verified tarball (re-extracting it when it
+// differs) and never downloads; it is never a path built by hand and trusted as it stands.
+let fetchError = '';
+function pinnedBundle(): string {
+  try {
+    return (fetchParadigm({ offline: true }) as { bundleDir: string }).bundleDir;
+  } catch (e) {
+    fetchError = e instanceof Error ? e.message : String(e);
+    return '';
+  }
+}
+const BUNDLE = process.env.GNOMON_PARADIGM_BUNDLE || pinnedBundle();
+const FETCH_HINT = `run \`node scripts/fetch-paradigm.mjs\` (the pinned published @a-company/paradigm bundle)${fetchError ? `: ${fetchError}` : ''}`;
 const KEY = Buffer.alloc(32, 7);
 
 let roots: string[] = [];
@@ -227,7 +243,7 @@ describe('Aegis should-fix: a local session whose ledger open row cannot be writ
 describe('TD-2026-10-27-833: a local session runs the REAL staged Paradigm bundle', () => {
   it('lists narrow Paradigm tools; a read op runs with no card; a mutate op raises one card; own profile, HOME, neutral cwd', async () => {
     expect(fs.existsSync(CLI), 'run `npm run build:gnomon` (builds gnomon-local)').toBe(true);
-    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), 'run `npm run build:mcp-bundle` in packages/paradigm').toBe(true);
+    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), FETCH_HINT).toBe(true);
     const w = world({ real: true });
     const events: Array<Record<string, unknown>> = [];
     const m = servers(w, false, events);
@@ -301,7 +317,7 @@ describe('TD-2026-10-27-833: a local session runs the REAL staged Paradigm bundl
 describe('slice C3\' (#tool-selector): per-step selection and find_tool with the REAL staged Paradigm bundle', () => {
   it('the recover goal selects paradigm_session.recover (runs, no card); an unoffered tool is refused until find_tool offers it next step', async () => {
     expect(fs.existsSync(CLI), 'run `npm run build:gnomon` (builds gnomon-local)').toBe(true);
-    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), 'run `npm run build:mcp-bundle` in packages/paradigm').toBe(true);
+    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), FETCH_HINT).toBe(true);
     const w = world({ real: true });
     const m = servers(w, false, []);
     srv = await fakeOpenAI({
