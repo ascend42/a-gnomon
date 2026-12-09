@@ -8,18 +8,20 @@
  *                    devDependencies: gnomon-gui's build records them (.bundle-inputs/gui-bundle.packages.json); a FULL
  *                    `npm audit` (dev included) must name no advisory against any of them, and the record must match
  *                    the GUI_BUNDLE_HASH pin.
- *   --installed  (b) pack @a-company/gnomon from the workspace (gnomon-darwin-arm64 too when its Gnomon.app.zip is
- *                    present, else from npm at its version), install them into an empty temp folder,
- *                    `npm audit --omit=dev` there, and scan every installed @a-company dist for an inlined third-party
- *                    package that npm audit can't see (BUNDLE_SIGNATURES, FORBIDDEN_IMPORTS): what a user's
- *                    `npm install` really gets.
- *
+ *   --installed  (b) install the packages that ship into an empty temp folder, `npm audit --omit=dev` there, and scan
+ *                    every installed @a-company package (every shipped folder: dist, launcher, gnomon-mods, all of it
+ *                    but nested node_modules; Aegis F2.6) for an inlined third-party package that npm audit can't
+ *                    see (BUNDLE_SIGNATURES, FORBIDDEN_IMPORTS): what a user's `npm install` really gets. From the gate
+ *                    (shippedProblems `tarballs`), the very tarballs the gate packed and publish-gnomon publishes
+ *                    (Aegis F2.6, F2.2). On the command line, packs @a-company/gnomon from the workspace
+ *                    (--ignore-scripts: a dev checkout's prepack refuses its dev dist; gnomon-darwin-arm64 too when its
+ *                    Gnomon.app.zip is present, else from npm at its version).
  * No flag runs --root and --gui. scripts/gate-gnomon-publish.mjs runs --root --gui --installed (GATE_AUDIT_MODES);
  * audit-shipped-weekly.yml runs --root and --gui on main every week. Node >= 24, node: built-ins only. Pure parts are
  * tested in packages/gnomon/test/audit-shipped.test.ts.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,17 +75,6 @@ export function auditProblems(label, json) {
   if (v.total === 0) return [];
   const parts = ['critical', 'high', 'moderate', 'low', 'info'].filter((k) => v[k]).map((k) => `${v[k]} ${k}`);
   return [`${label}: npm audit --omit=dev reports ${v.total} (${parts.join(', ')})`];
-}
-
-function walk(dir, skip, out = []) {
-  for (const name of readdirSync(dir)) {
-    const abs = path.join(dir, name);
-    if (skip.has(abs)) continue;
-    const st = statSync(abs);
-    if (st.isDirectory()) walk(abs, skip, out);
-    else if (/\.(?:c|m)?js$/.test(name)) out.push(abs);
-  }
-  return out;
 }
 
 function npm(args, cwd) {
@@ -164,40 +155,67 @@ export const rootProblems = (root = REPO) => AUDITED_LOCKS.flatMap((d) => npmAud
 export const PACKED_WORKSPACES = Object.freeze(['packages/gnomon']);
 export const PLATFORM_PACKAGE = 'packages/gnomon-darwin-arm64';
 
-/** Problems in installed @a-company packages' built code. */
+/** Every .js / .mjs / .cjs under `dir`, skipping nested node_modules (installed dependencies are npm audit's). */
+function shippedCode(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const abs = path.join(dir, name);
+    const st = lstatSync(abs);
+    if (st.isDirectory()) {
+      if (name !== 'node_modules') out.push(...shippedCode(abs));
+    } else if (st.isFile() && /\.(?:c|m)?js$/.test(name)) out.push(abs);
+  }
+  return out;
+}
+
+/**
+ * Problems in installed @a-company packages' shipped code: every folder they ship (dist, launcher, gnomon-mods and
+ * the rest; nested node_modules aside), not only dist (Aegis F2.6).
+ */
 export function installedDistProblems(app) {
   const scope = path.join(app, 'node_modules', '@a-company');
   if (!existsSync(scope)) return [];
   const problems = [];
   for (const name of readdirSync(scope)) {
-    const dist = path.join(scope, name, 'dist');
-    if (!existsSync(dist)) continue;
-    for (const f of walk(dist, new Set())) problems.push(...fileProblems(`installed ${path.relative(app, f)}`, readFileSync(f, 'utf8')));
+    const pkg = path.join(scope, name);
+    if (!lstatSync(pkg).isDirectory()) continue;
+    for (const f of shippedCode(pkg)) problems.push(...fileProblems(`installed ${path.relative(app, f)}`, readFileSync(f, 'utf8')));
   }
   return problems;
 }
 
-/** (b) */
-export function installedProblems(root = REPO) {
+/**
+ * (b) `tarballs` ({ gnomon: path | null, platforms: [path] }, from the gate): install exactly those (the platform
+ * package from npm at its version when no platform tarball is given). Without `tarballs`, pack the workspace
+ * (--ignore-scripts) as the command line does.
+ */
+export function installedProblems(root = REPO, { tarballs } = {}) {
+  if (tarballs && !tarballs.gnomon) return ['fresh-install audit: no gated @a-company/gnomon tarball to install (its pack failed; see above)'];
   const tmp = mkdtempSync(path.join(tmpdir(), 'audit-shipped-'));
   try {
-    const tarballs = path.join(tmp, 'tarballs');
-    mkdirSync(tarballs);
+    const packed = path.join(tmp, 'tarballs');
+    mkdirSync(packed);
     const specs = [];
     const pack = (dir) => {
-      // --ignore-scripts: the audit reads the manifests and the built dist; gnomon's prepack refuses a dev build and
-      // only adds first-party mods. The new file in tarballs/, not --json (pack scripts share its stdout).
-      const before = new Set(readdirSync(tarballs));
-      const r = npm(['pack', '--ignore-scripts', '--pack-destination', tarballs], path.join(root, dir));
+      // --ignore-scripts: the audit reads the manifests and the built code; gnomon's prepack refuses a dev build. The
+      // new file in tarballs/, not --json (pack scripts share its stdout).
+      const before = new Set(readdirSync(packed));
+      const r = npm(['pack', '--ignore-scripts', '--pack-destination', packed], path.join(root, dir));
       if (r.status !== 0) throw new Error(`npm pack ${dir} failed: ${r.stderr.trim().slice(0, 400)}`);
-      const made = readdirSync(tarballs).filter((n) => !before.has(n) && n.endsWith('.tgz'));
+      const made = readdirSync(packed).filter((n) => !before.has(n) && n.endsWith('.tgz'));
       if (made.length !== 1) throw new Error(`npm pack ${dir} made ${made.length} tarballs`);
-      specs.push(path.join(tarballs, made[0]));
+      specs.push(path.join(packed, made[0]));
     };
-    for (const w of PACKED_WORKSPACES) pack(w);
     const platform = JSON.parse(readFileSync(path.join(root, PLATFORM_PACKAGE, 'package.json'), 'utf8'));
-    if (existsSync(path.join(root, PLATFORM_PACKAGE, 'Gnomon.app.zip'))) pack(PLATFORM_PACKAGE);
-    else specs.push(`${platform.name}@${platform.version}`);
+    if (tarballs) {
+      specs.push(tarballs.gnomon);
+      if (tarballs.platforms?.length) specs.push(...tarballs.platforms);
+      else specs.push(`${platform.name}@${platform.version}`);
+    } else {
+      for (const w of PACKED_WORKSPACES) pack(w);
+      if (existsSync(path.join(root, PLATFORM_PACKAGE, 'Gnomon.app.zip'))) pack(PLATFORM_PACKAGE);
+      else specs.push(`${platform.name}@${platform.version}`);
+    }
     const app = path.join(tmp, 'app');
     mkdirSync(app);
     writeFileSync(path.join(app, 'package.json'), `${JSON.stringify({ name: 'audit-shipped-probe', private: true }, null, 2)}\n`);
@@ -224,9 +242,12 @@ export function parseModes(flags) {
   return { modes: flags.length ? [...new Set(flags.map((f) => MODES[f]))] : ['root', 'gui'] };
 }
 
-/** Every reason the shipped packages are not clean; `modes` is a subset of root, gui, installed. */
-export function shippedProblems({ root = REPO, modes = ['root', 'gui'] } = {}) {
-  const run = { root: rootProblems, gui: guiProblems, installed: installedProblems };
+/**
+ * Every reason the shipped packages are not clean; `modes` is a subset of root, gui, installed. `tarballs` (the gate's)
+ * is what --installed installs instead of packing the workspace.
+ */
+export function shippedProblems({ root = REPO, modes = ['root', 'gui'], tarballs } = {}) {
+  const run = { root: rootProblems, gui: guiProblems, installed: (r) => installedProblems(r, { tarballs }) };
   for (const m of modes) if (!run[m]) throw new Error(`audit-shipped: unknown mode ${m}`);
   return modes.flatMap((m) => run[m](root));
 }

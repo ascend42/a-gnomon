@@ -6,8 +6,11 @@
  * (about 30 s of polling) and never reached the lock step, with a message that did not say how to finish. Now a run
  * that published waits for the approval, and if it does not come it exits 3 naming `--finish`, which runs only
  * verify, the lock repair, the lock check and lock-committed.
+ * Aegis F2.2 / F2.1: the gate packs each package once into the staging folder and records it (gated.json); a publish
+ * step publishes THAT tarball, refused if it changed since, and npm's dist.integrity must equal it afterwards.
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
@@ -15,11 +18,14 @@ import * as release from '../../../scripts/release.mjs';
 import {
   APPROVAL_WAIT_MS,
   EXIT_AWAITING_APPROVAL,
+  filePublishedLog,
   FINISH,
+  gatedFile,
   lockNotOnMain,
   parseArgs,
   publishPlan,
   runPublish,
+  stagingDir,
   usageFrom,
   VISIBLE_WAIT_MS,
   visibleOnNpm,
@@ -34,6 +40,19 @@ const version = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'ut
 const MANUAL = ['@a-company/gnomon-darwin-arm64', '@a-company/gnomon'];
 type Step = { kind: string; name?: string; args?: string[]; waitMs?: number };
 const label = (s: Step): string => `${s.kind}${s.name ? ` ${s.name}` : ''}`;
+const DIRS = ['packages/gnomon-darwin-arm64', 'packages/gnomon'];
+const GATED = `sha512-${'g'.repeat(86)}==`;
+/** The gate's record and the registry, faked: every gated tarball (and npm) answers GATED; nothing touches disk. */
+function fake(o: { file?: string; served?: string } = {}) {
+  const log = new Set<string>();
+  return {
+    gated: () => ({ packages: MANUAL.map((name, i) => ({ name, version, file: gatedFile(DIRS[i], name, version), integrity: GATED })) }),
+    fileIntegrity: () => o.file ?? GATED,
+    registryIntegrity: () => o.served ?? GATED,
+    publishedLog: { has: (_s: string, n: string) => log.has(n), add: (_s: string, n: string) => void log.add(n) },
+    log,
+  };
+}
 
 describe('the release library (scripts/release.mjs)', () => {
   it('exports only what the Gnomon scripts use: no paradigm release, preflight or changesets', () => {
@@ -85,6 +104,7 @@ describe('founder publish order', () => {
     const ran: string[][] = [];
     let msg = '';
     const code = runPublish({
+      ...fake(),
       steps: publishPlan({ hasVersion: () => true }),
       run: (_cmd: string, args: string[]) => (ran.push(args), 0),
       visible: () => true,
@@ -102,6 +122,7 @@ describe('founder publish order', () => {
     let msg = '';
     let asked = false;
     const code = runPublish({
+      ...fake(),
       steps: publishPlan({ hasVersion: () => true }),
       run: () => 0,
       visible: () => true,
@@ -117,7 +138,7 @@ describe('founder publish order', () => {
 
   it('a re-run once the lock is on main finishes (idempotent)', () => {
     let msg = '';
-    const code = runPublish({ steps: publishPlan({ hasVersion: () => true }), run: () => 0, visible: () => true, lockProblems: () => [], lockOnMain: () => null, out: (s: string) => (msg += s), err: () => undefined });
+    const code = runPublish({ ...fake(), steps: publishPlan({ hasVersion: () => true }), run: () => 0, visible: () => true, lockProblems: () => [], lockOnMain: () => null, out: (s: string) => (msg += s), err: () => undefined });
     expect(code).toBe(0);
     expect(msg).toContain('done');
   });
@@ -174,6 +195,7 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
     let msg = '';
     const waits: number[] = [];
     const code = runPublish({
+      ...fake(),
       steps: publishPlan({ hasVersion: () => false }),
       run: (_cmd: string, args: string[]) => (ran.push(args), 0),
       visible: (_n: string, _v: string, o: { waitMs: number; onWait: () => void }) => (waits.push(o.waitMs), o.onWait(), false),
@@ -200,6 +222,7 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
     const ran: string[][] = [];
     let polls = 0;
     const code = runPublish({
+      ...fake(),
       steps: publishPlan({ hasVersion: () => false }),
       run: (_cmd: string, args: string[]) => (ran.push(args), 0),
       // the real visibleOnNpm, its registry turning visible on the third poll (the approval)
@@ -223,14 +246,14 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
     expect(steps.map(label)).toEqual([...MANUAL.map((n) => `verify ${n}`), 'lock', 'lock-check', 'lock-committed']);
     for (const s of steps.filter((x) => x.kind === 'verify')) expect(s.waitMs).toBe(VISIBLE_WAIT_MS);
     const ran: string[][] = [];
-    const code = runPublish({ steps, run: (_c: string, a: string[]) => (ran.push(a), 0), visible: () => true, lockProblems: () => [], lockOnMain: () => null, out: () => undefined, err: () => undefined });
+    const code = runPublish({ ...fake(), steps, run: (_c: string, a: string[]) => (ran.push(a), 0), visible: () => true, lockProblems: () => [], lockOnMain: () => null, out: () => undefined, err: () => undefined });
     expect(code).toBe(0);
     expect(ran).toEqual([['scripts/refresh-platform-lock.mjs']]);
   });
 
   it('--finish before the approval: exit 3 again, nothing run', () => {
     const ran: string[][] = [];
-    const code = runPublish({ steps: publishPlan({ finish: true }), run: (_c: string, a: string[]) => (ran.push(a), 0), visible: () => false, out: () => undefined, err: () => undefined });
+    const code = runPublish({ ...fake(), steps: publishPlan({ finish: true }), run: (_c: string, a: string[]) => (ran.push(a), 0), visible: () => false, out: () => undefined, err: () => undefined });
     expect(code).toBe(3);
     expect(ran).toEqual([]);
   });
@@ -238,6 +261,7 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
   it('--dry-run runs only the gate and never waits on the registry', () => {
     const ran: string[][] = [];
     const code = runPublish({
+      ...fake(),
       steps: publishPlan({ hasVersion: () => false }),
       dry: true,
       run: (_c: string, a: string[]) => (ran.push(a), 0),
@@ -248,7 +272,7 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
       err: () => undefined,
     });
     expect(code).toBe(0);
-    expect(ran).toEqual([['scripts/gate-gnomon-publish.mjs']]);
+    expect(ran).toEqual([['scripts/gate-gnomon-publish.mjs', '--out', stagingDir(REPO, version)]]);
   });
 
   it('visibleOnNpm: polls until the deadline, says why once, and treats a registry error as not yet', () => {
@@ -271,5 +295,77 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
     expect(calls).toBe(7); // t = 0, 10 s, ..., 60 s
     expect(visibleOnNpm('x', '1.0.0', { hasVersion: () => true, onWait: () => (told = -1) })).toBe(true);
     expect(told).toBe(1);
+  });
+});
+
+describe('Aegis F2.2, F2.1: publish exactly the tarball the gate checked, and confirm npm serves it', () => {
+  const plan = (): Step[] => publishPlan({ hasVersion: () => false });
+  const quiet = { visible: () => true, lockProblems: () => [], lockOnMain: () => null, out: () => undefined };
+
+  it('the gate packs into the staging folder; each publish is `npm publish <gated .tgz>`, never a second pack', () => {
+    const staging = stagingDir(REPO, version);
+    expect(staging).toBe(path.join(REPO, '.cache', 'gnomon-release', version));
+    const steps = plan() as Array<Step & { file?: string; staging?: string; cmd?: string }>;
+    expect(steps[0].args).toEqual(['scripts/gate-gnomon-publish.mjs', '--out', staging]);
+    const pubs = steps.filter((s) => s.kind === 'publish');
+    expect(pubs.map((s) => s.args)).toEqual([
+      ['publish', path.join(staging, 'tarballs', 'gnomon-darwin-arm64', `a-company-gnomon-darwin-arm64-${version}.tgz`), '--access', 'public'],
+      ['publish', path.join(staging, 'tarballs', 'gnomon', `a-company-gnomon-${version}.tgz`), '--access', 'public'],
+    ]);
+    expect(steps.some((s) => (s.args ?? []).some((a) => a.startsWith('--workspace')))).toBe(false);
+    expect(pubs.every((s) => s.cmd === 'npm' && s.staging === staging)).toBe(true);
+  });
+
+  it('a tarball that changed after the gate (or no gated.json) is refused before anything is published', () => {
+    for (const f of [fake({ file: `sha512-${'x'.repeat(86)}==` }), { ...fake(), gated: () => { throw new Error('ENOENT'); } }]) {
+      const ran: string[][] = [];
+      let msg = '';
+      const code = runPublish({ ...f, ...quiet, steps: plan(), run: (_c: string, a: string[]) => (ran.push(a), 0), err: (s: string) => (msg += s) });
+      expect(code).toBe(1);
+      expect(ran.map((a) => a[0])).toEqual(['scripts/gate-gnomon-publish.mjs']);
+      expect(msg).toMatch(/publish @a-company\/gnomon-darwin-arm64 refused, nothing after it ran: (.*but the gate checked|no gated\.json)/);
+    }
+  });
+
+  it('after the publish, npm\'s dist.integrity must be the gated tarball\'s; a mismatch stops before the lock', () => {
+    const ran: string[][] = [];
+    let msg = '';
+    const f = fake({ served: `sha512-${'n'.repeat(86)}==` });
+    const code = runPublish({ ...f, ...quiet, steps: plan(), run: (_c: string, a: string[]) => (ran.push(a), 0), err: (s: string) => (msg += s) });
+    expect(code).toBe(1);
+    expect(msg).toContain('npm does not serve what the gate checked');
+    expect(ran.map((a) => a[0])).toEqual(['scripts/gate-gnomon-publish.mjs', 'publish', 'publish']);
+    expect([...f.log]).toEqual(MANUAL);
+  });
+
+  it('a package this run skipped is not compared; --finish compares what the earlier run recorded as published', () => {
+    const asked: string[] = [];
+    const f = { ...fake(), registryIntegrity: (n: string) => (asked.push(n), GATED) };
+    expect(runPublish({ ...f, ...quiet, steps: publishPlan({ hasVersion: (n: string) => n !== '@a-company/gnomon' }), run: () => 0, err: () => undefined })).toBe(0);
+    expect(asked).toEqual(['@a-company/gnomon']);
+    // --finish: the earlier run published the platform package only
+    const g = fake({ served: `sha512-${'n'.repeat(86)}==` });
+    g.log.add('@a-company/gnomon-darwin-arm64');
+    let msg = '';
+    expect(runPublish({ ...g, ...quiet, steps: publishPlan({ finish: true }), run: () => 0, err: (s: string) => (msg += s) })).toBe(1);
+    expect(msg).toContain('@a-company/gnomon-darwin-arm64');
+  });
+
+  it('filePublishedLog keeps the published names beside gated.json', () => {
+    const d = mkdtempSync(path.join(os.tmpdir(), 'publish-log-'));
+    try {
+      expect(filePublishedLog.has(d, '@a-company/gnomon')).toBe(false);
+      filePublishedLog.add(d, '@a-company/gnomon');
+      filePublishedLog.add(d, '@a-company/gnomon');
+      expect(filePublishedLog.read(d)).toEqual(['@a-company/gnomon']);
+      expect(filePublishedLog.has(d, '@a-company/gnomon')).toBe(true);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('Aegis F2.7: the usage says a direct npm publish bypasses the gate', () => {
+    const usage: string = usageFrom(readFileSync(path.join(REPO, 'scripts', 'publish-gnomon.mjs'), 'utf8'));
+    expect(usage).toMatch(/A direct `npm publish` \(in packages\/gnomon, or with\s+--workspace=@a-company\/gnomon\) bypasses this flow/);
   });
 });

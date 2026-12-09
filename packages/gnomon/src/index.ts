@@ -18,6 +18,10 @@ export * as repoHooks from './kernel/supervisor/repo-hooks.js';
 export { HELPER_REQUIREMENT, MIN_HELPER_VERSION } from './kernel/identity/helper.js';
 export { VOICE_IO_REQUIREMENT, MIN_VOICE_IO_VERSION } from './kernel/voice/voice-install.js';
 export * as releasePins from './kernel/lifecycle/release-pins.js';
+// Aegis F2.2 (#gate-gnomon-publish): the publish gate hashes the PACKED gnomon-mods with this build's own hasher
+// (manifestLoader.hashSourceTree) and asks this build whether each hash is a current first-party pin. A predicate,
+// never the pin table (test/pin-tables.test.ts).
+export { isCurrentFirstPartyPin } from './kernel/manifest/install.js';
 // TD-2026-10-24-447 (#loops-gate): scripts/release-darwin.mjs probes a staged bundle's gate (loops must be off in a release)
 export * as loopsGate from './kernel/loops/gate.js';
 export { releaseHelperSha256 } from './kernel/identity/helper.js';

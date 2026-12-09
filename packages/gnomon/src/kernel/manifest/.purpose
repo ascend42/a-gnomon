@@ -227,6 +227,10 @@ components:
       isFirstPartyPin, isSupersededPin, isRetiredPin, isHistoricalFirstPartyPin,
       supersededPriorModAbiId or retiredPinReason, or take a fresh frozen copy
       (firstPartyPins, supersededPins, retiredPins, historicalFirstPartyPins).
+      The package entry (src/index.ts) re-exports isCurrentFirstPartyPin, a
+      predicate only (Aegis F2.2): scripts/gate-gnomon-publish.mjs hashes the
+      packed gnomon-mods with the packed dist's manifestLoader.hashSourceTree
+      and asks that dist whether each hash is a current first-party pin.
       The only way to change a table is the internal seam withPinTables
       (registerSeams manifest; withPinTablesForTest in testing.ts), which
       restores all three after the call; test/pin-tables.test.ts holds that

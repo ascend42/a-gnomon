@@ -5,7 +5,8 @@
  * minimatch 11.0.5; npm audit saw neither. The installed scan finds inlined copies by strings that survive
  * minification, and bare imports of a prebuilt-bundle entry; the GUI bundle check audits what gui-bundle.ts inlines.
  */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
@@ -16,6 +17,8 @@ import {
   embeddedGuiHash,
   guiBundleProblems,
   fileProblems,
+  installedDistProblems,
+  installedProblems,
   forbiddenImports,
   PACKED_WORKSPACES,
   parseModes,
@@ -135,5 +138,36 @@ describe('audit-shipped: the Gnomon GUI bundle (dev-only lock entries, audited a
   it('reads the pin from a generated gui-bundle.ts', () => {
     expect(embeddedGuiHash('export const GUI_BUNDLE_HASH = "sha256:0123";\n')).toBe('sha256:0123');
     expect(embeddedGuiHash('nothing here')).toBeNull();
+  });
+});
+
+describe('Aegis F2.6: --installed audits what ships, in every shipped folder', () => {
+  it('scans every folder of an installed @a-company package (dist, launcher, gnomon-mods), never nested node_modules', () => {
+    const app = mkdtempSync(path.join(os.tmpdir(), 'audit-shipped-app-'));
+    try {
+      const pkg = path.join(app, 'node_modules', '@a-company', 'gnomon');
+      const put = (rel: string, text: string): void => {
+        mkdirSync(path.dirname(path.join(pkg, rel)), { recursive: true });
+        writeFileSync(path.join(pkg, rel), text);
+      };
+      put('dist/index.js', 'export {};\n');
+      put('launcher/launch.js', 'import{glob}from"glob";\n');
+      put('gnomon-mods/workshop/model.mjs', 'const g=Symbol("globstar **");\n');
+      put('seam.cjs', 'require("glob")\n');
+      put('node_modules/dep/index.js', 'import{glob}from"glob";\n');
+      const problems: string[] = installedDistProblems(app);
+      expect(problems.some((p) => p.startsWith('installed node_modules/@a-company/gnomon/launcher/launch.js: imports \'glob\''))).toBe(true);
+      expect(problems.some((p) => p.startsWith('installed node_modules/@a-company/gnomon/gnomon-mods/workshop/model.mjs: inlines minimatch'))).toBe(true);
+      expect(problems.some((p) => p.startsWith('installed node_modules/@a-company/gnomon/seam.cjs'))).toBe(true);
+      expect(problems.some((p) => p.includes('/node_modules/dep/'))).toBe(false);
+      expect(problems.some((p) => p.includes('dist/index.js'))).toBe(false);
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
+  });
+
+  it('from the gate, a failed gnomon pack is a problem: the audit never falls back to a pack the gate did not gate', () => {
+    expect(installedProblems(REPO, { tarballs: { gnomon: null, platforms: [] } })).toEqual(['fresh-install audit: no gated @a-company/gnomon tarball to install (its pack failed; see above)']);
+    expect(shippedProblems({ root: REPO, modes: ['installed'], tarballs: { gnomon: null, platforms: [] } })).toEqual(['fresh-install audit: no gated @a-company/gnomon tarball to install (its pack failed; see above)']);
   });
 });
