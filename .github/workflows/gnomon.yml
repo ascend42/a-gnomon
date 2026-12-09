@@ -4,6 +4,8 @@
 # bundle (the staged lane, the tool-list fixture check) run the PUBLISHED @a-company/paradigm at the version pinned in
 # packages/gnomon/test/fixtures/paradigm-bundle.pin.json, fetched and verified by scripts/fetch-paradigm.mjs.
 # paradigm-latest-weekly.yml runs the same tests against Paradigm `latest`.
+# macOS only by default (founder, 2026-12-09: faster iteration while the testing process is re-evaluated). Set the repo
+# variable GNOMON_FULL_MATRIX to 'true' to bring back the Windows and Linux legs (test, probes, native).
 name: Gnomon
 
 on:
@@ -123,7 +125,7 @@ jobs:
         # macos-14 is retired (T-2026-10-31-001): the macOS floor refusal (need 15) runs on every host with an injected
         # version (test/session-sandbox.test.ts, parseSwVersMajor in test/macos-version.test.ts). The full enforcement
         # suite runs only on a SIP-on macOS 15+ host.
-        os: [macos-15, windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(vars.GNOMON_FULL_MATRIX == 'true' && '["macos-15","windows-latest","ubuntu-latest"]' || '["macos-15"]') }}
         node: [24]
     steps:
       - name: Checkout
@@ -139,7 +141,7 @@ jobs:
       # Version:"), so the check must name that failure first. It needs no install: refresh-platform-lock.mjs and
       # scripts/release.mjs import node: built-ins only, and the registry is asked with npm view.
       - name: Platform lock check (published platform package must be locked with integrity; T-2026-12-03-004)
-        if: runner.os == 'Linux'
+        if: runner.os == 'macOS'
         run: node scripts/refresh-platform-lock.mjs --check --if-published
 
       - name: Install dependencies
@@ -325,7 +327,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: ${{ fromJSON(vars.GNOMON_FULL_MATRIX == 'true' && '["macos-15","windows-latest"]' || '["macos-15"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -395,7 +397,7 @@ jobs:
   native:
     name: native (windows-latest)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.native == 'true' && vars.GNOMON_FULL_MATRIX == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout

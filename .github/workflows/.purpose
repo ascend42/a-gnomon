@@ -25,7 +25,9 @@ components:
       probe harness, P09, P12, the lock, this workflow) and `native` (helper,
       voice I/O, wrapper, the kernel CLI and web surface the wrapper test
       drives); both are forced on for a push to main. No nightly. Job `test`:
-      macos-15 / windows-latest / ubuntu-latest on Node 24, fail-fast off,
+      macos-15 only by default (founder 2026-12-09: faster iteration; repo variable
+      GNOMON_FULL_MATRIX=true restores windows-latest and ubuntu-latest, the Windows
+      probes leg and the native job) on Node 24, fail-fast off,
       build:gnomon once, then (not on Windows) #fetch-paradigm: the PUBLISHED
       @a-company/paradigm at the pin in
       packages/gnomon/test/fixtures/paradigm-bundle.pin.json, held to the
