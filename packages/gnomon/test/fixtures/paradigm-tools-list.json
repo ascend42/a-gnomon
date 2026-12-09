@@ -1156,6 +1156,57 @@
               }
             }
           },
+          "home": {
+            "type": "string",
+            "enum": [
+              "repo",
+              "user",
+              "machine"
+            ]
+          },
+          "home_source": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "inferred"
+            ]
+          },
+          "taught_text": {
+            "type": "string"
+          },
+          "cue": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {},
+                "kind": {
+                  "enum": [
+                    "scenario-outcome",
+                    "probe-run",
+                    "field-failure",
+                    "source"
+                  ]
+                },
+                "verdict": {
+                  "enum": [
+                    "helped",
+                    "hurt",
+                    "no-effect",
+                    "confounded"
+                  ]
+                }
+              },
+              "required": [
+                "ref",
+                "kind",
+                "verdict"
+              ]
+            }
+          },
           "tag": {
             "type": "string"
           },

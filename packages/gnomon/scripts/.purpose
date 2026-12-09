@@ -217,3 +217,23 @@ components:
     tests:
       - test/gate-gnomon-publish.test.ts
       - test/release-darwin.test.ts
+  paradigm-tools-fixture:
+    description: >-
+      Cut plan v2 4.1 item 2 (step 6f): Gnomon's own copy of Paradigm's staged
+      tools/list (test/fixtures/paradigm-tools-list.json) and op-annotations
+      (test/fixtures/paradigm-tool-annotations.json), the golden input of
+      #capability-index and #tool-selector. Runs the pinned published bundle
+      (scripts/fetch-paradigm.mjs at the repo root) over stdio with
+      PARADIGM_GNOMON_STAGED=1, HOME at an empty temp folder, in a worst-case
+      project (every feature detector on), and reads tools/list (all pages)
+      and paradigm://tool-annotations. Default: check (tool names and the
+      annotations document must match, else exit 1); `--write` regenerates
+      both fixtures; `--bundle <dir>` checks another bundle. Before the split
+      a-paradigm's tools-list-fixture.test.ts wrote these files; a-paradigm
+      now keeps its own copy.
+    path: scripts/paradigm-tools-fixture.mjs
+    type: script
+    tags: [testing, gnomon, paradigm-seam]
+    related: ["#capability-index", "#tool-selector", "#fetch-paradigm"]
+    tests:
+      - test/paradigm-tools-fixture.test.ts
