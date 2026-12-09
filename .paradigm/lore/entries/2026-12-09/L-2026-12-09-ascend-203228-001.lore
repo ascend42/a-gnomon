@@ -1,0 +1,31 @@
+id: L-2026-12-09-ascend-203228-001
+type: agent-session
+timestamp: '2026-12-09T20:32:28.743Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Step 8 fixes complete: launcher invariant hardened, gate runs launcher tests, trampoline draft final'
+summary: 'On feat/gnomon-826. The Aegis re-review lows are fixed. 7f6f215b: mid-line export and re-export caught; process limited to an allow-list of members (closing env/execPath aliasing and getBuiltinModule); the codesign body and every verifier call site pinned; raw-line checks against lexer confusion; prototype, Reflect and global writes banned; both-installs reinstall wording throughout; sysctl spawned with scrubbedEnv; and the publish gate now runs the launcher, launcher-install and seam test files, so the darwin codesign behaviour tests bind the publish. d6ce1198: the trampoline freezes its lookup result, reads package.json null-safely, and accepts only exit codes 0-255. Results: launcherProblems [] on the real launcher; 223 launcher and gate tests and 74 trampoline tests pass; the gate fails only for dev-build reasons. Aegis''s verdict (TD-2026-12-09-031): 8.2.6 may ship.'
+symbols_touched:
+  - '#gnomon-launcher'
+  - '#gnomon-app-installer'
+  - '#gnomon-shim'
+  - '#gate-gnomon-publish'
+commit: 7f6f215b
+verification:
+  status: pass
+  details:
+    launcher_gate_tests: 223 passed, 1 skipped (signed-zip roundtrip)
+    trampoline_tests: 74 passed
+    launcherProblems: '[]'
+tags:
+  - gnomon-split
+  - step-8
+  - aegis
+linked_lore:
+  - L-2026-12-09-ascend-200338-001
+git_context:
+  ref: 7f6f215b0456fbcf23059c84cd29700be14688bc
+  branch: feat/gnomon-826
+  dirty: true

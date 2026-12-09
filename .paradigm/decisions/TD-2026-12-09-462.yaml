@@ -1,0 +1,27 @@
+id: TD-2026-12-09-462
+timestamp: '2026-12-09T18:24:45.522Z'
+title: 'Test tiers: founder rulings R1, R2 and R6 (no Windows/Linux CI, no nightly, no Linux fast job)'
+decision: >-
+  R1: no Windows or Linux CI for now, not on PRs and not on main; Windows and Linux tests are still written and
+  maintained, just not run in CI, for speed. R2: no nightly runs. R6: no Linux gate-fast job; the PR check stays macOS.
+  gnomon.yml already runs macOS only by default (TD-2026-12-09-463). The other rulings in arky-test-tiers.md (R3-R5,
+  R7-R12) are open.
+rationale: >-
+  Founder, 2026-12-09: iteration speed comes first; cross-OS runs and scheduled deep runs are out until the testing
+  process is settled.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: arky
+    role: agent
+    stance: dissented
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#gnomon-ci'
+status: active
+tags:
+  - ci
+  - testing

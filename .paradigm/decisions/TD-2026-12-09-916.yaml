@@ -1,0 +1,38 @@
+id: TD-2026-12-09-916
+timestamp: '2026-12-09T18:39:36.023Z'
+title: 'Gnomon goes app-only: the GUI runs only inside Gnomon.app, no browser mode'
+decision: >-
+  Direction (Option A): Gnomon's GUI runs only inside Gnomon.app (Tauri over WKWebView, WebView2 later for Windows), not
+  in a normal browser. Languages stay as they are: the TypeScript kernel and GUI, the Rust wrapper, the Swift helper. No
+  SwiftUI rewrite and no Rust kernel rewrite. A design study by Arky and Aegis comes first: the app-to-kernel channel
+  that replaces the 127.0.0.1 web endpoint, what it removes (the ^web-loopback-origin surface, extension risk, the
+  multi-engine probes), WKWebView test automation for the board tests, and the fit with the platform plans (relay, link,
+  co-working) and Windows.
+rationale: >-
+  Founder, 2026-12-09. Browser support drives the localhost endpoint's attack surface (Origin, Host, token, DNS
+  rebinding, extensions) and the four-engine probe and Chrome test cost, while the daily surface is already the app. A
+  rewrite in SwiftUI or Rust costs months for little user-visible speed: the kernel is I/O and process bound, and the
+  board is Excalidraw (web).
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: 'B: native SwiftUI GUI'
+    rejected_because: rewrites ~49k lines, the Excalidraw board still needs a web view, Windows would need a separate UI
+  - option: 'C: Rust kernel'
+    rejected_because: >-
+      ~110k lines and ~5,900 tests to port and re-review; the kernel is I/O and process bound, so little speed gain; mod
+      SDK, contracts and Paradigm are TypeScript
+symbols_affected:
+  - '#gnomon'
+  - '#web-endpoint'
+  - '#gnomon-wrapper'
+  - ^web-loopback-origin
+status: active
+tags:
+  - architecture
+  - gnomon
