@@ -13,9 +13,12 @@
  * voice client this build was made with. Build gnomon-voice FIRST (root
  * build:gnomon does); absent ⇒ null (the kernel then refuses to start voice).
  * release (T-2026-10-21-028, #release-pins): under `npm run build:release` (scripts/build-release.mjs sets
- * GNOMON_RELEASE_MANIFEST) the manifest is validated and copied into the stamp for status and the upgrade card ONLY:
- * the kernel's pins are compiled into the bundle (tsup define), never read from here. Unset: a dev stamp. An invalid
- * manifest fails the build. `--dist <dir>` stamps another dist (tests).
+ * GNOMON_RELEASE_MANIFEST) the manifest is validated and copied into the stamp. The KERNEL's pins are compiled into
+ * the bundle (tsup define), never read from here; status and the upgrade card read the stamp's copy. But the
+ * launcher (launcher/gnomon-app.js compiledAppZipPin) and the old paradigm installer read the Gnomon.app zip pin
+ * from the stamp's `release.appZips`, so the publish gate (scripts/gate-gnomon-publish.mjs stampProblems, Aegis
+ * step 8 L4) requires the packed stamp's version, release and appZips to equal the compiled manifest and the
+ * platform zip. Unset: a dev stamp. An invalid manifest fails the build. `--dist <dir>` stamps another dist (tests).
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';

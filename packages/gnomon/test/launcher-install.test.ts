@@ -288,6 +288,24 @@ describe('#gnomon-app-installer pins and constants', () => {
 
 });
 
+describe.runIf(darwin)('#gnomon-app-installer production verifier (Aegis step 8 M1: the default is codesign)', () => {
+  it('ensureApp with no verifyApp refuses an unsigned app (reason signature, naming team SW4BMQ8PNL) and installs nothing', async () => {
+    const dir = tmp();
+    const { zip, sha256 } = fakeAppZip('8.0.0');
+    await expect(inst.ensureApp({ zip, sha256, version: '8.0.0', installDir: dir })).rejects.toMatchObject({ reason: 'signature', message: expect.stringMatching(/not Gnomon signed by team SW4BMQ8PNL/) });
+    expect(existsSync(path.join(dir, 'Gnomon.app'))).toBe(false);
+    expect(leftovers(dir)).toEqual([]);
+  }, 60_000);
+
+  it('codesignVerifyApp throws on an unsigned app', () => {
+    const dir = tmp();
+    const { zip } = fakeAppZip('8.0.0');
+    const r = spawnSync('/usr/bin/ditto', ['-x', '-k', zip, dir], { encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(() => inst.codesignVerifyApp(path.join(dir, 'Gnomon.app'))).toThrow(/not Gnomon signed by team SW4BMQ8PNL/);
+  }, 60_000);
+});
+
 describe('#gnomon-launcher parity with the rest of a-gnomon (cut plan v2 section 4.1 items 4, 8, 9)', () => {
   it('WRAPPER_REQUIREMENT is gnomon-wrapper\'s build-darwin.mjs requirement (item 4)', async () => {
     const bd = await import(pathToFileURL(path.join(REPO, 'packages', 'gnomon-wrapper', 'scripts', 'build-darwin.mjs')).href);
@@ -358,6 +376,40 @@ describe('#gnomon-launcher static invariant (launcherProblems: the test and the 
     ['the CLI entry calling run', 'launch.js', (s) => once(s, '  launch(process.argv.slice(2)).then(', '  run(process.argv.slice(2)).then('), /isMain entry/],
     ['the CLI entry passing a verifier', 'launch.js', (s) => once(s, '  launch(process.argv.slice(2)).then(', '  run(process.argv.slice(2), { verifyApp: () => undefined }).then('), /isMain entry/],
     ['launch.js naming the unsigned verifier', 'launch.js', (s) => `${s}\nconst v = ALLOW_UNSIGNED_FOR_TESTS;\n`, /names ALLOW_UNSIGNED_FOR_TESTS/],
+    // Aegis step 8 M1: the seam VALUES, not only how launch and isMain call run
+    ['M1: a top-level run(..., { verifyApp })', 'launch.js', (s) => `${s}\nrun(['x'], { verifyApp: () => undefined });\n`, /names run 3 times/],
+    ['M1: a top-level run(...) hidden in a template expression', 'launch.js', (s) => `${s}\nconst t = \`\${run([], {})}\`;\n`, /names run 3 times/],
+    ['M1: installDir taken from the environment', 'launch.js', (s) => once(s, 'installDir: o.installDir ?? appInstallDir(),', 'installDir: o.installDir ?? process.env.X ?? appInstallDir(),'), /launch\.js reads process\.env/],
+    ['M1: installDir defaulting elsewhere (no env)', 'launch.js', (s) => once(s, 'installDir: o.installDir ?? appInstallDir(),', "installDir: o.installDir ?? '/tmp/apps',"), /installDir: o\.installDir \?\? appInstallDir\(\),` 0 times/],
+    ['M1: a seam read outside run', 'launch.js', (s) => `${s}\nexport const seams = (o) => o.verifyApp;\n`, /names the test seam (o|verifyApp) outside run's body/],
+    ['M1: run with another signature', 'launch.js', (s) => once(s, 'export async function run(args, o = {}) {', 'export async function run(args, o = { verifyApp: () => undefined }) {'), /must declare `export async function run\(args, o = \{\}\) \{` exactly once/],
+    ['M1: a verifyApp default switched on env', 'gnomon-app.js', (s) => once(s, 'verifyApp = codesignVerifyApp, ditto', 'verifyApp = process.env.GNOMON_UNSIGNED ? () => undefined : codesignVerifyApp, ditto'), /ensureApp does not default verifyApp = codesignVerifyApp/],
+    ['M1: process.env read outside scrubbedEnv', 'gnomon-app.js', (s) => once(s, 'verifyApp = codesignVerifyApp, ditto', 'verifyApp = process.env.GNOMON_UNSIGNED ? () => undefined : codesignVerifyApp, ditto'), /gnomon-app\.js reads process\.env other than in/],
+    ['M1: launchApp without the codesign default', 'gnomon-app.js', (s) => once(s, "{ verifyApp = codesignVerifyApp, open = '/usr/bin/open' }", "{ verifyApp = () => undefined, open = '/usr/bin/open' }"), /launchApp does not default verifyApp = codesignVerifyApp/],
+    ['M1: verifyApp reassigned in a body', 'gnomon-app.js', (s) => once(s, '  const target = path.join(installDir, APP_NAME);', '  verifyApp = () => undefined;\n  const target = path.join(installDir, APP_NAME);'), /assigns verifyApp 3 times/],
+    ['M1: codesign without -R=', 'gnomon-app.js', (s) => once(s, "'--deep', `-R=${WRAPPER_REQUIREMENT}`, app]", "'--deep', app]"), /codesignVerifyApp does not run exactly/],
+    ['M1: codesign without --deep', 'gnomon-app.js', (s) => once(s, "'--strict', '--deep', ", "'--strict', "), /codesignVerifyApp does not run exactly/],
+    ['M1: a weakened requirement', 'gnomon-app.js', (s) => once(s, ' and certificate leaf[subject.OU] = "${TEAM}"', ''), /does not declare, as pinned: export const WRAPPER_REQUIREMENT/],
+    ['M1: another team', 'gnomon-app.js', (s) => once(s, "export const TEAM = 'SW4BMQ8PNL';", "export const TEAM = 'AAAAAAAAAA';"), /does not declare, as pinned: export const TEAM/],
+    // Aegis step 8 L1: lexical gaps (comments first, exact imports, banned tokens)
+    ['L1: an import after a statement on the same line', 'launch.js', (s) => `${s}\nvoid 0; import k from '../dist/index.js';\n`, /has an import that is not a one-line/],
+    ['L1: a /* ; */ inside import braces', 'launch.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport { k /* ; */ } from '../dist/index.js';"), /imports \.\.\/dist\/index\.js/],
+    ['L1: an apostrophe (in a comment) inside import braces', 'launch.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport { k, // it's\n} from '../dist/index.js';"), /has an import that is not a one-line/],
+    ['L1: import /**/ (...)', 'launch.js', (s) => `${s}\nawait import /**/ ('../dist/index.js');\n`, /dynamic import\(\)/],
+    ['L1: Module._load', 'gnomon-app.js', (s) => `${s}\nModule._load('../dist/index.js');\n`, /uses Module: banned/],
+    ['L1: new Worker', 'gnomon-app.js', (s) => `${s}\nnew Worker('../dist/index.js');\n`, /uses Worker: banned/],
+    ['L1: spawnSync(process.argv[0])', 'gnomon-app.js', (s) => `${s}\nspawnSync(process.argv[0], ['../dist/cli/gnomon.js']);\n`, /uses argv\[0\]: banned/],
+    ["L1: Function('...')()", 'launch.js', (s) => `${s}\nFunction('return 1')();\n`, /uses Function\(: banned/],
+    ['L1: (0, eval)', 'launch.js', (s) => `${s}\n(0, eval)('1');\n`, /uses eval: banned/],
+    ['L1: a node:vm import', 'gnomon-app.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport { runInThisContext } from 'node:vm';"), /imports node:vm/],
+    ['L1: a node:worker_threads import', 'gnomon-app.js', (s) => once(s, "import path from 'node:path';", "import path from 'node:path';\nimport { Worker } from 'node:worker_threads';"), /imports node:worker_threads/],
+    ['L1: a named import off the allow-list', 'launch.js', (s) => once(s, "import { spawnSync } from 'node:child_process';", "import { execFileSync, spawnSync } from 'node:child_process';"), /imports execFileSync from node:child_process/],
+    ['L1: a default import of node:module', 'launch.js', (s) => once(s, "import { createRequire } from 'node:module';", "import mod from 'node:module';\nimport { createRequire } from 'node:module';"), /imports node:module as a default/],
+    ['L1: a renamed import', 'launch.js', (s) => once(s, "import { createRequire } from 'node:module';", "import { createRequire as cr } from 'node:module';"), /has an import that is not a one-line/],
+    ['L1: register', 'launch.js', (s) => `${s}\nregister('../hook.js');\n`, /uses register: banned/],
+    ['L1: dlopen', 'gnomon-app.js', (s) => `${s}\nprocess.dlopen({}, '/tmp/x.node');\n`, /uses dlopen: banned/],
+    ['L1: argv0', 'gnomon-app.js', (s) => `${s}\nspawn(process.argv0, []);\n`, /uses argv0: banned/],
+    ['L1: code a fooled lexer would hide (a `//` in a regex)', 'launch.js', (s) => `${s}\nconst x = 1;\nif (x) /'/.test(''); const y = '// '; eval('1');\n`, /uses eval: banned/],
   ];
   it.each(cases)('falsifier: %s is caught', (_name, file, edit, want) => {
     const problems = launcherProblems(mutated(file, edit));

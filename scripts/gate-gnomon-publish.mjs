@@ -26,6 +26,8 @@
  *      notarized 8.0.0 app because nothing checked it; packages/gnomon/scripts/app-version.mjs);
  *   3. the @a-company/gnomon TARBALL's dist is a RELEASE build (__GNOMON_RELEASE__ with a valid compiled manifest, for
  *      this version) whose compiled appZips sha256 equals each platform tarball's zip (scripts/seal-npm-release.mjs);
+ *      and (Aegis step 8 L4) its dist/build-id.json, where the launcher reads the zip pin, has this version, a release
+ *      of this version and release.appZips deep-equal to the compiled appZips and to each platform zip (stampProblems);
  *   4. the tarball's extras (D5, gnomon split step 6): launcher/ UNBUNDLED, every file of packages/gnomon/launcher byte
  *      for byte and nothing else (.DS_Store ignored), passing launcherProblems, and seam.json a gnomon-seam:v1 document
  *      for that launcher (prepack.mjs packageExtrasProblems). a-paradigm's `gnomon` trampoline imports
@@ -57,6 +59,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { launcherProblems } from '../packages/gnomon/launcher/invariant.mjs';
 import { appVersionProblems } from '../packages/gnomon/scripts/app-version.mjs';
 import { APP_ZIP_ARCHES, checkReleaseDist, packageExtrasProblems } from '../packages/gnomon/scripts/prepack.mjs';
@@ -133,7 +136,38 @@ export async function gnomonDistProblems(pkgDir, version, zipShas = {}) {
     const pinned = appZipPins[arch];
     if (pinned !== sha) problems.push(`@a-company/gnomon: dist pins ${arch} zip ${pinned ?? '(none)'}, but the platform package's zip hashes to ${sha}; re-run scripts/seal-npm-release.mjs`);
   }
+  problems.push(...stampProblems(pkgDir, version, manifest.appZips ?? [], zipShas));
   return { problems, module: m, appZipPins };
+}
+
+/**
+ * Problems with the packed build stamp, `pkgDir`/dist/build-id.json (Aegis step 8 L4). The launcher
+ * (launcher/gnomon-app.js compiledAppZipPin) and the old paradigm installer read the zip pin from the stamp's
+ * `release.appZips`, not from the compiled manifest, so the stamp must say what the compiled dist says: `version` and
+ * `release.release` are `version`, `release.appZips` deep-equals the compiled `appZips`, and each platform zip
+ * (`zipShas`, { arch: sha256 }) is the stamp's pin for its arch.
+ */
+export function stampProblems(pkgDir, version, compiledAppZips, zipShas = {}) {
+  const where = '@a-company/gnomon: dist/build-id.json';
+  let stamp;
+  try {
+    stamp = JSON.parse(readFileSync(path.join(pkgDir, 'dist', 'build-id.json'), 'utf8'));
+  } catch {
+    return [`${where} is missing or not JSON (the launcher reads its zip pin there)`];
+  }
+  const problems = [];
+  if (stamp?.version !== version) problems.push(`${where} version is ${stamp?.version ?? '(none)'}, not ${version}`);
+  const rel = stamp?.release;
+  if (!rel || typeof rel !== 'object') return [...problems, `${where} carries no release (a dev stamp): the launcher would refuse to install`];
+  if (rel.release !== version) problems.push(`${where} release.release is ${rel.release ?? '(none)'}, not ${version}`);
+  if (!isDeepStrictEqual(rel.appZips, compiledAppZips)) problems.push(`${where} release.appZips ${JSON.stringify(rel.appZips ?? null)} is not the compiled appZips ${JSON.stringify(compiledAppZips)}`);
+  for (const arch of ARCHES) {
+    const sha = zipShas[arch];
+    if (!sha) continue; // reported by the platform check
+    const pinned = Array.isArray(rel.appZips) ? rel.appZips.find((z) => z?.arch === arch)?.sha256 : undefined;
+    if (pinned !== sha) problems.push(`${where} pins ${arch} zip ${pinned ?? '(none)'}, but the platform package's zip hashes to ${sha}`);
+  }
+  return problems;
 }
 
 /**

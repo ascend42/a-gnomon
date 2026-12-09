@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { compiledReleasePins, extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, MODS_ROOT_FILES, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems, readJsString } from '../../../scripts/gate-gnomon-publish.mjs';
+import { compiledReleasePins, extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, MODS_ROOT_FILES, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems, readJsString, stampProblems } from '../../../scripts/gate-gnomon-publish.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import { sri512 } from '../../../scripts/fetch-paradigm.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
@@ -104,6 +104,22 @@ describe('gate-gnomon-publish', () => {
     fs.appendFileSync(zip, 'x');
     const again: string[] = await gateProblems(root, NO_AUDIT);
     expect(again.join('\n')).toMatch(new RegExp(`dist pins arm64 zip ${before}, but the platform package's zip hashes to`));
+    // ...and the packed stamp's pin (the one the launcher reads) no longer matches either (Aegis step 8 L4)
+    expect(again.join('\n')).toMatch(new RegExp(`dist/build-id\\.json pins arm64 zip ${before}, but the platform package's zip hashes to`));
+  });
+
+  it('Aegis step 8 L4 (C1): a release dist whose packed stamp pins another zip than the compiled dist is refused', { timeout: 180_000 }, async () => {
+    buildDist(true);
+    const stampFile = path.join(root, 'packages', 'gnomon', 'dist', 'build-id.json');
+    const stamp = JSON.parse(fs.readFileSync(stampFile, 'utf8'));
+    expect(stamp.release.appZips.map((z: { arch: string }) => z.arch)).toEqual(ARCHES); // the release build stamps the pins
+    const clean: string[] = await gateProblems(root, NO_AUDIT);
+    expect(clean.filter((p) => p.includes('build-id.json'))).toEqual([]);
+    fs.writeFileSync(stampFile, JSON.stringify({ ...stamp, release: { ...stamp.release, appZips: [{ arch: 'arm64', sha256: 'e'.repeat(64) }] } }));
+    const problems: string[] = await gateProblems(root, NO_AUDIT);
+    expect(problems.join('\n')).toMatch(/@a-company\/gnomon: dist\/build-id\.json release\.appZips .* is not the compiled appZips/);
+    expect(problems.join('\n')).toMatch(new RegExp(`dist/build-id\\.json pins arm64 zip ${'e'.repeat(64)}, but the platform package's zip hashes to`));
+    buildDist(true);
   });
 
   it('refuses version drift and a platform package that grew scripts', { timeout: 180_000 }, async () => {
@@ -539,5 +555,42 @@ describe('8.2.1: the app inside the platform package must be this version', () =
     const r = spawnSync(process.execPath, [path.join(PKG_ROOT, 'scripts', 'seal-npm-release.mjs')], { encoding: 'utf8', timeout: 30_000 });
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/seal-npm-release: REFUSED, nothing sealed/);
+  });
+});
+
+describe('Aegis step 8 L4: stampProblems (the packed dist/build-id.json is the launcher\'s zip pin)', () => {
+  const V = '8.9.0';
+  const ZIPS = [{ arch: 'arm64', sha256: 'a'.repeat(64) }];
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  });
+  function pkgWith(stamp: unknown): string {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-stamp-')));
+    dirs.push(d);
+    fs.mkdirSync(path.join(d, 'dist'));
+    if (stamp !== undefined) fs.writeFileSync(path.join(d, 'dist', 'build-id.json'), typeof stamp === 'string' ? stamp : JSON.stringify(stamp));
+    return d;
+  }
+  const good = { schemaVersion: 'gnomon-build:v1', version: V, release: { release: V, appZips: ZIPS } };
+
+  it('passes a stamp whose version, release and appZips equal the compiled dist and the platform zip', () => {
+    expect(stampProblems(pkgWith(good), V, ZIPS, { arm64: 'a'.repeat(64) })).toEqual([]);
+  });
+
+  it('refuses a missing or unreadable stamp, and a dev stamp', () => {
+    expect(stampProblems(pkgWith(undefined), V, ZIPS)).toEqual(['@a-company/gnomon: dist/build-id.json is missing or not JSON (the launcher reads its zip pin there)']);
+    expect(stampProblems(pkgWith('{nope'), V, ZIPS)[0]).toMatch(/missing or not JSON/);
+    expect(stampProblems(pkgWith({ ...good, release: undefined }), V, ZIPS).join('\n')).toMatch(/carries no release \(a dev stamp\)/);
+  });
+
+  it('refuses another version, another release, other appZips, or a pin that is not the platform zip', () => {
+    expect(stampProblems(pkgWith({ ...good, version: '8.8.0' }), V, ZIPS)).toEqual(['@a-company/gnomon: dist/build-id.json version is 8.8.0, not 8.9.0']);
+    expect(stampProblems(pkgWith({ ...good, release: { ...good.release, release: '8.8.0' } }), V, ZIPS)).toEqual(['@a-company/gnomon: dist/build-id.json release.release is 8.8.0, not 8.9.0']);
+    const other = [{ arch: 'arm64', sha256: 'b'.repeat(64) }];
+    expect(stampProblems(pkgWith({ ...good, release: { ...good.release, appZips: other } }), V, ZIPS).join('\n')).toMatch(/release\.appZips .* is not the compiled appZips/);
+    // an extra entry is a difference too (deep-equal, not "contains")
+    expect(stampProblems(pkgWith({ ...good, release: { ...good.release, appZips: [...ZIPS, { arch: 'x64', sha256: 'c'.repeat(64) }] } }), V, ZIPS).join('\n')).toMatch(/is not the compiled appZips/);
+    expect(stampProblems(pkgWith(good), V, ZIPS, { arm64: 'd'.repeat(64) })).toEqual([`@a-company/gnomon: dist/build-id.json pins arm64 zip ${'a'.repeat(64)}, but the platform package's zip hashes to ${'d'.repeat(64)}`]);
   });
 });
