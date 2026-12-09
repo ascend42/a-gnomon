@@ -19,7 +19,7 @@
  *       (8.2.5) exit 1 if a platform lock key is a placeholder or not at the platform package.json's version, or a
  *       published platform package has no lock entry, but only for a version already on npm (a registry error fails).
  *       Aegis F2.3: the entry must also carry a sha512 `integrity` equal to the registry's dist.integrity and a
- *       `resolved` tarball under https://registry.npmjs.org/<name>/-/.
+ *       `resolved` exactly https://registry.npmjs.org/<name>/-/<basename>-<version>.tgz.
  *       CI runs it; publish-gnomon.mjs's lock-check step runs the same platformLockProblems (scripts/release.mjs)
  *       after the repair, so a bad lock can never reach main unnoticed.
  */

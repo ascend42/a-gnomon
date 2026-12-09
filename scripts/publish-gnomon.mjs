@@ -3,17 +3,22 @@
  * @symbol #publish-gnomon
  *
  * `npm run publish:gnomon`: the founder's release flow, on their Mac, in the one order that installs for users.
- *   1. gate      scripts/gate-gnomon-publish.mjs --out .cache/gnomon-release/<version> (lockstep, signed + notarized +
- *                stapled zips, release-built dist pinning them, launcher/, seam.json and the first-party gnomon-mods in
- *                the tarball, a package already on npm at this version agreeing with this run, audit-shipped).
- *                Aegis F2.2: the gate packs each package ONCE, with its scripts (prepack runs even under an
- *                `ignore-scripts=true` npm config), gates THAT tarball and records it in gated.json (sri512).
- *                Refused = nothing published.
+ *   1. gate      scripts/gate-gnomon-publish.mjs gateRelease, IN THIS PROCESS, packing into
+ *                .cache/gnomon-release/<version> (lockstep, signed + notarized + stapled zips, release-built dist pinning
+ *                them, launcher/, seam.json and the first-party gnomon-mods in the tarball, a package already on npm at
+ *                this version agreeing with this run, audit-shipped). Aegis F2.2: the gate packs each package ONCE,
+ *                with its scripts (prepack runs even under an `ignore-scripts=true` npm config), gates THAT tarball and
+ *                records it (sri512). Aegis re-review N1: the gate reads each .tgz once and hands back the record AND
+ *                those bytes; this run keeps both in memory and never re-reads the in-repo staging folder (gated.json
+ *                is still written there, for --finish only). Refused = nothing published.
  *   2. platform  @a-company/gnomon-darwin-arm64 (gnomon's optionalDependencies name it; Apple silicon only in 8.0,
  *                TD-2026-10-22-310: x64 is not published).
- *   3. gnomon    @a-company/gnomon. Steps 2 and 3 run `npm publish <the gated .tgz> --access public`: npm runs no
- *                lifecycle script for a tarball and never packs again, so what ships is byte for byte what the gate
- *                checked; the tarball's sri512 must still equal gated.json's right before the publish.
+ *   3. gnomon    @a-company/gnomon. Steps 2 and 3 write the gated bytes (held in memory since the gate, their sri512
+ *                re-checked) to a fresh private folder (fs.mkdtemp under os.tmpdir(), mode 0700; the file 0400) and run
+ *                `npm publish <that .tgz> --access public --json`: npm runs no lifecycle script for a tarball and never
+ *                packs again. The integrity npm's JSON reports for what it published must equal the gated sri512, or
+ *                the run stops loudly (do not approve that staged version). Residual: in --json mode npm buffers a
+ *                web-login URL into its final JSON, so log in (npm login) before the run; an OTP prompt still shows.
  *   4. verify    each of the two is visible on npm at this version. The a-company packages publish STAGED: a staged
  *                version stays invisible until it is approved on npmjs.com. So after a publish this run waits for the
  *                approval (up to APPROVAL_WAIT_MS, saying so once); if it does not come, the run stops with exit 3
@@ -35,18 +40,20 @@
  *
  *   node scripts/publish-gnomon.mjs [--dry-run]     the whole release (steps 1-6)
  *   node scripts/publish-gnomon.mjs --finish        steps 4-6 only, after approving a staged publish on npmjs.com
- *                                                   (no gate, nothing published; idempotent)
+ *                                                   (no gate, nothing published; idempotent; compares npm's
+ *                                                   dist.integrity with the on-disk gated.json)
  *   node scripts/publish-gnomon.mjs --help | -h     print this and exit 0 (nothing runs)
  * Exit: 0 done; 1 or a failing step's code; 2 the lock is not on main; 3 a package is not visible on npm yet (staged,
  * waiting for approval). Any other argument is refused with exit 2 and this usage before the gate runs, so a typo
  * cannot publish.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sri512 } from './fetch-paradigm.mjs';
-import { GATED_RECORD } from './gate-gnomon-publish.mjs';
+import { GATED_RECORD, gateRelease } from './gate-gnomon-publish.mjs';
 import { manualOnlyPackages, npmHasVersion, npmIntegrity, platformLockProblems, readLock, REPO } from './release.mjs';
 
 /** How long a run that just published waits for the founder to approve the staged versions on npmjs.com. */
@@ -70,8 +77,9 @@ export const gatedFile = (dir, name, version) => `tarballs/${path.basename(dir)}
  * The ordered steps: [{ kind: 'gate' | 'publish' | 'skip' | 'verify' | 'lock' | 'lock-check' | 'lock-committed', name?,
  * version?, cmd?, args?, waitMs?, file?, staging? }]. `finish`: only verify, lock, lock-check and lock-committed
  * (after a staged approval). A verify waits APPROVAL_WAIT_MS for a package this run publishes, VISIBLE_WAIT_MS
- * otherwise. A publish step publishes the gated tarball `file` (relative to `staging`). Pure given `hasVersion`
- * (never asked with `finish`).
+ * otherwise. The gate step runs gateRelease in-process into `staging`; a publish step publishes the gated bytes of
+ * `file` (relative to `staging`, as the gate recorded it) from a private copy. Pure given `hasVersion` (never asked
+ * with `finish`).
  */
 export function publishPlan({ root = REPO, hasVersion = npmHasVersion, finish = false, staging } = {}) {
   const pkgs = manualOnlyPackages(root);
@@ -79,7 +87,7 @@ export function publishPlan({ root = REPO, hasVersion = npmHasVersion, finish = 
   const steps = [];
   const published = new Set();
   if (!finish) {
-    steps.push({ kind: 'gate', cmd: process.execPath, args: ['scripts/gate-gnomon-publish.mjs', '--out', stage] });
+    steps.push({ kind: 'gate', staging: stage });
     for (const p of pkgs) {
       if (hasVersion(p.name, p.version)) {
         steps.push({ kind: 'skip', name: p.name, version: p.version });
@@ -87,7 +95,7 @@ export function publishPlan({ root = REPO, hasVersion = npmHasVersion, finish = 
       }
       published.add(p.name);
       const file = gatedFile(p.dir, p.name, p.version);
-      steps.push({ kind: 'publish', name: p.name, version: p.version, staging: stage, file, cmd: 'npm', args: ['publish', path.join(stage, file), '--access', 'public'] });
+      steps.push({ kind: 'publish', name: p.name, version: p.version, staging: stage, file });
     }
   }
   for (const p of pkgs) steps.push({ kind: 'verify', name: p.name, version: p.version, staging: stage, waitMs: published.has(p.name) ? APPROVAL_WAIT_MS : VISIBLE_WAIT_MS });
@@ -150,48 +158,173 @@ export function lockNotOnMain(git) {
   return null;
 }
 
+/** The flags of every publish: `npm publish <private .tgz> ...PUBLISH_FLAGS`. */
+export const PUBLISH_FLAGS = Object.freeze(['--access', 'public', '--json']);
+
+/**
+ * Aegis re-review N1: writes `bytes` (the gated tarball, held in memory) to a FRESH private folder (fs.mkdtemp under
+ * os.tmpdir(), mode 0700) as `filename`, mode 0400 (created exclusively). Returns { dir, file, cleanup() }.
+ */
+export function stagePublishCopy(bytes, filename, tmp = os.tmpdir()) {
+  if (path.basename(filename) !== filename) throw new Error(`not a bare file name: ${filename}`);
+  const dir = realpathSync(mkdtempSync(path.join(tmp, 'gnomon-publish-')));
+  chmodSync(dir, 0o700);
+  const file = path.join(dir, filename);
+  writeFileSync(file, bytes, { mode: 0o400, flag: 'wx' });
+  chmodSync(file, 0o400);
+  return { dir, file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
+ * What `npm publish <tgz> --json` (npm 12: lib/commands/publish.js logTar, `{ "<name>": { id, name, version, integrity,
+ * filename, ... } }`, printed pretty when the publish completes) says it published for name@version: { integrity } or
+ * { why }. The JSON is the last top-level object on stdout (an OTP prompt may precede it). Pure.
+ */
+export function npmPublishedIntegrity(stdout, name, version) {
+  const text = String(stdout ?? '');
+  const starts = [...text.matchAll(/(^|\n)\{/g)].map((m) => m.index + m[1].length);
+  let doc;
+  for (const at of starts.reverse()) {
+    try {
+      doc = JSON.parse(text.slice(at));
+      break;
+    } catch {
+      /* not the final document; try an earlier brace */
+    }
+  }
+  if (!doc || typeof doc !== 'object') return { why: 'npm printed no JSON result' };
+  const r = doc[name];
+  if (!r || typeof r !== 'object') return { why: `npm's JSON has no result for ${name}` };
+  if (r.name !== name || r.version !== version) return { why: `npm's JSON reports ${r.name}@${r.version}, not ${name}@${version}` };
+  if (typeof r.integrity !== 'string' || !/^sha512-/.test(r.integrity)) return { why: `npm's JSON reports no sha512 integrity (${String(r.integrity)})` };
+  return { integrity: r.integrity };
+}
+
+/** `npm <args>` in the repo: stdin and stderr inherited, stdout piped AND echoed live (a prompt still shows). */
+export function npmCollect(args) {
+  return new Promise((resolve) => {
+    const bin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const c = spawn(bin, args, { cwd: REPO, stdio: ['inherit', 'pipe', 'inherit'], shell: process.platform === 'win32' });
+    const chunks = [];
+    c.stdout.on('data', (d) => {
+      chunks.push(d);
+      process.stdout.write(d);
+    });
+    c.on('error', (e) => resolve({ status: 1, stdout: '', error: e.message }));
+    c.on('close', (code, signal) => resolve({ status: code ?? (signal ? 1 : 0), stdout: Buffer.concat(chunks).toString('utf8') }));
+  });
+}
+
 const gitAtRepo = (args) => {
   const r = spawnSync('git', args, { cwd: REPO, encoding: 'utf8' });
   return { status: r.status ?? 1, stderr: r.stderr };
 };
 
 /**
- * Runs the plan. Returns the exit code: 0 done, a failing step's code, 1 a gated tarball or a published integrity
- * that does not match, or a repaired lock that is still wrong, 2 the lock is not on main, 3 a package is not visible
- * on npm (a staged publish awaiting approval; nothing after it ran).
- * Everything effectful is injected: `run(cmd, args)` → exit code, `visible(name, version, { waitMs, onWait })` → bool,
- * `lockProblems()` → [] or problems (default platformLockProblems on this checkout's lock, with the registry's
- * dist.integrity), `lockOnMain()` → null or the reason (default lockNotOnMain against this checkout),
- * `gated(staging)` → the gate's gated.json (throws when there is none), `fileIntegrity(path)` → its sri512,
- * `registryIntegrity(name, version)` → npm's dist.integrity, `publishedLog` → { add(staging, name), has(staging, name) }
- * (default published.json beside gated.json).
+ * Runs the plan (async). Resolves the exit code: 0 done, a failing step's code, 1 a refused gate, a gated tarball or a
+ * published integrity that does not match, or a repaired lock that is still wrong, 2 the lock is not on main, 3 a
+ * package is not visible on npm (a staged publish awaiting approval; nothing after it ran).
+ * Everything effectful is injected: `gate(staging)` → { problems, gated, bytes } (default gateRelease in this process,
+ * packing into `staging`), `npm(args)` → { status, stdout } (default npmCollect), `run(cmd, args)` → exit code (the
+ * lock step), `visible(name, version, { waitMs, onWait })` → bool, `lockProblems()` → [] or problems (default
+ * platformLockProblems on this checkout's lock, with the registry's dist.integrity), `lockOnMain()` → null or the
+ * reason (default lockNotOnMain against this checkout), `gated(staging)` → the on-disk gated.json (read by --finish
+ * only: a run that gated uses the record it holds), `registryIntegrity(name, version)` → npm's dist.integrity,
+ * `publishedLog` → { add(staging, name), has(staging, name) } (default published.json beside gated.json), `tmp` the
+ * folder the private publish copies are made under (default os.tmpdir()).
  */
-export function runPublish({
+export async function runPublish({
   steps,
   dry = false,
+  gate = (staging) => gateRelease(REPO, { out: staging }),
+  npm = npmCollect,
   run = runStep,
   visible = visibleOnNpm,
   lockProblems = () => platformLockProblems({ lock: readLock(REPO), root: REPO, integrityOf: npmIntegrity }),
   lockOnMain = () => lockNotOnMain(gitAtRepo),
   gated = readGated,
-  fileIntegrity = (f) => sri512(readFileSync(f)),
   registryIntegrity = npmIntegrity,
   publishedLog = filePublishedLog,
+  tmp = os.tmpdir(),
   out = say,
   err = (s) => process.stderr.write(`publish:gnomon: ${s}\n`),
 }) {
-  /** The gated.json entry for a step's package, or a reason there is none. */
+  /** What this run's gate returned ({ gated, bytes }), held in memory; null until (unless) the gate step runs. */
+  let held = null;
+  /** The names this run published (in memory; published.json is for --finish). */
+  const publishedNow = new Set();
+  /** The gated entry for a step's package (this run's record, else the on-disk gated.json), or a reason there is none. */
   const entryFor = (s) => {
-    let record;
-    try {
-      record = gated(s.staging);
-    } catch (e) {
-      return { why: `no ${GATED_RECORD} from the gate in ${s.staging} (${e instanceof Error ? e.message : String(e)})` };
+    let record = held?.gated;
+    const where = held ? "this run's gate" : `${GATED_RECORD} in ${s.staging}`;
+    if (!record) {
+      try {
+        record = gated(s.staging);
+      } catch (e) {
+        return { why: `no ${GATED_RECORD} from the gate in ${s.staging} (${e instanceof Error ? e.message : String(e)})` };
+      }
     }
     const entry = record?.packages?.find((p) => p.name === s.name && p.version === s.version);
-    return entry ? { entry } : { why: `${GATED_RECORD} in ${s.staging} has no gated tarball for ${s.name}@${s.version}` };
+    return entry ? { entry } : { why: `${where} has no gated tarball for ${s.name}@${s.version}` };
   };
   for (const s of steps) {
+    if (s.kind === 'gate') {
+      out(`${dry ? '[dry-run] ' : ''}gate: gate-gnomon-publish.mjs gateRelease in this process, packing into ${s.staging}`);
+      let result;
+      try {
+        result = await gate(s.staging);
+      } catch (e) {
+        err(`gate failed (${e instanceof Error ? e.message : String(e)}); stopped, nothing published`);
+        return 1;
+      }
+      if (result.problems.length) {
+        err(`gate refused, nothing published\n${result.problems.map((p) => `  - ${p}`).join('\n')}`);
+        return 1;
+      }
+      held = { gated: result.gated, bytes: result.bytes ?? {} };
+      out(`gate: ok; the gated record and tarball bytes are held in memory (${GATED_RECORD} in ${s.staging} is for --finish)`);
+      continue;
+    }
+    if (s.kind === 'publish') {
+      out(`${dry ? '[dry-run] ' : ''}publish: npm publish <a private 0400 copy of the gated ${s.file}> ${PUBLISH_FLAGS.join(' ')}`);
+      if (dry) continue;
+      const refuse = (why) => (err(`publish ${s.name} refused, nothing after it ran: ${why}`), 1);
+      // Aegis F2.2 / re-review N1: publish only the bytes the gate checked, held in memory since
+      const { entry, why } = entryFor(s);
+      if (!entry || entry.file !== s.file) return refuse(why ?? `the gate recorded ${entry.file}, not ${s.file}`);
+      const bytes = held?.bytes?.[s.name];
+      if (!Buffer.isBuffer(bytes)) return refuse(`no gated bytes for ${s.name} in memory (the gate did not run in this process)`);
+      const have = sri512(bytes);
+      if (have !== entry.integrity) return refuse(`the bytes held are ${have}, but the gate checked ${entry.integrity}`);
+      let copy;
+      try {
+        copy = stagePublishCopy(bytes, tarballName(s.name, s.version), tmp);
+      } catch (e) {
+        return refuse(`cannot write the private copy (${e instanceof Error ? e.message : String(e)})`);
+      }
+      let res;
+      try {
+        res = await npm(['publish', copy.file, ...PUBLISH_FLAGS]);
+      } finally {
+        copy.cleanup();
+      }
+      if (res.status !== 0) {
+        err(`publish ${s.name} failed (exit ${res.status}); stopped, nothing after it ran`);
+        return res.status || 1;
+      }
+      publishedNow.add(s.name);
+      publishedLog.add(s.staging, s.name);
+      const said = npmPublishedIntegrity(res.stdout, s.name, s.version);
+      if (said.integrity !== entry.integrity) {
+        err(
+          `REFUSED: npm published ${s.name}@${s.version} but reports ${said.integrity ? `integrity ${said.integrity}` : `no usable integrity (${said.why})`}, ` +
+            `and the gate checked ${entry.integrity}. Do NOT approve this staged version on ${npmPage(s.name)}; stopped, nothing after it ran.`,
+        );
+        return 1;
+      }
+      out(`${s.name}@${s.version}: npm published the gated bytes (${entry.integrity.slice(0, 20)}...)`);
+      continue;
+    }
     if (s.kind === 'skip') {
       out(`${s.name}@${s.version} is already on npm, skipping (the gate compared it with this run's tarballs)`);
       continue;
@@ -211,7 +344,7 @@ export function runPublish({
       }
       out(`${s.name}@${s.version} is on npm`);
       // Aegis F2.1: what npm serves for a package this release published must be the tarball the gate checked
-      if (publishedLog.has(s.staging, s.name)) {
+      if (publishedNow.has(s.name) || publishedLog.has(s.staging, s.name)) {
         const { entry, why } = entryFor(s);
         if (!entry) {
           err(`cannot compare ${s.name}@${s.version} on npm with the gated tarball: ${why}`);
@@ -259,37 +392,18 @@ export function runPublish({
       continue;
     }
     out(`${dry ? '[dry-run] ' : ''}${s.kind}: ${s.cmd === process.execPath ? 'node' : s.cmd} ${s.args.join(' ')}`);
-    if (dry && s.kind !== 'gate') continue;
-    if (s.kind === 'publish') {
-      // Aegis F2.2: publish only the tarball the gate checked, unchanged since
-      const { entry, why } = entryFor(s);
-      if (!entry || entry.file !== s.file) {
-        err(`publish ${s.name} refused, nothing after it ran: ${why ?? `${GATED_RECORD} gated ${entry.file}, not ${s.file}`}`);
-        return 1;
-      }
-      let have;
-      try {
-        have = fileIntegrity(path.join(s.staging, s.file));
-      } catch (e) {
-        have = `unreadable (${e instanceof Error ? e.message : String(e)})`;
-      }
-      if (have !== entry.integrity) {
-        err(`publish ${s.name} refused, nothing after it ran: ${s.file} is ${have}, but the gate checked ${entry.integrity}`);
-        return 1;
-      }
-    }
+    if (dry) continue;
     const code = run(s.cmd, s.args);
     if (code !== 0) {
       err(`${s.kind}${s.name ? ` ${s.name}` : ''} failed (exit ${code}); stopped, nothing after it ran`);
       return code;
     }
-    if (s.kind === 'publish') publishedLog.add(s.staging, s.name);
   }
   out(dry ? 'dry run done; nothing was published.' : 'done: gnomon and its platform package are on npm, and the lock on main names them.');
   return 0;
 }
 
-/** The gate's gated.json in `staging` (throws when there is none). */
+/** The gate's gated.json in `staging` (throws when there is none); read by --finish only. */
 export const readGated = (staging) => JSON.parse(readFileSync(path.join(staging, GATED_RECORD), 'utf8'));
 
 /** The names this release published, in `staging`/published.json (the gate empties the folder on its next run). */
@@ -328,7 +442,7 @@ export function usageFrom(source) {
   return `${lines.filter((l) => !l.startsWith('@symbol')).join('\n').trim()}\n`;
 }
 
-function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const usage = () => usageFrom(readFileSync(fileURLToPath(import.meta.url), 'utf8'));
   if (args.help) {
@@ -343,10 +457,13 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  try {
-    process.exitCode = main();
-  } catch (e) {
-    process.stderr.write(`publish:gnomon: ${e instanceof Error ? e.message : String(e)}\n`);
-    process.exitCode = 1;
-  }
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (e) => {
+      process.stderr.write(`publish:gnomon: ${e instanceof Error ? e.message : String(e)}\n`);
+      process.exitCode = 1;
+    },
+  );
 }

@@ -13,7 +13,10 @@
  * `ignore-scripts=true` npm config), so gnomon's prepack (packages/gnomon/scripts/prepack.mjs: the release-dist
  * refusal and the gnomon-mods copy) runs for the tarball that ships; check 5 refuses a tarball it did not run for.
  * Tarballs are extracted in-process by fetch-paradigm.mjs extractTarball (Aegis F2.5: regular files and folders
- * only, every path under package/, no .., no links). The checks:
+ * only, every path under package/, no .., no links). Aegis re-review N1: each packed .tgz is read from disk ONCE; that
+ * buffer is what is extracted, hashed (sri512) and handed back to publish-gnomon.mjs (gateRelease's `bytes`), and the
+ * extracted trees and the copies the installed audit reads live in a private mkdtemp folder under os.tmpdir(), never
+ * in the in-repo staging folder. The checks:
  *   1. lockstep: scripts/sync-gnomon-versions.mjs finds no drift;
  *   2. each platform package's TARBALL (packages/gnomon-darwin-arm64; Apple silicon only in 8.0): exactly its files,
  *      no scripts, a Gnomon.app.zip that unpacks (ditto -x -k, into a fresh temp dir) to a Gnomon.app passing
@@ -29,14 +32,17 @@
  *      launcher/launch.js from the installed package, so a tarball without it breaks every paradigm user's `gnomon`;
  *   5. the tarball's gnomon-mods/: exactly the first-party mods of packages/gnomon-mods, each hashing (the packed
  *      dist's own manifestLoader.hashSourceTree) to a CURRENT first-party pin of that dist (FIRST_PARTY_PACKAGE_HASHES,
- *      asked through isCurrentFirstPartyPin), so a pack that skipped prepack, or a stale copy, is refused;
+ *      asked through isCurrentFirstPartyPin), so a pack that skipped prepack, or a stale copy, is refused; and (Aegis
+ *      re-review N3) no other root entry, except MODS_ROOT_FILES (.purpose, which prepack copies), byte for byte;
  *   6. #audit-shipped (scripts/audit-shipped.mjs --root --gui --installed): the root lock audits 0, no advisory (dev
  *      or not) names a package the GUI bundle (gui-bundle.ts, inside @a-company/gnomon) inlines, and a fresh install
  *      of THESE tarballs audits 0 with no third-party code inlined into any shipped folder;
  *   7. a package already on npm at this version (publish-gnomon.mjs skips it on a re-run; Aegis F2.1) must agree with
  *      what this run publishes: `npm pack <name>@<version>` from the registry, then a published platform package's
  *      Gnomon.app.zip must hash to the appZips pin of the gnomon dist gated here, and a published gnomon's dist must
- *      pin the platform zip gated here. So gnomon@X can never pin a zip other than the one on npm. A registry error is
+ *      pin the platform zip gated here, READ AS DATA (Aegis re-review N2: compiledReleasePins parses the compiled
+ *      release manifest out of dist/index.js; registry code is never imported here). So gnomon@X can never pin a zip
+ *      other than the one on npm. A registry error is
  *      a problem (fail closed).
  *
  *   node scripts/gate-gnomon-publish.mjs              exit 0 = publishable; 1 = refused (every problem printed)
@@ -53,7 +59,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launcherProblems } from '../packages/gnomon/launcher/invariant.mjs';
 import { appVersionProblems } from '../packages/gnomon/scripts/app-version.mjs';
-import { checkReleaseDist, packageExtrasProblems } from '../packages/gnomon/scripts/prepack.mjs';
+import { APP_ZIP_ARCHES, checkReleaseDist, packageExtrasProblems } from '../packages/gnomon/scripts/prepack.mjs';
 import { shippedProblems } from './audit-shipped.mjs';
 import { npmHasVersion } from './release.mjs';
 import { extractTarball, sri512 } from './fetch-paradigm.mjs';
@@ -130,6 +136,126 @@ export async function gnomonDistProblems(pkgDir, version, zipShas = {}) {
   return { problems, module: m, appZipPins };
 }
 
+/**
+ * Reads one JS string literal (single or double quoted) starting at src[i], as DATA: the escapes esbuild emits are
+ * decoded; anything else (a template literal, an unknown escape, a line break) throws. Returns { value, end }.
+ */
+export function readJsString(src, i) {
+  const q = src[i];
+  if (q !== "'" && q !== '"') throw new Error('not a string literal');
+  const hex = (h) => {
+    if (!/^[0-9a-fA-F]+$/.test(h)) throw new Error(`bad escape \\${h}`);
+    return String.fromCodePoint(Number.parseInt(h, 16));
+  };
+  let out = '';
+  for (let k = i + 1; k < src.length; ) {
+    const c = src[k];
+    if (c === q) return { value: out, end: k + 1 };
+    if (c === '\n' || c === '\r') throw new Error('a line break inside the string literal');
+    if (c !== '\\') {
+      out += c;
+      k++;
+      continue;
+    }
+    const e = src[k + 1];
+    k += 2;
+    if (e === 'n') out += '\n';
+    else if (e === 'r') out += '\r';
+    else if (e === 't') out += '\t';
+    else if (e === 'b') out += '\b';
+    else if (e === 'f') out += '\f';
+    else if (e === 'v') out += '\v';
+    else if (e === '0' && !/[0-9]/.test(src[k] ?? '')) out += '\0';
+    else if (e === '\\' || e === "'" || e === '"') out += e;
+    else if (e === 'x') {
+      out += hex(src.slice(k, k + 2));
+      k += 2;
+    } else if (e === 'u' && src[k] === '{') {
+      const close = src.indexOf('}', k);
+      if (close < 0) throw new Error('bad escape \\u{');
+      out += hex(src.slice(k + 1, close));
+      k = close + 1;
+    } else if (e === 'u') {
+      out += hex(src.slice(k, k + 4));
+      k += 4;
+    } else throw new Error(`unsupported escape \\${e ?? ''}`);
+  }
+  throw new Error('an unterminated string literal');
+}
+
+/**
+ * The release pins compiled into `dist`/index.js, read as DATA (Aegis re-review N2): the text of release-pins.ts's
+ * loadedReleasePins as esbuild emits it is parsed, never imported, so a dist fetched from the registry never runs on
+ * the signing Mac. A release build reads `releasePinsFromCompiled(true, true ? '<manifest JSON>' : null)`; a dev build
+ * keeps the `typeof __GNOMON_RELEASE__` test. Returns { mode: 'release', manifest } (valid per gnomon-contracts
+ * validateReleaseManifestV1), { mode: 'dev', why } or { mode: 'unreadable', why }: any other shape (a second
+ * loadedReleasePins, a template literal, an unknown escape) is unreadable, and callers fail closed on it.
+ */
+export async function compiledReleasePins(dist) {
+  const unreadable = (why) => ({ mode: 'unreadable', why: `the compiled release pins in dist/index.js cannot be read as data (${why})` });
+  let src;
+  try {
+    const index = path.join(dist, 'index.js');
+    if (!lstatSync(index).isFile()) return unreadable('dist/index.js is not a regular file');
+    src = readFileSync(index, 'utf8');
+  } catch (e) {
+    return unreadable(message(e));
+  }
+  const fn = 'function loadedReleasePins() {';
+  const at = src.indexOf(fn);
+  if (at < 0) return unreadable('no loadedReleasePins');
+  if (src.indexOf(fn, at + 1) >= 0) return unreadable('more than one loadedReleasePins');
+  const call = 'releasePinsFromCompiled(';
+  let i = src.indexOf(call, at);
+  if (i < 0 || i - at > 200) return unreadable('loadedReleasePins does not call releasePinsFromCompiled');
+  i += call.length;
+  const ws = () => {
+    while (/\s/.test(src[i] ?? '')) i++;
+  };
+  const take = (tok) => {
+    ws();
+    if (!src.startsWith(tok, i)) return false;
+    i += tok.length;
+    return true;
+  };
+  ws();
+  if (src.startsWith('typeof __GNOMON_RELEASE__', i)) return { mode: 'dev', why: 'no compiled release manifest' };
+  if (!(take('true') && take(',') && take('true') && take('?'))) return unreadable('an unexpected releasePinsFromCompiled call');
+  ws();
+  let lit;
+  try {
+    lit = readJsString(src, i);
+  } catch (e) {
+    return unreadable(message(e));
+  }
+  i = lit.end;
+  if (!(take(':') && take('null') && take(')'))) return unreadable('an unexpected releasePinsFromCompiled call');
+  let manifest;
+  try {
+    manifest = JSON.parse(lit.value);
+  } catch {
+    return unreadable('the compiled manifest is not JSON');
+  }
+  const { validateReleaseManifestV1 } = await import('@a-company/gnomon-contracts');
+  const errors = validateReleaseManifestV1(manifest);
+  if (errors.length) return unreadable(`the compiled manifest is invalid: ${errors.slice(0, 3).join('; ')}`);
+  return { mode: 'release', manifest };
+}
+
+/**
+ * A PUBLISHED @a-company/gnomon's dist (`pkgDir` = its extracted package/) as a release of `version`, read as data
+ * (compiledReleasePins; nothing is imported). Returns { problems, appZipPins ({ arch: sha256 }) }.
+ */
+export async function publishedDistPins(pkgDir, version) {
+  const pins = await compiledReleasePins(path.join(pkgDir, 'dist'));
+  if (pins.mode !== 'release') return { problems: [pins.mode === 'dev' ? `dist is a dev build, not a release (${pins.why})` : pins.why], appZipPins: {} };
+  const problems = [];
+  if (pins.manifest.release !== version) problems.push(`dist pins release ${pins.manifest.release}, not ${version}`);
+  const appZipPins = Object.fromEntries((pins.manifest.appZips ?? []).map((z) => [z.arch, z.sha256]));
+  for (const arch of APP_ZIP_ARCHES) if (!appZipPins[arch]) problems.push(`dist pins no Gnomon.app zip for ${arch}`);
+  return { problems, appZipPins };
+}
+
 /** Finder litter: npm never packs it, so it is never a launcher file (Aegis F2.7). */
 const IGNORED = new Set(['.DS_Store']);
 
@@ -171,6 +297,9 @@ export function packedLauncherProblems(packed, srcLauncher, check = launcherProb
 
 const dirsIn = (dir) => readdirSync(dir).filter((n) => lstatSync(path.join(dir, n)).isDirectory()).sort();
 
+/** The only non-folder entries gnomon-mods/ may hold at its root (prepack copies packages/gnomon-mods whole). */
+export const MODS_ROOT_FILES = Object.freeze(['.purpose']);
+
 /**
  * The first-party mods in a packed @a-company/gnomon (Aegis F2.2): `packed`/gnomon-mods must hold exactly the mod
  * folders of `srcMods` (packages/gnomon-mods), and each must hash, with the packed dist's own
@@ -187,6 +316,16 @@ export function packedModsProblems(packed, srcMods, m) {
   const problems = [];
   for (const n of want) if (!have.includes(n)) problems.push(`${at}: gnomon-mods/${n} is missing`);
   for (const n of have) if (!want.includes(n)) problems.push(`${at}: gnomon-mods/${n} is not a first-party mod in packages/gnomon-mods`);
+  // Aegis re-review N3: a root entry that is not a mod folder would ship unchecked; only MODS_ROOT_FILES, as the source
+  for (const n of readdirSync(dir).sort()) {
+    if (have.includes(n)) continue;
+    if (!MODS_ROOT_FILES.includes(n) || !lstatSync(path.join(dir, n)).isFile()) {
+      problems.push(`${at}: gnomon-mods/${n} is not a first-party mod folder (only ${MODS_ROOT_FILES.join(', ')} may sit beside the mods)`);
+      continue;
+    }
+    const src = path.join(srcMods, n);
+    if (!existsSync(src) || !lstatSync(src).isFile() || !readFileSync(src).equals(readFileSync(path.join(dir, n)))) problems.push(`${at}: gnomon-mods/${n} differs from packages/gnomon-mods/${n}`);
+  }
   if (!m) return problems;
   if (typeof m.isCurrentFirstPartyPin !== 'function' || typeof m.manifestLoader?.hashSourceTree !== 'function') return [...problems, `${at}: the packed dist exports no isCurrentFirstPartyPin / manifestLoader.hashSourceTree to check gnomon-mods with`];
   for (const n of have.filter((x) => want.includes(x))) {
@@ -220,12 +359,13 @@ export function packPackage(pkgDir, dest, { scripts = true } = {}) {
 }
 
 /**
- * Extracts `tgz` into `dest` with fetch-paradigm.mjs extractTarball (Aegis F2.5: an entry that is not a regular file
- * or a folder, or whose path leaves package/, is refused). Returns dest/package.
+ * Extracts `tgz` (a path, or the tarball's bytes already read: Aegis re-review N1, the gate reads each .tgz once) into
+ * `dest` with fetch-paradigm.mjs extractTarball (Aegis F2.5: an entry that is not a regular file or a folder, or whose
+ * path leaves package/, is refused). Returns dest/package.
  */
 export function extractPacked(tgz, dest) {
   mkdirSync(dest, { recursive: true });
-  extractTarball(readFileSync(tgz), dest);
+  extractTarball(Buffer.isBuffer(tgz) ? tgz : readFileSync(tgz), dest);
   return path.join(dest, 'package');
 }
 
@@ -280,7 +420,8 @@ export async function publishedProblems(gated, { hasVersion = npmHasVersion, fet
         if (sha !== gated.appZipPins[arch]) problems.push(`${name}@${version} is already on npm with a Gnomon.app.zip hashing to ${sha ?? '(no zip)'}, but the @a-company/gnomon dist this run would publish pins ${gated.appZipPins[arch]}: gnomon would pin an app its platform package does not ship (publish a new version)`);
         continue;
       }
-      const dist = await gnomonDistProblems(packed, version);
+      // N2: read as data, never imported (this dist came from the registry)
+      const dist = await publishedDistPins(packed, version);
       if (dist.problems.length) {
         problems.push(`@a-company/gnomon@${version} is already on npm, and its dist does not read as a release to compare with (${dist.problems.join('; ')})`);
         continue;
@@ -301,8 +442,10 @@ export const GATED_RECORD = 'gated.json';
 export const GATED_SCHEMA = 'gnomon-gated:v1';
 
 /**
- * The gate. Packs every package of `root` once (`pack(pkgDir, dest)`, default packPackage WITH scripts), extracts each
- * tarball and runs every check on it. Returns { problems (empty = publishable), gated (the record) }.
+ * The gate. Packs every package of `root` once (`pack(pkgDir, dest)`, default packPackage WITH scripts), reads each
+ * tarball ONCE, and extracts, hashes and checks that buffer. Returns { problems (empty = publishable), gated (the
+ * record), bytes ({ name: Buffer }: the very bytes each record entry's integrity is of; publish-gnomon.mjs publishes
+ * these and never re-reads the staging folder) }.
  * `out`: keep the tarballs there (emptied first) and write gated.json when, and only when, nothing is wrong; without
  * it everything lives in a temp folder removed at the end. `auditShipped(root, tarballs)`, `pack` and
  * `published(gated)` (publishedProblems) are injected in tests (a fixture root is not packable with scripts, and is not
@@ -319,41 +462,50 @@ export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) =>
     mkdirSync(out, { recursive: true });
     work = realpathSync(out);
   } else work = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-publish-gate-')));
-  const record = (tgz, packed) => {
+  // N1: the extracted trees, and the copies of the read bytes the installed audit installs, live in a private folder
+  // (mkdtemp: 0700) outside the repo, so nothing gated is re-read from the in-repo staging folder
+  const priv = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-publish-gate-x-')));
+  const bytes = {};
+  /** Reads `tgz` ONCE, extracts that buffer privately and records its sri512. Returns { packed, copy (private, 0400) }. */
+  const take = (tgz, id) => {
+    const buf = readFileSync(tgz);
+    const packed = extractPacked(buf, path.join(priv, 'x', id));
+    mkdirSync(path.join(priv, 'tgz', id), { recursive: true });
+    const copy = path.join(priv, 'tgz', id, path.basename(tgz));
+    writeFileSync(copy, buf, { mode: 0o400 });
     const pj = JSON.parse(readFileSync(path.join(packed, 'package.json'), 'utf8'));
-    gated.packages.push({ name: pj.name, version: pj.version, file: path.relative(work, tgz).split(path.sep).join('/'), integrity: sri512(readFileSync(tgz)) });
+    gated.packages.push({ name: pj.name, version: pj.version, file: path.relative(work, tgz).split(path.sep).join('/'), integrity: sri512(buf) });
+    bytes[pj.name] = buf;
+    return { packed, copy };
   };
   const tarballs = { gnomon: null, platforms: [] };
   try {
     for (const arch of ARCHES) {
       const id = `gnomon-darwin-${arch}`;
-      let tgz;
-      let packed;
+      let taken;
       try {
-        tgz = pack(path.join(root, 'packages', id), path.join(work, 'tarballs', id));
-        packed = extractPacked(tgz, path.join(work, 'x', id));
+        taken = take(pack(path.join(root, 'packages', id), path.join(work, 'tarballs', id)), id);
       } catch (e) {
         problems.push(`@a-company/${id}: ${message(e)}`);
         continue;
       }
-      record(tgz, packed);
-      problems.push(...platformPackageProblems(packed, arch, requirement));
-      const zip = path.join(packed, 'Gnomon.app.zip');
+      problems.push(...platformPackageProblems(taken.packed, arch, requirement));
+      const zip = path.join(taken.packed, 'Gnomon.app.zip');
       if (existsSync(zip)) {
         gated.platformZips[arch] = sha256File(zip);
-        tarballs.platforms.push(tgz);
+        tarballs.platforms.push(taken.copy);
       }
     }
     let packed = null;
     try {
-      tarballs.gnomon = pack(path.join(root, 'packages', 'gnomon'), path.join(work, 'tarballs', 'gnomon'));
-      packed = extractPacked(tarballs.gnomon, path.join(work, 'x', 'gnomon'));
+      const taken = take(pack(path.join(root, 'packages', 'gnomon'), path.join(work, 'tarballs', 'gnomon')), 'gnomon');
+      packed = taken.packed;
+      tarballs.gnomon = taken.copy;
     } catch (e) {
       tarballs.gnomon = null;
       problems.push(`@a-company/gnomon: ${message(e)}`);
     }
     if (packed) {
-      record(tarballs.gnomon, packed);
       const dist = await gnomonDistProblems(packed, version, gated.platformZips);
       problems.push(...dist.problems);
       gated.appZipPins = dist.appZipPins;
@@ -364,14 +516,13 @@ export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) =>
     }
     problems.push(...(await published(gated)));
     problems.push(...auditShipped(root, tarballs).map((p) => `audit-shipped: ${p}`));
-    if (out) {
-      rmSync(path.join(work, 'x'), { recursive: true, force: true });
-      if (problems.length === 0) writeFileSync(path.join(work, GATED_RECORD), `${JSON.stringify(gated, null, 2)}\n`);
-    }
+    // on disk for `publish:gnomon -- --finish` only: a full run keeps the record this function returns
+    if (out && problems.length === 0) writeFileSync(path.join(work, GATED_RECORD), `${JSON.stringify(gated, null, 2)}\n`);
   } finally {
+    rmSync(priv, { recursive: true, force: true });
     if (!out) rmSync(work, { recursive: true, force: true });
   }
-  return { problems, gated };
+  return { problems, gated, bytes };
 }
 
 /** Every reason not to publish (empty = publishable): gateRelease's problems. */

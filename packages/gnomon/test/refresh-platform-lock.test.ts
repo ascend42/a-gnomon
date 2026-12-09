@@ -63,7 +63,12 @@ describe('refresh-platform-lock', () => {
     const at = (o: Record<string, unknown>): string[] => platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: entry(o) }), platforms, hasVersion: published });
     expect(at({ integrity: undefined }).join('\n')).toMatch(/integrity is \(missing\), not a sha512 SRI string/);
     expect(at({ integrity: 'sha1-abc' }).join('\n')).toMatch(/integrity is sha1-abc, not a sha512/);
-    expect(at({ resolved: undefined }).join('\n')).toMatch(/resolved is \(missing\), not a tarball under https:\/\/registry\.npmjs\.org\/@a-company\/gnomon-darwin-arm64\/-\//);
+    expect(at({ resolved: undefined }).join('\n')).toContain(`resolved is (missing), not ${RESOLVED}`);
+    expect(at({})).toEqual([]);
+    // Aegis re-review: pinned exactly, so another tarball under the package's own registry folder fails too
+    expect(at({ resolved: `https://registry.npmjs.org/${NAME}/-/gnomon-darwin-arm64-8.2.4.tgz` }).join('\n')).toContain(`not ${RESOLVED}`);
+    expect(at({ resolved: `https://registry.npmjs.org/${NAME}/-/evil.tgz` }).length).toBeGreaterThan(0);
+    expect(at({ resolved: `${RESOLVED}?x=1` }).length).toBeGreaterThan(0);
     expect(at({ resolved: 'https://evil.example/@a-company/gnomon-darwin-arm64/-/x.tgz' }).length).toBeGreaterThan(0);
     expect(at({ resolved: 'https://registry.npmjs.org/@a-company/gnomon-darwin-x64/-/gnomon-darwin-x64-8.2.5.tgz' }).length).toBeGreaterThan(0);
   });

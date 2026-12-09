@@ -78,6 +78,9 @@ export function npmIntegrity(name, version) {
 /** A platform package's lock key at any depth; group 2 is the package name. */
 export const PLATFORM_LOCK_KEY = /(^|\/)node_modules\/(@a-company\/gnomon-darwin-[^/]+)$/;
 
+/** The registry tarball of a scoped package at `version`: ${registry}@a-company/gnomon-darwin-arm64/-/gnomon-darwin-arm64-<version>.tgz. */
+const platformTarballUrl = (name, version) => `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`;
+
 /** The checkout's package-lock.json, parsed. */
 export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
@@ -85,8 +88,8 @@ export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root,
  * Every way the lock's platform-package entries are wrong for this checkout (empty = fine). A matching lock key is
  * wrong when it is a versionless placeholder (`{ "optional": true }`, which crashes every npm ci once that version is
  * on npm), its version is not the platform package.json's, its `integrity` is not a sha512 SRI string, or its
- * `resolved` is not a tarball under https://registry.npmjs.org/<name>/-/ (Aegis F2.3: a version alone would pass an
- * entry resolved elsewhere); a published platform package with no lock entry is wrong too. `integrityOf(name,
+ * `resolved` is not exactly https://registry.npmjs.org/<name>/-/<basename>-<version>.tgz (Aegis F2.3: a version alone
+ * would pass an entry resolved elsewhere; the re-review: a prefix would pass another tarball of the package); a published platform package with no lock entry is wrong too. `integrityOf(name,
  * version)` (optional; npmIntegrity in publish-gnomon's lock-check and the CLI check) is the registry's dist.integrity:
  * an entry whose integrity differs is wrong, and an error asking is a problem (fail closed). `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
  * With `ifPublished`, a platform package whose version is NOT on npm yet is skipped (between the version bump and the
@@ -129,8 +132,9 @@ export function platformLockProblems({ lock, platforms, root = REPO, hasVersion 
         problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
         continue;
       }
-      const registry = `https://registry.npmjs.org/${p.name}/-/`;
-      if (typeof entry.resolved !== 'string' || !entry.resolved.startsWith(registry)) problems.push(`package-lock.json ${key} resolved is ${entry.resolved ?? '(missing)'}, not a tarball under ${registry}`);
+      // pinned exactly (Aegis re-review): a prefix would pass another tarball under the package's folder
+      const want = platformTarballUrl(p.name, p.version);
+      if (entry.resolved !== want) problems.push(`package-lock.json ${key} resolved is ${entry.resolved ?? '(missing)'}, not ${want}`);
       if (typeof entry.integrity !== 'string' || !/^sha512-/.test(entry.integrity)) {
         problems.push(`package-lock.json ${key} integrity is ${entry.integrity ?? '(missing)'}, not a sha512 SRI string`);
         continue;

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems } from '../../../scripts/gate-gnomon-publish.mjs';
+import { compiledReleasePins, extractPacked, GATE_AUDIT_MODES, GATED_RECORD, gateProblems, gateRelease, MODS_ROOT_FILES, packedLauncherProblems, packedModsProblems, packPackage, parseGateArgs, platformPackageProblems, publishedProblems, readJsString } from '../../../scripts/gate-gnomon-publish.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import { sri512 } from '../../../scripts/fetch-paradigm.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
@@ -174,19 +174,37 @@ describe('Aegis F2.2: the gate gates the one tarball it packs, and records it fo
     stageExtras();
     const out = path.join(root, 'gated');
     let audited: { gnomon: string | null; platforms: string[] } | null = null;
+    let auditedBytes: Buffer | null = null;
+    let auditedMode = 0;
     let asked: { version: string } | null = null;
-    const { problems, gated } = await gateRelease(root, { pack: fixturePack, out, published: async (g: { version: string }) => ((asked = g), []), auditShipped: (_r: string, t: { gnomon: string | null; platforms: string[] }) => ((audited = t), []) });
+    const { problems, gated, bytes } = await gateRelease(root, {
+      pack: fixturePack,
+      out,
+      published: async (g: { version: string }) => ((asked = g), []),
+      auditShipped: (_r: string, t: { gnomon: string | null; platforms: string[] }) => {
+        audited = t;
+        auditedBytes = fs.readFileSync(t.gnomon!);
+        auditedMode = fs.statSync(t.gnomon!).mode & 0o777;
+        return [];
+      },
+    });
     expect(problems.filter((p: string) => p.startsWith('@a-company/gnomon:') || p.startsWith('@a-company/gnomon tarball'))).toEqual([]);
     // the fixture zips are unsigned, so the gate refuses, and a refused gate writes no record
     expect(problems.some((p: string) => p.startsWith('@a-company/gnomon-darwin-arm64:'))).toBe(true);
     expect(fs.existsSync(path.join(out, GATED_RECORD))).toBe(false);
     expect(gated.packages.map((p: { name: string }) => p.name)).toEqual(['@a-company/gnomon-darwin-arm64', '@a-company/gnomon']);
-    for (const p of gated.packages as Array<{ file: string; integrity: string; version: string }>) {
+    for (const p of gated.packages as Array<{ name: string; file: string; integrity: string; version: string }>) {
       expect(p.version).toBe(RELEASE);
       expect(sri512(fs.readFileSync(path.join(out, p.file)))).toBe(p.integrity);
+      // Aegis re-review N1: the bytes handed back are the bytes the record's integrity is of
+      expect(sri512(bytes[p.name])).toBe(p.integrity);
     }
-    // the installed audit gets the very tarballs the record names
-    expect(path.relative(out, audited!.gnomon!)).toBe(gated.packages[1].file);
+    // the installed audit gets a private 0400 copy of those very bytes, outside the in-repo staging folder, removed after
+    expect(path.basename(audited!.gnomon!)).toBe(path.basename(gated.packages[1].file));
+    expect(sri512(auditedBytes!)).toBe(gated.packages[1].integrity);
+    expect(auditedMode).toBe(0o400);
+    expect(audited!.gnomon!.startsWith(out)).toBe(false);
+    expect(fs.existsSync(audited!.gnomon!)).toBe(false);
     expect(gated.platformZips.arm64).toBe(sha(path.join(root, 'packages', 'gnomon-darwin-arm64', 'Gnomon.app.zip')));
     expect(gated.appZipPins.arm64).toBe(gated.platformZips.arm64);
     // the published-package check is asked about the very record
@@ -211,6 +229,81 @@ describe('Aegis F2.2: the gate gates the one tarball it packs, and records it fo
     } finally {
       stageExtras();
     }
+  });
+
+  it('Aegis re-review N3: a root entry of gnomon-mods/ that is not a mod folder is refused; .purpose only as the source', () => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-modsroot-')));
+    try {
+      const src = path.join(d, 'src');
+      const mods = path.join(d, 'packed', 'gnomon-mods');
+      fs.mkdirSync(path.join(src, 'a'), { recursive: true });
+      fs.mkdirSync(path.join(mods, 'a'), { recursive: true });
+      fs.writeFileSync(path.join(src, '.purpose'), 'purpose\n');
+      fs.writeFileSync(path.join(mods, '.purpose'), 'purpose\n');
+      expect([...MODS_ROOT_FILES]).toEqual(['.purpose']);
+      expect(packedModsProblems(path.join(d, 'packed'), src, null)).toEqual([]);
+      fs.writeFileSync(path.join(mods, 'evil.mjs'), 'export {};\n');
+      fs.writeFileSync(path.join(mods, '.purpose'), 'changed\n');
+      expect(packedModsProblems(path.join(d, 'packed'), src, null)).toEqual([
+        '@a-company/gnomon tarball: gnomon-mods/.purpose differs from packages/gnomon-mods/.purpose',
+        '@a-company/gnomon tarball: gnomon-mods/evil.mjs is not a first-party mod folder (only .purpose may sit beside the mods)',
+      ]);
+      // a .purpose the source does not have is refused too
+      fs.rmSync(path.join(src, '.purpose'));
+      fs.rmSync(path.join(mods, 'evil.mjs'));
+      expect(packedModsProblems(path.join(d, 'packed'), src, null)).toEqual(['@a-company/gnomon tarball: gnomon-mods/.purpose differs from packages/gnomon-mods/.purpose']);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('Aegis re-review N2: a published dist is read as data, never imported', { timeout: 60_000 }, async () => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-static-')));
+    try {
+      // the release dist built above, as the registry would serve it, with code that runs if anything imports it
+      const pkg = path.join(d, 'pkg');
+      fs.cpSync(path.join(root, 'packages', 'gnomon'), pkg, { recursive: true });
+      const index = path.join(pkg, 'dist', 'index.js');
+      const marker = path.join(d, 'ran');
+      fs.writeFileSync(index, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'x');\n${fs.readFileSync(index, 'utf8')}`);
+      const zipSha = sha(path.join(root, 'packages', 'gnomon-darwin-arm64', 'Gnomon.app.zip'));
+      const pins = await compiledReleasePins(path.join(pkg, 'dist'));
+      expect(pins.mode).toBe('release');
+      expect(pins.manifest.release).toBe(RELEASE);
+      expect(pins.manifest.appZips).toEqual([{ arch: 'arm64', sha256: zipSha }]);
+      const g = { version: RELEASE, appZipPins: { arm64: zipSha }, platformZips: { arm64: zipSha } };
+      expect(await publishedProblems(g, { hasVersion: (n: string) => n === '@a-company/gnomon', fetch: () => pkg })).toEqual([]);
+      expect(fs.existsSync(marker)).toBe(false);
+      // a dev dist, and shapes it cannot read, fail closed
+      expect((await compiledReleasePins(path.join(PKG_ROOT, 'dist'))).mode).toBe('dev');
+      const odd = path.join(d, 'odd');
+      fs.mkdirSync(odd);
+      for (const [src, why] of [
+        ['', /no loadedReleasePins/],
+        ['function loadedReleasePins() {\n  loaded ??= releasePinsFromCompiled(\n    true,\n    true ? `{}` : null\n  );\n}', /not a string literal/],
+        ["function loadedReleasePins() {\n  loaded ??= releasePinsFromCompiled(true, true ? '{\"a\":1}' : null);\n}\nfunction loadedReleasePins() {}", /more than one/],
+        ["function loadedReleasePins() {\n  loaded ??= releasePinsFromCompiled(true, true ? '{\"a\":1}' : null);\n}", /the compiled manifest is invalid/],
+        ["function loadedReleasePins() {\n  loaded ??= releasePinsFromCompiled(true, true ? '{}' : other);\n}", /an unexpected releasePinsFromCompiled call/],
+      ] as Array<[string, RegExp]>) {
+        fs.writeFileSync(path.join(odd, 'index.js'), src);
+        const r = await compiledReleasePins(odd);
+        expect(r.mode, src).toBe('unreadable');
+        expect(r.why, src).toMatch(why);
+      }
+      const bad: string[] = await publishedProblems(g, { hasVersion: (n: string) => n === '@a-company/gnomon', fetch: () => path.dirname(odd) });
+      expect(bad.join('\n')).toMatch(/is already on npm, and its dist does not read as a release to compare with/);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('readJsString decodes the escapes esbuild emits and refuses the rest', () => {
+    expect(readJsString(`x = 'a\\\\b\\'c\\"d\\n\\x41\\u0042\\u{1F600}' ;`, 4)).toEqual({ value: 'a\\b\'c"d\nAB\u{1F600}', end: 37 });
+    expect(readJsString(`"q'q"`, 0).value).toBe("q'q");
+    expect(() => readJsString('`t`', 0)).toThrow(/not a string literal/);
+    expect(() => readJsString("'a\\qb'", 0)).toThrow(/unsupported escape/);
+    expect(() => readJsString("'a\nb'", 0)).toThrow(/line break/);
+    expect(() => readJsString("'abc", 0)).toThrow(/unterminated/);
   });
 
   it('packedModsProblems: presence only when the dist did not load as a release; a dist without the predicate is refused', () => {
