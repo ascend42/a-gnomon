@@ -25,6 +25,8 @@ on:
       - 'tsconfig.base.json'
       - '.github/**'
   pull_request:
+    # labeled: adding the ci:browser label re-runs the workflow with the board and probe jobs on.
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'packages/gnomon*/**'
       - 'packages/gnomon/launcher/**'
@@ -35,6 +37,8 @@ on:
       - 'package-lock.json'
       - 'tsconfig.base.json'
       - '.github/**'
+  # Before a release, run everything by hand: board Chrome shards, probes and the native jobs.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,11 +47,13 @@ concurrency:
   group: gnomon-${{ github.ref }}
   cancel-in-progress: true
 
-# T-2026-11-30-003 (TD-2026-11-30-757): the real-Chrome board jobs and the P09/P12 probes run only when a GUI, board or
-# CSP path changed, and always on a push to main. The native jobs run only when a native source changed (and always on
-# main). There is NO nightly. A path-filtered job is SKIPPED, never left pending: a skipped job reports success, so
+# Founder 2026-12-09 (TD-2026-12-09-462, TD-2026-12-09-916): the real-Chrome board jobs and the P09/P12 probes run only
+# when a GUI, board, CSP or probe path changed, when the PR carries the `ci:browser` label, or on a manual run
+# (workflow_dispatch, before a release). A push to main no longer forces them. The native jobs run when a native source
+# changed, always on main, and on a manual run. There are NO scheduled runs, and no Windows or Linux legs unless the
+# repo variable GNOMON_FULL_MATRIX is 'true'. A path-filtered job is SKIPPED, never left pending: a skipped job reports success, so
 # no check waits forever if one is ever made required. Security, attack, sandbox, pin, contract-id, replay and honesty
-# tests live in `test` and run on all three OSes on every PR this workflow triggers on.
+# tests live in `test` and run on macOS on every PR this workflow triggers on.
 #
 # macOS runners (T-2026-11-30-003 follow-up): a run asks for at most FOUR macOS jobs, all at once: test (which also
 # carries the e2e steps and, when native changed, the native macOS steps), probes, and two board shards. The free plan
@@ -66,8 +72,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      browser: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.browser }}
-      native: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || steps.f.outputs.native }}
+      browser: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci:browser')) && 'true' || steps.f.outputs.browser }}
+      native: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'true' || steps.f.outputs.native }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,6 +87,8 @@ jobs:
       # web surface it re-hashes).
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         id: f
+        # a manual run turns every optional job on, so there is nothing to compare
+        if: github.event_name != 'workflow_dispatch'
         with:
           filters: |
             browser:

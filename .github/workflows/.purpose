@@ -24,7 +24,10 @@ components:
       gnomon-contracts files the board chunk carries, src/kernel/web, the
       probe harness, P09, P12, the lock, this workflow) and `native` (helper,
       voice I/O, wrapper, the kernel CLI and web surface the wrapper test
-      drives); both are forced on for a push to main. No nightly. Job `test`:
+      drives). `browser` is on when its paths changed, with the PR label
+      `ci:browser`, or on a manual run (workflow_dispatch, before a release);
+      `native` is on when its paths changed, always on main, and on a manual
+      run (founder 2026-12-09). No scheduled runs. Job `test`:
       macos-15 only by default (founder 2026-12-09: faster iteration; repo variable
       GNOMON_FULL_MATRIX=true restores windows-latest and ubuntu-latest, the Windows
       probes leg and the native job) on Node 24, fail-fast off,
