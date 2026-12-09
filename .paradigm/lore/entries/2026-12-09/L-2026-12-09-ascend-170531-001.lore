@@ -1,0 +1,37 @@
+id: L-2026-12-09-ascend-170531-001
+type: agent-session
+timestamp: '2026-12-09T17:05:31.120Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Aegis re-review closed every finding; lows N1-N3 fixed: publish the gated bytes, read published pins as data'
+summary: 'Aegis''s re-review closed F1-F3 with no new high or critical finding and raised N1-N3. Fixed in 402d42b4: the gate reads each tarball once and keeps the bytes; publish-gnomon runs the gate in-process, publishes a private 0400 copy of those exact bytes from a fresh 0700 temp folder, and refuses if npm''s --json integrity differs (before the staged version is approved); published counterparts are read as data, never imported, so registry code never runs on the signing Mac; gnomon-mods refuses stray root files except an identical .purpose; the lock''s resolved URL is pinned exactly; pin-tables covers src/index.ts; ^web-loopback-origin wording corrected. Also fixed in 0b79cea2: an @symbol line had shifted the G-WEB-06 pinned CSP block in rules.ts, so rules.ts is back to its exact pre-split bytes. Reindex: 372 symbols; doctor 0 errors; integrity issues are inherited from a-paradigm (T-2026-12-09-002).'
+symbols_touched:
+  - '#gate-gnomon-publish'
+  - '#publish-gnomon'
+  - '#release-publish'
+  - ^web-loopback-origin
+  - '#web-endpoint'
+commit: 402d42b4
+learnings:
+  - npm 12 --json holds a web-login URL until its final JSON, so run npm login before publish:gnomon.
+  - Byte- and line-pinned security files (rules.ts G-WEB-06) must not get even comment edits; put @symbol tags in a sibling file.
+verification:
+  status: pass
+  details:
+    targeted_tests: 81/81 on the branch
+    rules_ts: byte-identical to pre-split
+    doctor: 0 errors
+tags:
+  - gnomon-split
+  - aegis
+linked_lore:
+  - L-2026-12-09-ascend-164804-001
+linked_tasks:
+  - T-2026-12-09-001
+  - T-2026-12-09-002
+git_context:
+  ref: 402d42b46692ccf3068c52e52407a0547912f16e
+  branch: feat/standalone
+  dirty: true
