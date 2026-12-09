@@ -5,7 +5,10 @@
  * but only for a platform version already on npm (between a version bump and the publish the placeholder is
  * legitimate); a registry error fails.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
+import { PKG_ROOT } from './helpers.js';
 // @ts-expect-error untyped repo script
 import { checkPlatformLock, platformPlaceholders } from '../../../scripts/refresh-platform-lock.mjs';
 // @ts-expect-error untyped repo script
@@ -110,5 +113,16 @@ describe('refresh-platform-lock', () => {
       expect(checkPlatformLock({ hasVersion: () => false })).toEqual([]);
       expect(checkPlatformLock({ lock: stale, hasVersion: published }).length).toBeGreaterThan(0);
     });
+  });
+
+  it('Aegis F2.4: CI runs the lock check before npm ci (a placeholder crashes the install), with no install needed', () => {
+    const wf = readFileSync(path.join(PKG_ROOT, '..', '..', '.github', 'workflows', 'gnomon.yml'), 'utf8');
+    const test = wf.slice(wf.indexOf('\n  test:\n'));
+    const check = test.indexOf('run: node scripts/refresh-platform-lock.mjs --check --if-published');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(test.indexOf('uses: ./.github/actions/install-deps'));
+    expect(test.indexOf('uses: actions/setup-node@v4')).toBeLessThan(check);
+    const imports = (f: string): string[] => [...readFileSync(path.join(PKG_ROOT, '..', '..', 'scripts', f), 'utf8').matchAll(/^import [^\n]* from '([^']+)';$/gm)].map((m) => m[1]);
+    for (const f of ['refresh-platform-lock.mjs', 'release.mjs']) for (const spec of imports(f)) expect(spec === './release.mjs' || spec.startsWith('node:'), `${f} imports ${spec}`).toBe(true);
   });
 });

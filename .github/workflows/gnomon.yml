@@ -135,6 +135,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: 'npm'
 
+      # Before the install (Aegis F2.4): a lock holding the platform placeholder makes npm ci crash ("Invalid
+      # Version:"), so the check must name that failure first. It needs no install: refresh-platform-lock.mjs and
+      # scripts/release.mjs import node: built-ins only, and the registry is asked with npm view.
+      - name: Platform lock check (published platform package must be locked with integrity; T-2026-12-03-004)
+        if: runner.os == 'Linux'
+        run: node scripts/refresh-platform-lock.mjs --check --if-published
+
       - name: Install dependencies
         uses: ./.github/actions/install-deps
 
@@ -146,10 +153,6 @@ jobs:
 
       # Built ONCE here: test:gnomon:ci is test:gnomon without its own rebuild (T-2026-11-30-003). The G-KRN-02 dist
       # scan fails loudly (never skips) when dist/ is missing.
-      - name: Platform lock check (published platform package must be locked with integrity; T-2026-12-03-004)
-        if: runner.os == 'Linux'
-        run: node scripts/refresh-platform-lock.mjs --check --if-published
-
       - name: Build (@a-company/gnomon-contracts, @a-company/gnomon)
         run: npm run build:gnomon
 
