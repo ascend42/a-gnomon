@@ -1,0 +1,63 @@
+{
+  "name": "a-gnomon",
+  "version": "8.2.5",
+  "description": "Gnomon: the local agent kernel and desk for Claude Code sessions, from the makers of Paradigm",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "!packages/gnomon-darwin-*"
+  ],
+  "scripts": {
+    "setup": "npm install && npm run build",
+    "build": "npm run build:gnomon",
+    "build:gnomon": "npm run build --workspace=@a-company/gnomon-contracts && npm run build --workspace=@a-company/gnomon-mod-sdk && npm run build --workspace=@a-company/gnomon-voice && npm run build --workspace=@a-company/gnomon-local && npm run build --workspace=@a-company/gnomon",
+    "gnomon:install": "node packages/gnomon/scripts/install-darwin.mjs",
+    "gnomon:sync-versions": "node scripts/sync-gnomon-versions.mjs",
+    "gnomon:check-versions": "node scripts/sync-gnomon-versions.mjs --check",
+    "gnomon:pack-roundtrip": "node packages/gnomon/scripts/pack-roundtrip.mjs",
+    "gnomon:gate-publish": "node scripts/gate-gnomon-publish.mjs",
+    "publish:gnomon": "node scripts/publish-gnomon.mjs",
+    "clean": "rm -rf packages/*/dist",
+    "typecheck": "tsc --noEmit -p packages/gnomon",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test:gnomon",
+    "test:gnomon": "npm run build:gnomon && npm run test:gnomon:ci",
+    "test:gnomon:ci": "npm run test --workspace=@a-company/gnomon-contracts && npm run test --workspace=@a-company/gnomon-mod-sdk && npm run test --workspace=@a-company/gnomon-local && npm run test --workspace=@a-company/gnomon-gui && npm run test --workspace=@a-company/gnomon",
+    "test:browser": "node scripts/test-browser.mjs",
+    "test:perf": "npm run test:perf --workspace=@a-company/gnomon"
+  },
+  "keywords": [
+    "claude-code",
+    "agents",
+    "developer-tools",
+    "paradigm"
+  ],
+  "author": "ascend42",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ascend42/a-gnomon/issues"
+  },
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.2.0",
+    "tsup": "^9.0.0"
+  },
+  "dependencies": {
+    "minimatch": "^11.0.10"
+  },
+  "overrides": {
+    "@excalidraw/excalidraw": {
+      "nanoid": "3.3.20",
+      "lodash-es": "4.18.1",
+      "katex": "0.19.1"
+    }
+  }
+}
