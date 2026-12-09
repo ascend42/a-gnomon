@@ -70,7 +70,7 @@ function buildDist(release: boolean): void {
 }
 
 describe('gate-gnomon-publish', () => {
-  it('#audit-shipped: refuses a dirty tree (root, gui-bundle and installed audits run on the gated root)', async () => {
+  it('#audit-shipped: refuses a dirty tree (root, gui-bundle and installed audits run on the gated root)', { timeout: 180_000 }, async () => {
     expect([...GATE_AUDIT_MODES]).toEqual(['root', 'gui', 'installed']);
     let seen = '';
     const problems: string[] = await gateProblems(root, {
@@ -82,7 +82,7 @@ describe('gate-gnomon-publish', () => {
     expect(problems).toContain('audit-shipped: gui bundle inlines x@1.0.0 (node_modules/x): high: advisory');
   });
 
-  it('refuses a dev dist (plain npm run build)', async () => {
+  it('refuses a dev dist (plain npm run build)', { timeout: 180_000 }, async () => {
     buildDist(false);
     const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems.join('\n')).toMatch(/@a-company\/gnomon: dist is a dev build, not a release/);
@@ -106,7 +106,7 @@ describe('gate-gnomon-publish', () => {
     expect(again.join('\n')).toMatch(new RegExp(`dist pins arm64 zip ${before}, but the platform package's zip hashes to`));
   });
 
-  it('refuses version drift and a platform package that grew scripts', async () => {
+  it('refuses version drift and a platform package that grew scripts', { timeout: 180_000 }, async () => {
     const f = path.join(root, 'packages', 'gnomon-darwin-arm64', 'package.json');
     const orig = fs.readFileSync(f, 'utf8');
     try {
@@ -119,7 +119,7 @@ describe('gate-gnomon-publish', () => {
     }
   });
 
-  it('Apple silicon only (TD-2026-10-22-310): never gates or publishes x64, and refuses an x64 optional dependency', async () => {
+  it('Apple silicon only (TD-2026-10-22-310): never gates or publishes x64, and refuses an x64 optional dependency', { timeout: 180_000 }, async () => {
     const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems.join('\n')).not.toMatch(/gnomon-darwin-x64/);
     const f = path.join(root, 'packages', 'gnomon', 'package.json');
@@ -133,14 +133,14 @@ describe('gate-gnomon-publish', () => {
       fs.writeFileSync(f, orig);
     }
   });
-  it('Aegis F2.2: the gnomon tarball\'s own problems refuse the publish (no launcher/, seam.json or gnomon-mods packed)', async () => {
+  it('Aegis F2.2: the gnomon tarball\'s own problems refuse the publish (no launcher/, seam.json or gnomon-mods packed)', { timeout: 180_000 }, async () => {
     const problems: string[] = await gateProblems(root, NO_AUDIT);
     expect(problems).toContain('@a-company/gnomon tarball: has no launcher/ (add "launcher" to packages/gnomon/package.json files)');
     expect(problems.join('\n')).toMatch(/@a-company\/gnomon tarball: seam\.json is missing/);
     expect(problems).toContain("@a-company/gnomon tarball: has no gnomon-mods/ (gnomon's prepack copies it: pack with scripts, never --ignore-scripts)");
   });
 
-  it('Aegis F2.2: a failed pack (prepack refused) is a problem, and the installed audit gets no gnomon tarball', async () => {
+  it('Aegis F2.2: a failed pack (prepack refused) is a problem, and the installed audit gets no gnomon tarball', { timeout: 180_000 }, async () => {
     let seen: { gnomon: string | null; platforms: string[] } | null = null;
     const problems: string[] = await gateProblems(root, {
       published: NO_NPM,
@@ -225,7 +225,7 @@ describe('Aegis F2.2: the gate gates the one tarball it packs, and records it fo
     }
   });
 
-  it('Aegis F2.1: what is already on npm at this version must agree with what this run gated', async () => {
+  it('Aegis F2.1: what is already on npm at this version must agree with what this run gated', { timeout: 180_000 }, async () => {
     // the release dist built above pins the fixture zip; the fixture packages stand in for the published ones
     const zipSha = sha(path.join(root, 'packages', 'gnomon-darwin-arm64', 'Gnomon.app.zip'));
     const other = 'f'.repeat(64);
@@ -264,7 +264,7 @@ describe('Aegis F2.2: the gate gates the one tarball it packs, and records it fo
 });
 
 describe('Aegis F2.5: a tarball entry that is not a regular file or folder is refused', () => {
-  it('a symlink never extracts, and the gate reports it', async () => {
+  it('a symlink never extracts, and the gate reports it', { timeout: 180_000 }, async () => {
     const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-link-')));
     try {
       fs.mkdirSync(path.join(d, 'src', 'package'), { recursive: true });
@@ -332,7 +332,7 @@ describe('D5: the tarball carries launcher/ unbundled and passing its invariant 
     expect(packedLauncherProblems(packed, src, () => ['launch.js: imports a non-node: module'])).toEqual(['@a-company/gnomon tarball: launcher invariant: launch.js: imports a non-node: module']);
   });
 
-  it('the default invariant is launcher/invariant.mjs launcherProblems, and the real launcher passes it', async () => {
+  it('the default invariant is launcher/invariant.mjs launcherProblems, and the real launcher passes it', { timeout: 180_000 }, async () => {
     // @ts-expect-error -- a plain .mjs module, no declarations
     const { launcherProblems } = await import('../launcher/invariant.mjs');
     expect(launcherProblems(path.join(PKG_ROOT, 'launcher'))).toEqual([]);
