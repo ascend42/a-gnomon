@@ -1,6 +1,6 @@
 {
   "name": "a-gnomon",
-  "version": "8.2.5",
+  "version": "8.2.6",
   "description": "Gnomon: the local agent kernel and desk for Claude Code sessions, from the makers of Paradigm",
   "private": true,
   "workspaces": [

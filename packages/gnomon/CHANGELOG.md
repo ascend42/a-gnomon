@@ -1,8 +1,26 @@
 # Changelog — @a-company/gnomon
 
-Gnomon changes on `feat/gnomon` before they reach a Paradigm release. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Since 8.2.6 Gnomon is released from [ascend42/a-gnomon](https://github.com/ascend42/a-gnomon); earlier history was recorded on a-paradigm's `feat/gnomon` without version headings (the "Earlier" section below).
 
-## [Unreleased]
+## [8.2.6] — 2026-12-09
+
+The first Gnomon release from its own repository. No change to the kernel's behaviour, the GUI, the wire format or `clientApiId`; the GUI bundle hash is unchanged.
+
+### Changed
+
+- **Gnomon has its own repository (the Gnomon split; cut plan v2, TD-2026-12-08-146, TD-2026-12-08-282).** Gnomon moved from ascend42/a-paradigm to ascend42/a-gnomon with its full history (1,751 commits; old hashes in `.paradigm/history/a-paradigm-commit-map.tsv`). `repository`, `bugs` and `homepage` in every package point to a-gnomon. Gnomon keeps its own version numbers from 8.2.5 (ruling D6).
+- **The launcher and app installer move into `@a-company/gnomon` (ruling D5; `#gnomon-launcher`, `#gnomon-app-installer`).** New `launcher/launch.js` and `launcher/gnomon-app.js` (Node built-ins only, unbundled) ship in the package, with `exports` `./launcher` and `./seam.json`. They are the old paradigm shim and installer, with behaviour unchanged: the zip pin from the build stamp, `codesign --strict --deep -R` with team SW4BMQ8PNL, a scrubbed environment for every child, the same lock and install folder, no postinstall and no sudo. An app installed by an older Paradigm is upgraded in place, and an older Paradigm still installs this release (compatibility C1). `launch(argv)` and `LAUNCHER_API = 'gnomon-launcher:v1'` are what Paradigm's `gnomon` command will call from its next release. `launcher/invariant.mjs` (`launcherProblems`) pins the launcher's imports, process access, test seam values, the codesign call and every verifier call site (Aegis step 8, TD-2026-12-09-031). Reinstall hints now name both the global and the in-project install.
+- **`seam.json`** publishes the repoId rule (pattern, flags, fallback and vectors) that Paradigm's scoped learning checks against; a test keeps it equal to the kernel.
+
+### Fixed
+
+- **Publishing no longer stops before the lock repair when npm holds the new version for approval (T-2026-12-03-004).** `publish:gnomon` waits up to 15 minutes with the npmjs.com approval link, then exits 3 naming `npm run publish:gnomon -- --finish`, which only verifies and repairs the platform lock. The lock check now requires the registry URL and sha512 integrity, and runs before `npm ci` in CI.
+
+### Security
+
+- **The publish gate checks exactly the bytes that are published (Aegis F2, N1).** Each package is packed once with its scripts on, that tarball is gated (release dist, launcher, `seam.json`, first-party mod hashes, the installed audit), and the same bytes are published from a private copy; npm's reported integrity must match. A package already on npm is compared with its counterpart before the other is published, and registry code is read as data, never run. The gate also requires the build stamp's `release.appZips` to match the compiled pins and the platform zip, and runs the launcher's test files.
+
+## Earlier (8.0 to 8.2.5, recorded on a-paradigm `feat/gnomon` without version headings)
 
 ### Changed
 
