@@ -18,10 +18,14 @@
  * tarball `npm pack` wrote must equal it too. On a cache hit the cached tarball is hashed again. Either way every file
  * the bundle manifest lists is then checked against the manifest's sha256 and size. Extraction is done here (no
  * system tar): regular files and folders only, every path under `package/`, no `..`, no links.
+ * Aegis F3.1: an already-extracted cache tree is never trusted on its own (its manifest.json could have been edited
+ * together with the files it lists). Every run compares the whole tree, byte for byte, with the verified tarball's
+ * entries (treeMatchesTarball: every file present and equal, nothing extra, no links), and re-extracts from the
+ * tarball into a fresh folder when anything differs.
  *
  * Output: the bundle folder on stdout (the last line). With GITHUB_OUTPUT set it also writes `bundle=`, `version=`
- * and `package=` there. Tests find the pinned bundle with the same layout (bundleDirFor below), or take
- * GNOMON_PARADIGM_BUNDLE when it is set (the weekly `latest` job).
+ * and `package=` there. Tests call fetchParadigm({ offline: true }) for the pinned bundle (verified against the cached
+ * tarball, never downloaded), or take GNOMON_PARADIGM_BUNDLE when it is set (the weekly `latest` job).
  *
  * Cache: <repo>/.cache/paradigm/<version>/ (ignored by git: `.cache/` in .gitignore).
  */
@@ -74,8 +78,11 @@ export function registryDist(spec) {
   return { version, integrity };
 }
 
-/** Untar a gzipped npm tarball into dest. Regular files and folders only, all under `package/`. */
-export function extractTarball(tgz, dest) {
+/**
+ * The entries of a gzipped npm tarball: [{ parts (path segments, the first is `package`), type ('0' file, '5'
+ * folder), body, exec }]. Regular files and folders only, all under `package/`; anything else throws.
+ */
+export function tarballEntries(tgz) {
   const tar = gunzipSync(tgz);
   const str = (b, s, n) => {
     const raw = b.subarray(s, s + n);
@@ -85,7 +92,7 @@ export function extractTarball(tgz, dest) {
   const oct = (b, s, n) => parseInt(str(b, s, n).trim() || '0', 8);
   let off = 0;
   let paxPath = null;
-  let files = 0;
+  const entries = [];
   while (off + 512 <= tar.length) {
     const h = tar.subarray(off, off + 512);
     if (h.every((x) => x === 0)) break;
@@ -106,18 +113,60 @@ export function extractTarball(tgz, dest) {
     paxPath = null;
     const parts = name.split('/').filter((p) => p !== '' && p !== '.');
     if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.includes('\\') || parts[0] !== 'package' || parts.includes('..')) throw new Error(`tarball entry outside package/: ${JSON.stringify(name)}`);
-    const out = path.join(dest, ...parts);
-    if (type === '5') {
+    if (type !== '0' && type !== '5') throw new Error(`tarball entry ${JSON.stringify(name)} has type ${JSON.stringify(type)}: only files and folders are allowed`);
+    entries.push({ parts, type, body, exec: (oct(h, 100, 8) & 0o111) !== 0 });
+  }
+  if (!entries.some((e) => e.type === '0')) throw new Error('tarball has no files');
+  return entries;
+}
+
+/** Untar a gzipped npm tarball into dest. Regular files and folders only, all under `package/`. */
+export function extractTarball(tgz, dest) {
+  for (const e of tarballEntries(tgz)) {
+    const out = path.join(dest, ...e.parts);
+    if (e.type === '5') {
       fs.mkdirSync(out, { recursive: true });
-    } else if (type === '0') {
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, body, { mode: (oct(h, 100, 8) & 0o111 ? 0o755 : 0o644) });
-      files++;
     } else {
-      throw new Error(`tarball entry ${JSON.stringify(name)} has type ${JSON.stringify(type)}: only files and folders are allowed`);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, e.body, { mode: e.exec ? 0o755 : 0o644 });
     }
   }
-  if (files === 0) throw new Error('tarball has no files');
+}
+
+/**
+ * Why the extracted tree `pkgDir` (a `package/` folder) is not exactly the tarball's `entries`, or null when it is:
+ * every file entry present as a regular file with the same bytes, and no file, link or other node the tarball does
+ * not hold (Aegis F3.1: the cache tree is checked against the verified tarball, never trusted on its own).
+ */
+export function treeMatchesTarball(entries, pkgDir) {
+  const want = new Map();
+  for (const e of entries) if (e.type === '0') want.set(e.parts.slice(1).join('/'), e.body);
+  const seen = new Set();
+  const walk = (rel) => {
+    const abs = path.join(pkgDir, ...rel.split('/').filter(Boolean));
+    let names;
+    try {
+      names = fs.readdirSync(abs);
+    } catch (e) {
+      return `cannot read ${rel || 'package/'} (${e instanceof Error ? e.message : String(e)})`;
+    }
+    for (const n of names) {
+      const r = rel ? `${rel}/${n}` : n;
+      const st = fs.lstatSync(path.join(abs, n));
+      if (st.isDirectory()) {
+        const why = walk(r);
+        if (why) return why;
+      } else if (!st.isFile()) return `${r} is not a regular file`;
+      else if (!want.has(r)) return `${r} is not in the tarball`;
+      else if (!fs.readFileSync(path.join(abs, n)).equals(want.get(r))) return `${r} differs from the tarball`;
+      else seen.add(r);
+    }
+    return null;
+  };
+  const why = walk('');
+  if (why) return why;
+  for (const r of want.keys()) if (!seen.has(r)) return `${r} is missing`;
+  return null;
 }
 
 /** Every file the bundle manifest names must be present with its sha256 and size. Returns the manifest. */
@@ -187,11 +236,10 @@ export function fetchParadigm(o = {}) {
     }
   }
 
-  let bundle = bundleDirFor(want.version);
-  try {
-    verifyBundle(bundle);
-  } catch {
-    // (re)extract from the verified tarball into a sibling, then swap it in
+  // Aegis F3.1: the extracted tree must be the verified tarball, byte for byte; otherwise re-extract it from the
+  // tarball into a fresh sibling and swap it in (a matching tree is left alone: concurrent readers keep their files)
+  const entries = tarballEntries(fs.readFileSync(tgzPath));
+  if (treeMatchesTarball(entries, pkgDir) !== null) {
     const tmp = path.join(dir, `.x-${randomBytes(6).toString('hex')}`);
     fs.mkdirSync(tmp, { recursive: true });
     try {
@@ -204,9 +252,11 @@ export function fetchParadigm(o = {}) {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-    bundle = bundleDirFor(want.version);
-    verifyBundle(bundle);
+    const still = treeMatchesTarball(entries, pkgDir);
+    if (still !== null) throw new Error(`${path.relative(REPO_ROOT, pkgDir)} does not match the verified tarball after re-extracting it: ${still}`);
   }
+  const bundle = bundleDirFor(want.version);
+  verifyBundle(bundle);
   return { version: want.version, integrity: want.integrity, packageDir: pkgDir, bundleDir: bundle };
 }
 

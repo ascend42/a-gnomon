@@ -9,7 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BUNDLE_SCHEMA, PIN_FILE, extractTarball, readPin, sri512, verifyBundle } from '../../../scripts/fetch-paradigm.mjs';
+import { BUNDLE_SCHEMA, CACHE_ROOT, PIN_FILE, PIN_SCHEMA, cacheDirFor, extractTarball, fetchParadigm, readPin, sri512, tarballEntries, treeMatchesTarball, verifyBundle } from '../../../scripts/fetch-paradigm.mjs';
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -103,5 +103,66 @@ describe('fetch-paradigm: the bundle manifest check', () => {
     expect(() => verifyBundle(b)).toThrow(/differ/);
     expect(() => verifyBundle(tmp())).toThrow(/manifest/);
     expect(() => verifyBundle(bundle({ 'paradigm-mcp.mjs': '' }, { schema: 'paradigm-mcp-bundle:v0', entry: 'paradigm-mcp.mjs', files: [] }))).toThrow(/schema/);
+  });
+});
+
+describe('Aegis F3.1: the cached tree is checked against the verified tarball, never trusted on its own', () => {
+  const files = (mjs: string): Array<[string, string | null]> => {
+    const manifest = { schema: BUNDLE_SCHEMA, entry: 'paradigm-mcp.mjs', files: [{ relativePath: 'paradigm-mcp.mjs', sha256: createHash('sha256').update(mjs).digest('hex'), size: Buffer.byteLength(mjs) }] };
+    return [
+      ['package/package.json', '{}'],
+      ['package/dist/mcp-bundle/paradigm-mcp.mjs', mjs],
+      ['package/dist/mcp-bundle/manifest.json', JSON.stringify(manifest)],
+    ];
+  };
+
+  it('treeMatchesTarball: equal is null; a changed, extra, missing or linked file is named', () => {
+    const tgz = tarOf(files('export {}\n'));
+    const d = tmp();
+    extractTarball(tgz, d);
+    const pkg = path.join(d, 'package');
+    const entries = tarballEntries(tgz);
+    expect(treeMatchesTarball(entries, pkg)).toBeNull();
+    const mjs = path.join(pkg, 'dist', 'mcp-bundle', 'paradigm-mcp.mjs');
+    fs.writeFileSync(mjs, 'export const evil = 1\n');
+    expect(treeMatchesTarball(entries, pkg)).toBe('dist/mcp-bundle/paradigm-mcp.mjs differs from the tarball');
+    fs.writeFileSync(mjs, 'export {}\n');
+    fs.writeFileSync(path.join(pkg, 'extra.js'), '');
+    expect(treeMatchesTarball(entries, pkg)).toBe('extra.js is not in the tarball');
+    fs.rmSync(path.join(pkg, 'extra.js'));
+    fs.rmSync(path.join(pkg, 'package.json'));
+    expect(treeMatchesTarball(entries, pkg)).toBe('package.json is missing');
+    fs.symlinkSync('dist', path.join(pkg, 'package.json'));
+    expect(treeMatchesTarball(entries, pkg)).toBe('package.json is not a regular file');
+  });
+
+  it('fetchParadigm({ offline: true }) re-extracts a cache tree whose manifest and files were edited together', () => {
+    const version = `0.0.0-f31test.${process.pid}`;
+    const good = files('export const tools = [];\n');
+    good[0] = ['package/package.json', JSON.stringify({ name: '@a-company/paradigm', version })];
+    const tgz = tarOf(good);
+    const d = tmp();
+    const pinFile = path.join(d, 'pin.json');
+    fs.writeFileSync(pinFile, JSON.stringify({ schema: PIN_SCHEMA, package: '@a-company/paradigm', version, integrity: sri512(tgz) }));
+    const dir = cacheDirFor(version);
+    expect(path.dirname(dir)).toBe(CACHE_ROOT);
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(dir, `a-company-paradigm-${version}.tgz`), tgz);
+      const first = fetchParadigm({ offline: true, pinFile });
+      const mjs = path.join(first.bundleDir, 'paradigm-mcp.mjs');
+      expect(fs.readFileSync(mjs, 'utf8')).toBe('export const tools = [];\n');
+      // a consistent tamper: the file and its manifest line both changed, so verifyBundle alone would pass it
+      const evil = 'export const tools = ["evil"];\n';
+      fs.writeFileSync(mjs, evil);
+      fs.writeFileSync(path.join(first.bundleDir, 'manifest.json'), JSON.stringify({ schema: BUNDLE_SCHEMA, entry: 'paradigm-mcp.mjs', files: [{ relativePath: 'paradigm-mcp.mjs', sha256: createHash('sha256').update(evil).digest('hex'), size: Buffer.byteLength(evil) }] }));
+      expect(() => verifyBundle(first.bundleDir)).not.toThrow();
+      const again = fetchParadigm({ offline: true, pinFile });
+      expect(again.bundleDir).toBe(first.bundleDir);
+      expect(fs.readFileSync(mjs, 'utf8')).toBe('export const tools = [];\n');
+      expect(treeMatchesTarball(tarballEntries(tgz), again.packageDir)).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

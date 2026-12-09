@@ -4,7 +4,7 @@
  *     pin-mismatch until the human's request.mcp.paradigm.stage; a tampered copy is pin-mismatch (event + status).
  *   - lane e2e with the REAL single-file bundle (dist/mcp-bundle of the PUBLISHED @a-company/paradigm at the version
  *     pinned in test/fixtures/paradigm-bundle.pin.json, fetched and verified by `node scripts/fetch-paradigm.mjs` into
- *     <repo>/.cache/paradigm/<version>; GNOMON_PARADIGM_BUNDLE overrides it for the weekly `latest` job): a
+ *     <repo>/.cache/paradigm/<version>, read through fetchParadigm({ offline: true }); GNOMON_PARADIGM_BUNDLE overrides it for the weekly `latest` job): a
  *     local session lists Paradigm's narrow tools, a read op runs with no card, a mutate op raises one card; the
  *     server runs under its own profile (staged dir + per-session global dir readable, ~/.paradigm read-denied) with
  *     HOME at the per-session dir and the neutral cwd.
@@ -26,16 +26,27 @@ import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
+import { fetchParadigm } from '../../../scripts/fetch-paradigm.mjs';
 import { PKG_ROOT } from './helpers.js';
 import { waitFor } from './session-helpers.js';
 
 const HUMAN = 'p:abcdefgh/founder';
 const human = { connId: 'c1', principal: HUMAN, principalClass: 'human', credential: 'gui' };
 const CLI = path.join(PKG_ROOT, '..', 'gnomon-local', 'dist', 'cli.js');
-// Cut plan v2 4.3 (step 6f): never a sibling a-paradigm build. The layout matches scripts/fetch-paradigm.mjs bundleDirFor.
-const PIN = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'test', 'fixtures', 'paradigm-bundle.pin.json'), 'utf8')) as { version: string };
-const BUNDLE = process.env.GNOMON_PARADIGM_BUNDLE || path.join(PKG_ROOT, '..', '..', '.cache', 'paradigm', PIN.version, 'package', 'dist', 'mcp-bundle');
-const FETCH_HINT = 'run `node scripts/fetch-paradigm.mjs` (the pinned published @a-company/paradigm bundle)';
+// Cut plan v2 4.3 (step 6f): never a sibling a-paradigm build. Aegis F3.1: the pinned bundle comes from
+// fetchParadigm({ offline: true }), which checks the cached tree against the verified tarball (re-extracting it when it
+// differs) and never downloads; it is never a path built by hand and trusted as it stands.
+let fetchError = '';
+function pinnedBundle(): string {
+  try {
+    return (fetchParadigm({ offline: true }) as { bundleDir: string }).bundleDir;
+  } catch (e) {
+    fetchError = e instanceof Error ? e.message : String(e);
+    return '';
+  }
+}
+const BUNDLE = process.env.GNOMON_PARADIGM_BUNDLE || pinnedBundle();
+const FETCH_HINT = `run \`node scripts/fetch-paradigm.mjs\` (the pinned published @a-company/paradigm bundle)${fetchError ? `: ${fetchError}` : ''}`;
 const KEY = Buffer.alloc(32, 7);
 
 let roots: string[] = [];

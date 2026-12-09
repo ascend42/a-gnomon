@@ -10,14 +10,24 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fixtureProblems, liveList } from '../scripts/paradigm-tools-fixture.mjs';
-import { PKG_ROOT } from './helpers.js';
+import { fetchParadigm } from '../../../scripts/fetch-paradigm.mjs';
 
-const PIN = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'test', 'fixtures', 'paradigm-bundle.pin.json'), 'utf8')) as { version: string };
-const BUNDLE = process.env.GNOMON_PARADIGM_BUNDLE || path.join(PKG_ROOT, '..', '..', '.cache', 'paradigm', PIN.version, 'package', 'dist', 'mcp-bundle');
+// Aegis F3.1: the pinned bundle through fetchParadigm({ offline: true }) (the cached tree checked against the verified
+// tarball, never downloaded), not a hand-built cache path
+let fetchError = '';
+function pinnedBundle(): string {
+  try {
+    return (fetchParadigm({ offline: true }) as { bundleDir: string }).bundleDir;
+  } catch (e) {
+    fetchError = e instanceof Error ? e.message : String(e);
+    return '';
+  }
+}
+const BUNDLE = process.env.GNOMON_PARADIGM_BUNDLE || pinnedBundle();
 
 describe('the Paradigm tool-list fixtures match the pinned published bundle', () => {
   it('names the same tools as the staged tools/list and carries the same op-annotations', async () => {
-    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), 'run `node scripts/fetch-paradigm.mjs` (the pinned published @a-company/paradigm bundle)').toBe(true);
+    expect(fs.existsSync(path.join(BUNDLE, 'manifest.json')), `run \`node scripts/fetch-paradigm.mjs\` (the pinned published @a-company/paradigm bundle)${fetchError ? `: ${fetchError}` : ''}`).toBe(true);
     const live = await liveList(BUNDLE);
     expect(live.tools.length).toBeGreaterThan(0);
     expect(fixtureProblems(live), 'regenerate with `node packages/gnomon/scripts/paradigm-tools-fixture.mjs --write`').toEqual([]);
