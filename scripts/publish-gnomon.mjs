@@ -13,7 +13,8 @@
  *                approval (up to APPROVAL_WAIT_MS, saying so once); if it does not come, the run stops with exit 3
  *                and the one command that finishes the release: `npm run publish:gnomon -- --finish`.
  *   5. lock      scripts/refresh-platform-lock.mjs: re-resolve the platform package's versionless lock placeholder now
- *                it is on npm (it breaks every npm ci otherwise); then platformLockProblems must find nothing.
+ *                it is on npm (it breaks every npm ci otherwise); then platformLockProblems must find nothing (version,
+ *                a registry `resolved`, and an `integrity` equal to `npm view <pkg>@<v> dist.integrity`).
  *   6. lock-committed  the repaired lock must already be on main: if package-lock.json differs from HEAD
  *                (`git diff --quiet HEAD -- package-lock.json`), or from origin/main after `git fetch origin main`, stop
  *                with exit 2 and the commit instruction. Commit it to main and re-run with --finish.
@@ -30,7 +31,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { manualOnlyPackages, npmHasVersion, platformLockProblems, readLock, REPO } from './release.mjs';
+import { manualOnlyPackages, npmHasVersion, npmIntegrity, platformLockProblems, readLock, REPO } from './release.mjs';
 
 /** How long a run that just published waits for the founder to approve the staged versions on npmjs.com. */
 export const APPROVAL_WAIT_MS = 15 * 60_000;
@@ -139,7 +140,7 @@ export function runPublish({
   dry = false,
   run = runStep,
   visible = visibleOnNpm,
-  lockProblems = () => platformLockProblems({ lock: readLock(REPO), root: REPO }),
+  lockProblems = () => platformLockProblems({ lock: readLock(REPO), root: REPO, integrityOf: npmIntegrity }),
   lockOnMain = () => lockNotOnMain(gitAtRepo),
   out = say,
   err = (s) => process.stderr.write(`publish:gnomon: ${s}\n`),

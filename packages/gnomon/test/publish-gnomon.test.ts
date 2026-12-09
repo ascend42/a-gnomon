@@ -37,7 +37,7 @@ const label = (s: Step): string => `${s.kind}${s.name ? ` ${s.name}` : ''}`;
 
 describe('the release library (scripts/release.mjs)', () => {
   it('exports only what the Gnomon scripts use: no paradigm release, preflight or changesets', () => {
-    expect(Object.keys(release).sort()).toEqual(['ARCHES', 'PLATFORM_LOCK_KEY', 'REPO', 'manualOnlyPackages', 'npmHasVersion', 'platformLockProblems', 'readLock']);
+    expect(Object.keys(release).sort()).toEqual(['ARCHES', 'PLATFORM_LOCK_KEY', 'REPO', 'manualOnlyPackages', 'npmHasVersion', 'npmIntegrity', 'platformLockProblems', 'readLock']);
     const src = readFileSync(path.join(REPO, 'scripts', 'release.mjs'), 'utf8');
     expect(src).not.toMatch(/import [^\n]*audit-shipped|'changeset'|process\.argv/);
   });

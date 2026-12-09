@@ -18,6 +18,8 @@
  *   node scripts/refresh-platform-lock.mjs --check --if-published
  *       (8.2.5) exit 1 if a platform lock key is a placeholder or not at the platform package.json's version, or a
  *       published platform package has no lock entry, but only for a version already on npm (a registry error fails).
+ *       Aegis F2.3: the entry must also carry a sha512 `integrity` equal to the registry's dist.integrity and a
+ *       `resolved` tarball under https://registry.npmjs.org/<name>/-/.
  *       CI runs it; publish-gnomon.mjs's lock-check step runs the same platformLockProblems (scripts/release.mjs)
  *       after the repair, so a bad lock can never reach main unnoticed.
  */
@@ -25,7 +27,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { npmHasVersion, PLATFORM_LOCK_KEY as PLATFORM, platformLockProblems, readLock, REPO } from './release.mjs';
+import { npmHasVersion, npmIntegrity, PLATFORM_LOCK_KEY as PLATFORM, platformLockProblems, readLock, REPO } from './release.mjs';
 
 /** Lock keys that are versionless platform-package placeholders. Pure. */
 export function platformPlaceholders(lock) {
@@ -35,11 +37,11 @@ export function platformPlaceholders(lock) {
 }
 
 /**
- * `--check --if-published`: the lock problems for `root` (empty = fine). `hasVersion` is injectable (tests stub the
- * registry); a registry error is a problem, never a pass.
+ * `--check --if-published`: the lock problems for `root` (empty = fine). `hasVersion` and `integrityOf` (the registry's
+ * dist.integrity) are injectable (tests stub the registry); a registry error is a problem, never a pass.
  */
-export function checkPlatformLock({ root = REPO, lock = readLock(root), hasVersion = npmHasVersion } = {}) {
-  return platformLockProblems({ lock, root, hasVersion, ifPublished: true });
+export function checkPlatformLock({ root = REPO, lock = readLock(root), hasVersion = npmHasVersion, integrityOf = npmIntegrity } = {}) {
+  return platformLockProblems({ lock, root, hasVersion, ifPublished: true, integrityOf });
 }
 
 export function refreshPlatformLock(root = REPO) {

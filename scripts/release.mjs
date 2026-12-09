@@ -6,6 +6,7 @@
  * Gnomon scripts use are left:
  *   - manualOnlyPackages: the packages only the founder publishes, in publish order (scripts/publish-gnomon.mjs);
  *   - npmHasVersion: is name@version on the registry, failing closed on a registry error;
+ *   - npmIntegrity: name@version's dist.integrity on the registry (throws on a registry error);
  *   - readLock, PLATFORM_LOCK_KEY, platformLockProblems: the platform-package lock check
  *     (scripts/refresh-platform-lock.mjs --check --if-published, scripts/publish-gnomon.mjs's lock step).
  *
@@ -57,6 +58,23 @@ export function npmHasVersion(name, version) {
   throw new Error(`npm view ${name}@${version} failed (exit ${r.status ?? r.signal}): ${text.trim().split('\n').slice(-3).join(' | ')}`);
 }
 
+/**
+ * name@version's `dist.integrity` on the registry (an SRI string). Throws on a registry error or an answer that is not
+ * a sha512 SRI string, so callers fail closed. `--prefer-online` for the same reason as npmHasVersion.
+ */
+export function npmIntegrity(name, version) {
+  const r = spawnSync(npmBin(), ['view', `${name}@${version}`, 'dist.integrity', '--json', '--prefer-online'], {
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
+  const out = String(r.stdout ?? '').trim();
+  if (r.status !== 0) throw new Error(`npm view ${name}@${version} dist.integrity failed (exit ${r.status ?? r.signal}): ${`${out}\n${String(r.stderr ?? '')}`.trim().split('\n').slice(-3).join(' | ')}`);
+  const v = out === '' ? '' : JSON.parse(out);
+  const integrity = Array.isArray(v) ? v[v.length - 1] : v;
+  if (typeof integrity !== 'string' || !/^sha512-/.test(integrity)) throw new Error(`npm view ${name}@${version} dist.integrity answered ${JSON.stringify(v)}, not a sha512 SRI string`);
+  return integrity;
+}
+
 /** A platform package's lock key at any depth; group 2 is the package name. */
 export const PLATFORM_LOCK_KEY = /(^|\/)node_modules\/(@a-company\/gnomon-darwin-[^/]+)$/;
 
@@ -66,13 +84,16 @@ export const readLock = (root = REPO) => JSON.parse(readFileSync(path.join(root,
 /**
  * Every way the lock's platform-package entries are wrong for this checkout (empty = fine). A matching lock key is
  * wrong when it is a versionless placeholder (`{ "optional": true }`, which crashes every npm ci once that version is
- * on npm) or its version is not the platform package.json's; a published platform package with no lock entry is
- * wrong too. `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
+ * on npm), its version is not the platform package.json's, its `integrity` is not a sha512 SRI string, or its
+ * `resolved` is not a tarball under https://registry.npmjs.org/<name>/-/ (Aegis F2.3: a version alone would pass an
+ * entry resolved elsewhere); a published platform package with no lock entry is wrong too. `integrityOf(name,
+ * version)` (optional; npmIntegrity in publish-gnomon's lock-check and the CLI check) is the registry's dist.integrity:
+ * an entry whose integrity differs is wrong, and an error asking is a problem (fail closed). `platforms` is [{ name, version }] (default: the manual-only platform packages under `root`).
  * With `ifPublished`, a platform package whose version is NOT on npm yet is skipped (between the version bump and the
  * founder's publish the placeholder is legitimate); a registry error is a problem (fail closed). Pure given
  * `hasVersion`; `hasVersion` is asked once per platform package, and never without `ifPublished`.
  */
-export function platformLockProblems({ lock, platforms, root = REPO, hasVersion = npmHasVersion, ifPublished = true } = {}) {
+export function platformLockProblems({ lock, platforms, root = REPO, hasVersion = npmHasVersion, ifPublished = true, integrityOf } = {}) {
   const expected = platforms ?? manualOnlyPackages(root).filter((p) => p.name.startsWith('@a-company/gnomon-darwin-'));
   const byName = new Map();
   for (const [key, entry] of Object.entries(lock?.packages ?? {})) {
@@ -100,8 +121,30 @@ export function platformLockProblems({ lock, platforms, root = REPO, hasVersion 
     if (entries.length === 0) problems.push(`package-lock.json has no entry for ${p.name} (${p.version} is on npm)`);
     for (const [key, entry] of entries) {
       const v = entry && typeof entry === 'object' ? entry.version : undefined;
-      if (!v) problems.push(`package-lock.json ${key} is a versionless placeholder; ${p.name}@${p.version} is on npm, so npm ci crashes ("Invalid Version:")`);
-      else if (v !== p.version) problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
+      if (!v) {
+        problems.push(`package-lock.json ${key} is a versionless placeholder; ${p.name}@${p.version} is on npm, so npm ci crashes ("Invalid Version:")`);
+        continue;
+      }
+      if (v !== p.version) {
+        problems.push(`package-lock.json ${key} is ${v}, not ${p.version} (the platform package.json)`);
+        continue;
+      }
+      const registry = `https://registry.npmjs.org/${p.name}/-/`;
+      if (typeof entry.resolved !== 'string' || !entry.resolved.startsWith(registry)) problems.push(`package-lock.json ${key} resolved is ${entry.resolved ?? '(missing)'}, not a tarball under ${registry}`);
+      if (typeof entry.integrity !== 'string' || !/^sha512-/.test(entry.integrity)) {
+        problems.push(`package-lock.json ${key} integrity is ${entry.integrity ?? '(missing)'}, not a sha512 SRI string`);
+        continue;
+      }
+      if (integrityOf) {
+        let published;
+        try {
+          published = integrityOf(p.name, p.version);
+        } catch (e) {
+          problems.push(`${p.name}@${p.version}: cannot read its dist.integrity on npm (${e instanceof Error ? e.message : String(e)})`);
+          continue;
+        }
+        if (published !== entry.integrity) problems.push(`package-lock.json ${key} integrity ${entry.integrity} is not the registry's dist.integrity ${published}`);
+      }
     }
   }
   if (problems.length) problems.push('repair: node scripts/refresh-platform-lock.mjs, then commit package-lock.json to main');

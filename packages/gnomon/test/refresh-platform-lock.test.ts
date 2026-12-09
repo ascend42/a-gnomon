@@ -15,7 +15,10 @@ const NAME = '@a-company/gnomon-darwin-arm64';
 const platforms = [{ name: NAME, version: '8.2.5' }];
 const KEY = 'packages/gnomon/node_modules/@a-company/gnomon-darwin-arm64';
 const lockWith = (entries: Record<string, unknown>) => ({ packages: { '': { name: 'paradigm' }, 'node_modules/fsevents': { optional: true }, ...entries } });
-const good = lockWith({ [`node_modules/${NAME}`]: { version: '8.2.5', optional: true } });
+const RESOLVED = `https://registry.npmjs.org/${NAME}/-/gnomon-darwin-arm64-8.2.5.tgz`;
+const INTEGRITY = `sha512-${'A'.repeat(86)}==`;
+const entry = (o: Record<string, unknown> = {}) => ({ version: '8.2.5', resolved: RESOLVED, integrity: INTEGRITY, optional: true, ...o });
+const good = lockWith({ [`node_modules/${NAME}`]: entry() });
 const published = () => true;
 
 describe('refresh-platform-lock', () => {
@@ -37,13 +40,13 @@ describe('refresh-platform-lock', () => {
   });
 
   it('fails a stale version of a published platform package, and names the repair', () => {
-    const problems: string[] = platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: { version: '8.2.4', optional: true } }), platforms, hasVersion: published });
+    const problems: string[] = platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: entry({ version: '8.2.4' }) }), platforms, hasVersion: published });
     expect(problems.some((p) => p.includes('is 8.2.4, not 8.2.5'))).toBe(true);
     expect(problems.at(-1)).toContain('refresh-platform-lock.mjs');
   });
 
   it('fails a placeholder at any depth, and a published package with no lock entry', () => {
-    const placeholder: string[] = platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: { version: '8.2.5' }, [KEY]: { optional: true } }), platforms, hasVersion: published });
+    const placeholder: string[] = platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: entry(), [KEY]: { optional: true } }), platforms, hasVersion: published });
     expect(placeholder.some((p) => p.includes(KEY) && p.includes('versionless placeholder'))).toBe(true);
     const missing: string[] = platformLockProblems({ lock: lockWith({}), platforms, hasVersion: published });
     expect(missing.some((p) => p.includes(`no entry for ${NAME}`))).toBe(true);
@@ -51,6 +54,25 @@ describe('refresh-platform-lock', () => {
 
   it('passes a lock at the platform version', () => {
     expect(platformLockProblems({ lock: good, platforms, hasVersion: published })).toEqual([]);
+  });
+
+  it('Aegis F2.3: fails an entry with no sha512 integrity, or resolved anywhere but the registry tarball path', () => {
+    const at = (o: Record<string, unknown>): string[] => platformLockProblems({ lock: lockWith({ [`node_modules/${NAME}`]: entry(o) }), platforms, hasVersion: published });
+    expect(at({ integrity: undefined }).join('\n')).toMatch(/integrity is \(missing\), not a sha512 SRI string/);
+    expect(at({ integrity: 'sha1-abc' }).join('\n')).toMatch(/integrity is sha1-abc, not a sha512/);
+    expect(at({ resolved: undefined }).join('\n')).toMatch(/resolved is \(missing\), not a tarball under https:\/\/registry\.npmjs\.org\/@a-company\/gnomon-darwin-arm64\/-\//);
+    expect(at({ resolved: 'https://evil.example/@a-company/gnomon-darwin-arm64/-/x.tgz' }).length).toBeGreaterThan(0);
+    expect(at({ resolved: 'https://registry.npmjs.org/@a-company/gnomon-darwin-x64/-/gnomon-darwin-x64-8.2.5.tgz' }).length).toBeGreaterThan(0);
+  });
+
+  it('Aegis F2.3: with integrityOf, the lock integrity must equal the registry dist.integrity; an error asking fails closed', () => {
+    const asked: string[] = [];
+    expect(platformLockProblems({ lock: good, platforms, hasVersion: published, integrityOf: (n: string, v: string) => (asked.push(`${n}@${v}`), INTEGRITY) })).toEqual([]);
+    expect(asked).toEqual([`${NAME}@8.2.5`]);
+    const other = `sha512-${'B'.repeat(86)}==`;
+    expect(platformLockProblems({ lock: good, platforms, hasVersion: published, integrityOf: () => other }).join('\n')).toContain(`is not the registry's dist.integrity ${other}`);
+    const failed: string[] = platformLockProblems({ lock: good, platforms, hasVersion: published, integrityOf: () => { throw new Error('E500'); } });
+    expect(failed.some((p) => p.includes('cannot read its dist.integrity') && p.includes('E500'))).toBe(true);
   });
 
   describe('--if-published with a stubbed registry', () => {
