@@ -1,0 +1,44 @@
+id: L-2026-12-09-ascend-161341-001
+type: agent-session
+timestamp: '2026-12-09T16:13:41.194Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split 6b and 6c+6f merged: standalone release scripts, T-004 fixed, pinned Paradigm fetch, workflows'
+summary: '6b (a506ce68, 7d0b41b8): release.mjs is now a small library; publish-gnomon drops the Paradigm --release step; sync-gnomon-versions drops the paradigm pins; the gate audits --root --gui --installed and packs gnomon to require an unbundled launcher/ that matches the repo and passes launcherProblems; all nine packages point at a-gnomon. T-2026-12-03-004 root cause: staged npm publishes stay invisible until approved on npmjs.com, and verify gave up after 30 s, so lock repair never ran. Fix: wait up to 15 minutes with the approval link, else exit 3 naming the new safe --finish mode; --prefer-online; a lock-check step after repair. 6c+6f (fb9eb2e6..637c5166): scripts/fetch-paradigm.mjs fetches the published @a-company/paradigm 8.2.6 pinned by integrity, verifies tarball and manifest, extracts safely; the staged lane and Gnomon''s own tool-list fixtures use it; Warpline refusal enums read from an in-repo snapshot; workflows standalone (contents: read defaults, weekly drift job against Paradigm latest). Merge fixes (9e9aeabe): tsx restored for helper-spawn-fd; refresh-platform-lock --check runs in gnomon.yml. Targeted tests 157/157 after 6b; full suite running.'
+symbols_touched:
+  - '#gnomon'
+  - '#release-publish'
+  - '#gate-gnomon-publish'
+  - '#publish-gnomon'
+  - '#audit-shipped'
+  - '#fetch-paradigm'
+  - '#paradigm-tools-fixture'
+symbols_created:
+  - '#fetch-paradigm'
+  - '#paradigm-tools-fixture'
+commit: 9e9aeabe
+decisions:
+  - id: T-004-fix
+    decision: Publish waits up to 15 minutes for staged approval, then exits 3 with a --finish resume mode; lock repair is verified by a lock-check step
+    rationale: The 8.2.4 and 8.2.5 failures came from giving up after 30 s while a staged version awaited approval; a resumable finish is safer than re-running the whole publish
+learnings:
+  - paradigm_journal's input schema gained five fields in Paradigm 8.2.6; Gnomon's capability-index snapshot moved with the regenerated tool-list fixture. Review that snapshot change.
+  - 'Before 6b, every release script failed to load in a-gnomon: audit-shipped imported record-bundle-inputs.mjs, which stayed in a-paradigm.'
+verification:
+  status: partial
+  details:
+    targeted: 157/157 after 6b
+    actionlint: pass
+    full_suite: running
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-160246-001
+linked_tasks:
+  - T-2026-12-03-004
+git_context:
+  ref: 9e9aeabe0704714ebed918f31ff92fa2ad125780
+  branch: feat/standalone
+  dirty: true

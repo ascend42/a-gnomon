@@ -1,0 +1,43 @@
+id: L-2026-12-09-ascend-164804-001
+type: agent-session
+timestamp: '2026-12-09T16:48:04.750Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Aegis findings fixed: web endpoint gate, one gated tarball published, counterpart and integrity checks'
+summary: 'All Aegis F1-F3 findings fixed on feat/standalone (74f597db..a9702511). Portal: ^web-loopback-origin and the kernel''s 4 local routes declared; checkpoint-verb and session-reset-gate given location and check; offer-accept and subscription-only declared; stale line references replaced by symbol names (doctor: 25 gates, 4 routes, 0 errors). Release: the gate packs each package once with scripts on (overriding a user ignore-scripts), checks that exact tarball (dist, launcher, seam.json, first-party mod hashes) and runs the installed audit on it; publish-gnomon publishes that .tgz and refuses on an sri512 mismatch; an already-published counterpart is compared before publishing; verify and --finish compare dist.integrity. Lock check requires registry resolved and sha512 integrity and runs before npm ci in CI. fetch-paradigm compares its cached tree with the verified tarball every run. The builder hit its 100-turn limit after its 4th commit and was resumed to verify and report.'
+symbols_touched:
+  - '#gnomon'
+  - '#gate-gnomon-publish'
+  - '#publish-gnomon'
+  - '#release-publish'
+  - '#audit-shipped'
+  - '#fetch-paradigm'
+  - ^web-loopback-origin
+  - ^checkpoint-verb
+  - ^session-reset-gate
+  - ^offer-accept
+  - ^subscription-only
+symbols_created:
+  - ^web-loopback-origin
+commit: a9702511
+learnings:
+  - npm publish <file.tgz> runs no lifecycle scripts and does not repack, so publishing the gated tarball makes the gate check exactly what ships.
+  - A builder doing a large multi-finding fix can exhaust 100 turns; split such briefs or expect a resume.
+verification:
+  status: partial
+  details:
+    targeted_tests: pass
+    gate: fails only for dev-build reasons
+    full_suite: running
+    aegis_confirm: running
+tags:
+  - gnomon-split
+  - aegis
+linked_lore:
+  - L-2026-12-09-ascend-162008-001
+git_context:
+  ref: a970251116183cee8ec10dd2a69b17dfbaffbabb
+  branch: feat/standalone
+  dirty: true
