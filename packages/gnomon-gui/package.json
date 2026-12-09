@@ -20,6 +20,8 @@
     "@a-company/gnomon-contracts": "1.1.0",
     "@excalidraw/excalidraw": "0.18.1",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
