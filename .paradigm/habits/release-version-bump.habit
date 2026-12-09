@@ -1,0 +1,20 @@
+id: release-version-bump
+name: Bump Package Versions
+description: >-
+  Ensure package versions are bumped before a release session ends. a-gnomon versioning rules:
+  packages/gnomon/package.json `version` is the source of truth; @a-company/gnomon-darwin-arm64 and
+  the platform optionalDependency follow it exactly (lockstep, no ranges). Bump with
+  `npm run gnomon:sync-versions` and confirm with `npm run gnomon:check-versions`.
+  The other workspace packages (gnomon-contracts, gnomon-mod-sdk, gnomon-voice, gnomon-local,
+  gnomon-gui, gnomon-helper, gnomon-wrapper) are private, never published on their own, and bump
+  only when they change.
+  @a-company/paradigm pins Gnomon by exact version; that pin is bumped in ascend42/a-paradigm, not here.
+category: verification
+trigger: on-stop
+severity: block
+check:
+  type: file-modified
+  params:
+    patterns:
+      - "package.json"
+enabled: true
