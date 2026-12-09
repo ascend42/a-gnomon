@@ -12,8 +12,8 @@ gates:
   voice-never-approves:
     description: 'Gnomon voice never approves anything (spec §14.7, TD-2026-10-23-939): cards, grants, trust and mode changes. The voice principal''s every approve form is refused FORBIDDEN gate voice (voice-off, or voice-hand-only for a hand-only card) at dispatch before any port and again in #approval-broker; a human connection''s voice intent form (via voice, or a voice param) is refused the same way. Holds until Move 4 arms voice approvals, whose precondition is in §14.7.'
     type: capability
-    location: packages/gnomon/src/kernel/broker/broker.ts:767-775 (#approval-broker approve) + packages/gnomon/src/kernel/socket/dispatch.ts:813 (approve, voice class)
-    check: principalClass is not voice AND the approve params carry no via voice and no voice key
+    location: packages/gnomon/src/kernel/broker/broker.ts (#approval-broker #approve voice-principal branch, voiceApproveRefusal, the via-voice / voice-key intent-form refusal) + packages/gnomon/src/kernel/socket/dispatch.ts (createKernelDispatcher approve branch, cls voice refused before any port)
+    check: principalClass is not voice AND the approve params carry no via voice and no voice key (the one exception, voice Continue on a non-hand-only outside-text card, is ^outside-text-choice via #voiceOutsideText)
     prizes: []
   loop-trusted:
     description: 'Gnomon Loops (docs/specs/gnomon-loops.md, TD-2026-10-22-369): a loop runs, fires or lands only while a human trust record (the loop-trust card, hand only, root key) matches its compiled definition and content hash; any change to the definition or its protected set drops trust until re-trusted.'
@@ -41,8 +41,16 @@ gates:
     prizes: []
   checkpoint-verb:
     description: 'Gnomon 8.2.4 taint arc C6 (#session-reset, spec §3.4.4): the one-shot kernel verb gnomon_checkpoint is allowed only while the session is in reset:checkpoint, and only once; every other can_use_tool is denied with the fixed line; outside that state it is denied at the permission and refused at the call.'
+    type: capability
+    location: packages/gnomon/src/kernel/supervisor/supervisor.ts (#onPermission taintChoice reset branch and the outside-reset CHECKPOINT_TOOL deny, #onCheckpointCall, #checkpointVerb) + packages/gnomon/src/kernel/supervisor/checkpoint.ts (CHECKPOINT_DENY_LINE, validateCheckpointNotes) + packages/gnomon/src/kernel/supervisor/reset-checkpoint.ts (CHECKPOINT_TOOL, CHECKPOINT_NOT_ASKED_LINE)
+    check: "permission: allowed only when s.taintChoice === 'reset' AND s.resetVia === 'checkpoint' AND s.ckpt.phase === 'writing' AND NOT s.ckpt.used AND an approval.auto{modeRef:kernel-verb} row was written, else denied CHECKPOINT_DENY_LINE (any other tool in reset:checkpoint too); outside reset:checkpoint denied CHECKPOINT_NOT_ASKED_LINE. call: #onCheckpointCall re-checks the same state, sets ckpt.used before validating, and refuses CHECKPOINT_NOT_ASKED_LINE otherwise"
+    prizes: []
   session-reset-gate:
     description: 'Gnomon 8.2.4 taint arc C6 (#session-reset, spec §3.4.4): request.session.reset is served only to the owning human on a gui or device connection, for a live session in reset:checkpoint or an ended tainted one, never twice; the commit needs shownHash = sha256(seed) and one press on the session-reset card bound to seedHash (cached class, hand only, never standing).'
+    type: access
+    location: packages/gnomon/src/kernel/supervisor/reset-checkpoint.ts (sessionResetRequest, sessionBackRequest) + packages/gnomon/src/kernel/lifecycle/daemon.ts (sessionReset wiring, resetConfirm)
+    check: "principalClass === 'human' AND credential in {gui, device} AND ownerOf(hsid) === asker.principal AND fold.resetTo === null AND (live in taintChoice reset via checkpoint, OR ended with fold.tainted); commit: phase !== 'writing' AND review.seedHash === shownHash, then resetConfirm raises a session-reset card (handOnly, bound to seedHash) decided by broker.approve on the asker's connection before the spawn"
+    prizes: []
   file-review-gate:
     description: 'Gnomon 8.2.4 D6 (#file-review, founder F5/F6, spec §3.4.7): request.file.marks{repo?}, request.file.review{items, shownHash} and request.paradigm.review{items} are served only to a human principal on a gui or device connection (agents, peers, voice and loops FORBIDDEN). A review re-hashes each file (one that differs from its postHash is refused changed-since-shown), recomputes shownHash = sha256(the items and their diffs as rendered) and needs ONE press on a session-reset-class card bound to that hash (cached presence, hand only, never standing); then file.reviewed{repo, root, path, postHash, by, cardId, shownHash} per item (paradigm.reviewed{repo, op, id, by, cardId}; an id-unknown write is named by its writer hsid). The checkpoint review folds its per-file reviewed ticks into seedHash and commits file.reviewed under the same Restart card.'
     type: capability
@@ -127,7 +135,34 @@ gates:
     location: packages/gnomon/src/kernel/supervisor/work-check-verb.ts (#auto-work) + src/kernel/supervisor/auto-work.ts (classifier) + src/kernel/sandbox/work-check.ts (#work-check) + src/kernel/broker/run-mode.ts (auto-work mode)
     check: (mode = auto-work AND not loop AND not tainted AND not local AND not suspended AND classifyAutoWork ok AND family offered AND workCheckAvailable() AND approval.auto row written) OR an allowed permission card; in both cases runWorkCheck under the work-check profile with the classification re-checked before the spawn
     prizes: []
-# Gnomon serves no HTTP routes of its own: the kernel speaks gnomon-rpc over its socket, and each gate above is
-# enforced in the kernel at the location it names. The /api/* routes that were here belong to the Paradigm
-# platform server and stay in ascend42/a-paradigm.
-routes: {}
+  offer-accept:
+    description: 'Gnomon Desk offers (TD-2026-10-20-812, spec §12.9, Aegis D1; #offer-router, $offer-handoff): request.offer.decide and request.offer.mute are served only for the human on a gui or device connection (never an agent, MCP, mod or model connection, nor the offer path itself). decide: the offer is live (its session running and owned by the asker), the latest shown for its hsid, not retired and undecided; exactly one decision per offer, a replay is refused. mute: the human names a live session they own; the kernel derives the repo scope.'
+    type: access
+    location: packages/gnomon/src/kernel/desk/offer-router.ts (OfferRouter decide, mute) + packages/gnomon/src/kernel/socket/dispatch.ts (request.offer.* routing)
+    check: principalClass === 'human' AND credential in {gui, device} AND ownerOf(offer.hsid) === asker.principal AND sessions(hsid).latest === offerId AND offer.decided === null AND not retired AND not deciding; mute needs ownerOf(hsid) === asker.principal and a repo scope
+    prizes: []
+  subscription-only:
+    description: 'Gnomon law 7 (spec §10 law 7, §3.4.1, D35): no kernel-spawned Claude process bills API credits. #budget-fuse refuses permit.reserve for a claude-code session.spawn or turn BILLING_REFUSED when the law-7 scan finds an API-billing path (env, any settings layer, mcp.json env blocks, a non-default *_BASE_URL, managed sources); #supervisor starts claude only under a live, law-7-scanned claude-code session.spawn permit for that hsid with subscription billing and re-scans the layers mid-session. The only API path is the per-use root-signed api-token card of #approval-broker.'
+    type: capability
+    location: packages/gnomon/src/kernel/budget/fuse.ts (BudgetFuse reserve, reattribute) + packages/gnomon/src/kernel/budget/billing.ts (scanApiBilling) + packages/gnomon/src/kernel/supervisor/supervisor.ts (#spawnClaude law7Scan, assertClaudePermit, #watch)
+    check: backend claude-code AND kind not tool.permission ⇒ scanApiBilling(...) is empty (an api-token kernel spawn ignores only its injected ANTHROPIC_API_KEY), else BILLING_REFUSED; assertClaudePermit(permit, hsid) AND permit.billing === 'subscription' before claude spawns
+    prizes: []
+  web-loopback-origin:
+    description: 'Gnomon kernel web endpoint (#web-endpoint, spec §11.2 rules 3-7, G-WEB-01..08): the kernel listens on the 127.0.0.1 literal only (an OS-chosen or inherited port) and the gnomon-web transport child parses bytes only; the kernel decides every request in rules.ts. Host must be exactly 127.0.0.1:<port> else 421 before routing. On /rpc, /diag, /blob/<sha> and every WebSocket upgrade the Origin must be exactly http://127.0.0.1:<port> else 403; a present Sec-Fetch-Site must be same-origin or none else 403 (an absent one passes only an upgrade and the token-gated /diag and /blob). /diag and /blob are POST only (GET/HEAD 405) and need a live GUI token in X-Gnomon-Token (403 otherwise, logged gui-token); HTTP /rpc is 426 (no HTTP RPC). A WebSocket must hello and authenticate within WEB_AUTH_DEADLINE_MS (5 s) else 1008; read tokens never authenticate here. No cookies, no ACAO; the rule-6 security headers on every response. In setup mode #setup-endpoint serves the same routes under the same rules, with ^setup-token in place of the GUI auth.'
+    type: network
+    location: packages/gnomon/src/kernel/web/rules.ts (routeHttp, decideUpgrade, checkCrossSite, securityHeaders) + packages/gnomon/src/kernel/web/endpoint.ts (WebEndpoint #listen on 127.0.0.1, #onHttp X-Gnomon-Token check, #onUpgrade auth deadline)
+    check: headers.host === '127.0.0.1:<port>' (else 421) AND, on a non-static request or an upgrade, headers.origin === 'http://127.0.0.1:<port>' AND sec-fetch-site in {same-origin, none, absent only on an upgrade or /diag or /blob} (else 403); /diag and /blob also POST AND access.sessionForToken(x-gnomon-token) live; WebSocket phase authenticated within 5 s
+    prizes: []
+# Gnomon's only HTTP surface is the kernel web endpoint on 127.0.0.1 (#web-endpoint): the static GUI bundle,
+# POST /diag, POST /blob/<sha> and the /rpc WebSocket, all behind ^web-loopback-origin. Everything else is
+# gnomon-rpc over the kernel's own socket, and each gate above is enforced in the kernel at the location it names.
+# The /api/* routes that were here belong to the Paradigm platform server and stay in ascend42/a-paradigm.
+routes:
+  GET /*:
+    - ^web-loopback-origin
+  POST /diag:
+    - ^web-loopback-origin
+  POST /blob/:hash:
+    - ^web-loopback-origin
+  WS /rpc:
+    - ^web-loopback-origin

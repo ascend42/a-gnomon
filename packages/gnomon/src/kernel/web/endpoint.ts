@@ -1,5 +1,6 @@
 /**
  * @symbol #web-endpoint
+ * @symbol ^web-loopback-origin
  *
  * #web-endpoint (spec §11.2, §4.9 WebSocket paragraph, §2.4 linger) — the
  * kernel half of the loopback web endpoint. It spawns and supervises the

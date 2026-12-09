@@ -1,5 +1,6 @@
 /**
  * @symbol #web-endpoint
+ * @symbol ^web-loopback-origin
  *
  * #web-endpoint HTTP rules (spec §11.2 rules 3–6 and 8) — PURE decisions the
  * kernel takes on the records the transport child forwards. Nothing here
