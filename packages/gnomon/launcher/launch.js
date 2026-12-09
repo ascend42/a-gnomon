@@ -22,7 +22,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appInstallDir, compiledAppZipPin, ensureApp, launchApp, ShimRefused } from './gnomon-app.js';
+import { appInstallDir, compiledAppZipPin, ensureApp, launchApp, scrubbedEnv, ShimRefused } from './gnomon-app.js';
 
 /** The launcher API id. paradigm's trampoline accepts a set of ids; a breaking change to `launch` takes a new id. */
 export const LAUNCHER_API = 'gnomon-launcher:v1';
@@ -33,13 +33,15 @@ export const EXIT_UNSUPPORTED = 69; // EX_UNAVAILABLE
 export const EXIT_REFUSED = 77; // EX_NOPERM: the app could not be installed or verified
 export const EXIT_SOFTWARE = 70; // EX_SOFTWARE: anything unexpected
 
-export const REINSTALL = 'Gnomon is not installed beside paradigm; reinstall with: npm i -g @a-company/paradigm';
+export const REINSTALL = 'Gnomon is not installed beside paradigm; reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)';
 const GNOMON = '@a-company/gnomon';
+/** How to reinstall, for a global install and a local one (Aegis step 8 L5, re-review T2). */
+const REINSTALL_HOW = 'reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)';
 
 /** One sysctl value, '' when the key does not exist (an Intel Mac has no hw.optional.arm64) or sysctl fails. */
 function sysctl(name) {
   try {
-    const r = spawnSync('/usr/sbin/sysctl', ['-in', name], { encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('/usr/sbin/sysctl', ['-in', name], { encoding: 'utf8', timeout: 5000, env: scrubbedEnv() });
     return r.status === 0 ? String(r.stdout ?? '').trim() : '';
   } catch {
     return '';
@@ -95,7 +97,7 @@ function resolveOwned(name, from, roots) {
   } catch {
     return null;
   }
-  if (!roots.some((r) => within(pj, r))) return { refused: `${name} resolved to ${path.dirname(pj)}, outside this gnomon install; refused` };
+  if (!roots.some((r) => within(pj, r))) return { refused: `${name} resolved to ${path.dirname(pj)}, outside this gnomon install; refused (align the @a-company/gnomon versions or run npm dedupe)` };
   let pkg;
   try {
     pkg = JSON.parse(readFileSync(pj, 'utf8'));
@@ -129,12 +131,12 @@ export function resolveGnomon({ platform = process.platform, arch = platform ===
   const p = resolveOwned(`@a-company/gnomon-darwin-${arch}`, pkgJson, allowedRoots(gnomonRoot));
   if (!p) {
     // npm filters optional dependencies by NODE's arch, so an x64 Node under Rosetta skipped the arm64 package
-    if (nodeArch !== arch) return { ok: false, message: `this Node is ${nodeArch} (Rosetta), so npm skipped @a-company/gnomon-darwin-${arch}; install an ${arch} Node, then reinstall with: npm i -g @a-company/paradigm` };
+    if (nodeArch !== arch) return { ok: false, message: `this Node is ${nodeArch} (Rosetta), so npm skipped @a-company/gnomon-darwin-${arch}; install an ${arch} Node, then ${REINSTALL_HOW}` };
     return { ok: false, message: UNSUPPORTED };
   }
   if (p.refused) return { ok: false, message: p.refused };
   const version = own.version;
-  if (typeof version !== 'string' || p.pkg.version !== version) return { ok: false, message: `@a-company/gnomon ${version} and @a-company/gnomon-darwin-${arch} ${p.pkg.version} do not match; reinstall with: npm i -g @a-company/paradigm` };
+  if (typeof version !== 'string' || p.pkg.version !== version) return { ok: false, message: `@a-company/gnomon ${version} and @a-company/gnomon-darwin-${arch} ${p.pkg.version} do not match; ${REINSTALL_HOW}` };
   return { ok: true, gnomonPackage: gnomonRoot, platformPackage: path.dirname(p.pj), version };
 }
 

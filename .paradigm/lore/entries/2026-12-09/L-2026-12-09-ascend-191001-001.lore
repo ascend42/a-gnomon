@@ -1,0 +1,25 @@
+id: L-2026-12-09-ascend-191001-001
+type: milestone
+timestamp: '2026-12-09T19:10:01.972Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Source of truth flips to a-gnomon: PR #1 merged (Gnomon split step 6 complete)'
+summary: 'a-gnomon PR #1 merged to main at 87ad44b8 after a green macOS CI run (test, probes, both board shards; one shard re-run after GitHub dropped its runner). a-gnomon now builds, tests and gates releases on its own, so Gnomon''s source of truth is a-gnomon. The a-paradigm session was told; its draft PR-A1 (a-paradigm#180, step 7: Gnomon out of the workspaces, Paradigm builds from the published 8.2.5, tsup keeps @a-company/gnomon external) can merge. The freeze on a-paradigm''s Gnomon paths holds until step 10 deletes them. Next: step 8, the Aegis review of the launcher and the draft trampoline before the 8.2.6 publish.'
+symbols_touched:
+  - '#gnomon'
+commit: 87ad44b8
+verification:
+  status: pass
+  details:
+    ci: run 48377402768 attempt 2 green
+    merge: 87ad44b8
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-184443-001
+git_context:
+  ref: 87ad44b8b3bc8faa74c8345d19644bfc11e09492
+  branch: main
+  dirty: true

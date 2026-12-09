@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { EXIT_REFUSED, EXIT_UNSUPPORTED, LAUNCHER_API, launch, macArch, REINSTALL, resolveGnomon, run, UNSUPPORTED, UNSUPPORTED_INTEL } from '../launcher/launch.js';
 
 const LAUNCHER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'launcher');
+/** The reinstall hint every launcher message gives (REINSTALL's wording: a global install and a local one). */
+const BOTH_INSTALLS = 'reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)';
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -102,6 +104,8 @@ describe('#gnomon-launcher resolveGnomon', () => {
     // a platform package of another version (a half-finished upgrade) is refused
     plantPlatform(nm, 'arm64', { version: '7.9.9' });
     expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'arm64', from }).message).toMatch(/do not match; reinstall/);
+    // Aegis step 8 re-review T2: every reinstall hint names both installs
+    expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'arm64', from }).message).toContain(BOTH_INSTALLS);
   });
 
   it('the platform package nested in gnomon\'s own node_modules is accepted', () => {
@@ -120,12 +124,17 @@ describe('#gnomon-launcher resolveGnomon', () => {
     expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'x64', from }).ok).toBe(true);
     const bare = installTree();
     expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'x64', from: bare.from }).message).toMatch(/Rosetta.*install an arm64 Node/);
+    expect(resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'x64', from: bare.from }).message).toContain(`install an arm64 Node, then ${BOTH_INSTALLS}`);
   });
 
   it('a launcher whose package root is not @a-company/gnomon: a reinstall hint (no package.json) or a refusal (another name)', () => {
     const root = tmp('gnomon-launcher-empty-');
     const r = resolveGnomon({ platform: 'darwin', arch: 'arm64', from: path.join(root, 'launcher', 'launch.js') });
     expect(r).toEqual({ ok: false, message: REINSTALL });
+    // Aegis step 8 L5: right for a local install too, not only a global one
+    expect(REINSTALL).toContain('npm i -g @a-company/paradigm (global)');
+    expect(REINSTALL).toContain('npm i @a-company/paradigm (in your project)');
+    expect(REINSTALL).toContain(BOTH_INSTALLS);
     expect(r.message).toMatch(/npm i -g @a-company\/paradigm/);
     const from = plantGnomonPackage(path.join(root, 'other'), { name: 'not-gnomon' });
     plantPlatform(path.join(root, 'other', 'node_modules'), 'arm64');
@@ -187,7 +196,7 @@ describe('#gnomon-launcher refuses a platform package outside its own install (A
     plantPlatform(path.join(root, 'node_modules'), 'arm64');
     const r = resolveGnomon({ platform: 'darwin', arch: 'arm64', nodeArch: 'arm64', from });
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/outside this gnomon install; refused/);
+    expect(r.message).toMatch(/outside this gnomon install; refused \(align the @a-company\/gnomon versions or run npm dedupe\)$/);
   });
 
   it('one hoisted beside gnomon (a local install) is accepted; one with the wrong name is refused', () => {

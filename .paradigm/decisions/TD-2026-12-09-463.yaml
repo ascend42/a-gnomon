@@ -1,0 +1,25 @@
+id: TD-2026-12-09-463
+timestamp: '2026-12-09T17:35:58.087Z'
+title: Gnomon CI runs macOS only until the testing process is re-evaluated
+decision: >-
+  gnomon.yml runs the test and probes legs on macos-15 only and skips the Windows native job, unless the repo variable
+  GNOMON_FULL_MATRIX is 'true'. The platform lock check moves to the macOS leg. Weekly jobs and the ubuntu change filter
+  are unchanged.
+rationale: >-
+  Founder, 2026-12-09: a 45-minute cross-OS run is unacceptable for iteration; Gnomon is a Mac daily driver first and
+  Windows is later. The variable keeps the full matrix one setting away, and the testing process itself is to be
+  re-evaluated.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#gnomon'
+status: active
+tags:
+  - ci
+  - gnomon-split
+  - testing

@@ -1,0 +1,13 @@
+id: L-2026-12-09-ascend-173558-198
+type: insight
+timestamp: '2026-12-09T17:35:58.088Z'
+author: ascend
+title: Decision TD-2026-12-09-463 recorded
+summary: Companion lore entry for decision record TD-2026-12-09-463. See .paradigm/decisions/TD-2026-12-09-463.yaml.
+symbols_touched:
+  - '#gnomon'
+references:
+  decision_id: TD-2026-12-09-463
+tags:
+  - companion-lore
+  - decision-reference

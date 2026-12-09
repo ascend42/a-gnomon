@@ -40,6 +40,8 @@ export const LAYOUT = Object.freeze({
   kernelPackage: 'Contents/Resources/kernel/package.json',
   cli: 'Contents/Resources/kernel/dist/cli/gnomon.js',
 });
+/** How to reinstall, for a global install and a local one (launch.js REINSTALL; Aegis step 8 re-review T2). */
+const REINSTALL_HOW = 'reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)';
 const LOCK = `.${APP_NAME}.lock`;
 const STAGING = `.${APP_NAME}.staging-`;
 const OLD = `.${APP_NAME}.old-`;
@@ -89,11 +91,11 @@ export function compiledAppZipPin(gnomonPackage, version, arch) {
   try {
     stamp = JSON.parse(fs.readFileSync(path.join(gnomonPackage, 'dist', 'build-id.json'), 'utf8'));
   } catch {
-    throw new ShimRefused('dev', `${gnomonPackage} has no readable build stamp; reinstall with: npm i -g @a-company/paradigm`);
+    throw new ShimRefused('dev', `${gnomonPackage} has no readable build stamp; ${REINSTALL_HOW}`);
   }
   const rel = stamp && typeof stamp === 'object' ? stamp.release : undefined;
   if (!rel || typeof rel !== 'object') throw new ShimRefused('dev', 'this @a-company/gnomon is a development build: it pins no Gnomon.app, so it installs none (run Gnomon from your clone, or install a published release)');
-  if (rel.release !== version || stamp.version !== version) throw new ShimRefused('broken', `@a-company/gnomon ${version} carries the pins of release ${rel.release}; reinstall with: npm i -g @a-company/paradigm`);
+  if (rel.release !== version || stamp.version !== version) throw new ShimRefused('broken', `@a-company/gnomon ${version} carries the pins of release ${rel.release}; ${REINSTALL_HOW}`);
   const z = Array.isArray(rel.appZips) ? rel.appZips.find((e) => e && e.arch === arch) : undefined;
   if (!z || typeof z.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(z.sha256)) throw new ShimRefused('unpinned', `release ${version} pins no Gnomon.app for ${arch}`);
   return z.sha256;
@@ -339,7 +341,7 @@ export async function ensureApp({ zip, sha256, version, installDir, verifyApp = 
     try {
       got = sha256OfFile(zip);
     } catch {
-      throw new ShimRefused('missing', `no Gnomon.app zip at ${zip}; reinstall with: npm i -g @a-company/paradigm`);
+      throw new ShimRefused('missing', `no Gnomon.app zip at ${zip}; ${REINSTALL_HOW}`);
     }
     if (got !== sha256) throw new ShimRefused('checksum', `${zip} hashes to ${got}, not the ${sha256} this release pins; refused`);
     onEvent({ step: before.state === 'missing' ? 'installing' : 'upgrading', from: before.version ?? null, to: version, dir: installDir });

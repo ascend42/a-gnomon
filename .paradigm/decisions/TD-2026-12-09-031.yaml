@@ -1,0 +1,32 @@
+id: TD-2026-12-09-031
+timestamp: '2026-12-09T20:20:58.655Z'
+title: 'Step 8 Aegis verdict: Gnomon 8.2.6 may ship with the D5 launcher'
+decision: >-
+  Aegis's re-review closed M1, L2, L3 and L4, and closed L1 and L5 in part. Verdict: Gnomon 8.2.6 may be published with
+  this launcher; C1 holds. The remaining lows are in the static tripwire and the draft trampoline's test, not in the
+  shipped runtime path: N1 (mid-line re-export), N2 (process aliasing past the env ban), N3 (codesign body and verifier
+  call sites not pinned), N4 (lexer confusion), N5 (getBuiltinModule), N6 (prototype writes), T1-T3 (trampoline). All
+  are being fixed rather than accepted (founder rule: proper fixes only), and the publish gate will run the launcher's
+  darwin behavioural tests. Residuals to accept: (1) invariant.mjs is a lexical tripwire against honest regressions, not
+  a defence against a malicious launcher author; (2) the trampoline trusts the realpath-checked launcher inside the
+  pinned gnomon in the same npm tree, and swapping it between check and import needs write access to node_modules.
+rationale: >-
+  The trust boundary (same npm tree, same publisher) means a static check can only catch honest regressions; the binding
+  runtime controls (codesign with team SW4BMQ8PNL, the stamp pin checked by the gate, realpath checks) are verified.
+participants:
+  - id: aegis
+    role: agent
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#gnomon-launcher'
+  - '#gnomon-app-installer'
+  - '#gnomon-shim'
+  - '#gate-gnomon-publish'
+status: active
+tags:
+  - gnomon-split
+  - aegis
+  - step-8

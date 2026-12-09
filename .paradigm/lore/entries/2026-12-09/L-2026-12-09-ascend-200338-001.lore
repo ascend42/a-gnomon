@@ -1,0 +1,30 @@
+id: L-2026-12-09-ascend-200338-001
+type: review
+timestamp: '2026-12-09T20:03:38.723Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Step 8: Aegis passes the D5 launcher with fixes; C1 holds; the Tester''s trampoline run finds failure-path defects'
+summary: 'Aegis reviewed the a-gnomon launcher and the draft paradigm trampoline. Verdict: pass with fixes. C1 holds: the old installer still works against the 8.2.6 stamp, and coexistence and in-place upgrade are safe. The trust boundary is confirmed: no new attacker, since both packages sit in the same npm tree and the gnomon publisher was already trusted through paradigm-mcp. gnomon-app.js is code-identical to the a-paradigm original, so every M3/M4 property is unchanged. Refusing the hoisted-platform layout is correct; only its message changes. Medium M1: launcherProblems does not bind the test-seam values or the codesign default, so a top-level run() with a no-op verifier, an env-driven installDir, or a weakened codesign call would pass. Lows: lexical evasions in sourceProblems (L1), trampoline static-test gaps (L2), trampoline failures escaping as stack traces (L3), the gate not checking the stamp''s appZips that the launcher reads (L4), and an unhelpful roots message (L5). The Tester ran the trampoline against a packed gnomon in fake global layouts (nested, hoisted, gnomon-nested): every refusal case gave exit 69 with one line, argv passed through, and 85 tests passed. It confirmed L3 (cases 5d-5g) and found a contradictory message when launch is missing, plus a launcher dir symlinked inside gnomon misleading. Two builders are fixing all of it.'
+symbols_touched:
+  - '#gnomon-launcher'
+  - '#gnomon-app-installer'
+  - '#gnomon-shim'
+  - '#gate-gnomon-publish'
+verification:
+  status: partial
+  details:
+    aegis: pass with fixes, C1 holds
+    tester: 85/85 tests, all refusal cases exit 69
+    fixes: in progress
+tags:
+  - gnomon-split
+  - aegis
+  - step-8
+linked_lore:
+  - L-2026-12-09-ascend-191001-001
+git_context:
+  ref: 294cb6762b11d9f3a208f284c8d58005a5eca7b8
+  branch: feat/gnomon-826
+  dirty: true

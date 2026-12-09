@@ -26,6 +26,8 @@
  *      notarized 8.0.0 app because nothing checked it; packages/gnomon/scripts/app-version.mjs);
  *   3. the @a-company/gnomon TARBALL's dist is a RELEASE build (__GNOMON_RELEASE__ with a valid compiled manifest, for
  *      this version) whose compiled appZips sha256 equals each platform tarball's zip (scripts/seal-npm-release.mjs);
+ *      and (Aegis step 8 L4) its dist/build-id.json, where the launcher reads the zip pin, has this version, a release
+ *      of this version and release.appZips deep-equal to the compiled appZips and to each platform zip (stampProblems);
  *   4. the tarball's extras (D5, gnomon split step 6): launcher/ UNBUNDLED, every file of packages/gnomon/launcher byte
  *      for byte and nothing else (.DS_Store ignored), passing launcherProblems, and seam.json a gnomon-seam:v1 document
  *      for that launcher (prepack.mjs packageExtrasProblems). a-paradigm's `gnomon` trampoline imports
@@ -43,7 +45,11 @@
  *      pin the platform zip gated here, READ AS DATA (Aegis re-review N2: compiledReleasePins parses the compiled
  *      release manifest out of dist/index.js; registry code is never imported here). So gnomon@X can never pin a zip
  *      other than the one on npm. A registry error is
- *      a problem (fail closed).
+ *      a problem (fail closed);
+ *   8. (Aegis step 8 re-review residual 3) the launcher's behavioural tests pass: in packages/gnomon,
+ *      `npx --no-install vitest run test/launcher.test.ts test/launcher-install.test.ts test/seam.test.ts` exits 0
+ *      (launcherTestProblems). The verifier's call sites and the codesign default are bound by darwin tests there,
+ *      beyond what the static invariant reads.
  *
  *   node scripts/gate-gnomon-publish.mjs              exit 0 = publishable; 1 = refused (every problem printed)
  *   node scripts/gate-gnomon-publish.mjs --out <dir>  the same, keeping the gated tarballs and gated.json in <dir>
@@ -57,6 +63,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { launcherProblems } from '../packages/gnomon/launcher/invariant.mjs';
 import { appVersionProblems } from '../packages/gnomon/scripts/app-version.mjs';
 import { APP_ZIP_ARCHES, checkReleaseDist, packageExtrasProblems } from '../packages/gnomon/scripts/prepack.mjs';
@@ -133,7 +140,38 @@ export async function gnomonDistProblems(pkgDir, version, zipShas = {}) {
     const pinned = appZipPins[arch];
     if (pinned !== sha) problems.push(`@a-company/gnomon: dist pins ${arch} zip ${pinned ?? '(none)'}, but the platform package's zip hashes to ${sha}; re-run scripts/seal-npm-release.mjs`);
   }
+  problems.push(...stampProblems(pkgDir, version, manifest.appZips ?? [], zipShas));
   return { problems, module: m, appZipPins };
+}
+
+/**
+ * Problems with the packed build stamp, `pkgDir`/dist/build-id.json (Aegis step 8 L4). The launcher
+ * (launcher/gnomon-app.js compiledAppZipPin) and the old paradigm installer read the zip pin from the stamp's
+ * `release.appZips`, not from the compiled manifest, so the stamp must say what the compiled dist says: `version` and
+ * `release.release` are `version`, `release.appZips` deep-equals the compiled `appZips`, and each platform zip
+ * (`zipShas`, { arch: sha256 }) is the stamp's pin for its arch.
+ */
+export function stampProblems(pkgDir, version, compiledAppZips, zipShas = {}) {
+  const where = '@a-company/gnomon: dist/build-id.json';
+  let stamp;
+  try {
+    stamp = JSON.parse(readFileSync(path.join(pkgDir, 'dist', 'build-id.json'), 'utf8'));
+  } catch {
+    return [`${where} is missing or not JSON (the launcher reads its zip pin there)`];
+  }
+  const problems = [];
+  if (stamp?.version !== version) problems.push(`${where} version is ${stamp?.version ?? '(none)'}, not ${version}`);
+  const rel = stamp?.release;
+  if (!rel || typeof rel !== 'object') return [...problems, `${where} carries no release (a dev stamp): the launcher would refuse to install`];
+  if (rel.release !== version) problems.push(`${where} release.release is ${rel.release ?? '(none)'}, not ${version}`);
+  if (!isDeepStrictEqual(rel.appZips, compiledAppZips)) problems.push(`${where} release.appZips ${JSON.stringify(rel.appZips ?? null)} is not the compiled appZips ${JSON.stringify(compiledAppZips)}`);
+  for (const arch of ARCHES) {
+    const sha = zipShas[arch];
+    if (!sha) continue; // reported by the platform check
+    const pinned = Array.isArray(rel.appZips) ? rel.appZips.find((z) => z?.arch === arch)?.sha256 : undefined;
+    if (pinned !== sha) problems.push(`${where} pins ${arch} zip ${pinned ?? '(none)'}, but the platform package's zip hashes to ${sha}`);
+  }
+  return problems;
 }
 
 /**
@@ -448,11 +486,12 @@ export const GATED_SCHEMA = 'gnomon-gated:v1';
  * these and never re-reads the staging folder) }.
  * `out`: keep the tarballs there (emptied first) and write gated.json when, and only when, nothing is wrong; without
  * it everything lives in a temp folder removed at the end. `auditShipped(root, tarballs)`, `pack` and
- * `published(gated)` (publishedProblems) are injected in tests (a fixture root is not packable with scripts, and is not
+ * `published(gated)` (publishedProblems) and `launcherTests(root)` (launcherTestProblems) are injected in tests (a fixture root is not packable with scripts, and is not
  * on npm); `tarballs` is { gnomon: path | null, platforms: [path] }.
  */
-export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES], tarballs }), pack = packPackage, published = (g) => publishedProblems(g), out = null } = {}) {
+export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES], tarballs }), pack = packPackage, published = (g) => publishedProblems(g), launcherTests = launcherTestProblems, out = null } = {}) {
   const problems = gnomonVersionDrift(root).map((d) => `lockstep: ${path.relative(root, d.file)} ${d.field} is ${d.have ?? '(missing)'}, want ${d.want ?? '(absent)'}`);
+  problems.push(...launcherTests(root));
   const requirement = await appRequirement();
   const version = JSON.parse(readFileSync(path.join(root, 'packages', 'gnomon', 'package.json'), 'utf8')).version;
   const gated = { schema: GATED_SCHEMA, version, packages: [], appZipPins: {}, platformZips: {} };
@@ -525,6 +564,21 @@ export async function gateRelease(root = REPO, { auditShipped = (r, tarballs) =>
   return { problems, gated, bytes };
 }
 
+/** The launcher's behavioural tests the gate runs (check 8), relative to packages/gnomon. */
+export const LAUNCHER_TESTS = Object.freeze(['test/launcher.test.ts', 'test/launcher-install.test.ts', 'test/seam.test.ts']);
+
+/**
+ * Check 8: run LAUNCHER_TESTS with the package's own vitest (never downloaded: --no-install) in `root`/packages/gnomon;
+ * a non-zero exit, a signal or a spawn error is a problem. `spawn` is injected in tests.
+ */
+export function launcherTestProblems(root = REPO, { spawn = spawnSync } = {}) {
+  const cwd = path.join(root, 'packages', 'gnomon');
+  const r = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--no-install', 'vitest', 'run', ...LAUNCHER_TESTS], { cwd, encoding: 'utf8', timeout: 900_000 });
+  if (r.error) return [`launcher tests: could not run vitest in ${cwd} (${message(r.error)})`];
+  if (r.status !== 0) return [`launcher tests failed (exit ${r.status ?? r.signal}): npx vitest run ${LAUNCHER_TESTS.join(' ')} in packages/gnomon: ${tail(r)}`];
+  return [];
+}
+
 /** Every reason not to publish (empty = publishable): gateRelease's problems. */
 export async function gateProblems(root = REPO, opts = {}) {
   return (await gateRelease(root, opts)).problems;
@@ -546,7 +600,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   gateRelease(REPO, { out: args.out }).then(
     ({ problems }) => {
       if (problems.length === 0) {
-        process.stdout.write(`gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; the packed release dist pins them; versions in lockstep; launcher/, seam.json and the first-party gnomon-mods ship in the tarball; whatever is already on npm at this version agrees; audit-shipped clean)${args.out ? `; gated tarballs and ${GATED_RECORD} in ${args.out}` : ''}\n`);
+        process.stdout.write(`gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; the packed release dist pins them; versions in lockstep; launcher/, seam.json and the first-party gnomon-mods ship in the tarball; whatever is already on npm at this version agrees; audit-shipped clean; the launcher tests pass)${args.out ? `; gated tarballs and ${GATED_RECORD} in ${args.out}` : ''}\n`);
         return;
       }
       process.stderr.write(`gate-gnomon-publish: refused, nothing published\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);

@@ -32,7 +32,10 @@ components:
       the a-gnomon workspace's node_modules and packages/. Aegis M3 medium 3
       kept: the platform package is realpath'd and must sit in those roots
       with the expected name, so one planted higher in the path or reached
-      through NODE_PATH is refused ("outside this gnomon install; refused");
+      through NODE_PATH is refused ("outside this gnomon install; refused
+      (align the @a-company/gnomon versions or run npm dedupe)", Aegis step 8
+      L5); its own package.json unreadable gives REINSTALL, which names both
+      the global and the local (in-project) reinstall;
       its version must equal gnomon's. macArch reads the MAC's arch (an x64
       Node under Rosetta still gets arm64; when npm skipped the arm64 package
       it says so). Off macOS, or without the platform package, it prints
@@ -44,11 +47,47 @@ components:
       NEVER runs Gnomon on the user's Node. run(argv, o) is the tests-only
       seam (platform, arch, nodeArch, from, resolve, installDir, verifyApp,
       open); launch and the isMain entry never pass `o`. launcher/invariant.mjs
-      launcherProblems(dir) is the one static check (both files present and
-      regular, only node: imports plus the sibling, no dynamic import(), no
-      require, createRequire only for .resolve, no eval or process.execPath,
-      LAUNCHER_API exported, no test seam reachable from launch or isMain),
-      shared by the tests and the publish gate.
+      launcherProblems(dir) is the one static check, shared by the tests and
+      the publish gate. Aegis step 8 M1 and L1: it lexes each file (lex:
+      comments blanked; `bare` also blanks literal text) and re-reads the raw
+      code lines, so comments neither split a pattern nor hide code; every
+      `import` token is import.meta or a column-0 one-line declaration whose
+      names are in ALLOWED_IMPORTS (exact names per built-in) or, for
+      launch.js, SIBLING_IMPORTS; no re-export, dynamic import() or require
+      (createRequire only for .resolve); BANNED tokens (eval, Function(,
+      .constructor, Module, register, dlopen, argv0, argv[0], Worker and the
+      worker_threads/vm/inspector/wasi built-ins, globalThis, process[...],
+      fork(, process.execPath); process.env never in launch.js and in
+      gnomon-app.js only in scrubbedEnv(from = process.env). Seams: `run` is
+      named exactly twice (`export async function run(args, o = {}) {` and
+      launch's one call with its argv), `o` and the seam names live only in
+      run's body, each in its pinned expression (RUN_SEAMS), and the isMain
+      entry calls launch(process.argv.slice(2)). In gnomon-app.js (appProblems)
+      ensureApp and launchApp default verifyApp = codesignVerifyApp (nothing
+      else assigns it), codesignVerifyApp runs exactly /usr/bin/codesign
+      --verify --strict --deep -R=${WRAPPER_REQUIREMENT}, and TEAM and
+      WRAPPER_REQUIREMENT are pinned lines. Darwin tests also prove the
+      default: ensureApp with no verifyApp refuses an unsigned fake app
+      (reason signature, team SW4BMQ8PNL). Aegis step 8 re-review N1-N6:
+      every `export` token is a column-0 const/let/function/class
+      declaration and every from '<spec>' sits on an import declaration
+      (re-exports are caught mid-line, and staticSpecifiers is unanchored);
+      every process token is process.<PROCESS_MEMBERS: platform, arch, argv,
+      stderr, exitCode, pid, on, off> (plus the one SCRUB_DECL), so aliasing,
+      ?. and computed access are refused; BANNED adds getBuiltinModule,
+      _load, binding, prototype, __proto__, Reflect, defineProperty,
+      setPrototypeOf and global (GLOBAL_HINT, the reinstall text, is read
+      past); codesignVerifyApp's whole body is CODESIGN_BODY, it is never
+      assigned, and the verifier's call sites are VERIFY_CALLS (each counted);
+      the run count, run's body and the seam words outside it, and
+      gnomon-app.js's assignments and call sites are read on the raw code
+      lines too (rawCodeLines keeps a `*` line the lexer reads as code,
+      and run's body must end at the first line that is just `}`), and
+      every /* opens its line. T3: launch.js imports scrubbedEnv
+      (SIBLING_IMPORTS) and sysctl runs with it. T2: every reinstall hint
+      (REINSTALL_HOW in both files) names the global and the local install.
+      The publish gate runs test/launcher.test.ts, launcher-install.test.ts
+      and seam.test.ts (gate-gnomon-publish.mjs launcherTestProblems).
     path: launcher/launch.js
     type: module
     tags: [launcher, distribution, release, security]
@@ -68,7 +107,8 @@ components:
       built-ins only. compiledAppZipPin reads this arch's zip sha256 from
       @a-company/gnomon's RELEASE build stamp (dist/build-id.json
       release.appZips; a dev build is refused), never the platform package's
-      .sha256. ensureApp: a present, complete app of this version or newer is
+      .sha256; the publish gate (stampProblems, Aegis step 8 L4) holds that
+      stamp equal to the compiled manifest and the platform zip. ensureApp: a present, complete app of this version or newer is
       used as is (no lock, no copy); else under acquireInstallLock
       (<installDir>/.Gnomon.app.lock, mkdir-atomic, owner pid + nonce, a dead
       owner's lock renamed aside and broken) it restores an app a crashed

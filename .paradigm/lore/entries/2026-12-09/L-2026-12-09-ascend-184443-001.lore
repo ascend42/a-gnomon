@@ -1,0 +1,46 @@
+id: L-2026-12-09-ascend-184443-001
+type: agent-session
+timestamp: '2026-12-09T18:44:43.966Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: CI trimmed for speed, testing process profiled, app-only direction set; step 7 drafting starts
+summary: 'Founder rulings on 2026-12-09: CI runs macOS only, with no Windows or Linux CI (tests are still written) and no scheduled jobs of any kind; the audit and Paradigm-latest workflows are now manual-only. The board Chrome shards and P09/P12 probes run only on relevant path changes, the ci:browser PR label, or a manual run before a release. A main push no longer forces them. Gnomon goes app-only (TD-2026-12-09-916); a design study is queued. The Tester profiled the suite: about 2.8 min locally, CI bound by probes (13-17 min) and macOS queueing; the flakes come from short timing windows under CPU contention; G-AWK-09 is a real product bug on stock macOS PATH. Arky''s test-tier design is saved; only R1, R2 and R6 are ruled (all no). Typecheck exposed a split leftover (gnomon-gui borrowed @types/react from sentinel-ui), fixed with React 19 types. CI on PR #1 went green. The a-paradigm session was briefed to draft step 7 PR-A1, unmerged.'
+symbols_touched:
+  - '#gnomon-ci'
+  - '#gui'
+  - '#audit-shipped'
+  - '#gnomon'
+commit: 342e61d4
+decisions:
+  - id: TD-2026-12-09-463
+    decision: macOS-only CI
+    rationale: 45 min cross-OS runs too slow
+  - id: TD-2026-12-09-462
+    decision: No Windows/Linux CI, no nightly, no Linux fast job; later no scheduled jobs at all
+    rationale: iteration speed first
+  - id: TD-2026-12-09-916
+    decision: App-only Gnomon, same languages
+    rationale: removes the localhost attack surface and the multi-engine test cost; rewrites cost months for little speed
+learnings:
+  - 'Even macOS-only, a PR run took 29 min wall: probes 17 min plus macOS queueing. The probe and Chrome jobs, not the kernel suite, set PR time.'
+  - 'Split leftovers can hide in hoisted dev dependencies: gnomon-gui type-checked against @types/react 18 from sentinel-ui. A workspace-deps check would catch this class.'
+verification:
+  status: partial
+  details:
+    ci: 55667aa6 green; 342e61d4 running
+tags:
+  - gnomon-split
+  - ci
+  - testing
+linked_lore:
+  - L-2026-12-09-ascend-172803-001
+linked_tasks:
+  - T-2026-12-09-001
+  - T-2026-12-09-003
+  - T-2026-12-09-004
+git_context:
+  ref: 342e61d4ec8e7b1a0b53df6e4d717537e4ada468
+  branch: feat/standalone
+  dirty: true
