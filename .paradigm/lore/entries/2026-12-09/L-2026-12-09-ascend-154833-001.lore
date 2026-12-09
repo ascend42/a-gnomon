@@ -1,0 +1,37 @@
+id: L-2026-12-09-ascend-154833-001
+type: agent-session
+timestamp: '2026-12-09T15:48:33.585Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split 6d+6e merged: portal trimmed to 22 kernel gates, CLAUDE.md, README, tasks imported'
+summary: Builder 6d+6e merged into feat/standalone (2c935a78, 8c214d63, 40c4f1ef), plus the MIT LICENSE (d0c11efc). portal.yaml keeps all 22 Gnomon gates and drops 7 Paradigm gates (platform server, Brain, providers, portal SDK) and all 141 platform-server routes; doctor's 140-unhandled-routes warning is gone. CLAUDE.md now describes the gnomon monorepo, build and test commands, launcher rules, the kernel logging exception (#kernel-log; zero-dependency kernel) and Atelier; doctor's stale-reference error is fixed. README rewritten for the public repo. 136 G tasks imported into the ignored task store with no id collisions; 71 mixed tasks await a human owner pass. Habits, antipatterns and history log carried; the Paradigm-only sync-plugin-version habit is disabled.
+symbols_touched:
+  - '#gnomon'
+files_created:
+  - LICENSE
+  - .paradigm/wisdom/antipatterns.yaml
+files_modified:
+  - portal.yaml
+  - CLAUDE.md
+  - README.md
+  - .paradigm/habits.yaml
+  - .paradigm/history/log.jsonl
+commit: d0c11efc
+learnings:
+  - Worktree isolation can base an agent's worktree on main rather than the current branch; the 6d+6e builder caught it and reset to f2a3529c. Brief builders to check their base commit.
+  - ^checkpoint-verb and ^session-reset-gate have only descriptions in portal.yaml (inherited); flagged for Aegis.
+verification:
+  status: partial
+  details:
+    doctor: stale references clean; 22 gates, 0 routes
+    tests: not run by builder (no node_modules); full run after all tracks merge
+tags:
+  - gnomon-split
+linked_lore:
+  - L-2026-12-09-ascend-154245-001
+git_context:
+  ref: d0c11efcaa96aeb0fdc352632a30552e1d814587
+  branch: feat/standalone
+  dirty: true
