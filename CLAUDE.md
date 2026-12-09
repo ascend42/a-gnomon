@@ -1,15 +1,57 @@
 # a-gnomon - Claude Context
 
+Gnomon: the local agent kernel and desk for Claude Code sessions. This repo is an npm workspaces monorepo of
+`packages/gnomon*` (kernel, contracts, mod SDK, voice, local lane, GUI, helper, wrapper, mods, and the
+`gnomon-darwin-arm64` platform package). It was split out of ascend42/a-paradigm with full history; Paradigm itself
+stays there.
+
 ## Quick Orientation
 
 ```
+packages/gnomon*       → The Gnomon packages (each has its own .purpose)
 .paradigm/config.yaml  → Project configuration
 .paradigm/specs/       → Detailed specifications
 .paradigm/docs/        → Commands, patterns, troubleshooting
-.cursorrules           → IDE instructions (if using Cursor)
-portal.yaml            → Security/auth definitions
+docs/specs/            → Gnomon specs (client API, loops, mods)
+portal.yaml            → Gnomon's gates (enforced in the kernel; no HTTP routes)
 .paradigm/lore/        → Project timeline and history
+.atelier/systems.yaml  → Atelier design system map (product: gnomon)
 ```
+
+## Build and Test
+
+Node 24.11 or later (`engines` in `package.json`). Gnomon runs on Apple silicon Macs; most of the suite also runs elsewhere.
+
+```
+npm ci                          install the workspaces
+npm run build:gnomon            build contracts, mod SDK, voice, local, then the kernel
+npm run test:gnomon             build, then every package suite (real Chrome skipped)
+npm run test:browser            build, then the real-Chrome tests (a missing Chrome fails)
+npm run typecheck               tsc on packages/gnomon
+npm run gnomon:check-versions   fail if the lockstep package versions drifted
+npm run gnomon:pack-roundtrip   pack @a-company/gnomon and check what ships
+```
+
+Launcher tests (`packages/gnomon/test/launcher.test.ts` and `packages/gnomon/test/launcher-install.test.ts`, for the launcher in `packages/gnomon/launcher/`):
+
+```
+npm test --workspace=@a-company/gnomon -- launcher
+```
+
+Launcher rules (carried from the a-paradigm shim): no postinstall, no sudo, and never run the kernel on the user's
+Node. The launcher imports only `node:` built-ins and installs, verifies and opens the signed Gnomon.app.
+
+Logging: `@a-company/gnomon` has zero runtime dependencies (G-SEC-01), so the kernel cannot use the Paradigm logger.
+Kernel events are rows in `#kernel-log` (its own tamper-evident log), and CLI output is written to stdio directly. The
+Paradigm logger rule in Conventions applies to code that may take dependencies.
+
+## Design System (Atelier)
+
+UI under `packages/gnomon-gui/src`, `packages/gnomon-gui/static`, `packages/gnomon-wrapper/static` and
+`packages/gnomon-mods/workshop` belongs to the `gnomon` product in `.atelier/systems.yaml`; its system is
+`.atelier/systems/gnomon/` (`.atelier/systems/gnomon/DESIGN.md`, `.atelier/systems/gnomon/design-system.yaml`). Before UI work, confirm the governing system with
+`atelier system which <file>`, follow it, and run `atelier check <files>` (or `atelier check --product gnomon`)
+before you commit.
 
 ## Symbol System
 
@@ -67,6 +109,11 @@ feat(#payment-form): add Apple Pay support
 Symbols: #payment-form, #apple-pay-button, $checkout-flow, !payment-method-added
 ```
 
+## Cross-Repo References
+
+A bare task, lore or decision id means this repo. A reference to the other repo carries its name:
+`a-paradigm:T-…` or `a-gnomon:T-…`.
+
 ## Agent Onboarding
 
 **First session:** Call `paradigm_status` → read `.paradigm/config.yaml` → check `portal.yaml`
@@ -99,25 +146,25 @@ At any level: a `guard` remediation blocks until resolved or overridden (`paradi
 **You MUST update Paradigm files when making code changes:**
 
 - Add feature → create `.purpose` in directory
-- Add protected route → update `portal.yaml` with gates
+- Add a gate → update `portal.yaml` (Gnomon's gates are kernel capabilities, not HTTP routes)
 - Add signal/event → add to `.purpose`
 - Add multi-step flow → document as `$flow`
 - Rename/delete symbol → update all references
 - Record lore via `paradigm_lore` (op `record`) for sessions modifying 3+ files
-- Use Paradigm logger (`log.component()`, `log.gate()`, etc.) — never raw console.log
+- Use Paradigm logger (`log.component()`, `log.gate()`, etc.) — never raw console.log (kernel code: `#kernel-log`, see Build and Test)
 
-**Auth requires portal.yaml** if your code has JWT, role checks, ownership checks, or protected endpoints.
+**Gates go in portal.yaml** when your code adds a role check, an ownership check, a presence or signing requirement, or another protected capability.
 
 ### Native Memory Hygiene
 
-Do NOT dump durable facts into native memory (`~/.claude/.../MEMORY.md`). Route them to the typed store that owns them:
+Do NOT dump durable facts into Claude Code's native auto-memory (the per-project memory index Claude Code keeps in your home folder, not in this repo). Route them to the typed store that owns them:
 
 - **What happened** → lore via `paradigm_lore` (op `record`)
 - **A rule / tip / preference** → the habits system via `paradigm_habits` (op `add`). It is an on-demand tool: if it is not listed, call `paradigm_tool_activate({feature:'habits'})` first
 - **The "why" behind a choice** → `paradigm_decision` (op `record`)
 - **Status / plans / next steps** → tasks
 
-Native memory is for **ephemeral session scratch only**. The Steward (`paradigm memory review` / `paradigm memory sync`) keeps MEMORY.md lean — dedup, demote stale entries, project durable knowledge back in.
+Native memory is for **ephemeral session scratch only**. The Steward (`paradigm memory review` / `paradigm memory sync`) keeps that memory index lean — dedup, demote stale entries, project durable knowledge back in.
 
 ## On-Demand Guidance
 
@@ -142,17 +189,13 @@ Detailed guidance is available via MCP resources — load only what you need:
 ## Directory Structure
 
 `.purpose` files exist in:
-- `src/services/*`
-- `src/routes/*`
-- `src/api/*`
+- `packages/*` (one per package, more in the source folders below them)
 
 <!-- paradigm:volatile-trailer -->
 
 ## Project Status & Metadata
 
-> **Paradigm** (symbol schema v2) | For Claude Code, Claude API, and Claude-native interfaces
->
-> **Author:** Matt Canoy ([@ascend42](https://github.com/ascend42)) | **Repo:** [github.com/ascend42/a-paradigm](https://github.com/ascend42/a-paradigm) | **npm:** [@a-company/paradigm](https://www.npmjs.com/package/@a-company/paradigm) | **Plugin:** `paradigm` via Claude Code marketplace
+**Gnomon** | **Repo:** [github.com/ascend42/a-gnomon](https://github.com/ascend42/a-gnomon) | **npm:** [@a-company/gnomon](https://www.npmjs.com/package/@a-company/gnomon) (installed with [@a-company/paradigm](https://www.npmjs.com/package/@a-company/paradigm)) | **Paradigm:** [github.com/ascend42/a-paradigm](https://github.com/ascend42/a-paradigm)
 
 ### Project Overview
 
