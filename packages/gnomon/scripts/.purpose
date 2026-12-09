@@ -160,11 +160,9 @@ components:
       exec; gnomon's dist is a RELEASE build of this version whose compiled
       appZips equal the arm64 zip. prepack refuses a non-release dist too.
       Release order (scripts/publish-gnomon.mjs, #publish-gnomon): gate, then
-      arm64, then gnomon, verified on npm, before paradigm. CI never
-      publishes them: `npm run release` (scripts/release.mjs, #release-publish)
-      refuses unless both are already on npm at this version, so
-      changeset publish skips them and paradigm cannot ship first
-      (test/release-excludes-gnomon.test.ts).
+      arm64, then gnomon, verified on npm, then the platform lock repair
+      (test/publish-gnomon.test.ts). Since the split CI never publishes
+      them, and a-paradigm pins the published version (its gnomon:bump).
       release-darwin's `signed` now means Developer ID + notarized + stapled
       (stapler validate after notarize) and --package-dir refuses anything
       else without --allow-unsigned-for-tests. (high 2) each zip's sha256 is
@@ -199,7 +197,7 @@ components:
       - test/app-zip.test.ts
       - test/gate-gnomon-publish.test.ts
       - test/release-darwin.test.ts
-      - test/release-excludes-gnomon.test.ts
+      - test/publish-gnomon.test.ts
   app-version:
     description: >-
       #app-version (8.2.1) — scripts/app-version.mjs: appVersionProblems(app,

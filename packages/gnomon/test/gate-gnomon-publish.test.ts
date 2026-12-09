@@ -2,7 +2,8 @@
 /**
  * #gnomon-npm-packaging (T-2026-10-21-030; Aegis M3 high 1): scripts/gate-gnomon-publish.mjs, run first by
  * `npm run publish:gnomon`, refuses unsigned/unnotarized app zips, a dev dist, a dist whose compiled appZips do not
- * match the platform packages' zips, and version drift.
+ * match the platform packages' zips, version drift, and (D5, gnomon split step 6) a tarball whose launcher/ is
+ * missing, bundled or fails the launcher invariant.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain .mjs script, no declarations
-import { GATE_AUDIT_MODES, gateProblems, platformPackageProblems } from '../../../scripts/gate-gnomon-publish.mjs';
+import { GATE_AUDIT_MODES, gateProblems, packedLauncherProblems, platformPackageProblems } from '../../../scripts/gate-gnomon-publish.mjs';
 // @ts-expect-error -- a plain .mjs script, no declarations
 import { sealProblems } from '../scripts/seal-npm-release.mjs';
 import { MIN_HELPER_VERSION } from '../src/kernel/identity/helper.js';
@@ -23,14 +24,15 @@ const PACKAGES = path.resolve(PKG_ROOT, '..');
 const RELEASE = (JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as { version: string }).version;
 const ARCHES = ['arm64']; // Apple silicon only in 8.0 (TD-2026-10-22-310)
 let root = '';
-// the fixture is not a repo: the #audit-shipped step is injected (its own suite is packages/paradigm/tests/audit-shipped.test.ts)
-const NO_AUDIT = { auditShipped: () => [] };
+// the fixture is not a repo: the #audit-shipped step and the launcher tarball check are injected (their own suites:
+// test/audit-shipped.test.ts, and the packedLauncherProblems tests below)
+const NO_AUDIT = { auditShipped: () => [], launcherTarball: () => [] };
 const sha = (f: string): string => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
-/** A repo-shaped fixture: the four manifests, the arm64 platform package holding an UNSIGNED dry-run zip. */
+/** A repo-shaped fixture: the two manifests, the arm64 platform package holding an UNSIGNED dry-run zip. */
 beforeAll(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-')));
-  for (const p of ['gnomon', 'paradigm', 'paradigm-mcp', 'gnomon-darwin-arm64']) {
+  for (const p of ['gnomon', 'gnomon-darwin-arm64']) {
     fs.mkdirSync(path.join(root, 'packages', p), { recursive: true });
     fs.copyFileSync(path.join(PACKAGES, p, 'package.json'), path.join(root, 'packages', p, 'package.json'));
   }
@@ -61,11 +63,12 @@ function buildDist(release: boolean): void {
 }
 
 describe('gate-gnomon-publish', () => {
-  it('#audit-shipped: refuses a dirty tree (root, dist and gui-bundle audits run on the gated root)', async () => {
-    expect([...GATE_AUDIT_MODES]).toEqual(['root', 'dist', 'gui']);
+  it('#audit-shipped: refuses a dirty tree (root, gui-bundle and installed audits run on the gated root)', async () => {
+    expect([...GATE_AUDIT_MODES]).toEqual(['root', 'gui', 'installed']);
     let seen = '';
     const problems: string[] = await gateProblems(root, {
       auditShipped: (r: string) => ((seen = r), ['gui bundle inlines x@1.0.0 (node_modules/x): high: advisory']),
+      launcherTarball: () => [],
     });
     expect(seen).toBe(root);
     expect(problems).toContain('audit-shipped: gui bundle inlines x@1.0.0 (node_modules/x): high: advisory');
@@ -121,6 +124,72 @@ describe('gate-gnomon-publish', () => {
     } finally {
       fs.writeFileSync(f, orig);
     }
+  });
+  it('the launcher tarball check runs on the gated root and its problems refuse the publish', async () => {
+    let seen = '';
+    const problems: string[] = await gateProblems(root, { auditShipped: () => [], launcherTarball: (r: string) => ((seen = r), ['@a-company/gnomon tarball: has no launcher/']) });
+    expect(seen).toBe(root);
+    expect(problems).toContain('@a-company/gnomon tarball: has no launcher/');
+  });
+});
+
+describe('D5: the tarball carries launcher/ unbundled and passing its invariant (packedLauncherProblems)', () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  });
+  /** A source launcher dir and an extracted tarball package/ dir holding a copy of it. */
+  function fixture(): { src: string; packed: string } {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gate-launcher-')));
+    dirs.push(d);
+    const src = path.join(d, 'src', 'launcher');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'launch.js'), 'export const LAUNCHER_API = "gnomon-launcher:v1";\n');
+    fs.writeFileSync(path.join(src, 'gnomon-app.js'), 'export const APP_NAME = "Gnomon.app";\n');
+    const packed = path.join(d, 'x', 'package');
+    fs.mkdirSync(packed, { recursive: true });
+    fs.cpSync(src, path.join(packed, 'launcher'), { recursive: true });
+    return { src, packed };
+  }
+  const ok = () => [];
+
+  it('passes a byte-for-byte copy whose invariant is clean, and asks the invariant about the PACKED launcher', () => {
+    const { src, packed } = fixture();
+    let asked = '';
+    expect(packedLauncherProblems(packed, src, (dir: string) => ((asked = dir), []))).toEqual([]);
+    expect(asked).toBe(path.join(packed, 'launcher'));
+  });
+
+  it('refuses a tarball without launcher/ (files does not list it)', () => {
+    const { src, packed } = fixture();
+    fs.rmSync(path.join(packed, 'launcher'), { recursive: true });
+    expect(packedLauncherProblems(packed, src, ok)).toEqual(['@a-company/gnomon tarball: has no launcher/ (add "launcher" to packages/gnomon/package.json files)']);
+  });
+
+  it('refuses a missing, changed (bundled) or extra launcher file', () => {
+    const { src, packed } = fixture();
+    fs.rmSync(path.join(packed, 'launcher', 'gnomon-app.js'));
+    fs.writeFileSync(path.join(packed, 'launcher', 'launch.js'), '/* bundled */ var a=1;\n');
+    fs.writeFileSync(path.join(packed, 'launcher', 'chunk-x.js'), 'var b;\n');
+    const problems: string[] = packedLauncherProblems(packed, src, ok);
+    expect(problems).toContain('@a-company/gnomon tarball: launcher/gnomon-app.js is missing');
+    expect(problems).toContain('@a-company/gnomon tarball: launcher/launch.js differs from packages/gnomon/launcher/launch.js (the launcher ships unbundled, as its source)');
+    expect(problems).toContain('@a-company/gnomon tarball: launcher/chunk-x.js is not in packages/gnomon/launcher');
+  });
+
+  it('refuses a launcher the invariant rejects', () => {
+    const { src, packed } = fixture();
+    expect(packedLauncherProblems(packed, src, () => ['launch.js: imports a non-node: module'])).toEqual(['@a-company/gnomon tarball: launcher invariant: launch.js: imports a non-node: module']);
+  });
+
+  it('the default invariant is launcher/invariant.mjs launcherProblems, and the real launcher passes it', async () => {
+    // @ts-expect-error -- a plain .mjs module, no declarations
+    const { launcherProblems } = await import('../launcher/invariant.mjs');
+    expect(launcherProblems(path.join(PKG_ROOT, 'launcher'))).toEqual([]);
+    const { src, packed } = fixture();
+    fs.rmSync(path.join(packed, 'launcher', 'launch.js'));
+    fs.rmSync(path.join(src, 'launch.js'));
+    expect(packedLauncherProblems(packed, src).join('\n')).toMatch(/launcher invariant: .*launch\.js/);
   });
 });
 

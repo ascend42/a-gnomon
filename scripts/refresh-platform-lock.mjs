@@ -9,15 +9,17 @@
  * every `npm ci` and `npm install` crashes on that entry with "Invalid Version:" (npm compares against the empty
  * version), and npm cannot repair it itself. This drops only those placeholders and lets npm re-resolve them
  * (`npm install --package-lock-only --ignore-scripts`), so npm still writes the real entry (version, resolved,
- * integrity, os/cpu). Commit the result to main.
+ * integrity, os/cpu). `--prefer-online`: npm caches packuments for minutes, and a cached copy from before the version
+ * was published (or before its staged publish was approved, T-2026-12-03-004) would re-resolve to the placeholder
+ * again. Commit the result to main.
  *
  *   node scripts/refresh-platform-lock.mjs        repair, print what changed
  *   node scripts/refresh-platform-lock.mjs --check exit 1 if the lock still holds a placeholder for a platform package
  *   node scripts/refresh-platform-lock.mjs --check --if-published
  *       (8.2.5) exit 1 if a platform lock key is a placeholder or not at the platform package.json's version, or a
  *       published platform package has no lock entry, but only for a version already on npm (a registry error fails).
- *       CI runs it on every PR (paradigm-ci.yml) and every push to main (release.yml); release.mjs's preflight runs
- *       the same platformLockProblems, so a bad lock can never reach main unnoticed or ship under paradigm.
+ *       CI runs it; publish-gnomon.mjs's lock-check step runs the same platformLockProblems (scripts/release.mjs)
+ *       after the repair, so a bad lock can never reach main unnoticed.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -48,7 +50,7 @@ export function refreshPlatformLock(root = REPO) {
   for (const key of dropped) delete lock.packages[key];
   writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const r = spawnSync(npm, ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
+  const r = spawnSync(npm, ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-online'], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
   if ((r.status ?? 1) !== 0) throw new Error(`npm install --package-lock-only failed (exit ${r.status ?? r.signal})`);
   const left = platformPlaceholders(JSON.parse(readFileSync(file, 'utf8')));
   if (left.length) throw new Error(`still versionless after npm re-resolved: ${left.join(', ')} (is that version on npm?)`);

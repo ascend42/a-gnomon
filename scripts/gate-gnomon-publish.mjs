@@ -14,19 +14,25 @@
  *      notarized 8.0.0 app because nothing checked it; packages/gnomon/scripts/app-version.mjs);
  *   3. @a-company/gnomon's dist is a RELEASE build (__GNOMON_RELEASE__ with a valid compiled manifest, for this version)
  *      whose compiled appZips sha256 equals each platform package's zip (scripts/seal-npm-release.mjs);
- *   4. #audit-shipped (scripts/audit-shipped.mjs --root --dist --gui): the root and platform-ui locks audit 0, the
- *      built paradigm/sentinel dists inline no node_modules code, and no advisory (dev or not) names a package the
- *      GUI bundle (gui-bundle.ts, inside @a-company/gnomon) inlines. Gnomon publishes before paradigm, so a dirty
- *      tree is refused here first.
+ *   4. the launcher (D5, gnomon split step 6): the packed @a-company/gnomon tarball (`npm pack --ignore-scripts`)
+ *      carries launcher/ UNBUNDLED: every file of packages/gnomon/launcher byte for byte, nothing else, and the packed
+ *      launcher/ passes launcherProblems (packages/gnomon/launcher/invariant.mjs, the one static invariant the
+ *      launcher's own test uses too). a-paradigm's `gnomon` trampoline imports launcher/launch.js from the installed
+ *      package, so a tarball without it breaks every paradigm user's `gnomon`;
+ *   5. #audit-shipped (scripts/audit-shipped.mjs --root --gui --installed): the root lock audits 0, no advisory (dev
+ *      or not) names a package the GUI bundle (gui-bundle.ts, inside @a-company/gnomon) inlines, and a fresh install
+ *      of the packed gnomon (and its platform package) audits 0 with no third-party code inlined into its dist.
  *
  *   node scripts/gate-gnomon-publish.mjs        exit 0 = publishable; 1 = refused (every problem printed)
+ *   It never publishes: it is the check `npm run publish:gnomon` (and gnomon's prepublishOnly) runs first.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launcherProblems } from '../packages/gnomon/launcher/invariant.mjs';
 import { appVersionProblems } from '../packages/gnomon/scripts/app-version.mjs';
 import { shippedProblems } from './audit-shipped.mjs';
 import { gnomonVersionDrift, REPO } from './sync-gnomon-versions.mjs';
@@ -94,14 +100,74 @@ export async function gnomonDistProblems(root) {
   return problems;
 }
 
-export const GATE_AUDIT_MODES = Object.freeze(['root', 'dist', 'gui']);
+/** Every file under `dir`, relative and with / separators, sorted ([] when `dir` is absent). */
+function filesUnder(dir, rel = '') {
+  if (!existsSync(path.join(dir, rel))) return [];
+  const out = [];
+  for (const name of readdirSync(path.join(dir, rel))) {
+    const r = rel ? `${rel}/${name}` : name;
+    const st = lstatSync(path.join(dir, r));
+    if (st.isDirectory()) out.push(...filesUnder(dir, r));
+    else out.push(r);
+  }
+  return out.sort();
+}
 
-/** Every reason not to publish (empty = publishable). `auditShipped(root)` is injected in tests. */
-export async function gateProblems(root = REPO, { auditShipped = (r) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES] }) } = {}) {
+/**
+ * The launcher in a packed @a-company/gnomon (`packed` = the tarball's extracted `package/` dir), against the source
+ * launcher in `srcLauncher`. Unbundled means the tarball's launcher/ is the source, byte for byte: every source file
+ * present and identical, no file the source does not have. Then `check(packed launcher dir)` (launcherProblems) must
+ * be empty. Pure given the two directories.
+ */
+export function packedLauncherProblems(packed, srcLauncher, check = launcherProblems) {
+  const at = '@a-company/gnomon tarball';
+  const dir = path.join(packed, 'launcher');
+  if (!existsSync(dir) || !lstatSync(dir).isDirectory()) return [`${at}: has no launcher/ (add "launcher" to packages/gnomon/package.json files)`];
+  const problems = [];
+  const src = filesUnder(srcLauncher);
+  const shipped = filesUnder(dir);
+  for (const f of src) {
+    if (!shipped.includes(f)) problems.push(`${at}: launcher/${f} is missing`);
+    else if (!readFileSync(path.join(dir, f)).equals(readFileSync(path.join(srcLauncher, f)))) problems.push(`${at}: launcher/${f} differs from packages/gnomon/launcher/${f} (the launcher ships unbundled, as its source)`);
+  }
+  for (const f of shipped) if (!src.includes(f)) problems.push(`${at}: launcher/${f} is not in packages/gnomon/launcher`);
+  problems.push(...check(dir).map((p) => `${at}: launcher invariant: ${p}`));
+  return problems;
+}
+
+/**
+ * Packs packages/gnomon under `root` (`npm pack --ignore-scripts`: what ships besides the prepack copy of the
+ * first-party mods) into a temp dir, extracts it, and runs packedLauncherProblems. A pack or tar failure is a problem.
+ */
+export function launcherTarballProblems(root) {
+  const work = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-publish-gate-pack-')));
+  try {
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const p = spawnSync(npm, ['pack', '--ignore-scripts', '--pack-destination', work], { cwd: path.join(root, 'packages', 'gnomon'), encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 64 * 1024 * 1024 });
+    const tgz = readdirSync(work).filter((n) => n.endsWith('.tgz'));
+    if (p.status !== 0 || tgz.length !== 1) return [`@a-company/gnomon: npm pack failed (exit ${p.status ?? p.signal}): ${tail(p)}`];
+    const out = path.join(work, 'x');
+    mkdirSync(out);
+    const x = spawnSync('tar', ['-xzf', path.join(work, tgz[0]), '-C', out], { encoding: 'utf8' });
+    if (x.status !== 0) return [`@a-company/gnomon: cannot extract the packed tarball (${tail(x)})`];
+    return packedLauncherProblems(path.join(out, 'package'), path.join(root, 'packages', 'gnomon', 'launcher'));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+export const GATE_AUDIT_MODES = Object.freeze(['root', 'gui', 'installed']);
+
+/**
+ * Every reason not to publish (empty = publishable). `auditShipped(root)` and `launcherTarball(root)` are injected in
+ * tests (a fixture root is not a packable repo).
+ */
+export async function gateProblems(root = REPO, { auditShipped = (r) => shippedProblems({ root: r, modes: [...GATE_AUDIT_MODES] }), launcherTarball = launcherTarballProblems } = {}) {
   const problems = gnomonVersionDrift(root).map((d) => `lockstep: ${path.relative(root, d.file)} ${d.field} is ${d.have ?? '(missing)'}, want ${d.want ?? '(absent)'}`);
   const requirement = await appRequirement();
   for (const arch of ARCHES) problems.push(...platformPackageProblems(path.join(root, 'packages', `gnomon-darwin-${arch}`), arch, requirement));
   problems.push(...(await gnomonDistProblems(root)));
+  problems.push(...launcherTarball(root));
   problems.push(...auditShipped(root).map((p) => `audit-shipped: ${p}`));
   return problems;
 }
@@ -110,7 +176,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   gateProblems().then(
     (problems) => {
       if (problems.length === 0) {
-        process.stdout.write('gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; release dist pins them; versions in lockstep; audit-shipped clean)\n');
+        process.stdout.write('gate-gnomon-publish: ok (signed, notarized, stapled zips of this version; release dist pins them; versions in lockstep; launcher/ ships unbundled and passes its invariant; audit-shipped clean)\n');
         return;
       }
       process.stderr.write(`gate-gnomon-publish: refused, nothing published\n${problems.map((p) => `  - ${p}`).join('\n')}\n`);
