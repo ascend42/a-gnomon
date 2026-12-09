@@ -6,7 +6,8 @@
  * placeholder), so a comment cannot satisfy or trip a check and a check cannot be dodged by a line break, a missing
  * semicolon or the other quote. It requires node: built-ins only; a single dynamic module load, of the checked launcher
  * path; a single call of the launcher's launch member, with argv only, plus one typeof guard, and no other use of it
- * (no bracket access, no aliasing, no destructuring); no require, eval, Function, vm, worker_threads, child_process,
+ * (no bracket access, no aliasing, no destructuring); `found` only ever read as found.refused or found.launcher (no
+ * reassignment of it or its members), with findLauncher returning a frozen object; no require, eval, Function, vm, worker_threads, child_process,
  * and no use of process.execPath, argv0 or argv[0]. Each evasion has a falsifier test.
  * It finds the trampoline at ../bin/gnomon.js (its a-paradigm home) or beside this file (the draft folder).
  */
@@ -169,7 +170,17 @@ export function staticProblems(src: string): string[] {
   // found.launcher only ever comes from findLauncher, after its checks.
   if (!/\bconst found = findLauncher\(\);/.test(code)) out.push('found is not findLauncher()');
   if ([...code.matchAll(/\bfound\s*=(?!=)/g)].length !== 1) out.push('found is assigned more than once');
+  if ([...code.matchAll(/\bfound\s*\.\s*\w+\s*=(?!=)/g)].length) out.push('a member of found is assigned');
+  // Beyond its one declaration, found is only read, and only as found.refused or found.launcher.
+  for (const m of code.matchAll(/\bfound\b/g)) {
+    const before = code.slice(0, m.index);
+    const rest = code.slice(m.index);
+    if (/\bconst\s+$/.test(before) && /^found = findLauncher\(\);/.test(rest)) continue;
+    const read = /^found\s*\.\s*(?:refused|launcher)\b(?!\s*(?:\+\+|--|(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])?=(?!=)))/.test(rest);
+    if (!read || /(?:\+\+|--|\bdelete)\s*$/.test(before)) out.push(`other use of found: ${rest.slice(0, 30)}`);
+  }
   if (!/\breturn \{ launcher \};/.test(code)) out.push('findLauncher does not return { launcher }');
+  if (!/\bexport function findLauncher\(from = fileURLToPath\(import\.meta\.url\)\) \{\s*return Object\.freeze\(checkLauncher\(from\)\);\s*\}/.test(code)) out.push('findLauncher does not return Object.freeze(checkLauncher(from))');
 
   // The launcher module `m`: read only as m.LAUNCHER_API, one typeof guard of m.launch, one argv-only call.
   for (const m of code.matchAll(/\bm\b/g)) {
@@ -230,6 +241,15 @@ describe('#gnomon-shim trampoline: static', () => {
     ['launch(argv, o)', () => mut(CALL, 'm.launch(process.argv.slice(2), { run: true })'), /0 argv-only launch calls/],
     ['a second launch call', () => mut(`const code = await ${CALL};`, `await ${CALL};\n        const code = await ${CALL};`), /2 argv-only launch calls/],
     ['destructured launch', () => mut('let m = null;', 'let m = null;\n    const { launch } = {};'), /launch used 1 other/],
+    ['found.launcher reassigned before the import', () => mut('m = await import(', 'found.launcher = process.env.X;\n      m = await import('), /a member of found is assigned|other use of found/],
+    ['found.launcher reassigned with no spaces or semicolon', () => mut('m = await import(', 'found.launcher=process.env.X\n      m = await import('), /a member of found is assigned/],
+    ['found["launcher"] reassigned', () => mut('m = await import(', 'found["launcher"] = process.env.X;\n      m = await import('), /other use of found/],
+    ['found.launcher += x', () => mut('m = await import(', 'found.launcher += process.env.X;\n      m = await import('), /other use of found/],
+    ['found.launcher ??= x', () => mut('m = await import(', 'found.launcher ??= process.env.X;\n      m = await import('), /other use of found/],
+    ['Object.assign(found, ...)', () => mut('m = await import(', 'Object.assign(found, { launcher: process.env.X });\n      m = await import('), /other use of found/],
+    ['delete found.refused', () => mut('m = await import(', 'delete found.refused;\n      m = await import('), /other use of found/],
+    ['found redeclared with let', () => mut('const found = findLauncher();', 'let found = findLauncher();'), /found is not findLauncher\(\)|other use of found/],
+    ['findLauncher not frozen', () => mut('return Object.freeze(checkLauncher(from));', 'return checkLauncher(from);'), /does not return Object\.freeze/],
     ['m used whole', () => mut(`const code = await ${CALL};`, `const code = await Object.values(m)[0](process.argv.slice(2)) ?? ${CALL};`), /other use of the launcher module/],
     ['require', () => `${SRC}\nconst r = require('node:fs');\n`, /uses require/],
     ['createRequire aliased', () => `${SRC}\nconst cr = createRequire; cr(import.meta.url)('x');\n`, /createRequire used other than/],
@@ -253,6 +273,8 @@ describe('#gnomon-shim trampoline: static', () => {
 type Tree = {
   pin?: string | null;
   gnomon?: string | null;
+  /** raw text of gnomon's package.json, instead of a valid one */
+  gnomonPkg?: string;
   api?: string;
   where?: 'nested' | 'hoisted' | 'higher';
   launcher?: 'file' | 'missing' | 'symlink-out' | 'dir-symlink';
@@ -260,7 +282,7 @@ type Tree = {
   body?: string;
 };
 /** paradigm (pin) at <root>/lib/node_modules/@a-company/paradigm with this trampoline, and optionally a fake gnomon. */
-function tree(o: Tree = {}): { root: string; bin: string; gnomon: string } {
+function tree(o: Tree = {}): { root: string; bin: string; gnomon: string; trampoline: string } {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-trampoline-')));
   dirs.push(root);
   const nm = path.join(root, 'lib', 'node_modules');
@@ -277,7 +299,7 @@ function tree(o: Tree = {}): { root: string; bin: string; gnomon: string } {
     const dir = path.join(gnomon, o.launcher === 'dir-symlink' ? 'elsewhere' : 'launcher');
     mkdirSync(dir, { recursive: true });
     if (o.launcher === 'dir-symlink') symlinkSync(dir, path.join(gnomon, 'launcher'));
-    writeFileSync(path.join(gnomon, 'package.json'), JSON.stringify({ name: '@a-company/gnomon', version, type: 'module' }));
+    writeFileSync(path.join(gnomon, 'package.json'), o.gnomonPkg ?? JSON.stringify({ name: '@a-company/gnomon', version, type: 'module' }));
     const body =
       o.body ??
       `import './gnomon-app.js';\nexport const LAUNCHER_API = ${JSON.stringify(o.api ?? 'gnomon-launcher:v1')};\nexport async function launch(argv) { process.stdout.write(JSON.stringify({ argv, args: arguments.length })); return 5; }\n`;
@@ -295,7 +317,7 @@ function tree(o: Tree = {}): { root: string; bin: string; gnomon: string } {
   }
   mkdirSync(path.join(root, 'bin'));
   symlinkSync(path.join(paradigm, 'bin', 'gnomon.js'), path.join(root, 'bin', 'gnomon'));
-  return { root, bin: path.join(root, 'bin', 'gnomon'), gnomon };
+  return { root, bin: path.join(root, 'bin', 'gnomon'), gnomon, trampoline: path.join(paradigm, 'bin', 'gnomon.js') };
 }
 const runBin = (bin: string, args: string[] = []) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8' });
 const API = "export const LAUNCHER_API = 'gnomon-launcher:v1';\n";
@@ -313,29 +335,54 @@ describe('#gnomon-shim trampoline: behaviour', () => {
   it('without gnomon: the REINSTALL line, exit 69', () => {
     const r = runBin(tree({ gnomon: null }).bin);
     expect(r.status).toBe(69);
-    expect(r.stderr).toBe('Gnomon is not installed beside paradigm; reinstall with: npm i -g @a-company/paradigm\n');
+    expect(r.stderr).toBe(
+      'Gnomon is not installed beside paradigm; reinstall paradigm the way you installed it: npm i -g @a-company/paradigm (global) or npm i @a-company/paradigm (in your project)\n',
+    );
+  });
+
+  it('findLauncher returns a frozen object, found or refused', async () => {
+    const { findLauncher } = (await import(TRAMPOLINE)) as { findLauncher: (from: string) => { launcher?: string; refused?: string } };
+    const ok = tree();
+    const found = findLauncher(ok.trampoline);
+    expect(found.launcher).toBe(path.join(ok.gnomon, 'launcher', 'launch.js'));
+    expect(Object.isFrozen(found)).toBe(true);
+    expect(() => {
+      (found as { launcher?: string }).launcher = '/elsewhere.js'; // ES module code is strict, so this throws
+    }).toThrow(TypeError);
+    expect(found.launcher).toBe(path.join(ok.gnomon, 'launcher', 'launch.js'));
+    for (const o of [{ gnomon: null }, { gnomon: '8.2.5' }, { where: 'higher' }, { gnomonPkg: 'null' }] as Tree[]) {
+      const refused = findLauncher(tree(o).trampoline);
+      expect(refused.refused).toEqual(expect.any(String));
+      expect(Object.isFrozen(refused)).toBe(true);
+    }
   });
 
   it.each([
     ['no pin', { pin: null }, /pins no exact @a-company\/gnomon version/],
+    // Node 26's resolver rejects these itself (ERR_INVALID_PACKAGE_CONFIG), giving the REINSTALL line; a Node that
+    // resolves them reaches resolveOwned's null-safe name check (null, a number) or its JSON check instead.
+    ['a gnomon package.json that is JSON null', { gnomonPkg: 'null' }, /package\.json is not @a-company\/gnomon; refused$|^Gnomon is not installed beside paradigm; reinstall paradigm/],
+    ['a gnomon package.json that is a JSON number', { gnomonPkg: '7' }, /package\.json is not @a-company\/gnomon; refused$|^Gnomon is not installed beside paradigm; reinstall paradigm/],
+    ['a gnomon package.json that is not JSON', { gnomonPkg: '{' }, /package\.json is not readable JSON; refused$|^Gnomon is not installed beside paradigm; reinstall paradigm/],
     ['a range, not a pin', { pin: '^8.2.6' }, /pins no exact @a-company\/gnomon version/],
     ['another gnomon version', { gnomon: '8.2.5' }, /is 8\.2\.5, but this paradigm needs 8\.2\.6/],
     ['a gnomon planted higher in the path', { where: 'higher' }, /outside this paradigm install; refused/],
-    ['no launcher (a gnomon from before 8.2.6)', { launcher: 'missing' }, /has no launcher\/launch\.js; reinstall with/],
+    ['no launcher (a gnomon from before 8.2.6)', { launcher: 'missing' }, /has no launcher\/launch\.js; reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
     ['a launcher symlinked out of the package', { launcher: 'symlink-out' }, /launch\.js is not a regular file inside .*; refused/],
     ['a launcher/ folder symlinked to another folder inside gnomon (4e)', { launcher: 'dir-symlink' }, /launch\.js is not a regular file inside .*; refused/],
-    ['no gnomon-app.js beside the launcher (5e)', { app: 'missing' }, /has no launcher\/gnomon-app\.js; reinstall with/],
+    ['no gnomon-app.js beside the launcher (5e)', { app: 'missing' }, /has no launcher\/gnomon-app\.js; reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
     ['a gnomon-app.js symlinked out of the package', { app: 'symlink-out' }, /gnomon-app\.js is not a regular file inside .*; refused/],
-    ['an unknown launcher API', { api: 'gnomon-launcher:v9' }, /speaks launcher API gnomon-launcher:v9, not one this paradigm accepts/],
-    ['a launcher that exports no launch function (5c)', { body: API }, /launch\.js exports no launch function; reinstall with/],
-    ['a launcher that throws on load (5d)', { body: `${API}throw new Error('boom\\nsecond line');\n` }, /launch\.js failed to load \(Error: boom\); reinstall with/],
-    ['a launcher whose own import is missing (5e, ERR_MODULE_NOT_FOUND)', { body: `import './nope.js';\n${API}export function launch() { return 0; }\n` }, /launch\.js failed to load \(Error: Cannot find module .*nope\.js.*\); reinstall with/],
-    ['a launcher that is not valid JS', { body: `${API}export function launch( {\n` }, /launch\.js failed to load \(SyntaxError: .*\); reinstall with/],
+    ['an unknown launcher API', { api: 'gnomon-launcher:v9' }, /speaks launcher API gnomon-launcher:v9, not one this paradigm accepts \(gnomon-launcher:v1\); update paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
+    ['a launcher that exports no launch function (5c)', { body: API }, /launch\.js exports no launch function; reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
+    ['a launcher that throws on load (5d)', { body: `${API}throw new Error('boom\\nsecond line');\n` }, /launch\.js failed to load \(Error: boom\); reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
+    ['a launcher whose own import is missing (5e, ERR_MODULE_NOT_FOUND)', { body: `import './nope.js';\n${API}export function launch() { return 0; }\n` }, /launch\.js failed to load \(Error: Cannot find module .*nope\.js.*\); reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
+    ['a launcher that is not valid JS', { body: `${API}export function launch( {\n` }, /launch\.js failed to load \(SyntaxError: .*\); reinstall paradigm the way you installed it: npm i -g @a-company\/paradigm \(global\) or npm i @a-company\/paradigm \(in your project\)$/],
   ] as const)('refuses %s: one line, exit 69, nothing launched', (_n, o, want) => {
     const r = runBin(tree(o as Tree).bin, ['up']);
     expect(r.status).toBe(69);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toMatch(want);
+    expect(r.stderr.trim()).toMatch(want);
+    expect(r.stderr).not.toMatch(/at .*:\d+:\d+/);
     expect(r.stderr).not.toMatch(/speaks launcher API gnomon-launcher:v1\b/);
     expect(r.stderr.trim().split('\n')).toHaveLength(1);
   });
@@ -344,10 +391,14 @@ describe('#gnomon-shim trampoline: behaviour', () => {
     ['launch rejects (5f)', `export async function launch() { throw new Error('nope\\nmore'); }`, /^gnomon's launcher failed: Error: nope$/],
     ['launch throws synchronously', `export function launch() { throw new TypeError('bad'); }`, /^gnomon's launcher failed: TypeError: bad$/],
     ['launch throws a non-Error', `export function launch() { throw 'raw\\nline'; }`, /^gnomon's launcher failed: raw$/],
-    ['launch resolves a string (5g)', `export async function launch() { return '0'; }`, /^gnomon's launcher returned string, not an exit code$/],
-    ['launch resolves a fraction', `export async function launch() { return 1.5; }`, /^gnomon's launcher returned 1\.5, not an exit code$/],
-    ['launch resolves NaN', `export async function launch() { return NaN; }`, /^gnomon's launcher returned NaN, not an exit code$/],
-    ['launch resolves nothing', `export async function launch() {}`, /^gnomon's launcher returned undefined, not an exit code$/],
+    ['launch resolves a string (5g)', `export async function launch() { return '0'; }`, /^gnomon's launcher returned string, not an exit code from 0 to 255$/],
+    ['launch resolves a fraction', `export async function launch() { return 1.5; }`, /^gnomon's launcher returned 1\.5, not an exit code from 0 to 255$/],
+    ['launch resolves NaN', `export async function launch() { return NaN; }`, /^gnomon's launcher returned NaN, not an exit code from 0 to 255$/],
+    ['launch resolves -1', `export async function launch() { return -1; }`, /^gnomon's launcher returned -1, not an exit code from 0 to 255$/],
+    ['launch resolves 256', `export async function launch() { return 256; }`, /^gnomon's launcher returned 256, not an exit code from 0 to 255$/],
+    ['launch resolves 300', `export async function launch() { return 300; }`, /^gnomon's launcher returned 300, not an exit code from 0 to 255$/],
+    ['launch resolves Infinity', `export async function launch() { return Infinity; }`, /^gnomon's launcher returned Infinity, not an exit code from 0 to 255$/],
+    ['launch resolves nothing', `export async function launch() {}`, /^gnomon's launcher returned undefined, not an exit code from 0 to 255$/],
   ] as const)('%s: one line, exit 70', (_n, fn, want) => {
     const r = runBin(tree({ body: `${API}${fn}\n` }).bin, ['up']);
     expect(r.status).toBe(70);
@@ -356,9 +407,9 @@ describe('#gnomon-shim trampoline: behaviour', () => {
     expect(r.stderr.trim()).toMatch(want);
   });
 
-  it('launch resolving 0 exits 0', () => {
-    const r = runBin(tree({ body: `${API}export async function launch() { return 0; }\n` }).bin);
+  it.each([0, 1, 255])('launch resolving %i exits with it', (code) => {
+    const r = runBin(tree({ body: `${API}export async function launch() { return ${code}; }\n` }).bin);
     expect(r.stderr).toBe('');
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(code);
   });
 });
