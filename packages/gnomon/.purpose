@@ -22,8 +22,17 @@ context:
     src/kernel/log/, src/kernel/budget/, src/kernel/scheduler/,
     src/kernel/runner/, src/kernel/trace/, src/kernel/folders/,
     src/kernel/modhost/, src/cli/, src/adapters/, src/loops/, src/clients/,
-    probes/, scripts/); path: values in those files stay relative to
-    packages/gnomon.
+    probes/, scripts/, launcher/); path: values in those files stay relative
+    to packages/gnomon.
+  - >-
+    launcher/ (D5, gnomon split) holds the Gnomon launcher (#gnomon-launcher,
+    launch.js) and its installer (#gnomon-app-installer, gnomon-app.js),
+    moved from paradigm's bin/: plain JS, node: built-ins only, shipped
+    unbundled (files: launcher; exports ./launcher), never imported by the
+    kernel and never importing dist/. paradigm's `gnomon` trampoline calls
+    its launch(argv). seam.json (package root, exports ./seam.json) carries
+    the launcher API id and the kernel's repoId rule (pattern + vectors) for
+    paradigm's tests; test/seam.test.ts keeps it equal to local-session.ts.
 components:
   gnomon-kernel:
     description: >-

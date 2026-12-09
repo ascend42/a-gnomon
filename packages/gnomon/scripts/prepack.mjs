@@ -13,7 +13,11 @@
  *   - gnomon-local SHIPS inside dist (TD-2026-10-22-769): the build copies its single-file cli.js to
  *     dist/gnomon-local/cli.js and compiles its tree hash into the kernel (tsup.config.ts), which verifies it at load;
  *     prepack refuses a dist without it. gnomon-mod-sdk and gnomon-gui are not imported by the kernel at runtime (the
- *     GUI is embedded in dist), so nothing of theirs ships.
+ *     GUI is embedded in dist), so nothing of theirs ships;
+ *   - the launcher (launcher/, #gnomon-launcher, D5) ships UNBUNDLED, as the plain JS files in the repo: paradigm's
+ *     `gnomon` trampoline imports launcher/launch.js by path. prepack refuses a launcher that fails the static
+ *     invariant (launcher/invariant.mjs launcherProblems) and a missing or malformed seam.json (the gnomon-seam:v1
+ *     facts paradigm's tests compare against). packageExtrasProblems is that check.
  * prepack refuses an unbuilt dist, any symlink in the copied tree, and (Aegis M3 high 1) a dist that is not a RELEASE
  * build: dist/index.js must report compiled release pins (__GNOMON_RELEASE__ with a valid compiled manifest) for this
  * package's version, pinning the app zip of every darwin arch (appZips; scripts/seal-npm-release.mjs). A dev dist is
@@ -23,6 +27,7 @@
 import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launcherProblems } from '../launcher/invariant.mjs';
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.resolve(PKG, '..', 'gnomon-mods');
@@ -64,6 +69,32 @@ async function releaseDistCheck(dist, version, requireAppZips) {
   return { problems, module: m };
 }
 
+/**
+ * Problems with the unbundled files the tarball carries beside dist (empty = ok): `pkgDir`/launcher passes
+ * launcherProblems, and `pkgDir`/seam.json is a gnomon-seam:v1 document whose launcherApi is the launcher's
+ * LAUNCHER_API. `pkgDir` is packages/gnomon or an extracted tarball's package/.
+ */
+export function packageExtrasProblems(pkgDir) {
+  const problems = launcherProblems(path.join(pkgDir, 'launcher'));
+  let seam;
+  try {
+    if (!lstatSync(path.join(pkgDir, 'seam.json')).isFile()) throw new Error('not a regular file');
+    seam = JSON.parse(readFileSync(path.join(pkgDir, 'seam.json'), 'utf8'));
+  } catch (e) {
+    return [...problems, `seam.json is missing or unreadable (${e instanceof Error ? e.message : String(e)})`];
+  }
+  if (seam?.schema !== 'gnomon-seam:v1') problems.push(`seam.json schema is ${seam?.schema}, not gnomon-seam:v1`);
+  let api;
+  try {
+    api = /^export const LAUNCHER_API = '([^']+)';$/m.exec(readFileSync(path.join(pkgDir, 'launcher', 'launch.js'), 'utf8'))?.[1];
+  } catch {
+    /* reported by launcherProblems */
+  }
+  if (api !== undefined && seam?.launcherApi !== api) problems.push(`seam.json launcherApi is ${seam?.launcherApi}, not the launcher's ${api}`);
+  if (typeof seam?.repoId?.pattern !== 'string' || !Array.isArray(seam?.repoId?.vectors) || seam.repoId.vectors.length === 0) problems.push('seam.json repoId has no pattern or no vectors');
+  return problems;
+}
+
 function assertPlain(dir) {
   const st = lstatSync(dir);
   if (st.isSymbolicLink()) throw new Error(`symlink in gnomon-mods: ${dir}`);
@@ -80,6 +111,8 @@ if (isMain) try {
     const problems = await releaseDistProblems(path.join(PKG, 'dist'), version);
     if (problems.length) throw new Error(`refusing to pack a non-release dist: ${problems.join('; ')}`);
     if (!existsSync(path.join(PKG, 'dist', 'gnomon-local', 'cli.js'))) throw new Error('dist carries no bundled gnomon-local (dist/gnomon-local/cli.js): build @a-company/gnomon-local, then the kernel');
+    const extras = packageExtrasProblems(PKG);
+    if (extras.length) throw new Error(`refusing to pack: ${extras.join('; ')}`);
     assertPlain(SRC);
     cpSync(SRC, DST, { recursive: true, dereference: false });
     process.stderr.write(`gnomon prepack: copied ${readdirSync(DST).length} first-party mods into gnomon-mods/\n`);

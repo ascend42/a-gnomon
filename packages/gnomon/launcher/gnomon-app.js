@@ -1,10 +1,13 @@
 // @symbol #gnomon-app-installer
 //
-// Install and launch the signed Gnomon.app for paradigm's `gnomon` shim (T-2026-10-21-031, TD-2026-10-21-758;
-// 8.0 M4). node: built-ins ONLY: this file runs on the user's Node (>= 24, paradigm's floor), and it never
-// imports @a-company/gnomon (the kernel). Gnomon itself only ever runs on the app's bundled Node.
+// Install and launch the signed Gnomon.app for the Gnomon launcher (launch.js, #gnomon-launcher; paradigm's `gnomon`
+// trampoline calls its launch(argv)) (T-2026-10-21-031, TD-2026-10-21-758; 8.0 M4; moved from paradigm's
+// bin/gnomon-app.js in the gnomon split, D5, behaviour unchanged: lock name, staging/old/rejected prefixes and install
+// dir are the same, so an app the old paradigm installer put in place upgrades in place). node: built-ins ONLY: this
+// file runs on the user's Node (>= 24), and it never imports the kernel (dist/). Gnomon itself only ever runs on the
+// app's bundled Node.
 //
-//   1. pin: the sha256 of this Mac's arch's Gnomon.app.zip (the shim passes macArch(), so arm64 under Rosetta too; only
+//   1. pin: the sha256 of this Mac's arch's Gnomon.app.zip (the launcher passes macArch(), so arm64 under Rosetta too; only
 //      arm64 ships in 8.0, TD-2026-10-22-310, so an x64 pin is `unpinned`) is read from @a-company/gnomon's RELEASE build stamp
 //      (dist/build-id.json `release.appZips`, written from the same manifest the kernel compiles in by
 //      scripts/build-release.mjs). Never the .sha256 file beside the zip in the platform package: a swapped platform
@@ -150,14 +153,15 @@ export function codesignVerifyApp(app) {
 
 /**
  * TESTS ONLY (the --allow-unsigned-for-tests seam): accepts an unsigned app. The CLI path never passes a verifier,
- * so it always runs codesignVerifyApp; test/gnomon-shim-install.test.ts falsifies that statically.
+ * so it always runs codesignVerifyApp; launcher/invariant.mjs (test/launcher-install.test.ts, the publish gate)
+ * falsifies that statically.
  */
 export const ALLOW_UNSIGNED_FOR_TESTS = Object.freeze({ verifyApp: () => undefined });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The environment every child of the shim gets (Aegis M4 high 1): the wrapper's own allow-list (gnomon-wrapper
+ * The environment every child of the launcher gets (Aegis M4 high 1): the wrapper's own allow-list (gnomon-wrapper
  * src/kernel.rs ENV_ALLOWLIST) plus a fixed system PATH. Never NODE_OPTIONS, GNOMON_*, DYLD_* or anything else of
  * the caller's; the wrapper scrubs again before it execs node.
  */

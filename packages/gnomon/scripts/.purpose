@@ -111,8 +111,14 @@ components:
     description: >-
       #gnomon-npm-packaging (T-2026-10-21-030, TD-2026-10-21-758; 8.0 M3) —
       @a-company/gnomon is PUBLIC (publishConfig access public; files dist +
-      gnomon-mods; bins gnomon, gnomond, gnomon-web; exports ./cli and
-      ./package.json for the paradigm shim). Its tarball carries no unpublished
+      gnomon-mods + launcher + seam.json; bins gnomon, gnomond, gnomon-web;
+      exports ./cli, ./package.json, ./launcher and ./seam.json). D5 (gnomon
+      split): the tarball carries launcher/ UNBUNDLED (#gnomon-launcher,
+      the plain JS paradigm's trampoline imports by path) and seam.json;
+      prepack's packageExtrasProblems refuses a launcher failing
+      launcherProblems or a missing or malformed seam.json, and
+      pack-roundtrip's kernelPackCheck packs the package and checks both
+      byte for byte. Its tarball carries no unpublished
       dependency: gnomon-contracts is a devDependency inlined by tsup
       (noExternal; the G-KRN-02 dist scan), and scripts/prepack.mjs copies the
       first-party mods (packages/gnomon-mods, no package.json, symlinks
@@ -179,13 +185,13 @@ components:
       8.2.1: 8.2.0 shipped a stale, notarized 8.0.0 app in the platform
       package. The gate's platformPackageProblems and seal-npm-release's
       sealProblems now refuse an app whose kernel version (package.json, the
-      path the shim reads, and dist/build-id.json) is not the package's:
+      path the launcher reads, and dist/build-id.json) is not the package's:
       "the packaged Gnomon.app is 8.0.0, not 8.2.1: rebuild with
       release-darwin.mjs --notarize" (#app-version).
     path: scripts/prepack.mjs
     type: script
     tags: [release, distribution, npm, gnomon]
-    related: ["#release-darwin", "#gnomon-darwin-arm64", "#gnomon-shim", "#mods-admin"]
+    related: ["#release-darwin", "#gnomon-darwin-arm64", "#gnomon-launcher", "#mods-admin"]
     tests:
       - test/version-lockstep.test.ts
       - test/pack-roundtrip.test.ts
@@ -198,7 +204,8 @@ components:
     description: >-
       #app-version (8.2.1) — scripts/app-version.mjs: appVersionProblems(app,
       want) reads an unpacked Gnomon.app's Contents/Resources/kernel/package.json
-      (the shim's LAYOUT.kernelPackage) and kernel/dist/build-id.json and
+      (launcher/gnomon-app.js LAYOUT.kernelPackage, kept equal by
+      test/launcher-install.test.ts) and kernel/dist/build-id.json and
       returns a problem unless both say `want`; appZipVersionProblems(zip, want)
       unpacks a Gnomon.app.zip with ditto into a fresh temp dir first (macOS;
       a #release-temp-dirs dir, removed even if the run exits mid-check).
@@ -208,7 +215,7 @@ components:
     path: scripts/app-version.mjs
     type: script
     tags: [release, distribution, npm, gnomon]
-    related: ["#gnomon-npm-packaging", "#release-darwin", "#gnomon-shim"]
+    related: ["#gnomon-npm-packaging", "#release-darwin", "#gnomon-app-installer"]
     tests:
       - test/gate-gnomon-publish.test.ts
       - test/release-darwin.test.ts

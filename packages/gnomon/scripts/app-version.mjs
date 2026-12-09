@@ -5,8 +5,9 @@
  * genuinely notarized 8.0.0 app inside, because nothing checked the app's version: the shim then refused to update
  * ("the unpacked Gnomon.app is 8.0.0, not 8.2.0"). release-darwin.mjs (before it copies into the platform package),
  * seal-npm-release.mjs (before it seals) and scripts/gate-gnomon-publish.mjs (before it publishes) all run these
- * checks, reading the same path the shim reads (packages/paradigm/bin/gnomon-app.js LAYOUT.kernelPackage) plus the
- * kernel's build stamp (dist/build-id.json, scripts/build-stamp.mjs).
+ * checks, reading the same path the launcher's installer reads (packages/gnomon/launcher/gnomon-app.js
+ * LAYOUT.kernelPackage; test/launcher-install.test.ts keeps the two equal) plus the kernel's build stamp
+ * (dist/build-id.json, scripts/build-stamp.mjs).
  *
  *   appVersionProblems(app, want)    problems with an unpacked Gnomon.app (empty = it is `want`)
  *   appZipVersionProblems(zip, want) the same for a Gnomon.app.zip, unpacked with ditto into a fresh temp dir (macOS)
@@ -16,7 +17,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { makeTempDir, removeTempDir } from './temp-dirs.mjs';
 
-/** Relative to Gnomon.app (the shim's LAYOUT.kernelPackage, and the kernel's build stamp). */
+/** Relative to Gnomon.app (launcher/gnomon-app.js LAYOUT.kernelPackage, and the kernel's build stamp). */
 export const KERNEL_PACKAGE_REL = 'Contents/Resources/kernel/package.json';
 export const KERNEL_STAMP_REL = 'Contents/Resources/kernel/dist/build-id.json';
 

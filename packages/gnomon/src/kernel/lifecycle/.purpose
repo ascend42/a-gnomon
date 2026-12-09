@@ -149,8 +149,10 @@ components:
       was replaced in place refuses the newer helper (its compiled pin names
       the old sha256) until restart; the identity (SE keys bound to the
       helper's access group, never its path) survives a move, a replace and a
-      raised helper floor (test/app-upgrade-identity.test.ts). The paradigm
-      shim (#gnomon-app-installer) mirrors appInstallDir in plain JS.
+      raised helper floor (test/app-upgrade-identity.test.ts). The launcher's
+      installer (launcher/gnomon-app.js, #gnomon-app-installer) mirrors
+      appInstallDir in plain JS; test/launcher-install.test.ts keeps the two
+      equal.
     path: src/kernel/lifecycle/app-bundle.ts
     type: module
     tags: [kernel, lifecycle, release, distribution]

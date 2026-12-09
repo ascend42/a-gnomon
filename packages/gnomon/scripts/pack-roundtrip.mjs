@@ -15,7 +15,11 @@
  *      (framework Versions/Current etc.) survives with its target, compared with the app the zip was made from when
  *      this run built it, and each *.framework's Versions/Current must be a symlink;
  *   6. signed verification (`codesign --verify --strict --deep`, `spctl -a -t exec`) runs ONLY when the app carries a
- *      real (non-ad-hoc) signature; otherwise it is skipped with a message saying so.
+ *      real (non-ad-hoc) signature; otherwise it is skipped with a message saying so;
+ *   7. (D5, gnomon split) @a-company/gnomon itself: `npm pack --ignore-scripts` of packages/gnomon (the file list; dist
+ *      is whatever is built), extracted: the tarball must carry launcher/launch.js and launcher/gnomon-app.js
+ *      UNBUNDLED (byte for byte the repo's files) passing launcherProblems, and seam.json equal to the repo's
+ *      (kernelPackCheck; reported as `kernel` in the summary).
  *
  *   node packages/gnomon/scripts/pack-roundtrip.mjs [--arch arm64] [--zip <file>] [--keep]
  *   (Apple silicon only in 8.0, TD-2026-10-22-310: arm64 is the one platform package; x64 is refused.)
@@ -28,6 +32,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_NAME, copyIntoPlatformPackage, missingFromLayout, PACKAGES, PLACEHOLDER_FRAMEWORK } from './release-darwin.mjs';
+import { packageExtrasProblems } from './prepack.mjs';
+import { LAUNCHER_FILES } from '../launcher/invariant.mjs';
 
 const RELEASE = path.join(PACKAGES, 'gnomon', 'scripts', 'release-darwin.mjs');
 /**
@@ -86,6 +92,35 @@ export function signatureKind(app) {
   const r = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', app], { encoding: 'utf8' });
   if (r.status !== 0) return 'unsigned';
   return /Signature=adhoc/.test(r.stderr) ? 'adhoc' : /Authority=Developer ID Application/.test(r.stderr) ? 'developer-id' : 'adhoc';
+}
+
+/** What @a-company/gnomon's tarball must carry beside dist (D5): the unbundled launcher and the seam facts. */
+export const KERNEL_EXTRA_FILES = Object.freeze([...LAUNCHER_FILES.map((f) => `launcher/${f}`), 'seam.json']);
+
+/**
+ * Step 7: pack packages/gnomon with --ignore-scripts (no prepack release check, no mods copy), extract it, and check
+ * the launcher and seam.json in it. Runs on any OS (no ditto). { tarball, files (the KERNEL_EXTRA_FILES found),
+ * problems }.
+ */
+export function kernelPackCheck({ pkgDir = path.join(PACKAGES, 'gnomon') } = {}) {
+  const work = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'gnomon-pack-kernel-')));
+  const problems = [];
+  try {
+    const packed = packEntries(run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', work], { cwd: pkgDir }).stdout)[0];
+    const extract = path.join(work, 'extract');
+    mkdirSync(extract);
+    run('/usr/bin/tar', ['-xzf', path.join(work, packed.filename), '-C', extract]);
+    const root = path.join(extract, 'package');
+    const found = KERNEL_EXTRA_FILES.filter((f) => existsSync(path.join(root, f)));
+    for (const f of KERNEL_EXTRA_FILES) {
+      if (!found.includes(f)) problems.push(`the @a-company/gnomon tarball has no ${f}`);
+      else if (sha256File(path.join(root, f)) !== sha256File(path.join(pkgDir, f))) problems.push(`the @a-company/gnomon tarball's ${f} is not the repo's file byte for byte (the launcher ships unbundled)`);
+    }
+    problems.push(...packageExtrasProblems(root).map((m) => `@a-company/gnomon tarball: ${m}`));
+    return { tarball: packed.filename, files: found, problems };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 export function packRoundTrip({ arch = 'arm64', zip, keep = false } = {}) {
@@ -163,6 +198,9 @@ export function packRoundTrip({ arch = 'arm64', zip, keep = false } = {}) {
       if (v.status !== 0) problems.push(`codesign --verify --strict --deep failed: ${String(v.stderr).slice(0, 400)}`);
       if (g.status !== 0) problems.push(`spctl -a failed: ${String(g.stderr).slice(0, 400)}`);
     } else signedChecks = `skipped: the app is ${kind === 'adhoc' ? 'ad-hoc signed' : 'unsigned'} (no signed zip present), so codesign --verify --strict --deep and spctl -a were not run`;
+    // 7. @a-company/gnomon carries the unbundled launcher and seam.json
+    const kernel = kernelPackCheck();
+    problems.push(...kernel.problems);
     return {
       arch,
       zip,
@@ -176,6 +214,7 @@ export function packRoundTrip({ arch = 'arm64', zip, keep = false } = {}) {
       frameworks,
       signature: kind,
       signedChecks,
+      kernel: { tarball: kernel.tarball, files: kernel.files },
       problems,
       ok: problems.length === 0,
       ...(keep ? { work } : {}),

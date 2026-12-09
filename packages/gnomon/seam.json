@@ -1,0 +1,61 @@
+{
+  "schema": "gnomon-seam:v1",
+  "launcherApi": "gnomon-launcher:v1",
+  "repoId": {
+    "file": ".gnomon/project.yaml",
+    "pattern": "^repoId:\\s*['\"]?([A-Za-z0-9._:/-]{1,128})['\"]?\\s*$",
+    "flags": "m",
+    "fallback": {
+      "prefix": "path:",
+      "digest": "sha256",
+      "of": "realpath(cwd)",
+      "hexChars": 16
+    },
+    "vectors": [
+      {
+        "projectYaml": "name: x\nrepoId: \"gh:acme/widgets\"\n",
+        "repoId": "gh:acme/widgets"
+      },
+      {
+        "projectYaml": "repoId: acme-widgets\n",
+        "repoId": "acme-widgets"
+      },
+      {
+        "projectYaml": "repoId: 'acme:widgets'\n",
+        "repoId": "acme:widgets"
+      },
+      {
+        "projectYaml": "repoId: a/b.c_d:e-1\n",
+        "repoId": "a/b.c_d:e-1"
+      },
+      {
+        "projectYaml": "name: x\nrepoId: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "repoId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "projectYaml": "repoId: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "repoId": null
+      },
+      {
+        "projectYaml": "repoId: has space\n",
+        "repoId": null
+      },
+      {
+        "projectYaml": "repoid: lower\n",
+        "repoId": null
+      },
+      {
+        "projectYaml": "  repoId: indented\n",
+        "repoId": null
+      },
+      {
+        "projectYaml": "name: x\n",
+        "repoId": null
+      },
+      {
+        "projectYaml": null,
+        "repoId": null
+      }
+    ]
+  }
+}

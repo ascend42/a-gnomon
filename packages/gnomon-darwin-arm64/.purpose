@@ -26,7 +26,7 @@ components:
     path: index.js
     type: package
     tags: [gnomon, distribution, release, darwin]
-    related: ["#gnomon-npm-packaging", "#release-darwin", "#gnomon-shim"]
+    related: ["#gnomon-npm-packaging", "#release-darwin", "#gnomon-launcher", "#gnomon-app-installer"]
     tests:
       - ../gnomon/test/version-lockstep.test.ts
       - ../gnomon/test/pack-roundtrip.test.ts

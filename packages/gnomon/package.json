@@ -19,6 +19,8 @@
       "import": "./dist/agent.js"
     },
     "./cli": "./dist/cli/gnomon.js",
+    "./launcher": "./launcher/launch.js",
+    "./seam.json": "./seam.json",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -28,7 +30,9 @@
   },
   "files": [
     "dist",
-    "gnomon-mods"
+    "gnomon-mods",
+    "launcher",
+    "seam.json"
   ],
   "scripts": {
     "build": "tsup && node scripts/build-stamp.mjs",
