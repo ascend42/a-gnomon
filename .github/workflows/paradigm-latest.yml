@@ -1,4 +1,5 @@
-# The staged lane against Paradigm `latest`, weekly (cut plan v2 4.3, 5.2).
+# The staged lane against Paradigm `latest`, by hand (cut plan v2 4.3, 5.2). No schedule (founder, 2026-12-09:
+# no weekly or cron jobs); run it from the Actions tab (workflow_dispatch).
 #
 # gnomon.yml runs the Paradigm seam tests against the PINNED published @a-company/paradigm
 # (packages/gnomon/test/fixtures/paradigm-bundle.pin.json). This job runs the same tests against whatever npm calls
@@ -8,11 +9,9 @@
 # fetch-paradigm.mjs --latest resolves the version on the registry and holds the tarball to the registry's
 # dist.integrity (there is no pin to hold it to), then checks the bundle files against their manifest.
 # GNOMON_PARADIGM_BUNDLE points the tests at that bundle instead of the pinned one.
-name: Paradigm latest (weekly)
+name: Paradigm latest (manual)
 
 on:
-  schedule:
-    - cron: '41 6 * * 2'
   workflow_dispatch:
 
 permissions:

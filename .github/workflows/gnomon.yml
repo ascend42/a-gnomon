@@ -3,7 +3,7 @@
 # test:gnomon:ci on Node 24, the floor for every package. Paradigm is never built here: the tests that need its MCP
 # bundle (the staged lane, the tool-list fixture check) run the PUBLISHED @a-company/paradigm at the version pinned in
 # packages/gnomon/test/fixtures/paradigm-bundle.pin.json, fetched and verified by scripts/fetch-paradigm.mjs.
-# paradigm-latest-weekly.yml runs the same tests against Paradigm `latest`.
+# paradigm-latest.yml (manual) runs the same tests against Paradigm `latest`.
 # macOS only by default (founder, 2026-12-09: faster iteration while the testing process is re-evaluated). Set the repo
 # variable GNOMON_FULL_MATRIX to 'true' to bring back the Windows and Linux legs (test, probes, native).
 name: Gnomon

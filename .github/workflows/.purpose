@@ -3,8 +3,8 @@ description: >-
   GitHub Actions workflows for ascend42/a-gnomon (cut plan v2 5.2). gnomon.yml
   is the Gnomon CI (cross-OS matrix, real-Chrome board, probes, native legs);
   rerun-dropped.yml re-runs, once, Gnomon jobs GitHub dropped for lack of a
-  runner; audit-shipped-weekly.yml and paradigm-latest-weekly.yml are weekly
-  checks on main. Every workflow defaults to `permissions: contents: read`; a
+  runner; audit-shipped.yml and paradigm-latest.yml are manual checks on main
+  (workflow_dispatch only; no schedule, founder 2026-12-09). Every workflow defaults to `permissions: contents: read`; a
   job that needs more asks for it itself. Third-party actions are pinned by
   SHA (dorny/paths-filter); first-party actions/* by major tag. No GitHub
   Pages, no secrets, no publishing: Gnomon publishes from the founder's Mac.
@@ -74,23 +74,23 @@ components:
     path: rerun-dropped.yml
     tags: [ci, gnomon, security]
 
-  audit-shipped-weekly:
+  audit-shipped:
     description: >-
-      #audit-shipped, weekly (audit-shipped-weekly.yml): every Monday 06:17
-      UTC and on workflow_dispatch, on main, in the modes a-gnomon keeps
+      #audit-shipped, by hand (audit-shipped.yml): workflow_dispatch only, on
+      main, in the modes a-gnomon keeps
       (--root --gui): `audit-shipped --root` (the root lock, --omit=dev)
       before install, then builds gnomon-contracts and gnomon-gui (whose
       build records what the GUI bundle inlines) and runs `--gui` (a full npm
       audit, dev included, against exactly those packages). A new advisory
-      against code frozen into a shipped bundle surfaces without a PR. The
+      against code frozen into a shipped bundle surfaces when it is run. The
       publish gate runs the same modes before every Gnomon publish.
-    path: audit-shipped-weekly.yml
+    path: audit-shipped.yml
     tags: [ci, security]
 
-  paradigm-latest-weekly:
+  paradigm-latest:
     description: >-
-      paradigm-latest-weekly.yml ("Paradigm latest (weekly)"; cut plan v2
-      4.3, 5.2) — every Tuesday 06:41 UTC and on workflow_dispatch, on main,
+      paradigm-latest.yml ("Paradigm latest (manual)"; cut plan v2
+      4.3, 5.2) — workflow_dispatch only, on main,
       ubuntu-latest: build:gnomon, then `fetch-paradigm.mjs --latest`
       (@a-company/paradigm@latest held to the registry's dist.integrity, its
       bundle checked against its manifest), writes the pinned and latest
@@ -99,6 +99,6 @@ components:
       paradigm-tools-fixture.test.ts with GNOMON_PARADIGM_BUNDLE at the
       latest bundle. A red run never blocks a PR; it says whether moving the
       pin is safe, and whether the tool-list fixtures need regenerating.
-    path: paradigm-latest-weekly.yml
+    path: paradigm-latest.yml
     tags: [ci, gnomon, paradigm-seam]
     related: ["#fetch-paradigm", "#paradigm-tools-fixture"]

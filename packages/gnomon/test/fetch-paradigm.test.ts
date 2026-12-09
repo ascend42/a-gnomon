@@ -1,7 +1,7 @@
 /**
  * Cut plan v2 4.3 (step 6f): scripts/fetch-paradigm.mjs, the pinned published Paradigm fetch. Offline checks: the pin's
  * shape, the SRI hash, the tarball extractor's refusals, and the bundle-manifest check. The download itself runs in CI
- * (gnomon.yml, paradigm-latest-weekly.yml) and in `npm run paradigm:fetch`.
+ * (gnomon.yml, paradigm-latest.yml) and in `npm run paradigm:fetch`.
  */
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';

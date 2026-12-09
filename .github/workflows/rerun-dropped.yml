@@ -23,7 +23,7 @@ name: Re-run dropped jobs
 
 on:
   workflow_run:
-    # Gnomon is the only workflow in this repo that asks for macOS runners. The weekly workflows are ubuntu only.
+    # Gnomon is the only workflow in this repo that asks for macOS runners. The manual workflows are ubuntu only.
     workflows: [Gnomon]
     types: [completed]
 

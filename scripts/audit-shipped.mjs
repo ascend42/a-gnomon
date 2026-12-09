@@ -17,7 +17,7 @@
  *                    (--ignore-scripts: a dev checkout's prepack refuses its dev dist; gnomon-darwin-arm64 too when its
  *                    Gnomon.app.zip is present, else from npm at its version).
  * No flag runs --root and --gui. scripts/gate-gnomon-publish.mjs runs --root --gui --installed (GATE_AUDIT_MODES);
- * audit-shipped-weekly.yml runs --root and --gui on main every week. Node >= 24, node: built-ins only. Pure parts are
+ * audit-shipped.yml runs --root and --gui by hand (workflow_dispatch; no schedule). Node >= 24, node: built-ins only. Pure parts are
  * tested in packages/gnomon/test/audit-shipped.test.ts.
  */
 import { spawnSync } from 'node:child_process';

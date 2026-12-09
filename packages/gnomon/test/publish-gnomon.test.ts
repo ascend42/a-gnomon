@@ -106,10 +106,11 @@ describe('the release library (scripts/release.mjs)', () => {
   });
 });
 
-describe('#audit-shipped weekly run', () => {
-  it('a weekly scheduled run (and workflow_dispatch) audits main\'s lock and the GUI bundle\'s inlined packages', async () => {
-    const wf = readFileSync(path.join(REPO, '.github', 'workflows', 'audit-shipped-weekly.yml'), 'utf8');
-    expect(wf).toMatch(/schedule:\s*\n\s*- cron: '[^']+'/);
+describe('#audit-shipped manual run', () => {
+  it('runs by hand only (no schedule; founder 2026-12-09) and audits main\'s lock and the GUI bundle\'s inlined packages', async () => {
+    const wf = readFileSync(path.join(REPO, '.github', 'workflows', 'audit-shipped.yml'), 'utf8');
+    expect(wf).not.toMatch(/^\s*schedule:/m);
+    expect(wf).not.toMatch(/cron:/);
     expect(wf).toContain('workflow_dispatch:');
     expect(wf).toContain('run: node scripts/audit-shipped.mjs --root');
     expect(wf).toContain('run: node scripts/audit-shipped.mjs --gui');
