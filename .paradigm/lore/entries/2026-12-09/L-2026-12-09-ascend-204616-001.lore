@@ -1,0 +1,33 @@
+id: L-2026-12-09-ascend-204616-001
+type: agent-session
+timestamp: '2026-12-09T20:46:16.332Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Gnomon 8.2.6 version bump and changelog on feat/gnomon-826
+summary: '6614d9f1: @a-company/gnomon, gnomon-darwin-arm64, GNOMON_VERSION and the root moved to 8.2.6 in lockstep. In the lock, the 8.2.5 platform entry is dropped and the versionless placeholder restored (as in 8.2.2-8.2.5), so npm ci works before the platform package is published; without it, npm ci failed with "Missing: @a-company/gnomon-darwin-arm64@ from lock file". The CHANGELOG gets its first version heading, [8.2.6]; the earlier block (recorded on a-paradigm feat/gnomon without headings) is relabelled as Earlier. GUI bundle hash unchanged; 223 tests pass. A local launcher test failed only because node_modules still held the 8.2.5 platform package; npm ci from the bumped lock fixed it. The founder asked whether a pinned launcher checksum would help: no, since Paradigm pins Gnomon''s exact version and npm versions are immutable with sha512 integrity; npm provenance from a CI publish is the stronger future option. Next: the founder''s signed and notarized release build, then publish:gnomon.'
+symbols_touched:
+  - '#gnomon-npm-packaging'
+  - '#gnomon-launcher'
+  - '#publish-gnomon'
+commit: 6614d9f1
+learnings:
+  - A version bump before publish needs the versionless platform placeholder in the lock; npm install --package-lock-only drops the entry entirely, which breaks npm ci.
+  - After a bump, refresh local node_modules with npm ci before running the launcher tests, or a stale platform package triggers the version-mismatch refusal.
+verification:
+  status: pass
+  details:
+    tests: 223 passed
+    check_versions: lockstep
+    npm_ci: passes with placeholder
+tags:
+  - gnomon-split
+  - step-9
+  - release
+linked_lore:
+  - L-2026-12-09-ascend-203228-001
+git_context:
+  ref: 6614d9f154ec53054e1b6330bf32de08a85a3ae9
+  branch: feat/gnomon-826
+  dirty: true
