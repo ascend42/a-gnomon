@@ -1,0 +1,29 @@
+id: L-2026-12-10-ascend-174816-001
+type: milestone
+timestamp: '2026-12-10T17:48:16.832Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split: PR #2 (8.2.6) merged in a-gnomon; PR-A1 (step 7) merged in a-paradigm; publish ready'
+summary: 'a-gnomon PR #2 merged at e5451e1d after green macOS CI, carrying the D5 launcher, the Aegis step 8 fixes and the 8.2.6 bump. a-paradigm#180 (PR-A1, step 7) merged at d9c173f1d on the founder''s direct confirmation: Paradigm builds from the published Gnomon 8.2.5, with tsup keeping @a-company/gnomon external. The founder''s Mac is ready for the release build (Swift 6.2.3, Xcode 26.2, cargo 1.92, tauri-cli 2.10, two SW4BMQ8PNL Developer ID identities; the release-darwin dry run passes). Pending: npm login, the npmjs.com trusted-publisher check, then release-darwin --notarize, seal-npm-release and publish:gnomon from the main checkout. After publish: commit the repaired lock, prune the 8.2.4 build, check a clean install, and hand step 10 to a-paradigm.'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-npm-packaging'
+commit: e5451e1d
+verification:
+  status: pass
+  details:
+    a_gnomon_main: e5451e1d
+    a_paradigm_pr_a1: d9c173f1d
+    ci: green
+tags:
+  - gnomon-split
+  - step-9
+  - release
+linked_lore:
+  - L-2026-12-09-ascend-204616-001
+git_context:
+  ref: e5451e1d7b97e62caa6cf9b39d2b57db71995edc
+  branch: main
+  dirty: true
