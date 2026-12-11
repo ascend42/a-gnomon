@@ -1,0 +1,85 @@
+id: L-2026-12-11-ascend-145318-001
+type: insight
+timestamp: '2026-12-11T14:53:18.153Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Ideation: Gnomon Bridge, an iPhone command center linking Meta Ray-Ban Display glasses to Gnomon'
+summary: 'Ideation only, nothing built. The founder owns Meta Ray-Ban Display glasses (with the Neural Band) and an iPhone, and wants voice, selection and drawing with agents through them. Agreed concept: a self-built iPhone app, "Gnomon Bridge", kept in this repo, paired once at the desk by QR code, reaching one Mac''s Gnomon from anywhere, with a narrower authority than the desk and Face ID as presence. The glasses are the quick surface through the phone. Open: the transport for reach from anywhere (private network such as Tailscale recommended; the founder has not answered whether that dependency is acceptable).'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-voice'
+decisions:
+  - id: bridge-shape
+    decision: 'The iPhone app is the command center and the only bridge: Mac runs Gnomon and stays the source of truth; the phone views, switches the attached session or agent, sends context, locks, and holds settings; glasses and band are the quick surface through the phone.'
+    rationale: Founder's proposal. The glasses then never need to reach the Mac, and the phone has a real screen, Face ID and the toolkit link.
+  - id: bridge-distribution
+    decision: 'No App Store. The app''s code lives in this repo (a proposed gnomon-bridge package) and each person builds it onto their own phone. Audience: the founder now, other power users later. The paid Apple developer program and a verified Meta developer account are stated prerequisites. Bundle ID and Meta app registration must be settings, not hard-coded.'
+    rationale: Founder's proposal. Power users have a Mac and Xcode; Meta Developer Mode runs unpublished apps; self-built source is a stronger security story and avoids App Review. The paid program gives one-year builds and push notifications.
+  - id: bridge-leanings
+    decision: 'Founder agreed: authority narrower than the desk with a ceiling set at the desk; one Mac; the app is useful without the glasses on. Founder overrode same-network-first: reach must work from anywhere.'
+    rationale: Founder ruling in ideation, 2026-12-11.
+learnings:
+  - Meta Wearables Device Access Toolkit is at 1.1.0 (1.0 rolled out from 2026-09-30); native apps run on the phone, iOS 17.2+ with Xcode 26.4+, or Android 10+. Supports Ray-Ban Meta Gen 1 and 2 and Meta Ray-Ban Display.
+  - 'Display web apps: HTML/CSS/JS in a Chromium browser, 600 x 600 additive display, loaded from a public HTTPS URL by QR code or navigator.install(). Input arrives as ArrowUp/Down/Left/Right and Enter keydown events from the touchpad and Neural Band. Text fields open the system composer (dictation, handwriting, keyboard) and deliver only the committed text. speechSynthesis works. Continuous pointer drag is opt-in (touch-action: none) and depends on hardware and runtime.'
+  - 'Not documented for Display web apps: microphone/getUserMedia, camera, WebSocket, local-network fetch, canvas. Raw EMG and handwriting strokes are not exposed. Camera, microphone, audio and motion are in the native toolkit; whether mic and audio apply to the Display model specifically was not confirmed.'
+  - 'Native Display UI components: text, images, lists, buttons, video playback. Arbitrary bitmap push not stated. The Mock Device Kit does not support display glasses.'
+  - 'Developer Mode: Meta AI app, Settings > App Info, tap App version five times. From 2026-12-09 it needs a verified developer account and a designated test account. Public publishing is not open.'
+  - 'Biggest technical unknown: whether iOS keeps the bridge alive in the background long enough for a wrist approval. Only a hardware test will show it.'
+  - 'Reach from anywhere: the Mac can call Apple''s push service directly with a key from the user''s developer account (no server); the Mac must be awake; pairing stays in person; a lost phone is covered by Face ID, the desk-set ceiling and a one-step revoke from the Mac.'
+tags:
+  - ideation
+  - gnomon-bridge
+  - meta-glasses
+  - voice
+  - approval-friction
+body: |-
+  ## Status
+  Ideation with the founder on 2026-12-09 and 2026-12-11. No code, no symbols created, no tasks opened. The founder did not have the glasses on hand.
+
+  ## Hardware
+  Meta Ray-Ban Display with Neural Band; iPhone; paid Apple developer program.
+
+  ## Concept
+  1. Gnomon runs on the Mac and stays the source of truth.
+  2. Gnomon Bridge: an iPhone app built from this repo onto the user's own phone, paired with the Mac by QR code at the desk.
+  3. Phone = command center: viewing, switching the voice and lens attachment, context, locking, settings, Face ID as the presence check (the founder's Touch ID fails, so this could replace typed passwords).
+  4. Glasses and band = quick surface through the phone: glance at status, speak, pick, show things to agents.
+  5. Reach from anywhere (founder ruling). Authority narrower than the desk. One Mac. Useful without glasses.
+
+  ## Idea list
+  - Selection: approvals on the wrist; agent questions as two-to-four lens choices; a confirm as presence (security question, not settled).
+  - Voice: walk-and-talk briefs; spoken handbacks with more/approve/redo; the lens shows which agent is speaking.
+  - Drawing and showing: paper or whiteboard as the canvas via the camera; iPhone as the canvas; look and ask.
+  - Ambient: "the dial", a small sundial-shadow mark for agents working, waiting, done; an arrival briefing.
+  - First wave suggested: approvals, agent questions and the dial. Second wave: walk-and-talk and paper-as-canvas.
+
+  ## Transport options for reach from anywhere
+  - Private network (Tailscale or WireGuard): recommended. Nothing to host, nothing public, kernel stays dependency-free (it listens on one more local interface). Keep the transport replaceable.
+  - Self-hosted blind relay: no VPN on the phone, but more to build and a server per user.
+  - Public endpoint on the Mac: ruled out.
+
+  ## Open questions
+  - Does the founder use Tailscale or similar, and is depending on it acceptable for the first version? (asked, not answered)
+  - Does each builder need their own app registration in the Wearables Developer Center? (unconfirmed)
+  - Neural Band input for native toolkit apps (unconfirmed); drag with the band (hardware test).
+  - A guided build from the Gnomon desk (plug in, build, sign, install, pair) was proposed, with Xcode steps as the manual form.
+
+  ## Next steps when picked up
+  - Founder: verify the Meta developer account, set up the test account, enable Developer Mode.
+  - A probe page or probe app on the real glasses to settle the undocumented capabilities.
+  - Then a design through Arky with a security review (new remote principal, gates in portal.yaml) before any build.
+
+  ## Sources
+  - https://developers.meta.com/wearables/faq/
+  - https://wearables.developer.meta.com/docs/develop/dat
+  - https://wearables.developer.meta.com/docs/develop/webapps
+  - https://wearables.developer.meta.com/docs/develop/webapps/build/overview/
+  - https://wearables.developer.meta.com/docs/develop/webapps/build/input-and-navigation
+  - https://wearables.developer.meta.com/docs/develop/dat/version-dependencies/
+  - https://developers.meta.com/blog/build-for-display-glasses/
+git_context:
+  ref: e5451e1d7b97e62caa6cf9b39d2b57db71995edc
+  branch: main
+  dirty: true
