@@ -1,0 +1,39 @@
+id: TD-2026-12-13-048
+timestamp: '2026-12-13T18:43:55.381Z'
+title: 'Gnomon split complete: cross-repo id rule and how Paradigm consumes Gnomon'
+decision: >-
+  Gnomon lives in ascend42/a-gnomon from base 3cb593bea (tag gnomon-split-base); Paradigm 8.2.7 is the first Gnomon-free
+  release. (1) Id rule: a bare id (T-…, TD-…, L-…) means this repo; a reference to the other repo is written
+  a-gnomon:T-… or a-paradigm:T-…. Historic ids are not renumbered; .paradigm/gnomon-split-manifest.json lists every
+  moved and copied id. (2) D5: Paradigm keeps a `gnomon` bin that is a trampoline (#gnomon-shim) into
+  @a-company/gnomon's launcher/launch.js, pinned exactly and bumped only with `npm run gnomon:bump <v>`. The installer
+  and launcher are Gnomon's. (3) The only contract Paradigm reads from Gnomon beyond the launcher is
+  @a-company/gnomon/seam.json (repoId parity), plus the published loops and agent entries.
+rationale: >-
+  Gnomon is growing into a platform with its own release cadence and CI, so it got its own repo (TD-2026-12-08-146,
+  rulings TD-2026-12-08-282, now in a-gnomon). npm does not link a dependency's bins on a global install, so Paradigm
+  must keep the bin; making it a checked trampoline keeps one install for users while Gnomon owns the code that installs
+  and launches the app. A fixed id rule avoids ambiguity since both repos issue ids from the same date-based scheme.
+participants:
+  - id: founder
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Renumber ids on one side
+    rejected_because: breaks every existing reference in lore, commits and memory
+  - option: Drop the gnomon bin from paradigm and require a separate gnomon install
+    rejected_because: breaks the one-install promise
+symbols_affected:
+  - '#gnomon-shim'
+  - '#gnomon-bump'
+  - '#repo-id'
+status: active
+tags:
+  - gnomon-split
+  - cross-repo
