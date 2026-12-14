@@ -2,7 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Since 8.2.6 Gnomon is released from [ascend42/a-gnomon](https://github.com/ascend42/a-gnomon); earlier history was recorded on a-paradigm's `feat/gnomon` without version headings (the "Earlier" section below).
 
-## [Unreleased]
+## [8.2.7] — 2026-12-14
+
+The package's one command is the launcher. No change to the launcher's files, the GUI, the wire format or `clientApiId`.
 
 ### Security
 
