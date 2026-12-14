@@ -1,0 +1,37 @@
+id: L-2026-12-11-ascend-193005-001
+type: milestone
+timestamp: '2026-12-11T19:30:05.677Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon split step 9: Gnomon 8.2.6 published from a-gnomon'
+summary: 'The founder published Gnomon 8.2.6 from the a-gnomon main checkout (release-darwin --notarize, seal-npm-release, publish:gnomon). Both packages went out staged; the founder first approved only @a-company/gnomon, which left 8.2.6 latest briefly pointing at an invisible platform package (an install in that window gets no Gnomon.app), then approved @a-company/gnomon-darwin-arm64. npm dist.integrity equals the gated sri512 for both. publish:gnomon --finish repaired package-lock.json; PR #3 (lock, 8.2.6 helper/voice checksums, HANDOFF.md and pending lore from the never-merged chore/split-checkpoint, Bridge lore) passed CI and merged at 2126aded; --finish on main reported done. Clean install of 8.2.6: 2 packages, 0 vulnerabilities, launcher present, app zip sha256 915c76df…ce81 equals the local build. No old builds to prune. Step 10 (PR-A2 in a-paradigm) is next.'
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-npm-packaging'
+  - '#publish-gnomon'
+  - '#gnomon-helper'
+  - '#gnomon-voice'
+files_modified:
+  - package-lock.json
+  - packages/gnomon-helper/checksums.json
+  - packages/gnomon-voice/checksums.json
+commit: 2126aded
+learnings:
+  - 'Staged publishes must be approved platform package first: approving @a-company/gnomon alone makes latest point at a version whose pinned optional platform package is invisible, and npm skips it silently. Worth a line in the publish:gnomon wait message.'
+  - A checkpoint branch (chore/split-checkpoint) was pushed without a PR, so HANDOFF.md was missing from main on resume; checkpoints that write files should land on main or be named in the checkpoint.
+verification:
+  status: pass
+  details:
+    npm: both 8.2.6 latest, integrity equals gated
+    finish: done on main
+    cleanInstall: 0 vulnerabilities
+tags:
+  - gnomon-split
+  - release
+  - gnomon-8.2.6
+git_context:
+  ref: 2126aded2d34bc7247871452db5c0ba5bdf4bde2
+  branch: main
+  dirty: true

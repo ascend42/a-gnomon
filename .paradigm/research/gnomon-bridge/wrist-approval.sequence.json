@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "One wrist approval from anywhere",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1085,
+      715
+    ],
+    "views": [
+      {
+        "id": "setup",
+        "label": "Once: join the tailnet",
+        "focus": [
+          "phone",
+          "control",
+          "mac"
+        ],
+        "note": "Each device signs in, publishes its public key, and learns its peers. Done once."
+      },
+      {
+        "id": "wake",
+        "label": "Wake the phone",
+        "focus": [
+          "session",
+          "kernel",
+          "apns",
+          "phone"
+        ],
+        "note": "The ping carries no content; nothing about the work passes through Apple."
+      },
+      {
+        "id": "tunnel",
+        "label": "Talk over the tunnel",
+        "focus": [
+          "phone",
+          "mac",
+          "kernel"
+        ],
+        "note": "Phone and Mac talk directly over WireGuard; a relay is used only if they cannot."
+      },
+      {
+        "id": "approve",
+        "label": "Approve on the wrist",
+        "focus": [
+          "glasses",
+          "phone",
+          "kernel",
+          "session"
+        ],
+        "note": "Face ID proves presence; the gates check the ceiling before the session continues."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "glasses",
+      "type": "external",
+      "label": "Glasses",
+      "sublabel": "lens + band"
+    },
+    {
+      "id": "phone",
+      "type": "frontend",
+      "label": "Gnomon Bridge",
+      "sublabel": "iPhone"
+    },
+    {
+      "id": "control",
+      "type": "cloud",
+      "label": "Tailscale",
+      "sublabel": "control plane"
+    },
+    {
+      "id": "apns",
+      "type": "cloud",
+      "label": "Apple Push",
+      "sublabel": "APNs"
+    },
+    {
+      "id": "mac",
+      "type": "security",
+      "label": "Mac tailnet",
+      "sublabel": "WireGuard peer"
+    },
+    {
+      "id": "kernel",
+      "type": "backend",
+      "label": "Gnomon kernel",
+      "sublabel": "gates + state"
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "label": "Agent session",
+      "sublabel": "Claude Code"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 226,
+      "label": "Once"
+    },
+    {
+      "from": 236,
+      "to": 336,
+      "label": "Wake"
+    },
+    {
+      "from": 346,
+      "to": 446,
+      "label": "Tunnel"
+    },
+    {
+      "from": 456,
+      "to": 586,
+      "label": "Approve"
+    }
+  ],
+  "messages": [
+    {
+      "from": "phone",
+      "to": "control",
+      "y": 180,
+      "label": "join: key, peers",
+      "variant": "dashed"
+    },
+    {
+      "from": "mac",
+      "to": "control",
+      "y": 210,
+      "label": "join: key, peers",
+      "variant": "dashed"
+    },
+    {
+      "from": "session",
+      "to": "kernel",
+      "y": 262,
+      "label": "needs approval",
+      "variant": "emphasis"
+    },
+    {
+      "from": "kernel",
+      "to": "apns",
+      "y": 292,
+      "label": "ping, no content",
+      "variant": "dashed"
+    },
+    {
+      "from": "apns",
+      "to": "phone",
+      "y": 322,
+      "label": "wake",
+      "variant": "dashed"
+    },
+    {
+      "from": "phone",
+      "to": "mac",
+      "y": 372,
+      "label": "WireGuard, direct",
+      "variant": "security"
+    },
+    {
+      "from": "mac",
+      "to": "kernel",
+      "y": 402,
+      "label": "GET pending",
+      "variant": "emphasis"
+    },
+    {
+      "from": "kernel",
+      "to": "phone",
+      "y": 432,
+      "label": "the request",
+      "variant": "return"
+    },
+    {
+      "from": "phone",
+      "to": "glasses",
+      "y": 482,
+      "label": "show choice",
+      "variant": "emphasis"
+    },
+    {
+      "from": "glasses",
+      "to": "phone",
+      "y": 512,
+      "label": "pinch: approve",
+      "variant": "return"
+    },
+    {
+      "from": "phone",
+      "to": "kernel",
+      "y": 542,
+      "label": "Face ID + signed yes",
+      "variant": "security"
+    },
+    {
+      "from": "kernel",
+      "to": "session",
+      "y": 572,
+      "label": "continue",
+      "variant": "emphasis"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "control",
+      "from": 174,
+      "to": 216,
+      "type": "cloud"
+    },
+    {
+      "participant": "kernel",
+      "from": 256,
+      "to": 298,
+      "type": "backend"
+    },
+    {
+      "participant": "phone",
+      "from": 316,
+      "to": 550,
+      "type": "frontend"
+    },
+    {
+      "participant": "kernel",
+      "from": 396,
+      "to": 438,
+      "type": "backend"
+    },
+    {
+      "participant": "kernel",
+      "from": 536,
+      "to": 578,
+      "type": "backend"
+    }
+  ]
+}
