@@ -1,0 +1,51 @@
+id: L-2026-12-14-ascend-202500-001
+type: agent-session
+timestamp: '2026-12-14T20:25:00.319Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon''s one command is the launcher (T-2026-12-08-004), PR #5'
+summary: 'Founder chose option A: @a-company/gnomon''s bin is { gnomon: launcher/launch.js }; gnomond and gnomon-web are no longer commands. Until now a project-local Paradigm install linked node_modules/.bin/gnomon to the kernel CLI in dist, running the kernel on the user''s Node. prepack gained binProblems (PACKAGE_BIN) and installHookProblems (install scripts, directories.bin, gypfile, binding.gyp), run from packageExtrasProblems in prepack, pack-roundtrip and the publish gate. launcher/ unchanged byte for byte. publish:gnomon names every staged package to approve, also under --finish. The GUI suite''s time zone is pinned to UTC (three tests failed in JST on the founder''s Mac). Aegis: PASS WITH FINDINGS, 1, 3 and 4 fixed; 2 and 5 plus the reinstall wording are T-2026-12-14-003. PR #5 merged at 17dad0cd. Also in the PR: HANDOFF.md (split finished), the Gnomon Bridge explainer, TD-2026-12-14-346. Ships with the next Gnomon release (8.2.7), then gnomon:bump in a-paradigm.'
+symbols_touched:
+  - '#gnomon-npm-packaging'
+  - '#gnomon-launcher'
+  - '#publish-gnomon'
+  - '#gate-gnomon-publish'
+  - '#gui'
+files_modified:
+  - packages/gnomon/package.json
+  - packages/gnomon/scripts/prepack.mjs
+  - scripts/publish-gnomon.mjs
+  - packages/gnomon/src/cli/daemon-cli.ts
+  - packages/gnomon-gui/vitest.config.ts
+  - packages/gnomon/test/sec-01.test.ts
+  - packages/gnomon/test/version.test.ts
+  - packages/gnomon/test/version-lockstep.test.ts
+  - packages/gnomon/test/publish-gnomon.test.ts
+commit: 17dad0cd
+errors_encountered:
+  - description: 'A chained command ran the branch cleanup after gh pr merge failed (short SHA given to --match-head-commit), deleting the remote branch and closing PR #5 unmerged.'
+    resolution: 'Recreated the ref through the GitHub API at the same commit and reopened the PR. Rule: run the merge alone, confirm MERGED, then clean up; --match-head-commit needs the full 40-character SHA.'
+  - description: After the reopen, GitHub dropped the macOS jobs from the queue four times (cancelled at 15 min, zero steps, 'not acquired by Runner').
+    resolution: Founder chose to merge on the earlier all-green run of the same commit (4eb8b577).
+  - description: A new test branched on process.platform without a @gnomon-platform marker and failed the G-WIN-05 registry in CI.
+    resolution: Removed the branch (npm sets the exec bit on bin targets at install).
+verification:
+  status: partial
+  details:
+    ci: all five checks passed on 4eb8b577 before the reopen; the post-reopen run never got runners for test and both board jobs
+    local: kernel suite 5913 passed, 1 known failure (G-AWK-09, T-2026-12-09-001); GUI suite passes under four time zones
+    packedInstall: .bin/gnomon -> launcher/launch.js
+tags:
+  - gnomon
+  - security
+  - launcher
+  - ci
+linked_tasks:
+  - T-2026-12-08-004
+  - T-2026-12-14-003
+git_context:
+  ref: 17dad0cddb49d3b0217b98baa6dad23abb21b97a
+  branch: main
+  dirty: true
