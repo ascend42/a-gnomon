@@ -12,7 +12,7 @@
  * imports), so no third-party code reaches the kernel process.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -69,10 +69,8 @@ describe('G-SEC-01 kernel has zero runtime deps', () => {
     expect(pkg.bin).toEqual({ gnomon: 'launcher/launch.js' });
     expect(PACKAGE_BIN).toEqual({ gnomon: 'launcher/launch.js' });
     expect(binProblems(PKG_ROOT)).toEqual([]);
-    // the launcher runs as a command: a shebang, and the exec bit in the repo (npm also sets it on install)
-    const launch = path.join(PKG_ROOT, 'launcher', 'launch.js');
-    expect(readFileSync(launch, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
-    if (process.platform !== 'win32') expect(statSync(launch).mode & 0o111).not.toBe(0);
+    // the launcher runs as a command: it opens with a shebang (npm sets the exec bit on every bin target at install)
+    expect(readFileSync(path.join(PKG_ROOT, 'launcher', 'launch.js'), 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
     const bad = (bin: unknown) => binProblems(PKG_ROOT, { bin });
     // 8.2.6 and earlier: three commands into dist
     expect(bad({ gnomon: 'dist/cli/gnomon.js', gnomond: 'dist/cli/gnomond.js', 'gnomon-web': 'dist/transport/gnomon-web.js' })).toEqual([
