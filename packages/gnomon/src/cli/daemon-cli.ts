@@ -158,8 +158,8 @@ export function daemonHomeOf(args: { home?: string }): string {
 /**
  * `gnomond --foreground`: run until idle exit or a signal. Refuses to start
  * unless `--disable-sigusr1` is an interpreter flag (T-2026-10-18-030 (1)):
- * the clean re-exec passes it, and the bin's shebang passes it when gnomond
- * is run directly.
+ * the clean re-exec passes it, and gnomond.js's shebang passes it when the
+ * file is run directly (it is not a package bin since T-2026-12-08-004).
  */
 export async function runForeground(args: DaemonArgs, runtime: { execArgv: readonly string[] } = { execArgv: process.execArgv }): Promise<number> {
   // Aegis M2: seal the inherited ready fd FIRST, before anything (the identity helper, the web transport) is spawned,
@@ -171,7 +171,7 @@ export async function runForeground(args: DaemonArgs, runtime: { execArgv: reado
   if (refuseDevHome(daemonHomeOf(args))) return exitCodeOfClass(STARTUP_FAULT_CLASS['dev-home']);
   const sig = sigusr1Refusal(runtime.execArgv);
   if (sig) {
-    process.stderr.write(`gnomond: ${sig} [sigusr1-enabled]\n  next: run gnomond via its bin (the shebang passes --disable-sigusr1) or \`node --disable-sigusr1 <gnomond.js> --foreground\` (Node >= 24, the source-install floor)\n`);
+    process.stderr.write(`gnomond: ${sig} [sigusr1-enabled]\n  next: run \`node --disable-sigusr1 <gnomond.js> --foreground\` (Node >= 24, the source-install floor)\n`);
     return exitCodeOfClass(STARTUP_FAULT_CLASS['sigusr1-enabled']);
   }
   // Launched by an activator: its stderr pipe goes away once we are ready, and a write to it then is EPIPE, not a crash.

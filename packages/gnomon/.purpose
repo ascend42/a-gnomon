@@ -2,7 +2,8 @@ version: "2.0"
 description: >-
   Gnomon — the Paradigm 8.0 kernel (docs/specs/gnomon.md). One daemon per user
   owning sessions, identity, the hash-chained log, approvals, the budget fuse
-  and the localhost web endpoint; bins gnomon, gnomond and gnomon-web. PR-0
+  and the localhost web endpoint; ONE bin, gnomon, the launcher (launcher/launch.js;
+  gnomond and gnomon-web are entry files started by path, T-2026-12-08-004). PR-0
   SCAFFOLD (research 29 §1/§4): the §18 layout with a src/ prefix, placeholder
   bins that print their version, the import fence, the zero-deps check, the
   G-WIN-05 registry skeleton and the M1.0 probe harness. Node >= 24 for Gnomon

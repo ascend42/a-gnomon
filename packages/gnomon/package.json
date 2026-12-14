@@ -24,9 +24,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "gnomon": "dist/cli/gnomon.js",
-    "gnomond": "dist/cli/gnomond.js",
-    "gnomon-web": "dist/transport/gnomon-web.js"
+    "gnomon": "launcher/launch.js"
   },
   "files": [
     "dist",

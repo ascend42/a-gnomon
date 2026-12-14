@@ -250,8 +250,27 @@ describe('T-2026-12-03-004: a staged publish no longer strands the lock repair',
     expect(ran).toEqual([]);
     expect(out).toContain('https://www.npmjs.com/package/@a-company/gnomon-darwin-arm64');
     expect(out).toContain('approve');
+    // 8.2.6: both packages are named while the run waits on the first (each needs its own approval)
+    expect(out).toContain('This release published 2 packages and each needs its own approval, this one first: also approve https://www.npmjs.com/package/@a-company/gnomon');
     expect(msg).toContain(FINISH);
     expect(msg).toContain('https://www.npmjs.com/package/@a-company/gnomon-darwin-arm64');
+    expect(msg).toContain('(and https://www.npmjs.com/package/@a-company/gnomon: each package needs its own approval)');
+  });
+
+  it('--finish names the other staged package too, from published.json (Aegis T-2026-12-08-004 finding 4)', async () => {
+    let out = '';
+    let msg = '';
+    const code = await runPublish({
+      ...fake(),
+      steps: publishPlan({ hasVersion: () => false, finish: true }),
+      publishedLog: { add: () => undefined, has: () => true },
+      visible: (_n: string, _v: string, o: { waitMs: number; onWait: () => void }) => (o.onWait(), false),
+      out: (s: string) => (out += `${s}\n`),
+      err: (s: string) => (msg += s),
+    });
+    expect(code).toBe(EXIT_AWAITING_APPROVAL);
+    expect(out).toContain('This release published 2 packages and each needs its own approval, this one first: also approve https://www.npmjs.com/package/@a-company/gnomon');
+    expect(msg).toContain('(and https://www.npmjs.com/package/@a-company/gnomon: each package needs its own approval)');
   });
 
   it('the founder approves during the wait: the same run goes on to the lock repair', async () => {

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gnomon Bridge: how it fits together</title>
+<style>
+  :root {
+    --ink: #1d1b18; --muted: #6b665d; --rule: #d9d3c7; --paper: #f7f4ee;
+    --accent: #9a5220; --tail: #5b4fc4; --ok: #2f7a55; --no: #a8413b;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ece7dc; --muted: #a39d90; --rule: #3a3731; --paper: #191816; --accent: #e08a4c; --tail: #9a90f0; --ok: #6cc297; --no: #e48078; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 -apple-system, "Helvetica Neue", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 56px 32px 96px; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 10px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; margin: 0 0 6px; }
+  h3 { font-size: 16px; margin: 22px 0 4px; }
+  p { margin: 0 0 12px; max-width: 72ch; }
+  .lede { color: var(--muted); font-size: 18px; max-width: 64ch; }
+  code { font-family: var(--mono); font-size: 0.9em; }
+
+  /* The device: a gnomon shadow mark that numbers each section, like an hour on a sundial. */
+  .hour { display: grid; grid-template-columns: 56px 1fr; gap: 0 20px; padding: 40px 0; border-top: 1px solid var(--rule); }
+  .dial { width: 44px; height: 44px; position: relative; margin-top: 2px; }
+  .dial::before { content: ""; position: absolute; left: 0; right: 0; bottom: 6px; height: 1px; background: var(--muted); }
+  .dial::after { content: ""; position: absolute; left: 21px; bottom: 6px; width: 2px; height: 30px; background: var(--ink); transform-origin: bottom center; transform: rotate(var(--angle)); border-radius: 1px; }
+  .dial span { position: absolute; left: 0; bottom: -16px; font: 600 11px var(--mono); color: var(--accent); }
+
+  .frame { margin-top: 18px; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
+  .frame iframe { display: block; width: 100%; border: 0; background: transparent; }
+  .frame-note { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); font-size: 13px; padding: 6px 0; }
+  .frame-note a { color: var(--accent); white-space: nowrap; }
+
+  /* Plain-language parts list: rules, not boxes. */
+  .parts { margin: 18px 0 0; border-top: 1px solid var(--rule); }
+  .parts > div { display: grid; grid-template-columns: 220px 1fr; gap: 20px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+  .parts dt { font-weight: 600; }
+  .parts dt small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+  .parts dd { margin: 0; max-width: 72ch; }
+
+  .ledger { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; margin-top: 18px; }
+  .ledger h3 { margin-top: 0; padding-bottom: 6px; border-bottom: 2px solid currentColor; }
+  .ledger .sees h3 { color: var(--tail); }
+  .ledger .never h3 { color: var(--no); }
+  .ledger ul { list-style: none; margin: 0; padding: 0; }
+  .ledger li { padding: 8px 0 8px 18px; border-bottom: 1px solid var(--rule); position: relative; }
+  .ledger li::before { content: ""; position: absolute; left: 2px; top: 17px; width: 7px; height: 2px; background: currentColor; opacity: .5; }
+
+  .compare { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 15px; }
+  .compare th, .compare td { text-align: left; vertical-align: top; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--rule); }
+  .compare thead th { border-bottom: 2px solid var(--ink); font-size: 13px; color: var(--muted); font-weight: 600; }
+  .compare tr.pick td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
+  .verdict { font-weight: 600; white-space: nowrap; }
+  .verdict.yes { color: var(--ok); } .verdict.no { color: var(--no); }
+
+  ol.open { padding-left: 20px; margin: 12px 0 0; max-width: 72ch; }
+  ol.open li { padding: 4px 0; }
+  footer { color: var(--muted); font-size: 13px; padding-top: 28px; border-top: 1px solid var(--rule); }
+  @media (max-width: 760px) {
+    .hour { grid-template-columns: 1fr; } .dial { width: 32px; height: 32px; margin-bottom: 20px; }
+    .dial::after { left: 15px; height: 22px; }
+    .parts > div, .ledger { grid-template-columns: 1fr; }
+    .ledger { gap: 32px 0; }
+    .frame iframe { height: 640px !important; }
+    .compare thead { display: none; }
+    .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+    .compare td { border: 0; padding: 0; }
+    .compare tr.pick td:first-child { padding-left: 12px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Gnomon Bridge: how it fits together</h1>
+    <p class="lede">The Mac runs Gnomon and stays the source of truth. The iPhone app is the command center. The glasses are a quick surface through the phone. Tailscale is the private road between phone and Mac, so the Bridge works from anywhere without putting the Mac on the internet.</p>
+  </header>
+
+  <section class="hour" id="architecture">
+    <div class="dial" aria-hidden="true" style="--angle:-50deg"><span>I</span></div>
+    <div>
+      <h2>The architecture</h2>
+      <p>Follow the thick line: a pinch on the band goes to the phone over Bluetooth, the phone sends it through the tailnet tunnel, the Bridge gates check it against the ceiling you set at the desk, and only then does the kernel pass it to the agent session. Two side paths: Tailscale's control plane hands out keys (dashed, top), and Apple Push wakes the phone when something needs you (dashed, bottom).</p>
+      <p>Use the chapter buttons inside the diagram to isolate one path at a time.</p>
+      <div class="frame">
+        <iframe src="bridge-architecture.html" title="Gnomon Bridge architecture diagram" style="height: 920px" loading="lazy"></iframe>
+      </div>
+      <div class="frame-note"><span>Interactive: pan, zoom, search, chapters, export.</span><a href="bridge-architecture.html" target="_blank">Open full screen (new tab)</a></div>
+    </div>
+  </section>
+
+  <section class="hour" id="tailscale">
+    <div class="dial" aria-hidden="true" style="--angle:-15deg"><span>II</span></div>
+    <div>
+      <h2>What Tailscale is, and what it does here</h2>
+      <p>Your phone on a cell network and your Mac at home can't normally reach each other: both sit behind routers that refuse incoming connections. The usual fixes are to open a port on the Mac (public, dangerous) or to run a server in the middle (something to host and secure). Tailscale gives you a third way: it makes your own devices act as if they were on one private network, wherever each one is.</p>
+
+      <dl class="parts">
+        <div><dt>The app on each device<small>Mac and iPhone</small></dt><dd>Makes a key pair. The private key never leaves the device. The device gets a stable private address in the <code>100.x.y.z</code> range and a name like <code>macbook.tailnet.ts.net</code>. On the phone this shows up as a VPN that turns on by itself when needed.</dd></div>
+        <div><dt>The control plane<small>Tailscale's servers</small></dt><dd>A phone book. When a device signs in, it publishes its <em>public</em> key; the control plane tells each of your devices who its peers are and how to reach them. It doesn't carry your traffic and can't read it.</dd></div>
+        <div><dt>WireGuard<small>the tunnel itself</small></dt><dd>Phone and Mac encrypt traffic to each other with WireGuard, a small, well-reviewed encryption protocol. Tailscale gets through both routers so the two devices talk directly, nearly always.</dd></div>
+        <div><dt>DERP relays<small>the fallback</small></dt><dd>On a network so strict that a direct path is impossible, traffic goes through a Tailscale relay instead. It's still WireGuard-encrypted end to end, so the relay only passes along sealed packets.</dd></div>
+        <div><dt>What Gnomon adds<small>the kernel</small></dt><dd>The kernel listens on one more local interface, the Mac's tailnet address, and nothing else. Every request through it still has to pass the Bridge gates: the paired device key, Face ID for presence, and the ceiling set at the desk.</dd></div>
+      </dl>
+
+      <div class="ledger">
+        <div class="sees">
+          <h3>Tailscale knows</h3>
+          <ul>
+            <li>That your phone and Mac are yours, and their public keys</li>
+            <li>Their current network addresses, so they can find each other</li>
+            <li>When each device was last online</li>
+          </ul>
+        </div>
+        <div class="never">
+          <h3>Tailscale never sees or decides</h3>
+          <ul>
+            <li>Approvals, agent questions, briefs or any Gnomon content</li>
+            <li>Who may act: that's the Bridge gates' job, on the Mac</li>
+            <li>Opening a way into the Mac from the open internet</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hour" id="sequence">
+    <div class="dial" aria-hidden="true" style="--angle:20deg"><span>III</span></div>
+    <div>
+      <h2>One wrist approval, step by step</h2>
+      <p>Four phases. <strong>Once:</strong> both devices join the tailnet, a one-time setup. <strong>Wake:</strong> an agent needs approval and the Mac sends a ping through Apple Push. The ping says only "something is waiting", so no Gnomon content passes through Apple. <strong>Tunnel:</strong> the phone fetches the actual request from the Mac over WireGuard. <strong>Approve:</strong> the choice shows on the lens, you pinch, Face ID confirms it's you, and the Mac's gates check the ceiling before the session continues.</p>
+      <div class="frame">
+        <iframe src="wrist-approval.html" title="Wrist approval sequence diagram" style="height: 860px" loading="lazy"></iframe>
+      </div>
+      <div class="frame-note"><span>Interactive: chapters isolate each phase.</span><a href="wrist-approval.html" target="_blank">Open full screen (new tab)</a></div>
+    </div>
+  </section>
+
+  <section class="hour" id="options">
+    <div class="dial" aria-hidden="true" style="--angle:50deg"><span>IV</span></div>
+    <div>
+      <h2>Why Tailscale for the first version</h2>
+      <table class="compare">
+        <thead><tr><th>Way to reach the Mac from anywhere</th><th>What we'd build and run</th><th>Exposure</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr class="pick"><td>Private network (Tailscale)</td><td>Nothing hosted. The kernel listens on its tailnet address. You install Tailscale on both devices.</td><td>None to the public internet</td><td class="verdict yes">First version</td></tr>
+          <tr><td>Our own blind relay</td><td>A relay server for each user, its own pairing, encryption and uptime</td><td>The relay is public; it sees only ciphertext</td><td class="verdict">Later, if needed</td></tr>
+          <tr><td>Open a port on the Mac</td><td>Port forwarding, a certificate and a public endpoint</td><td>The Mac is reachable by anyone</td><td class="verdict no">Ruled out</td></tr>
+        </tbody>
+      </table>
+      <h3>What it costs</h3>
+      <p>Tailscale must be installed and signed in on the Mac and the phone; that becomes a written prerequisite, like the paid Apple developer account. The personal plan is free. The transport sits behind one seam in the kernel, so a self-hosted relay or plain WireGuard could replace it without changing pairing, gates or the app.</p>
+      <h3>Still open</h3>
+      <ol class="open">
+        <li>Tailscale for the first version: your call.</li>
+        <li>Whether iOS keeps the Bridge awake long enough for a wrist approval. Only a test on the real hardware will tell.</li>
+        <li>What the glasses actually allow (microphone, WebSocket, canvas, dragging with the band). That's the probe step.</li>
+        <li>Whether each builder needs their own Meta app registration.</li>
+      </ol>
+    </div>
+  </section>
+
+  <footer>Ideation record: lore L-2026-12-11-ascend-145318-001. Nothing is built yet; a design through Arky with a security review comes before any build. Diagram sources: <code>bridge-architecture.json</code>, <code>wrist-approval.sequence.json</code>.</footer>
+</main>
+</body>
+</html>

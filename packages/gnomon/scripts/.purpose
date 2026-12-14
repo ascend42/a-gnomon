@@ -111,7 +111,12 @@ components:
     description: >-
       #gnomon-npm-packaging (T-2026-10-21-030, TD-2026-10-21-758; 8.0 M3) —
       @a-company/gnomon is PUBLIC (publishConfig access public; files dist +
-      gnomon-mods + launcher + seam.json; bins gnomon, gnomond, gnomon-web;
+      gnomon-mods + launcher + seam.json; ONE bin, gnomon -> launcher/launch.js
+      (T-2026-12-08-004: until 8.2.6 the bins were gnomon, gnomond and
+      gnomon-web into dist, so a project-local install's node_modules/.bin/gnomon
+      ran the kernel on the user's Node; prepack's binProblems, run by
+      packageExtrasProblems in prepack, pack-roundtrip and the publish gate,
+      refuses any bin but PACKAGE_BIN);
       exports ./cli, ./package.json, ./launcher and ./seam.json). D5 (gnomon
       split): the tarball carries launcher/ UNBUNDLED (#gnomon-launcher,
       the plain JS paradigm's trampoline imports by path) and seam.json;

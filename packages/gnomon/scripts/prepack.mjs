@@ -17,7 +17,10 @@
  *   - the launcher (launcher/, #gnomon-launcher, D5) ships UNBUNDLED, as the plain JS files in the repo: paradigm's
  *     `gnomon` trampoline imports launcher/launch.js by path. prepack refuses a launcher that fails the static
  *     invariant (launcher/invariant.mjs launcherProblems) and a missing or malformed seam.json (the gnomon-seam:v1
- *     facts paradigm's tests compare against). packageExtrasProblems is that check.
+ *     facts paradigm's tests compare against). packageExtrasProblems is that check;
+ *   - the package's ONLY command is `gnomon`, and it is the launcher (T-2026-12-08-004, cut plan Q1): `bin` is exactly
+ *     { gnomon: launcher/launch.js }. A bin into dist/ would run the kernel on the user's Node (in a project-local
+ *     install npm links a dependency's bins into node_modules/.bin), so binProblems refuses any other entry.
  * prepack refuses an unbuilt dist, any symlink in the copied tree, and (Aegis M3 high 1) a dist that is not a RELEASE
  * build: dist/index.js must report compiled release pins (__GNOMON_RELEASE__ with a valid compiled manifest) for this
  * package's version, pinning the app zip of every darwin arch (appZips; scripts/seal-npm-release.mjs). A dev dist is
@@ -69,13 +72,71 @@ async function releaseDistCheck(dist, version, requireAppZips) {
   return { problems, module: m };
 }
 
+/** The one command @a-company/gnomon publishes, and the file it runs (the launcher, never the kernel in dist/). */
+export const PACKAGE_BIN = Object.freeze({ gnomon: 'launcher/launch.js' });
+
+/**
+ * Problems with `pkgDir`/package.json's `bin` (empty = ok; T-2026-12-08-004): it must be an object holding exactly
+ * PACKAGE_BIN, each path spelled as there (no `./`, no `..`, nothing npm would normalise to another file). So no
+ * command of this package can run the kernel on the user's Node: `gnomon` is the launcher, and gnomond and gnomon-web
+ * (the kernel's own children, started by path from inside the app) are not commands. `pkg` is for tests.
+ */
+export function binProblems(pkgDir, pkg) {
+  let own = pkg;
+  if (own === undefined) {
+    try {
+      own = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+    } catch (e) {
+      return [`package.json is missing or unreadable (${e instanceof Error ? e.message : String(e)})`];
+    }
+  }
+  const bin = own?.bin;
+  if (bin === null || typeof bin !== 'object' || Array.isArray(bin)) return [`package.json bin must be the object ${JSON.stringify(PACKAGE_BIN)} (have ${JSON.stringify(bin)})`];
+  const problems = [];
+  for (const [name, file] of Object.entries(bin)) {
+    if (!Object.hasOwn(PACKAGE_BIN, name)) problems.push(`package.json bin "${name}" (${JSON.stringify(file)}) is not allowed: the only command is gnomon, the launcher (a bin into dist/ runs the kernel on the user's Node)`);
+    else if (file !== PACKAGE_BIN[name]) problems.push(`package.json bin "${name}" is ${JSON.stringify(file)}, not ${PACKAGE_BIN[name]}`);
+  }
+  for (const name of Object.keys(PACKAGE_BIN)) if (!Object.hasOwn(bin, name)) problems.push(`package.json bin has no "${name}" (${PACKAGE_BIN[name]})`);
+  return problems;
+}
+
+/** The lifecycle scripts npm runs on a USER's machine when the package is installed (as a dependency or globally). */
+export const INSTALL_SCRIPTS = Object.freeze(['preinstall', 'install', 'postinstall', 'prepare']);
+
+/**
+ * Other ways `pkgDir`/package.json could run this package's code on the user's Node at install, or add a command
+ * (empty = ok; Aegis T-2026-12-08-004 finding 1; the launcher rule "no postinstall"): no INSTALL_SCRIPTS entry, no
+ * `directories.bin` (npm links every file of that folder as a command when `bin` is absent), no `gypfile`, and no
+ * binding.gyp in the package (npm then runs an implicit `node-gyp rebuild` install script). `pkg` is for tests.
+ */
+export function installHookProblems(pkgDir, pkg) {
+  let own = pkg;
+  if (own === undefined) {
+    try {
+      own = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+    } catch (e) {
+      return [`package.json is missing or unreadable (${e instanceof Error ? e.message : String(e)})`];
+    }
+  }
+  const problems = [];
+  const scripts = own?.scripts;
+  if (scripts !== undefined && (scripts === null || typeof scripts !== 'object' || Array.isArray(scripts))) problems.push(`package.json scripts is not an object (have ${JSON.stringify(scripts)})`);
+  else for (const name of INSTALL_SCRIPTS) if (scripts && Object.hasOwn(scripts, name)) problems.push(`package.json has a ${name} script: it would run on the user's Node at install (no install scripts, G-SEC-01)`);
+  if (own?.directories && typeof own.directories === 'object' && Object.hasOwn(own.directories, 'bin')) problems.push('package.json has directories.bin: the only command is bin.gnomon, the launcher');
+  if (own && Object.hasOwn(own, 'gypfile')) problems.push('package.json has gypfile: no native build at install');
+  if (existsSync(path.join(pkgDir, 'binding.gyp'))) problems.push('the package carries binding.gyp: npm would run node-gyp rebuild at install');
+  return problems;
+}
+
 /**
  * Problems with the unbundled files the tarball carries beside dist (empty = ok): `pkgDir`/launcher passes
- * launcherProblems, and `pkgDir`/seam.json is a gnomon-seam:v1 document whose launcherApi is the launcher's
+ * launcherProblems, `pkgDir`/package.json's bin is exactly PACKAGE_BIN (binProblems) and it has no install-time
+ * hook (installHookProblems), and `pkgDir`/seam.json is a gnomon-seam:v1 document whose launcherApi is the launcher's
  * LAUNCHER_API. `pkgDir` is packages/gnomon or an extracted tarball's package/.
  */
 export function packageExtrasProblems(pkgDir) {
-  const problems = launcherProblems(path.join(pkgDir, 'launcher'));
+  const problems = [...launcherProblems(path.join(pkgDir, 'launcher')), ...binProblems(pkgDir), ...installHookProblems(pkgDir)];
   let seam;
   try {
     if (!lstatSync(path.join(pkgDir, 'seam.json')).isFile()) throw new Error('not a regular file');

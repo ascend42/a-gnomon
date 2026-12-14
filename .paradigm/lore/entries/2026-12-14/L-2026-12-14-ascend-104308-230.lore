@@ -1,0 +1,14 @@
+id: L-2026-12-14-ascend-104308-230
+type: insight
+timestamp: '2026-12-14T10:43:08.774Z'
+author: ascend
+title: Decision TD-2026-12-14-346 recorded
+summary: Companion lore entry for decision record TD-2026-12-14-346. See .paradigm/decisions/TD-2026-12-14-346.yaml.
+symbols_touched:
+  - '#gnomon'
+  - '#gnomon-voice'
+references:
+  decision_id: TD-2026-12-14-346
+tags:
+  - companion-lore
+  - decision-reference

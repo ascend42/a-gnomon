@@ -1,0 +1,37 @@
+id: TD-2026-12-14-346
+timestamp: '2026-12-14T10:43:08.773Z'
+title: 'Gnomon Bridge v1 transport: Tailscale (private network), behind a replaceable seam'
+decision: >-
+  The first version of Gnomon Bridge reaches the Mac from anywhere over Tailscale. The kernel listens only on the Mac's
+  tailnet address in addition to its local interfaces; every request still passes the Bridge gates (paired device key,
+  Face ID presence, desk-set ceiling). Apple Push (called directly from the Mac with the user's developer key,
+  content-free ping) wakes the phone. Tailscale installed and signed in on Mac and iPhone is a written prerequisite. The
+  transport sits behind one seam so a self-hosted relay or plain WireGuard can replace it without changing pairing,
+  gates or the app.
+rationale: >-
+  Nothing to host and nothing public; the kernel stays dependency-free (G-SEC-01); traffic is WireGuard end to end, the
+  control plane only exchanges public keys and peer addresses, and DERP relays see only ciphertext. A self-hosted blind
+  relay means a server per user plus pairing, encryption and uptime work before any useful feature; a public endpoint on
+  the Mac is ruled out. Founder approved after reviewing the architecture explainer
+  (.paradigm/research/gnomon-bridge/index.html).
+participants:
+  - id: ascend
+    role: human
+    stance: supported
+  - id: claude
+    role: agent
+    stance: proposed
+alternatives_considered:
+  - option: Self-hosted blind relay
+    rejected_because: A server per user and much more security work before any feature; kept as a later swap behind the seam.
+  - option: Public endpoint on the Mac (port forward)
+    rejected_because: Exposes the Mac to the internet.
+symbols_affected:
+  - '#gnomon'
+  - '#gnomon-voice'
+status: active
+tags:
+  - gnomon-bridge
+  - transport
+  - tailscale
+  - security

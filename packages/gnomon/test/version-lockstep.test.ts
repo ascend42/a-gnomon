@@ -82,10 +82,10 @@ describe('Apple silicon only in 8.0 (TD-2026-10-22-310)', () => {
 describe('published manifests (no unpublished dependency reaches a user)', () => {
   const gnomon = read('packages/gnomon/package.json');
 
-  it('@a-company/gnomon is public, keeps its bins, ships dist, the first-party mods, the launcher and seam.json, and depends on nothing but the platform packages', () => {
+  it('@a-company/gnomon is public, its one bin is the launcher, ships dist, the first-party mods, the launcher and seam.json, and depends on nothing but the platform packages', () => {
     expect(gnomon.private).toBeUndefined();
     expect(gnomon.publishConfig?.access).toBe('public');
-    expect(gnomon.bin.gnomon).toBe('dist/cli/gnomon.js');
+    expect(gnomon.bin).toEqual({ gnomon: 'launcher/launch.js' }); // the launcher, never the kernel (T-2026-12-08-004; sec-01.test.ts binProblems)
     expect(gnomon.files).toEqual(['dist', 'gnomon-mods', 'launcher', 'seam.json']);
     expect(gnomon.dependencies).toBeUndefined();
     expect(Object.keys(gnomon.optionalDependencies).sort()).toEqual(ARCHES.map((a) => `@a-company/gnomon-darwin-${a}`));

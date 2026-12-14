@@ -2,6 +2,16 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Since 8.2.6 Gnomon is released from [ascend42/a-gnomon](https://github.com/ascend42/a-gnomon); earlier history was recorded on a-paradigm's `feat/gnomon` without version headings (the "Earlier" section below).
 
+## [Unreleased]
+
+### Security
+
+- **The package's only command is `gnomon`, and it is the launcher (T-2026-12-08-004; cut plan Q1).** `bin` was `gnomon`, `gnomond` and `gnomon-web`, all pointing into `dist/`, so in a project-local install (where npm links a dependency's commands into `node_modules/.bin`) `gnomon` ran the kernel on the user's own Node, past the signed app. `bin` is now `{ "gnomon": "launcher/launch.js" }`: every `gnomon` installs, verifies and opens the signed Gnomon.app. `gnomond` and `gnomon-web` are no longer commands; the kernel starts them by path from inside the app, as before. prepack, the pack round trip and the publish gate refuse any other `bin` (`binProblems`), and any install-time script, `directories.bin`, `gypfile` or `binding.gyp` (`installHookProblems`). No change to the launcher's files, the GUI, the wire format or `clientApiId`; in the kernel only one hint text changed (gnomond's `sigusr1-enabled` next step no longer names a bin).
+
+### Changed
+
+- **`npm run publish:gnomon` names every package to approve.** While it waits for a staged version it now lists each package the run published, the platform package first. In the 8.2.6 release `@a-company/gnomon` was approved alone for a few minutes, so `latest` named a version whose pinned platform package was not visible yet.
+
 ## [8.2.6] — 2026-12-09
 
 The first Gnomon release from its own repository. No change to the kernel's behaviour, the GUI, the wire format or `clientApiId`; the GUI bundle hash is unchanged.

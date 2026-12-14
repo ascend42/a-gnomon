@@ -19,7 +19,15 @@ describe('kernel scaffold', () => {
     }
   });
 
-  it.each(Object.entries(pkg.bin as Record<string, string>))('bin %s prints its version', (name, file) => {
+  // The kernel's entry files. Until T-2026-12-08-004 these were the package's bins; the one bin is now the launcher
+  // (sec-01.test.ts), and the kernel starts these by path from inside the app.
+  const ENTRIES: Array<[string, string]> = [
+    ['gnomon', 'dist/cli/gnomon.js'],
+    ['gnomond', 'dist/cli/gnomond.js'],
+    ['gnomon-web', 'dist/transport/gnomon-web.js'],
+  ];
+
+  it.each(ENTRIES)('entry %s prints its version', (name, file) => {
     const out = execFileSync(process.execPath, [path.join(PKG_ROOT, file), '--version'], { encoding: 'utf8' });
     expect(out.trim()).toBe(`${name} ${GNOMON_VERSION}`);
   });

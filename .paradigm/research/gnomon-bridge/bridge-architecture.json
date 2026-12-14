@@ -1,0 +1,319 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Gnomon Bridge: architecture overview",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1280,
+      680
+    ],
+    "views": [
+      {
+        "id": "command-path",
+        "label": "Command path",
+        "focus": [
+          "glasses",
+          "bridge",
+          "tunnel",
+          "gates",
+          "kernel",
+          "sessions"
+        ],
+        "note": "A tap or a spoken reply travels from the lens to an agent session on the Mac."
+      },
+      {
+        "id": "tailscale",
+        "label": "What Tailscale does",
+        "focus": [
+          "bridge",
+          "tunnel",
+          "control",
+          "gates"
+        ],
+        "note": "Tailscale only hands out keys and addresses; your traffic goes phone to Mac, encrypted end to end."
+      },
+      {
+        "id": "wake",
+        "label": "Waking the phone",
+        "focus": [
+          "kernel",
+          "apns",
+          "bridge"
+        ],
+        "note": "The Mac pings the phone through Apple Push with no content; the phone then fetches over the tunnel."
+      },
+      {
+        "id": "authority",
+        "label": "Authority set at the desk",
+        "focus": [
+          "desk",
+          "gates",
+          "kernel"
+        ],
+        "note": "Pairing, the ceiling and revoke live at the desk; the Bridge never exceeds them."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "glasses",
+      "type": "external",
+      "label": "Ray-Ban Display",
+      "sublabel": "lens + Neural Band",
+      "pos": [
+        40,
+        320
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "quick surface"
+    },
+    {
+      "id": "bridge",
+      "type": "frontend",
+      "label": "Gnomon Bridge",
+      "sublabel": "iPhone app, Face ID",
+      "pos": [
+        260,
+        320
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "command center"
+    },
+    {
+      "id": "tunnel",
+      "type": "security",
+      "label": "Tailnet tunnel",
+      "sublabel": "WireGuard, 100.x",
+      "pos": [
+        490,
+        320
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "private network"
+    },
+    {
+      "id": "control",
+      "type": "cloud",
+      "label": "Tailscale control",
+      "sublabel": "keys + peer list",
+      "pos": [
+        490,
+        120
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "never sees traffic"
+    },
+    {
+      "id": "gates",
+      "type": "security",
+      "label": "Bridge gates",
+      "sublabel": "device key, ceiling",
+      "pos": [
+        720,
+        320
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "desk",
+      "type": "frontend",
+      "label": "Gnomon desk",
+      "sublabel": "QR pair, revoke",
+      "pos": [
+        720,
+        120
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "kernel",
+      "type": "backend",
+      "label": "Gnomon kernel",
+      "sublabel": "source of truth",
+      "pos": [
+        930,
+        320
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "sessions",
+      "type": "backend",
+      "label": "Agent sessions",
+      "sublabel": "Claude Code",
+      "pos": [
+        930,
+        510
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "apns",
+      "type": "cloud",
+      "label": "Apple Push",
+      "sublabel": "APNs, no content",
+      "pos": [
+        490,
+        510
+      ],
+      "size": [
+        160,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Your iPhone",
+      "wraps": [
+        "bridge"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Your Mac",
+      "wraps": [
+        "desk",
+        "gates",
+        "kernel",
+        "sessions"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "lens-to-phone",
+      "from": "glasses",
+      "to": "bridge",
+      "label": "Bluetooth",
+      "variant": "emphasis"
+    },
+    {
+      "id": "phone-to-tunnel",
+      "from": "bridge",
+      "to": "tunnel",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tunnel-to-gates",
+      "from": "tunnel",
+      "to": "gates",
+      "label": "tailnet only",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gates-to-kernel",
+      "from": "gates",
+      "to": "kernel",
+      "variant": "emphasis"
+    },
+    {
+      "id": "kernel-to-sessions",
+      "from": "kernel",
+      "to": "sessions",
+      "label": "approve, ask",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        1010,
+        447
+      ]
+    },
+    {
+      "id": "control-to-tunnel",
+      "from": "control",
+      "to": "tunnel",
+      "label": "keys",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        570,
+        252
+      ]
+    },
+    {
+      "id": "desk-to-gates",
+      "from": "desk",
+      "to": "gates",
+      "label": "ceiling",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        800,
+        252
+      ]
+    },
+    {
+      "id": "kernel-to-apns",
+      "from": "kernel",
+      "to": "apns",
+      "label": "ping",
+      "variant": "dashed"
+    },
+    {
+      "id": "apns-to-phone",
+      "from": "apns",
+      "to": "bridge",
+      "label": "wake",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Command path",
+      "items": [
+        "Glasses and band are a quick surface; the phone does the work",
+        "The phone reaches the Mac only through the tailnet",
+        "The Mac stays the source of truth"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Tailscale's part",
+      "items": [
+        "Gives each device a key and a private 100.x address",
+        "Control plane swaps keys, never carries traffic",
+        "Phone to Mac is encrypted end to end, from anywhere"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Authority",
+      "items": [
+        "Pairing is in person, by QR code at the desk",
+        "Face ID is the presence check on the phone",
+        "The desk sets the ceiling and revokes in one step"
+      ]
+    }
+  ]
+}

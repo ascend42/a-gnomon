@@ -21,7 +21,8 @@
  *                web-login URL into its final JSON, so log in (npm login) before the run; an OTP prompt still shows.
  *   4. verify    each of the two is visible on npm at this version. The a-company packages publish STAGED: a staged
  *                version stays invisible until it is approved on npmjs.com. So after a publish this run waits for the
- *                approval (up to APPROVAL_WAIT_MS, saying so once); if it does not come, the run stops with exit 3
+ *                approval (up to APPROVAL_WAIT_MS, saying so once and naming every package this run published: each
+ *                needs its own approval, the platform package first); if it does not come, the run stops with exit 3
  *                and the one command that finishes the release: `npm run publish:gnomon -- --finish`. For a package
  *                this run (or the run --finish completes) published, npm's dist.integrity must then equal the gated
  *                tarball's sri512 (Aegis F2.1).
@@ -334,10 +335,16 @@ export async function runPublish({
         out(`[dry-run] verify: ${s.name}@${s.version} is visible on npm (waits up to ${Math.round(s.waitMs / 1000)} s)`);
         continue;
       }
-      const onWait = () => out(`waiting up to ${Math.round(s.waitMs / 60_000) || 1} min for ${s.name}@${s.version} to be visible on npm. A staged publish stays invisible until it is approved: approve it at ${npmPage(s.name)}`);
+      // 8.2.6: the founder approved @a-company/gnomon alone, so `latest` named a version whose pinned platform package
+      // was still invisible (an install in that window gets no Gnomon.app). Name EVERY package this run published.
+      // (under --finish publishedNow is empty: the names come from published.json; Aegis T-2026-12-08-004 finding 4)
+      const staged = steps.filter((x) => x.kind === 'verify' && (publishedNow.has(x.name) || publishedLog.has(x.staging, x.name))).map((x) => x.name);
+      const others = staged.filter((n) => n !== s.name);
+      const all = others.length ? ` This release published ${staged.length} packages and each needs its own approval, this one first: also approve ${others.map(npmPage).join(' and ')}` : '';
+      const onWait = () => out(`waiting up to ${Math.round(s.waitMs / 60_000) || 1} min for ${s.name}@${s.version} to be visible on npm. A staged publish stays invisible until it is approved: approve it at ${npmPage(s.name)}.${all}`);
       if (!visible(s.name, s.version, { waitMs: s.waitMs, onWait })) {
         err(
-          `${s.name}@${s.version} is not visible on npm. If it was published staged, approve it at ${npmPage(s.name)}, then run ${FINISH} ` +
+          `${s.name}@${s.version} is not visible on npm. If it was published staged, approve it at ${npmPage(s.name)}${others.length ? ` (and ${others.map(npmPage).join(' and ')}: each package needs its own approval)` : ''}, then run ${FINISH} ` +
             '(it repairs package-lock.json and checks it is on main; nothing is published again). Until then main\'s lock still holds the platform placeholder.',
         );
         return EXIT_AWAITING_APPROVAL;
