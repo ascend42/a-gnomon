@@ -6,7 +6,8 @@ description: >-
   trace, mod commands and the GUI relaunch after a start.
 context:
   - >-
-    gnomon.ts and gnomond.ts are the bins; each *-cli.ts file is one verb
+    gnomon.ts and gnomond.ts are the kernel's entry files (not package bins since
+    T-2026-12-08-004: the one bin is the launcher); each *-cli.ts file is one verb
     family. The $daemon-lifecycle and $first-run flows stay in
     packages/gnomon/.purpose.
   - >-

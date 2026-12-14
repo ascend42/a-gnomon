@@ -12,13 +12,13 @@
  * imports), so no third-party code reaches the kernel process.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT } from './helpers.js';
 import { packEntries } from '../scripts/pack-roundtrip.mjs';
-import { packageExtrasProblems } from '../scripts/prepack.mjs';
+import { binProblems, installHookProblems, INSTALL_SCRIPTS, PACKAGE_BIN, packageExtrasProblems } from '../scripts/prepack.mjs';
 
 const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as Record<string, unknown>;
 
@@ -64,6 +64,54 @@ describe('G-SEC-01 kernel has zero runtime deps', () => {
     expect(files.filter((f) => f.startsWith('dist/') && /(^|\/)(launch|gnomon-app)\.js$/.test(f))).toEqual([]);
     expect(packageExtrasProblems(PKG_ROOT)).toEqual([]);
   }, 60_000);
+
+  it('the only command is gnomon, and it is the launcher, never the kernel in dist (T-2026-12-08-004)', () => {
+    expect(pkg.bin).toEqual({ gnomon: 'launcher/launch.js' });
+    expect(PACKAGE_BIN).toEqual({ gnomon: 'launcher/launch.js' });
+    expect(binProblems(PKG_ROOT)).toEqual([]);
+    // the launcher runs as a command: a shebang, and the exec bit in the repo (npm also sets it on install)
+    const launch = path.join(PKG_ROOT, 'launcher', 'launch.js');
+    expect(readFileSync(launch, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
+    if (process.platform !== 'win32') expect(statSync(launch).mode & 0o111).not.toBe(0);
+    const bad = (bin: unknown) => binProblems(PKG_ROOT, { bin });
+    // 8.2.6 and earlier: three commands into dist
+    expect(bad({ gnomon: 'dist/cli/gnomon.js', gnomond: 'dist/cli/gnomond.js', 'gnomon-web': 'dist/transport/gnomon-web.js' })).toEqual([
+      expect.stringContaining('bin "gnomon" is "dist/cli/gnomon.js", not launcher/launch.js'),
+      expect.stringContaining('bin "gnomond" ("dist/cli/gnomond.js") is not allowed'),
+      expect.stringContaining('bin "gnomon-web" ("dist/transport/gnomon-web.js") is not allowed'),
+    ]);
+    expect(bad({ gnomon: 'launcher/launch.js', gnomond: 'launcher/launch.js' })).toHaveLength(1); // no second name, whatever it runs
+    expect(bad({ gnomon: './launcher/launch.js' })).toHaveLength(1); // spelled exactly
+    expect(bad({ gnomon: 'launcher/../dist/cli/gnomon.js' })).toHaveLength(1);
+    expect(bad('launcher/launch.js')).toHaveLength(1); // the string form names the command after the package
+    expect(bad(undefined)).toHaveLength(1);
+    expect(bad(null)).toHaveLength(1);
+    expect(bad([])).toHaveLength(1);
+    expect(bad({})).toEqual([expect.stringContaining('has no "gnomon"')]);
+    expect(binProblems(path.join(PKG_ROOT, 'no-such-dir'))).toEqual([expect.stringContaining('package.json is missing or unreadable')]);
+  });
+
+  it('nothing of the package runs on the user\'s Node at install: no install script, directories.bin, gypfile or binding.gyp (Aegis T-2026-12-08-004 finding 1)', () => {
+    expect(installHookProblems(PKG_ROOT)).toEqual([]);
+    expect(INSTALL_SCRIPTS).toEqual(['preinstall', 'install', 'postinstall', 'prepare']);
+    const bad = (p: Record<string, unknown>) => installHookProblems(PKG_ROOT, p);
+    // the pack-time hooks this package does have are not install hooks
+    expect(bad({ scripts: { prepack: 'x', postpack: 'x', prepublishOnly: 'x', build: 'x' } })).toEqual([]);
+    for (const name of INSTALL_SCRIPTS) expect(bad({ scripts: { [name]: 'node dist/cli/gnomon.js' } })).toEqual([expect.stringContaining(`has a ${name} script`)]);
+    expect(bad({ scripts: 'node x' })).toHaveLength(1);
+    expect(bad({ directories: { bin: 'dist/cli' } })).toEqual([expect.stringContaining('directories.bin')]);
+    expect(bad({ directories: { doc: 'docs' } })).toEqual([]);
+    expect(bad({ gypfile: true })).toEqual([expect.stringContaining('gypfile')]);
+    const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'gnomon-hooks-'));
+    try {
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'x', bin: PACKAGE_BIN }));
+      expect(installHookProblems(dir)).toEqual([]);
+      writeFileSync(path.join(dir, 'binding.gyp'), '{}');
+      expect(installHookProblems(dir)).toEqual([expect.stringContaining('binding.gyp')]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /**

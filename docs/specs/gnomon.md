@@ -2325,7 +2325,7 @@ On POSIX, `fsyncDir` is a no-op only for a directory fsync the filesystem does n
 
 ```
 packages/gnomon-contracts/   @a-company/gnomon-contracts 1.0.0   zero deps; TS + JSON Schemas for §4 (incl. mod-abi:v1, voice:v1, kit:v1 incl. Image/Canvas, dim-shape:v1, content-palette:v1, persona:v1); the published client API + conformance fixtures; clientApiId, modAbiId, kitId
-packages/gnomon/             @a-company/gnomon 8.0.0             bin: gnomon, gnomond, gnomon-web, gnomon-link — ZERO runtime deps (G-SEC-01); gnomond also built as a Developer-ID-signed Node SEA (P8-D68)
+packages/gnomon/             @a-company/gnomon 8.0.0             bin: gnomon (the launcher, launcher/launch.js, since T-2026-12-08-004; gnomond and gnomon-web are entry files the kernel starts by path, not commands) — ZERO runtime deps (G-SEC-01); gnomond also built as a Developer-ID-signed Node SEA (P8-D68)
  src/                                    (every path below sits under src/, as in the repo's other packages — Arky 29)
   kernel/{identity,log,runner,supervisor,broker,budget,scheduler,manifest,refs,socket,web,link,sandbox,modhost}/   node: built-ins only; import fence; web = the endpoint rules + the transport child's supervisor (never an HTTP parser in the kernel); link = pairing, Noise over node:crypto, the gnomon-link:v1 frames, egress filter, outbox/inbox
   transport/                             gnomon-web: loopback HTTP + RFC 6455 server framing over node:http, static bundle with bundleHash check; runs under the transport profile; forwards records over stdio
