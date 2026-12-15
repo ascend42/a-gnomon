@@ -18,7 +18,7 @@
 import { isCardDecidable, sanitizeDisplayText, VOICE_LIABILITY_ACK_HASH } from '@a-company/gnomon-contracts';
 import { initialTeach, reduceTeach, teachCommit, type TeachEvent, type TeachState } from '../core/send-word-teach.js';
 import { replyModeOf, replyModeRequest, type ReplyMode } from '../core/voice-ladder.js';
-import { chooseRung, clientFactOf, crashCauseOf, inputChoices, ladderAria, ladderEntries, ladderFoot, ladderTargetLine, presetOfRung, rungNameOf, rungOf, rungOfPresetCommand, sendOfRung, sheetRows, stateOfRung, voicePillOf, type Readiness, type Rung, type SheetSection } from '../core/voice-ladder.js';
+import { chooseRung, clientFactOf, crashCauseOf, inputChoices, ladderAria, ladderEntries, ladderFoot, ladderTargetLine, presetOfRung, rungNameOf, rungOfPresetCommand, shownRungOf, sendOfRung, sheetRows, stateOfRung, voicePillOf, type Readiness, type Rung, type SheetSection } from '../core/voice-ladder.js';
 import { ladderEls, mountVoiceSheet, trapNext, type FlowView, type SheetView } from './voice-settings.js';
 import { COMPOSER_LINES, composerFit, fitTallRoom, lineCountLabel, lineCountShown, TALL_FEED_MIN_PX } from '../core/composer.js';
 import { actingPreset, CONFIG_PREFS_KIND, legacyStorage, pageDelay, pageLayout, pageMotion, pageTheme, prefDelay, prefLayout, prefMotion, PREFS_FEATURE, PrefsStore, type PrefsCache } from '../core/prefs.js';
@@ -3139,6 +3139,8 @@ let capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
  */
 let voiceChosen = false;
 /** TD-2026-10-21-514: the capture kind the voice app is (re)started with, from the preset and the listening choice */
+/** the preset the page ACTS on: a restored Send word or Pieces is Dictate until a trusted rung choice in this page load */
+const actingVoicePreset = (): typeof voicePreset => actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen });
 const currentCapture = (): 'ptt' | 'open' | 'toggle' => captureOf(voicePreset, capturePref);
 /** a running voice app is restarted with the new capture kind (the kernel restarts it only when the kind changed) */
 async function applyCapture(): Promise<void> {
@@ -3275,7 +3277,7 @@ function stampPainted(): void {
 
 /** TD-2026-10-21-514: the preset's send policy and the kernel-held send word reach the reducer. */
 function syncVoicePolicy(): void {
-  const policy = policyOf(actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen }));
+  const policy = policyOf(actingVoicePreset());
   const word = sendWordOf(status);
   if (policy !== dict.policy || JSON.stringify(word) !== JSON.stringify(dict.sendWord)) dispatchDictation({ type: 'setPolicy', policy, sendWord: word, now: Date.now() });
 }
@@ -3292,6 +3294,9 @@ function applyVoicePreset(p: typeof voicePreset): void {
   voiceChosen = true; // only chooseRungUi calls this, after its trusted-gesture check
   prefs.set({ voicePreset: p });
   syncVoicePolicy();
+  // a paused preset the person chose again is on at once: the pill and the ladder say so even when nothing re-attaches
+  paintVoice();
+  if (!$('voice-menu').hidden) paintVoiceMenu();
   if (currentCapture() !== capture) void applyCapture();
 }
 
@@ -4585,7 +4590,8 @@ function paintVoice(): void {
   const cp = clientPillOf(c, attached, canAttach(status));
   const cap = paintCapture(v, cp.label === null);
   const trouble = cp.label !== null || cp.tail !== null;
-  const rung = rungOf(v, voicePreset);
+  // #gui-prefs: the rung shown is the one the page acts on (a restored Send word or Pieces is shown as Dictate, paused)
+  const { rung, paused } = shownRungOf(v, voicePreset, actingVoicePreset());
   const bare = micKeyBareOf(status);
   const pv = voicePillOf({
     rung,
@@ -4606,6 +4612,7 @@ function paintVoice(): void {
     draftWaiting: (draftWaitingShown = draftWaitingOf()),
     // Mika Delta 10: Show only is named on the pill while voice is on (the founder's "speak back or not" at a glance)
     replyMode: replyModeOf(status),
+    paused,
   });
   // board header-5b: when the voice app can't run (nothing attached), the pill IS the action ("Start voice · app not
   // running"); its accessible name says what a click does, and it opens no menu then
@@ -4794,7 +4801,8 @@ let ladderShown = '';
 function paintVoiceMenu(): void {
   const menu = $('voice-menu');
   const v = voiceStatusOf(status);
-  const entries = ladderEntries({ ...readiness(), rung: rungOf(v, voicePreset), hotkey: v.hotkey, attachable: canAttach(status), target: voiceTargetFor('ptt'), ceiling: v.ceiling });
+  const shown = shownRungOf(v, voicePreset, actingVoicePreset());
+  const entries = ladderEntries({ ...readiness(), rung: shown.rung, paused: shown.paused, hotkey: v.hotkey, attachable: canAttach(status), target: voiceTargetFor('ptt'), ceiling: v.ceiling });
   const foot = ladderFoot({ micKeyBare: micKeyBareOf(status), capture: capturePref });
   const target = ladderTargetLine(focused, v.hsid, sessionName);
   menu.setAttribute('aria-label', ladderAria(target));
@@ -4839,7 +4847,7 @@ function closeVoiceMenu(focusPill = false): void {
  * first widening to ambient in this GUI login comes back as a pending presence card this same gesture approves
  * `allow` (the kernel asks for Touch ID), as a run-mode loosening does. A refusal is shown as given.
  */
-async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, send: 'word' | 'pieces' | null = attachSend(voicePreset)): Promise<void> {
+async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, send: 'word' | 'pieces' | null = attachSend(actingVoicePreset())): Promise<void> {
   if (!trusted) return;
   closeVoiceMenu();
   if (!client) return notice('not connected: voice was not changed', 'fail', { source: 'voice' });

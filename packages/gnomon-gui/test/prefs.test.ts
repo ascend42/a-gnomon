@@ -5,14 +5,17 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLAUDE_MODEL_ALIASES, PREF_KEYS, PREF_LAYOUT_KEYS, PREF_LAYOUT_NAME_MAX, PREF_LAYOUT_PANES, PREF_LAYOUT_WORKSHOP_PLACES, PREF_MOTIONS, PREF_SELECTION_ONLY_KEYS, PREF_THEMES, PREF_VALIDATORS, PREFS_HELLO_FEATURE, PREFS_WRITES_PER_MINUTE, VOICE_LIABILITY_ACK_HASH, validateConfigPrefsRequest, validateKindPayload } from '@a-company/gnomon-contracts';
+import { CLAUDE_MODEL_ALIASES, PREF_KEYS, PREF_LAYOUT_KEYS, PREF_LAYOUT_NAME_MAX, PREF_LAYOUT_PANES, PREF_LAYOUT_WORKSHOP_PLACES, PREF_MOTIONS, PREF_SELECTION_ONLY_KEYS, PREF_THEMES, PREF_VALIDATORS, PREFS_HELLO_FEATURE, PREFS_WRITES_PER_MINUTE, VOICE_LIABILITY_ACK_HASH, validateConfigPrefsRequest, validateKindPayload, type VoicePreset } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import { GUI_FEATURES } from '../src/core/client.js';
 import { applyPreset, PANES, placeWorkshop, PRESETS, serializeLayout, togglePane, WORKSHOP_PLACES } from '../src/core/commands.js';
 import { CUSTOM, MODEL_CHOICES, rememberChoice, rememberedChoice } from '../src/core/model-picker.js';
 import { actingPreset, cleanPrefs, LEGACY, legacyStorage, pageDelay, pageLayout, pageMotion, pageTheme, prefDelay, prefLayout, prefMotion, PREFS_DEBOUNCE_MS, PREFS_MIN_GAP_MS, PrefsStore, readLegacy, restoredModel, SENDS_PER_HOUR, SENDS_PER_MINUTE, type PrefsSendRequest } from '../src/core/prefs.js';
+import type { MiniDoc } from '../src/core/render.js';
 import { settingsModel } from '../src/core/settings.js';
-import { acked, liabilityAckOf, liabilityAckRequest } from '../src/core/voice-presets.js';
+import { ladderEntries, PAUSED_LINE, pausedFact, shownRungOf, voicePillOf } from '../src/core/voice-ladder.js';
+import { acked, attachSend, liabilityAckOf, liabilityAckRequest } from '../src/core/voice-presets.js';
+import { ladderEls } from '../src/ui/voice-settings.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = readFileSync(path.join(ROOT, 'src/ui/app.ts'), 'utf8');
@@ -21,6 +24,24 @@ const fnBody = (name: string): string => {
   if (!m) throw new Error(`app.ts has no function ${name}`);
   return m[1]!;
 };
+
+/** A minimal element for the pure DOM builders (core/render.ts MiniDoc): attributes and text only. */
+class FEl {
+  className = '';
+  readonly attrs = new Map<string, string>();
+  readonly children: Array<FEl | string> = [];
+  appendChild(c: unknown): unknown {
+    this.children.push(c as FEl | string);
+    return c;
+  }
+  setAttribute(n: string, v: string): void {
+    this.attrs.set(n, v);
+  }
+  get text(): string {
+    return this.children.map((c) => (typeof c === 'string' ? c : c.text)).join('');
+  }
+}
+const FDOC = { createElement: () => new FEl(), createTextNode: (t: string) => t } as unknown as MiniDoc;
 
 const KERNEL = 'p:abcd1234/kernel';
 const HUMAN = 'p:abcd1234/founder';
@@ -520,7 +541,7 @@ describe('#gui-prefs G-PRF-04 (unit half): a restored voice key is a SELECTION o
     }
     // the page has no microphone API at all (the mic is the voice app's), and the policy the reducer gets is the acting preset
     expect(APP).not.toMatch(/getUserMedia|mediaDevices/);
-    expect(APP).toContain('const policy = policyOf(actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen }));');
+    expect(APP).toContain('const policy = policyOf(actingVoicePreset());');
     // voiceChosen is set in ONE place, behind chooseRungUi's trusted-gesture check
     expect(APP.match(/voiceChosen = true/g)).toHaveLength(1);
     expect(fnBody('chooseRungUi')).toMatch(/^\s*if \(!trusted\) return;/);
@@ -553,6 +574,88 @@ describe('#gui-prefs G-PRF-04 (unit half): a restored voice key is a SELECTION o
     // the status field is never read as presence: it feeds readiness and the sheet's date only
     expect(APP.match(/liabilityAckOf\(status\)/g)!.length).toBeLessThanOrEqual(5);
     expect(APP).not.toMatch(/voicePresenceDone = [^;\n]*liabilityAck/);
+  });
+});
+
+describe('#gui-prefs: a paused preset is SHOWN as paused (the founder’s ruling; Mika fix 1)', () => {
+  const pill = { hotkey: '⌃⌥Space', sendWord: 'over', attached: true, target: 'billing', clientConnected: true, clientFact: null, capture: null, micClosed: false, micKeyBare: false, heardAgoS: null };
+  const restored = (p: VoicePreset) => actingPreset(p, { restored: true, chosenThisLoad: false });
+  const chosen = (p: VoicePreset) => actingPreset(p, { restored: true, chosenThisLoad: true });
+  const ladder = { acked: true, sendWord: { text: 'over' } as never, hotkey: '⌃⌥Space', attachable: true, target: 'hsid:x', ceiling: 'ambient' as const };
+
+  it('acting versus stored: a restored Send word or Pieces shows Dictate, paused; after a trusted choice it is on; dictate and talk are never paused', () => {
+    expect(shownRungOf({ state: 'ambient', send: 'word' }, 'send-word', restored('send-word'))).toEqual({ rung: 'dictate', paused: 'word' });
+    expect(shownRungOf({ state: 'ambient', send: 'pieces' }, 'pieces', restored('pieces'))).toEqual({ rung: 'dictate', paused: 'pieces' });
+    expect(shownRungOf({ state: 'ambient', send: 'word' }, 'send-word', chosen('send-word'))).toEqual({ rung: 'word', paused: null });
+    expect(shownRungOf({ state: 'ambient', send: 'pieces' }, 'pieces', chosen('pieces'))).toEqual({ rung: 'pieces', paused: null });
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'dictate', restored('dictate'))).toEqual({ rung: 'dictate', paused: null });
+    expect(shownRungOf({ state: 'ptt', send: null }, 'talk', restored('talk'))).toEqual({ rung: 'talk', paused: null });
+    // the kernel's ceiling is already Dictate, or nothing is attached: nothing is waiting, so nothing reads paused
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'pieces', restored('pieces'))).toEqual({ rung: 'dictate', paused: null });
+    expect(shownRungOf({ state: 'off', send: null }, 'pieces', restored('pieces'))).toEqual({ rung: 'off', paused: null });
+    expect(shownRungOf({ state: 'ptt', send: null }, 'send-word', restored('send-word'))).toEqual({ rung: 'talk', paused: null });
+    // an older kernel (nothing restored from the kernel): as before
+    expect(shownRungOf({ state: 'ambient', send: 'pieces' }, 'pieces', actingPreset('pieces', { restored: false, chosenThisLoad: false }))).toEqual({ rung: 'pieces', paused: null });
+  });
+
+  it('the pill reads "Dictate · Send word paused" / "Dictate · Pieces paused", and its accessible name says the same', () => {
+    const w = voicePillOf({ ...pill, rung: 'dictate', paused: 'word' });
+    expect(`${w.name} · ${w.fact}`).toBe('Dictate · Send word paused');
+    expect(w.aria).toBe('Voice: Dictate, mic open, Send word paused');
+    expect(w.tone).toBe('plain'); // a state in ink, not a warning
+    const p = voicePillOf({ ...pill, rung: 'dictate', paused: 'pieces' });
+    expect(`${p.name} · ${p.fact}`).toBe('Dictate · Pieces paused');
+    expect(p.aria).toBe('Voice: Dictate, mic open, Pieces paused');
+    // the title keeps the kernel-owned line and says the pause as PAGE state
+    expect(p.title).toBe('Voice: Dictate on billing (mic open). Pieces is paused on this page since the reload: speech fills the box and you press Enter. Choose Pieces in the ladder to turn it on again. Kernel-owned: it shows what the kernel says. Click for the ladder.');
+    // it outlasts "heard Ns ago", and a passing fact keeps the pause in the accessible name
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', heardAgoS: 3 }).fact).toBe('Send word paused');
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', replyMode: 'show' }).fact).toBe('show only · Send word paused');
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', replyMode: 'show' }).aria).toBe('Voice: Dictate, mic open, Send word paused, replies shown only, not spoken');
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', micClosed: true }).aria).toBe('Voice: Dictate, mic closed, mic off · ⌃`, Send word paused');
+    // not paused: exactly as before
+    expect(voicePillOf({ ...pill, rung: 'word' }).aria).toBe('Voice: Send word, mic open, say “over”');
+    expect(voicePillOf({ ...pill, rung: 'dictate' }).aria).toBe('Voice: Dictate, mic open, listening');
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: null }).title).not.toContain('paused');
+    expect([pausedFact('word'), pausedFact('pieces')]).toEqual(['Send word paused', 'Pieces paused']);
+  });
+
+  it('the ladder: the paused row is NOT checked and carries its line; Dictate is the checked row; choosing the row is still offered', () => {
+    for (const [paused, line] of [['word', 'paused by the reload: choose it to send by word again'], ['pieces', 'paused by the reload: choose it to send in pieces again']] as const) {
+      const entries = ladderEntries({ ...ladder, rung: 'dictate', paused });
+      const row = entries.find((e) => e.rung === paused)!;
+      expect(row.current).toBe(false);
+      expect(row.line).toBe(line);
+      expect(PAUSED_LINE[paused]).toBe(line);
+      expect(row.disabled).toBe(false); // a trusted press on it resumes the preset
+      expect(row.needs).toBeNull();
+      expect(row.tagKind).not.toBe('setup');
+      expect(entries.filter((e) => e.current).map((e) => e.rung)).toEqual(['dictate']);
+      expect(entries.filter((e) => e.line.startsWith('paused')).map((e) => e.rung)).toEqual([paused]);
+      const els = ladderEls(FDOC, entries, 'foot') as unknown as FEl[];
+      const btn = els.find((e) => e.attrs.get('data-rung') === paused)!;
+      expect(btn.attrs.get('aria-checked')).toBe('false');
+      expect(btn.className || btn.attrs.get('class')).toBe('rung'); // no "current", no warning class: ink
+      expect(btn.attrs.get('aria-label')).toBe(`${row.name}: ${line}`);
+      expect(btn.text).toContain(line); // the line is on the row itself, as text
+      expect(els.find((e) => e.attrs.get('data-rung') === 'dictate')!.attrs.get('aria-checked')).toBe('true');
+    }
+    const plain = ladderEntries({ ...ladder, rung: 'word' });
+    expect(plain.find((e) => e.rung === 'word')).toMatchObject({ current: true, line: 'say your word to send' });
+  });
+
+  it('app.ts: the pill, the ladder and the attach default all use the ACTING preset; a trusted choice repaints both', () => {
+    expect(APP).toContain('const actingVoicePreset = (): typeof voicePreset => actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen });');
+    expect(fnBody('paintVoice')).toContain('const { rung, paused } = shownRungOf(v, voicePreset, actingVoicePreset());');
+    expect(fnBody('paintVoiceMenu')).toContain('const shown = shownRungOf(v, voicePreset, actingVoicePreset());');
+    expect(fnBody('paintVoiceMenu')).toContain('rung: shown.rung, paused: shown.paused,');
+    expect(APP).not.toMatch(/rungOf\(v, voicePreset\)/);
+    // the attach default: an attach started without a rung choice in this page load sends as Dictate
+    expect(APP).toContain("send: 'word' | 'pieces' | null = attachSend(actingVoicePreset())): Promise<void> {");
+    expect(APP).not.toContain('attachSend(voicePreset)');
+    expect([attachSend(restored('pieces')), attachSend(restored('send-word')), attachSend(restored('dictate')), attachSend(restored('talk'))]).toEqual([null, null, null, null]);
+    expect([attachSend(chosen('pieces')), attachSend(chosen('send-word'))]).toEqual(['pieces', 'word']);
+    expect(fnBody('applyVoicePreset')).toMatch(/voiceChosen = true;[\s\S]*syncVoicePolicy\(\);[\s\S]*paintVoice\(\);/);
   });
 });
 

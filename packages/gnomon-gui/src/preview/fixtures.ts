@@ -47,6 +47,8 @@ export interface Fixture {
   open?: 'mods' | 'settings' | 'app-menu' | 'model-switch' | 'offer-armed' | 'voice-ladder' | 'voice-settings' | 'loops-waiting' | 'loops-trust' | 'steps' | 'rules' | 'mcp' | 'board';
   /** #gui-rules-view: the Rules block's staged state for the shot (none, off-open, staged, tighten, close, refused, waiting) */
   rulesState?: string;
+  /** #gui-prefs: the auth result's `prefs{rev, values}` (this device's kernel-held preferences); absent: an older kernel */
+  prefs?: { rev: number; values: Record<string, unknown> };
 }
 
 /* ── the chain builder ───────────────────────────────────────────── */
@@ -513,7 +515,7 @@ const MIC_FIXTURES = {
 /** S5: the Workshop's declared view as #mod-host status reports a running mod's views. */
 const WORKSHOP_VIEW = { name: 'gnomon.workshop', viewId: 'workshop.strip', slot: 'sidebar', placement: 'append', dev: false };
 
-function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState'> = {}): Fixture {
+function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState' | 'prefs'> = {}): Fixture {
   return { name, title, rows: c.rows(), status, focus, workshop, ...extra };
 }
 
@@ -918,6 +920,10 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   empty: fixture('empty', 'Fresh install: no sessions, voice app not started', emptyChain(), statusOf({ attached: false, clientConnected: false, client: { phase: 'stopped', restarts: 0, devUnsigned: false }, enrolled: [] }, { runModes: false }), null),
   'voice-armed': fixture('voice-armed', 'Dictate attached to billing, hearing', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false }, level: 0.62, dictation: { activity: 'speaking', holdToggles: 0, at: T('14:08:05') } }), BILLING),
   'voice-crashed': fixture('voice-crashed', 'Dictate attached, the voice app crashed (backoff)', deskChain({ voice: 'crashed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: false, client: { phase: 'backoff', restarts: 2, devUnsigned: false, lastError: 'gnomon-voice-io exited (SIGABRT): the input device went away' } }), BILLING),
+  // #gui-prefs (the founder's ruling, Mika fix 1): a Send word / Pieces preset restored from the kernel after a reload
+  // is PAUSED until it is chosen again: the pill reads "Dictate · Send word paused" and the ladder row says so
+  'voice-paused-word': fixture('voice-paused-word', 'After a reload: Send word is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'word', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
+  'voice-paused-pieces': fixture('voice-paused-pieces', 'After a reload: Pieces is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'pieces', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'pieces' } } }),
   'voice-ladder': fixture('voice-ladder', 'The voice pill open: the trust ladder (Dictate live, Send word not set up)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder' }),
   'voice-settings': fixture('voice-settings', 'The Voice settings sheet (your voice, send word, keys, listen, timing, risk)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-settings' }),
   ...MIC_FIXTURES,

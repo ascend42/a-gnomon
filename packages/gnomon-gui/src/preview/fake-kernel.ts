@@ -89,6 +89,7 @@ export class FakeKernel implements Transport {
   readonly #status: Record<string, unknown>;
   /** #paradigm-context-mod slices by hsid (the fixture stands in for the host's K3 join), null: the mod is not installed */
   readonly #paradigm: Readonly<Record<string, unknown>> | null;
+  readonly #prefs: { rev: number; values: Record<string, unknown> } | null;
   readonly #key: PreviewKey;
   readonly #endpointPath: string;
   #open = true;
@@ -106,10 +107,11 @@ export class FakeKernel implements Transport {
   readonly followed: Promise<void>;
   #resolveFollowed!: () => void;
 
-  constructor(fx: Pick<Fixture, 'status'> & Partial<Pick<Fixture, 'paradigm'>>, signedRows: readonly LogRow[], key: PreviewKey, endpointPath: string) {
+  constructor(fx: Pick<Fixture, 'status'> & Partial<Pick<Fixture, 'paradigm' | 'prefs'>>, signedRows: readonly LogRow[], key: PreviewKey, endpointPath: string) {
     this.rows = [...signedRows];
     this.#status = fx.status;
     this.#paradigm = fx.paradigm ?? null;
+    this.#prefs = fx.prefs ?? null;
     this.#key = key;
     this.#endpointPath = endpointPath;
     this.followed = new Promise((r) => (this.#resolveFollowed = r));
@@ -244,7 +246,8 @@ export class FakeKernel implements Transport {
         return hello;
       }
       case 'auth':
-        return { guiToken: 'preview-gui-token', principal: this.principal, connId: this.connId };
+        // #gui-prefs: a fixture that names prefs is a kernel that holds this device's preferences (the auth result's `prefs`)
+        return { guiToken: 'preview-gui-token', principal: this.principal, connId: this.connId, ...(this.#prefs ? { prefs: structuredClone(this.#prefs) } : {}) };
       case 'status':
         // #gui-folder-field: the kernel opens the chooser (a shot sets __ffPreview.chooser false for no-chooser)
         // founder report 2026-10-23 (dictation at the caret): a shot may show live words (__vxPreview.capture: status.voice.capture)

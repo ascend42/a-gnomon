@@ -1272,6 +1272,12 @@ components:
       opens no microphone, a restored delay waits while a draft is on the
       page, and a restored Send word or Pieces acts as Dictate until a
       trusted gesture in this page load chooses a rung (actingPreset). The
+      screen says so (core/voice-ladder.ts shownRungOf): while the kernel's
+      send ceiling is still word or pieces the pill reads "Dictate · Send word
+      paused" (or "Pieces paused"; its accessible name and title say the same,
+      as page state), the ladder's paused row is unchecked with "paused by the
+      reload: choose it to send by word again" (PAUSED_LINE), and an attach
+      started without a rung choice uses the acting preset's send ceiling. The
       voice liability acknowledgement is NOT a preference: against a kernel
       with the feature the page sends request.voice.liability.ack{textHash}
       only from the human's trusted press (the risk check, the teach flow's
