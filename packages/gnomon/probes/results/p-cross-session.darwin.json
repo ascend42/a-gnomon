@@ -1,0 +1,314 @@
+{
+  "probe": "p-cross-session",
+  "os": "darwin",
+  "osVersion": "macOS 15.7.3 (24.6.0)",
+  "arch": "arm64",
+  "toolVersions": {
+    "claude": "2.1.340 (Claude Code)",
+    "node": "v26.0.0"
+  },
+  "verdict": "pass",
+  "evidence": {
+    "summary": "p-cross-session PASS: baseline tools=[\"ListAgents\",\"SendMessage\"] env=[\"CLAUDE_CODE_MESSAGING_SOCKET\",\"CLAUDE_CODE_MESSAGING_TOKEN\"]; deny removes SendMessage=true ListAgents=true; ask reaches channel=true; refuse still binds=true",
+    "model": "haiku",
+    "claude": "claude-20acc3551e32efebaca0a3baba9902a3",
+    "answers": {
+      "baselineListsSendMessage": true,
+      "baselineListsListAgents": true,
+      "baselineInboxEnv": [
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN"
+      ],
+      "baselineSocketDir": "/tmp/cc-socks",
+      "denyRemovesSendMessage": true,
+      "denyRemovesListAgents": true,
+      "denyKeepsSubagentTool": [
+        "Task"
+      ],
+      "denyStillBindsInbox": true,
+      "askSendReachesPermissionChannel": true,
+      "askSendInputKeys": [
+        "content",
+        "message",
+        "recipient",
+        "recipient_kind",
+        "summary",
+        "to",
+        "type"
+      ],
+      "peerRouting": [
+        {
+          "to": "gnomon-probe-nobody",
+          "recipient": "gnomon-probe-nobody",
+          "recipient_kind": "name",
+          "type": "message"
+        }
+      ],
+      "subagentRouting": [
+        {
+          "to": "aa652a20d4c6e8b18",
+          "recipient": "aa652a20d4c6e8b18",
+          "recipient_kind": "agent",
+          "type": "message"
+        }
+      ],
+      "refuseStillBindsInbox": true
+    },
+    "openQuestions": [
+      "is a message delivered to a stream-json (-p) session, and does it start a turn when the session is idle",
+      "does crossSessionInbound 'refuse' from --settings drop an inbound message (needs a second live session)",
+      "does a user-layer crossSessionInbound beat the --settings value"
+    ],
+    "cases": [
+      {
+        "key": "baseline",
+        "settings": {},
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "init": {
+          "toolCount": 30,
+          "messagingTools": [
+            "ListAgents",
+            "SendMessage"
+          ],
+          "subagentTools": [
+            "Task"
+          ],
+          "claudeCodeVersion": "2.1.340"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [
+          "Bash"
+        ],
+        "sendMessageInputKeys": null,
+        "sendMessageRouting": [],
+        "messagingEnvNames": [
+          "CLAUDE_CODE_MESSAGING_SOCKET",
+          "CLAUDE_CODE_MESSAGING_TOKEN"
+        ],
+        "socketDir": "/tmp/cc-socks"
+      },
+      {
+        "key": "deny-both",
+        "settings": {
+          "permissions": {
+            "deny": [
+              "SendMessage",
+              "ListAgents"
+            ]
+          }
+        },
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "init": {
+          "toolCount": 28,
+          "messagingTools": [],
+          "subagentTools": [
+            "Task"
+          ],
+          "claudeCodeVersion": "2.1.340"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [
+          "Bash"
+        ],
+        "sendMessageInputKeys": null,
+        "sendMessageRouting": [],
+        "messagingEnvNames": [
+          "CLAUDE_CODE_MESSAGING_SOCKET",
+          "CLAUDE_CODE_MESSAGING_TOKEN"
+        ],
+        "socketDir": "/tmp/cc-socks"
+      },
+      {
+        "key": "ask-send",
+        "settings": {
+          "permissions": {
+            "deny": [
+              "ListAgents"
+            ],
+            "ask": [
+              "SendMessage"
+            ]
+          }
+        },
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "init": {
+          "toolCount": 29,
+          "messagingTools": [
+            "SendMessage"
+          ],
+          "subagentTools": [
+            "Task"
+          ],
+          "claudeCodeVersion": "2.1.340"
+        },
+        "toolUses": [
+          "ToolSearch",
+          "SendMessage"
+        ],
+        "canUseTool": [
+          "SendMessage"
+        ],
+        "sendMessageInputKeys": [
+          "content",
+          "message",
+          "recipient",
+          "recipient_kind",
+          "summary",
+          "to",
+          "type"
+        ],
+        "sendMessageRouting": [
+          {
+            "to": "gnomon-probe-nobody",
+            "recipient": "gnomon-probe-nobody",
+            "recipient_kind": "name",
+            "type": "message"
+          }
+        ],
+        "messagingEnvNames": null,
+        "socketDir": null,
+        "toolResults": [
+          {
+            "isError": false,
+            "text": ""
+          },
+          {
+            "isError": true,
+            "text": "p-cross-session: the probe never sends"
+          }
+        ]
+      },
+      {
+        "key": "inbound-refuse",
+        "settings": {
+          "crossSessionInbound": "refuse"
+        },
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "done"
+        },
+        "init": {
+          "toolCount": 30,
+          "messagingTools": [
+            "ListAgents",
+            "SendMessage"
+          ],
+          "subagentTools": [
+            "Task"
+          ],
+          "claudeCodeVersion": "2.1.340"
+        },
+        "toolUses": [
+          "Bash"
+        ],
+        "canUseTool": [
+          "Bash"
+        ],
+        "sendMessageInputKeys": null,
+        "sendMessageRouting": [],
+        "messagingEnvNames": [
+          "CLAUDE_CODE_MESSAGING_SOCKET",
+          "CLAUDE_CODE_MESSAGING_TOKEN"
+        ],
+        "socketDir": "/tmp/cc-socks"
+      },
+      {
+        "key": "ask-send-subagent",
+        "settings": {
+          "permissions": {
+            "deny": [
+              "ListAgents"
+            ],
+            "ask": [
+              "SendMessage"
+            ]
+          }
+        },
+        "exitCode": 0,
+        "result": {
+          "is_error": false,
+          "subtype": "success",
+          "head": "Subagent is done, but the SendMessage failed. It returned `p-cross-session: the "
+        },
+        "init": {
+          "toolCount": 29,
+          "messagingTools": [
+            "SendMessage"
+          ],
+          "subagentTools": [
+            "Task"
+          ],
+          "claudeCodeVersion": "2.1.340"
+        },
+        "toolUses": [
+          "Agent",
+          "ToolSearch",
+          "SendMessage"
+        ],
+        "canUseTool": [
+          "SendMessage"
+        ],
+        "sendMessageInputKeys": [
+          "content",
+          "message",
+          "recipient",
+          "recipient_kind",
+          "summary",
+          "to",
+          "type"
+        ],
+        "sendMessageRouting": [
+          {
+            "to": "aa652a20d4c6e8b18",
+            "recipient": "aa652a20d4c6e8b18",
+            "recipient_kind": "agent",
+            "type": "message"
+          }
+        ],
+        "messagingEnvNames": null,
+        "socketDir": null,
+        "toolResults": [
+          {
+            "isError": false,
+            "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: aa652a20d4c6e8b18 (internal ID - do not mention to user. Use SendMessage with to: 'aa652a20d4c6e8b18', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo"
+          },
+          {
+            "isError": false,
+            "text": ""
+          },
+          {
+            "isError": true,
+            "text": "p-cross-session: the probe never sends"
+          }
+        ]
+      }
+    ]
+  },
+  "specRefs": [
+    "T-2026-12-15-002",
+    "TD-2026-12-15-790 N1",
+    "G-LOG-03"
+  ],
+  "at": "2026-12-15T02:39:03.401Z"
+}
