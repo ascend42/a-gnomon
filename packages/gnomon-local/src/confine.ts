@@ -58,12 +58,16 @@
  *     the lock and compares the read handle's dev/ino/size/mtimeMs with an
  *     fstat of the write handle before truncating — a file changed in between
  *     is refused "changed since it was read; re-read it".
+ * #repo-room write check (spec §3.10): with ctx.roomCheck every write asks the kernel inside the lock, before
+ *   any directory is made and before the open, and the opened file must be one of the forms it asked about
+ *   (writeLocked). The lock key is taken without making a directory (lockTarget).
  */
 import { constants, promises as fsp } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import { PROTECTED_PREFIX, ProtectedRefused, protectedHit } from './protect.js';
 import type { SpillStore } from './shape.js';
+import { WRITE_CHECK_DENIED_LINE, type LeaseVerdict, type WriteTool } from './write-check.js';
 
 /**
  * Aegis M5: where a result's file content came from (shape.ts labels it; see ToolResult.source). Slice C1: a brokered
@@ -104,9 +108,18 @@ export interface ToolContext {
   written?: Set<string>;
   /** Aegis M2: the run's abort signal; long tools (grep's walk) stop when it fires */
   signal?: AbortSignal;
+  /**
+   * #repo-room write check: the session is in a repo room, so every write asks the kernel first (writeLocked). True with
+   * no `leaseCheck` refuses every write: a context builder that left the hook out never means "no check".
+   */
+  roomCheck?: boolean;
+  /** #repo-room write check: ask the kernel about one write (write-check.ts WriteChecker.check, bound to the tool call) */
+  leaseCheck?: (ask: { tool: WriteTool; paths: string[] }) => Promise<LeaseVerdict>;
 }
 
 export class PathRefused extends Error {}
+/** #repo-room write check: a write the kernel did not allow; its message is the line to show, whole (runTool does not cut it). */
+export class LeaseRefused extends Error {}
 
 /** git's dotgit test, re-derived: lower-case, strip trailing dots/spaces; `.git` or the 8.3 alias `git~1`. */
 export function isDotGit(component: string): boolean {
@@ -229,10 +242,8 @@ export function relComponents(real: string, croots: readonly string[]): string[]
   return root === null ? null : real.slice(root.length).split(/[\\/]/).filter(Boolean);
 }
 
-/** A write target: realpath of the nearest existing ancestor + the rest; inside a root; not under .git; final component not a symlink. */
-export async function resolveWrite(raw: string, ctx: ToolContext): Promise<string> {
-  await lexicalGate(raw, ctx);
-  const abs = path.resolve(ctx.cwd, raw);
+/** Where `abs` lands: the realpath of its nearest existing ancestor, with the components that do not exist yet appended. */
+async function landing(abs: string): Promise<string> {
   let anc = abs;
   const rest: string[] = [];
   for (;;) {
@@ -246,7 +257,13 @@ export async function resolveWrite(raw: string, ctx: ToolContext): Promise<strin
       anc = parent;
     }
   }
-  const target = path.join(anc, ...rest);
+  return path.join(anc, ...rest);
+}
+
+/** A write target: realpath of the nearest existing ancestor + the rest; inside a root; not under .git; final component not a symlink. */
+export async function resolveWrite(raw: string, ctx: ToolContext): Promise<string> {
+  await lexicalGate(raw, ctx);
+  const target = await landing(path.resolve(ctx.cwd, raw));
   const root = inside(target, await canonRoots(ctx.roots));
   if (!root || target === root) throw new PathRefused(`write outside the session roots is refused (slice 1): ${raw.slice(0, 200)}`);
   if (target.slice(root.length).split(/[\\/]/).some(isDotGit)) throw new PathRefused('writes under .git are refused');
@@ -339,11 +356,14 @@ async function withPathLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** mkdir the parent and re-check it inside the roots (a racing symlink); the canonical target is the lock key. */
-async function prepareTarget(p: string, ctx: ToolContext, mkdir: boolean): Promise<{ key: string; croots: string[] }> {
-  if (mkdir) await fsp.mkdir(path.dirname(p), { recursive: true });
+/**
+ * The lock key of a write target and the canonical roots. NO directory is made here (#repo-room write check: a write the
+ * kernel denies creates nothing): the key is where the target lands now (the realpath of the parent's nearest existing
+ * ancestor, the missing components and the name appended), which must lie inside the roots.
+ */
+async function lockTarget(p: string, ctx: ToolContext): Promise<{ key: string; croots: string[] }> {
   const croots = await canonRoots(ctx.roots);
-  const dir = await fsp.realpath(path.dirname(p));
+  const dir = await landing(path.dirname(p));
   if (!inside(dir, croots)) throw new PathRefused('the parent moved outside the session roots');
   // re-check B1: the key folds case where the platform's paths do (win32), so `F.TXT` and `f.txt` share one lock
   return { key: fold(path.join(dir, path.basename(p)), process.platform), croots };
@@ -378,24 +398,61 @@ async function openWrite(p: string, rdwr: boolean): Promise<{ fh: FileHandle; cr
   return { fh: await fsp.open(p, access | O_WRITE_BASE), created: false };
 }
 
+/** What writeLocked needs beside the target and the text. */
+interface WriteOptions {
+  /** the tool that writes (the kernel's check names it) */
+  tool: WriteTool;
+  /** write_file makes the parent directories; edit never does */
+  mkdir: boolean;
+  /** the path as the model named it, resolved against the cwd and nothing else (absent: the target itself) */
+  lexical?: string;
+  snap?: ReadSnapshot;
+}
+
+/** Unlink a file THIS call created, only when lstat(p) still shows the handle's own dev/ino (re-check B1, L-a). */
+async function unlinkCreated(fh: FileHandle, p: string): Promise<void> {
+  const hs = await fh.stat();
+  const ls = await fsp.lstat(p).catch(() => null);
+  if (ls && ls.dev === hs.dev && ls.ino === hs.ino) await fsp.unlink(p).catch(() => undefined);
+}
+
 /**
- * The write (the caller holds the target's lock): open without following a final symlink and WITHOUT O_TRUNC, verify
- * the handle (L1), refuse a hard link, compare with what the caller read (`snap`, M3: identity, then the bytes through
- * the write handle itself — a coarse mtime cannot hide a change), then truncate and write. On a failed verify, a file
- * THIS call created is unlinked — only after lstat(p) shows the handle's own dev/ino (re-check B1, L-a: never a file
- * that already existed, wherever a swapped parent points). Records the target in ctx.written.
+ * The write (the caller holds the target's lock), in this order:
+ *   1. #repo-room write check (ctx.roomCheck): ask the kernel, BEFORE any directory is made and before the open. The
+ *      forms sent: the lexical path, the resolved target, and realpath(parent)/name as it is now. No hook: refused.
+ *      A deny: LeaseRefused with the kernel's line. Nothing on disk has changed at that point.
+ *   2. write_file only: mkdir the parent, then re-check it inside the roots (a racing symlink).
+ *   3. open without following a final symlink and WITHOUT O_TRUNC; verify the handle (L1). With a check: the
+ *      realpath of the opened target must be one of the forms that were sent (a parent swapped for a symlink after
+ *      the verdict lands somewhere the kernel did not judge), else refused. On either failure a file THIS call
+ *      created is unlinked (unlinkCreated).
+ *   4. refuse a hard link, compare with what the caller read (`snap`, M3: identity, then the bytes through the write
+ *      handle itself: a coarse mtime cannot hide a change), then truncate and write.
+ * Records the target in ctx.written.
  */
-async function writeLocked(p: string, content: string, ctx: ToolContext, croots: readonly string[], snap?: ReadSnapshot): Promise<void> {
+async function writeLocked(p: string, content: string, ctx: ToolContext, croots: readonly string[], o: WriteOptions): Promise<void> {
+  let asked: string[] | null = null;
+  if (ctx.roomCheck) {
+    if (!ctx.leaseCheck) throw new LeaseRefused('Refused: this session must ask the Gnomon kernel before a write and has no way to ask. Nothing was written.');
+    asked = [...new Set([o.lexical ?? p, p, path.join(await landing(path.dirname(p)), path.basename(p))])];
+    const v = await ctx.leaseCheck({ tool: o.tool, paths: asked });
+    if (v.allow !== true) throw new LeaseRefused(v.line ?? WRITE_CHECK_DENIED_LINE);
+  }
+  if (o.mkdir) {
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    if (!inside(await fsp.realpath(path.dirname(p)), croots)) throw new PathRefused('the parent moved outside the session roots');
+  }
+  const snap = o.snap;
   const { fh, created } = await openWrite(p, snap !== undefined);
   try {
     try {
       await verifyHandle(fh, p, croots);
-    } catch (err) {
-      if (created) {
-        const hs = await fh.stat();
-        const ls = await fsp.lstat(p).catch(() => null);
-        if (ls && ls.dev === hs.dev && ls.ino === hs.ino) await fsp.unlink(p).catch(() => undefined);
+      if (asked) {
+        const real = fold(await fsp.realpath(p), process.platform);
+        if (!asked.some((f) => fold(f, process.platform) === real)) throw new PathRefused('the file that was opened is not the one the kernel allowed (refused; nothing was written)');
       }
+    } catch (err) {
+      if (created) await unlinkCreated(fh, p);
       throw err;
     }
     const st = await fh.stat();
@@ -416,23 +473,23 @@ async function writeLocked(p: string, content: string, ctx: ToolContext, croots:
   ctx.written?.add(await fsp.realpath(p).catch(() => p));
 }
 
-/** write_file: `content` to a target resolveWrite returned, under the target's lock. */
-export async function writeConfined(p: string, content: string, ctx: ToolContext): Promise<void> {
-  const { key, croots } = await prepareTarget(p, ctx, true);
-  await withPathLock(key, () => writeLocked(p, content, ctx, croots));
+/** write_file: `content` to a target resolveWrite returned, under the target's lock. `lexical`: see WriteOptions. */
+export async function writeConfined(p: string, content: string, ctx: ToolContext, lexical?: string): Promise<void> {
+  const { key, croots } = await lockTarget(p, ctx);
+  await withPathLock(key, () => writeLocked(p, content, ctx, croots, { tool: 'write_file', mkdir: true, ...(lexical !== undefined ? { lexical } : {}) }));
 }
 
 /**
  * edit: read-modify-write under the target's lock — read the existing file (openRead's checks, at most `max` bytes),
  * `produce` the new text (it throws to refuse), then write only if the file is still the one that was read.
  */
-export async function updateConfined<T>(p: string, ctx: ToolContext, max: number, produce: (current: Buffer) => Promise<{ text: string; result: T }> | { text: string; result: T }): Promise<T> {
+export async function updateConfined<T>(p: string, ctx: ToolContext, max: number, produce: (current: Buffer) => Promise<{ text: string; result: T }> | { text: string; result: T }, lexical?: string): Promise<T> {
   // no mkdir: an edit never creates directories (a missing parent is ENOENT, "does not exist")
-  const { key, croots } = await prepareTarget(p, ctx, false);
+  const { key, croots } = await lockTarget(p, ctx);
   return withPathLock(key, async () => {
     const { buf, id } = await readConfined(p, max, croots);
     const { text, result } = await produce(buf);
-    await writeLocked(p, text, ctx, croots, { id, bytes: buf });
+    await writeLocked(p, text, ctx, croots, { tool: 'edit', mkdir: false, snap: { id, bytes: buf }, ...(lexical !== undefined ? { lexical } : {}) });
     return result;
   });
 }

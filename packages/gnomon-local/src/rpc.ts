@@ -26,6 +26,11 @@
  *                 {id?, type:'set_context', contextTarget} → {contextTarget,
  *                   requested, clamped} (clamped to [1024, n_ctx], 0.85 rule)
  * stdout          {type:'tool_request', id, toolCallId, name, args}
+ * #repo-room write check (write-check.ts; config `roomCheck: true`):
+ * stdout          {type:'write_check', id, toolCallId, tool, paths} before a
+ *                   write; model_capabilities carries writeCheck: true
+ * stdin           {type:'write_verdict', id, allow, line?} (closed; a reply,
+ *                   no ack on success)
  * A line over MAX_COMMAND_LINE chars is refused unread; unknown commands are
  * refused; the new commands are closed (an unknown field refuses them).
  *
@@ -43,6 +48,7 @@ import { TOOLS } from './tools.js';
 import { KernelToolBroker, parseContextCommand, parseToolProgress, parseToolResponse, parseToolsSet } from './broker.js';
 import { MEMORY_TOOL_NAMES } from './memory-tools.js';
 import { FIND_TOOL_NAME } from './find-tool.js';
+import { parseWriteVerdict, WriteChecker } from './write-check.js';
 
 /** Slice S1: the longest stdin line read (a tool_response carries at most 256 Ki chars of content, JSON-escaped). */
 export const MAX_COMMAND_LINE = 2 * 1024 * 1024;
@@ -72,6 +78,8 @@ export interface LocalSessionConfig {
   cardTimeoutMs?: number;
   /** Slice B2: the kernel keeps working memory for this session (memory_set accepted; note/forget offered) */
   memory?: boolean;
+  /** #repo-room write check: the session is in a repo room: every file write asks the kernel first */
+  roomCheck?: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -129,6 +137,7 @@ export function parseSessionConfig(text: string): LocalSessionConfig {
     ...ms(c.toolTimeoutMs, 'toolTimeoutMs'),
     ...ms(c.cardTimeoutMs, 'cardTimeoutMs'),
     ...memoryFlag(c.memory, c.tools !== undefined),
+    ...roomCheckFlag(c.roomCheck),
   };
 }
 
@@ -138,6 +147,13 @@ function memoryFlag(v: unknown, allowlist: boolean): { memory?: boolean } {
   if (typeof v !== 'boolean') throw new ConfigError('memory must be a boolean');
   if (v && allowlist) throw new ConfigError('a session with a tools allowlist has no working memory');
   return { memory: v };
+}
+
+/** #repo-room write check: `roomCheck` is an optional boolean (a malformed one never means "no check"). */
+function roomCheckFlag(v: unknown): { roomCheck?: boolean } {
+  if (v === undefined) return {};
+  if (typeof v !== 'boolean') throw new ConfigError('roomCheck must be a boolean');
+  return v ? { roomCheck: true } : {};
 }
 
 /** Slice C1: an optional timeout in ms, an integer in 100..3 600 000, or a ConfigError. */
@@ -155,7 +171,8 @@ function strList<K extends 'tools' | 'protect'>(v: unknown, key: K, ok: (s: stri
 }
 
 /** Wire an agent to a line source; returns the line handler. */
-export function rpcSession(cfg: LocalSessionConfig, emit: Emit): { onLine: (line: string) => void; agent: Agent; broker: KernelToolBroker } {
+export function rpcSession(cfg: LocalSessionConfig, emit: Emit): { onLine: (line: string) => void; agent: Agent; broker: KernelToolBroker; writeCheck: WriteChecker } {
+  const writeCheck = new WriteChecker({ emit });
   const broker = new KernelToolBroker({ emit, ...(cfg.toolTimeoutMs !== undefined ? { toolTimeoutMs: cfg.toolTimeoutMs } : {}), ...(cfg.cardTimeoutMs !== undefined ? { cardTimeoutMs: cfg.cardTimeoutMs } : {}) });
   const agent = new Agent({
     base: cfg.endpoint.base,
@@ -174,10 +191,11 @@ export function rpcSession(cfg: LocalSessionConfig, emit: Emit): { onLine: (line
     ...(cfg.protect ? { protect: cfg.protect.map(protectGlob) } : {}),
     broker,
     ...(cfg.memory ? { memory: true } : {}),
+    ...(cfg.roomCheck ? { roomCheck: true, writeCheck } : {}),
     nCtx: cfg.capabilities.nCtx,
     emit,
   });
-  emit({ type: 'model_capabilities', backend: 'local', model: cfg.endpoint.model, compat: cfg.endpoint.compat, tools: cfg.capabilities.tools, ctx: cfg.capabilities.nCtx, surface: cfg.surface, textTools: !cfg.capabilities.tools && cfg.surface !== 'none', contextTarget: cfg.contextTarget });
+  emit({ type: 'model_capabilities', backend: 'local', model: cfg.endpoint.model, compat: cfg.endpoint.compat, tools: cfg.capabilities.tools, ctx: cfg.capabilities.nCtx, surface: cfg.surface, textTools: !cfg.capabilities.tools && cfg.surface !== 'none', contextTarget: cfg.contextTarget, writeCheck: true });
   const onLine = (line: string): void => {
     if (line.length > MAX_COMMAND_LINE) {
       emit({ type: 'response', command: 'unknown', success: false, error: `line over ${MAX_COMMAND_LINE} chars` });
@@ -239,6 +257,13 @@ export function rpcSession(cfg: LocalSessionConfig, emit: Emit): { onLine: (line
         if (!broker.progress(r.id)) return no(`no outstanding request ${r.id}`);
         return;
       }
+      case 'write_verdict': {
+        // #repo-room write check: a reply, not a command: no ack on success; a malformed one or an id that is not open is refused
+        const r = parseWriteVerdict(cmd);
+        if ('error' in r) return no(r.error);
+        if (!writeCheck.verdict(r)) return no(`no open write check ${r.id}`);
+        return;
+      }
       case 'tools_set': {
         // slice B2: the memory tools' names are reserved like the natives'; slice C3': so is find_tool
         const r = parseToolsSet(cmd, [...TOOLS.map((t) => t.name), ...MEMORY_TOOL_NAMES, FIND_TOOL_NAME]);
@@ -265,5 +290,5 @@ export function rpcSession(cfg: LocalSessionConfig, emit: Emit): { onLine: (line
         return no(`unknown command ${command.slice(0, 32)}`);
     }
   };
-  return { onLine, agent, broker };
+  return { onLine, agent, broker, writeCheck };
 }

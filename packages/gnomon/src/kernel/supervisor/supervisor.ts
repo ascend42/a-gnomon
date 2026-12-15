@@ -527,7 +527,7 @@ export interface SupervisorOptions {
    * room of its roots once it is live, leaves it at exit (`drained` keeps its leases), and a refused resume releases
    * what a drain kept. Each event is ONE call; the calls never throw.
    */
-  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'> & Partial<Pick<RoomService, 'gate'>>;
+  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'> & Partial<Pick<RoomService, 'gate' | 'wrote'>>;
   /**
    * #repo-room: the four room tools (room/verbs.ts). Present ⇒ they are listed on the kernel's SDK server `gnomon` for
    * every session that is not a loop session, and a session with a room carries ROOM_GUIDANCE in its system prompt.

@@ -3,7 +3,9 @@
  *
  * #repo-room footprint (spec §3.10 "Concepts", 8.3:linked-sessions slice 8; G-ROOM-02): the repo-relative paths the
  * kernel saw a participant's file tools write. NO AGENT CALL FEEDS IT: it is derived only from rows the kernel
- * already writes for an allowed file-tool write, so a session that never calls a room tool still has one.
+ * already writes for an allowed file-tool write, so a session that never calls a room tool still has one. The one
+ * other source is the kernel's own call `Footprints.wrote`, for a local-model session's write after the kernel allowed
+ * its write check (that write leaves no row of FOOTPRINT_KINDS).
  *
  * The two row shapes (both kernel-signed; `file.written` is checked with contracts `validateKindPayload`, and
  * `approval.auto`, which has no closed check there, field by field):
@@ -210,6 +212,22 @@ export class Footprints {
     const p = footprintPlaceOf(row, { kernelPrincipal: this.#kernelPrincipal, roots: s.roots, platform: this.#platform });
     if (p !== null) s.fold.add(p.rel, p.lane);
     return p;
+  }
+
+  /**
+   * A write the kernel allowed with no row of FOOTPRINT_KINDS (a local-model session's: service.ts `wrote`): the
+   * absolute path placed under the session's own roots and added. Null: not tracked, under no root, or not a room
+   * file path. Lexical: no file is read.
+   */
+  wrote(hsid: string, abs: string): PlacedPath | null {
+    const s = this.#sessions.get(hsid);
+    if (!s || typeof abs !== 'string') return null;
+    const placed = relUnderRoots(abs, s.roots, this.#platform);
+    if (placed === null) return null;
+    const nfc = placed.rel.normalize('NFC');
+    if (!isRoomFilePath(nfc)) return null;
+    s.fold.add(nfc, placed.lane);
+    return { ...placed, rel: nfc };
   }
 
   /**

@@ -22,7 +22,7 @@
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import { orderTools, type ToolSpec } from './compat.js';
-import { canonRoots, openRead, resolveRead, resolveWrite, sourceOf, writeConfined, type ToolContext, type ToolResult } from './confine.js';
+import { canonRoots, LeaseRefused, openRead, resolveRead, resolveWrite, sourceOf, writeConfined, type ToolContext, type ToolResult } from './confine.js';
 import { edit, grep, outline, readSection } from './retrieval.js';
 import { restoreSpecialTokens } from './shape.js';
 
@@ -146,10 +146,11 @@ const TOOL_LIST: ReadonlyArray<ToolSpec & { run: ToolImpl }> = [
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     run: async (a, ctx) => {
       if (typeof a.content !== 'string') throw new Error('content must be a string');
-      const p = await resolveWrite(str(a.path, 'path'), ctx);
+      const raw = str(a.path, 'path');
+      const p = await resolveWrite(raw, ctx);
       // re-check B1 (M-a): the word joiners the model saw in special tokens are removed (the file gets literal bytes)
       const content = restoreSpecialTokens(a.content);
-      await writeConfined(p, content, ctx);
+      await writeConfined(p, content, ctx, path.resolve(ctx.cwd, raw));
       return { content: `wrote ${Buffer.byteLength(content)} bytes to ${path.relative(ctx.cwd, p) || p}`, isError: false };
     },
   },
@@ -164,6 +165,7 @@ export async function runTool(name: string, args: Record<string, unknown>, ctx: 
   try {
     return await t.run(args, ctx);
   } catch (err) {
-    return { content: (err as Error).message.slice(0, 500), isError: true };
+    // #repo-room write check: the kernel's line of a refused write goes back whole (it is at most 512 chars)
+    return { content: err instanceof LeaseRefused ? err.message : (err as Error).message.slice(0, 500), isError: true };
   }
 }

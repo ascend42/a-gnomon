@@ -111,7 +111,8 @@ import { managedFiles } from '../runner/preflight.js';
 import { claudeCodePlatform } from '../../platform/claude-code.js';
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
-import { localAdapter, type LocalAdapter, type LocalEvent } from '../../adapters/local/runner.js';
+import { localAdapter, writeVerdictLine, type LocalAdapter, type LocalEvent } from '../../adapters/local/runner.js';
+import { answerWriteCheck, newWriteCheckTurn, writeCheckDenyRow, writeCheckLabel, WRITE_CHECK_PREFIX, type WriteCheckTurn } from './local-write-check.js';
 import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { DestructiveRuleBudget, kernelSdkTarget, LocalToolBroker, offeredKernelTools, schemaRefusal, toolBindHash, type BrokerTarget, type BrokeredTool } from '../local/tool-broker.js';
 import { droppedLabel, dropTool, fitQueue, frameResult, noteReserve, resultCap, sendTokens, stillSendable, type ResultPolicyPort, type SendItem } from '../local/result-policy.js';
@@ -172,7 +173,7 @@ export interface LocalLaneOptions {
   /** #repo-room (spec §3.10, G-ROOM-12): the four room tools, brokered beside the git verbs (never to a loop session) */
   roomVerbs?: KernelVerbSet;
   /** #repo-room: the membership port (SupervisorOptions.room): a local session joins at open and leaves at exit */
-  room?: Pick<RoomService, 'joined' | 'left'>;
+  room?: Pick<RoomService, 'joined' | 'left'> & Partial<Pick<RoomService, 'gate' | 'wrote'>>;
   /** slice C1 (Aegis M3): the run-mode book (SupervisorOptions.runMode): a manual session's verbs refuse, its tools are read-only */
   runMode?: (hsid: string, repoKey: string) => { effective: RunMode } | null;
   home: string;
@@ -351,6 +352,13 @@ interface LocalSession {
   pendingGoals: Array<{ text: string; untrusted?: `tool:${string}` }>;
   /** slice B2: write_file/edit paths by toolCallId, until their tool end (bounded) */
   toolPaths: Map<string, string | null>;
+  /**
+   * #repo-room write check (spec §3.10, G-ROOM-14): present when the session's config carries `roomCheck` (attended, and
+   * the lane has a room gate). `ok`: whether the child's capabilities said `writeCheck` (undefined until its
+   * capabilities line is read; `seen` settles then). `turn`: the ids and the count of this run's checks. `allows`:
+   * tool-call label → allow verdicts not yet matched by that call's end event.
+   */
+  writeCheck?: { ok: boolean | undefined; seen: Promise<void>; settle: () => void; turn: WriteCheckTurn; allows: Map<string, number> };
   /** Aegis L1: the id of the empty block a memory delete pushed, until the child acknowledges THAT block */
   memoryDeletePending?: string;
   /** Aegis L1 (a): memory_set ids (ms-N) */
@@ -621,6 +629,10 @@ const MIN_CONTEXT_TARGET = 1024;
 const TARGET_HEADROOM = 0.85;
 const PENDING_GOALS_CAP = 32;
 const TOOL_PATHS_CAP = 256;
+/** #repo-room write check: allow verdicts remembered until their tool call ends (the oldest falls out past this). */
+const WRITE_ALLOWS_CAP = 1024;
+/** #repo-room write check: how long the first prompt waits for the child's capabilities line before the session is stopped. */
+const WRITE_CHECK_CAPS_WAIT_MS = 10_000;
 /** The files whose successful tool end records a file-ref. */
 const EDIT_TOOLS: readonly string[] = Object.freeze(['write_file', 'edit']);
 
@@ -1502,6 +1514,7 @@ export class LocalLane {
       // slice C4'a (#local-tool-tier): an attended session's tier is fixed HERE (min(human ?? skill, window); pending =
       // provisional min(1, window)); its surface is the tier's, which the endpoint's configured surface can only lower
       const tierState = loop ? undefined : this.#openTier(ep, base, model, caps, Math.min(cfg.contextTarget ?? DEFAULT_CONTEXT_TARGET, caps.nCtx ?? DEFAULT_CONTEXT_TARGET));
+      const roomCheck = !loop && typeof this.#o.room?.gate === 'function';
       const sessionCfg = {
         schemaVersion: 'gnomon-local-session:v1',
         session: hsid,
@@ -1521,6 +1534,8 @@ export class LocalLane {
         ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}),
         // slice B2: kernel working memory for attended sessions only (a loop session's memory is off)
         ...(loop ? {} : { memory: true }),
+        // #repo-room write check: an attended session of a lane that has a room gate asks the kernel before each write
+        ...(roomCheck ? { roomCheck: true } : {}),
       };
       fs.writeFileSync(configPath, `${JSON.stringify(sessionCfg, null, 2)}\n`, { mode: 0o600 });
       // Aegis (C2' re-check, low): the runner speaks stdio only (gnomon-local never reads GNOMON_SOCK) and MCP servers
@@ -1556,6 +1571,11 @@ export class LocalLane {
       // Aegis H2: the servers get their own policy and an env without any kernel credential or handle
       if (mcpPolicy) s.mcpLaunch = { launch: { ...launch, policy: mcpPolicy }, env: serverEnv(env, undefined, LOOP_SESSION_ENV_DROPPED), cwd: neutralCwd, check: checkInput, servers: closure.servers, refused: closure.refused, failed: [], ...(paradigmPolicy && stateMade ? { firstParty: { launch: { ...launch, policy: paradigmPolicy }, stateDir: stateMade, nodePin: { node: pin.node, nodeSha256: pin.nodeSha256 } } } : {}) };
       else if (closure.refused.length) s.mcpLaunch = undefined;
+      if (roomCheck) {
+        let settle = (): void => undefined;
+        const seen = new Promise<void>((r) => (settle = r));
+        s.writeCheck = { ok: undefined, seen, settle, turn: newWriteCheckTurn(), allows: new Map() };
+      }
       this.#sessions.set(hsid, s);
       live = s;
       // slice C6'a1: one session.mcp row per server the launch check refused
@@ -1631,11 +1651,70 @@ export class LocalLane {
           const ev = drv.parse(line);
           if (ev.kind === 'tool-cancel' && ev.id !== null) s.tools?.cancel(ev.id);
         }
+        // #repo-room write check: the same place, for the same reason: the child waits on this answer before it writes.
+        // Read here, in line order: the capabilities line (does the child ask at all), a run's start (the per-turn
+        // bounds start over) and each write_check. Every one of these lines still gets its turn.event row below.
+        const wc = s.writeCheck;
+        if (wc && wc.ok === undefined && line.length < 4096 && line.startsWith('{"type":"model_capabilities"')) {
+          const ev = drv.parse(line);
+          if (ev.kind === 'capabilities') {
+            wc.ok = ev.writeCheck;
+            wc.settle();
+            if (!wc.ok) this.#noWriteCheck(s, queue);
+          }
+        }
+        if (wc && line.startsWith('{"type":"agent_start"')) wc.turn = newWriteCheckTurn();
+        if (line.startsWith(WRITE_CHECK_PREFIX)) this.#writeCheck(s, line, queue);
         queue(() => this.#onLine(s, line, at));
       }, (bytes) => queue(() => this.#o.log('turn.event', { hsid: s.hsid, type: 'dropped', bytes, seq: ++s.seq }, { session: s.hsid })));
     });
     s.child.stdin?.on('error', () => undefined);
     void s.exited.then(() => queue(() => this.#onExit(s)));
+  }
+
+  /**
+   * #repo-room write check: answer one `write_check` line (local-write-check.ts), synchronously. An allow is remembered
+   * under the tool call's label until that call's end event; a deny queues its `session.inject` row (a hash, a size,
+   * the reason and the label: no path and no verdict text). A session that does not ask (no `writeCheck`, or a child
+   * whose capabilities did not say so) is denied.
+   */
+  #writeCheck(s: LocalSession, line: string, queue: (f: () => Promise<void>) => void): void {
+    const wc = s.writeCheck;
+    const gate = wc?.ok === true ? this.#o.room?.gate : undefined;
+    const a = answerWriteCheck(line, { hsid: s.hsid, cwd: s.cwd, roots: [s.roots.cwd, ...(s.roots.worktree ? [s.roots.worktree] : [])], turn: wc?.turn ?? newWriteCheckTurn(), gate: gate ? (q) => this.#o.room!.gate!(q) : undefined });
+    if (a === null) return;
+    const verdict = writeVerdictLine(a);
+    this.#write(s, verdict);
+    if (!a.allow) {
+      queue(() => this.#o.log('session.inject', writeCheckDenyRow(s.hsid, a, verdict), { session: s.hsid }));
+      return;
+    }
+    if (!wc || a.toolCallId === undefined) return;
+    if (!wc.allows.has(a.toolCallId) && wc.allows.size >= WRITE_ALLOWS_CAP) wc.allows.delete(wc.allows.keys().next().value as string);
+    wc.allows.set(a.toolCallId, (wc.allows.get(a.toolCallId) ?? 0) + 1);
+  }
+
+  /** #repo-room write check: a child that cannot ask before a write is stopped (state first), with one session.refused row. */
+  #noWriteCheck(s: LocalSession, queue?: (f: () => Promise<void>) => void): void {
+    if (s.state !== 'running') return;
+    this.#stopNow(s, 'write-check-unsupported');
+    const row = (): Promise<void> => this.#o.log('session.refused', { hsid: s.hsid, code: 'write-check-unsupported', backend: 'local' }, { session: s.hsid }).then(() => undefined, () => undefined);
+    if (queue) queue(row);
+    else void row();
+  }
+
+  /**
+   * #repo-room write check: hold a prompt until the child's capabilities line has been read. A child that said
+   * `writeCheck` passes; one that did not was stopped when the line was read; one that says nothing within
+   * WRITE_CHECK_CAPS_WAIT_MS, or exits, is stopped here. Either way the caller's state check then refuses the send.
+   */
+  async #writeCheckReady(s: LocalSession): Promise<void> {
+    const wc = s.writeCheck;
+    if (!wc || wc.ok !== undefined) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([wc.seen, s.exited, new Promise<void>((r) => ((timer = setTimeout(r, WRITE_CHECK_CAPS_WAIT_MS)), timer.unref?.()))]);
+    if (timer) clearTimeout(timer);
+    if (wc.ok === undefined) this.#noWriteCheck(s);
   }
 
   /**
@@ -2723,25 +2802,48 @@ export class LocalLane {
   }
 
   /**
-   * Slice B2: a tool start/end of an attended session: the files it edited and the last failing tool. Aegis L7: paths
-   * are keyed by toolCallId; a second start with an id already in flight poisons it (null), so a reused id never credits
-   * the wrong file. Aegis H1: the recorded path is the KERNEL's form (fileRefOf), never the model's raw string.
+   * A tool start/end. For every session: write_file/edit paths are kept by toolCallId from the start to the end
+   * (Aegis L7: a second start with an id already in flight poisons it (null), so a reused id never credits the wrong
+   * file). Aegis H1: a recorded path is the KERNEL's form (fileRefOf), never the model's raw string.
+   *   - #repo-room write check (a session that asks before each write): a successful write_file/edit end whose call got
+   *     no allow verdict stops the session (the child wrote without asking). One that got an allow feeds the room's
+   *     footprint (`room.wrote`, the kernel's absolute form): the overlap notice follows from it.
+   *   - Slice B2 (an attended session's working memory): the files it edited and the last failing tool.
    */
-  async #memoryTool(s: LocalSession, ev: Extract<LocalEvent, { kind: 'tool' }>): Promise<void> {
-    if (!s.memory || ev.tool === null || MEMORY_TOOL_NAMES.includes(ev.tool) || ev.tool === FIND_TOOL_NAME) return;
+  async #toolEvent(s: LocalSession, ev: Extract<LocalEvent, { kind: 'tool' }>): Promise<void> {
+    if (ev.tool === null) return;
+    const edit = EDIT_TOOLS.includes(ev.tool);
     if (ev.phase === 'start') {
-      if (ev.toolCallId === null || !EDIT_TOOLS.includes(ev.tool)) return;
+      if (ev.toolCallId === null || !edit) return;
       if (s.toolPaths.has(ev.toolCallId)) s.toolPaths.set(ev.toolCallId, null);
       else if (ev.path !== null && s.toolPaths.size < TOOL_PATHS_CAP) s.toolPaths.set(ev.toolCallId, ev.path);
       return;
     }
     const p = ev.toolCallId !== null ? s.toolPaths.get(ev.toolCallId) : undefined;
     if (ev.toolCallId !== null) s.toolPaths.delete(ev.toolCallId);
+    const rel = edit && ev.isError === false && typeof p === 'string' ? this.#fileRefOf(s, p) : null;
+    const root = rel === null ? undefined : [s.roots.worktree, s.roots.cwd].find((r): r is string => r !== undefined && fs.existsSync(path.join(r, rel)));
+    const wc = s.writeCheck;
+    if (wc && edit) {
+      // the allow of THIS call: by its label; a call id the driver could not read (null) travelled under a hashed label
+      const label = ev.toolCallId !== null ? writeCheckLabel(ev.toolCallId) : [...wc.allows.keys()].find((k) => k.startsWith('h:'));
+      const n = label === undefined ? 0 : (wc.allows.get(label) ?? 0);
+      if (label !== undefined && n > 0) n === 1 ? wc.allows.delete(label) : wc.allows.set(label, n - 1);
+      if (ev.isError === false) {
+        if (n === 0) {
+          if (s.state === 'running') {
+            this.#stopNow(s, 'write-without-check');
+            await this.#o.log('session.refused', { hsid: s.hsid, code: 'write-without-check', backend: 'local' }, { session: s.hsid }).catch(() => undefined);
+          }
+          return;
+        }
+        if (rel !== null && root) this.#o.room?.wrote?.(s.hsid, path.join(root, rel));
+      }
+    }
+    if (!s.memory || MEMORY_TOOL_NAMES.includes(ev.tool) || ev.tool === FIND_TOOL_NAME) return;
     if (ev.isError === false && typeof p === 'string') {
-      const rel = this.#fileRefOf(s, p);
       if (rel !== null) {
         // Aegis H3: every successful local edit, by realpath, in the kernel's edit ledger
-        const root = [s.roots.worktree, s.roots.cwd].find((r): r is string => r !== undefined && fs.existsSync(path.join(r, rel)));
         if (root) appendLedger(this.#o.home, { kind: 'edit', hsid: s.hsid, at: Date.now(), path: path.join(root, rel) });
         await this.#memoryChanged(s, s.memory.addFileRef(rel));
       }
@@ -3025,7 +3127,8 @@ export class LocalLane {
     // Aegis L3: so are the tool_execution_* lines of a brokered tool (they echo its args and the kernel's result)
     // slice B2: so are the memory tools' (note carries model-written text; session.memory rows are hash-only)
     const brokeredTool = ev.kind === 'tool' && ev.tool !== null && ((s.tools?.offered.some((t) => t.name === ev.tool) ?? false) || (s.tools?.grace.some((t) => t.name === ev.tool) ?? false) || (s.memory !== undefined && MEMORY_TOOL_NAMES.includes(ev.tool)) || ev.tool === FIND_TOOL_NAME);
-    const hashOnly = bytes > EVENT_LINE_CAP || ev.kind === 'tool-request' || brokeredTool || (s.loop !== undefined && (ev.kind === 'message' || ev.kind === 'partial' || ev.kind === 'tool' || ev.type.startsWith('message') || ev.type.startsWith('tool')));
+    // #repo-room write check: so is a write_check line (the forms of a model-written path)
+    const hashOnly = bytes > EVENT_LINE_CAP || ev.kind === 'tool-request' || ev.kind === 'write-check' || brokeredTool || (s.loop !== undefined && (ev.kind === 'message' || ev.kind === 'partial' || ev.kind === 'tool' || ev.type.startsWith('message') || ev.type.startsWith('tool')));
     await this.#o.log('turn.event', { hsid: s.hsid, type: ev.type, seq: ++s.seq, backend: 'local', ...(hashOnly ? { lineHash: sha(line), bytes } : { line }), ...(ev.kind === 'compaction' && ev.summaryHash ? { summaryHash: ev.summaryHash, summaryBytes: ev.summaryBytes } : {}) }, { session: s.hsid });
     if (s.loop && ev.kind === 'message') s.loop.reply = loopReplyOf(line) ?? s.loop.reply;
     if (s.loop && ev.kind === 'fatal') s.loop.fatal = ev.error ?? 'fatal';
@@ -3090,8 +3193,8 @@ export class LocalLane {
         return;
       }
       case 'tool':
-        // slice B2: edited files and the last failing tool (attended sessions)
-        await this.#memoryTool(s, ev);
+        // #repo-room write check: an edit's allow and the room's footprint; slice B2: edited files and the last failing tool
+        await this.#toolEvent(s, ev);
         return;
       case 'turn':
         // slice C3': a model step ended (turn_end): stickiness moves, a periodic re-select may send tools_set
@@ -3172,6 +3275,8 @@ export class LocalLane {
     const s = this.#get(principal, p.hsid);
     // slice C6'a2-2 (founder; Aegis N1): a skill template taints the session before ANY await of the send path
     if (o.skill) void this.#taintLocal(s, 'skill-template');
+    // #repo-room write check: no prompt is written before the child has said it asks before a write
+    await this.#writeCheckReady(s);
     if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) throw refused('NOT_FOUND', 'the session is not running', { reason: 'not-found' });
     if (typeof p.text !== 'string' || p.text.length === 0) throw refused('BAD_REQUEST', 'send takes non-empty text', { reason: 'bad-params' });
     // session.send{steer} (slice 2, §11.5): mid-turn text the child reads at its next step. It joins the IN-FLIGHT

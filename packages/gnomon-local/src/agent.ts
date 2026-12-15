@@ -92,7 +92,8 @@ import { parseTextToolCalls, repairArguments, textToolPrompt } from './repair.js
 import { neutraliseResult, shapeResult, SHAPE_CAP_CHARS, SpillStore } from './shape.js';
 import { runTool, TOOLS } from './tools.js';
 import { CONTEXT_TARGET_MAX, sha256, validateArgs, type BrokeredToolSpec, type ContextCommand, type KernelToolBroker } from './broker.js';
-import type { ToolResult } from './confine.js';
+import type { ToolContext, ToolResult } from './confine.js';
+import type { WriteChecker } from './write-check.js';
 
 export { TARGET_HEADROOM } from './budget.js';
 
@@ -128,6 +129,10 @@ export interface AgentOptions {
   protect?: readonly RegExp[];
   /** Slice C1: the kernel port brokered calls go through (absent: no brokered tools) */
   broker?: KernelToolBroker;
+  /** #repo-room write check: the session is in a repo room: every write asks the kernel first (needs `writeCheck`) */
+  roomCheck?: boolean;
+  /** #repo-room write check: the port a write asks through (write-check.ts) */
+  writeCheck?: WriteChecker;
   /** Slice B2: the session has kernel working memory (memory_set accepted, note/forget offered; needs `broker`) */
   memory?: boolean;
   /** Slice B2: the endpoint's context (set_context never goes above it); null/absent = unknown */
@@ -463,6 +468,17 @@ export class Agent {
     this.#o.emit({ type: 'turn_end', turn, usage: c.usage });
   }
 
+  /**
+   * #repo-room write check: the write-check part of a tool context. A session with `roomCheck` marks every context so, and
+   * binds the hook to this call's id when it has a checker (without one, confine.ts refuses the write).
+   */
+  #roomCheck(toolCallId: unknown): Pick<ToolContext, 'roomCheck' | 'leaseCheck'> {
+    if (!this.#o.roomCheck) return {};
+    const wc = this.#o.writeCheck;
+    const signal = this.#runAbort.signal;
+    return { roomCheck: true, ...(wc ? { leaseCheck: (ask) => wc.check({ ...ask, toolCallId: String(toolCallId ?? '') }, signal) } : {}) };
+  }
+
   /** Slice C1: one brokered call — the args against the OFFERED schema, then the kernel (broker.ts). */
   async #brokeredCall(b: BrokeredToolSpec, toolCallId: string, args: Record<string, unknown>): Promise<ToolResult> {
     const bad = validateArgs(b.parameters, args);
@@ -585,7 +601,7 @@ export class Agent {
             if (r.repaired) this.#o.emit({ type: 'model_repair', toolCallId: t.id, toolName: t.name, steps: r.steps });
             this.#o.emit({ type: 'tool_execution_start', toolCallId: t.id, toolName: t.name, args: r.ok ? r.value : null });
             const b = r.ok ? brokered.find((x) => x.name === t.name) : undefined;
-            const raw = b ? await this.#brokeredCall(b, t.id, r.value!) : r.ok ? await runTool(t.name, r.value!, { cwd: this.#o.cwd, roots: this.#o.roots, readCap, resultCap, spill: this.#spill, written: this.#written, signal: this.#runAbort.signal, ...(this.#o.allowTools ? { allow: this.#o.allowTools } : {}), ...(this.#o.protect ? { protect: this.#o.protect } : {}) }) : { content: 'arguments are not a JSON object (repair failed)', isError: true };
+            const raw = b ? await this.#brokeredCall(b, t.id, r.value!) : r.ok ? await runTool(t.name, r.value!, { cwd: this.#o.cwd, roots: this.#o.roots, readCap, resultCap, spill: this.#spill, written: this.#written, signal: this.#runAbort.signal, ...(this.#o.allowTools ? { allow: this.#o.allowTools } : {}), ...(this.#o.protect ? { protect: this.#o.protect } : {}), ...this.#roomCheck(t.id) }) : { content: 'arguments are not a JSON object (repair failed)', isError: true };
             // slice B1: shaping is the final cap of every result (G-LCL-12)
             const res = shapeResult(raw, { cap: resultCap, spill: this.#spill, tool: t.name.slice(0, 64) });
             this.#o.emit({ type: 'tool_execution_end', toolCallId: t.id, toolName: t.name, isError: res.isError, result: res.content.slice(0, 4096) });

@@ -30,7 +30,8 @@
  * session's cards wait on the human, is it tainted. It is read at the start of each operation for every holder of
  * the caller's room. An hsid the supervisor does not know reads as TAINTED (the narrower grant) and idle. Turn
  * activity and footprints come from the commit listener: a kernel `turn.*`, `approval.auto` or `file.written` row of
- * a participant is activity, and the last two feed its footprint.
+ * a participant is activity, and the last two feed its footprint. A local-model session's allowed write leaves neither
+ * row; the local lane reports it with `wrote` (same footprint, same overlap notice, nothing a replay rebuilds).
  *
  * WHAT IS KEPT IN MEMORY ONLY (one kernel lifetime): the live inputs, the footprints, the hold-back marks, the
  * notices and the texts of statuses and notes. The kernel has no blob store, so a status or note text is held here by
@@ -456,6 +457,24 @@ export class RoomService {
       if (placed !== null) this.#overlap(hsid, placed);
     } catch {
       /* a row this listener cannot read changes nothing */
+    }
+  }
+
+  /**
+   * A write of `hsid` that the kernel allowed and that left no `approval.auto` or `file.written` row: a local-model
+   * session's write_file or edit, after its write check was allowed (supervisor/local-session.ts). `abs` is the
+   * kernel's own form of the path. It feeds the same in-memory footprint and the same `room.overlap` notice as a row
+   * of the commit listener, under the same caps. It never throws, writes no footprint row, and is not rebuilt by a
+   * replay: after a restart the footprint starts empty.
+   */
+  wrote(hsid: string, abs: string): void {
+    try {
+      if (this.#closed || !roomOfSession(this.engine.state, hsid)) return;
+      this.engine.noteActivity(hsid, this.#now());
+      const placed = this.footprints.wrote(hsid, abs);
+      if (placed !== null) this.#overlap(hsid, placed);
+    } catch {
+      /* a write this cannot place changes nothing */
     }
   }
 

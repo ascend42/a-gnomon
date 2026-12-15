@@ -38,8 +38,25 @@ context:
     through committed rows. The supervisor resolves the write's path for
     the gate in every run mode (permission.ts writeForms: relative against
     the cwd, lexical and real forms); a deny whose check failed is logged
-    why room-lease-check-failed. local-session.ts has no gate: the local
-    child's write_file and edit make no kernel permission request.
+    why room-lease-check-failed.
+  - >-
+    #repo-room, the local lane's write check (G-ROOM-14): a local child's
+    write_file and edit make no kernel permission request, so the child
+    asks. local-session.ts sets roomCheck in the config of an attended
+    session when the lane has a room gate, holds every prompt until the
+    child's capabilities line said writeCheck (a child that does not is
+    stopped, session.refused code write-check-unsupported), and answers
+    each write_check line in the stdout handler, ahead of the serial
+    queue, through local-write-check.ts: the bounds on the line, then ONE
+    call to room.gate with the child's forms and writeForms' own. A deny
+    writes session.inject {hsid, origin kernel, hash, bytes, why,
+    toolUseId} (why room-lease, room-lease-check-failed or
+    write-check-refused; never a path) and the write_check line is a
+    hash-only turn.event. An allow is remembered by the tool call's label
+    until its end event: a successful write_file/edit end with no allow
+    stops the session (write-without-check); one with an allow calls
+    room.wrote(hsid, abs) with the kernel's own form of the path, which
+    feeds the footprint and room.overlap. No file.written row is written.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.

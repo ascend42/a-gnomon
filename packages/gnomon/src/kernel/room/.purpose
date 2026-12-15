@@ -124,6 +124,12 @@ components:
       gate over the fold: deny under a foreign human-enforced path lease,
       one card line for an advisory lease, a footprint or a leased resource
       of a Bash command, else null.
+      The local lane (G-ROOM-14): a local-model session's write_file and
+      edit ask the SAME gate over the child's wire
+      (supervisor/local-write-check.ts), and service.ts wrote(hsid, abs)
+      takes each write the kernel allowed there into the in-memory
+      footprint and the room.overlap notice (no row feeds it, so it starts
+      empty after a restart).
       service.ts: RoomService owns the RoomEngine, the Footprints and the
       lane rate state; one queue; one unref'd timer armed from the earlier of
       the next lease deadline and the next lane flush; joined, left,
@@ -205,4 +211,5 @@ components:
       - test/room-watch.test.ts
       - test/room-git-gate.test.ts
       - test/room-gate-session.test.ts
-    oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-06, G-ROOM-07, G-ROOM-08, G-ROOM-09, G-ROOM-10, G-ROOM-11, G-ROOM-12, G-ROOM-13]
+      - test/local-write-check.test.ts
+    oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-06, G-ROOM-07, G-ROOM-08, G-ROOM-09, G-ROOM-10, G-ROOM-11, G-ROOM-12, G-ROOM-13, G-ROOM-14]

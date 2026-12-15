@@ -56,7 +56,7 @@ export function buildLocalArgv(i: LocalArgvInput): string[] {
 }
 
 export type LocalEvent =
-  | { kind: 'capabilities'; type: string; model: string | null; tools: boolean | null; ctx: number | null; compat: string | null; textTools: boolean | null }
+  | { kind: 'capabilities'; type: string; model: string | null; tools: boolean | null; ctx: number | null; compat: string | null; textTools: boolean | null; writeCheck: boolean }
   | { kind: 'partial'; type: string; bytes: number }
   | { kind: 'message'; type: string; tokens: number | null; toolCalls: number; textBytes: number }
   | { kind: 'repair'; type: string; tool: string | null; steps: string[] }
@@ -69,6 +69,7 @@ export type LocalEvent =
   | { kind: 'response'; type: string; id: string | null; command: string | null; success: boolean | null; error: string | null }
   | { kind: 'tool-request'; type: string; id: string | null; toolCallId: string | null; name: string | null; args: Record<string, unknown> | null; error: string | null }
   | { kind: 'tool-cancel'; type: string; id: string | null }
+  | { kind: 'write-check'; type: string }
   | { kind: 'tools-applied'; type: string; id: string | null }
   | { kind: 'fatal'; type: string; error: string | null }
   | { kind: 'unknown'; type: string }
@@ -100,7 +101,7 @@ export function parseLocalLine(line: string): LocalEvent {
   const type = typeof e.type === 'string' ? e.type.slice(0, 64) : 'unknown';
   switch (type) {
     case 'model_capabilities':
-      return { kind: 'capabilities', type, model: s(e.model), tools: b(e.tools), ctx: num(e.ctx), compat: s(e.compat, 32), textTools: b(e.textTools) };
+      return { kind: 'capabilities', type, model: s(e.model), tools: b(e.tools), ctx: num(e.ctx), compat: s(e.compat, 32), textTools: b(e.textTools), writeCheck: e.writeCheck === true };
     case 'message_update':
       return { kind: 'partial', type, bytes: typeof e.delta === 'string' ? Buffer.byteLength(e.delta) : 0 };
     case 'message_end': {
@@ -139,6 +140,9 @@ export function parseLocalLine(line: string): LocalEvent {
     case 'tool_cancel':
       // Aegis M1: the child gave up on a call (its timeout or abort); honouring it only removes privilege
       return { kind: 'tool-cancel', type, id: typeof e.id === 'string' && TOOL_REQUEST_ID_RE.test(e.id) ? e.id : null };
+    case 'write_check':
+      // #repo-room write check: answered from the raw line by the lane (kernel/supervisor/local-write-check.ts); here it is only a typed, hash-only row
+      return { kind: 'write-check', type };
     case 'tools_applied':
       // slice C3' (Aegis M3): the child applied the tools_set with this id (its next step offers that set)
       return { kind: 'tools-applied', type, id: typeof e.id === 'string' && /^ts-[1-9]\d{0,8}$/.test(e.id) ? e.id : null };
@@ -235,6 +239,8 @@ export const promptLine = (message: string, id?: string, data?: readonly string[
 export const followUpLine = (message: string, id?: string, data?: readonly string[]): string => line({ ...(id ? { id } : {}), type: 'follow_up', message, ...(data?.length ? { data: [...data] } : {}) });
 export const steerLine = (message: string, id?: string): string => line({ ...(id ? { id } : {}), type: 'steer', message });
 export const abortLine = (): string => line({ type: 'abort' });
+/** #repo-room write check: the kernel's answer to one write_check (`line` only on a deny). */
+export const writeVerdictLine = (v: { id: string; allow: boolean; line?: string }): string => line({ type: 'write_verdict', id: v.id, allow: v.allow, ...(v.allow || v.line === undefined ? {} : { line: v.line }) });
 /** Slice S1: the kernel's answer to one tool_request (content capped at TOOL_RESPONSE_MAX_CHARS). */
 export const toolResponseLine = (r: ToolResponse): string => line({ type: 'tool_response', id: r.id, content: r.content.slice(0, TOOL_RESPONSE_MAX_CHARS), isError: r.isError, provenance: r.provenance });
 /** Aegis N4: the call's effect started (the child extends its wait for this id). */
