@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { mintHsid, type EventV1 } from '@a-company/gnomon-contracts';
 import type { VerbResult, VerbSession } from '../src/kernel/git/kernel-verbs.js';
 import { SoftwareEd25519Signer, type KernelLog } from '../src/kernel/log/index.js';
-import { ROOM_FOLD_KINDS, RoomService, RoomVerbs, type RoomCommit, type RoomLive } from '../src/kernel/room/index.js';
+import { ROOM_FOLD_KINDS, RoomService, RoomVerbs, type RoomCommit, type RoomLive, type RoomWatchDir } from '../src/kernel/room/index.js';
 import { openKernelLog } from '../src/kernel/testing.js';
 import { tempHome } from './daemon-helpers.js';
 
@@ -123,7 +123,7 @@ interface SharedKernel {
   cleanup: () => void;
 }
 /** `realClock`: the rig's clock is the wall clock (for a test that runs a real session beside it); `advance` then does nothing. */
-export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appendWaitMs?: number } = {}): ServiceRig {
+export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appendWaitMs?: number; watchDir?: RoomWatchDir } = {}): ServiceRig {
   const t: SharedKernel = o.shared ?? { ...tempHome('gnomon-room-'), signer: SoftwareEd25519Signer.generate('kernel'), clock: { t: T0 } };
   const clock = o.realClock
     ? {
@@ -158,6 +158,8 @@ export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appe
     live: (hsid) => live.get(hsid) ?? liveElse.of?.(hsid) ?? null,
     now: () => clock.t,
     hidden: (hsid) => hidden.has(hsid),
+    nameOf: (h) => names.get(h) ?? null,
+    ...(o.watchDir ? { watchDir: o.watchDir } : {}),
     ...(o.appendWaitMs !== undefined ? { appendWaitMs: o.appendWaitMs } : {}),
   });
   const seed: RoomCommit[] = [];

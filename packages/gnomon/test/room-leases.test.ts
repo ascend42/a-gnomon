@@ -291,7 +291,7 @@ describe('G-ROOM-04: every way a lease ends writes its reason; a drain keeps lea
     expect(t.rows[0]!.payload).toEqual({ leaseId: id, gen: 1, reason: 'holder-exited' });
   });
 
-  it('no timer holds the daemon open: only the service arms timers (each unref\'d), and no module starts a watcher', () => {
+  it('no timer or watcher holds the daemon open: only the service arms timers and opens watchers (each unref\'d)', () => {
     const files = walk(path.join(PKG_ROOT, 'src', 'kernel', 'room'), (f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThanOrEqual(5);
     for (const f of files) {
@@ -300,8 +300,12 @@ describe('G-ROOM-04: every way a lease ends writes its reason; a drain keeps lea
         // slice 10: the one owner of the state arms ONE timer and unrefs it (test/room-service.test.ts `holdsLoop`)
         // the lease timer and the bound on one append: each is unref'd where it is armed
         expect(code.match(/\bsetTimeout\b/g)).toHaveLength(2);
-        expect(code.match(/\.unref\(\);/g)).toHaveLength(2);
-        expect(/\b(setInterval|setImmediate)\b|\bwatch(File)?\s*\(|\bconsole\./.test(code), f).toBe(false);
+        // slice 11: the HEAD watchers. ONE `fs.watch` call site, not persistent and unref'd where it is opened
+        // (test/room-watch.test.ts: it is closed at the last leave and at close, and never keeps the process alive)
+        expect(code.match(/\bwatch\s*\(/g)).toHaveLength(1);
+        expect(code).toMatch(/fs\.watch\(dir, \{ persistent: false \}/);
+        expect(code.match(/\.unref\(\);/g)).toHaveLength(3);
+        expect(/\b(setInterval|setImmediate)\b|\bwatchFile\s*\(|\bconsole\./.test(code), f).toBe(false);
         continue;
       }
       expect(/\b(setTimeout|setInterval|setImmediate)\b|\bwatch(File)?\s*\(|\bconsole\./.test(code), f).toBe(false);

@@ -11,6 +11,20 @@ context:
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
+  - >-
+    #repo-room (spec §3.10, slice 11; G-ROOM-08). Neither file imports the
+    room; each takes one optional injected function. kernel-verbs.ts #run
+    asks GitVerbsOptions.leased(hsid) once, after the requested row and
+    before any verb runs: a line means another session holds an enforced
+    git lease on the caller's lane, and the verb is refused with
+    git.verb{phase:'refused', why:'leased'} and that line (no card). A
+    function that throws refuses nothing. land.ts asks
+    LandCommitInput.leased(paths) once, where the landed paths are known
+    and before the loop.landed row: a line makes the land a waitable
+    refusal with reason leased (the index lock it took is released on the
+    way out, nothing was written). The daemon wires both to
+    room/service.ts gitGate and landGate, which also start the holder's
+    hold-back.
 components:
   git-verbs:
     description: >-

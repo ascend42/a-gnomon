@@ -1262,6 +1262,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
     gnomonHome: home,
     userHome: () => supSeams.userHome ?? osUserHome(),
+    // #repo-room (G-ROOM-08): a foreign enforced `git` lease on the caller's lane refuses the verb (the room is built below; read at call time)
+    leased: (hsid) => room.gitGate(hsid),
   });
   // 8.2.4 #auto-work (^auto-work-gate): the kernel verb gnomon_check, runs contained under the work-check profile
   const workCheck = new WorkCheckVerb({
@@ -1287,6 +1289,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     live: (hsid) => supervisor.roomLive(hsid),
     // a session the human hid shows its lane and leases only (the names fold is built below; read at call time)
     hidden: (hsid) => sessionNames.isHidden(hsid),
+    // the deny, refusal, land-wait and card lines name a holder by its human-set name, else its hsid tail
+    nameOf: (hsid) => sessionNames.nameOf(hsid),
     ...(opts.clock ? { now: opts.clock } : {}),
   });
   try {
@@ -1885,6 +1889,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     isLoopSession: (hsid) => supervisor.isLoopSession(hsid),
     // step 11 (#loop-land): a land waits while a human session in the repo has a turn in flight
     humanTurns: () => supervisor.humanTurns(),
+    // #repo-room (G-ROOM-08): a land waits `leased` under a foreign enforced git lease or a human-enforced path lease
+    landLeased: (repo, paths) => room.landGate(repo, paths),
     // TD-2026-10-23-268: a `network: on` check never reaches the kernel's own web transport
     // Aegis M1: every kernel listener (the web endpoint, every mod egress proxy) and the configured local-model
     // endpoints, read live at each check

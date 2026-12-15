@@ -183,6 +183,8 @@ export interface LoopRunnerOptions {
   strictness?: (repoKey: string) => RepoCap;
   /** step 11 (#loop-land): a human attended session in the repo (its realpath) has a turn in flight (the land waits) */
   humanBusy?: (repo: string) => boolean;
+  /** #repo-room (#loop-land): the landed paths meet another session's lease in the repo: the wait's detail, or null */
+  landLeased?: (repo: string, paths: readonly string[]) => string | null;
   /** step 11: the lander (default one built from these options); `landRetryMs` its retry period */
   lander?: LoopLander;
   landRetryMs?: number;
@@ -352,6 +354,7 @@ export class LoopRunner {
       ...(o.isKernelKey ? { isKernelKey: o.isKernelKey } : {}),
       effective: (e) => this.effective(e), isHeld: (k) => this.isHeld(k),
       ...(o.humanBusy ? { humanBusy: o.humanBusy } : {}),
+      ...(o.landLeased ? { leased: o.landLeased } : {}),
       toast: (t) => {
         try {
           o.toast?.(t);

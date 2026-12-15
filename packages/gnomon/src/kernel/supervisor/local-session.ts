@@ -3287,7 +3287,7 @@ export class LocalLane {
     const s = this.#sessions.get(hsid);
     if (!s) return null;
     const cards = this.#o.broker?.cards?.().filter((c) => c.state === 'pending' && c.hsid === hsid).length;
-    return { working: s.turnPermits.length > 0, pendingCards: cards ?? 0, tainted: this.#taintedNow(s) };
+    return { working: s.turnPermits.length > 0, pendingCards: cards ?? 0, tainted: this.#taintedNow(s), manual: this.#mode(s) === 'manual' };
   }
 
   /** 8.2:session-hide: the hide's live view (see SessionSupervisor.liveStateOf); stateOf is unchanged */

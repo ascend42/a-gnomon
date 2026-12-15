@@ -19,6 +19,7 @@
  * NO CARD, NO PASS. A room tool raises no card and makes nothing pass (RM4, RM5): it reads the room and writes room
  * rows through the service.
  */
+import { createHash } from 'node:crypto';
 import { ROOM_CAPS, ROOM_TEXT_MAX, ROOM_TOOLS, isRoomBranch, type LeaseTarget, type RoomLane } from '@a-company/gnomon-contracts';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
 import { ROOM_RESULT_MAX_BYTES, RoomFence } from './fence.js';
@@ -185,7 +186,6 @@ export class RoomVerbs {
     return { ok: false, text: new RoomFence().render({ ok: false, refused: r.why, ...(r.why === 'engine' && r.lost?.length ? { released: r.lost } : {}), line }) };
   }
 
-  // TODO(slice 11, Aegis follow-up): cap the path text of a TAINTED holder's lease target before it is shown to others.
   async #lease(hsid: string, req: { targets: unknown[]; mode?: unknown; ttlMin?: unknown; note?: string }): Promise<VerbResult> {
     const r = await this.#o.room.lease(hsid, req);
     if (!r.ok) return this.#refusal(r);
@@ -217,6 +217,11 @@ export class RoomVerbs {
   }
 }
 
+/** The hash a tainted holder's lease path is shown as. */
+export function pathHashOf(p: string): string {
+  return `sha256:${createHash('sha256').update(p, 'utf8').digest('hex')}`;
+}
+
 /** Footprint refs listed per participant in a `gnomon_room` result (the count `n` is still the true number). */
 export const ROOM_RESULT_FOOTPRINT_REFS = 16;
 
@@ -241,7 +246,10 @@ export function roomResultText(room: RoomSnapshot, nameOf: (hsid: string) => str
 function roomResultAt(room: RoomSnapshot, nameOf: (hsid: string) => string | null, lim: { refs: number; leases: number }, maxBytes: number): string {
   const f = new RoomFence();
   const lane = (l: RoomLane, hsid: string): Record<string, string> => (l.kind === 'main' ? { kind: 'main' } : { kind: 'wt', ...(isCleanRoomText(l.name, ROOM_TEXT_MAX.name) ? { nameRef: f.ref('name', hsid, l.name) } : {}) });
-  const target = (t: LeaseTarget, hsid: string): Record<string, string> => ('path' in t ? { pathRef: f.ref('path', hsid, t.path) } : { resource: t.resource });
+  // a tainted holder's lease path reaches ANOTHER agent as a hash and a byte count, like its status and note
+  const hidden = (hsid: string): boolean => hsid !== room.you.hsid && (room.hidePaths ?? []).includes(hsid);
+  const target = (t: LeaseTarget, hsid: string): Record<string, string | number> =>
+    'path' in t ? (hidden(hsid) ? { pathHash: pathHashOf(t.path), pathBytes: Buffer.byteLength(t.path, 'utf8') } : { pathRef: f.ref('path', hsid, t.path) }) : { resource: t.resource };
   const viewOf = new Map(room.participants.map((p) => [p.hsid, p.view]));
   const idsOf = (ids: string[]): string[] => ids.slice(0, lim.leases);
   const participants = room.participants.map((p) => {
@@ -284,7 +292,7 @@ function roomResultAt(room: RoomSnapshot, nameOf: (hsid: string) => string | nul
     noticeLine(n, {
       // a session that is not shown in full (a loop, a hidden session) is named by its hsid tail only
       nameOf: (h) => (viewOf.get(h) === 'full' ? nameOf(h) : null),
-      target: (t, h) => ('path' in t ? f.ref('path', h, t.path) : `the resource ${t.resource}`),
+      target: (t, h) => ('path' in t ? (hidden(h) ? `a path (${pathHashOf(t.path).slice(0, 19)})` : f.ref('path', h, t.path)) : `the resource ${t.resource}`),
       path: (x, h) => f.ref('path', h, x),
       branch: (b) => (isRoomBranch(b) ? f.ref('branch', '', b) : 'a branch'),
     }),

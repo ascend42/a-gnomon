@@ -93,6 +93,11 @@ export interface LandCommitInput {
   trailers: LandTrailers;
   /** a human attended session in the repo has a turn in flight */
   humanBusy?: () => boolean;
+  /**
+   * #repo-room (spec §3.10, G-ROOM-08): the landed paths (repo-relative) meet another session's lease: an enforced
+   * `git` lease on the lane, or a path lease the human enforced. Returns the wait's detail, or null.
+   */
+  leased?: (paths: readonly string[]) => string | null;
   /** writes the kernel-signed loop.landed row; awaited BEFORE the ref or any file moves; a throw lands nothing */
   beforeLand: (l: { sha: string; paths: string[]; ref: string; baseSha: string }) => Promise<void>;
   env?: Record<string, string>;
@@ -508,6 +513,10 @@ async function landLocked(i: LandCommitInput, repo: string): Promise<LandResult>
       if (comps.some((c) => c === '' || c === '.' || c === '..' || isDotGit(c))) throw new Refused('gate-class', `${show(p)} names a .git component or an empty, . or .. segment`);
       if (comps.some(unsafeComponent)) throw new Refused('case-fold', `${show(p)} has control, format or bidi characters or a component over 255 bytes`);
     }
+    // #repo-room: a lease of a session in this checkout holds the land back (waitable, like a human turn); asked here
+    // because the landed paths are known only now. Nothing has been written yet, and the index lock is released on the way out
+    const leased = i.leased?.(paths) ?? null;
+    if (leased !== null) throw new Refused('leased', leased, true);
     // a rename: a delete and an add of the same blob
     const deletedOids = new Set(changes.filter((c) => c.status === 'deleted').map((c) => c.oldOid));
     const renamed = changes.find((c) => c.status === 'added' && deletedOids.has(c.newOid));

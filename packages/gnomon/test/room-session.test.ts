@@ -234,7 +234,7 @@ describe.skipIf(!SANDBOX_OK)('#repo-room through sessions (the fake claude)', ()
       [b.hsid, 'mcp__gnomon__gnomon_lease'],
     ]);
     expect(rows.filter((x) => x.kind === 'approval.request')).toEqual([]);
-    expect(k.sup.roomLive(a.hsid)).toEqual({ working: false, pendingCards: 0, tainted: false });
+    expect(k.sup.roomLive(a.hsid)).toEqual({ working: false, pendingCards: 0, tainted: false, manual: false });
     expect(k.sup.roomLive('hsid:v1:01JZ0000000000000000000009')).toBeNull();
 
     // exit: B's lease is released, then B leaves; A's exit only leaves

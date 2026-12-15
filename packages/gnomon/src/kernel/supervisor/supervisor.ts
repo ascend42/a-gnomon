@@ -527,7 +527,7 @@ export interface SupervisorOptions {
    * room of its roots once it is live, leaves it at exit (`drained` keeps its leases), and a refused resume releases
    * what a drain kept. Each event is ONE call; the calls never throw.
    */
-  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'>;
+  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'> & Partial<Pick<RoomService, 'gate'>>;
   /**
    * #repo-room: the four room tools (room/verbs.ts). Present ⇒ they are listed on the kernel's SDK server `gnomon` for
    * every session that is not a loop session, and a session with a room carries ROOM_GUIDANCE in its system prompt.
@@ -3634,6 +3634,14 @@ export class SessionSupervisor {
     const steerEdit = (p: { ok: boolean; path?: string; root?: string } | null): boolean => s.taint !== null && p !== null && p.ok && p.path !== undefined && p.root !== undefined && steeringPath(path.relative(p.root, p.path).split(path.sep).join('/'));
     const steerHeld = steerEdit(editPass0);
     const editPass = steerHeld ? null : editPass0;
+    // #repo-room (^lease-holder, spec §3.10): the ONE room call of a permission request, ahead of every allow route
+    // below (auto-edits, a standing rule, a card). Synchronous; it never throws. A path lease of another session that
+    // the HUMAN enforced denies the edit with the kernel line and no card; anything else changes no pass
+    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, landing: editPass0?.ok ? editPass0.path : null }) ?? null;
+    if (roomSays?.deny !== undefined) {
+      await this.#write(s, drv.denyLine(requestId, roomSays.deny), { answer: 'deny', requestId, why: 'room-lease' });
+      return;
+    }
     // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)
     const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
     // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
@@ -3818,7 +3826,10 @@ export class SessionSupervisor {
     const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
     // #file-marks (F8): a Bash card in a repo with unreviewed code marks carries the kernel's line (prefix rules still pass)
     const unrev = ev.toolName === 'Bash' && plan.cardKind === 'permission' ? this.#unreviewed(s) : 0;
-    const carded = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
+    const carded1 = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
+    // #repo-room: the room's one line on a card that exists anyway (another session leased or changed the same file, or holds the matching resource)
+    const roomLine = roomSays?.cardLine;
+    const carded = roomLine !== undefined ? { ...carded1, lines: [carded1.lines[0] ?? '', roomLine, ...carded1.lines.slice(1)], block: withTaintLine(carded1.block, roomLine) } : carded1;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -4566,7 +4577,16 @@ export class SessionSupervisor {
     const s = this.#sessions.get(hsid);
     if (!s) return this.#local.roomLive(hsid);
     const cards = this.#o.broker?.cards?.().filter((c) => c.state === 'pending' && c.hsid === hsid).length;
-    return { working: s.turnPermits.length > 0, pendingCards: cards ?? s.pending.size, tainted: s.taint !== null };
+    return { working: s.turnPermits.length > 0, pendingCards: cards ?? s.pending.size, tainted: s.taint !== null, manual: this.#manualNow(s) };
+  }
+
+  /** #repo-room: is the session's effective run mode `manual` now? A read with no transition; an unreadable mode reads as manual. */
+  #manualNow(s: Session): boolean {
+    try {
+      return this.#o.runMode?.(s.hsid, repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]))?.effective === 'manual';
+    } catch {
+      return true;
+    }
   }
 
   /** #repo-room: does this spawn carry ROOM_GUIDANCE? Only a session that is served the room tools and has a room. */

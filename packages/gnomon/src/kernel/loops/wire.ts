@@ -93,6 +93,8 @@ export interface WireLoopsOptions {
   isLoopSession?: (hsid: string) => boolean;
   /** #loop-land (step 11): the live human sessions' cwd and whether a turn is in flight (a land waits for them) */
   humanTurns?: () => Array<{ cwd: string; busy: boolean }>;
+  /** #repo-room (#loop-land): the landed paths meet another session's lease in the repo (room/service.ts `landGate`): the wait's detail, or null */
+  landLeased?: (repo: string, paths: readonly string[]) => string | null;
 }
 
 /** The dispatcher's port (socket/dispatch.ts HumanRequestPort.loops). */
@@ -210,6 +212,7 @@ export function wireLoops(o: WireLoopsOptions): WiredLoops | LoopsHandle {
     ...(o.strictness ? { strictness: o.strictness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.humanTurns ? { humanBusy: (repo: string) => humanBusyIn(repo, o.humanTurns!()) } : {}),
+    ...(o.landLeased ? { landLeased: o.landLeased } : {}),
     isKernelKey: (k: string, s?: number) => o.log.isKernelKey(k, s),
   });
   // ── #loop-land (step 11): landed shas, undone lands and reported reverts fold from kernel rows ──

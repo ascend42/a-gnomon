@@ -83,19 +83,24 @@ export function footprintPathOf(row: FootprintRow, o: { kernelPrincipal: string;
     const at = typeof p.root === 'string' ? o.roots.find((r) => r.root === p.root) : o.roots.length === 1 ? o.roots[0] : undefined;
     if (at) rel = join(at.prefix, p.path);
   } else {
-    const darwin = (o.platform ?? process.platform) === 'darwin';
-    // darwin: the landing path and the root may differ in case only (folded only when folding keeps the lengths)
-    const fold = (x: string): string => (darwin && x.toLowerCase().length === x.length ? x.toLowerCase() : x);
-    for (const r of o.roots) {
-      const base = r.root.endsWith(path.sep) ? r.root : r.root + path.sep;
-      if (!path.isAbsolute(p.path) || !fold(p.path).startsWith(fold(base))) continue;
-      rel = join(r.prefix, p.path.slice(base.length).split(path.sep).join('/'));
-      break;
-    }
+    rel = relUnderRoots(p.path, o.roots, o.platform);
   }
   if (rel === null) return null;
   const nfc = rel.normalize('NFC');
   return isRoomFilePath(nfc) ? nfc : null;
+}
+
+/** An absolute path placed under the first root that holds it, '/'-separated from the checkout's top; null: under none. Lexical: no file is read. */
+function relUnderRoots(abs: string, roots: readonly FootprintRoot[], platform?: string): string | null {
+  const darwin = (platform ?? process.platform) === 'darwin';
+  // darwin: the landing path and the root may differ in case only (folded only when folding keeps the lengths)
+  const fold = (x: string): string => (darwin && x.toLowerCase().length === x.length ? x.toLowerCase() : x);
+  for (const r of roots) {
+    const base = r.root.endsWith(path.sep) ? r.root : r.root + path.sep;
+    if (!path.isAbsolute(abs) || !fold(abs).startsWith(fold(base))) continue;
+    return join(r.prefix, abs.slice(base.length).split(path.sep).join('/'));
+  }
+  return null;
 }
 
 /** One participant's footprint, kept current row by row. */
@@ -173,13 +178,27 @@ export class Footprints {
     this.#sessions.delete(hsid);
   }
 
-  /** One committed row; only a tracked session's own file-tool writes count. */
-  observe(row: FootprintRow): void {
-    if (!isObj(row.payload) || typeof row.payload.hsid !== 'string') return;
+  /** One committed row; only a tracked session's own file-tool writes count. Returns the repo-relative path it added, or null. */
+  observe(row: FootprintRow): string | null {
+    if (!isObj(row.payload) || typeof row.payload.hsid !== 'string') return null;
     const s = this.#sessions.get(row.payload.hsid);
-    if (!s) return;
+    if (!s) return null;
     const p = footprintPathOf(row, { kernelPrincipal: this.#kernelPrincipal, roots: s.roots, platform: this.#platform });
     if (p !== null) s.fold.add(p);
+    return p;
+  }
+
+  /**
+   * Where an absolute path sits in the session's checkout (repo-relative, NFC), or null: not under one of its roots,
+   * or not a room file path. Lexical over the roots named at join: no file is read (the permission gate calls this).
+   */
+  relOf(hsid: string, abs: string): string | null {
+    const s = this.#sessions.get(hsid);
+    if (!s || typeof abs !== 'string') return null;
+    const rel = relUnderRoots(abs, s.roots, this.#platform);
+    if (rel === null) return null;
+    const nfc = rel.normalize('NFC');
+    return isRoomFilePath(nfc) ? nfc : null;
   }
 
   of(hsid: string): Footprint {

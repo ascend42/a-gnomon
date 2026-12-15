@@ -1,9 +1,9 @@
 /**
  * @symbol #repo-room
  *
- * #repo-room lines (spec §3.10 "Agent-influenced text"; 8.3:linked-sessions slice 10): the kernel-composed sentences
- * of the room: the refusals a room tool answers with, and the notices of a `gnomon_room` result. Pure: no clock, no
- * file system, no state.
+ * #repo-room lines (spec §3.10 "Agent-influenced text"; 8.3:linked-sessions slices 10-11): the kernel-composed
+ * sentences of the room: the refusals a room tool answers with, the notices of a `gnomon_room` result, and (slice 11)
+ * the deny, refusal, land-wait and card lines of the points where a lease acts. Pure: no clock, no file system, no state.
  *
  * WHO AND WHERE. A line names a holder by its HUMAN-SET session name (`session.renamed`, read through the
  * #session-names fold's `nameOf`, which holds no other name) and else by the tail of its hsid; it never carries a
@@ -50,6 +50,45 @@ export function timeWords(iso: string): string {
 /** The deny line of a file tool under a foreign path lease the human enforced (spec §3.10 "Where the kernel acts"). */
 export function leasedDenyLine(holder: string, untilIso: string, nameOf?: NameOf): string {
   return `Leased by ${holderWords(holder, nameOf)} until ${timeWords(untilIso)}; the human enforced it.`;
+}
+
+/**
+ * The deny line of a file tool when the room check itself failed while a path lease the human enforced is in force in
+ * the asker's lane (the gate's fail-closed rule; it names no holder, because the check that would name one failed).
+ */
+export const ROOM_GATE_FAILED_LINE = 'Denied: Gnomon could not check the room, and a lease the human enforced is in force in this checkout. Nothing was written.';
+
+/** The refusal line of a git verb under a foreign enforced `git` lease on its lane. */
+export function gitLeasedLine(holder: string, untilIso: string, lane: RoomLane, nameOf?: NameOf): string {
+  return `Leased: ${holderWords(holder, nameOf)} holds the git lease on ${laneWords(lane)} until ${timeWords(untilIso)}. Nothing was run. Call gnomon_room to see who holds what.`;
+}
+
+/**
+ * The detail of `loop.land.waiting{reason:'leased'}`: the git lease, or how many landed paths sit inside a path lease
+ * the human enforced. It never carries a path.
+ */
+export function landLeasedLine(o: { git?: { holder: string; expiresAt: string }; paths: number; pathHolder?: string; lane: RoomLane }, nameOf?: NameOf): string {
+  if (o.git) return `${holderWords(o.git.holder, nameOf)} holds the git lease on ${laneWords(o.lane)} until ${timeWords(o.git.expiresAt)}`;
+  const n = Math.max(1, Math.floor(o.paths));
+  return `${n} landed ${n === 1 ? 'path is' : 'paths are'} inside a lease of ${o.pathHolder !== undefined ? holderWords(o.pathHolder, nameOf) : 'another session'} that the human enforced on ${laneWords(o.lane)}`;
+}
+
+/** The line a file-tool card carries when another session leased (advisory) or changed the same file in the lane. */
+export function overlapCardLine(o: { other: string; via: 'lease' | 'footprint'; more: number; lane: RoomLane }, nameOf?: NameOf): string {
+  const who = holderWords(o.other, nameOf);
+  const more = o.more > 0 ? ` (and ${o.more} more ${o.more === 1 ? 'session' : 'sessions'})` : '';
+  return o.via === 'lease' ? `Room: ${who}${more} holds an advisory lease on this file in ${laneWords(o.lane)}.` : `Room: ${who}${more} also changed this file in ${laneWords(o.lane)}.`;
+}
+
+/** The line a Bash card carries when its first word is git or a package manager and another session leased the matching resource. */
+export function resourceCardLine(o: { holder: string; resource: string; expiresAt: string; lane: RoomLane }, nameOf?: NameOf): string {
+  const res = /^[a-z0-9-]{1,40}$/.test(o.resource) ? o.resource : 'a';
+  return `Room: ${holderWords(o.holder, nameOf)} holds the ${res} lease in ${laneWords(o.lane)} until ${timeWords(o.expiresAt)}.`;
+}
+
+/** The line a Bash card carries when a path lease the human enforced is in force in the lane (a command's paths are not read). */
+export function enforcedLaneCardLine(lane: RoomLane): string {
+  return `Room: a path lease the human enforced is in force in ${laneWords(lane)}. Gnomon does not check a command against it.`;
 }
 
 /** Why a session has no room. */

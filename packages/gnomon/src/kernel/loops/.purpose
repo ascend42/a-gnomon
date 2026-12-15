@@ -17,6 +17,14 @@ context:
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
+  - >-
+    #repo-room (spec §3.10, slice 11; G-ROOM-08). A land also waits under
+    another session's lease: LoopLanderOptions.leased(repo, paths) is
+    plumbed like humanBusy (wire.ts landLeased, runner.ts landLeased,
+    land.ts leased, then git/land.ts LandCommitInput.leased). A line makes
+    the land a waitable refusal and writes loop.land.waiting{reason:
+    'leased'} once, with the line as its detail (holder and lane words,
+    never a path). No file here imports the room.
 components:
   loop-registry:
     description: >-

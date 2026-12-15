@@ -22,7 +22,20 @@ context:
     four room tools are composed into the kernel SDK server for every
     session that is not a loop session, pass the kernel-tool permission
     branch (approval.auto modeRef kernel-verb; a loop session is denied),
-    and roomLive(hsid) is the one read-only getter the room pulls.
+    and roomLive(hsid) is the one read-only getter the room pulls (slice
+    11: it also says whether the session's effective run mode is manual).
+  - >-
+    #repo-room, slice 11 (^lease-holder; G-ROOM-06, G-ROOM-13): ONE more
+    call, in #onPermission: room.gate({hsid, tool, input, landing}) right
+    after the auto-edits pass resolved the landing path and BEFORE every
+    allow route (auto-edits, the read-only passes, a standing rule, the
+    card). It is synchronous and never throws. deny: the request is
+    answered with the room's kernel line through the usual deny write
+    (session.inject why room-lease) and no card is raised. cardLine: one
+    line spliced into a card that exists anyway, where the unreviewed-marks
+    line is spliced. Nothing else in the permission path knows the room:
+    room.overlap, the late-taint downgrade and the HEAD watchers reach it
+    through committed rows.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.

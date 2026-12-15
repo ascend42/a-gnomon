@@ -41,17 +41,46 @@
  *
  * Membership (the supervisor calls these, one call per event): `joined`, `left`, `resumeRefused`; the daemon calls
  * `sweep` once at boot. None of them throws or rejects.
+ *
+ * WHERE A LEASE ACTS (slice 11; spec §3.10 "Where the kernel acts on another participant's lease"). Three reads, each
+ * synchronous, none of which throws:
+ *   - `gate` (the supervisor's ONE call per permission request, ahead of every allow route): gate.ts over the fold. It
+ *     refreshes nothing, awaits nothing, queues nothing and reads no file. IF THE GATE THROWS: when the asker's lane
+ *     holds a path lease of another participant that the human enforced (a flag kept current at each folded row), a
+ *     file tool is denied with ROOM_GATE_FAILED_LINE and no card; otherwise the answer is null and the request goes on
+ *     as if there were no room. No row is written for a throw: no existing kind or anomaly reason fits one.
+ *   - `gitGate` (git/kernel-verbs.ts, through its injected `leased`): the refusal line of a git verb under a foreign
+ *     enforced `git` lease on the caller's lane; the holder is then held back (`noteBlocked`).
+ *   - `landGate` (git/land.ts, through loops/land.ts): the land-wait detail when a foreign enforced `git` lease is on
+ *     the lane landed into, or a landed path is inside a path lease the human enforced; `noteBlocked` likewise.
+ * `room.overlap` is written from the COMMIT LISTENER: a footprint row of a participant (its allowed write, by any
+ * allow route) whose path another participant leased or changed queues one append. The permission path never waits
+ * for it.
+ *
+ * WHO MAY HOLD AN ENFORCED RESOURCE LEASE. A tainted holder and a holder in MANUAL run mode (`RoomLive.manual`) are
+ * granted a known resource as `advisory`. A session that becomes tainted while it holds a kernel-enforced lease (the
+ * supervisor's `session.tainted` row, seen by the commit listener) has it released and taken again advisory, the
+ * same rows a tainted renew writes. The git and land gates also pass over a lease whose holder is tainted or manual
+ * NOW and queue that same downgrade.
+ *
+ * THE HEAD WATCHERS. One `fs.watch` per lane with a live participant, on the DIRECTORY that holds the lane's HEAD
+ * (git replaces HEAD by rename), not persistent and unref'd, opened at the first join in the lane and closed at the
+ * last leave and at `close()`. An event is only a trigger: the service then reads HEAD with lanes.ts `readHead` and
+ * applies the lane rate rule, appending through the queue. A watcher that errors is closed and the session carries
+ * on. Every `gnomon_room` and `gnomon_lease` call reads the caller's lane HEAD the same way, so a platform whose
+ * directory watch misses a rename still gets its `room.lane` row at the next call.
  */
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { HSID_PATTERN, ROOM_CAPS, isPlainObject, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
-import { ROOM_FOLD_KINDS, leaseById, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
+import { ROOM_FOLD_KINDS, leaseById, leasesOf, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
 import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot } from './footprint.js';
 import { roomPlaceOf, type RoomPlace } from './identity.js';
-import { createLaneRate, laneBaseline, laneFlush, laneForget, laneNextDeadline, laneRateObserve, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
+import { isGateWriteTool, roomGate, type GateAnswer, type GateQuery, type GateReads } from './gate.js';
+import { createLaneRate, laneBaseline, laneFlush, laneForget, laneKey, laneMoved, laneNextDeadline, laneRateObserve, readHead, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
 import { RoomEngine, leaseStale, type TakeAnswer } from './leases.js';
-import type { NoRoomWhy, RoomNotice } from './lines.js';
+import { ROOM_GATE_FAILED_LINE, gitLeasedLine, landLeasedLine, type NameOf, type NoRoomWhy, type RoomNotice } from './lines.js';
 
 /** What the supervisor knows of a live session that no row carries. */
 export interface RoomLive {
@@ -60,7 +89,16 @@ export interface RoomLive {
   /** the session's cards waiting on the human */
   pendingCards: number;
   tainted: boolean;
+  /** the session's effective run mode is `manual` (its own git verbs wait on a plan, so its resource lease must not stop others) */
+  manual?: boolean;
 }
+
+/** An open directory watch (the default is `fs.watch`). */
+export interface RoomWatchHandle {
+  close(): void;
+}
+/** Watch one directory: `onEvent` with the changed entry's name (null: not known), `onError` once when the watch fails. */
+export type RoomWatchDir = (dir: string, onEvent: (file: string | null) => void, onError: () => void) => RoomWatchHandle | null;
 
 /** A committed log row as the commit listener gets it. */
 export interface RoomCommit extends RoomRow {
@@ -83,6 +121,10 @@ export interface RoomServiceOptions {
   hidden?: (hsid: string) => boolean;
   /** how long one append may take before it counts as failed; default ROOM_APPEND_WAIT_MS */
   appendWaitMs?: number;
+  /** the human-set name of a session (#session-names `nameOf`), for the deny, refusal, land-wait and card lines */
+  nameOf?: NameOf;
+  /** TEST seam: the directory watch behind the HEAD watchers (default `fs.watch`, not persistent, unref'd) */
+  watchDir?: RoomWatchDir;
 }
 
 /** One session becoming live (the supervisor's join call). */
@@ -131,6 +173,8 @@ export interface RoomSnapshot {
   participants: RoomSnapshotParticipant[];
   leases: RoomSnapshotLease[];
   notices: RoomNotice[];
+  /** holders whose lease PATHS another agent is shown as a hash and a byte count (a tainted holder; the human still reads them) */
+  hidePaths?: string[];
 }
 
 export type RoomAnswer<T> =
@@ -171,6 +215,28 @@ const TEXT_SESSIONS_MAX = 1024;
 const TIMER_RETRY_MS = 5_000;
 const TIMER_MAX_MS = 2 ** 31 - 1;
 
+/** The default directory watch: an event is a trigger only, and the watch never keeps the process alive. */
+const watchDirDefault: RoomWatchDir = (dir, onEvent, onError) => {
+  const h = fs.watch(dir, { persistent: false }, (_type, file) => onEvent(typeof file === 'string' ? file : null));
+  h.on('error', onError);
+  h.unref();
+  return h;
+};
+/** The entries of HEAD's directory whose change may be a move of HEAD (git writes HEAD.lock and renames it over HEAD). */
+const HEAD_ENTRIES: readonly string[] = ['HEAD', 'HEAD.lock'];
+const lanePlaceKey = (repoId: string, lane: RoomLane): string => `${repoId}\u0000${laneKey(lane)}`;
+
+interface LaneWatch {
+  repoId: string;
+  lane: RoomLane;
+  headPath: string;
+  /** the participants of the lane this watch is held for */
+  refs: Set<string>;
+  handle: RoomWatchHandle | null;
+  /** a read of HEAD is already queued for this lane */
+  queued: boolean;
+}
+
 export class RoomService {
   readonly engine: RoomEngine;
   readonly footprints: Footprints;
@@ -196,6 +262,17 @@ export class RoomService {
   readonly #hiddenSeen = new Map<string, boolean>();
   /** hsid → text hash → the text a session wrote (a status or a note) and whether its writer was tainted then */
   readonly #texts = new Map<string, Map<string, { text: string; tainted: boolean }>>();
+  /** repo and lane → its HEAD watch (one per lane with a live participant) */
+  readonly #watches = new Map<string, LaneWatch>();
+  /** hsid → the key of the watch it holds */
+  readonly #watchOf = new Map<string, string>();
+  /** hsid → the repo and lane it stands in (rebuilt at each folded row; the gate's failure rule reads it) */
+  readonly #laneOf = new Map<string, string>();
+  /** repo and lane → the holders of its path leases the human enforced (rebuilt at each folded row) */
+  readonly #enforcedIn = new Map<string, Set<string>>();
+  /** holders that took a lease while tainted: their lease paths stay hashed for other agents this kernel lifetime */
+  readonly #taintedTakers = new Set<string>();
+  readonly #gateReads: GateReads;
 
   constructor(o: RoomServiceOptions) {
     this.#o = o;
@@ -208,6 +285,17 @@ export class RoomService {
       footprintHas: (hsid, rel) => this.footprints.has(hsid, rel),
       tainted: (hsid) => this.#tainted(hsid),
     });
+    const engine = this.engine;
+    this.#gateReads = {
+      get state() {
+        return engine.state;
+      },
+      checkWrite: (q) => this.engine.checkWrite(q),
+      resourceLeases: (q) => this.engine.resourceLeases(q),
+      relOf: (hsid, abs) => this.footprints.relOf(hsid, abs),
+      foreignEnforced: (hsid) => this.#foreignEnforced(hsid),
+      nameOf: (hsid) => this.#o.nameOf?.(hsid),
+    };
   }
 
   #now(): number {
@@ -224,6 +312,33 @@ export class RoomService {
   #tainted(hsid: string): boolean {
     const l = this.#liveOf(hsid);
     return l === null ? true : l.tainted !== false;
+  }
+  /** A holder that gets no kernel-enforced lease: tainted, or in manual run mode. */
+  #advisoryOnly(hsid: string): boolean {
+    return this.#tainted(hsid) || this.#liveOf(hsid)?.manual === true;
+  }
+  /** Does the lane `hsid` stands in hold a path lease of ANOTHER participant that the human enforced? A read of two maps. */
+  #foreignEnforced(hsid: string): boolean {
+    const k = this.#laneOf.get(hsid);
+    const holders = k === undefined ? undefined : this.#enforcedIn.get(k);
+    if (!holders) return false;
+    for (const h of holders) if (h !== hsid) return true;
+    return false;
+  }
+  /** Rebuild the two maps `#foreignEnforced` reads, from the fold. */
+  #reflag(): void {
+    this.#laneOf.clear();
+    this.#enforcedIn.clear();
+    for (const room of this.engine.state.rooms.values()) {
+      for (const p of room.participants.values()) this.#laneOf.set(p.hsid, lanePlaceKey(room.repoId, p.lane));
+      for (const l of room.leases.values()) {
+        if (!('path' in l.target) || l.enforcedBy === undefined) continue;
+        const k = lanePlaceKey(room.repoId, l.lane);
+        const set = this.#enforcedIn.get(k) ?? new Set<string>();
+        set.add(l.holder);
+        this.#enforcedIn.set(k, set);
+      }
+    }
   }
   /** Pull the live inputs of every holder of a room into the engine. */
   #refresh(room: FoldRoom | undefined): void {
@@ -298,7 +413,7 @@ export class RoomService {
     this.#arm();
   }
 
-  /** The commit listener: every committed row. Never throws, never appends. */
+  /** The commit listener: every committed row. Never throws and never appends itself: what a row calls for is queued. */
   observe(e: RoomCommit): void {
     try {
       if (ROOM_FOLD_KINDS.includes(e.kind)) {
@@ -314,15 +429,47 @@ export class RoomService {
         void this.#enqueue(() => this.#review(h)).catch(() => undefined);
         return;
       }
+      if (e.kind === 'session.tainted') {
+        // late taint: a holder that becomes tainted keeps no kernel-enforced lease (RM3)
+        const h = isPlainObject(e.payload) && typeof e.payload.hsid === 'string' ? e.payload.hsid : null;
+        if (h !== null && roomOfSession(this.engine.state, h)) this.#downgrade(h);
+        return;
+      }
       const footprint = FOOTPRINT_KINDS.includes(e.kind);
       if (!footprint && !e.kind.startsWith('turn.')) return;
       const hsid = isPlainObject(e.payload) && typeof e.payload.hsid === 'string' ? e.payload.hsid : typeof e.session === 'string' ? e.session : null;
       if (hsid === null || !roomOfSession(this.engine.state, hsid)) return;
       this.engine.noteActivity(hsid, this.#now());
-      if (footprint) this.footprints.observe(e);
+      if (!footprint) return;
+      const rel = this.footprints.observe(e);
+      if (rel !== null) this.#overlap(hsid, rel);
     } catch {
       /* a row this listener cannot read changes nothing */
     }
+  }
+
+  /** A participant's allowed write landed on `rel`: when another participant leased or changed it, queue the `room.overlap` rows. */
+  #overlap(hsid: string, rel: string): void {
+    if (this.#closed || this.engine.checkWrite({ hsid, path: rel }).overlaps.length === 0) return;
+    void this.#enqueue(async () => {
+      if (this.#closed) return;
+      // read again inside the queue: the caps of overlapRows are counted from the rows folded so far
+      const c = this.engine.checkWrite({ hsid, path: rel });
+      await this.#commit(this.engine.overlapRows({ hsid, path: rel, overlaps: c.overlaps }));
+    }).catch(() => undefined);
+  }
+  /** A holder that is tainted or manual keeps no kernel-enforced lease: each is released and taken again advisory (queued). */
+  #downgrade(hsid: string): void {
+    if (this.#closed) return;
+    void this.#enqueue(async () => {
+      const at = roomOfSession(this.engine.state, hsid);
+      if (this.#closed || !at) return;
+      const ids = leasesOf(at.room, hsid).filter((l) => l.state === 'enforced' && l.enforcedBy === undefined).map((l) => l.leaseId);
+      if (!ids.length) return;
+      // the rows of a tainted renew; a holder that is held back on the target is only released
+      const out = this.engine.renew({ hsid, leaseIds: ids, tainted: true });
+      await this.#commit(out.answer.ok ? out.rows : this.engine.release({ hsid, leaseIds: ids }).rows);
+    }).catch(() => undefined);
   }
 
   /** One room row into the fold, the lane rate, the notices and the per-session memory. Returns whether it counted. */
@@ -332,6 +479,7 @@ export class RoomService {
     const lease = typeof p.leaseId === 'string' && e.kind !== 'lease.taken' ? leaseById(this.engine.state, p.leaseId) : undefined;
     const before = lease ? { hsid: lease.holder, target: { ...lease.target }, repoId: lease.repoId } : null;
     if (!this.engine.observe(e)) return false;
+    this.#reflag();
     laneRateObserve(this.#rate, e, this.#o.kernelPrincipal);
     const repoId = typeof p.repoId === 'string' ? p.repoId : before?.repoId;
     const hsid = typeof p.hsid === 'string' ? p.hsid : undefined;
@@ -357,6 +505,8 @@ export class RoomService {
         }
         break;
       case 'room.left':
+        // its process is gone either way: the lane's HEAD watch is no longer held for it
+        if (hsid !== undefined) this.#unwatch(hsid);
         // a drained session comes back as itself: its memory is kept until it joins again or its resume is refused
         if (hsid !== undefined && p.reason !== 'drained') this.#forget(hsid);
         break;
@@ -396,6 +546,7 @@ export class RoomService {
     this.#texts.delete(hsid);
     this.#rowTimes.delete(hsid);
     this.#hiddenSeen.delete(hsid);
+    this.#taintedTakers.delete(hsid);
   }
   /** The view a session joins at: a loop session lane and state, a session the human hid lane and leases. */
   #viewOf(hsid: string, loop: boolean): 'full' | 'lane-state' | 'lane-leases' {
@@ -482,12 +633,160 @@ export class RoomService {
     }).catch(() => undefined);
   }
 
-  /** Daemon shutdown: no timer stays, and the queued operations have settled. */
+  /** Daemon shutdown: no timer and no watcher stays, and the queued operations have settled. */
   async close(): Promise<void> {
     this.#closed = true;
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
+    for (const w of this.#watches.values()) this.#shut(w);
+    this.#watches.clear();
+    this.#watchOf.clear();
     await this.#chain;
+  }
+
+  /* ── the HEAD watchers ──────────────────────────────────────────────────────────────────────────────────────── */
+
+  /** How many lanes have an open watch (tests). */
+  get watching(): number {
+    let n = 0;
+    for (const w of this.#watches.values()) if (w.handle !== null) n += 1;
+    return n;
+  }
+  #shut(w: LaneWatch): void {
+    try {
+      w.handle?.close();
+    } catch {
+      /* a watch that cannot be closed is dropped all the same */
+    }
+    w.handle = null;
+  }
+  /** A participant is live in a lane: hold the lane's watch for it (opened at the lane's first). Never throws. */
+  #holdWatch(hsid: string, place: RoomPlace): void {
+    if (this.#closed) return;
+    const key = lanePlaceKey(place.repoId, place.lane);
+    const prev = this.#watchOf.get(hsid);
+    if (prev === key) return;
+    if (prev !== undefined) this.#unwatch(hsid);
+    let w = this.#watches.get(key);
+    if (!w) {
+      const made: LaneWatch = { repoId: place.repoId, lane: { ...place.lane }, headPath: place.headPath, refs: new Set(), handle: null, queued: false };
+      const onError = (): void => this.#shut(made); // the session carries on; the read at each tool call remains
+      try {
+        made.handle = (this.#o.watchDir ?? watchDirDefault)(path.dirname(place.headPath), (file) => (file === null || HEAD_ENTRIES.includes(file) ? this.#headTrigger(made) : undefined), onError);
+      } catch {
+        made.handle = null;
+      }
+      this.#watches.set(key, made);
+      w = made;
+    }
+    w.refs.add(hsid);
+    this.#watchOf.set(hsid, key);
+  }
+  /** The participant left its lane: the watch closes with its last holder. */
+  #unwatch(hsid: string): void {
+    const key = this.#watchOf.get(hsid);
+    if (key === undefined) return;
+    this.#watchOf.delete(hsid);
+    const w = this.#watches.get(key);
+    if (!w) return;
+    w.refs.delete(hsid);
+    if (w.refs.size > 0) return;
+    this.#shut(w);
+    this.#watches.delete(key);
+  }
+  /** A watch event: queue ONE read of the lane's HEAD (events that arrive before it runs are that same read). */
+  #headTrigger(w: LaneWatch): void {
+    if (this.#closed || w.queued) return;
+    w.queued = true;
+    void this.#enqueue(async () => {
+      w.queued = false;
+      await this.#headRead(w);
+    }).catch(() => undefined);
+  }
+  /** Read the lane's HEAD with the bounded reader and apply the lane rate rule (inside the queue). */
+  async #headRead(w: LaneWatch | undefined): Promise<void> {
+    if (!w || this.#closed || w.refs.size === 0) return;
+    const move = laneMoved(this.#rate, { repoId: w.repoId, lane: w.lane, read: readHead(w.headPath), now: this.#now() });
+    if (move.row) await this.#commit([move.row]);
+    else if (move.dueAt !== null) this.#arm();
+  }
+  /** The caller's lane, read at a tool call (the fallback where a directory watch misses a rename). Never throws. */
+  async #headOf(hsid: string): Promise<void> {
+    try {
+      const key = this.#watchOf.get(hsid);
+      if (key !== undefined) await this.#headRead(this.#watches.get(key));
+    } catch {
+      /* a lane row that could not be written changes no tool answer */
+    }
+  }
+
+  /* ── where a lease acts ─────────────────────────────────────────────────────────────────────────────────────── */
+
+  /**
+   * The permission gate (see the header and gate.ts): what the room says about one `can_use_tool` request. Not async.
+   * It never throws: on a fault inside, a file tool is denied only when the asker's lane holds a foreign path lease
+   * the human enforced, and anything else gets null.
+   */
+  gate(q: GateQuery): GateAnswer | null {
+    try {
+      return roomGate(q, this.#gateReads);
+    } catch {
+      let closed = false;
+      try {
+        closed = isGateWriteTool(q.tool) && this.#foreignEnforced(q.hsid);
+      } catch {
+        closed = false;
+      }
+      return closed ? { deny: ROOM_GATE_FAILED_LINE } : null;
+    }
+  }
+
+  /**
+   * A git verb of `hsid` is about to run: the kernel line that refuses it `leased`, or null. A refusal starts the
+   * holder's hold-back. A lease whose holder is tainted or in manual mode now does not refuse; it is downgraded.
+   */
+  gitGate(hsid: string): string | null {
+    try {
+      const at = roomOfSession(this.engine.state, hsid);
+      if (!at) return null;
+      this.#refresh(at.room);
+      const hit = this.engine.checkGit({ hsid });
+      if (!hit) return null;
+      if (this.#advisoryOnly(hit.holder)) {
+        this.#downgrade(hit.holder);
+        return null;
+      }
+      this.engine.noteBlocked(hit.leaseId);
+      return gitLeasedLine(hit.holder, hit.expiresAt, at.participant.lane, this.#gateReads.nameOf);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A loop is about to land `paths` (repo-relative) into the checkout whose top is `repo`: the detail of
+   * `loop.land.waiting{reason:'leased'}`, or null. A wait starts the hold-back of each lease that caused it.
+   */
+  landGate(repo: string, paths: readonly string[]): string | null {
+    try {
+      const place = this.#place([repo], repo);
+      const room = place ? this.engine.state.rooms.get(place.repoId) : undefined;
+      if (!place || !room) return null;
+      this.#refresh(room);
+      const c = this.engine.checkLand({ repoId: place.repoId, lane: place.lane, paths });
+      let git = c.git;
+      if (git && this.#advisoryOnly(git.holder)) {
+        this.#downgrade(git.holder);
+        git = null;
+      }
+      if (!git && c.paths.length === 0) return null;
+      if (git) this.engine.noteBlocked(git.leaseId);
+      for (const id of new Set(c.paths.map((x) => x.lease.leaseId))) this.engine.noteBlocked(id);
+      const first = c.paths[0];
+      return landLeasedLine({ ...(git ? { git: { holder: git.holder, expiresAt: git.expiresAt } } : {}), paths: c.paths.length, ...(first ? { pathHolder: first.lease.holder } : {}), lane: place.lane }, this.#gateReads.nameOf);
+    } catch {
+      return null;
+    }
   }
 
   /* ── membership ─────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -541,6 +840,7 @@ export class RoomService {
       } finally {
         this.#joining.delete(m.hsid);
       }
+      if (roomOfSession(this.engine.state, m.hsid)) this.#holdWatch(m.hsid, place);
     }).catch(() => undefined);
   }
 
@@ -585,6 +885,7 @@ export class RoomService {
     return this.#enqueue(async (): Promise<RoomAnswer<{ room: RoomSnapshot }>> => {
       const at = roomOfSession(this.engine.state, hsid);
       if (!at) return this.#noRoomAnswer(hsid);
+      await this.#headOf(hsid);
       const { room, participant } = at;
       this.#refresh(room);
       const ctx = { now: this.#now(), live: (h: string) => this.engine.live(h) };
@@ -620,7 +921,8 @@ export class RoomService {
           ...(l.noteHash !== undefined ? { note: { hash: l.noteHash, ...(kept && !kept.tainted ? { text: kept.text } : {}) } } : {}),
         };
       });
-      return { ok: true, room: { repoId: room.repoId, you: { hsid, lane: { ...participant.lane } }, participants, leases, notices: this.#noticesOf(room) } };
+      const hidePaths = [...new Set(leases.map((l) => l.holder))].filter((h) => this.#taintedTakers.has(h) || this.#tainted(h));
+      return { ok: true, room: { repoId: room.repoId, you: { hsid, lane: { ...participant.lane } }, participants, leases, notices: this.#noticesOf(room), hidePaths } };
     }).catch((): RoomAnswer<{ room: RoomSnapshot }> => ({ ok: false, why: 'engine' }));
   }
 
@@ -640,10 +942,13 @@ export class RoomService {
     return this.#enqueue(async (): Promise<RoomAnswer<{ answer: TakeAnswer }>> => {
       const at = roomOfSession(this.engine.state, hsid);
       if (!at) return this.#noRoomAnswer(hsid);
+      await this.#headOf(hsid);
       this.#refresh(at.room);
       const noteHash = req.note !== undefined ? sha(req.note) : undefined;
       const tainted = this.#tainted(hsid) || (noteHash !== undefined && this.#texts.get(hsid)?.get(noteHash)?.tainted === true);
-      const out = this.engine.take({ hsid, targets: req.targets, ...(req.mode !== undefined ? { mode: req.mode } : {}), ...(req.ttlMin !== undefined ? { ttlMin: req.ttlMin } : {}), ...(noteHash !== undefined ? { noteHash } : {}), tainted: this.#tainted(hsid) });
+      const out = this.engine.take({ hsid, targets: req.targets, ...(req.mode !== undefined ? { mode: req.mode } : {}), ...(req.ttlMin !== undefined ? { ttlMin: req.ttlMin } : {}), ...(noteHash !== undefined ? { noteHash } : {}), tainted: this.#advisoryOnly(hsid) });
+      // a tainted holder's lease paths reach other agents as a hash (the human still reads them)
+      if (this.#tainted(hsid)) this.#taintedTakers.add(hsid);
       // the per-holder row budgets (varied targets do not get around them: they count rows, not targets)
       const recent = this.#recent(hsid);
       const takes = out.rows.filter((r) => r.kind === 'lease.taken').length;

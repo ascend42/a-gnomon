@@ -105,7 +105,7 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-12: a local-model session in a room', () => {
     // joined when live: one row, full view, the main lane, and the four tools are in its offered set
     expect(rig.roomRows().filter((x) => x.payload.hsid === s.hsid)).toMatchObject([{ kind: 'room.joined', payload: { lane: { kind: 'main' }, branch: 'trunk', view: 'full' } }]);
     expect(rows.find((x) => x.kind === 'session.sandbox' && x.payload.hsid === s.hsid)!.payload.brokeredTools).toEqual(['gnomon_room', 'gnomon_lease', 'gnomon_lease_release', 'gnomon_room_status']);
-    expect(lane.roomLive(s.hsid)).toEqual({ working: false, pendingCards: 0, tainted: false });
+    expect(lane.roomLive(s.hsid)).toEqual({ working: false, pendingCards: 0, tainted: false, manual: false });
     expect(lane.roomLive(peer)).toBeNull();
 
     await lane.send(HUMAN, { hsid: s.hsid, text: 'lease the a module' });
