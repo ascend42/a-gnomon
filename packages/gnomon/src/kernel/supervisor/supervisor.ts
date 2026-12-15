@@ -131,7 +131,7 @@ import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
-import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
+import { answerFor, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
@@ -3637,9 +3637,11 @@ export class SessionSupervisor {
     // #repo-room (^lease-holder, spec §3.10): the ONE room call of a permission request, ahead of every allow route
     // below (auto-edits, a standing rule, a card). Synchronous; it never throws. A path lease of another session that
     // the HUMAN enforced denies the edit with the kernel line and no card; anything else changes no pass
-    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, landing: editPass0?.ok ? editPass0.path : null }) ?? null;
+    // the paths are resolved HERE, in every mode (a relative path against the cwd; the lexical and the real form)
+    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, paths: writeForms(ev.toolName, ev.input, s.cwd, editPass0?.ok ? editPass0.path : null) }) ?? null;
     if (roomSays?.deny !== undefined) {
-      await this.#write(s, drv.denyLine(requestId, roomSays.deny), { answer: 'deny', requestId, why: 'room-lease' });
+      // a deny given because the check itself failed is told apart from a lease that covers the file
+      await this.#write(s, drv.denyLine(requestId, roomSays.deny), { answer: 'deny', requestId, why: roomSays.failed ? 'room-lease-check-failed' : 'room-lease' });
       return;
     }
     // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)

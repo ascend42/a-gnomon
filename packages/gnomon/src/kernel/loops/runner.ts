@@ -184,7 +184,7 @@ export interface LoopRunnerOptions {
   /** step 11 (#loop-land): a human attended session in the repo (its realpath) has a turn in flight (the land waits) */
   humanBusy?: (repo: string) => boolean;
   /** #repo-room (#loop-land): the landed paths meet another session's lease in the repo: the wait's detail, or null */
-  landLeased?: (repo: string, paths: readonly string[]) => string | null;
+  landLeased?: (repo: string, paths: readonly string[] | null, approved: boolean) => string | null;
   /** step 11: the lander (default one built from these options); `landRetryMs` its retry period */
   lander?: LoopLander;
   landRetryMs?: number;

@@ -46,6 +46,7 @@ import * as path from 'node:path';
 import { canonicalJson, sanitizeDisplayText } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
 import { realpathFollow, realpathLoose, UnresolvablePath, type PolicyPath } from '../manifest/policy.js';
+import { editTargetOf } from './intake-sources.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { simpleArgv } from './shell-readonly.js';
 import { prefixRefusal } from './prefix-policy.js';
@@ -197,6 +198,30 @@ function isSteering(rel: string): boolean {
  * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
  * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal.
  */
+/**
+ * #repo-room (spec §3.10 "The permission gate"): every absolute form of the file a file tool is about to write, for
+ * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
+ * claude child runs). The forms: the lexical path, the realpath of its longest existing prefix with the rest appended
+ * (realpathLoose), where a write lands with a dangling link followed (realpathFollow), and the landing path the
+ * auto-edits pass resolved when it gave one. Null: not a file tool, or it names no path. Never throws: a form that
+ * cannot be resolved is left out.
+ */
+export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null): string[] | null {
+  const raw = editTargetOf(tool, input);
+  if (raw === null || raw.includes('\u0000')) return null;
+  const lexical = path.resolve(cwd, raw);
+  const out = new Set<string>([lexical]);
+  if (typeof landing === 'string' && landing !== '') out.add(landing);
+  for (const f of [realpathLoose, realpathFollow]) {
+    try {
+      out.add(f(lexical));
+    } catch {
+      /* an unresolvable form adds nothing; the lexical form is still judged */
+    }
+  }
+  return [...out];
+}
+
 export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
   const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
   const real = realpathLoose(p);

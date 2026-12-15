@@ -56,7 +56,7 @@ export function leasedDenyLine(holder: string, untilIso: string, nameOf?: NameOf
  * The deny line of a file tool when the room check itself failed while a path lease the human enforced is in force in
  * the asker's lane (the gate's fail-closed rule; it names no holder, because the check that would name one failed).
  */
-export const ROOM_GATE_FAILED_LINE = 'Denied: Gnomon could not check the room, and a lease the human enforced is in force in this checkout. Nothing was written.';
+export const ROOM_GATE_FAILED_LINE = 'Denied: the room check failed, and a lease the human enforced is in force in this checkout. Nothing was written. This is not a lease on this file: Gnomon could not tell.';
 
 /** The refusal line of a git verb under a foreign enforced `git` lease on its lane. */
 export function gitLeasedLine(holder: string, untilIso: string, lane: RoomLane, nameOf?: NameOf): string {

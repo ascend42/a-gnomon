@@ -94,7 +94,7 @@ export interface WireLoopsOptions {
   /** #loop-land (step 11): the live human sessions' cwd and whether a turn is in flight (a land waits for them) */
   humanTurns?: () => Array<{ cwd: string; busy: boolean }>;
   /** #repo-room (#loop-land): the landed paths meet another session's lease in the repo (room/service.ts `landGate`): the wait's detail, or null */
-  landLeased?: (repo: string, paths: readonly string[]) => string | null;
+  landLeased?: (repo: string, paths: readonly string[] | null, approved: boolean) => string | null;
 }
 
 /** The dispatcher's port (socket/dispatch.ts HumanRequestPort.loops). */

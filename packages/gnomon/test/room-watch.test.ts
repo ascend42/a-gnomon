@@ -64,9 +64,33 @@ function fakeWatch(): { watchDir: RoomWatchDir; open: Array<{ dir: string; fire:
 }
 
 describe.skipIf(!HAVE_GIT)('#repo-room HEAD watchers', () => {
+  it('HEAD is read at most once per lane per second: triggers and tool calls inside the gap are one later read', async () => {
+    const g = world();
+    const f = fakeWatch();
+    const r = rig({ watchDir: f.watchDir });
+    const a = await r.session(g.main);
+    setHead(g.main, 'one');
+    f.open[0]!.fire('HEAD');
+    await r.service.idle();
+    expect(lanes(r).map((x) => x.to)).toEqual(['refs/heads/one']);
+    // inside the same second: a flood of triggers and a tool call read nothing
+    r.advance(10_000);
+    f.open[0]!.fire('HEAD'); // the read gap of the FIRST read is long over: this one reads (HEAD unchanged: no row)
+    await r.service.idle();
+    setHead(g.main, 'two');
+    for (let i = 0; i < 500; i++) f.open[0]!.fire('HEAD');
+    await r.service.idle();
+    await r.call(a, 'gnomon_room', {});
+    expect(lanes(r)).toHaveLength(1);
+    // the gap is over: the timer's tick makes the ONE read that stands for all of them
+    r.advance(1_000);
+    await r.service.tick();
+    expect(lanes(r).map((x) => x.to)).toEqual(['refs/heads/one', 'refs/heads/two']);
+  });
+
   it('a real git checkout -b produces one room.lane row with from and to', async () => {
     const g = world();
-    const r = rig();
+    const r = rig({ realClock: true });
     const a = await r.session(g.main);
     expect(r.service.watching).toBe(1);
     expect(lanes(r)).toEqual([]);

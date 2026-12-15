@@ -1890,7 +1890,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // step 11 (#loop-land): a land waits while a human session in the repo has a turn in flight
     humanTurns: () => supervisor.humanTurns(),
     // #repo-room (G-ROOM-08): a land waits `leased` under a foreign enforced git lease or a human-enforced path lease
-    landLeased: (repo, paths) => room.landGate(repo, paths),
+    landLeased: (repo, paths, approved) => room.landGate(repo, paths, approved),
     // TD-2026-10-23-268: a `network: on` check never reaches the kernel's own web transport
     // Aegis M1: every kernel listener (the web endpoint, every mod egress proxy) and the configured local-model
     // endpoints, read live at each check

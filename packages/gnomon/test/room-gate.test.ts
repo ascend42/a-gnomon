@@ -19,7 +19,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GitVerbs, type VerbSession } from '../src/kernel/git/kernel-verbs.js';
+import { mintHsid } from '@a-company/gnomon-contracts';
 import { ROOM_GATE_FAILED_LINE, bashResourceOf, hsidTail, pathHashOf, pathKey, roomGate } from '../src/kernel/room/index.js';
+import { writeForms } from '../src/kernel/supervisor/permission.js';
 import { PKG_ROOT } from './helpers.js';
 import { HAVE_GIT, MIN, git, gitWorld, serviceRig, stringsIn, type GitWorld, type ServiceRig } from './room-service-rig.js';
 
@@ -47,7 +49,7 @@ const of = (r: ServiceRig, kind: string): Array<Record<string, unknown>> => r.ro
 async function enforce(r: ServiceRig, leaseId: string): Promise<void> {
   for (const row of r.service.engine.enforce(leaseId, CONN).rows) await r.kernelRow(row.kind, row.payload, row.session);
 }
-const write = (hsid: string, file: string, landing = true): { hsid: string; tool: string; input: Json; landing: string | null } => ({ hsid, tool: 'Write', input: { file_path: file, content: 'x' }, landing: landing ? file : null });
+const write = (hsid: string, file: string, resolved = true): { hsid: string; tool: string; input: Json; paths: string[] | null } => ({ hsid, tool: 'Write', input: { file_path: file, content: 'x' }, paths: resolved ? [file] : null });
 /** The row an allowed write leaves (any allow route): the footprint's and the overlap's source. */
 const wrote = (r: ServiceRig, hsid: string, file: string): Promise<void> => r.kernelRow('approval.auto', { hsid, tool: 'Write', inputHash: H, modeRef: 'mode:auto-edits', path: file }, hsid);
 
@@ -102,11 +104,11 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-06: the permission gate over the fold', () =>
     const until = `${new Date(Date.parse(lease.expiresAt)).toISOString().slice(11, 16)} UTC`;
     const line = `Leased by session ${hsidTail(a)} until ${until}; the human enforced it.`;
     expect(r.service.gate(write(b, file))).toEqual({ deny: line });
-    // with no landing path from the auto-edits pass (manual mode, a gate-class path): the tool's own absolute path
+    // a caller that resolved nothing: the tool's own absolute path
     expect(r.service.gate(write(b, file, false))).toEqual({ deny: line });
     // every file tool, and a new file under the leased folder
-    for (const tool of ['Edit', 'MultiEdit']) expect(r.service.gate({ hsid: b, tool, input: { file_path: path.join(g.main, 'src', 'a', 'new.ts') }, landing: null })).toEqual({ deny: line });
-    expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { notebook_path: path.join(g.main, 'src', 'a', 'n.ipynb') }, landing: null })).toEqual({ deny: line });
+    for (const tool of ['Edit', 'MultiEdit']) expect(r.service.gate({ hsid: b, tool, input: { file_path: path.join(g.main, 'src', 'a', 'new.ts') }, paths: null })).toEqual({ deny: line });
+    expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { notebook_path: path.join(g.main, 'src', 'a', 'n.ipynb') }, paths: null })).toEqual({ deny: line });
     // outside the lease, the holder itself, and the same path in the worktree lane
     expect(r.service.gate(write(b, path.join(g.main, 'src', 'b.ts')))).toBeNull();
     expect(r.service.gate(write(a, file))).toBeNull();
@@ -160,15 +162,23 @@ describe.skipIf(!HAVE_GIT)('the gate\'s failure rule', () => {
     await enforce(r, lease.leaseId);
     (r.service.engine as { checkWrite: unknown }).checkWrite = broken;
     // a foreign human-enforced path lease is in force in B's lane: denied with the fixed line, wherever the path is
-    expect(r.service.gate(write(b, file))).toEqual({ deny: ROOM_GATE_FAILED_LINE });
-    expect(r.service.gate(write(b, path.join(g.main, 'src', 'b.ts')))).toEqual({ deny: ROOM_GATE_FAILED_LINE });
-    expect(ROOM_GATE_FAILED_LINE).toBe('Denied: Gnomon could not check the room, and a lease the human enforced is in force in this checkout. Nothing was written.');
+    expect(r.service.gate(write(b, file))).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    expect(r.service.gate(write(b, path.join(g.main, 'src', 'b.ts')))).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    expect(ROOM_GATE_FAILED_LINE).toMatch(/^Denied: the room check failed, and a lease the human enforced is in force in this checkout\./);
+    // the path placement failing is the same failed check, and a real deny never carries the mark
+    (r.service.engine as { checkWrite: unknown }).checkWrite = real;
+    const relOf = r.service.footprints.relOf.bind(r.service.footprints);
+    (r.service.footprints as { relOf: unknown }).relOf = broken;
+    expect(r.service.gate(write(b, file))).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    (r.service.footprints as { relOf: unknown }).relOf = relOf;
+    expect('failed' in r.service.gate(write(b, file))!).toBe(false);
+    (r.service.engine as { checkWrite: unknown }).checkWrite = broken;
     // the holder (its own lease is not foreign), another lane, and a tool that is not a file tool: fail open
     expect(r.service.gate(write(a, file))).toBeNull();
     expect(r.service.gate(write(w, path.join(g.side, 'src', 'a', 'x.ts')))).toBeNull();
     // a query that is no query at all is still answered
     expect(r.service.gate(null as never)).toBeNull();
-    expect(r.service.gate({ hsid: b, tool: 'Write', input: null, landing: 7 as never })).toBeNull();
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: null, paths: 7 as never })).toBeNull();
     // the throw wrote no row (no existing kind fits one)
     await r.service.idle();
     expect(r.rows().map((e) => e.kind).filter((k) => k === 'session.anomaly')).toEqual([]);
@@ -207,7 +217,83 @@ describe.skipIf(!HAVE_GIT)('the gate\'s failure rule', () => {
   });
 });
 
+describe.skipIf(!HAVE_GIT)('the lane a file is in, and every form of its path', () => {
+  it('a write into ANOTHER lane is judged against that lane\'s leases: main into a worktree, a worktree into main', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const w = await r.session(g.side);
+    // M stands in the main lane and may edit the worktree too (as a session whose folder holds a kernel worktree)
+    const m = mintHsid();
+    r.live.set(m, { working: false, pendingCards: 0, tainted: false });
+    await r.service.joined({ hsid: m, roots: [g.main], laneRoot: g.main, editRoots: [g.side, g.main], loop: false, resumed: false });
+    const inSide = path.join(g.side, 'src', 'a', 'x.ts');
+    const inMain = path.join(g.main, 'src', 'a', 'x.ts');
+    // W (the worktree lane) leases src/a/: M's write into the worktree meets it; M's write of the same path in main does not
+    const lw = granted(await r.call(w, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!;
+    expect(r.service.gate(write(m, inSide))).toEqual({ cardLine: `Room: session ${hsidTail(w)} holds an advisory lease on this file in a worktree.` });
+    expect(r.service.gate(write(m, inMain))).toBeNull();
+    // the allowed write leaves its overlap row and its footprint in the worktree lane
+    await wrote(r, m, inSide);
+    await r.service.idle();
+    expect(of(r, 'room.overlap').map((x) => [x.hsid, x.other, x.path, x.via])).toEqual([[m, w, 'src/a/x.ts', 'lease']]);
+    const w2 = await r.session(g.side);
+    await r.call(w, 'gnomon_lease_release', {});
+    expect(r.service.gate(write(w2, inSide))).toEqual({ cardLine: `Room: session ${hsidTail(m)} also changed this file in a worktree.` });
+    expect(r.service.gate(write(a, inMain))).toBeNull(); // M did not change the main checkout's file
+    // the human enforces W's lease: M is denied in the worktree, not in main
+    const lw2 = granted(await r.call(w, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!;
+    await enforce(r, lw2.leaseId);
+    expect(r.service.gate(write(m, inSide))!.deny).toMatch(new RegExp(`^Leased by session ${hsidTail(w)} until `));
+    expect(r.service.gate(write(m, inMain))).toBeNull();
+    // the reverse: A (main) holds a human-enforced lease; a worktree session writing INTO the main checkout is denied
+    const la = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'docs/' }] }))[0]!;
+    await enforce(r, la.leaseId);
+    expect(r.service.gate(write(w2, path.join(g.main, 'docs', 'n.md')))!.deny).toMatch(new RegExp(`^Leased by session ${hsidTail(a)} until `));
+    expect(r.service.gate(write(w2, path.join(g.side, 'docs', 'n.md')))).toBeNull();
+    void lw;
+  });
+
+  it('a relative path is resolved against the cwd, and the gate denies when any form is covered', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!;
+    await enforce(r, lease.leaseId);
+    // unresolved, a relative path says nothing; the supervisor's resolver gives the gate its forms
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'src/a/rel.ts' } })).toBeNull();
+    const forms = writeForms('Write', { file_path: 'src/a/rel.ts' }, g.main)!;
+    expect(forms).toContain(path.join(g.main, 'src', 'a', 'rel.ts'));
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'src/a/rel.ts' }, paths: forms })!.deny).toMatch(/^Leased by /);
+    expect(r.service.gate({ hsid: b, tool: 'Edit', input: { file_path: './src/../src/a/x.ts' }, paths: writeForms('Edit', { file_path: './src/../src/a/x.ts' }, g.main) })!.deny).toMatch(/^Leased by /);
+    expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { notebook_path: 'src/a/n.ipynb' }, paths: writeForms('NotebookEdit', { notebook_path: 'src/a/n.ipynb' }, g.main) })!.deny).toMatch(/^Leased by /);
+    expect(r.service.gate({ hsid: b, tool: 'MultiEdit', input: { file_path: 'src/b/ok.ts' }, paths: writeForms('MultiEdit', { file_path: 'src/b/ok.ts' }, g.main) })).toBeNull();
+    // two forms, one outside and one inside the lease: denied (the forms are data; no file is read here)
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'x' }, paths: [path.join(g.main, 'alias', 'x.ts'), path.join(g.main, 'src', 'a', 'x.ts')] })!.deny).toMatch(/^Leased by /);
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'x' }, paths: [path.join(g.main, 'src', 'a', 'out', 'x.ts'), path.join(g.main, 'docs', 'x.ts')] })!.deny).toMatch(/^Leased by /);
+    // not a file tool, or no path: no forms
+    expect([writeForms('Bash', { command: 'x' }, g.main), writeForms('Write', {}, g.main), writeForms('Write', null, g.main)]).toEqual([null, null, null]);
+  });
+});
+
 describe.skipIf(!HAVE_GIT)('G-ROOM-08: git verbs under a foreign enforced git lease', () => {
+  it('two shared git holders: the verb is refused while one holder\'s lease is truly in force, whichever is listed first', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const c = await r.session(g.main);
+    const b = await r.session(g.main);
+    const v = gitVerbs(r);
+    for (const h of [a, c]) expect(granted(await r.call(h, 'gnomon_lease', { targets: [{ resource: 'git' }], mode: 'shared' }))[0]!.state).toBe('enforced');
+    expect((await v.verbs.call('gnomon_git_push', {}, v.sess(b, g.main))).why).toBe('leased');
+    // the first holder goes manual: the second holder's lease still refuses, and names the second
+    r.live.set(a, { working: false, pendingCards: 0, tainted: false, manual: true });
+    const still = await v.verbs.call('gnomon_git_push', {}, v.sess(b, g.main));
+    expect(still.why).toBe('leased');
+    expect(still.text).toContain(`session ${hsidTail(c)} holds the git lease`);
+    // both unfit: nothing refuses
+    r.live.set(c, { working: false, pendingCards: 0, tainted: true });
+    expect((await v.verbs.call('gnomon_git_push', {}, v.sess(b, g.main))).why).not.toBe('leased');
+  });
+
   it('the verb is refused leased naming the holder; the holder is then held back; a resource ttl over 15 refuses', async () => {
     const r = rig();
     const a = await r.session(g.main);

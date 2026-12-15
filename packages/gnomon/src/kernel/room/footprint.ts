@@ -27,7 +27,7 @@
  * count is exact up to FOOTPRINT_TRACK_MAX distinct paths per participant and stays there past it (bounded memory).
  */
 import * as path from 'node:path';
-import { HSID_PATTERN, ROOM_CAPS, isRoomFilePath, validateKindPayload } from '@a-company/gnomon-contracts';
+import { HSID_PATTERN, ROOM_CAPS, isRoomFilePath, validateKindPayload, type RoomLane } from '@a-company/gnomon-contracts';
 import { FILE_WRITE_TOOL_SET } from '../supervisor/intake-sources.js';
 
 /** The rows a footprint is derived from (log.read kinds). */
@@ -44,9 +44,20 @@ export interface FootprintRow {
 export interface FootprintRoot {
   /** the root's realpath (what `approval.auto{path}` starts with and `file.written{root}` names) */
   root: string;
-  /** the root's own path relative to the checkout's top, '/'-separated; '' or absent when it is the top */
+  /** the root's own path relative to ITS checkout's top, '/'-separated; '' or absent when it is the top */
   prefix?: string;
+  /**
+   * The lane of the checkout the root is in. A session's roots are not all in the lane it stands in: a kernel worktree
+   * under its folder is another lane. Absent: the session's own lane (a caller that names no lanes).
+   */
+  lane?: RoomLane;
 }
+/** A path placed in a checkout: repo-relative (NFC), and the lane of that checkout when its root named one. */
+export interface PlacedPath {
+  rel: string;
+  lane?: RoomLane;
+}
+const laneTag = (lane: RoomLane | undefined): string => (lane === undefined ? '' : lane.kind === 'main' ? 'main' : `wt:${lane.name ?? ''}`);
 export interface Footprint {
   /** distinct paths written */
   n: number;
@@ -72,35 +83,43 @@ function join(prefix: string | undefined, rel: string): string {
  * kernel's row, or a path that cannot be placed under a root).
  */
 export function footprintPathOf(row: FootprintRow, o: { kernelPrincipal: string; roots: readonly FootprintRoot[]; platform?: string }): string | null {
+  return footprintPlaceOf(row, o)?.rel ?? null;
+}
+/** `footprintPathOf`, with the lane of the root the path was placed under. */
+export function footprintPlaceOf(row: FootprintRow, o: { kernelPrincipal: string; roots: readonly FootprintRoot[]; platform?: string }): PlacedPath | null {
   if (row.principal !== o.kernelPrincipal || !isObj(row.payload)) return null;
   if (!FOOTPRINT_KINDS.includes(row.kind)) return null;
   const p = row.payload;
   // file.written has a closed contract check; approval.auto has none (event.ts), so its three fields are checked here
   if (row.kind === 'file.written' ? validateKindPayload(row.kind, p).length > 0 : typeof p.hsid !== 'string' || !HSID_PATTERN.test(p.hsid)) return null;
   if (typeof p.tool !== 'string' || !FILE_WRITE_TOOL_SET.has(p.tool) || typeof p.path !== 'string') return null;
-  let rel: string | null = null;
+  let placed: PlacedPath | null = null;
   if (row.kind === 'file.written') {
     const at = typeof p.root === 'string' ? o.roots.find((r) => r.root === p.root) : o.roots.length === 1 ? o.roots[0] : undefined;
-    if (at) rel = join(at.prefix, p.path);
+    if (at) placed = { rel: join(at.prefix, p.path), ...(at.lane ? { lane: at.lane } : {}) };
   } else {
-    rel = relUnderRoots(p.path, o.roots, o.platform);
+    placed = relUnderRoots(p.path, o.roots, o.platform);
   }
-  if (rel === null) return null;
-  const nfc = rel.normalize('NFC');
-  return isRoomFilePath(nfc) ? nfc : null;
+  if (placed === null) return null;
+  const nfc = placed.rel.normalize('NFC');
+  return isRoomFilePath(nfc) ? { ...placed, rel: nfc } : null;
 }
 
-/** An absolute path placed under the first root that holds it, '/'-separated from the checkout's top; null: under none. Lexical: no file is read. */
-function relUnderRoots(abs: string, roots: readonly FootprintRoot[], platform?: string): string | null {
+/**
+ * An absolute path placed under the DEEPEST root that holds it (a worktree under a session's folder wins over the
+ * folder), '/'-separated from that root's checkout top; null: under none. Lexical: no file is read.
+ */
+export function relUnderRoots(abs: string, roots: readonly FootprintRoot[], platform?: string): PlacedPath | null {
   const darwin = (platform ?? process.platform) === 'darwin';
   // darwin: the landing path and the root may differ in case only (folded only when folding keeps the lengths)
   const fold = (x: string): string => (darwin && x.toLowerCase().length === x.length ? x.toLowerCase() : x);
+  let best: { r: FootprintRoot; base: string } | null = null;
   for (const r of roots) {
     const base = r.root.endsWith(path.sep) ? r.root : r.root + path.sep;
     if (!path.isAbsolute(abs) || !fold(abs).startsWith(fold(base))) continue;
-    return join(r.prefix, abs.slice(base.length).split(path.sep).join('/'));
+    if (best === null || base.length > best.base.length) best = { r, base };
   }
-  return null;
+  return best === null ? null : { rel: join(best.r.prefix, abs.slice(best.base.length).split(path.sep).join('/')), ...(best.r.lane ? { lane: best.r.lane } : {}) };
 }
 
 /** One participant's footprint, kept current row by row. */
@@ -115,9 +134,9 @@ export class FootprintFold {
     this.#platform = platform;
   }
 
-  /** A path the kernel saw written (repo-relative, as written). */
-  add(relPath: string): void {
-    const k = pathKey(relPath, this.#platform);
+  /** A path the kernel saw written (repo-relative, as written), in `lane` when its root named one. */
+  add(relPath: string, lane?: RoomLane): void {
+    const k = `${laneTag(lane)}\u0000${pathKey(relPath, this.#platform)}`;
     if (this.#paths.delete(k)) {
       this.#paths.set(k, relPath.normalize('NFC'));
       return;
@@ -136,9 +155,14 @@ export class FootprintFold {
     return { n: this.#n, paths: all.slice(-ROOM_CAPS.footprint).reverse() };
   }
 
-  /** Did this participant write `relPath` (compared through pathKey)? */
-  has(relPath: string): boolean {
-    return this.#paths.has(pathKey(relPath, this.#platform));
+  /** Did this participant write `relPath` (compared through pathKey)? With a lane: in that lane, or under a root that named none. */
+  has(relPath: string, lane?: RoomLane): boolean {
+    const k = pathKey(relPath, this.#platform);
+    if (lane === undefined) {
+      for (const key of this.#paths.keys()) if (key.slice(key.indexOf('\u0000') + 1) === k) return true;
+      return false;
+    }
+    return this.#paths.has(`${laneTag(lane)}\u0000${k}`) || this.#paths.has(`\u0000${k}`);
   }
 }
 
@@ -150,8 +174,8 @@ export function footprintOf(rows: Iterable<FootprintRow>, o: { kernelPrincipal: 
   const fold = new FootprintFold(o.platform);
   for (const row of rows) {
     if (!isObj(row.payload) || row.payload.hsid !== o.hsid) continue;
-    const p = footprintPathOf(row, o);
-    if (p !== null) fold.add(p);
+    const p = footprintPlaceOf(row, o);
+    if (p !== null) fold.add(p.rel, p.lane);
   }
   return fold.footprint;
 }
@@ -178,13 +202,13 @@ export class Footprints {
     this.#sessions.delete(hsid);
   }
 
-  /** One committed row; only a tracked session's own file-tool writes count. Returns the repo-relative path it added, or null. */
-  observe(row: FootprintRow): string | null {
+  /** One committed row; only a tracked session's own file-tool writes count. Returns the path it added and its lane, or null. */
+  observe(row: FootprintRow): PlacedPath | null {
     if (!isObj(row.payload) || typeof row.payload.hsid !== 'string') return null;
     const s = this.#sessions.get(row.payload.hsid);
     if (!s) return null;
-    const p = footprintPathOf(row, { kernelPrincipal: this.#kernelPrincipal, roots: s.roots, platform: this.#platform });
-    if (p !== null) s.fold.add(p);
+    const p = footprintPlaceOf(row, { kernelPrincipal: this.#kernelPrincipal, roots: s.roots, platform: this.#platform });
+    if (p !== null) s.fold.add(p.rel, p.lane);
     return p;
   }
 
@@ -192,20 +216,21 @@ export class Footprints {
    * Where an absolute path sits in the session's checkout (repo-relative, NFC), or null: not under one of its roots,
    * or not a room file path. Lexical over the roots named at join: no file is read (the permission gate calls this).
    */
-  relOf(hsid: string, abs: string): string | null {
+  relOf(hsid: string, abs: string, more: readonly FootprintRoot[] = []): PlacedPath | null {
     const s = this.#sessions.get(hsid);
     if (!s || typeof abs !== 'string') return null;
-    const rel = relUnderRoots(abs, s.roots, this.#platform);
-    if (rel === null) return null;
-    const nfc = rel.normalize('NFC');
-    return isRoomFilePath(nfc) ? nfc : null;
+    // `more`: the tops of the room's other lanes, so a path in a checkout the session did not join with is placed there
+    const placed = relUnderRoots(abs, [...s.roots, ...more], this.#platform);
+    if (placed === null) return null;
+    const nfc = placed.rel.normalize('NFC');
+    return isRoomFilePath(nfc) ? { ...placed, rel: nfc } : null;
   }
 
   of(hsid: string): Footprint {
     return this.#sessions.get(hsid)?.fold.footprint ?? { n: 0, paths: [] };
   }
 
-  has(hsid: string, relPath: string): boolean {
-    return this.#sessions.get(hsid)?.fold.has(relPath) ?? false;
+  has(hsid: string, relPath: string, lane?: RoomLane): boolean {
+    return this.#sessions.get(hsid)?.fold.has(relPath, lane) ?? false;
   }
 }

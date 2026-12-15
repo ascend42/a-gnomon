@@ -38,6 +38,25 @@ context:
     over such a holder and queue the same. A tainted holder's lease path
     is shown to other agents as a hash and a byte count.
   - >-
+    After Aegis's review of slice 11. The caller resolves the path
+    (supervisor/permission.ts writeForms: relative against the cwd, the
+    lexical form, realpathLoose, realpathFollow) and the gate denies when
+    ANY form is covered. Each form is placed under the deepest root that
+    holds it and judged in the lane of THAT root: every footprint root
+    carries the lane of its own checkout top, and the service remembers
+    the top of each lane of a room, so a write into another lane meets
+    that lane's leases; the footprint and room.overlap use the same lane
+    (LeaseCtx.footprintIn). A deny from a failed check carries failed:
+    true. gitGate and landGate judge every holder of a shared git lease.
+    landGate(repo, null) is the git lease alone (asked before the index
+    lock); approved skips the git lease and keeps the human-enforced path
+    leases. HEAD of a lane is read at most once per second
+    (HEAD_READ_MIN_GAP_MS); a trigger inside the gap is one read on the
+    timer's tick. NOT GATED: a local-model session's built-in write_file
+    and edit run inside the gnomon-local child with no kernel permission
+    request, so no kernel call site exists for them (spec §3.10 "What a
+    human-enforced lease does not stop").
+  - >-
     service.ts runs every operation on ONE kernel-wide promise chain: refresh
     the live inputs, call the engine, await the append of each row in order,
     answer. The fold changes only in observe, the daemon's log.onCommit

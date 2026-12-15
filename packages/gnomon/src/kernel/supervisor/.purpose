@@ -35,7 +35,11 @@ context:
     line spliced into a card that exists anyway, where the unreviewed-marks
     line is spliced. Nothing else in the permission path knows the room:
     room.overlap, the late-taint downgrade and the HEAD watchers reach it
-    through committed rows.
+    through committed rows. The supervisor resolves the write's path for
+    the gate in every run mode (permission.ts writeForms: relative against
+    the cwd, lexical and real forms); a deny whose check failed is logged
+    why room-lease-check-failed. local-session.ts has no gate: the local
+    child's write_file and edit make no kernel permission request.
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.

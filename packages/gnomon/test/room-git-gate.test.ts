@@ -7,6 +7,12 @@
  *     lands nothing; the holder is then held back; when the lease ends, the land goes through;
  *   - a landed path inside a path lease the HUMAN enforced waits the same way; an advisory path lease does not;
  *   - the wait's detail names the holder by its hsid tail or human-set name and never a path.
+ *   - the git lease is asked BEFORE the index lock is taken and a commit is made; the path leases where the paths
+ *     are known;
+ *   - a land the HUMAN approved (`how: 'approved'`) is not held back by an agent's git lease (RM4), and still waits
+ *     under a path lease the human enforced;
+ *   - symlinks (POSIX): a link to a leased folder (lexical outside, real inside) and a link out of one (lexical
+ *     inside, real outside) are both denied by the permission gate, through the supervisor's resolver.
  * The git verb half and the hold-back rules are in test/room-gate.test.ts (platform-neutral).
  */
 import { execFileSync } from 'node:child_process';
@@ -19,6 +25,7 @@ import { LoopLander, type LandJob } from '../src/kernel/loops/land.js';
 import { effectiveAutonomy } from '../src/kernel/loops/strictness-cap.js';
 import { removeTree } from '../src/kernel/manifest/index.js';
 import { hsidTail } from '../src/kernel/room/index.js';
+import { writeForms } from '../src/kernel/supervisor/permission.js';
 import { HAVE_GIT, MIN, serviceRig, type ServiceRig } from './room-service-rig.js';
 
 const tmps: string[] = [];
@@ -60,8 +67,9 @@ function parked(home: string, root: string, runId: string): LandJob {
     removeScratch(s);
   }
 }
-function lander(home: string, r: ServiceRig): { lander: LoopLander; rows: Array<{ kind: string; payload: Json }> } {
+function lander(home: string, r: ServiceRig): { lander: LoopLander; rows: Array<{ kind: string; payload: Json }>; steps: string[] } {
   const rows: Array<{ kind: string; payload: Json }> = [];
+  const steps: string[] = [];
   const l = new LoopLander({
     home, kernelPrincipal: 'p:abcdefgh/kernel',
     append: async (kind, payload) => void rows.push({ kind, payload }),
@@ -75,10 +83,11 @@ function lander(home: string, r: ServiceRig): { lander: LoopLander; rows: Array<
     effective: (e) => effectiveAutonomy({ autonomy: (e.compiled as { autonomy?: never })?.autonomy }, { level: 'L0', mode: 'auto-edits' }),
     isHeld: () => false,
     // the room, as lifecycle/daemon.ts wires it through loops/wire.ts and the runner
-    leased: (repoTop, paths) => r.service.landGate(repoTop, paths),
+    leased: (repoTop: string, paths: readonly string[] | null, approved: boolean) => r.service.landGate(repoTop, paths, approved),
+    step: (name: string) => void steps.push(name),
     timer: () => () => undefined,
   } as never);
-  return { lander: l, rows };
+  return { lander: l, rows, steps };
 }
 const waits = (rows: Array<{ kind: string; payload: Json }>): Json[] => rows.filter((x) => x.kind === 'loop.land.waiting').map((x) => x.payload);
 
@@ -92,9 +101,14 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-08: loop land under another session\'s lease 
     const job = parked(home, root, 'lr-git');
     const tip = git(root, 'rev-parse', 'HEAD').trim();
     expect(granted(await r.call(a, 'gnomon_lease', { targets: [{ resource: 'git' }], ttlMin: 2 }))[0]!.state).toBe('enforced');
-    const { lander: l, rows } = lander(home, r);
+    const { lander: l, rows, steps } = lander(home, r);
+    const objects = (): string => git(root, 'count-objects', '-v');
+    const before = objects();
     const out = await l.request(job);
     expect(out).toMatchObject({ landed: false, state: 'waiting', reason: 'leased' });
+    // asked before the lock: no step of the land ran, and no commit was made in the human's repo
+    expect(steps).toEqual([]);
+    expect(objects()).toBe(before);
     expect(waits(rows)).toEqual([{ loopId: 'fixer', runId: 'lr-git', reason: 'leased', detail: expect.stringMatching(new RegExp(`^session ${hsidTail(a)} holds the git lease on the main checkout until \\d\\d:\\d\\d UTC$`)) }]);
     // nothing landed: the ref, the file and the index lock are as they were
     expect(git(root, 'rev-parse', 'HEAD').trim()).toBe(tip);
@@ -137,5 +151,58 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-08: loop land under another session\'s lease 
     await r.service.left(a, 'exited');
     await l.nudge();
     expect(fs.readFileSync(path.join(root, 'src', 'a.ts'), 'utf8')).toBe("export const a = 'lr-path';\n");
+  });
+
+  it('a land the human approved is not held back by an agent\'s git lease, and still waits under a path lease the human enforced', async () => {
+    const root = repo();
+    const home = tmp('gnomon-roomland-home-');
+    const r = serviceRig();
+    rigs.push(r);
+    const a = await r.session(root);
+    expect(granted(await r.call(a, 'gnomon_lease', { targets: [{ resource: 'git' }], ttlMin: 15 }))[0]!.state).toBe('enforced');
+    // the same lease holds an automatic land back
+    expect(r.service.landGate(root, null, false)).toMatch(/holds the git lease/);
+    expect(r.service.landGate(root, null, true)).toBeNull();
+    const { lander: l, rows } = lander(home, r);
+    const approved = { ...parked(home, root, 'lr-ok'), how: 'approved', cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ' } as LandJob;
+    expect(await l.request(approved)).toMatchObject({ landed: true });
+    expect(waits(rows)).toEqual([]);
+    expect(fs.readFileSync(path.join(root, 'src', 'a.ts'), 'utf8')).toBe("export const a = 'lr-ok';\n");
+    // the human's own instruction still holds an approved land: a path lease the human enforced over a landed path
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/' }] }))[0]!;
+    for (const row of r.service.engine.enforce(lease.leaseId, CONN).rows) await r.kernelRow(row.kind, row.payload, row.session);
+    const again = { ...parked(home, root, 'lr-held'), how: 'approved', cardId: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ' } as LandJob;
+    expect(await l.request(again)).toMatchObject({ landed: false, state: 'waiting', reason: 'leased' });
+    expect(String(waits(rows)[0]!.detail)).toMatch(/^1 landed path is inside a lease of session [a-z0-9]{6} that the human enforced/);
+    expect(fs.readFileSync(path.join(root, 'src', 'a.ts'), 'utf8')).toBe("export const a = 'lr-ok';\n");
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('the permission gate and symlinks (the supervisor\'s resolver, real links)', () => {
+  it('a link to a leased folder and a link out of one are both denied; a link between unleased folders is not', async () => {
+    const root = repo();
+    const r = serviceRig();
+    rigs.push(r);
+    const a = await r.session(root);
+    const b = await r.session(root);
+    fs.mkdirSync(path.join(root, 'docs'));
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'alias')); // alias -> src (lexical outside, real inside)
+    fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'src', 'out')); // src/out -> docs (lexical inside, real outside)
+    fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'plain')); // plain -> docs (neither leased)
+    fs.symlinkSync(path.join(root, 'src', 'not-made-yet.ts'), path.join(root, 'dangling.ts')); // a dangling link into the lease
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/' }] }))[0]!;
+    const ask = (file: string, cwd = root): ReturnType<ServiceRig['service']['gate']> => r.service.gate({ hsid: b, tool: 'Write', input: { file_path: file }, paths: writeForms('Write', { file_path: file }, cwd) });
+    // advisory: a line, never a deny, by the real form too
+    expect(ask(path.join(root, 'alias', 'new.ts'))!.cardLine).toContain('advisory lease');
+    for (const row of r.service.engine.enforce(lease.leaseId, CONN).rows) await r.kernelRow(row.kind, row.payload, row.session);
+    const denied = /^Leased by session [a-z0-9]{6} until \d\d:\d\d UTC; the human enforced it\.$/;
+    expect(ask(path.join(root, 'alias', 'new.ts'))!.deny).toMatch(denied);
+    expect(ask('alias/a.ts')!.deny).toMatch(denied); // relative, through the link
+    expect(ask(path.join(root, 'src', 'out', 'n.md'))!.deny).toMatch(denied);
+    expect(ask(path.join(root, 'dangling.ts'))!.deny).toMatch(denied);
+    expect(ask(path.join(root, 'plain', 'n.md'))).toBeNull();
+    expect(ask(path.join(root, 'docs', 'n.md'))).toBeNull();
+    // the holder itself is never denied
+    expect(r.service.gate({ hsid: a, tool: 'Write', input: { file_path: 'alias/a.ts' }, paths: writeForms('Write', { file_path: 'alias/a.ts' }, root) })).toBeNull();
   });
 });

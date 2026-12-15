@@ -104,6 +104,12 @@ export interface LeaseCtx {
   cooldowns?: CooldownState;
   /** did this session's file tools write the path (footprint.ts `Footprints.has`)? */
   footprintHas?: (hsid: string, relPath: string) => boolean;
+  /**
+   * Lane-aware form (the service gives it): did this session's file tools write the path IN THIS LANE? A session can
+   * write a file of a lane it does not stand in (a kernel worktree under its folder), so with this set the footprint
+   * of every full-view participant is asked, whatever lane it stands in.
+   */
+  footprintIn?: (hsid: string, relPath: string, lane: RoomLane) => boolean;
 }
 
 const ms = (iso: string): number => Date.parse(iso);
@@ -691,7 +697,12 @@ export function checkWrite(s: RoomsState, q: { hsid: string; path: string; repoI
   // would carry its hsid and path. The deny above still holds for it.
   const askerView = room.participants.get(q.hsid)?.view;
   if (askerView !== undefined && askerView !== 'full') return { deny, overlaps: [] };
-  if (ctx.footprintHas) {
+  if (ctx.footprintIn) {
+    for (const part of room.participants.values()) {
+      if (part.hsid === q.hsid || part.view !== 'full' || notes.has(part.hsid)) continue;
+      if (ctx.footprintIn(part.hsid, q.path, lane)) notes.set(part.hsid, { other: part.hsid, via: 'footprint' });
+    }
+  } else if (ctx.footprintHas) {
     for (const part of room.participants.values()) {
       if (part.hsid === q.hsid || part.view !== 'full' || !sameLane(part.lane, lane) || notes.has(part.hsid)) continue;
       if (ctx.footprintHas(part.hsid, q.path)) notes.set(part.hsid, { other: part.hsid, via: 'footprint' });
@@ -709,6 +720,16 @@ export function checkResource(s: RoomsState, q: { hsid?: string; resource: strin
     if (competes(l, at.lane, { resource: q.resource }) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) return hitOf(at.room, l, ctx);
   }
   return null;
+}
+/** Every foreign lease on a resource that is in force for `hsid` on its lane (two shared holders give two). */
+export function checkResourceAll(s: RoomsState, q: { hsid?: string; resource: string; repoId?: string; lane?: RoomLane }, ctx: LeaseCtx): LeaseHit[] {
+  const at = placeOf(s, q);
+  if (!at) return [];
+  const out: LeaseHit[] = [];
+  for (const l of at.room.leases.values()) {
+    if (competes(l, at.lane, { resource: q.resource }) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) out.push(hitOf(at.room, l, ctx));
+  }
+  return out;
 }
 /** A git verb on the lane: the enforced foreign `git` lease that refuses it `leased`, or null. */
 export function checkGit(s: RoomsState, q: { hsid?: string; repoId?: string; lane?: RoomLane }, ctx: LeaseCtx): LeaseHit | null {
@@ -785,6 +806,8 @@ export interface RoomEngineOptions {
   footprintHas?: (hsid: string, relPath: string) => boolean;
   /** is the session tainted now? default: never */
   tainted?: (hsid: string) => boolean;
+  /** the lane-aware footprint read (LeaseCtx.footprintIn) */
+  footprintIn?: (hsid: string, relPath: string, lane: RoomLane) => boolean;
 }
 
 /**
@@ -818,6 +841,7 @@ export class RoomEngine {
       ...(this.#o.platform !== undefined ? { platform: this.#o.platform } : {}),
       ...(this.#o.mintLeaseId ? { mintLeaseId: this.#o.mintLeaseId } : {}),
       ...(this.#o.footprintHas ? { footprintHas: this.#o.footprintHas } : {}),
+      ...(this.#o.footprintIn ? { footprintIn: this.#o.footprintIn } : {}),
     };
   }
   #tainted(hsid: string): boolean {
@@ -909,6 +933,10 @@ export class RoomEngine {
   /* what blocks */
   checkWrite(q: { hsid: string; path: string; repoId?: string; lane?: RoomLane }): WriteCheck {
     return checkWrite(this.state, q, this.#ctx());
+  }
+  /** every foreign `git` lease in force on the lane */
+  gitHits(q: { hsid?: string; repoId?: string; lane?: RoomLane }): LeaseHit[] {
+    return checkResourceAll(this.state, { ...q, resource: 'git' }, this.#ctx());
   }
   checkGit(q: { hsid?: string; repoId?: string; lane?: RoomLane }): LeaseHit | null {
     return checkGit(this.state, q, this.#ctx());

@@ -47,7 +47,7 @@
  *   - `gate` (the supervisor's ONE call per permission request, ahead of every allow route): gate.ts over the fold. It
  *     refreshes nothing, awaits nothing, queues nothing and reads no file. IF THE GATE THROWS: when the asker's lane
  *     holds a path lease of another participant that the human enforced (a flag kept current at each folded row), a
- *     file tool is denied with ROOM_GATE_FAILED_LINE and no card; otherwise the answer is null and the request goes on
+ *     file tool is denied with ROOM_GATE_FAILED_LINE and `failed: true` (the supervisor logs it apart) and no card; otherwise the answer is null and the request goes on
  *     as if there were no room. No row is written for a throw: no existing kind or anomaly reason fits one.
  *   - `gitGate` (git/kernel-verbs.ts, through its injected `leased`): the refusal line of a git verb under a foreign
  *     enforced `git` lease on the caller's lane; the holder is then held back (`noteBlocked`).
@@ -75,11 +75,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { HSID_PATTERN, ROOM_CAPS, isPlainObject, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
 import { ROOM_FOLD_KINDS, leaseById, leasesOf, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
-import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot } from './footprint.js';
-import { roomPlaceOf, type RoomPlace } from './identity.js';
+import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot, type PlacedPath } from './footprint.js';
+import { laneOfRoot, roomPlaceOf, type RoomPlace } from './identity.js';
 import { isGateWriteTool, roomGate, type GateAnswer, type GateQuery, type GateReads } from './gate.js';
 import { createLaneRate, laneBaseline, laneFlush, laneForget, laneKey, laneMoved, laneNextDeadline, laneRateObserve, readHead, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
-import { RoomEngine, leaseStale, type TakeAnswer } from './leases.js';
+import { RoomEngine, leaseStale, type LeaseHit, type TakeAnswer } from './leases.js';
 import { ROOM_GATE_FAILED_LINE, gitLeasedLine, landLeasedLine, type NameOf, type NoRoomWhy, type RoomNotice } from './lines.js';
 
 /** What the supervisor knows of a live session that no row carries. */
@@ -235,7 +235,15 @@ interface LaneWatch {
   handle: RoomWatchHandle | null;
   /** a read of HEAD is already queued for this lane */
   queued: boolean;
+  /** the kernel time of the lane's last read of HEAD; null: none yet */
+  lastReadAt: number | null;
+  /** a trigger arrived inside the read gap: the kernel time the one read that stands for it is due; null: none waits */
+  due: number | null;
 }
+/** HEAD of one lane is read at most once per this long; triggers between are one later read. */
+export const HEAD_READ_MIN_GAP_MS = 1_000;
+/** Lane tops remembered per room (a room has at most 64 participants). */
+const TOPS_PER_ROOM = 128;
 
 export class RoomService {
   readonly engine: RoomEngine;
@@ -250,6 +258,8 @@ export class RoomService {
   readonly #noRoom = new Map<string, NoRoomWhy>();
   /** hsid → the footprint roots its next `room.joined` row starts tracking under */
   readonly #joining = new Map<string, FootprintRoot[]>();
+  /** repoId → the checkout top of each lane a session joined from or holds a root in (the gate places a path of another lane under it) */
+  readonly #tops = new Map<string, FootprintRoot[]>();
   /** repoId → its newest notices that are not refusals, oldest first */
   readonly #notices = new Map<string, RoomNotice[]>();
   /** repoId → its newest refusal notices (kept apart, so neither kind pushes the other out) */
@@ -283,6 +293,7 @@ export class RoomService {
       ...(o.platform !== undefined ? { platform: o.platform } : {}),
       ...(o.mintLeaseId ? { mintLeaseId: o.mintLeaseId } : {}),
       footprintHas: (hsid, rel) => this.footprints.has(hsid, rel),
+      footprintIn: (hsid, rel, lane) => this.footprints.has(hsid, rel, lane),
       tainted: (hsid) => this.#tainted(hsid),
     });
     const engine = this.engine;
@@ -292,7 +303,7 @@ export class RoomService {
       },
       checkWrite: (q) => this.engine.checkWrite(q),
       resourceLeases: (q) => this.engine.resourceLeases(q),
-      relOf: (hsid, abs) => this.footprints.relOf(hsid, abs),
+      relOf: (hsid, abs) => this.footprints.relOf(hsid, abs, this.#tops.get(roomOfSession(this.engine.state, hsid)?.room.repoId ?? '') ?? []),
       foreignEnforced: (hsid) => this.#foreignEnforced(hsid),
       nameOf: (hsid) => this.#o.nameOf?.(hsid),
     };
@@ -441,21 +452,23 @@ export class RoomService {
       if (hsid === null || !roomOfSession(this.engine.state, hsid)) return;
       this.engine.noteActivity(hsid, this.#now());
       if (!footprint) return;
-      const rel = this.footprints.observe(e);
-      if (rel !== null) this.#overlap(hsid, rel);
+      const placed = this.footprints.observe(e);
+      if (placed !== null) this.#overlap(hsid, placed);
     } catch {
       /* a row this listener cannot read changes nothing */
     }
   }
 
   /** A participant's allowed write landed on `rel`: when another participant leased or changed it, queue the `room.overlap` rows. */
-  #overlap(hsid: string, rel: string): void {
-    if (this.#closed || this.engine.checkWrite({ hsid, path: rel }).overlaps.length === 0) return;
+  #overlap(hsid: string, placed: PlacedPath): void {
+    // judged in the lane the file is in (the lane of the root it was placed under), as the gate judged it
+    const q = { hsid, path: placed.rel, ...(placed.lane ? { lane: placed.lane } : {}) };
+    if (this.#closed || this.engine.checkWrite(q).overlaps.length === 0) return;
     void this.#enqueue(async () => {
       if (this.#closed) return;
       // read again inside the queue: the caps of overlapRows are counted from the rows folded so far
-      const c = this.engine.checkWrite({ hsid, path: rel });
-      await this.#commit(this.engine.overlapRows({ hsid, path: rel, overlaps: c.overlaps }));
+      const c = this.engine.checkWrite(q);
+      await this.#commit(this.engine.overlapRows({ hsid, path: placed.rel, overlaps: c.overlaps }));
     }).catch(() => undefined);
   }
   /** A holder that is tainted or manual keeps no kernel-enforced lease: each is released and taken again advisory (queued). */
@@ -535,6 +548,7 @@ export class RoomService {
     if (repoId !== undefined && !this.engine.state.rooms.has(repoId)) {
       this.#notices.delete(repoId);
       this.#refusals.delete(repoId);
+      this.#tops.delete(repoId);
       laneForget(this.#rate, repoId);
     }
     return true;
@@ -594,6 +608,8 @@ export class RoomService {
     let next = a === null ? b : b === null ? a : Math.min(a, b);
     // an owed release is retried even when no lease deadline is near
     if (this.#owed.size) next = next === null ? Math.max(now, this.#retryAt) : Math.min(next, Math.max(now, this.#retryAt));
+    // a HEAD read that waits out the read gap
+    for (const w of this.#watches.values()) if (w.due !== null) next = next === null ? w.due : Math.min(next, w.due);
     if (next === null) return;
     const wait = Math.min(TIMER_MAX_MS, Math.max(0, Math.max(next, this.#retryAt) - now));
     this.#timer = setTimeout(() => {
@@ -626,6 +642,8 @@ export class RoomService {
         const due = this.engine.expire(now).filter((r) => !owed.some((o) => o.payload.leaseId === r.payload.leaseId));
         await this.#commit([...owed, ...due, ...laneFlush(this.#rate, now)]);
         this.#retryAt = 0;
+        // the HEAD reads whose gap is over
+        for (const w of [...this.#watches.values()]) if (w.due !== null && w.due <= now) await this.#headRead(w);
       } catch {
         this.#retryAt = now + TIMER_RETRY_MS;
       }
@@ -669,7 +687,7 @@ export class RoomService {
     if (prev !== undefined) this.#unwatch(hsid);
     let w = this.#watches.get(key);
     if (!w) {
-      const made: LaneWatch = { repoId: place.repoId, lane: { ...place.lane }, headPath: place.headPath, refs: new Set(), handle: null, queued: false };
+      const made: LaneWatch = { repoId: place.repoId, lane: { ...place.lane }, headPath: place.headPath, refs: new Set(), handle: null, queued: false, lastReadAt: null, due: null };
       const onError = (): void => this.#shut(made); // the session carries on; the read at each tool call remains
       try {
         made.handle = (this.#o.watchDir ?? watchDirDefault)(path.dirname(place.headPath), (file) => (file === null || HEAD_ENTRIES.includes(file) ? this.#headTrigger(made) : undefined), onError);
@@ -696,7 +714,14 @@ export class RoomService {
   }
   /** A watch event: queue ONE read of the lane's HEAD (events that arrive before it runs are that same read). */
   #headTrigger(w: LaneWatch): void {
-    if (this.#closed || w.queued) return;
+    if (this.#closed || w.queued || w.due !== null) return;
+    const wait = this.#headWait(w);
+    if (wait !== null) {
+      // inside the read gap: this trigger and every later one are the ONE read the timer makes when the gap is over
+      w.due = wait;
+      this.#arm();
+      return;
+    }
     w.queued = true;
     void this.#enqueue(async () => {
       w.queued = false;
@@ -706,15 +731,24 @@ export class RoomService {
   /** Read the lane's HEAD with the bounded reader and apply the lane rate rule (inside the queue). */
   async #headRead(w: LaneWatch | undefined): Promise<void> {
     if (!w || this.#closed || w.refs.size === 0) return;
+    w.due = null;
+    w.lastReadAt = this.#now();
     const move = laneMoved(this.#rate, { repoId: w.repoId, lane: w.lane, read: readHead(w.headPath), now: this.#now() });
     if (move.row) await this.#commit([move.row]);
     else if (move.dueAt !== null) this.#arm();
+  }
+  /** When the lane's next read of HEAD may run, or null: now (at most one read per lane per HEAD_READ_MIN_GAP_MS). */
+  #headWait(w: LaneWatch): number | null {
+    const now = this.#now();
+    return w.lastReadAt !== null && now >= w.lastReadAt && now - w.lastReadAt < HEAD_READ_MIN_GAP_MS ? w.lastReadAt + HEAD_READ_MIN_GAP_MS : null;
   }
   /** The caller's lane, read at a tool call (the fallback where a directory watch misses a rename). Never throws. */
   async #headOf(hsid: string): Promise<void> {
     try {
       const key = this.#watchOf.get(hsid);
-      if (key !== undefined) await this.#headRead(this.#watches.get(key));
+      const w = key !== undefined ? this.#watches.get(key) : undefined;
+      // the same read gap as a watch event: a call inside it reads nothing
+      if (w && this.#headWait(w) === null) await this.#headRead(w);
     } catch {
       /* a lane row that could not be written changes no tool answer */
     }
@@ -737,8 +771,18 @@ export class RoomService {
       } catch {
         closed = false;
       }
-      return closed ? { deny: ROOM_GATE_FAILED_LINE } : null;
+      return closed ? { deny: ROOM_GATE_FAILED_LINE, failed: true } : null;
     }
+  }
+
+  /** The hits whose holder may hold a kernel-enforced lease now; a tainted or manual holder's is passed over and downgraded. */
+  #fitHits(hits: readonly LeaseHit[]): LeaseHit[] {
+    const out: LeaseHit[] = [];
+    for (const h of hits) {
+      if (this.#advisoryOnly(h.holder)) this.#downgrade(h.holder);
+      else out.push(h);
+    }
+    return out;
   }
 
   /**
@@ -750,13 +794,11 @@ export class RoomService {
       const at = roomOfSession(this.engine.state, hsid);
       if (!at) return null;
       this.#refresh(at.room);
-      const hit = this.engine.checkGit({ hsid });
+      // every holder is judged (two shared holders): the verb is refused only when some holder's lease is truly in force
+      const hits = this.#fitHits(this.engine.gitHits({ hsid }));
+      const hit = hits[0];
       if (!hit) return null;
-      if (this.#advisoryOnly(hit.holder)) {
-        this.#downgrade(hit.holder);
-        return null;
-      }
-      this.engine.noteBlocked(hit.leaseId);
+      for (const h of hits) this.engine.noteBlocked(h.leaseId);
       return gitLeasedLine(hit.holder, hit.expiresAt, at.participant.lane, this.#gateReads.nameOf);
     } catch {
       return null;
@@ -764,23 +806,24 @@ export class RoomService {
   }
 
   /**
-   * A loop is about to land `paths` (repo-relative) into the checkout whose top is `repo`: the detail of
-   * `loop.land.waiting{reason:'leased'}`, or null. A wait starts the hold-back of each lease that caused it.
+   * A loop is about to land into the checkout whose top is `repo`: the detail of `loop.land.waiting{reason:'leased'}`,
+   * or null. `paths` null: the `git` lease alone (asked before the land takes the index lock); an array: the landed
+   * paths (repo-relative) against the path leases the human enforced, and the `git` lease again. `approved`: the HUMAN
+   * approved this land, so an agent's `git` lease does not hold it back (RM4: a lease never undoes a human act); a
+   * path lease the human enforced still does, being the human's own instruction. A wait starts the hold-back of each
+   * lease that caused it.
    */
-  landGate(repo: string, paths: readonly string[]): string | null {
+  landGate(repo: string, paths: readonly string[] | null, approved = false): string | null {
     try {
       const place = this.#place([repo], repo);
       const room = place ? this.engine.state.rooms.get(place.repoId) : undefined;
       if (!place || !room) return null;
       this.#refresh(room);
-      const c = this.engine.checkLand({ repoId: place.repoId, lane: place.lane, paths });
-      let git = c.git;
-      if (git && this.#advisoryOnly(git.holder)) {
-        this.#downgrade(git.holder);
-        git = null;
-      }
+      const c = this.engine.checkLand({ repoId: place.repoId, lane: place.lane, paths: paths ?? [] });
+      const gits = approved ? [] : this.#fitHits(this.engine.gitHits({ repoId: place.repoId, lane: place.lane }));
+      const git = gits[0] ?? null;
       if (!git && c.paths.length === 0) return null;
-      if (git) this.engine.noteBlocked(git.leaseId);
+      for (const h of gits) this.engine.noteBlocked(h.leaseId);
       for (const id of new Set(c.paths.map((x) => x.lease.leaseId))) this.engine.noteBlocked(id);
       const first = c.paths[0];
       return landLeasedLine({ ...(git ? { git: { holder: git.holder, expiresAt: git.expiresAt } } : {}), paths: c.paths.length, ...(first ? { pathHolder: first.lease.holder } : {}), lane: place.lane }, this.#gateReads.nameOf);
@@ -803,17 +846,36 @@ export class RoomService {
     }
   }
   /** Each edit root that lies in the lane's checkout, in both its written and its real form, with where it sits under the top. */
-  #footRoots(place: RoomPlace, editRoots: readonly string[]): FootprintRoot[] {
+  #footRoots(place: RoomPlace, editRoots: readonly string[], roots: readonly string[] = []): FootprintRoot[] {
     const out: FootprintRoot[] = [];
     for (const r of editRoots) {
       const real = realOr(r);
       if (real === null) continue;
-      const rel = path.relative(place.top, real);
+      // the root's OWN checkout: a kernel worktree under the session's folder is another lane of the same repository
+      let own: { top: string; lane: RoomLane } | null = null;
+      try {
+        const at = laneOfRoot(real, [...roots, real]);
+        if (at !== null && at.commonDir === place.commonDir) own = { top: at.top, lane: at.lane };
+      } catch {
+        own = null;
+      }
+      own ??= { top: place.top, lane: place.lane };
+      const rel = path.relative(own.top, real);
       if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const prefix = rel.split(path.sep).join('/');
-      for (const root of new Set([real, path.resolve(r)])) if (!out.some((x) => x.root === root)) out.push({ root, prefix });
+      for (const root of new Set([real, path.resolve(r)])) if (!out.some((x) => x.root === root)) out.push({ root, prefix, lane: { ...own.lane } });
+      this.#keepTop(place.repoId, own.top, own.lane);
     }
+    this.#keepTop(place.repoId, place.top, place.lane);
     return out;
+  }
+  /** Remember a lane's checkout top for its room (bounded; dropped when the room empties). */
+  #keepTop(repoId: string, top: string, lane: RoomLane): void {
+    const list = this.#tops.get(repoId) ?? [];
+    if (list.some((t) => t.root === top)) return;
+    list.push({ root: top, prefix: '', lane: { ...lane } });
+    while (list.length > TOPS_PER_ROOM) list.shift();
+    this.#tops.set(repoId, list);
   }
 
   /** The session is live: it joins the room of its roots. Roots with no verified git common dir: no room, no row. */
@@ -833,7 +895,7 @@ export class RoomService {
         this.#noRoom.set(m.hsid, out.answer.refused === 'room-full' ? 'room-full' : 'no-repo');
         return;
       }
-      this.#joining.set(m.hsid, this.#footRoots(place, m.editRoots));
+      this.#joining.set(m.hsid, this.#footRoots(place, m.editRoots, m.roots));
       laneBaseline(this.#rate, place.repoId, place.lane, place.head);
       try {
         await this.#commit(out.rows);

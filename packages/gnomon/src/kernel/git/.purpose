@@ -19,8 +19,10 @@ context:
     git lease on the caller's lane, and the verb is refused with
     git.verb{phase:'refused', why:'leased'} and that line (no card). A
     function that throws refuses nothing. land.ts asks
-    LandCommitInput.leased(paths) once, where the landed paths are known
-    and before the loop.landed row: a line makes the land a waitable
+    LandCommitInput.leased twice: with null beside humanBusy, before the
+    index lock and before a commit is made (the git lease), and with the
+    landed paths where they are known and before the loop.landed row (a
+    path lease the human enforced): a line makes the land a waitable
     refusal with reason leased (the index lock it took is released on the
     way out, nothing was written). The daemon wires both to
     room/service.ts gitGate and landGate, which also start the holder's

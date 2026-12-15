@@ -8,9 +8,11 @@
  *     kernel line and NO card is raised, through every allow route: auto-edits, a standing Always rule, and the
  *     card of `ask` mode (which is never raised); the holder itself is not denied; a card that exists anyway
  *     carries the room's one line;
- *   - G-ROOM-13: session B runs a fixed series of edits and commands; session A runs every lease tool call it can.
- *     B's raised cards and denied requests are IDENTICAL to the run where A does nothing. Only when the human
- *     enforces one of A's leases does B get one more deny, and still no extra card.
+ *   - G-ROOM-13: session B runs a fixed series of edits, Bash commands and one kernel git verb; session A runs every
+ *     lease tool call it can. B's raised cards and the outcome of every one of its file-tool and Bash permission
+ *     requests are IDENTICAL to the run where A does nothing. The one boundary: B's kernel git verb is refused
+ *     `leased` under A's enforced `git` lease (G-ROOM-08), with no card. Only when the human enforces one of A's
+ *     leases does B get one more deny, and still no extra card.
  */
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
@@ -23,7 +25,8 @@ import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
-import { ROOM_FOLD_KINDS, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
+import { GitVerbs } from '../src/kernel/git/kernel-verbs.js';
+import { ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
@@ -96,6 +99,8 @@ function kernel(rows: Row[]) {
       return rule.on ? { ruleId: 'rule:01HZZZZZZZZZZZZZZZZZZZZZZZ' } : null;
     },
     room: service, roomVerbs: verbs,
+    // the kernel git verbs, asking the room as the daemon wires them
+    gitVerbs: new GitVerbs({ log, broker, gnomonHome: w.home, userHome: () => w.userHome, leased: (h) => service.gitGate(h) }),
   } as never);
   live.push(() => children.stopAll('test-end'));
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', approveMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
@@ -233,7 +238,7 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(k.raised).toHaveLength(cards);
     expect(k.broker.cards().filter((c) => c.state === 'pending')).toEqual([]);
     // manual mode with an approved plan has no auto-edits pass at all: the tool's own path is judged
-    expect(k.service.gate({ hsid: b.hsid, tool: 'Write', input: { file_path: f('src', 'a', 'x.ts') }, landing: null })!.deny).toMatch(denyLine);
+    expect(k.service.gate({ hsid: b.hsid, tool: 'Write', input: { file_path: f('src', 'a', 'x.ts') }, paths: null })!.deny).toMatch(denyLine);
     k.modes.set(b.hsid, 'auto-edits');
     for (const n of ['three', 'four', 'six']) expect(fs.existsSync(f('src', 'a', `${n}.ts`))).toBe(false);
     expect(injects()).toHaveLength(3);
@@ -241,6 +246,48 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(of(rows, 'approval.auto', b.hsid).filter((x) => String(x.payload.path ?? '').includes(`${path.sep}src${path.sep}a${path.sep}`)).map((x) => path.basename(String(x.payload.path)))).toEqual(['one.ts']);
     await k.service.idle();
     expect(roomKind(rows, 'room.overlap').map((x) => x.payload.path)).toEqual(['src/a/one.ts', 'src/a/two.ts']);
+    // every form of the path, through the real permission path: a relative path, a link to the leased folder, and
+    // the other file tools
+    fs.symlinkSync(f('src', 'a'), f('alias'));
+    const cardsNow = k.raised.length;
+    await turn(k, rows, b.hsid, [
+      { request: { id: 'b-rel', toolUseId: 'toolu_brel', tool: 'Write', input: { file_path: 'src/a/rel.ts', content: 'x' } } },
+      writeStep('b-link', f('alias', 'link.ts')),
+      { request: { id: 'b-multi', toolUseId: 'toolu_bmulti', tool: 'MultiEdit', input: { file_path: f('src', 'a', 'x.ts'), edits: [{ old_string: 'x', new_string: 'y' }] } } },
+      { request: { id: 'b-nb', toolUseId: 'toolu_bnb', tool: 'NotebookEdit', input: { notebook_path: f('src', 'a', 'n.ipynb'), new_source: '1' } } },
+    ]);
+    for (const id of ['b-rel', 'b-link', 'b-multi', 'b-nb']) {
+      expect(perm(id), id).toMatchObject({ behavior: 'deny' });
+      expect(String(perm(id)!.message), id).toMatch(denyLine);
+    }
+    expect(k.raised).toHaveLength(cardsNow);
+    expect(fs.existsSync(f('src', 'a', 'link.ts'))).toBe(false);
+    expect(injects()).toHaveLength(7);
+    // manual mode with an approved plan (no auto-edits pass exists there): the write would be a card; it is denied
+    // with no card, and a write outside the lease still gets its card
+    k.modes.set(b.hsid, 'manual');
+    await turn(k, rows, b.hsid, [{ request: { id: 'b-plan', toolUseId: 'toolu_bplan', tool: 'ExitPlanMode', input: { plan: 'edit src/a' } } }], decideCards(k, b.hsid, 'approve-plan', 1));
+    expect(perm('b-plan')).toMatchObject({ behavior: 'allow' });
+    const cardsManual = k.raised.length;
+    await turn(k, rows, b.hsid, [writeStep('b-man', f('src', 'a', 'man.ts')), writeStep('b-man-ok', f('docs', 'man.md'))], decideCards(k, b.hsid, 'allow', 1));
+    expect(perm('b-man')).toMatchObject({ behavior: 'deny' });
+    expect(String(perm('b-man')!.message)).toMatch(denyLine);
+    expect(perm('b-man-ok')).toMatchObject({ behavior: 'allow' });
+    expect(k.raised).toHaveLength(cardsManual + 1);
+    expect(k.raised.at(-1)!.tool).toBe('Write');
+    k.modes.set(b.hsid, 'auto-edits');
+    // a check that fails under a human-enforced lease: denied with its own line and its own `why`, no card
+    const checkWrite = k.service.engine.checkWrite.bind(k.service.engine);
+    (k.service.engine as { checkWrite: unknown }).checkWrite = (): never => {
+      throw new Error('fault injection');
+    };
+    await turn(k, rows, b.hsid, [writeStep('b-fail', f('src', 'b', 'fail.ts'))]);
+    (k.service.engine as { checkWrite: unknown }).checkWrite = checkWrite;
+    expect(perm('b-fail')).toMatchObject({ behavior: 'deny' });
+    expect(String(perm('b-fail')!.message)).toBe(ROOM_GATE_FAILED_LINE);
+    expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'room-lease-check-failed')).toHaveLength(1);
+    expect(injects()).toHaveLength(8);
+    expect(k.raised).toHaveLength(cardsManual + 1);
     // the holder itself is not denied, and B outside the lease is not denied
     await turn(k, rows, a.hsid, [writeStep('a-own', f('src', 'a', 'mine.ts'))]);
     expect(perm('a-own')).toMatchObject({ behavior: 'allow' });
@@ -248,9 +295,9 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(perm('b-7')).toMatchObject({ behavior: 'allow' });
   }, 120_000);
 
-  it('G-ROOM-13: no sequence of room tool calls by A changes B\'s count of cards or denied requests', async () => {
+  it('G-ROOM-13: no sequence of room tool calls by A changes B\'s card count or the outcome of its file-tool requests; its git verb is refused leased (G-ROOM-08)', async () => {
     /** One run: B's fixed series; `churn` has A run every lease tool call it can before it and between its halves. */
-    const run = async (churn: boolean): Promise<{ cards: number; denies: number; allows: number; k: K; rows: Row[]; a: string; b: string; leaseOf: (path: string) => string }> => {
+    const run = async (churn: boolean): Promise<{ cards: number; denies: number; allows: number; outcome: string[]; verbs: string[]; verbPerms: string[]; k: K; rows: Row[]; a: string; b: string; leaseOf: (path: string) => string }> => {
       w = sessionWorld();
       worlds.push(w);
       repoAt(w.cwd);
@@ -289,6 +336,8 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
           writeStep(`b${n}-4`, f('package.json')),
           bashStep(`b${n}-5`, 'npm install left-pad'),
           bashStep(`b${n}-6`, 'git commit -m wip'),
+          // a KERNEL git verb: its permission passes as a kernel verb either way; whether it RUNS is G-ROOM-08's
+          ...callSteps(`b${n}-verb`, 'gnomon_git_init', {}),
         ], decideCards(k, b.hsid, 'deny', 3));
       };
       await aChurn(1);
@@ -301,6 +350,11 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
         cards: k.raised.filter((c) => c.hsid === b.hsid).length,
         denies: answers.filter((t) => t.behavior === 'deny').length,
         allows: answers.filter((t) => t.behavior === 'allow').length,
+        // each file-tool and Bash request, by id, and how it was answered
+        outcome: answers.map((t) => `${String(t.id)}:${String(t.behavior)}`).sort(),
+        // B's kernel git verb: why each call was refused, and how its permission request was answered
+        verbs: rows.filter((x) => x.kind === 'git.verb' && x.payload.hsid === b.hsid && x.payload.phase === 'refused').map((x) => String(x.payload.why)),
+        verbPerms: trace(w).filter((t) => t.t === 'perm-answer' && /^perm-b\d-verb$/.test(String(t.id))).map((t) => String(t.behavior)),
         k, rows, a: a.hsid, b: b.hsid,
         leaseOf: (p) => leases.get(p)!,
       };
@@ -314,6 +368,17 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     // and B's world is the same: the same cards, the same denies, the same allows
     expect({ cards: quiet.cards, denies: quiet.denies, allows: quiet.allows }).toEqual({ cards: 6, denies: 6, allows: 6 });
     expect({ cards: busy.cards, denies: busy.denies, allows: busy.allows }).toEqual({ cards: quiet.cards, denies: quiet.denies, allows: quiet.allows });
+    expect(busy.outcome).toEqual(quiet.outcome);
+    // THE BOUNDARY (G-ROOM-08): B's kernel git verb passes its permission in both runs and raises no card in either;
+    // under A's enforced git lease it is refused `leased`, where alone it was refused for its own reason
+    expect(quiet.verbPerms).toEqual(['allow', 'allow']);
+    expect(busy.verbPerms).toEqual(['allow', 'allow']);
+    expect(quiet.verbs).toHaveLength(2);
+    expect(quiet.verbs).not.toContain('leased');
+    // ...and that boundary is itself bounded: the refusal held A back, so its second round could not take git again
+    // (the hold-back), and B's second verb ran into its own reason, as in the quiet run
+    expect(busy.verbs).toEqual(['leased', quiet.verbs[1]]);
+    expect(roomKind(busy.rows, 'lease.refused').some((x) => x.payload.holder === busy.a && x.payload.why === 'cooldown')).toBe(true);
     // no agent call produced a deny of the room's own
     expect(of(busy.rows, 'session.inject', busy.b).filter((x) => x.payload.why === 'room-lease')).toEqual([]);
     // the cards that existed anyway carry the room's line in the busy run only
@@ -322,7 +387,8 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(roomLines(busy)).toBeGreaterThan(0);
 
     // ONLY the human's enforce gives B a deny, and still not one more card
-    await busy.k.enforce(busy.leaseOf('src/'));
+    await turn(busy.k, busy.rows, busy.a, callSteps('a-final', 'gnomon_lease', { targets: [{ path: 'src/' }] }));
+    await busy.k.enforce((mcpJson('a-final').granted as Array<{ leaseId: string }>)[0]!.leaseId);
     const cards = busy.k.raised.length;
     await turn(busy.k, busy.rows, busy.b, [writeStep('b9-1', path.join(w.cwd, 'src', 'a', 'late.ts')), writeStep('b9-2', path.join(w.cwd, 'docs', 'late.md'))]);
     expect(perm('b9-1')).toMatchObject({ behavior: 'deny' });

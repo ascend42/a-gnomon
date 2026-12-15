@@ -5,10 +5,13 @@
  * slice 11): what the room says about ONE `can_use_tool` request, before any allow route of the supervisor is tried.
  *
  * SYNCHRONOUS AND PURE OVER THE FOLD. `roomGate` is one read of the fold (`checkWrite`, or `resourceLeases` for a
- * Bash command): it awaits nothing, queues nothing, appends nothing and reads no file. The path it judges is the
- * landing path the supervisor's auto-edits pass already resolved; when that pass gave none (manual mode, a
- * gate-class path, a flagged card) it is the tool's own absolute path, taken as written. Either is placed under the
- * roots the session joined with by a prefix test (footprint.ts `relOf`).
+ * Bash command): it awaits nothing, queues nothing, appends nothing and reads no file. The CALLER resolves the path
+ * (supervisor/permission.ts `writeForms`: a relative path against the session's cwd, then both the lexical form and
+ * the form the write lands on, symlinks followed) and passes every form in `paths`; the gate denies when ANY form is
+ * covered. Each form is placed by a prefix test under the deepest root that holds it: a root the session joined with,
+ * or the top of another lane of its room (footprint.ts `relOf`). It is judged against the leases of THE LANE THE
+ * FILE IS IN, which is not always the lane the session stands in (a kernel worktree under its folder; the main
+ * checkout seen from a worktree).
  *
  * WHAT IT CAN SAY.
  *   - `deny`: a path lease of ANOTHER participant that the HUMAN enforced covers the path in the asker's lane. The
@@ -35,21 +38,25 @@ export interface GateQuery {
   hsid: string;
   tool: string;
   input: unknown;
-  /** where the write lands, as the auto-edits pass resolved it (absolute); null or absent: the pass gave no path */
-  landing?: string | null;
+  /** the absolute forms of the file the tool writes (lexical, and where the write lands); absent: the tool's own absolute path */
+  paths?: readonly string[] | null;
 }
-/** What the room says: `deny` is the kernel line of a denied edit (no card); `cardLine` one line for a card that exists anyway. */
+/**
+ * What the room says: `deny` is the kernel line of a denied edit (no card); `cardLine` one line for a card that exists
+ * anyway; `failed` marks a deny given because the check itself failed (service.ts `gate`), never a real lease hit.
+ */
 export interface GateAnswer {
   deny?: string;
   cardLine?: string;
+  failed?: true;
 }
 /** The reads the gate makes; each is synchronous and touches no file. */
 export interface GateReads {
   state: RoomsState;
-  checkWrite(q: { hsid: string; path: string }): WriteCheck;
+  checkWrite(q: { hsid: string; path: string; lane?: RoomLane }): WriteCheck;
   resourceLeases(q: { hsid: string; resource: string }): LeaseHit[];
-  /** an absolute path under the session's joined roots, repo-relative (footprint.ts `Footprints.relOf`) */
-  relOf(hsid: string, abs: string): string | null;
+  /** an absolute path placed in a checkout of the session's room: repo-relative, and the lane of that checkout */
+  relOf(hsid: string, abs: string): { rel: string; lane?: RoomLane } | null;
   /** does the asker's lane hold a path lease of another participant that the human enforced? */
   foreignEnforced(hsid: string): boolean;
   nameOf?: NameOf;
@@ -57,6 +64,12 @@ export interface GateReads {
 
 /** The file tools the gate judges, and the input key that names the file. */
 export const GATE_WRITE_TOOLS: Readonly<Record<string, string>> = Object.freeze({ Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' });
+/** The path a file tool names, as written, or null (not a file tool, no path). The caller resolves it. */
+export function gateWritePathOf(tool: unknown, input: unknown): string | null {
+  if (!isGateWriteTool(tool) || input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  const raw = (input as Record<string, unknown>)[GATE_WRITE_TOOLS[tool as string]!];
+  return typeof raw === 'string' && raw !== '' && !raw.includes('\u0000') ? raw : null;
+}
 /** The first words of a Bash command that get the resource line. */
 export const GATE_BASH_WORDS: readonly string[] = Object.freeze(['git', 'npm', 'pnpm', 'yarn', 'bun']);
 
@@ -89,14 +102,20 @@ export function roomGate(q: GateQuery, r: GateReads): GateAnswer | null {
   const input = q.input !== null && typeof q.input === 'object' && !Array.isArray(q.input) ? (q.input as Record<string, unknown>) : {};
   if (isGateWriteTool(q.tool)) {
     const raw = input[GATE_WRITE_TOOLS[q.tool]!];
-    const abs = typeof q.landing === 'string' && q.landing !== '' ? q.landing : typeof raw === 'string' && raw !== '' && !raw.includes('\u0000') && path.isAbsolute(raw) ? path.resolve(raw) : null;
-    if (abs === null) return null;
-    const rel = r.relOf(q.hsid, abs);
-    if (rel === null) return null;
-    const c = r.checkWrite({ hsid: q.hsid, path: rel });
-    if (c.deny !== null) return { deny: leasedDenyLine(c.deny.holder, c.deny.expiresAt, r.nameOf) };
-    const first = c.overlaps[0];
-    return first ? { cardLine: overlapCardLine({ other: first.other, via: first.via, more: c.overlaps.length - 1, lane }, r.nameOf) } : null;
+    const given = Array.isArray(q.paths) ? q.paths.filter((p): p is string => typeof p === 'string' && p !== '' && path.isAbsolute(p)) : [];
+    const forms = given.length ? [...new Set(given)] : typeof raw === 'string' && raw !== '' && !raw.includes('\u0000') && path.isAbsolute(raw) ? [path.resolve(raw)] : [];
+    let line: string | undefined;
+    for (const abs of forms) {
+      const at2 = r.relOf(q.hsid, abs);
+      if (at2 === null) continue;
+      const fileLane = at2.lane ?? lane;
+      const c = r.checkWrite({ hsid: q.hsid, path: at2.rel, lane: fileLane });
+      // any form inside a lease the human enforced denies (a symlink whose target is leased; a leased link)
+      if (c.deny !== null) return { deny: leasedDenyLine(c.deny.holder, c.deny.expiresAt, r.nameOf) };
+      const first = c.overlaps[0];
+      if (first && line === undefined) line = overlapCardLine({ other: first.other, via: first.via, more: c.overlaps.length - 1, lane: fileLane }, r.nameOf);
+    }
+    return line !== undefined ? { cardLine: line } : null;
   }
   if (q.tool === 'Bash') {
     const resource = bashResourceOf(input.command);
