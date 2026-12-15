@@ -356,9 +356,11 @@ interface LocalSession {
    * #repo-room write check (spec §3.10, G-ROOM-14): present when the session's config carries `roomCheck` (attended, and
    * the lane has a room gate). `ok`: whether the child's capabilities said `writeCheck` (undefined until its
    * capabilities line is read; `seen` settles then). `turn`: the ids and the count of this run's checks. `allows`:
-   * tool-call label → allow verdicts not yet matched by that call's end event.
+   * tool-call label → allow verdicts not yet used by a successful write end of that label, and the run that asked.
+   * `run` counts the runs the stdout handler saw start (in line order, with the allows); `ended` counts the run ends
+   * the serial queue has processed: when one is processed, the allows of that run and earlier are dropped.
    */
-  writeCheck?: { ok: boolean | undefined; seen: Promise<void>; settle: () => void; turn: WriteCheckTurn; allows: Map<string, number> };
+  writeCheck?: { ok: boolean | undefined; seen: Promise<void>; settle: () => void; turn: WriteCheckTurn; allows: Map<string, { n: number; run: number }>; run: number; ended: number };
   /** Aegis L1: the id of the empty block a memory delete pushed, until the child acknowledges THAT block */
   memoryDeletePending?: string;
   /** Aegis L1 (a): memory_set ids (ms-N) */
@@ -1574,7 +1576,7 @@ export class LocalLane {
       if (roomCheck) {
         let settle = (): void => undefined;
         const seen = new Promise<void>((r) => (settle = r));
-        s.writeCheck = { ok: undefined, seen, settle, turn: newWriteCheckTurn(), allows: new Map() };
+        s.writeCheck = { ok: undefined, seen, settle, turn: newWriteCheckTurn(), allows: new Map(), run: 0, ended: 0 };
       }
       this.#sessions.set(hsid, s);
       live = s;
@@ -1663,7 +1665,10 @@ export class LocalLane {
             if (!wc.ok) this.#noWriteCheck(s, queue);
           }
         }
-        if (wc && line.startsWith('{"type":"agent_start"')) wc.turn = newWriteCheckTurn();
+        if (wc && line.startsWith('{"type":"agent_start"')) {
+          wc.turn = newWriteCheckTurn();
+          wc.run += 1;
+        }
         if (line.startsWith(WRITE_CHECK_PREFIX)) this.#writeCheck(s, line, queue);
         queue(() => this.#onLine(s, line, at));
       }, (bytes) => queue(() => this.#o.log('turn.event', { hsid: s.hsid, type: 'dropped', bytes, seq: ++s.seq }, { session: s.hsid })));
@@ -1691,14 +1696,14 @@ export class LocalLane {
     }
     if (!wc || a.toolCallId === undefined) return;
     if (!wc.allows.has(a.toolCallId) && wc.allows.size >= WRITE_ALLOWS_CAP) wc.allows.delete(wc.allows.keys().next().value as string);
-    wc.allows.set(a.toolCallId, (wc.allows.get(a.toolCallId) ?? 0) + 1);
+    wc.allows.set(a.toolCallId, { n: (wc.allows.get(a.toolCallId)?.n ?? 0) + 1, run: wc.run });
   }
 
   /** #repo-room write check: a child that cannot ask before a write is stopped (state first), with one session.refused row. */
-  #noWriteCheck(s: LocalSession, queue?: (f: () => Promise<void>) => void): void {
+  #noWriteCheck(s: LocalSession, queue?: (f: () => Promise<void>) => void, code: 'write-check-unsupported' | 'write-check-timeout' = 'write-check-unsupported'): void {
     if (s.state !== 'running') return;
-    this.#stopNow(s, 'write-check-unsupported');
-    const row = (): Promise<void> => this.#o.log('session.refused', { hsid: s.hsid, code: 'write-check-unsupported', backend: 'local' }, { session: s.hsid }).then(() => undefined, () => undefined);
+    this.#stopNow(s, code);
+    const row = (): Promise<void> => this.#o.log('session.refused', { hsid: s.hsid, code, backend: 'local' }, { session: s.hsid }).then(() => undefined, () => undefined);
     if (queue) queue(row);
     else void row();
   }
@@ -1706,7 +1711,7 @@ export class LocalLane {
   /**
    * #repo-room write check: hold a prompt until the child's capabilities line has been read. A child that said
    * `writeCheck` passes; one that did not was stopped when the line was read; one that says nothing within
-   * WRITE_CHECK_CAPS_WAIT_MS, or exits, is stopped here. Either way the caller's state check then refuses the send.
+   * WRITE_CHECK_CAPS_WAIT_MS, or exits, is stopped here with its own code (write-check-timeout). Either way the caller's state check then refuses the send.
    */
   async #writeCheckReady(s: LocalSession): Promise<void> {
     const wc = s.writeCheck;
@@ -1714,7 +1719,7 @@ export class LocalLane {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([wc.seen, s.exited, new Promise<void>((r) => ((timer = setTimeout(r, WRITE_CHECK_CAPS_WAIT_MS)), timer.unref?.()))]);
     if (timer) clearTimeout(timer);
-    if (wc.ok === undefined) this.#noWriteCheck(s);
+    if (wc.ok === undefined) this.#noWriteCheck(s, undefined, 'write-check-timeout');
   }
 
   /**
@@ -2825,11 +2830,14 @@ export class LocalLane {
     const root = rel === null ? undefined : [s.roots.worktree, s.roots.cwd].find((r): r is string => r !== undefined && fs.existsSync(path.join(r, rel)));
     const wc = s.writeCheck;
     if (wc && edit) {
-      // the allow of THIS call: by its label; a call id the driver could not read (null) travelled under a hashed label
-      const label = ev.toolCallId !== null ? writeCheckLabel(ev.toolCallId) : [...wc.allows.keys()].find((k) => k.startsWith('h:'));
-      const n = label === undefined ? 0 : (wc.allows.get(label) ?? 0);
-      if (label !== undefined && n > 0) n === 1 ? wc.allows.delete(label) : wc.allows.set(label, n - 1);
       if (ev.isError === false) {
+        // ONLY a successful write uses an allow (a failed call's end leaves the allows alone: several calls may share
+        // one label, and a call refused before it asked must not take the allow of one that then writes). The allow is
+        // found by the call's label; a call id the driver could not read (null) travelled under a hashed label
+        const label = ev.toolCallId !== null ? writeCheckLabel(ev.toolCallId) : [...wc.allows.keys()].find((k) => k.startsWith('h:'));
+        const held = label === undefined ? undefined : wc.allows.get(label);
+        const n = held?.n ?? 0;
+        if (label !== undefined && held) n <= 1 ? wc.allows.delete(label) : wc.allows.set(label, { n: n - 1, run: held.run });
         if (n === 0) {
           if (s.state === 'running') {
             this.#stopNow(s, 'write-without-check');
@@ -3179,6 +3187,12 @@ export class LocalLane {
         // 8.2:session-panel (K2): the run's input/output split (agent_end) goes to the fuse beside the remainder
         const split = Number.isSafeInteger(ev.input) && Number.isSafeInteger(ev.output) && ev.input! >= 0 && ev.output! >= 0 ? { input: ev.input!, output: ev.output! } : undefined;
         await usage('turn.result', s.meter.charge(ev), { stopReason: ev.stopReason, isError: ev.stopReason === 'error', runUsage, replyBytes, maxSteps: s.maxSteps, ...(ev.error ? { error: ev.error } : {}), ...(closing > 0 ? { turn: turnId(s.hsid, closing) } : {}) }, split);
+        // #repo-room write check: this run's allows that no successful write used are dropped (a later run's stay)
+        if (s.writeCheck) {
+          const wc = s.writeCheck;
+          wc.ended += 1;
+          for (const [k, v] of wc.allows) if (v.run <= wc.ended) wc.allows.delete(k);
+        }
         const head = s.turnPermits.shift();
         s.lastTurnEndAt = Date.now();
         if (head) await this.#o.fuse.release(head, s.owner).catch(() => undefined);

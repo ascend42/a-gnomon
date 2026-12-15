@@ -45,7 +45,8 @@ context:
     asks. local-session.ts sets roomCheck in the config of an attended
     session when the lane has a room gate, holds every prompt until the
     child's capabilities line said writeCheck (a child that does not is
-    stopped, session.refused code write-check-unsupported), and answers
+    stopped, session.refused code write-check-unsupported; a capabilities
+    line that does not arrive in time: write-check-timeout), and answers
     each write_check line in the stdout handler, ahead of the serial
     queue, through local-write-check.ts: the bounds on the line, then ONE
     call to room.gate with the child's forms and writeForms' own. A deny
@@ -54,7 +55,9 @@ context:
     write-check-refused; never a path) and the write_check line is a
     hash-only turn.event. An allow is remembered by the tool call's label
     until its end event: a successful write_file/edit end with no allow
-    stops the session (write-without-check); one with an allow calls
+    stops the session (write-without-check; only a SUCCESSFUL end uses
+    an allow, and a run's unused allows are dropped when its agent_end is
+    processed); one with an allow calls
     room.wrote(hsid, abs) with the kernel's own form of the path, which
     feeds the footprint and room.overlap. No file.written row is written.
   - >-

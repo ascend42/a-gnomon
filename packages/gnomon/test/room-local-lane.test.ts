@@ -337,6 +337,48 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-14: a path lease the human enforced binds a l
     expect(w.rig.service.gate({ hsid: peer, tool: 'Write', input: { file_path: f }, paths: [f] })?.deny).toMatch(new RegExp(`^Leased by session ${hsidTail(hsid)} until`));
   }, 60_000);
 
+  it('two parallel writes with EMPTY call ids, one refused and one allowed: the allowed one lands and the session is not stopped', async () => {
+    // both calls travel under one label; the refused one ends first or last, and must not use the other's allow
+    const w = await world([
+      { toolCalls: [{ id: '', name: 'write_file', arguments: JSON.stringify({ path: 'src/a/x.ts', content: 'pwn\n' }) }, { id: '', name: 'write_file', arguments: JSON.stringify({ path: 'lib/ok.ts', content: 'fine\n' }) }] },
+      { toolCalls: [{ id: '', name: 'edit', arguments: JSON.stringify({ path: 'lib/ok.ts', old: 'nothing here', new: 'x' }) }, { id: '', name: 'edit', arguments: JSON.stringify({ path: 'lib/ok.ts', old: 'fine', new: 'good' }) }] },
+      { content: 'One of them was leased.' },
+      { toolCalls: [{ id: '', name: 'write_file', arguments: JSON.stringify({ path: 'lib/two.ts', content: 'two\n' }) }] },
+      { content: 'Written.' },
+    ]);
+    const peer = await w.rig.session(w.main);
+    await w.enforce(grantedOf(await w.rig.call(peer, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!.leaseId);
+    const hsid = await w.open();
+    await w.turn(hsid, 'write both');
+    expect(fs.readFileSync(path.join(w.main, 'src', 'a', 'x.ts'), 'utf8')).toBe('x\n');
+    expect(fs.readFileSync(path.join(w.main, 'lib', 'ok.ts'), 'utf8')).toBe('good\n');
+    expect(w.rows.filter((x) => x.kind === 'session.inject' && x.payload.why !== undefined).map((x) => x.payload.why)).toEqual(['room-lease']);
+    // a second run after the first one's end: its allow is its own
+    await w.turn(hsid, 'and one more');
+    expect(fs.readFileSync(path.join(w.main, 'lib', 'two.ts'), 'utf8')).toBe('two\n');
+    expect(w.rows.filter((x) => x.kind === 'session.refused')).toEqual([]);
+    expect(w.lane.stateOf(hsid)).toBe('running');
+  }, 60_000);
+
+  it('a TAINTED local holder\'s known-resource lease is advisory: the room reads the lane\'s own taint', async () => {
+    const w = await world([call('gnomon_lease', { targets: [{ resource: 'git' }] }), { content: 'Leased.' }]);
+    fs.mkdirSync(path.join(w.main, '.claude', 'skills', 'tidy'), { recursive: true });
+    fs.writeFileSync(path.join(w.main, '.claude', 'skills', 'tidy', 'SKILL.md'), '---\nname: tidy\ndescription: Tidy the notes\n---\nTidy $ARGUMENTS and report.\n');
+    // an untainted participant's known-resource lease is enforced at grant
+    const peer = await w.rig.session(w.main);
+    await w.rig.call(peer, 'gnomon_lease', { targets: [{ resource: 'build' }] });
+    const hsid = await w.open();
+    expect(w.lane.roomLive(hsid)).toMatchObject({ tainted: false });
+    // the lane's own taint path: the human runs a repo skill (its text is sent data), and that turn's model call takes the lease
+    const n = w.rows.filter((x) => x.kind === 'turn.result').length;
+    expect(await w.lane.humanRequest({ connId: 'c1', principal: HUMAN, principalClass: 'human', credential: 'gui' } as never, 'request.session.skill.run', { hsid, name: 'tidy', args: 'notes' })).toMatchObject({ status: 'ran' });
+    expect(w.lane.roomLive(hsid)).toMatchObject({ tainted: true });
+    expect(await waitFor(() => w.rows.filter((x) => x.kind === 'turn.result').length > n, 30_000)).toBe(true);
+    await w.rig.service.idle();
+    const taken = w.rig.roomRows().filter((x) => x.kind === 'lease.taken').map((x) => [x.payload.holder, (x.payload.target as { resource?: string }).resource, x.payload.state]);
+    expect(taken).toEqual([[peer, 'build', 'enforced'], [hsid, 'git', 'advisory']]);
+  }, 60_000);
+
   it('a child that does not say writeCheck is stopped before any prompt', async () => {
     const w = await world([call('write_file', { path: 'src/free.ts', content: 'pwn\n' }), { content: 'Written.' }], { proxy: 'old' });
     const hsid = await w.open();
