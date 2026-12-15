@@ -61,9 +61,11 @@ describe('#gui-settings theme switch: persistence and application', () => {
     expect(themeSwitchEntries('auto', false).find((x) => x.choice === 'auto')!.title).toContain('day now');
   });
   it('app.ts keeps the choice per browser on a theme/motion command and reads it at start', () => {
-    expect(app).toMatch(/keep\(THEME_KEY, \(theme = parseTheme\(id\.slice\(6\)\)\)\)/);
-    expect(app).toMatch(/keep\(MOTION_KEY, \(motion = parseMotion/);
-    expect(app).toMatch(/theme = parseTheme\(stored\(THEME_KEY\)\)/);
+    // #gui-prefs: the choice goes to the preferences store (the kernel holds it per device; localStorage is its cache)
+    expect(app).toMatch(/prefs\.set\(\{ theme: \(theme = parseTheme\(id\.slice\(6\)\)\) \}\)/);
+    expect(app).toMatch(/prefs\.set\(\{ motion: prefMotion\(\(motion = parseMotion/);
+    expect(app).toMatch(/theme = pageTheme\(prefs\.get\('theme'\)\)/);
+    expect(app).not.toMatch(/localStorage\.(get|set)Item\((THEME_KEY|MOTION_KEY)/);
     expect([THEME_KEY, MOTION_KEY]).toEqual(['gnomon.gui.theme', 'gnomon.gui.motion']);
   });
   it('board header-5b: Day / Night / Auto and Settings… live in the Gnomon menu (and ⌘K, the sheet), never as header keys', () => {

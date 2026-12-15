@@ -1227,6 +1227,67 @@ components:
       - test/board-turn.test.ts
       - test/board-app.test.ts
       - test/dim-grant.test.ts
+  gui-prefs:
+    description: >-
+      The page side of #config-prefs (spec §11.3, T-2026-12-15-003;
+      8.3:linked-sessions slice 6): preferences are held by the kernel per
+      device, because the page's origin (the web port) changes at every kernel
+      start and localStorage does not survive it (the founder's "it always
+      opens dark" bug). core/prefs.ts PrefsStore (pure, no DOM) holds {rev,
+      values} for THIS device. The page offers the hello feature `prefs`
+      (core/client.ts GUI_FEATURES); attach applies the auth result's
+      prefs{rev, values} BEFORE the shell is shown. Boot hold (G-PRF-01):
+      static/boot.js sets data-theme for the first frame from the same-origin
+      cache, else the OS colour scheme, through a fixed table, and sets
+      html[data-boot="hold"], which styles.css uses to keep the shell
+      unpainted; ui/app.ts releaseBoot clears it once the auth result is
+      applied, when no auth is coming (a failed attach, the reconnect sheet)
+      and boot.js clears it itself after 800 ms. A `#setup=` launch (the
+      setup page) is never held and keeps the static Day theme. Every value
+      is checked again with the contract's validators (validateAuthPrefs,
+      validateKindPayload, PREF_VALIDATORS); one that fails reads as its
+      default. The kernel's values win and overwrite the cache. Writes:
+      set(patch) applies at once, skips no-ops and invalid values, and sends
+      ONE coalesced request.config.prefs{base, set} after a 400 ms debounce
+      (never held past 2 s), at most 10 a minute and 100 an hour (the kernel's
+      cap is 30 and 300); stale-base takes the kernel's rev and retries once;
+      rate-limited waits retryAfterMs and retries once; a closed link keeps
+      the change for the next auth. Legacy migration ONCE: a valid {rev: 0,
+      values: {}} with legacy localStorage values writes them (motion
+      reduce|system mapped to reduced|auto; modelByFolder in its own request).
+      Other tabs: applyRow takes a live config.prefs row from the page's ONE
+      log follow only when the envelope principal is the kernel's, the
+      envelope AND payload deviceId equal status.deviceId and the rev is
+      higher. Stored values are data: theme, motion and layout reach the DOM
+      only through fixed tables (pageTheme, pageMotion, pageLayout);
+      modelByFolder is looked up with Object.hasOwn and a restored model id is
+      checked against the models offered (restoredModel). The 13 keys: theme,
+      motion, layout, pastOpen, composerTall, dictationDelayMs, voicePreset,
+      voiceCapture are page state in ui/app.ts (pullPrefs); modelLast,
+      modelByFolder and standingOfferedDay go through legacyStorage (the
+      legacy string keys over the store) into ui/model-picker.ts and
+      ui/standing-feed.ts; groupsCollapsed and pinnedLocations are held and
+      unwired (slice 14). dictationDelayMs, voicePreset and voiceCapture are
+      a SELECTION only: restoring one makes no request, attaches nothing and
+      opens no microphone, a restored delay waits while a draft is on the
+      page, and a restored Send word or Pieces acts as Dictate until a
+      trusted gesture in this page load chooses a rung (actingPreset). The
+      voice liability acknowledgement is NOT a preference: against a kernel
+      with the feature the page sends request.voice.liability.ack{textHash}
+      only from the human's trusted press (the risk check, the teach flow's
+      save), reads status.voice.liabilityAck{at}, sends no hash on attach and
+      neither reads nor writes the per-principal localStorage record (nothing
+      is migrated). A kernel without the feature: localStorage for all of it,
+      exactly as before. The kernel key pin (core/launch.ts PIN_KEY) stays in
+      localStorage.
+    path: src/core/prefs.ts
+    type: module
+    tags: [gnomon, gui, prefs, security]
+    related: ["#config-prefs", "#gui", "#gui-settings", "#gui-model-picker", "#gui-dictation", "#gnomon-voice"]
+    tests:
+      - test/prefs.test.ts
+      - test/gui.test.ts
+      - ../gnomon/test/gui-prefs-browser-darwin.test.ts
   gui-wire-row:
     description: >-
       wireRowOf (core/store.ts; Aegis L1, review of PR #120) - a row read

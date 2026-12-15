@@ -23,8 +23,12 @@ import type { GuiStore } from './store.js';
 
 export const RPC = 'gnomon-rpc:v1' as const;
 export const GUI_CLIENT = Object.freeze({ name: 'gnomon-gui', version: '8.0.0-m1.10.1' });
-/** Hello features the GUI implements: the `{logId, seq}` log.read cursor (P8-D98, §5) and resumed sessions (session.resume, §2.4 rule 11). */
-export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume']);
+/**
+ * Hello features the GUI implements: the `{logId, seq}` log.read cursor (P8-D98, §5), resumed sessions
+ * (session.resume, §2.4 rule 11) and kernel-held preferences (`prefs`, #config-prefs §11.3: the auth result then
+ * carries `prefs{rev, values}` for this page's device).
+ */
+export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs']);
 
 /** The message channel the client needs: one JSON text per message. */
 export interface Transport {
@@ -97,6 +101,12 @@ export interface Session {
   guiToken: string;
   principal: string;
   connId: string;
+  /**
+   * #config-prefs: the auth result's `prefs{rev, values}` exactly as the kernel sent it (unchecked: core/prefs.ts
+   * validates every value before use). Absent when the kernel did not negotiate the hello feature `prefs` or the
+   * connection has no device: the page then keeps its legacy localStorage preferences.
+   */
+  prefs?: unknown;
   /** The kernel's clientApiId differs from the one this bundle was built against (additive drift; shown, not fatal). */
   clientApiDrift: boolean;
 }
@@ -245,8 +255,9 @@ export class GnomonClient {
       return { ok: false, stage: 'server-sig', sig, message: sig.message };
     }
     try {
-      const r = await this.call<{ guiToken: string; principal: string; connId: string }>('auth', o.auth);
-      return { ok: true, session: { hello, guiToken: r.guiToken, principal: r.principal, connId: r.connId, clientApiDrift: hello.clientApiId !== CLIENT_API_ID } };
+      const r = await this.call<{ guiToken: string; principal: string; connId: string; prefs?: unknown }>('auth', o.auth);
+      const prefs = Array.isArray(hello.features) && hello.features.includes('prefs') && r.prefs !== undefined ? { prefs: r.prefs } : {};
+      return { ok: true, session: { hello, guiToken: r.guiToken, principal: r.principal, connId: r.connId, ...prefs, clientApiDrift: hello.clientApiId !== CLIENT_API_ID } };
     } catch (err) {
       return { ok: false, stage: 'auth', ...(err instanceof RpcError ? { refusal: err.refusal } : {}), message: err instanceof Error ? err.message : 'auth failed' };
     }

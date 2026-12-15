@@ -20,11 +20,12 @@ import { initialTeach, reduceTeach, teachCommit, type TeachEvent, type TeachStat
 import { replyModeOf, replyModeRequest, type ReplyMode } from '../core/voice-ladder.js';
 import { chooseRung, clientFactOf, crashCauseOf, inputChoices, ladderAria, ladderEntries, ladderFoot, ladderTargetLine, presetOfRung, rungNameOf, rungOf, rungOfPresetCommand, sendOfRung, sheetRows, stateOfRung, voicePillOf, type Readiness, type Rung, type SheetSection } from '../core/voice-ladder.js';
 import { ladderEls, mountVoiceSheet, trapNext, type FlowView, type SheetView } from './voice-settings.js';
-import { COMPOSER_LINES, composerFit, fitTallRoom, lineCountLabel, lineCountShown, parseTall, serializeTall, TALL_FEED_MIN_PX, TALL_KEY } from '../core/composer.js';
-import { acked, ackedAt, attachSend, captureOf, CAPTURE_KEY, parseCapturePref, parsePreset, policyOf, PRESET_KEY, recordAck, saidTag, sendWordOf, voiceWho } from '../core/voice-presets.js';
+import { COMPOSER_LINES, composerFit, fitTallRoom, lineCountLabel, lineCountShown, TALL_FEED_MIN_PX } from '../core/composer.js';
+import { actingPreset, CONFIG_PREFS_KIND, legacyStorage, pageDelay, pageLayout, pageMotion, pageTheme, prefDelay, prefLayout, prefMotion, PREFS_FEATURE, PrefsStore, type PrefsCache } from '../core/prefs.js';
+import { acked, ackedAt, attachSend, captureOf, liabilityAckOf, liabilityAckRequest, parseCapturePref, parsePreset, policyOf, recordAck, saidTag, sendWordOf, voiceWho } from '../core/voice-presets.js';
 import { followLog, GnomonClient, GUI_CLIENT, gnomonPost, RpcError, webSocketTransport, type Session, type ShownRefusal } from '../core/client.js';
 import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting, RESTART_GUIDANCE, RESTART_KEY_REFUSED, resumeRepinText, takeRestart, upgradeBannerOf, waitForOrigin } from '../core/restart.js';
-import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, parseLayout, placeWorkshop, resolveMotion, resolveTheme, serializeLayout, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
+import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
 import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, type CwdHint, type CwdHintTarget, hostSurface, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
 import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
@@ -55,13 +56,13 @@ import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
-import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
+import { parseMotion, parseTheme, settingsModel, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
 import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
 import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
-import { DELAY_KEY, DICTATION_POLL_MS, delayLabel, placeWords, plainAppend, type TextRange, dictationNote, dictationStatusOf, draftControls, hasDraft, inheritedQuote, initialDictation, liveLine, parseDelay, pieceFraction, reduceDictation, releaseTurnRows, ringFraction, ringRemaining, sendClaim, sendRequest, serializeDelay, uncheckedWords, unverifiedQuote, unverifiedTextsOf, type DictationEvent, type QueuedTurnRow } from '../core/dictation.js';
+import { DICTATION_POLL_MS, delayLabel, placeWords, plainAppend, type TextRange, dictationNote, dictationStatusOf, draftControls, hasDraft, inheritedQuote, initialDictation, liveLine, parseDelay, pieceFraction, reduceDictation, releaseTurnRows, ringFraction, ringRemaining, sendClaim, sendRequest, uncheckedWords, unverifiedQuote, unverifiedTextsOf, type DictationEvent, type QueuedTurnRow } from '../core/dictation.js';
 import { modPanelsFocus, modPanelsStatus, mountModPanels } from './mod-panels-mount.js';
 import { mountMods, requestMod } from './mods-panel.js';
 import { modServerNotices, modsViewOf, noticeLines, setupRequest } from '../core/mods.js';
@@ -155,10 +156,27 @@ store.loopCardsHidden = () => loopsOff(loopsOf(status)); // TD-2026-10-24-447: s
 let focused: string | null = null; // hsid
 let modPanelRow: (row: { kind?: unknown } | null) => void = () => undefined; // K0 mod panels hook
 let stackScoped = false;
-let theme: ThemeChoice = 'auto';
-let motion: 'reduce' | 'system' = 'system';
-const LAYOUT_KEY = 'gnomon.gui.layout';
-let layout: Layout = parseLayout(localStorage.getItem(LAYOUT_KEY) ?? '') ?? applyPreset('desk'); // S5.2: persisted per browser
+/**
+ * #gui-prefs (#config-prefs, spec §11.3): the preferences of THIS device. The kernel holds them (the auth result's
+ * `prefs`, applied in attach before the shell is shown); localStorage is the same-origin cache for the first frame,
+ * and the whole store against a kernel without the hello feature `prefs` (core/prefs.ts).
+ */
+const prefsCache = ((): PrefsCache | null => {
+  try {
+    return localStorage;
+  } catch {
+    return null; // a private window may refuse storage: preferences still apply for this page
+  }
+})();
+const prefs = new PrefsStore({
+  cache: prefsCache,
+  send: (req) => (client ? client.call('log.append', req) : Promise.reject(new RpcError({ code: 'CLOSED', reason: 'connection-closed', message: 'the connection is closed', next: [], data: null }))),
+});
+/** the legacy string keys over the store, for the model picker's memory and the standing offer's day */
+const prefsStorage = legacyStorage(prefs);
+let theme: ThemeChoice = pageTheme(prefs.get('theme'));
+let motion: 'reduce' | 'system' = pageMotion(prefs.get('motion'));
+let layout: Layout = pageLayout(prefs.get('layout')) ?? applyPreset('desk'); // S5.2: persisted per device
 const local: Row[] = []; // this page's own composer lines (memory only)
 let localRev = 0; // review M1: bumped when a local row is stamped or marked unsent in place (the memo key reads it)
 const refusals = new Map<string, ShownRefusal>();
@@ -225,23 +243,55 @@ function applyLook(): void {
   // #gui-wordmark-menu: the theme row in the open Gnomon menu shows the choice (auto names what it resolves to now)
   if (document.getElementById('wordmark-menu')?.hidden === false) paintAppMenu();
 }
-/** #gui-settings: a presentation preference kept per browser (a private window may refuse storage: it still applies). */
-function keep(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* not kept; applied for this page */
-  }
-}
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
 darkQ.addEventListener('change', () => (applyLook(), settings.repaint()));
 motionQ.addEventListener('change', () => (applyLook(), settings.repaint()));
+
+/**
+ * #gui-prefs boot hold (G-PRF-01): static/boot.js holds the shell hidden (html[data-boot="hold"], styles.css) so the
+ * first painted shell already has the kernel's theme. Released when the auth result was applied, when no auth is
+ * coming (a failed attach, the reconnect sheet), or by boot.js's own timeout.
+ */
+function releaseBoot(): void {
+  document.documentElement.removeAttribute('data-boot');
+}
+/** Read every preference from the store into the page's state. Nothing else: no request, no attach, no microphone. */
+function pullPrefs(): void {
+  theme = pageTheme(prefs.get('theme'));
+  motion = pageMotion(prefs.get('motion'));
+  layout = pageLayout(prefs.get('layout')) ?? (prefs.kernel ? applyPreset('desk') : layout);
+  pastOpen = prefs.get('pastOpen') === true;
+  composerTall = prefs.get('composerTall') === true;
+  voicePreset = parsePreset(prefs.get('voicePreset') ?? null);
+  capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
+  const d = storedDelay();
+  if (d !== dict.delayMs) {
+    if (hasDraft(dict)) delayWaiting = { ms: d };
+    else dict = { ...dict, delayMs: d };
+  }
+}
+/** The kernel's values arrived (the auth result, or another tab's followed row): repaint what changed. */
+function kernelPrefs(keys: readonly string[]): void {
+  pullPrefs();
+  const has = (...k: string[]): boolean => k.some((x) => keys.includes(x));
+  if (has('theme', 'motion')) applyLook();
+  if (has('layout')) applyLayout();
+  if (has('theme', 'motion', 'layout')) settings.repaint();
+  if (has('pastOpen')) paintSessions();
+  if (has('composerTall')) fitComposer();
+  if (has('voicePreset', 'voiceCapture', 'dictationDelayMs')) {
+    if (!$('voice-menu').hidden) paintVoiceMenu();
+    voiceSheet.repaint();
+  }
+  if (has('standingOfferedDay')) standingFeed.repaint();
+}
+/** A live row from the one log follow: a `config.prefs` row is offered to the store, which applies only this device's. */
+function prefsRow(w: unknown): void {
+  const o = w && typeof w === 'object' ? (w as { view?: unknown; event?: unknown }) : null;
+  const e = o?.view === 'full' && o.event && typeof o.event === 'object' ? (o.event as { kind?: unknown; payload?: unknown }) : null;
+  if (!e || e.kind !== CONFIG_PREFS_KIND) return;
+  const own = (status as { deviceId?: unknown } | null)?.deviceId;
+  prefs.applyRow(e, e.payload, { ownDeviceId: typeof own === 'string' ? own : null, kernelPrincipal: kernelPrincipalOf(session?.principal) });
+}
 
 function applyLayout(): void {
   const d = document.querySelector('.desk')!;
@@ -263,11 +313,9 @@ function applyLayout(): void {
   d.classList.toggle('ws-right', show && place === 'right');
   foot.classList.toggle('slim', place !== 'footer');
   foot.hidden = !show;
-  try {
-    localStorage.setItem(LAYOUT_KEY, serializeLayout(layout));
-  } catch {
-    /* a private window may refuse storage: the layout still applies */
-  }
+  // kept per device (a no-op writes nothing; the untouched default desk is never written for a device that has none)
+  const pl = prefLayout(layout);
+  if (prefs.get('layout') !== undefined || JSON.stringify(pl) !== JSON.stringify(prefLayout(applyPreset('desk')))) prefs.set({ layout: pl });
 }
 const narrowQ = matchMedia('(max-width: 900px)');
 narrowQ.addEventListener('change', () => applyLayout());
@@ -281,8 +329,7 @@ let hiddenRows = 0;
 let rawMode = false; // "show raw events": every row as its one-line summary
 let feedView = false; // S2.3: the kernel feed is a palette view (view.kernel-feed), never the default centre
 const expandedActs = new Set<string>(); // S2.5: activity lines the human expanded (keys are stable per transcript)
-const PAST_KEY = 'gnomon.gui.pastOpen';
-let pastOpen = localStorage.getItem(PAST_KEY) === '1'; // S2.2: Past is collapsed by default; the toggle persists per browser
+let pastOpen = prefs.get('pastOpen') === true; // S2.2: Past is collapsed by default; the toggle persists per device
 /* #gui-session-hide (8.2:session-hide): "Show removed (N)" is off by default (per tab); the in-place undo lines and
    the sessions stopped from "Stop and remove", waiting to end (core/hide.ts) */
 let showRemoved = false;
@@ -2162,10 +2209,11 @@ const standingFeed = mountStandingFeed(document, {
   toast: (text, o) => toasts().show(text, o),
   focusCard: (cardId) => focusCard(cardId, 'grant card'),
   kernelPrincipal: () => kernelPrincipalOf(session?.principal),
+  storage: prefsStorage,
 });
 store.onChange(() => standingFeed.repaint());
 // #gui-model-picker: the New-session model select, the header chip + switch, the Settings slot; its own module
-modelPicker = mountModelPicker(document, { client: () => client, rows: (hsid) => store.transcript(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), focused: () => focused, notice, folder: () => nsField.value() });
+modelPicker = mountModelPicker(document, { client: () => client, rows: (hsid) => store.transcript(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), focused: () => focused, notice, folder: () => nsField.value(), storage: prefsStorage });
 store.onChange(() => modelPicker?.repaint());
 // #gui-tool-tier (C4'b): a local session's tool tier in the header (the owner's key ▾, a plain chip otherwise)
 tierPicker = mountTierPicker(document, { client: () => client, session: (hsid) => store.sessions.get(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), me: () => session?.principal ?? myPrincipal(), model: (hsid) => sessionModelOf(store.transcript(hsid))?.model ?? 'this model', notice, openTools: (hsid, trusted, opener) => void toolsDrawer?.open(hsid, 'tools', trusted, opener) });
@@ -2591,6 +2639,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   const c = new GnomonClient(t);
   const out = await c.connect({ surface: SURFACE, endpointPath, verifyKey: pin.verifyWith, auth, subtle: globalThis.crypto?.subtle });
   if (!out.ok) {
+    releaseBoot();
     c.close();
     if (out.stage === 'server-sig') {
       // a forged or foreign serverSig: render nothing but the error and send nothing more (§4.9, G-GUI-12 page side)
@@ -2615,6 +2664,11 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   client = c;
   if (previous && previous !== c) previous.close();
   session = out.session;
+  // #config-prefs "Load": the kernel's preferences for this device are applied BEFORE the held shell is shown
+  // (G-PRF-01). No `prefs` in the auth result (an older kernel): the legacy localStorage store, as before.
+  ackByKernel = Array.isArray(out.session.hello.features) && out.session.hello.features.includes(PREFS_FEATURE);
+  prefs.applyAuth(out.session.prefs);
+  releaseBoot();
   if (verifyKey !== pin.verifyWith) verified.clear(); // I4: decisions verified under another key are not reused
   verifyKey = pin.verifyWith;
   // #bare-entry (Aegis M1): the folder hint is shown ONLY after this launch token verified (hello + serverSig ok);
@@ -2648,6 +2702,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
     if (method !== 'event') return;
     const p = (params ?? {}) as { row?: unknown; end?: { since?: number } };
     if (p.row) {
+      prefsRow(p.row); // #gui-prefs: another tab of this device changed a preference (the one follow, no second read)
       logStore.apply([p.row]); // the GUI store and the dimension sessions, both
       const r = wireRowOf(p.row); // Aegis L1: never a page-only field from the wire
       if (r) {
@@ -2750,6 +2805,7 @@ async function goStale(): Promise<void> {
 }
 
 function showReconnect(why: string): void {
+  releaseBoot(); // no auth is coming until the person reconnects: show the shell
   setLink('none');
   put($('reconnect-why'), why);
   $('reconnect').hidden = false;
@@ -3015,7 +3071,7 @@ function focus(hsid: string | null): void {
 
 /* ── the growing composer (#gui-composer; core/composer.ts) ─────────── */
 /** the ⤢ tall view (24 lines), per viewer */
-let composerTall = parseTall(localStorage.getItem(TALL_KEY));
+let composerTall = prefs.get('composerTall') === true;
 /** Fit the textarea to its text: it grows to 12 lines (24 in the tall view), then scrolls; the line count follows. */
 function fitComposer(): void {
   const ta = $<HTMLTextAreaElement>('composer-text');
@@ -3057,15 +3113,27 @@ function fitComposer(): void {
 }
 function toggleComposerTall(): void {
   composerTall = !composerTall;
-  localStorage.setItem(TALL_KEY, serializeTall(composerTall));
+  prefs.set({ composerTall });
   fitComposer();
 }
 
 /* ── voice dictation (TD-2026-10-20-262; core/dictation.ts) ────────── */
-let dict = initialDictation(parseDelay(localStorage.getItem(DELAY_KEY)));
+/** the stored auto-send delay (a SELECTION only: restoring it starts no countdown), else the default */
+const storedDelay = (): number | null => {
+  const d = pageDelay(prefs.get('dictationDelayMs'));
+  return d === undefined ? parseDelay(null) : d;
+};
+let dict = initialDictation(storedDelay());
+/** a delay restored while a draft is on the page waits until the draft is gone (a restored value starts no countdown) */
+let delayWaiting: { ms: number | null } | null = null;
 /** TD-2026-10-21-514: the voice preset (per machine) and a pending double-rAF visibility stamp */
-let voicePreset = parsePreset(localStorage.getItem(PRESET_KEY));
-let capturePref = parseCapturePref(localStorage.getItem(CAPTURE_KEY));
+let voicePreset = parsePreset(prefs.get('voicePreset') ?? null);
+let capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
+/**
+ * #config-prefs "Voice selections": true once a human gesture in THIS page load chose a rung. Until then a restored
+ * liability preset (Send word, Pieces) is a selection only and the page acts as Dictate (core/prefs.ts actingPreset).
+ */
+let voiceChosen = false;
 /** TD-2026-10-21-514: the capture kind the voice app is (re)started with, from the preset and the listening choice */
 const currentCapture = (): 'ptt' | 'open' | 'toggle' => captureOf(voicePreset, capturePref);
 /** a running voice app is restarted with the new capture kind (the kernel restarts it only when the kind changed) */
@@ -3151,6 +3219,10 @@ function dictationOn(): boolean {
 function dispatchDictation(e: DictationEvent): void {
   const prev = dict;
   dict = reduceDictation(dict, e);
+  if (delayWaiting && !hasDraft(dict)) {
+    dict = { ...dict, delayMs: delayWaiting.ms };
+    delayWaiting = null;
+  }
   const ta = $<HTMLTextAreaElement>('composer-text');
   // the composer shows the draft while its session is focused (a typed edit is already in it)
   if (dict.focusedHere && dict.text !== prev.text && ta.value !== dict.text && e.type !== 'userEdit') ta.value = dict.text;
@@ -3199,7 +3271,7 @@ function stampPainted(): void {
 
 /** TD-2026-10-21-514: the preset's send policy and the kernel-held send word reach the reducer. */
 function syncVoicePolicy(): void {
-  const policy = policyOf(voicePreset);
+  const policy = policyOf(actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen }));
   const word = sendWordOf(status);
   if (policy !== dict.policy || JSON.stringify(word) !== JSON.stringify(dict.sendWord)) dispatchDictation({ type: 'setPolicy', policy, sendWord: word, now: Date.now() });
 }
@@ -3213,7 +3285,8 @@ function myPrincipal(): string | null {
 function applyVoicePreset(p: typeof voicePreset): void {
   const capture = currentCapture();
   voicePreset = p;
-  localStorage.setItem(PRESET_KEY, p);
+  voiceChosen = true; // only chooseRungUi calls this, after its trusted-gesture check
+  prefs.set({ voicePreset: p });
   syncVoicePolicy();
   if (currentCapture() !== capture) void applyCapture();
 }
@@ -3230,7 +3303,36 @@ let enrolAgreed = false;
 /** when this page last saw a heard voice turn (the pill's "heard Ns ago") */
 let lastHeardAt: number | null = null;
 
-const readiness = (): Readiness => ({ acked: acked(localStorage, myPrincipal()), sendWord: sendWordOf(status) });
+/**
+ * The voice liability acknowledgement (spec §11.3, a consent record). A kernel with the 8.3 surface (hello feature
+ * `prefs`) holds it: the page reads status.voice.liabilityAck{at} and asks for it only from the human's explicit
+ * gesture. It is not presence and the page unlocks nothing from it: the kernel checks its own row at attach. An older
+ * kernel keeps the per-browser record, as before.
+ */
+let ackByKernel = false;
+const liabilityAcked = (): boolean => (ackByKernel ? liabilityAckOf(status) !== null : acked(localStorage, myPrincipal()));
+const liabilityAckedAt = (): string | null => (ackByKernel ? (liabilityAckOf(status)?.at ?? null) : ackedAt(localStorage, myPrincipal()));
+/** Record the acknowledgement: ONLY from the human's explicit gesture (the risk check's "I understand", the teach flow's save). */
+async function recordLiabilityAck(trusted: boolean): Promise<boolean> {
+  if (!trusted) return false;
+  if (!ackByKernel) {
+    const me = myPrincipal();
+    if (!me) return false;
+    recordAck(localStorage, me);
+    return true;
+  }
+  if (liabilityAckOf(status) !== null) return true; // the kernel holds it for the current text
+  if (!client) return notice('not connected: the acknowledgement was not recorded', 'fail', { source: 'voice' }), false;
+  try {
+    await client.call('log.append', liabilityAckRequest());
+    await refreshStatus();
+    return liabilityAckOf(status) !== null;
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the acknowledgement was not recorded', 'fail', { source: 'voice' });
+    return false;
+  }
+}
+const readiness = (): Readiness => ({ acked: liabilityAcked(), sendWord: sendWordOf(status) });
 const RUNG_OF_PRESET: Readonly<Record<typeof voicePreset, Rung>> = Object.freeze({ talk: 'talk', dictate: 'dictate', 'send-word': 'word', pieces: 'pieces' });
 
 /**
@@ -3265,7 +3367,7 @@ function setFlow(f: typeof vsFlow): void {
   if (vsFlow === 'teach' && f !== 'teach') void endTeach();
   if (vsFlow === 'enrol' && f !== 'enrol') void closeEnrol(true);
   vsFlow = f;
-  if (f === 'risk') riskAck = acked(localStorage, myPrincipal());
+  if (f === 'risk') riskAck = liabilityAcked();
   syncEnrolPoll();
 }
 
@@ -3273,7 +3375,7 @@ function sheetView(): SheetView {
   const v = voiceStatusOf(status);
   const c = clientOf(status);
   const r = readiness();
-  const rows = sheetRows({ ...r, ackedAt: ackedAt(localStorage, myPrincipal()), enrolled: c.enrolled, reteach: enrolNudgeOf(c) === 'reteach', micKeyBare: micKeyBareOf(status), capture: capturePref, delayMs: dict.delayMs, hotkey: v.hotkey, attachable: canAttach(status), client: c, replyMode: replyModeOf(status) });
+  const rows = sheetRows({ ...r, ackedAt: liabilityAckedAt(), enrolled: c.enrolled, reteach: enrolNudgeOf(c) === 'reteach', micKeyBare: micKeyBareOf(status), capture: capturePref, delayMs: dict.delayMs, hotkey: v.hotkey, attachable: canAttach(status), client: c, replyMode: replyModeOf(status) });
   let flow: FlowView | null = null;
   if (vsFlow === 'teach' && teach) flow = { kind: 'teach', s: teach, attached: v.hsid !== null };
   else if (vsFlow === 'enrol' && store.enrol) flow = { kind: 'enrol', s: store.enrol, name: enrolName, agreed: enrolAgreed, enrolled: c.enrolled, forgetArmed, level: null };
@@ -3298,14 +3400,14 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
       setFlow('risk');
     } else if (value === 'listen.open' || value === 'listen.toggle') {
       capturePref = value === 'listen.toggle' ? 'toggle' : 'open';
-      localStorage.setItem(CAPTURE_KEY, capturePref);
+      prefs.set({ voiceCapture: capturePref });
       void applyCapture();
     } else if (value === 'reply.show' || value === 'reply.speak') void setReplyMode(value === 'reply.show' ? 'show' : 'speak', trusted);
   } else if (action === 'pick') void teachStep({ type: 'pick', text: value });
   else if (action === 'teach') {
     if (value === 'common-yes' || value === 'common-no') void teachStep({ type: 'confirmCommon', yes: value === 'common-yes' });
     else if (value === 'retry') void retryTeach();
-    else if (value === 'other') void endTeach().then(() => ((teach = initialTeach(acked(localStorage, myPrincipal()), ackedAt(localStorage, myPrincipal()))), (vsFlow = 'teach'), voiceSheet.repaint()));
+    else if (value === 'other') void endTeach().then(() => ((teach = initialTeach(liabilityAcked(), liabilityAckedAt())), (vsFlow = 'teach'), voiceSheet.repaint()));
     else if (value === 'save') void submitTeach(true);
     else if (value === 'cancel') setFlow(null);
   } else if (action === 'variant') {
@@ -3315,7 +3417,7 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
     if (which === 'teach' && teach) teach = reduceTeach(teach, { type: 'ack', on: on === '1' });
     else if (which === 'risk') riskAck = on === '1';
   } else if (action === 'risk') {
-    if (value === 'go') return submitRisk();
+    if (value === 'go') return void submitRisk(trusted);
     setFlow(null);
   } else if (action === 'enrol') {
     if (value === 'go') void submitEnrol(true);
@@ -3331,10 +3433,9 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
 }
 
 /** The risk check (Pieces, or a review): "I understand" records the acknowledgement; a waiting rung then turns on. */
-function submitRisk(): void {
-  const me = myPrincipal();
-  if (!riskAck || !me) return;
-  recordAck(localStorage, me);
+async function submitRisk(trusted: boolean): Promise<void> {
+  if (!trusted || !riskAck || !myPrincipal()) return;
+  if (!(await recordLiabilityAck(trusted))) return voiceSheet.repaint(); // not recorded: the check stays open, the reason is a toast
   const r = pendingRung;
   pendingRung = null;
   setFlow(null);
@@ -3351,7 +3452,7 @@ function teachOpen(): boolean {
 }
 function startTeachFlow(): void {
   setFlow('teach');
-  teach = initialTeach(acked(localStorage, myPrincipal()), ackedAt(localStorage, myPrincipal()));
+  teach = initialTeach(liabilityAcked(), liabilityAckedAt());
 }
 /** Leave the teaching: a trial word never outlives the row (an unsaved 'done' included). */
 async function endTeach(): Promise<void> {
@@ -3391,10 +3492,9 @@ async function submitTeach(trusted: boolean): Promise<void> {
   if (!trusted || !teach || !client) return;
   const commit = teachCommit(teach); // a take heard as the word AND the risk box ticked
   if (!commit) return;
-  const me = myPrincipal();
   try {
     await client.call('log.append', { kind: 'request.voice.sendword', payload: commit });
-    if (me) recordAck(localStorage, me); // the risk check right before save is the acknowledgement
+    await recordLiabilityAck(trusted); // the risk check right before save is the acknowledgement (this trusted press)
     teach = null;
     vsFlow = null;
     await refreshStatus();
@@ -3478,7 +3578,8 @@ function syncDictationContext(): void {
 }
 
 function setDictationDelay(d: number | null): void {
-  localStorage.setItem(DELAY_KEY, serializeDelay(d));
+  delayWaiting = null;
+  prefs.set({ dictationDelayMs: prefDelay(d) });
   dispatchDictation({ type: 'setDelay', delayMs: d, now: Date.now() });
   if (!$('voice-menu').hidden) paintVoiceMenu();
   voiceSheet.repaint();
@@ -4751,8 +4852,9 @@ async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, s
   // TD-2026-10-21-514: an ambient attach asks for the rung's send ceiling (word | pieces; pieces takes a presence card)
   const ceil = send;
   // Aegis M-4: the liability acknowledgement (recorded by the dialog) rides the attach; the kernel writes it into the start row
-  const ackOk = acked(localStorage, myPrincipal());
-  const req = req0 && req0.kind === 'voice.session.start' && req0.payload.mode === 'conversation' && ceil && ackOk ? { ...req0, payload: { ...req0.payload, send: ceil, liabilityAck: VOICE_LIABILITY_ACK_HASH } } : req0;
+  // 8.3:linked-sessions: a kernel that holds the acknowledgement row takes a hashless attach; only an older kernel is sent the hash
+  const ackOk = liabilityAcked();
+  const req = req0 && req0.kind === 'voice.session.start' && req0.payload.mode === 'conversation' && ceil && ackOk ? { ...req0, payload: { ...req0.payload, send: ceil, ...(ackByKernel ? {} : { liabilityAck: VOICE_LIABILITY_ACK_HASH }) } } : req0;
   if (!req) return;
   if (voiceBusy) return;
   voiceBusy = true;
@@ -5102,8 +5204,8 @@ function paintPalette(): void {
 function run(id: string, trusted: boolean, event?: Event): void {
   // focus goes back to the opener first, so a sheet the command opens records that (not the hidden palette field) as its own opener
   closePalette();
-  if (id.startsWith('theme.')) keep(THEME_KEY, (theme = parseTheme(id.slice(6))));
-  else if (id === 'motion.reduce' || id === 'motion.system') keep(MOTION_KEY, (motion = parseMotion(id.slice(7))));
+  if (id.startsWith('theme.')) prefs.set({ theme: (theme = parseTheme(id.slice(6))) });
+  else if (id === 'motion.reduce' || id === 'motion.system') prefs.set({ motion: prefMotion((motion = parseMotion(id.slice(7)))) });
   else if (id.startsWith('voice.preset.')) void chooseRungUi(rungOfPresetCommand(id) ?? RUNG_OF_PRESET[parsePreset(id.slice('voice.preset.'.length))], trusted);
   else if (id === 'voice.sendword.teach') {
     openVoiceSettings('sendword');
@@ -5535,7 +5637,7 @@ function wire(): void {
   $('session-list').addEventListener('click', (e) => {
     if ((e.target as HTMLElement).closest('[data-past-toggle]')) {
       pastOpen = !pastOpen;
-      localStorage.setItem(PAST_KEY, pastOpen ? '1' : '0');
+      prefs.set({ pastOpen });
       return paintSessions();
     }
     // #gui-session-hide: the row's remove control, Undo and Restore, and the "Show removed (N)" toggle
@@ -6027,9 +6129,11 @@ export function devRulesState(kind: string): void {
 export function main(raw?: string): void {
   const take = (globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
   const frag = parseLaunchFragment(raw ?? (take ? take() : ''));
-  layout = parseLayout(localStorage.getItem(LAYOUT_KEY) ?? '') ?? layout; // S5.2: the saved Layout (read at start, not at import)
-  theme = parseTheme(stored(THEME_KEY)); // #gui-settings: the theme and motion choices, per browser
-  motion = parseMotion(stored(MOTION_KEY));
+  // #gui-prefs: the first frame comes from the same-origin cache (read at start, not at import), else the OS colour
+  // scheme; the kernel's values replace it in attach, before the held shell is shown (static/boot.js data-boot)
+  prefs.reload();
+  pullPrefs();
+  prefs.subscribe((keys, source) => void (source === 'kernel' && kernelPrefs(keys)));
   applyLook();
   applyLayout();
   wire();

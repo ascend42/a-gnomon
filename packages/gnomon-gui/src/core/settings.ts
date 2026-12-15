@@ -12,8 +12,8 @@
  *     rung in force) render READ-ONLY with a `how` line: how to change it, never a terminal-only path.
  *   - The Layout rows are the presets and the pane toggles only: a kernel-owned region (the voice pill, the
  *     extension-risk badge, the connection readout, the mode control, the status line) is never a row here.
- *   - Theme and in-app motion persist per browser (localStorage THEME_KEY / MOTION_KEY, a presentation
- *     preference like the Layout; the kernel `config.prefs` round-trip stays slice 2 of M1.10).
+ *   - Theme and in-app motion persist per device: the kernel holds them (#config-prefs, core/prefs.ts); THEME_KEY /
+ *     MOTION_KEY are the legacy localStorage keys, now the same-origin cache (and the whole store on an older kernel).
  *   - The cached unlock has no status field today, so its state is folded from the kernel-signed rows the page
  *     already reads (`approval.unlock`, `approval.unlock.dropped`, `daemon.start`), read-only.
  */

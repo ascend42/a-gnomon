@@ -253,6 +253,25 @@ describe('DOM-text rendering (G-GUI-07): markup in a block string is text, never
   });
 });
 
+/** A stand-in page for static/boot.js: the root's attributes, a cache, the OS colour scheme and its timers. */
+function bootPage(o: { cached: string | null; dark: boolean; storageThrows?: boolean }): { attrs: Record<string, string>; timers: Array<{ fn: () => void; ms: number }>; document: unknown; localStorage: unknown; matchMedia: unknown; setTimeout: unknown } {
+  const attrs: Record<string, string> = {};
+  const timers: Array<{ fn: () => void; ms: number }> = [];
+  return {
+    attrs,
+    timers,
+    document: { documentElement: { setAttribute: (k: string, v: string) => void (attrs[k] = v), removeAttribute: (k: string) => void delete attrs[k] } },
+    localStorage: {
+      getItem: (k: string) => {
+        if (o.storageThrows) throw new Error('storage refused');
+        return k === 'gnomon.gui.theme' ? o.cached : null;
+      },
+    },
+    matchMedia: (q: string) => ({ matches: q === '(prefers-color-scheme: dark)' && o.dark }),
+    setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }),
+  };
+}
+
 describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
   it('parses exactly #launch=<b64url>&k=<b64url>', () => {
     expect(parseLaunchFragment('#launch=abc_-1&k=MCow')).toEqual({ launchToken: 'abc_-1', kernelPublicKey: 'MCow' });
@@ -262,8 +281,9 @@ describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
     const src = readFileSync(path.join(ROOT, 'static', 'boot.js'), 'utf8');
     const replaced: string[] = [];
     const g: Record<string, unknown> = {};
-    const fn = new (Object.getPrototypeOf(function () {}).constructor)('location', 'history', 'globalThis', src);
-    fn({ hash: '#launch=t&k=K', pathname: '/', search: '' }, { replaceState: (_a: unknown, _b: unknown, u: string) => replaced.push(u) }, g);
+    const page = bootPage({ cached: null, dark: false });
+    const fn = new (Object.getPrototypeOf(function () {}).constructor)('location', 'history', 'globalThis', 'document', 'localStorage', 'matchMedia', 'setTimeout', src);
+    fn({ hash: '#launch=t&k=K', pathname: '/', search: '' }, { replaceState: (_a: unknown, _b: unknown, u: string) => replaced.push(u) }, g, page.document, page.localStorage, page.matchMedia, page.setTimeout);
     expect(replaced).toEqual(['/']);
     const take = g.gnomonTakeLaunch as () => string;
     expect(take()).toBe('#launch=t&k=K');
@@ -271,6 +291,37 @@ describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
     expect(take()).toBe('');
     const html = readFileSync(path.join(ROOT, 'static', 'index.html'), 'utf8');
     expect(html.indexOf('/boot.js')).toBeLessThan(html.indexOf('/app.js'));
+  });
+  it('#gui-prefs G-PRF-01 first frame: boot.js holds the shell and picks the theme from the cache, else the OS, through a fixed table', () => {
+    const src = readFileSync(path.join(ROOT, 'static', 'boot.js'), 'utf8');
+    const run = (o: { cached: string | null; dark: boolean; storageThrows?: boolean }): ReturnType<typeof bootPage> => {
+      const page = bootPage(o);
+      const fn = new (Object.getPrototypeOf(function () {}).constructor)('location', 'history', 'globalThis', 'document', 'localStorage', 'matchMedia', 'setTimeout', src);
+      fn({ hash: '', pathname: '/', search: '' }, { replaceState: () => undefined }, {}, page.document, page.localStorage, page.matchMedia, page.setTimeout);
+      return page;
+    };
+    expect(run({ cached: 'day', dark: true }).attrs).toEqual({ 'data-theme': 'day', 'data-boot': 'hold' }); // the cache wins over a dark Mac
+    expect(run({ cached: 'night', dark: false }).attrs['data-theme']).toBe('night');
+    expect(run({ cached: null, dark: true }).attrs['data-theme']).toBe('night'); // an empty cache (a new port): the OS scheme
+    expect(run({ cached: 'auto', dark: false }).attrs['data-theme']).toBe('day');
+    // a hostile cached string never reaches the page: only the table's two literals are ever written
+    expect(run({ cached: 'night" onload="x', dark: false }).attrs['data-theme']).toBe('day');
+    expect(run({ cached: 'day', dark: true, storageThrows: true }).attrs['data-theme']).toBe('night'); // storage refused: the OS scheme
+    // the hold always ends: boot.js clears it itself after a bounded wait
+    const p = run({ cached: null, dark: false });
+    expect(p.timers.map((t) => t.ms)).toEqual([800]);
+    p.timers[0]!.fn();
+    expect(p.attrs['data-boot']).toBeUndefined();
+    // the held shell is hidden by ONE rule in styles.css, and app.js and the setup page release it
+    expect(readFileSync(path.join(ROOT, 'static', 'styles.css'), 'utf8')).toContain('html[data-boot="hold"] body > * { visibility: hidden; }');
+    const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
+    expect(app).toMatch(/prefs\.applyAuth\(out\.session\.prefs\);\s*releaseBoot\(\);/);
+    expect(app).toMatch(/function showReconnect\(why: string\): void \{\s*releaseBoot\(\);/);
+    // the setup page (a #setup= launch) is never held and keeps the static Day theme, whatever the cache or the Mac says
+    const setup = bootPage({ cached: 'night', dark: true });
+    new (Object.getPrototypeOf(function () {}).constructor)('location', 'history', 'globalThis', 'document', 'localStorage', 'matchMedia', 'setTimeout', src)({ hash: '#setup=t&k=K', pathname: '/', search: '' }, { replaceState: () => undefined }, {}, setup.document, setup.localStorage, setup.matchMedia, setup.setTimeout);
+    expect(setup.attrs).toEqual({});
+    expect(setup.timers).toEqual([]);
   });
   it('pin decisions: fragment pins; a changed fragment key re-pins visibly; Reconnect verifies against the pin; no pin, no fragment ⇒ refuse', () => {
     expect(decidePin('K1', null)).toEqual({ ok: true, verifyWith: 'K1', store: 'K1', notice: null });
@@ -875,7 +926,7 @@ describe('#gui log.read cursor (journal.cursor)', () => {
   const epoch = () => new RpcError({ code: 'BAD_REQUEST', reason: 'cursor-epoch', message: 'the cursor names another log', next: [], data: { reason: 'cursor-epoch' } });
 
   it('the hello offers journal.cursor', () => {
-    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume']);
+    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs']); // prefs: #config-prefs (the auth result carries this device's preferences)
   });
 
   it('every resume sends the {logId, seq} cursor, never a bare seq', async () => {

@@ -129,6 +129,9 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* #gui-prefs boot hold (G-PRF-01): until the kernel's preferences are applied the shell is not painted, only the
+   ground in the first frame's theme (boot.js sets and clears data-boot; app.js clears it on the auth result). */
+html[data-boot="hold"] body > * { visibility: hidden; }
 
 html, body {
   margin: 0;

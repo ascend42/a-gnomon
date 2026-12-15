@@ -58,6 +58,8 @@ export interface StandingFeedDeps {
   notice: (msg: string | null, kind?: ToastKind) => void;
   /** scroll to a card and focus its key (app.ts focusCard; never decides) */
   focusCard: (cardId: string) => void;
+  /** #gui-prefs: where the offer's day is kept (the page passes the kernel-held preferences; default: localStorage) */
+  storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void };
   /** the page's toast region (ui/toasts.ts) */
   toast: (text: string, opts?: ToastOptions) => ToastHandle;
   /** Aegis L1: the kernel principal of the connected home (core/standing.ts kernelPrincipalOf), or null */
@@ -97,9 +99,9 @@ export function mountStandingFeed(doc: Document, d: StandingFeedDeps): StandingF
 
   const items: FeedItem[] = [];
   let busy = false;
-  const storage = (): Storage | null => {
+  const storage = (): { getItem(k: string): string | null; setItem(k: string, v: string): void } | null => {
     try {
-      return doc.defaultView?.localStorage ?? null;
+      return d.storage ?? doc.defaultView?.localStorage ?? null;
     } catch {
       return null;
     }

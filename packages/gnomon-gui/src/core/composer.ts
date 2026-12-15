@@ -4,7 +4,7 @@
  * The growing composer (Atelier 2026-10-21-gnomon-voice, design-system gnomon.voice.composer; spec §11.5). PURE.
  *
  * The textarea wraps and grows with its text up to COMPOSER_LINES (12), then scrolls; the ⤢ key toggles a tall view
- * that raises the cap to COMPOSER_TALL_LINES (24) and back. The choice persists per viewer (localStorage, TALL_KEY).
+ * that raises the cap to COMPOSER_TALL_LINES (24) and back. The choice persists per device (#gui-prefs `composerTall`; TALL_KEY is its legacy localStorage cache).
  * A line count (visual lines, wraps included) sits beside it, from 2 lines up (lineCountShown: at 1 line it says nothing). There is exactly ONE send control in the composer
  * region (the form's submit).
  */
