@@ -188,6 +188,8 @@ import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
 import { DeskTally } from '../desk/desk-stats.js';
 import { EconomyTally } from '../desk/turn-economy.js';
 import { FolderPicker, type ChooserRunner, type FolderAsker, type FolderRow } from '../folders/folders.js';
+import { ConfigPrefs, CONFIG_PREFS_SEED_KINDS, type PrefsAsker, type PrefsRow } from '../config/prefs.js';
+import { VoiceLiabilityAcks, VOICE_LIABILITY_ACK_SEED_KINDS, type LiabilityAckAsker, type LiabilityAckRow } from '../voice/liability-ack.js';
 import { spawn as spawnChild } from 'node:child_process';
 import { childNodePath, runningAsSea } from './sea.js';
 import { custodyOf, KERNEL_SEAL_ROW_KIND, KernelPubSealed, migrationCardLines, migrationRows, readKernelSeal, requestKernelCert, resolveCustody, sealFilePresent, sealRowPayload, tamperCardLines, writeKernelSeal, type CustodyResolution, type KernelCertResult, type KernelCustodyStatus, type SealRead } from '../identity/index.js';
@@ -1593,6 +1595,24 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }
     }
   }
+  // 8.3:linked-sessions (spec §11.3, a consent record): the human's acknowledgement of the voice liability text, a fold
+  // over the kernel-signed voice.liability.ack rows seeded from the log, so it survives a restart (the page's origin,
+  // and so its localStorage, does not). The attach check below reads it; nothing else does.
+  const voiceAcks = new VoiceLiabilityAcks({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId }).then(() => undefined),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  try {
+    const seed: LiabilityAckRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: VOICE_LIABILITY_ACK_SEED_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, payload: v.event.payload });
+    }
+    voiceAcks.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: no acknowledgement is invented (the human is asked again) */
+  }
+  log.onCommit((e) => voiceAcks.observe(e));
   // voice slice V1 (#gnomon-voice, talk-only): attachment by human gesture, forwarding guards, voice.* shape checks.
   // Voice rows are userland (voice.* is the voice principal's grant, A23-2): appended `as: 'userland'` under the
   // appending principal, kernel-key attested like modns rows. Enrolment is read from the root-signed file each check.
@@ -1609,6 +1629,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       return { seq: r.seq, hash: r.hash, id: r.event.id };
     },
     enrolled: () => readEnrolled(home, authority),
+    // 8.3:linked-sessions: a word or pieces attach with no hash passes when the kernel holds the acknowledgement row
+    liabilityAcked: (principal) => voiceAcks.acked(principal),
     // Aegis M3: a voice follow subscription never outlives the attachment it was opened under; V2e: attaching
     // (or re-attaching at a wider ceiling) auto-starts the kernel-spawned voice client when it is not running
     onAttachmentChange: () => {
@@ -1742,6 +1764,25 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     /* an unreadable history seeds nothing: no owner or name is invented (a rename is refused NOT_FOUND) */
   }
   log.onCommit((e) => sessionNames.observe(e));
+  // #config-prefs (8.3:linked-sessions, spec §11.3): presentation preferences per device, a fold over the kernel-signed
+  // config.prefs rows seeded from the log (the page's origin changes at every kernel start, so localStorage does not
+  // survive one). DISPLAY STATE ONLY: its one reader is the auth result of the device's own connection (the `prefs`
+  // port below); nothing in the kernel decides anything from it (test/config-prefs-fence.test.ts).
+  const configPrefs = new ConfigPrefs({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, deviceId: ids.deviceId }).then(() => undefined),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  try {
+    const seed: PrefsRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: CONFIG_PREFS_SEED_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, payload: v.event.payload });
+    }
+    configPrefs.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: every device reads as defaults, rev 0 */
+  }
+  log.onCommit((e) => configPrefs.observe(e));
   // #folder-picker (TD-2026-10-23-162): the New session sheet's recent folders, a fold over the kernel's session.open
   // rows seeded from the log (so recents survive a restart); the chooser itself is opened by the kernel (founder C1)
   const folderPicker = new FolderPicker({ kernelPrincipal, ...(seams.supervisor?.userHome ? { userHome: seams.supervisor.userHome } : {}), ...(seams.folders?.runChooser ? { runChooser: seams.folders.runChooser } : {}), ...(seams.folders?.platform ? { platform: seams.folders.platform } : {}) });
@@ -2043,6 +2084,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
+      prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId), connectionClosed: (connId: string) => configPrefs.connectionClosed(connId) },
+      voiceLiabilityAck: { ack: (asker: LiabilityAckAsker, payload: unknown) => voiceAcks.ack(asker, payload), ackFor: (principal: string | undefined) => voiceAcks.ackFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)

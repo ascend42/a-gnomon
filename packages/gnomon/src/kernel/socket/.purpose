@@ -379,6 +379,16 @@ components:
       stamp and need none: their commands are read-only. Tests:
       test/relay-gesture.test.ts (the pure rule, and a real GUI WebSocket
       connection to the real mod host), test/web-endpoint.test.ts.
+      8.3:linked-sessions: dispatch.ts routes two more dispatcher-only human
+      asks (gui or device credential, the asker stamped from the connection):
+      request.config.prefs to #config-prefs (requests.prefs, with the
+      connection's deviceId) and request.voice.liability.ack to #gnomon-voice
+      (requests.voiceLiabilityAck). authPrefs adds prefs{rev, values} to the
+      auth result of a human gui or device connection that negotiated the
+      hello feature prefs, for its own device only; it is the one place the
+      kernel reads the prefs fold. status.voice.liabilityAck{at} is the
+      asking human's own. SERVER_FEATURES is journal.cursor, session.resume,
+      prefs (rooms is not built).
     path: src/kernel/socket/
     type: module
     tags: [gnomon, kernel, socket, paradigm-8, pr-5]

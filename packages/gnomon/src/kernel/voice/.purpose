@@ -209,7 +209,24 @@ components:
       contentHash stays the human text, replay unchanged). The spoken scrub
       (scrubSpoken) also covers heuristic and ask items (Aegis L2); gnomon
       trace allows one extra prompt block only when turn.sent names its
-      guidanceHash and the hash matches (Aegis M2).
+      guidanceHash and the hash matches (Aegis M2). 8.3:linked-sessions (spec
+      §11.3 "The liability acknowledgement"): liability-ack.ts holds the
+      human's acknowledgement of the Send word / Pieces liability text as a
+      CONSENT RECORD (never a preference, never in #config-prefs). The
+      dispatcher-only request.voice.liability.ack{textHash} from the human on
+      a gui or device connection, with textHash equal to
+      VOICE_LIABILITY_ACK_HASH, writes the kernel-signed request row and
+      voice.liability.ack{principal, textHash, at}; any other hash is
+      BAD_REQUEST{bad-params, why:text-changed}, any other caller FORBIDDEN,
+      and neither writes. A repeat writes nothing (changed:false). The fold
+      (latest row per principal, seeded at boot, followed on commit) is read
+      back as status.voice.liabilityAck{at} for that human, only while the
+      row is for the current text. The attach check (voice-control.ts) takes
+      a word or pieces attach that carries the right hash, as before, OR one
+      that carries no hash when the kernel holds the row
+      (VoiceControlOptions.liabilityAcked); a wrong hash, or neither, is
+      refused voice-off{cause:liability-ack} as before. The start row and the
+      widen presence card are unchanged.
     path: src/kernel/voice/
     type: module
     tags: [gnomon, kernel, voice, paradigm-8, move-4]
@@ -224,6 +241,7 @@ components:
       - test/table-talk-session.test.ts
       - test/voice-enrolment.test.ts
       - test/voice-golden.test.ts
+      - test/voice-liability-ack.test.ts
       - test/socket-abi.test.ts
       - test/socket-log-read.test.ts
     oracles: [G-VOX-04, G-VOX-06]

@@ -125,8 +125,9 @@ describe('human-device verbs are unix-socket only (Aegis L1, structural)', () =>
 });
 
 describe('reserved hello features are not advertised', () => {
-  it('SERVER_FEATURES advertises journal.cursor (built, slice A4) and session.resume (built, T-2026-10-19-014 B2), each already reserved (no contracts move)', () => {
-    expect(SERVER_FEATURES).toEqual(['journal.cursor', 'session.resume']);
+  it('SERVER_FEATURES advertises journal.cursor (built, slice A4), session.resume (built, T-2026-10-19-014 B2) and prefs (built, 8.3:linked-sessions #config-prefs), each already reserved (no contracts move); rooms is not built', () => {
+    expect(SERVER_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs']);
+    expect(SERVER_FEATURES).not.toContain('rooms');
     for (const f of SERVER_FEATURES) expect(RESERVED_HELLO_FEATURES).toContain(f);
   });
 });

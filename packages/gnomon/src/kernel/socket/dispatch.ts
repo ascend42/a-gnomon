@@ -132,7 +132,7 @@ import { SERVER_FEATURES } from './auth.js';
 import { resolveRef } from '../refs/resolve.js';
 import { refuseAppend, type AppendClass } from './log-append.js';
 import type { SessionPort } from '../supervisor/port.js';
-import { isModId, MOD_ABI_ID, RefusedError } from '@a-company/gnomon-contracts';
+import { CONFIG_PREFS_REQUEST, isModId, MOD_ABI_ID, PREFS_HELLO_FEATURE, RefusedError, type AuthPrefs } from '@a-company/gnomon-contracts';
 import type { VoiceControl } from '../voice/voice-control.js';
 
 const SESSION_METHODS: readonly string[] = ['session.open', 'session.send', 'session.stop'];
@@ -502,6 +502,26 @@ export interface HumanRequestPort {
     hiddenFor?(principal: string): string[];
   };
   /**
+   * 8.3:linked-sessions (#config-prefs, spec §11.3): request.config.prefs{base, set} from the human on a gui or device
+   * connection ONLY, for the CONNECTION's own device (the asker and its deviceId are stamped here, never taken from
+   * params). Dispatcher-only and never a row; the fold writes the kernel-signed config.prefs row. forDevice fills the
+   * `auth` result's `prefs{rev, values}` and is called nowhere else: the kernel decides nothing from preferences.
+   */
+  prefs?: {
+    request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; deviceId?: string }, payload: unknown): Promise<unknown>;
+    forDevice(deviceId: string): AuthPrefs;
+    connectionClosed?(connId: string): void;
+  };
+  /**
+   * 8.3:linked-sessions (spec §11.3, a consent record): request.voice.liability.ack{textHash} from the human on a gui or
+   * device connection ONLY; the kernel writes the request row and voice.liability.ack{principal, textHash, at}.
+   * ackFor is status.voice.liabilityAck{at} for THIS human (absent: not acknowledged, or the text changed).
+   */
+  voiceLiabilityAck?: {
+    ack(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+    ackFor(principal: string | undefined): { at: string } | null;
+  };
+  /**
    * 8.0:loops (#loop-registry, kernel/loops/wire.ts): request.loop.trust|untrust|pause|resume|run|delete from the human
    * on a gui or device connection ONLY (the asker stamped here); status() is the human class's status.loops.
    */
@@ -715,7 +735,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       // T-2026-10-20-005: status.voice.capture rides here too; voiceStatusFor is the V2 projection (B1's partial words,
       // capture.text, reach a human-class connection on the gui credential only)
       // Dictate (Aegis re-check): status.voice.unverified, the words of THIS human's own sessions' unverified draft turns, on gui only
-      ...(o.voice && (cls === 'human' || cls === 'voice') ? { voice: { ...voiceStatusFor({ ...o.voice.status(), ...(cls === 'human' && s.credential === 'gui' && o.voice.unverifiedFor ? { unverified: o.voice.unverifiedFor(s.principal) } : {}) }, s.credential, cls), ...(cls === 'voice' ? { principal: s.principal ?? null } : {}) } } : {}),
+      ...(o.voice && (cls === 'human' || cls === 'voice') ? { voice: { ...voiceStatusFor({ ...o.voice.status(), ...(cls === 'human' && s.credential === 'gui' && o.voice.unverifiedFor ? { unverified: o.voice.unverifiedFor(s.principal) } : {}) }, s.credential, cls), ...(cls === 'voice' ? { principal: s.principal ?? null } : {}), ...liabilityAckFor(s, cls) } } : {}),
       kernelKeyId: key.keyId,
       kernelKeyCustody: key.custody,
       ...(key.detail && cls === 'human' ? { kernelCustody: key.detail } : {}),
@@ -734,6 +754,22 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       // G-OBS-01 / G-HON-03: {n, of} — clients that declared a conformance tuple, of authenticated clients
       clientConformance: { n: authed.filter((c) => declaredConformance(c.client?.conformance)).length, of: authed.length, label: 'declared' },
     };
+  };
+
+  /** 8.3:linked-sessions: status.voice.liabilityAck{at}, THIS human's own acknowledgement of the current text (else absent) */
+  const liabilityAckFor = (s: ConnAuthState, cls: string): { liabilityAck?: { at: string } } => {
+    const held = cls === 'human' && (s.credential === 'gui' || s.credential === 'device') ? o.requests?.voiceLiabilityAck?.ackFor(s.principal) : null;
+    return held ? { liabilityAck: { at: held.at } } : {};
+  };
+  /**
+   * 8.3:linked-sessions (#config-prefs, spec §11.3 "Load"): the `auth` result's `prefs{rev, values}` for a first-party
+   * human connection (gui or device) that negotiated the hello feature `prefs`: its OWN device's object, never another
+   * device's (the deviceId is the connection's). The only place the kernel reads the prefs fold.
+   */
+  const authPrefs = (s: ConnAuthState): { prefs?: AuthPrefs } => {
+    const port = o.requests?.prefs;
+    if (!port || s.principalKind !== 'human' || (s.credential !== 'gui' && s.credential !== 'device') || !s.deviceId || !(s.features ?? []).includes(PREFS_HELLO_FEATURE)) return {};
+    return { prefs: port.forDevice(s.deviceId) };
   };
 
   const relayAvailable = (relay: string, s: ConnAuthState): boolean =>
@@ -854,9 +890,9 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       }
       if (out.credential === 'gui') {
         out.commit();
-        return { guiToken: out.guiToken, principal: out.principal, connId: s.connId };
+        return { guiToken: out.guiToken, principal: out.principal, connId: s.connId, ...authPrefs(s) };
       }
-      return { principal: out.principal, connId: s.connId };
+      return { principal: out.principal, connId: s.connId, ...authPrefs(s) };
     }
 
     if (s.phase !== 'authenticated') {
@@ -1111,6 +1147,27 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.sessionNames.rename({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.3:linked-sessions (#config-prefs): the human writes this DEVICE's preferences (gui/device human connections
+      // only; stamped with this connection's principal, deviceId and connId). Dispatcher-only, never a row.
+      if (pa?.kind === CONFIG_PREFS_REQUEST && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.prefs) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.prefs.request({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, ...(s.deviceId ? { deviceId: s.deviceId } : {}) }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.3:linked-sessions: the human acknowledges the voice liability text (a consent record, kernel-signed)
+      if (pa?.kind === 'request.voice.liability.ack' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.voiceLiabilityAck) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.voiceLiabilityAck.ack({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }
@@ -1425,6 +1482,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       o.voice?.connectionClosed(ctx.connId);
       o.voiceClient?.connectionClosed(ctx.connId);
       o.requests?.folders?.connectionClosed?.(ctx.connId); // #folder-picker (Aegis M2): its chooser closes with it
+      o.requests?.prefs?.connectionClosed?.(ctx.connId); // #config-prefs: its rate window goes with it
       clearTimers(ctx.connId);
       conns.delete(ctx.connId);
     },
