@@ -600,6 +600,19 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     expect(r.kinds('session.exited').find((x) => x.payload.hsid === blind.hsid)!.payload.reason).toBe('messaging-open');
     await r.sup.stop(HUMAN, { hsid: ok.hsid });
   });
+  it('#messaging-closure (G-MSG-01, the pin): an init naming a built-in outside the pinned list does not stop the session', async () => {
+    const r = rig();
+    setMode(w, { initTools: ['Bash', 'SendMessage', 'Task', 'TeleportSession', 'mcp__x__y'] });
+    const s = await open(r.sup);
+    expect(await waitFor(() => r.kinds('turn.event').some((x) => x.payload.hsid === s.hsid && x.payload.type === 'system.init'))).toBe(true);
+    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'still here' });
+    expect(await waitFor(() => trace(w).some((t) => t.t === 'stdin' && JSON.stringify(t).includes('still here')))).toBe(true);
+    expect(r.kinds('session.exited')).toEqual([]);
+    // the anomaly row is written once gnomon-contracts admits the reason (slice 4); a written one names only the tool
+    for (const a of r.kinds('session.anomaly')) expect(a.payload).toEqual({ hsid: s.hsid, why: 'init-tool-unknown', tool: 'TeleportSession' });
+    const st = await r.sup.stop(HUMAN, { hsid: s.hsid });
+    expect(st.exited).toBe(true);
+  });
   it('tolerant: unknown types/fields and malformed lines are logged turn.events, never acted on', async () => {
     const r = rig();
     setMode(w, { extraLines: ['{"type":"from_the_future","x":1}', 'not json at all', '{"type":"assistant","message":{"content":[]},"novel":{"a":[1]}}'] });

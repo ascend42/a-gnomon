@@ -167,7 +167,7 @@ import type { PrincipalKind, RunMode, SessionAnomalyReason, TaintCause, VoiceSen
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
-import { answerMessagingRequest, isMessagingTool, messagingOpenAtInit, MESSAGING_OPEN_WHY, newMessagingState, noteAgentResult, ungatedDetectorCovers, writeMessagingAnomaly, type MessagingState } from './messaging-closure.js';
+import { answerMessagingRequest, isMessagingTool, messagingOpenAtInit, MESSAGING_OPEN_WHY, newMessagingState, noteAgentResult, noteInitTools, ungatedDetectorCovers, writeMessagingAnomaly, type MessagingState } from './messaging-closure.js';
 import { guidanceHashOf } from '../voice/table-talk.js';
 import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
@@ -2049,7 +2049,9 @@ export class SessionSupervisor {
           await this.#o.log('billing.api.refused', { hsid: s.hsid, where: ['init.apiKeySource'], keys: [ev.apiKeySource] }, { session: s.hsid });
           await this.#stopSession(s, 'api-key-source');
         }
-        // #messaging-closure: at EVERY init, a tool list naming ListAgents (or no tool list at all) stops the session
+        // #messaging-closure: at EVERY init, a built-in tool outside the pin is an anomaly row only (never a stop) ...
+        await noteInitTools(this.#o.log, s.hsid, ev.tools);
+        // ... and a tool list naming ListAgents (or no tool list at all) stops the session
         if (s.state === 'running' && messagingOpenAtInit(ev.tools)) {
           await writeMessagingAnomaly(this.#o.log, s.hsid, { why: MESSAGING_OPEN_WHY });
           await this.#stopSession(s, MESSAGING_OPEN_WHY);

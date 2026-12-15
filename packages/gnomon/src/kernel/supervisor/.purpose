@@ -1455,8 +1455,28 @@ components:
       gnomon-contracts yet: writeMessagingAnomaly asks the contract's
       validateKindPayload and writes nothing until it admits the payload
       (slice 4), so the deny and the stop never wait on the row. Not built
-      here: the session profile's socket denies and the init tool-name pin
-      (slice 3).
+      here: the session profile's socket denies (platform/darwin).
+      The init tool pin (G-MSG-01): PINNED_INIT_TOOLS is the 25 built-in
+      names probe p-cross-session recorded for a kernel launch
+      (answers.kernelLaunchInitTools, claude 2.1.340, darwin); re-run the
+      probe at every Claude repin, the test reads the result file so the two
+      cannot drift. INIT_TOOL_ALTERNATES are the names outside it the kernel
+      already handles by name (PowerShell for win32, MultiEdit, Agent, Glob,
+      Grep, TodoWrite, TaskCreate, TaskUpdate, TaskList), since the binary is
+      pinned by sha256 and any Claude Code from the 2.1.288 floor can be it.
+      At every system.init noteInitTools (the supervisor's one call) writes
+      one session.anomaly{why:'init-tool-unknown', tool} per built-in name
+      outside both (unknownInitTools: mcp__ names skipped, at most 8 an init,
+      an entry that is not a plain name reported once as 'malformed_name').
+      An anomaly only: it never stops the session. The reason waits on the
+      contract like the other two. messagingOpenAtInit(tools, {fallback})
+      also stops on SendMessage when fallback is true; nothing sets it
+      (fallback mode is not in force).
+      Real-Claude proofs: probe p-cross-session answers.forgedKindRealPeer (a
+      forged recipient_kind 'agent' aimed at a real peer address arrives as
+      'name') and test/messaging-closure-claude.probe.test.ts
+      (GNOMON_REAL_CLAUDE=1: a real session under the real supervisor, the
+      subagent send allowed with its approval.auto row, a peer name denied).
       Aegis slice 2 review: an init with NO tool list also stops the session
       (fail closed), and the seen-agent-id set is model-writable (a foreground
       subagent can print an agentId line), so recipient_kind is the SOLE gate
@@ -1469,6 +1489,7 @@ components:
       - test/messaging-closure.test.ts
       - test/permission-session.test.ts
       - test/session-supervisor.test.ts
+      - test/messaging-closure-claude.probe.test.ts
     oracles: [G-MSG-01, G-MSG-02]
 flows:
   tainted-egress-guard:

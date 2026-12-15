@@ -12,6 +12,10 @@ import { ALWAYS_ASK_TOOLS, buildSessionPolicy, claudePermissions, CROSS_SESSION_
 import {
   agentIdsOf,
   answerMessagingRequest,
+  INIT_TOOL_ALTERNATES,
+  INIT_TOOL_ANOMALY_CAP,
+  INIT_TOOL_MALFORMED,
+  INIT_TOOL_NAME_PATTERN,
   isMessagingTool,
   MESSAGING_AGENT_ID_CAP,
   MESSAGING_DENY_LINE,
@@ -22,19 +26,24 @@ import {
   messagingOpenAtInit,
   newMessagingState,
   noteAgentResult,
+  noteInitTools,
+  PINNED_INIT_TOOLS,
   recipientKindOf,
   SEND_MESSAGE_KEYS,
   toHashOf,
   ungatedDetectorCovers,
+  unknownInitTools,
   writeMessagingAnomaly,
   type MessagingRequest,
 } from '../src/kernel/supervisor/messaging-closure.js';
 import { GOLDEN_INPUT } from './fixtures/session-golden-input.js';
 
 const PROBE = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../probes/results/p-cross-session.darwin.json', import.meta.url)), 'utf8')) as {
-  evidence: { answers: { askSendInputKeys: string[]; subagentRouting: Array<Record<string, string>>; peerRouting: Array<Record<string, string>> }; cases: Array<{ key: string; toolResults?: Array<{ isError: boolean; text: string }> }> };
+  evidence: { answers: { kernelLaunchInitTools: string[]; askSendInputKeys: string[]; subagentRouting: Array<Record<string, string>>; peerRouting: Array<Record<string, string>> }; cases: Array<{ key: string; toolResults?: Array<{ isError: boolean; text: string }> }> };
 };
-const ID = PROBE.evidence.answers.subagentRouting[0]!.to!;
+// the send the probe session made to its own subagent BY AGENT ID (the case also sends by name: that one is 'name')
+const BY_ID = PROBE.evidence.answers.subagentRouting.find((r) => r.recipient_kind === 'agent')!;
+const ID = BY_ID.to!;
 const LAUNCH_TEXT = PROBE.evidence.cases.find((c) => c.key === 'ask-send-subagent')!.toolResults![0]!.text;
 const good = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ content: 'hi', message: 'hi', recipient: ID, recipient_kind: 'agent', summary: 'a short recap', to: ID, type: 'message', ...over });
 const without = (k: string): Record<string, unknown> => Object.fromEntries(Object.entries(good()).filter(([x]) => x !== k));
@@ -53,7 +62,12 @@ describe('#messaging-closure: the pass rule (G-MSG-02)', () => {
 
   it('passes the probed subagent shape to an id the kernel saw', () => {
     expect(messagingDecision(good(), SEEN)).toEqual({ pass: true, to: ID });
-    expect(messagingDecision(good({ ...PROBE.evidence.answers.subagentRouting[0] }), SEEN)).toEqual({ pass: true, to: ID });
+    expect(messagingDecision(good({ ...BY_ID }), SEEN)).toEqual({ pass: true, to: ID });
+    // the same subagent addressed by its NAME arrives as 'name' (like a peer) and is denied, even with the name in the set
+    for (const r of PROBE.evidence.answers.subagentRouting.filter((x) => x !== BY_ID)) {
+      expect(r.recipient_kind).toBe('name');
+      expect(messagingDecision(good({ ...r }), new Set([ID, r.to!])).pass).toBe(false);
+    }
   });
 
   const denied: Array<[string, unknown, ReadonlySet<string>]> = [
@@ -235,6 +249,78 @@ describe('#messaging-closure: the detector names and the init check (G-MSG-01)',
     expect(messagingOpenAtInit(null)).toBe(true);
     expect(messagingOpenAtInit('ListAgents')).toBe(true);
     expect(messagingOpenAtInit({ 0: 'Bash' })).toBe(true);
+  });
+
+  it('fallback mode (not in force): on, a list naming SendMessage is open too; off, which is the default, it is not', () => {
+    const tools = ['Bash', 'SendMessage', 'Task'];
+    expect(messagingOpenAtInit(tools, { fallback: true })).toBe(true);
+    expect(messagingOpenAtInit(tools, { fallback: false })).toBe(false);
+    expect(messagingOpenAtInit(tools, {})).toBe(false);
+    expect(messagingOpenAtInit(tools)).toBe(false);
+    expect(messagingOpenAtInit(['Bash', 'Task'], { fallback: true })).toBe(false);
+    expect(messagingOpenAtInit(['Bash', 'ListAgents'], { fallback: true })).toBe(true);
+    expect(messagingOpenAtInit(undefined, { fallback: true })).toBe(true);
+    expect(messagingOpenAtInit(['mcp__x__SendMessage', 'sendmessage'], { fallback: true })).toBe(false);
+  });
+
+  it("the pin is the probe's recorded kernel-launch tool list, name for name", () => {
+    const probed = PROBE.evidence.answers.kernelLaunchInitTools;
+    expect(probed).toHaveLength(25);
+    expect([...PINNED_INIT_TOOLS]).toEqual(probed);
+    expect([...PINNED_INIT_TOOLS]).toEqual([...PINNED_INIT_TOOLS].sort());
+    expect(new Set(PINNED_INIT_TOOLS).size).toBe(PINNED_INIT_TOOLS.length);
+    expect(Object.isFrozen(PINNED_INIT_TOOLS)).toBe(true);
+    expect(Object.isFrozen(INIT_TOOL_ALTERNATES)).toBe(true);
+    for (const t of [...PINNED_INIT_TOOLS, ...INIT_TOOL_ALTERNATES]) {
+      expect(t).toMatch(INIT_TOOL_NAME_PATTERN);
+      expect(t.startsWith('mcp__')).toBe(false);
+    }
+    // ListAgents is never tolerated, and no alternate repeats a pinned name or is a messaging tool
+    expect([...PINNED_INIT_TOOLS, ...INIT_TOOL_ALTERNATES]).not.toContain('ListAgents');
+    expect(INIT_TOOL_ALTERNATES.filter((t) => PINNED_INIT_TOOLS.includes(t) || isMessagingTool(t))).toEqual([]);
+    // every always-asked tool is known (win32's PowerShell included)
+    for (const t of ALWAYS_ASK_TOOLS) expect(unknownInitTools([t])).toEqual([]);
+  });
+
+  it('the pinned list is clean; a built-in outside it is reported; mcp__ names are ignored', () => {
+    expect(unknownInitTools(PROBE.evidence.answers.kernelLaunchInitTools)).toEqual([]);
+    expect(unknownInitTools(['Bash'])).toEqual([]);
+    expect(unknownInitTools([])).toEqual([]);
+    expect(unknownInitTools([...PINNED_INIT_TOOLS, 'TeleportSession'])).toEqual(['TeleportSession']);
+    expect(unknownInitTools(['Bash', 'mcp__x__y', 'mcp__gnomon__gnomon_room', 'mcp__'])).toEqual([]);
+    expect(unknownInitTools(['NewOne', 'Bash', 'NewOne', 'ListAgents', 'bash'])).toEqual(['NewOne', 'ListAgents', 'bash']);
+    // win32 lists PowerShell and no Bash: neither form is unknown
+    expect(unknownInitTools(PINNED_INIT_TOOLS.map((t) => (t === 'Bash' ? 'PowerShell' : t)))).toEqual([]);
+  });
+
+  it(`at most ${INIT_TOOL_ANOMALY_CAP} names an init; an entry that is not a plain name is reported once as ${INIT_TOOL_MALFORMED}; a non-list has none`, () => {
+    const many = Array.from({ length: 40 }, (_, i) => `Novel${i}`);
+    expect(unknownInitTools(many)).toEqual(many.slice(0, INIT_TOOL_ANOMALY_CAP));
+    expect(unknownInitTools(['x'.repeat(65), 'has space', 'a-b', '9lives', '', 7, null, 'Fine_1'])).toEqual([INIT_TOOL_MALFORMED, 'Fine_1']);
+    expect(unknownInitTools(['A'.repeat(64)])).toEqual(['A'.repeat(64)]);
+    for (const v of [undefined, null, 'TeleportSession', 7, { 0: 'TeleportSession', length: 1 }]) expect(unknownInitTools(v)).toEqual([]);
+  });
+
+  it('noteInitTools writes one init-tool-unknown row a name, only what the contract admits, and never throws', async () => {
+    const rows: Array<{ kind: string; payload: Record<string, unknown>; ids: unknown }> = [];
+    const log = async (kind: string, payload: Record<string, unknown>, ids: unknown) => void rows.push({ kind, payload, ids });
+    expect(await noteInitTools(log, HSID, [...PINNED_INIT_TOOLS, 'mcp__x__y'], () => true)).toBe(0);
+    expect(await noteInitTools(log, HSID, undefined, () => true)).toBe(0);
+    expect(rows).toEqual([]);
+    expect(await noteInitTools(log, HSID, ['Bash', 'TeleportSession', 'mcp__x__y', 'a b'], () => true)).toBe(2);
+    expect(rows).toEqual([
+      { kind: 'session.anomaly', payload: { hsid: HSID, why: 'init-tool-unknown', tool: 'TeleportSession' }, ids: { session: HSID } },
+      { kind: 'session.anomaly', payload: { hsid: HSID, why: 'init-tool-unknown', tool: INIT_TOOL_MALFORMED }, ids: { session: HSID } },
+    ]);
+    expect(await noteInitTools(log, HSID, Array.from({ length: 40 }, (_, i) => `Novel${i}`), () => true)).toBe(INIT_TOOL_ANOMALY_CAP);
+    expect(await noteInitTools(log, HSID, ['TeleportSession'], () => false)).toBe(0);
+    expect(await noteInitTools(async () => { throw new Error('refused'); }, HSID, ['TeleportSession'], () => true)).toBe(0);
+    // the payload never carries a name outside the contract's shape, whatever the caller hands it
+    expect(messagingAnomalyPayload(HSID, { why: 'init-tool-unknown', tool: 'a b' })).toEqual({ hsid: HSID, why: 'init-tool-unknown', tool: INIT_TOOL_MALFORMED });
+    // with the real contract check, a written row is always one the log's own append check accepts
+    const real: unknown[] = [];
+    const wrote = await noteInitTools(async (kind, payload) => void real.push({ kind, payload }), HSID, ['TeleportSession']);
+    expect(real).toHaveLength(wrote);
   });
 
   it("the adapter hands the supervisor init's tool names", () => {

@@ -23,10 +23,15 @@
  *               `ListAgents` explicitly, so it holds even if `SendMessage` later moves from ask to deny (fallback mode).
  *   init        messagingOpenAtInit(tools): a system.init tool list naming `ListAgents` means the deny did not hold,
  *               and an init with no tool list proves nothing: either way the supervisor writes
- *               session.anomaly{why:'messaging-open'} and stops the session.
+ *               session.anomaly{why:'messaging-open'} and stops the session. With { fallback: true } (NOT in force,
+ *               no setting reads it) a list naming `SendMessage` is open too.
+ *   pin         PINNED_INIT_TOOLS: the built-in tool names a kernel launch lists (probe p-cross-session). At every
+ *               init noteInitTools writes one session.anomaly{why:'init-tool-unknown', tool} per built-in name
+ *               outside the pin and its reviewed alternates (unknownInitTools; at most INIT_TOOL_ANOMALY_CAP an
+ *               init). ANOMALY ONLY, never a stop: a Claude Code upgrade must not halt every session.
  *
- * CONTRACTS (slice 4). session.anomaly is a closed kind checked at append. Until gnomon-contracts lists the two reasons
- * and the two fields, writeMessagingAnomaly writes NOTHING (the row would be refused); it asks the contract's own
+ * CONTRACTS (slice 4). session.anomaly is a closed kind checked at append. Until gnomon-contracts lists the three reasons
+ * and the three fields, writeMessagingAnomaly writes NOTHING (the row would be refused); it asks the contract's own
  * validator, so it starts writing the day the contract admits the payload, with no change here. The deny, the stop and
  * the approval.auto row (modeRef is an open string) do not wait on it.
  *
@@ -54,6 +59,64 @@ export const MESSAGING_MODE_REF = 'subagent-message';
 export const MESSAGING_REFUSED_WHY = 'messaging-refused';
 /** The anomaly reason, and the stop reason, of an init that lists ListAgents. */
 export const MESSAGING_OPEN_WHY = 'messaging-open';
+
+/** The anomaly reason of a built-in tool name outside the pin (never a stop reason). */
+export const INIT_TOOL_UNKNOWN_WHY = 'init-tool-unknown';
+
+/**
+ * THE PIN (G-MSG-01, spec-linked-sessions §3 rule 6): the built-in tool names a kernel-style launch lists at
+ * system.init, sorted. Source: probe p-cross-session, `evidence.answers.kernelLaunchInitTools` in
+ * probes/results/p-cross-session.darwin.json (claude 2.1.340, darwin arm64; the kernel's own argv and generated policy,
+ * inside the session profile). RE-RUN p-cross-session AT EVERY CLAUDE REPIN and copy the list here;
+ * test/messaging-closure.test.ts fails while the two differ. `mcp__*` names are never part of it (they vary a session).
+ */
+export const PINNED_INIT_TOOLS: readonly string[] = Object.freeze([
+  'AskUserQuestion',
+  'Bash',
+  'CronCreate',
+  'CronDelete',
+  'CronList',
+  'Edit',
+  'EnterPlanMode',
+  'EnterWorktree',
+  'ExitPlanMode',
+  'ExitWorktree',
+  'Monitor',
+  'NotebookEdit',
+  'Read',
+  'RemoteTrigger',
+  'ReportFindings',
+  'ScheduleWakeup',
+  'SendMessage',
+  'Skill',
+  'Task',
+  'TaskStop',
+  'ToolSearch',
+  'WebFetch',
+  'WebSearch',
+  'Workflow',
+  'Write',
+]);
+/**
+ * Built-in names OUTSIDE the probed list that are still not unknown. The kernel pins a Claude binary by sha256, not by
+ * version: any Claude Code from CLAUDE_MIN_VERSION (2.1.288) up can be the pinned one, and win32 lists `PowerShell`
+ * with no `Bash` (manifest/policy.ts W5). The pin was measured on ONE version and ONE platform, so the names below are
+ * tolerated on every platform and version. Each is a name the kernel ALREADY handles by name (so it was reviewed when
+ * that handling was written); none was measured as an init entry by p-cross-session. Never a messaging tool.
+ *   PowerShell, MultiEdit            ALWAYS_ASK_TOOLS (manifest/policy.ts)
+ *   Agent                            AGENT_RESULT_TOOLS (the other name of Task)
+ *   Glob, Grep                       first-party-reads.ts
+ *   TodoWrite, TaskCreate, TaskUpdate, TaskList   reset-checkpoint.ts, probe p-tasks-writes (2.1.333)
+ */
+export const INIT_TOOL_ALTERNATES: readonly string[] = Object.freeze(['Agent', 'Glob', 'Grep', 'MultiEdit', 'PowerShell', 'TaskCreate', 'TaskList', 'TaskUpdate', 'TodoWrite']);
+/** The shape of session.anomaly{init-tool-unknown}'s `tool` (slice 4's contract): at most 64 chars. */
+export const INIT_TOOL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** What an init entry that does not fit INIT_TOOL_NAME_PATTERN is reported as (its own text never reaches a row). */
+export const INIT_TOOL_MALFORMED = 'malformed_name';
+/** The most init-tool-unknown rows one init writes. */
+export const INIT_TOOL_ANOMALY_CAP = 8;
+/** A per-session tool (an MCP server's): never part of the pin. */
+const MCP_TOOL_PREFIX = 'mcp__';
 
 /** The seven input keys probe p-cross-session measured on a SendMessage can_use_tool request, sorted. */
 export const SEND_MESSAGE_KEYS: readonly string[] = Object.freeze(['content', 'message', 'recipient', 'recipient_kind', 'summary', 'to', 'type']);
@@ -96,8 +159,28 @@ export function ungatedDetectorCovers(tool: string): boolean {
  * `ListAgents` says it did not hold. An init with NO tool list (absent, or not an array) proves nothing, so it fails
  * closed too (Aegis slice 2 review, required fix 2): a real Claude Code init always carries `tools`.
  */
-export function messagingOpenAtInit(tools: unknown): boolean {
-  return !Array.isArray(tools) || tools.includes(LIST_AGENTS_TOOL);
+export function messagingOpenAtInit(tools: unknown, opts: { fallback?: boolean } = {}): boolean {
+  // FALLBACK MODE (spec §3 "Fallback mode"; not in force: the probe showed the model cannot write recipient_kind):
+  // SendMessage is in permissions.deny then, so an init that still lists it means that deny did not hold
+  return !Array.isArray(tools) || tools.includes(LIST_AGENTS_TOOL) || (opts.fallback === true && tools.includes(SEND_MESSAGE_TOOL));
+}
+
+/**
+ * The built-in names in one init tool list that are outside the pin and its alternates: each once, in list order, at
+ * most INIT_TOOL_ANOMALY_CAP. `mcp__*` names are skipped. An entry that is not a plain tool name (not text, too long,
+ * other characters) counts once as INIT_TOOL_MALFORMED. Not a list ⇒ none (messagingOpenAtInit stops that session).
+ */
+export function unknownInitTools(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  const out: string[] = [];
+  for (const t of tools as unknown[]) {
+    if (out.length >= INIT_TOOL_ANOMALY_CAP) break;
+    if (typeof t === 'string' && t.startsWith(MCP_TOOL_PREFIX)) continue;
+    const name = typeof t === 'string' && INIT_TOOL_NAME_PATTERN.test(t) ? t : INIT_TOOL_MALFORMED;
+    if (name !== INIT_TOOL_MALFORMED && (PINNED_INIT_TOOLS.includes(name) || INIT_TOOL_ALTERNATES.includes(name))) continue;
+    if (!out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /** The agent ids one result text names: whole lines only (CRLF-safe), at most MESSAGING_IDS_PER_RESULT. */
@@ -153,11 +236,13 @@ export function toHashOf(input: unknown): string {
   return createHash('sha256').update(typeof to === 'string' ? to : '', 'utf8').digest('hex');
 }
 
-export type MessagingAnomaly = { why: typeof MESSAGING_OPEN_WHY } | { why: typeof MESSAGING_REFUSED_WHY; input: unknown };
+export type MessagingAnomaly = { why: typeof MESSAGING_OPEN_WHY } | { why: typeof MESSAGING_REFUSED_WHY; input: unknown } | { why: typeof INIT_TOOL_UNKNOWN_WHY; tool: string };
 
 /** The intended session.anomaly payload (slice 4's contract): never the `to` text, never any other input text. */
 export function messagingAnomalyPayload(hsid: string, a: MessagingAnomaly): Record<string, unknown> {
-  return a.why === MESSAGING_OPEN_WHY ? { hsid, why: MESSAGING_OPEN_WHY } : { hsid, why: MESSAGING_REFUSED_WHY, toHash: toHashOf(a.input), recipientKind: recipientKindOf(a.input) };
+  if (a.why === MESSAGING_OPEN_WHY) return { hsid, why: MESSAGING_OPEN_WHY };
+  if (a.why === INIT_TOOL_UNKNOWN_WHY) return { hsid, why: INIT_TOOL_UNKNOWN_WHY, tool: INIT_TOOL_NAME_PATTERN.test(a.tool) ? a.tool : INIT_TOOL_MALFORMED };
+  return { hsid, why: MESSAGING_REFUSED_WHY, toHash: toHashOf(a.input), recipientKind: recipientKindOf(a.input) };
 }
 
 type Log = (kind: string, payload: Record<string, unknown>, ids: { session: string }) => Promise<unknown>;
@@ -175,6 +260,17 @@ export async function writeMessagingAnomaly(log: Log, hsid: string, a: Messaging
   } catch {
     return false;
   }
+}
+
+/**
+ * The supervisor's ONE call per system.init for the pin: one session.anomaly{why:'init-tool-unknown', tool} per name
+ * unknownInitTools reports. It never stops the session and never throws. Returns how many rows were written (none
+ * until the contract admits the reason, see CONTRACTS above).
+ */
+export async function noteInitTools(log: Log, hsid: string, tools: unknown, admits?: (payload: Record<string, unknown>) => boolean): Promise<number> {
+  let written = 0;
+  for (const tool of unknownInitTools(tools)) if (await writeMessagingAnomaly(log, hsid, { why: INIT_TOOL_UNKNOWN_WHY, tool }, admits)) written++;
+  return written;
 }
 
 function contractAdmits(payload: Record<string, unknown>): boolean {
