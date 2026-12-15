@@ -291,11 +291,18 @@ describe('G-ROOM-04: every way a lease ends writes its reason; a drain keeps lea
     expect(t.rows[0]!.payload).toEqual({ leaseId: id, gen: 1, reason: 'holder-exited' });
   });
 
-  it('no timer holds the daemon open: the room modules arm no timer and no watcher', () => {
+  it('no timer holds the daemon open: only the service arms a timer (one, unref\'d), and no module starts a watcher', () => {
     const files = walk(path.join(PKG_ROOT, 'src', 'kernel', 'room'), (f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThanOrEqual(5);
     for (const f of files) {
       const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+      if (path.basename(f) === 'service.ts') {
+        // slice 10: the one owner of the state arms ONE timer and unrefs it (test/room-service.test.ts `holdsLoop`)
+        expect(code.match(/\bsetTimeout\b/g)).toHaveLength(1);
+        expect(code).toMatch(/this\.#timer\.unref\(\);/);
+        expect(/\b(setInterval|setImmediate)\b|\bwatch(File)?\s*\(|\bconsole\./.test(code), f).toBe(false);
+        continue;
+      }
       expect(/\b(setTimeout|setInterval|setImmediate)\b|\bwatch(File)?\s*\(|\bconsole\./.test(code), f).toBe(false);
     }
   });
@@ -702,15 +709,52 @@ describe('G-ROOM-06 and G-ROOM-13 (the engine form): what one session can cause 
     expect(denies()).toBe(3);
   });
 
-  it('a shared lease the human enforced does not stop a session that shares it', () => {
+  it('decision 8 (overruled): a human-enforced lease stops every session but its holder, whatever its mode', () => {
     const r = makeRig();
     const [a, b, c] = [r.join(), r.join(), r.join()];
     const id = r.run(r.engine.take({ hsid: a, targets: [{ path: 'docs/' }], mode: 'shared' })).answer.granted[0]!.leaseId;
-    r.run(r.engine.take({ hsid: b, targets: [{ path: 'docs/guide.md' }], mode: 'shared' }));
-    r.run(r.engine.enforce(id, CONN));
+    // B holds its own shared lease over the path: shared with shared is granted
+    expect(r.run(r.engine.take({ hsid: b, targets: [{ path: 'docs/guide.md' }], mode: 'shared' })).answer.ok).toBe(true);
     expect(r.engine.checkWrite({ hsid: b, path: 'docs/guide.md' }).deny).toBeNull();
+    r.run(r.engine.enforce(id, CONN));
+    // B's own shared lease does not carry it through A's human-enforced one
+    expect(r.engine.checkWrite({ hsid: b, path: 'docs/guide.md' }).deny?.leaseId).toBe(id);
     expect(r.engine.checkWrite({ hsid: b, path: 'docs/other.md' }).deny?.leaseId).toBe(id);
     expect(r.engine.checkWrite({ hsid: c, path: 'docs/guide.md' }).deny?.leaseId).toBe(id);
+    expect(r.engine.checkWrite({ hsid: a, path: 'docs/guide.md' }).deny).toBeNull();
+    expect(r.engine.checkLand({ hsid: b, repoId: REPO, lane: MAIN, paths: ['docs/guide.md'] }).waits).toBe(true);
+  });
+
+  it('a shared resource lease the KERNEL enforced at grant still lets a session that shares it through', () => {
+    const r = makeRig();
+    const [a, b, c] = [r.join(), r.join(), r.join()];
+    expect(r.run(r.engine.take({ hsid: a, targets: [{ resource: 'git' }], mode: 'shared' })).answer.granted[0]!.state).toBe('enforced');
+    expect(r.run(r.engine.take({ hsid: b, targets: [{ resource: 'git' }], mode: 'shared' })).answer.ok).toBe(true);
+    expect(r.engine.checkGit({ hsid: b })).toBeNull();
+    expect(r.engine.checkGit({ hsid: c })?.holder).toBe(a);
+  });
+
+  it('decision 13 (both directions): a session whose view is not full neither receives nor produces an overlap', () => {
+    for (const view of ['lane-state', 'lane-leases'] as const) {
+      const r = makeRig();
+      const full = r.join();
+      const narrow = r.join(MAIN, REPO, view);
+      r.footprints.set(full, new Set(['src/a.ts']));
+      r.footprints.set(narrow, new Set(['src/b.ts']));
+      const lease = r.run(r.engine.take({ hsid: full, targets: [{ path: 'lib/' }] })).answer.granted[0]!.leaseId;
+      // the other's view: a full asker gets no footprint overlap against the narrow session
+      expect(r.engine.checkWrite({ hsid: full, path: 'src/b.ts' }).overlaps).toEqual([]);
+      // the asker's view: the narrow session's write yields none, by footprint or by lease
+      expect(r.engine.checkWrite({ hsid: narrow, path: 'src/a.ts' }).overlaps).toEqual([]);
+      expect(r.engine.checkWrite({ hsid: narrow, path: 'lib/x.ts' }).overlaps).toEqual([]);
+      // and a third full session still gets both
+      const third = r.join();
+      expect(r.engine.checkWrite({ hsid: third, path: 'src/a.ts' }).overlaps).toEqual([{ other: full, via: 'footprint' }]);
+      expect(r.engine.checkWrite({ hsid: third, path: 'lib/x.ts' }).overlaps).toEqual([{ other: full, via: 'lease', leaseId: lease }]);
+      // the deny under a human-enforced lease still holds for the narrow session
+      r.run(r.engine.enforce(lease, CONN));
+      expect(r.engine.checkWrite({ hsid: narrow, path: 'lib/x.ts' }).deny?.leaseId).toBe(lease);
+    }
   });
 });
 

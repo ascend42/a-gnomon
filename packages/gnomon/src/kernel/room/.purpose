@@ -1,20 +1,36 @@
 version: "2.0"
 name: gnomon-kernel-room
 description: >-
-  The room's kernel core (spec §3.10, #repo-room): sessions of one kernel that
-  work in one repository see each other and lease what they are about to
-  change. Pure modules: identity and lanes, the fold and the footprint, the
-  lease engine.
+  The room (spec §3.10, #repo-room): sessions of one kernel that work in one
+  repository see each other and lease what they are about to change. A pure
+  core (identity and lanes, the fold and the footprint, the lease engine),
+  the service that owns it in a running kernel, and the four room tools.
 context:
   - >-
-    New folder (8.3:linked-sessions slices 7, 8 and 9). NOT WIRED YET: nothing
-    in the supervisor, the kernel MCP server, the dispatcher, the git verbs or
-    the permission path calls it, and src/kernel/index.ts does not export it.
-    Slices 10 to 12 wire it (the four supervisor sites open, exit, drain,
-    resume; the four tools; the two human asks; the file-tool, git-verb and
-    land checks). path: values stay relative to packages/gnomon.
+    Slices 7 to 9 built the pure core (identity, lanes, fold, footprint,
+    leases). Slice 10 wired membership and the four tools: service.ts is the
+    one owner of the state in a running kernel, verbs.ts the tools, fence.ts
+    and lines.ts the text shapes. NOT WIRED YET (slices 11 and 12): the
+    permission path, the git verbs, loop land and the HEAD watcher do not
+    read the room, and there is no status.rooms, no human request and no CLI.
+    The hello feature rooms is not advertised. path: values stay relative to
+    packages/gnomon.
   - >-
-    The modules never append a row, start a timer or start a watcher. Every
+    service.ts runs every operation on ONE kernel-wide promise chain: refresh
+    the live inputs, call the engine, await the append of each row in order,
+    answer. The fold changes only in observe, the daemon's log.onCommit
+    listener; KernelLog calls it inside the append, before the append
+    resolves (test/room-service.test.ts asserts it). An append that fails
+    answers engine, and a lease the call already took is released by the
+    next queued operation. Live inputs are pulled through one supervisor
+    getter (roomLive); an hsid it does not know reads as tainted.
+  - >-
+    Kept in memory for one kernel lifetime only: live inputs, footprints,
+    hold-back marks, notices, and the texts of statuses and notes (the
+    kernel has no blob store, so a text is held by its hash; when it is not
+    held it is shown as a hash and a byte count).
+  - >-
+    The five core modules never append a row, start a timer or start a watcher. Every
     operation returns the rows to append and the answer; state changes only
     when a committed row is observed. test/room-leases.test.ts scans the
     folder for timers, watchers and console output.
@@ -37,7 +53,26 @@ components:
   repo-room:
     description: >-
       #repo-room (spec §3.10; TD-2026-12-15-790; reservation
-      8.3:linked-sessions), the kernel core, in five modules.
+      8.3:linked-sessions): the kernel core in five modules, and its wiring
+      in four (slice 10).
+      service.ts: RoomService owns the RoomEngine, the Footprints and the
+      lane rate state; one queue; one unref'd timer armed from the earlier of
+      the next lease deadline and the next lane flush; joined, left,
+      resumeRefused and sweep (membership, one supervisor call per event);
+      room, lease, release and status (the tools' operations).
+      verbs.ts (^room-member, ^lease-holder; G-ROOM-11 and 12): RoomVerbs, a
+      KernelVerbSet of gnomon_room, gnomon_lease, gnomon_lease_release and
+      gnomon_room_status with closed input schemas; the hsid is the
+      channel's; a loop session is refused; caps per hsid before the queue
+      and with no row (gnomon_room 6 a minute, gnomon_lease 30 a minute,
+      gnomon_room_status 1 per 30 seconds); each participant shown at its
+      view.
+      fence.ts (G-ROOM-09): the gnomon-room:v1 result, one ASCII JSON line
+      of kernel values, the fixed sentence, and one gnomon-room-data block
+      per path, branch, name, status or note, each escaped.
+      lines.ts: the kernel sentences of refusals and notices; a holder is
+      its human-set session name or its hsid tail, a lane is "the main
+      checkout" or "a worktree".
       identity.ts (G-ROOM-01): repoIdOfRoots(roots) is repoKeyOfCommonDir of
       the VERIFIED git common dir every root resolves to (gitCommonDirOf),
       non-null only; a plain folder, an unverified worktree link and roots in
@@ -90,4 +125,9 @@ components:
       - test/room-lanes.test.ts
       - test/room-fold.test.ts
       - test/room-leases.test.ts
-    oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-07, G-ROOM-08, G-ROOM-10, G-ROOM-12, G-ROOM-13]
+      - test/room-service.test.ts
+      - test/room-fence.test.ts
+      - test/room-local-broker.test.ts
+      - test/room-local-lane.test.ts
+      - test/room-session.test.ts
+    oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-07, G-ROOM-08, G-ROOM-09, G-ROOM-10, G-ROOM-11, G-ROOM-12, G-ROOM-13]

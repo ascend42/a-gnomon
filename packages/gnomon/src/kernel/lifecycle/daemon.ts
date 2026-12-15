@@ -134,6 +134,9 @@ import { claudeCodePlatform } from '../../platform/claude-code.js';
 import { repoHookDecisionsFrom } from '../supervisor/repo-hooks.js';
 import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
 import { GitVerbs } from '../git/kernel-verbs.js';
+import { ROOM_FOLD_KINDS } from '../room/fold.js';
+import { RoomService, type RoomCommit } from '../room/service.js';
+import { RoomVerbs } from '../room/verbs.js';
 import { WorkCheckVerb, workCheckToolchain } from '../supervisor/work-check-verb.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
 import { createRulesApply, createRulesLock, rulesStatus } from '../socket/rules-apply.js';
@@ -779,6 +782,12 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         } catch {
           /* shutdown before the git verbs existed */
         }
+        try {
+          // #repo-room: its timer is cleared and its queued rows settle before the lock is released
+          await room.close();
+        } catch {
+          /* shutdown before the room existed */
+        }
         clearInterval(diagTimer);
         clearInterval(tokenTimer);
         clearInterval(brokerTimer);
@@ -1269,6 +1278,26 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   });
   // Aegis H1: the push config snapshot (the human's credential helper and ssh settings only), taken at daemon start
   void gitVerbs.refreshPushConfig().catch(() => undefined);
+  // #repo-room (spec §3.10, 8.3:linked-sessions slice 10): the one owner of the room's state. A fold over the kernel's
+  // room.* and lease.* rows, seeded from the log, then fed EVERY commit (its only way to change). The supervisor and the
+  // session names are built below and read at call time.
+  const room = new RoomService({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}) }),
+    live: (hsid) => supervisor.roomLive(hsid),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  try {
+    const seed: RoomCommit[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: ROOM_FOLD_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, at: v.event.at, seq: v.event.seq, payload: v.event.payload });
+    }
+    room.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: the boot sweep below then has nothing to release */
+  }
+  log.onCommit((e) => room.observe(e));
+  const roomVerbs = new RoomVerbs({ room, nameOf: (hsid) => sessionNames.nameOf(hsid), ...(opts.clock ? { now: opts.clock } : {}) });
   // #mcp-servers (T-2026-10-23-003): the first-party Paradigm MCP (on by default) and the human's own Claude Code
   // servers they turned on, composed into every session's mcp.json (still --strict-mcp-config); names in events only
   const mcpUserHome = seams.supervisor?.userHome ?? osUserHome();
@@ -1446,6 +1475,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
     workCheck,
+    room,
+    roomVerbs,
     modBridge,
     ...(() => {
       // the CI SIP stub reaches the supervisor only with a `claudePath` seam (tests pass the fake); sessionSipProbe checks it again
@@ -2195,6 +2226,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         }
       },
     });
+    // #repo-room: before anyone is served, every room participant and drained holder this boot will not resume leaves
+    // `orphaned` and its leases are released (a resumable session keeps its own until its resume joins or is refused)
+    await room.sweep(new Set(resumePlan.resume.map((c) => c.hsid)));
     server = await listenSocket({
       socketPath: choice.path,
       handle: dispatcher.handle,

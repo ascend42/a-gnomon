@@ -172,7 +172,9 @@ import { guidanceHashOf } from '../voice/table-talk.js';
 import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
-import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs } from './kernel-mcp.js';
+import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
+import type { RoomLive, RoomService } from '../room/service.js';
+import { ROOM_TOOLS } from '@a-company/gnomon-contracts';
 import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
@@ -353,7 +355,7 @@ export interface SupervisorOptions {
   children: Pick<DaemonChildren, 'intend' | 'track' | 'stop'>;
   fuse: Pick<BudgetFuse, 'reserve' | 'release' | 'recordStreamUsage' | 'quotaError' | 'permit'> & Partial<Pick<BudgetFuse, 'reattribute'>>;
   /** P8-D96: decisionOf/expire/noteOf/suspect answer the permission channel; absent (or raise-only) ⇒ every request is denied */
-  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'noteOf' | 'suspect' | 'auto' | 'expireSessionBound'>>;
+  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'noteOf' | 'suspect' | 'auto' | 'expireSessionBound' | 'cards'>>;
   /** the Gnomon home (session dirs, the claude pin and its private copy) */
   home: string;
   /** the user's home (the ~/.claude layers); the child's HOME is forced to it */
@@ -520,6 +522,17 @@ export interface SupervisorOptions {
    * an edit or command on a gate-class path suspends auto-work for the session.
    */
   workCheck?: WorkCheckVerb;
+  /**
+   * #repo-room (spec §3.10, 8.3:linked-sessions slice 10): the room's membership port. Present ⇒ a session joins the
+   * room of its roots once it is live, leaves it at exit (`drained` keeps its leases), and a refused resume releases
+   * what a drain kept. Each event is ONE call; the calls never throw.
+   */
+  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'>;
+  /**
+   * #repo-room: the four room tools (room/verbs.ts). Present ⇒ they are listed on the kernel's SDK server `gnomon` for
+   * every session that is not a loop session, and a session with a room carries ROOM_GUIDANCE in its system prompt.
+   */
+  roomVerbs?: KernelVerbSet;
   /** TEST SEAM (#net-run-verb): gnomon_run's runner (default execContained under the un-guarded session profile) */
   netRunExec?: NetRunExec;
   /**
@@ -1150,6 +1163,8 @@ export class SessionSupervisor {
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
   readonly #workCheck: WorkCheckVerb | undefined;
+  /** #repo-room: the room tools; like the other kernel verbs, never on win32 */
+  readonly #roomVerbs: KernelVerbSet | undefined;
   readonly #netRun: NetRunVerb | undefined;
   /** #file-marks (8.2.4 D5): the live marks on what tainted sessions wrote, and the read checks */
   readonly #marks: MarkWatch;
@@ -1198,6 +1213,7 @@ export class SessionSupervisor {
     this.#sessionSip = sessionSipProbe(o);
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
+    this.#roomVerbs = this.#platform === 'win32' ? undefined : o.roomVerbs;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
     this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
     this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
@@ -1221,7 +1237,7 @@ export class SessionSupervisor {
     if (missing.length) void Promise.resolve().then(() => o.log('session.sandbox', { phase: 'identity', missing })).catch(() => undefined);
     this.#slash = new SlashSkillsProbe({ home: o.home, ...(o.slashProbe ? { run: o.slashProbe } : {}) });
     this.#local = new LocalLane({
-      log: o.log, children: o.children, fuse: o.fuse, ...(o.broker ? { broker: o.broker } : {}), ...(this.#gitVerbs ? { gitVerbs: this.#gitVerbs } : {}), ...(o.runMode ? { runMode: o.runMode } : {}), home: o.home, ...(o.userHome ? { userHome: o.userHome } : {}), identity: this.#identity, sessionPath: this.#sessionPath, pathDenies: this.#pathDenies,
+      log: o.log, children: o.children, fuse: o.fuse, ...(o.broker ? { broker: o.broker } : {}), ...(this.#gitVerbs ? { gitVerbs: this.#gitVerbs } : {}), ...(this.#roomVerbs ? { roomVerbs: this.#roomVerbs } : {}), ...(o.room ? { room: o.room } : {}), ...(o.runMode ? { runMode: o.runMode } : {}), home: o.home, ...(o.userHome ? { userHome: o.userHome } : {}), identity: this.#identity, sessionPath: this.#sessionPath, pathDenies: this.#pathDenies,
       kernelPrincipal: o.kernelPrincipal, sock: o.sock, ...(o.env ? { env: o.env } : {}), ...(o.endpointPort ? { endpointPort: o.endpointPort } : {}),
       ...(o.linkedFolders ? { linkedFolders: o.linkedFolders } : {}), platform: this.#platform, ...(o.macosMajor ? { macosMajor: o.macosMajor } : {}),
       ...(o.sipEnabled ? { sipEnabled: o.sipEnabled } : {}), ...(o.local ? { config: o.local } : {}), ...(o.localProbeFetch ? { probeFetch: o.localProbeFetch } : {}),
@@ -1399,6 +1415,10 @@ export class SessionSupervisor {
     this.#resuming.add(r.hsid);
     try {
       return await this.#resumeClaimed(r);
+    } catch (err) {
+      // #repo-room: a refused resume releases the leases the drain kept
+      await this.#o.room?.resumeRefused(r.hsid);
+      throw err;
     } finally {
       this.#resuming.delete(r.hsid);
     }
@@ -1595,7 +1615,7 @@ export class SessionSupervisor {
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
       // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
       // #net-run-verb (§2f): a guarded spawn's kernel server also serves gnomon_run (the tool list is fixed at spawn)
-      const withKernel = this.#gitVerbs || this.#workCheck || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      const withKernel = this.#gitVerbs || this.#workCheck || this.#roomVerbs || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1703,7 +1723,7 @@ export class SessionSupervisor {
       if (permit.billing !== 'subscription') throw new PreflightRefusal('api_billing_refused', 'api-token billing is not wired into the session spawn yet (M1.7 slice 2)', { billing: permit.billing });
       const settingSources = settingSourcesFor(hooksMode);
       const fork = this.#forkOf.get(req);
-      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
+      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null, room: this.#roomLine(spawnRoots, req.worktree ?? req.cwd, (g?.from.loopOrigin ?? seamLoop) !== undefined) }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
       const spawnExtras: DarwinSessionExtras = marker ? { ...extras, spawnMarker: marker.markerPath } : extras;
       const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras: spawnExtras, hsid, ...(proxy && marker ? { guard: { proxyPort: proxy.port, kernelSock: this.#o.sock, markerPath: marker.markerPath } } : {}) }, this.#platform, this.#o.macosMajor, this.#sessionSip);
       // #net-guard (§2c step 7, first check): a guarded launch must render the guarded profile (network class full)
@@ -1824,6 +1844,9 @@ export class SessionSupervisor {
       this.#marks.place(hsid, ruleRepoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
       if (s.taint !== null) this.#sweepBaseline(s);
       for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', fileSrcOf(h, 'context'));
+      // #repo-room: the live session joins the room of its roots. A guarded respawn of a live member is not a join; the
+      // open-profile resume after a failed guard is one (that session left when its guard failed)
+      if (!g || g.open === true) await this.#o.room?.joined({ hsid, roots: spawnRoots, laneRoot: req.worktree ?? req.cwd, editRoots: this.#editRoots(s), loop: s.loopOrigin !== undefined, resumed: r !== undefined && !g });
       // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
       if (proxy) {
         if (!g) await this.#guardRow(s, 'arming');
@@ -1971,6 +1994,9 @@ export class SessionSupervisor {
     if (s.watch) clearInterval(s.watch);
     s.watch = null;
     await this.#expirePending(s, 'session-exited');
+    // #repo-room: a drain keeps the session's leases; any other exit releases them. A process replaced by its guarded
+    // respawn stays a member
+    if (!s.guardRespawn) await this.#o.room?.left(s.hsid, s.drained ? 'drained' : 'exited');
     // #git-sweep (§4a): stop, drain and exit sweep synchronously (awaited here); a guarded respawn keeps the baseline
     if (s.taint !== null || this.#sweeps.has(s.hsid)) await this.#sweep(s).catch(() => undefined);
     if (!s.guardRespawn) this.#sweeps.delete(s.hsid);
@@ -2295,7 +2321,9 @@ export class SessionSupervisor {
     // gnomon_checkpoint (#reset-checkpoint) rides the kernel server, which exists where the git verbs or the check verb do
     // #net-run-verb (§2f): gnomon_run is composed in ONLY for a guarded spawn (its proxy exists); others never list it
     const netRun = s.proxy !== null ? this.#netRun : undefined;
-    const verbs = this.#gitVerbs || this.#workCheck || netRun ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never) : undefined;
+    // #repo-room: the four room tools, never for a loop session
+    const room = s.loopOrigin ? undefined : this.#roomVerbs; // a loop session gets no room tools (spec 3.10)
+    const verbs = this.#gitVerbs || this.#workCheck || netRun || room ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never, room) : undefined;
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
@@ -3293,6 +3321,7 @@ export class SessionSupervisor {
     } else {
       // the old process's exit path kept the permit and the hsid for the respawn that did not come: give both up now
       await this.#o.fuse.release(s.spawnPermit.permitId, s.owner).catch(() => undefined);
+      await this.#o.room?.left(s.hsid, 'exited'); // #repo-room: its exit path kept it a member for that respawn too
       this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
       while (this.#history.length > HISTORY_CAP) this.#history.shift();
       this.#wake();
@@ -3577,7 +3606,9 @@ export class SessionSupervisor {
     // #auto-work: gnomon_check carries its own gate (^auto-work-gate), like the git verbs
     // #net-run-verb (^net-run-gate): gnomon_run's permission passes as a kernel verb only in a guarded spawn; the verb then
     // ALWAYS raises its own card (F3)
-    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined);
+    // #repo-room (^room-member): the four room tools pass the same way (they raise no card and make nothing pass); a loop
+    // session is denied here like every kernel verb
+    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined) ?? (this.#roomVerbs ? ROOM_TOOLS.find((t) => kernelToolName(t) === ev.toolName) : undefined);
     if (kernelTool !== undefined) {
       let logged = false;
       if (mayAuto('kernel-verb') && b && typeof b.auto === 'function') {
@@ -4523,6 +4554,24 @@ export class SessionSupervisor {
   #outsideExtras(s: Session): OutsideExtras {
     const rw = this.#rewindState(s);
     return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard, ...(s.contextMarks?.length ? { contextMarks: { n: s.contextMarks.length } } : {}) };
+  }
+
+  /**
+   * #repo-room: one session's live inputs, read only (room/service.ts pulls them at each room operation): is a turn
+   * permit outstanding, how many of its cards wait on the human (the broker's own count, which includes the kernel
+   * verbs' cards; a broker that cannot list cards: the session's pending requests), is it tainted. Null: not a
+   * session this supervisor holds (the room then reads it as tainted).
+   */
+  roomLive(hsid: string): RoomLive | null {
+    const s = this.#sessions.get(hsid);
+    if (!s) return this.#local.roomLive(hsid);
+    const cards = this.#o.broker?.cards?.().filter((c) => c.state === 'pending' && c.hsid === hsid).length;
+    return { working: s.turnPermits.length > 0, pendingCards: cards ?? s.pending.size, tainted: s.taint !== null };
+  }
+
+  /** #repo-room: does this spawn carry ROOM_GUIDANCE? Only a session that is served the room tools and has a room. */
+  #roomLine(roots: readonly string[], laneRoot: string, loop: boolean): boolean {
+    return !loop && this.#roomVerbs !== undefined && this.#o.room?.hasRoomAt(roots, laneRoot) === true;
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {

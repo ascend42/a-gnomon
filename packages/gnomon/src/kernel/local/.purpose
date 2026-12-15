@@ -143,7 +143,8 @@ components:
       enum, validateKindPayload) -> reply. At open LocalLane writes ONE
       tools_set (after session.sandbox, whose brokeredTools names it) with the
       C1 narrowing (offeredKernelTools: classed tools only, never the worktree
-      verbs, KERNEL_TOOL_CLASSES init=mutate, push/repo-create=destructive);
+      verbs, KERNEL_TOOL_CLASSES init=mutate, push/repo-create=destructive,
+      the four #repo-room tools read: they raise no card);
       none when no kernel verbs are served (win32) and NEVER for a loop
       session (its broker offers nothing and refuses loop-session). The
       tool_request turn.event row is hash-only; requests are answered outside

@@ -652,11 +652,13 @@ const hitOf = (r: FoldRoom, l: FoldLease, ctx: Pick<LeaseCtx, 'now' | 'live'>): 
 /**
  * Is the lease in force against `asker` acting on `thing` now: another's, enforced, not past its TTL, its holder
  * present and not stale? Shared with shared: a session whose own live shared lease covers `thing` is not stopped by
- * a shared lease.
+ * a shared lease the KERNEL enforced at grant. A lease the human enforced has no such exemption: it stops every
+ * session but its holder, whatever its mode (RM4: an agent's own lease never undoes a human act).
  */
 function inForce(r: FoldRoom, l: FoldLease, asker: string | undefined, thing: LeaseTarget, ctx: Pick<LeaseCtx, 'now' | 'live'>): boolean {
   if (l.holder === asker || l.state !== 'enforced' || expired(l, ctx.now) || holderGone(r, l) || leaseStale(r, l, ctx)) return false;
-  if (l.mode === 'shared' && asker !== undefined) {
+  // a lease the human enforced stops every session but its holder, whatever its mode
+  if (l.mode === 'shared' && l.enforcedBy === undefined && asker !== undefined) {
     for (const o of r.leases.values()) if (o.holder === asker && o.mode === 'shared' && !expired(o, ctx.now) && competes(o, l.lane, thing) && covers(o.target, thing)) return false;
   }
   return true;
@@ -685,6 +687,10 @@ export function checkWrite(s: RoomsState, q: { hsid: string; path: string; repoI
     if (l.enforcedBy !== undefined && inForce(room, l, q.hsid, { path: p }, ctx)) deny ??= hitOf(room, l, ctx);
     else if (!notes.has(l.holder)) notes.set(l.holder, { other: l.holder, via: 'lease', leaseId: l.leaseId });
   }
+  // an asker whose view is not `full` (a loop, a hidden or sensitive session) produces no room.overlap: the row
+  // would carry its hsid and path. The deny above still holds for it.
+  const askerView = room.participants.get(q.hsid)?.view;
+  if (askerView !== undefined && askerView !== 'full') return { deny, overlaps: [] };
   if (ctx.footprintHas) {
     for (const part of room.participants.values()) {
       if (part.hsid === q.hsid || part.view !== 'full' || !sameLane(part.lane, lane) || notes.has(part.hsid)) continue;

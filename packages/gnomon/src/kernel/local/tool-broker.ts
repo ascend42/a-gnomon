@@ -268,6 +268,12 @@ export const KERNEL_TOOL_CLASSES: Readonly<Record<string, ToolBrokerClass>> = Ob
   gnomon_repo_create: 'destructive',
   gnomon_worktree_add: 'mutate',
   gnomon_worktree_remove: 'destructive',
+  // #repo-room (spec §3.10 RM4, RM5): a room tool raises no card and makes nothing pass; it reads the room and writes
+  // room rows only, so all four run as `read` (a manual session keeps them)
+  gnomon_room: 'read',
+  gnomon_lease: 'read',
+  gnomon_lease_release: 'read',
+  gnomon_room_status: 'read',
 });
 
 /**

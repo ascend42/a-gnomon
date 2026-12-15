@@ -123,6 +123,8 @@ import type { PoolTrust } from '../local/trust-book.js';
 import type { GitVerbs, VerbSession } from '../git/kernel-verbs.js';
 import type { RunMode, TaintCause } from '@a-company/gnomon-contracts';
 import { KERNEL_MCP_SERVER } from '../git/verbs.js';
+import { kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
+import type { RoomLive, RoomService } from '../room/service.js';
 import { repoKeyOf } from './repo-hooks.js';
 import { inputHash } from './permission.js';
 import { prepareRunner, verifyNode, type LocalRunnerPin } from '../local/runner-pin.js';
@@ -164,9 +166,13 @@ export interface LocalLaneOptions {
   log: LocalLog;
   children: Pick<DaemonChildren, 'intend' | 'track' | 'stop'>;
   fuse: Pick<BudgetFuse, 'reserve' | 'release' | 'recordStreamUsage' | 'permit'>;
-  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'auto'>>;
+  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'auto' | 'cards'>>;
   /** slice C1: the kernel's own SDK server's verbs, brokered to attended local sessions (absent: no brokered tools) */
   gitVerbs?: Pick<GitVerbs, 'tools' | 'call'> & Partial<Pick<GitVerbs, 'closeSession' | 'openSession'>>;
+  /** #repo-room (spec §3.10, G-ROOM-12): the four room tools, brokered beside the git verbs (never to a loop session) */
+  roomVerbs?: KernelVerbSet;
+  /** #repo-room: the membership port (SupervisorOptions.room): a local session joins at open and leaves at exit */
+  room?: Pick<RoomService, 'joined' | 'left'>;
   /** slice C1 (Aegis M3): the run-mode book (SupervisorOptions.runMode): a manual session's verbs refuse, its tools are read-only */
   runMode?: (hsid: string, repoKey: string) => { effective: RunMode } | null;
   home: string;
@@ -1557,6 +1563,8 @@ export class LocalLane {
       // slice C1: the brokered tools (a loop session: none, every call refused), built before stdout is read (Aegis L7)
       s.tools = await this.#toolBroker(s);
       this.#wire(s);
+      // #repo-room: the live session joins the room of its roots (a loop session: lane and state only)
+      await this.#o.room?.joined({ hsid, roots: [s.roots.cwd, ...(s.roots.worktree ? [s.roots.worktree] : [])], laneRoot: s.roots.worktree ?? s.roots.cwd, editRoots: [s.roots.cwd, ...(s.roots.worktree ? [s.roots.worktree] : [])], loop: s.loop !== undefined, resumed: false });
       const offered = s.tools.offered.map((t) => t.name);
       await this.#o.log('session.sandbox', { hsid, sandbox: plan.sandbox, ...(plan.partial?.length ? { partial: [...plan.partial] } : {}), profile: actLaunch ? 'loop-act' : 'session', profileHash: plan.profileHash, policyHash: policyHash(policy), backend: 'local', runner: runner.command, runnerEntry: runner.entry, runnerTree: pin.treeSha256, envKeys, permitId: permit.permitId, ...(loop ? { origin: LOOP_ORIGIN } : { brokeredTools: offered }) }, { session: hsid });
       // slice C4'a: the session's tier (an open payload: tier, tierSource measured | human | provisional)
@@ -1647,7 +1655,8 @@ export class LocalLane {
    * none at all at tier 0 (no kernel verb, no MCP server started, so the child never offers find_tool).
    */
   async #toolBroker(s: LocalSession): Promise<LocalToolBroker> {
-    const verbs = s.loop ? undefined : this.#o.gitVerbs;
+    // #repo-room: the room tools ride the same SDK target as the git verbs
+    const verbs = s.loop ? undefined : kernelVerbs(this.#o.gitVerbs, this.#o.roomVerbs);
     const target = verbs ? kernelSdkTarget(verbs, () => (s.state === 'running' ? this.#verbSession(s) : null)) : NO_TARGET;
     // Aegis M3: a session in manual mode at open is offered no mutate/destructive tool at all
     const manual = this.#mode(s) === 'manual';
@@ -2966,6 +2975,8 @@ export class LocalLane {
     appendLedger(this.#o.home, { kind: 'close', hsid: s.hsid, at: Date.now() });
     // slice C1: calls in flight are cancelled (their cards expire, no target runs) and the session's verb cards expire
     s.tools?.cancelAll();
+    // #repo-room: a local session is never drained, so its exit releases its leases
+    await this.#o.room?.left(s.hsid, 'exited');
     // slice C4'a: a session whose verbs were ever offerable (a tier change may have emptied the set) closes them too
     if (s.tools?.offered.length || s.tier?.kernel.length) await this.#o.gitVerbs?.closeSession?.(s.hsid).catch(() => undefined);
     // slice C2': every MCP server this session spawned is reaped, and its neutral cwd removed
@@ -3269,6 +3280,14 @@ export class LocalLane {
 
   stateOf(hsid: string): string | null {
     return this.#sessions.get(hsid)?.state ?? (this.#history.some((h) => h.hsid === hsid) ? 'exited' : null);
+  }
+
+  /** #repo-room: a local session's live inputs (SessionSupervisor.roomLive); null: not a session of this lane */
+  roomLive(hsid: string): RoomLive | null {
+    const s = this.#sessions.get(hsid);
+    if (!s) return null;
+    const cards = this.#o.broker?.cards?.().filter((c) => c.state === 'pending' && c.hsid === hsid).length;
+    return { working: s.turnPermits.length > 0, pendingCards: cards ?? 0, tainted: this.#taintedNow(s) };
   }
 
   /** 8.2:session-hide: the hide's live view (see SessionSupervisor.liveStateOf); stateOf is unchanged */

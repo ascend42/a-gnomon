@@ -14,6 +14,16 @@ context:
     session-names.ts folds session.open / session.renamed / session.hidden rows; host-guidance.ts
     and voice-origin.ts shape what a turn carries.
   - >-
+    #repo-room (spec §3.10, slice 10): supervisor.ts calls the room once per
+    event and holds no room logic: joined after a session is live (not for a
+    guarded respawn of a live member), left in the exit path (drained or
+    exited) and when a failed guard ends a session, resumeRefused in
+    resume()'s catch. local-session.ts joins at open and leaves at exit. The
+    four room tools are composed into the kernel SDK server for every
+    session that is not a loop session, pass the kernel-tool permission
+    branch (approval.auto modeRef kernel-verb; a loop session is denied),
+    and roomLive(hsid) is the one read-only getter the room pulls.
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
@@ -556,7 +566,10 @@ components:
       paragraph every Claude Code session the #supervisor spawns carries in
       its --append-system-prompt (sessionSystemPrompt: the caller's
       systemPrompt, then HOST_GUIDANCE, then GIT_VERBS_GUIDANCE when the
-      kernel verbs are on). It says the session runs inside Gnomon headless:
+      kernel verbs are on). ROOM_GUIDANCE, the fixed line of spec §3.10, is
+      added after HOST_GUIDANCE only for a session that has a room and is
+      served the room tools; it rides argv and is not an input of the resume
+      layers hash. It says the session runs inside Gnomon headless:
       no slash commands (/plugin, /mcp, /config, /login), no TUI the human
       can type into, no "restart the session" or interactive claude; prefer
       Gnomon's tools (gnomon_git_*) and Settings screens (MCP servers,
