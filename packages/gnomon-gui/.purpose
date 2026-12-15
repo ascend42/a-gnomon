@@ -1237,8 +1237,22 @@ components:
       values} for THIS device. The page offers the hello feature `prefs`
       (core/client.ts GUI_FEATURES); attach applies the auth result's
       prefs{rev, values} BEFORE the shell is shown. Boot hold (G-PRF-01):
-      static/boot.js sets data-theme for the first frame from the same-origin
-      cache, else the OS colour scheme, through a fixed table, and sets
+      static/boot.js sets data-theme for the first frame from the launch
+      link's look hint when it has one (G-PRF-05, spec §11.2 rule 2:
+      #launch=<t>&k=<spki>&look=day|night[&cwd=…], matched by ONE pattern
+      anchored on the whole launch grammar; no match falls through), else
+      the same-origin cache, else the OS colour scheme, through a fixed
+      table. The hint is the kernel's stored theme for the device, sent
+      because a new port means an empty cache; boot.js never writes it to
+      storage or to the page as a string. core/launch.ts parseLaunchFragment
+      admits only look=day|night as the third key (after k, before cwd):
+      any other value, a duplicate, a look without k or out of place is not
+      a launch fragment (null); a setup fragment never carries one. ui/app.ts
+      keeps the hint as firstFrameLook only so its own start does not
+      repaint the empty ground from the empty cache: it is no preference
+      (never stored or sent), and it is dropped in releaseBoot, before the
+      shell is shown, and after 800 ms at the latest; the auth result's
+      preferences always win. boot.js also sets
       html[data-boot="hold"], which styles.css uses to keep the shell
       unpainted; ui/app.ts releaseBoot clears it once the auth result is
       applied, when no auth is coming (a failed attach, the reconnect sheet)

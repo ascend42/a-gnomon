@@ -43,11 +43,18 @@ components:
       row whose rev is not higher than the held one. A success appends ONE config.prefs row with
       rev = previous + 1; a request that changes nothing writes none
       (changed:false); writes are serialised so two requests on one base
-      cannot both pass. forDevice(deviceId) is the fold's ONLY reader: the
-      dispatcher calls it once, in authPrefs, to put prefs{rev, values} in
-      the auth result of a first-party human connection (gui or device) that
-      negotiated the hello feature prefs (SERVER_FEATURES advertises it;
-      rooms is not built). Other tabs of the device follow the row with the
+      cannot both pass. The fold has TWO readers and no other way out.
+      forDevice(deviceId): the dispatcher calls it once, in authPrefs, to put
+      prefs{rev, values} in the auth result of a first-party human connection
+      (gui or device) that negotiated the hello feature prefs
+      (SERVER_FEATURES advertises it; rooms is not built).
+      lookHint(deviceId) (the launch look hint, spec §11.2 rule 2, G-PRF-05):
+      returns only 'day' | 'night' | null and cannot throw; null for auto,
+      for nothing stored and for a device that fell out of the fold. The
+      daemon hands it to the web endpoint as the option launchLook, which
+      #web-endpoint calls once per mint, for the asking connection's own
+      device, so the launch URL can carry &look=day|night and the page's
+      first frame has the chosen ground. It decides nothing. Other tabs of the device follow the row with the
       existing log.read{follow, kinds:['config.prefs']} of a gui connection.
     path: src/kernel/config/prefs.ts
     type: module
@@ -56,4 +63,4 @@ components:
       - test/config-prefs.test.ts
       - test/config-prefs-fence.test.ts
       - test/socket-abi.test.ts
-    oracles: [G-PRF-02, G-PRF-03]
+    oracles: [G-PRF-02, G-PRF-03, G-PRF-05]

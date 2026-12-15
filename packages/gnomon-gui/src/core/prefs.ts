@@ -77,7 +77,7 @@ export function pageLayout(v: unknown): Layout | null {
 export function prefLayout(l: Layout): PrefLayout {
   return { name: l.name, visible: { sessions: l.visible.sessions === true, transcript: true, stack: l.visible.stack === true, workshop: l.visible.workshop === true }, stackWide: l.stackWide === true, workshop: l.workshop };
 }
-/** dictationDelayMs ↔ the page's delay (ms, or null = no auto-send); undefined when unset or not in the closed set. */
+/** dictationDelayMs ↔ the page's delay in ms, or null for no auto-send; undefined when unset or not in the closed set. */
 export function pageDelay(v: unknown): number | null | undefined {
   if (PREF_VALIDATORS.dictationDelayMs(v) !== null) return undefined;
   return v === 'off' ? null : (v as number);

@@ -217,6 +217,30 @@ describe('#config-prefs G-PRF-03: the fold and the row', () => {
     expect(t.written.length).toBe(CONFIG_PREFS_WRITES_PER_HOUR + 1);
   });
 
+  it('G-PRF-05 lookHint: day or night for a device whose stored theme is one; auto, no stored prefs and an evicted device give null', async () => {
+    const t = rig();
+    expect(t.prefs.lookHint(DEV_A)).toBeNull(); // nothing stored
+    await t.prefs.request(asker(DEV_A), { base: 0, set: { theme: 'day', motion: 'reduced' } });
+    await t.prefs.request(asker(DEV_B, { connId: conn(2) }), { base: 0, set: { theme: 'night' } });
+    expect([t.prefs.lookHint(DEV_A), t.prefs.lookHint(DEV_B), t.prefs.lookHint('dev:abcdefgh/mac-3')]).toEqual(['day', 'night', null]);
+    await t.prefs.request(asker(DEV_A), { base: 1, set: { theme: 'auto' } });
+    expect(t.prefs.lookHint(DEV_A)).toBeNull(); // auto: the page's OS guess is the right first frame
+    await t.prefs.request(asker(DEV_A), { base: 2, set: { theme: null } });
+    expect(t.prefs.lookHint(DEV_A)).toBeNull(); // reset: nothing stored for the key
+    expect(t.prefs.forDevice(DEV_A).values).toEqual({ motion: 'reduced' });
+    expect(t.prefs.lookHint(DEV_B)).toBe('night'); // another device's own
+    // a replay gives the same hints
+    const again = rig().prefs;
+    again.seed(t.written);
+    expect([again.lookHint(DEV_A), again.lookHint(DEV_B)]).toEqual([null, 'night']);
+    // a device that fell out of the bounded fold reads as nothing stored
+    for (let i = 0; i < CONFIG_PREFS_DEVICES_CAP; i++) again.observe({ kind: 'config.prefs', principal: KERNEL, payload: { principal: HUMAN, deviceId: `dev:abcdefgh/fill-${i}`, connId: conn(1), rev: 1, prefs: { theme: 'day' } } });
+    expect(again.lookHint(DEV_B)).toBeNull();
+    expect(again.lookHint(`dev:abcdefgh/fill-${CONFIG_PREFS_DEVICES_CAP - 1}`)).toBe('day');
+    // reading a hint writes nothing
+    expect(t.written.length).toBe(4);
+  });
+
   it('the fold never goes backwards and never takes a row for another device than its envelope names', () => {
     const t = rig();
     const row = (deviceId: string, rev: number, theme: string) => ({ principal: HUMAN, deviceId, connId: conn(1), rev, prefs: { theme } });
@@ -359,13 +383,17 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer, resume?: { token
   prefs.seed(seed);
   log.onCommit((e) => prefs.observe(e));
   const trust = new UnprovisionedRootAuthority();
+  /** every row the web endpoint asked the log to write (socket.* kinds) */
+  const endpointRows: unknown[] = [];
   let ep!: WebEndpoint;
   ep = createWebEndpointForTest(
     {
       home,
       kernelPublicKeyPem: signer.publicKeyPem,
       scriptPath: CHILD,
-      log: async () => undefined,
+      log: async (kind, payload, ids) => void endpointRows.push({ kind, payload, ids }),
+      // as the daemon wires it: the fold's second reader, for the launch grant of the device's own launch
+      launchLook: (deviceId) => prefs.lookHint(deviceId),
       // #gui-resume: the page that was open across the restart reattaches once with its resume token, as its device
       ...(resume ? { resume: new ResumeGate({ record: resumeRecordOf(resume.token, { principal: HUMAN, deviceId: resume.deviceId, ns: 'abcdefgh' }, Date.now()), ns: 'abcdefgh', isHumanDevice: (p, d) => p === HUMAN && d === resume.deviceId }) } : {}),
       dispatcher: (endpointPath, web) =>
@@ -418,7 +446,9 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer, resume?: { token
     hub.close();
     await log.close();
   };
-  return { log, gui, rows, stop, port: () => ep.port };
+  /** A launch grant for `deviceId`'s device connection, as `gnomon` or Gnomon.app would ask for one. */
+  const launch = (deviceId: string) => ep.requestLaunch(device(deviceId, ++launches));
+  return { log, gui, rows, stop, launch, endpointRows, status: () => ep.status(), port: () => ep.port };
 }
 
 describe('#config-prefs over real GUI connections (G-PRF-03)', () => {
@@ -476,6 +506,64 @@ describe('#config-prefs over real GUI connections (G-PRF-03)', () => {
     expect((await k.gui(DEV_B)).auth.prefs).toEqual({ rev: 1, values: { theme: 'day' } });
     expect((await a3.write(2, { theme: null })).result).toEqual({ rev: 3, values: { modelByFolder: { [FOLDER]: 'sonnet' }, motion: 'reduced' }, changed: true });
     expect(k.rows().length).toBe(4);
+  }, 60_000);
+
+  it('G-PRF-05: a launch for a device whose stored theme is day or night carries the look in its URL, after a restart too; auto and no stored prefs carry none; the look is in no row and not in status', async () => {
+    const t = tempHome('gl-');
+    cleanups.push(t.cleanup);
+    mkdirSync(t.home, { recursive: true, mode: 0o700 });
+    const signer = SoftwareEd25519Signer.generate('kernel');
+    let k = kernelRig(t.home, signer);
+    let stopped = false;
+    cleanups.push(() => (stopped ? undefined : k.stop()));
+    const PLAIN = /^http:\/\/127\.0\.0\.1:\d+\/#launch=[A-Za-z0-9_-]{43}&k=[A-Za-z0-9_-]+$/;
+    const hinted = (look: string): RegExp => new RegExp(`^http://127\\.0\\.0\\.1:\\d+/#launch=[A-Za-z0-9_-]{43}&k=[A-Za-z0-9_-]+&look=${look}$`);
+
+    expect((await k.launch(DEV_A)).url).toMatch(PLAIN); // nothing stored
+    const a = await k.gui(DEV_A);
+    expect((await a.write(0, { theme: 'day' })).result).toMatchObject({ rev: 1, changed: true });
+    const b = await k.gui(DEV_B);
+    expect((await b.write(0, { theme: 'night' })).result).toMatchObject({ rev: 1, changed: true });
+    const dayA = await k.launch(DEV_A);
+    expect(dayA.url).toMatch(hinted('day'));
+    expect(dayA.look).toBe('day');
+    expect((await k.launch(DEV_B)).url).toMatch(hinted('night')); // each device's own
+    expect((await k.launch('dev:abcdefgh/mac-3')).url).toMatch(PLAIN);
+    // the hinted token is an ordinary launch token: it authenticates, and the auth result carries the preferences that win
+    const ws = await wsConnect(dayA.port);
+    cleanups.push(() => ws.end());
+    ws.sendJson(rpc(1, 'hello', { ...HELLO('browser'), features: ['prefs'] }));
+    await ws.nextJson();
+    ws.sendJson(rpc(2, 'auth', { launchToken: dayA.launchToken }));
+    expect(((await ws.nextJson()) as Frame).result).toMatchObject({ prefs: { rev: 1, values: { theme: 'day' } } });
+
+    // the kernel restarts: a new port, the same log
+    const portBefore = k.port();
+    await k.stop();
+    stopped = true;
+    k = kernelRig(t.home, signer);
+    stopped = false;
+    const afterA = await k.launch(DEV_A);
+    expect(afterA.port).not.toBe(portBefore);
+    expect(afterA.url).toMatch(hinted('day'));
+    expect((await k.launch(DEV_B)).url).toMatch(hinted('night'));
+    // the person picks auto: the next launch carries no look
+    const a2 = await k.gui(DEV_A);
+    expect((await a2.write(1, { theme: 'auto' })).result).toMatchObject({ rev: 2, changed: true });
+    const autoA = await k.launch(DEV_A);
+    expect(autoA.url).toMatch(PLAIN);
+    expect('look' in autoA).toBe(false);
+
+    // the look is in no row: not in the kernel log (every kind) and not in a row the endpoint wrote; not in status
+    await new Promise((r) => setTimeout(r, 200));
+    const all = [...k.log.read({ reader: { class: 'human' } })].flatMap((v) => (v.view === 'full' ? [v.event] : []));
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    expect(all.map((e) => e.kind).filter((kind) => kind !== 'config.prefs')).toEqual([]); // this rig's log holds only the preference rows (the person's own choice)
+    expect(JSON.stringify(all)).not.toMatch(/look/i);
+    expect(k.endpointRows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(k.endpointRows)).not.toMatch(/look|"day"|"night"|=day|=night/i);
+    expect(JSON.stringify(k.status())).not.toMatch(/look|"day"|"night"/i);
+    expect(await k.log.verify()).toMatchObject({ ok: true });
   }, 60_000);
 
   it('a gui connection made through RESUME (not launch) carries its device: it gets that device\'s prefs and its write is stamped with it', async () => {

@@ -32,7 +32,7 @@ import * as net from 'node:net';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { channelKind, WRAPPER_LAUNCH_CAP, WRAPPER_UNSAFE_ENV_NEXT, wrapperChannelProblem } from '../src/cli/launch-tty.js';
+import { channelKind, serveWrapperChannel, WRAPPER_LAUNCH_CAP, WRAPPER_UNSAFE_ENV_NEXT, wrapperChannelProblem, type InProcessKernel } from '../src/cli/launch-tty.js';
 import { runDevCommand } from '../src/cli/dev-cli.js';
 import { runUpCommand } from '../src/cli/up-cli.js';
 import { removeTree } from '../src/kernel/manifest/index.js';
@@ -101,6 +101,7 @@ describe('#gnomon-wrapper channel (in-process)', () => {
     await c.next('up');
     c.stdin.write('launch\n');
     const g = await c.next('launch');
+    // a device with no stored day or night theme (this fresh home): no `look` on the line
     expect(Object.keys(g).sort()).toEqual(['bundleHash', 'expiresAt', 'kernelPublicKey', 'launchToken', 'port', 't', 'v']);
     expect(g.launchToken).toMatch(TOKEN_RE);
     expect(g.bundleHash).toMatch(/^sha256:[0-9a-f]{64}$/);
@@ -141,6 +142,31 @@ describe('#gnomon-wrapper channel (in-process)', () => {
     c.stdin.write('quit\n');
     expect(await run).toBe(0);
     expect(c.lines.filter((l) => l.t === 'launch').length).toBe(before);
+  });
+
+  it('G-PRF-05: a grant with a look hint adds exactly `look` (day | night) to the launch line; no hint, or anything else, adds nothing; the url is never on the line', async () => {
+    const lineFor = async (look: unknown): Promise<Record<string, unknown>> => {
+      const c = channel();
+      let exit!: (r: string) => void;
+      const grant = { port: 4321, launchToken: 'T'.repeat(43), kernelPublicKey: 'KEY', bundleHash: `sha256:${'a'.repeat(64)}`, expiresAt: 7, url: 'http://127.0.0.1:4321/#launch=SHOULD-NOT-APPEAR', ...(look === undefined ? {} : { look }) };
+      const k = { handle: { exited: new Promise<string>((res) => (exit = res)) }, client: {}, launch: async () => grant, launchAppBound: async () => grant, stop: async () => exit('quit') } as unknown as InProcessKernel;
+      const done = serveWrapperChannel(k, c as never, { noun: 'gnomon', code: 'x', rows: [] } as never);
+      c.stdin.write('launch\n');
+      const g = await c.next('launch');
+      c.stdin.write('quit\n');
+      await done;
+      expect(c.raw.join('') + c.err.join('')).not.toContain('SHOULD-NOT-APPEAR');
+      return g;
+    };
+    const BASE = ['bundleHash', 'expiresAt', 'kernelPublicKey', 'launchToken', 'port', 't', 'v'];
+    expect(Object.keys(await lineFor(undefined)).sort()).toEqual(BASE);
+    for (const look of ['day', 'night']) {
+      const g = await lineFor(look);
+      expect(Object.keys(g).sort()).toEqual([...BASE, 'look'].sort());
+      expect(g.look).toBe(look);
+    }
+    // the line is built from the two literals: a grant holding anything else puts no `look` on it
+    for (const odd of ['auto', 'dusk', 'day&cwd=x', '', 1, null, { v: 'day' }]) expect(Object.keys(await lineFor(odd)).sort(), JSON.stringify(odd)).toEqual(BASE);
   });
 
   it('EOF on stdin (the app went away) stops the kernel', async () => {

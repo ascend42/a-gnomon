@@ -27,7 +27,7 @@ import { followLog, GnomonClient, GUI_CLIENT, gnomonPost, RpcError, webSocketTra
 import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting, RESTART_GUIDANCE, RESTART_KEY_REFUSED, resumeRepinText, takeRestart, upgradeBannerOf, waitForOrigin } from '../core/restart.js';
 import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
-import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, type CwdHint, type CwdHintTarget, hostSurface, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
+import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
 import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
 import { base64UrlToBytes, keyIdOfSpki, verifiedDecisions } from '../core/server-sig.js';
 import { Follow, INTENT_MS, ScrollIntent, scrollEvent } from '../core/follow.js';
@@ -236,8 +236,22 @@ function refusalText(r: ShownRefusal): string {
 /* ── theme / motion ─────────────────────────────────────────────── */
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const motionQ = matchMedia('(prefers-reduced-motion: reduce)');
+/**
+ * The launch link's look hint (spec §11.2 rule 2, G-PRF-05), as static/boot.js applied it to the first frame. Held so
+ * that the start of this script does not repaint the empty ground from the (empty) cache or the OS scheme before the
+ * `auth` result arrives. It is NOT a preference: never stored, never sent, never shown in a menu. It is dropped when
+ * the boot hold ends (the auth result's preferences, which always win; no auth coming) and after FIRST_FRAME_LOOK_MS
+ * at the latest, the same bound as boot.js's hold.
+ */
+let firstFrameLook: LaunchLook | null = null;
+const FIRST_FRAME_LOOK_MS = 800;
+function dropFirstFrameLook(): void {
+  if (firstFrameLook === null) return;
+  firstFrameLook = null;
+  applyLook();
+}
 function applyLook(): void {
-  document.documentElement.dataset.theme = resolveTheme(theme, darkQ.matches);
+  document.documentElement.dataset.theme = firstFrameLook === 'day' ? 'day' : firstFrameLook === 'night' ? 'night' : resolveTheme(theme, darkQ.matches);
   document.documentElement.dataset.motion = resolveMotion(motion, motionQ.matches);
   boardLook(document.documentElement.dataset.theme === 'night' ? 'night' : 'day');
   // #gui-wordmark-menu: the theme row in the open Gnomon menu shows the choice (auto names what it resolves to now)
@@ -252,6 +266,7 @@ motionQ.addEventListener('change', () => (applyLook(), settings.repaint()));
  * coming (a failed attach, the reconnect sheet), or by boot.js's own timeout.
  */
 function releaseBoot(): void {
+  dropFirstFrameLook(); // before the shell is shown: it is painted from the preferences, never from the hint
   const held = document.documentElement.hasAttribute('data-boot');
   document.documentElement.removeAttribute('data-boot');
   // Mika (slice 6 review): a shortcut pressed during the hold opens the palette while it is hidden, where focus() does
@@ -3122,7 +3137,7 @@ function toggleComposerTall(): void {
 }
 
 /* ── voice dictation (TD-2026-10-20-262; core/dictation.ts) ────────── */
-/** the stored auto-send delay (a SELECTION only: restoring it starts no countdown), else the default */
+/** the stored auto-send delay, a SELECTION only: restoring it starts no countdown; else the default */
 const storedDelay = (): number | null => {
   const d = pageDelay(prefs.get('dictationDelayMs'));
   return d === undefined ? parseDelay(null) : d;
@@ -5286,6 +5301,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id === 'gui.reconnect' && trusted) void attach({ reconnect: true }, null);
   else if (id === 'diag.send' && trusted && session) void gnomonPost(fetch, '/diag', session.guiToken, `diag from palette at ${new Date().toISOString()}`);
   else if (id === 'verb.status' && client) void client.call('status').then((s) => (status = s as Record<string, unknown>));
+  firstFrameLook = null; // a command the person ran: their choice shows at once
   applyLook();
   applyLayout();
   settings.repaint();
@@ -6146,6 +6162,9 @@ export function main(raw?: string): void {
   prefs.reload();
   pullPrefs();
   prefs.subscribe((keys, source) => void (source === 'kernel' && kernelPrefs(keys)));
+  // the look hint of this launch keeps the first frames' ground until the auth result is applied (releaseBoot)
+  firstFrameLook = frag?.look ?? null;
+  if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, FIRST_FRAME_LOOK_MS);
   applyLook();
   applyLayout();
   wire();

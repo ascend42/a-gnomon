@@ -10,6 +10,20 @@ context:
     relative to packages/gnomon, the package root.
 components:
   web-endpoint:
+    launch-look: >-
+      The launch look hint (8.3:linked-sessions; spec §11.2 rule 2, G-PRF-05).
+      WebEndpointOptions.launchLook(deviceId) is #config-prefs's lookHint,
+      handed in by the daemon. endpoint.ts #mintLaunch calls it ONCE, with the
+      asking connection's own device, BEFORE access.mint, inside a try: a
+      throw, or anything but 'day' or 'night', is no hint and never fails or
+      refunds a mint. The URL is composed from the fixed table
+      LAUNCH_LOOK_FRAGMENT ('&look=day' | '&look=night'), never from the
+      value, in the key order #launch=<t>&k=<spki>[&look=day|night] (a CLI
+      appends its &cwd= after it). LaunchGrant.look carries it to the wrapper
+      channel line. It is display only: not in the launch binding
+      (launch.ts), not in status(), not in any log row
+      (test/config-prefs-fence.test.ts, test/web-endpoint.test.ts,
+      test/config-prefs.test.ts).
     gui-bundle-binaries: >-
       #gui S1 (2026-10-20): the embedded GUI bundle carries binary files
       (woff2 fonts) and sub-directory paths (fonts/<name>). gui-bundle.ts

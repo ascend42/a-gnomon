@@ -13,7 +13,7 @@ import { authServerPreimage, hex, sha256 } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import { followLog, GnomonClient, GUI_FEATURES, gnomonPost, isCursorEpoch, PRESENCE_CALL_TIMEOUT_MS, PRESENCE_METHODS, refusalFromError, RpcError } from '../src/core/client.js';
 import { applyPreset, BLOCK_SAFE_COMMANDS, BLOCK_UNSAFE_COMMANDS, filterCommands, GUI_COMMANDS, paletteEntries, parseLayout, PRESETS, resolveMotion, resolveTheme, serializeLayout, togglePane } from '../src/core/commands.js';
-import { applyCwdHint, clearCwdHint, cwdHintOf, CWD_DISPLAY_CAP, decidePin, hostSurface, parseLaunchFragment } from '../src/core/launch.js';
+import { applyCwdHint, clearCwdHint, cwdHintOf, CWD_DISPLAY_CAP, decidePin, hostSurface, parseLaunchFragment, parseSetupFragment } from '../src/core/launch.js';
 import { approveParamsOf, askDetailOf, askNote, prefixOptionsOf, shownPrefixWords, cardContentHash, cardFlags, flagsOf, renderBlock, renderCard, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { keyIdOfSpki, newClientNonce, verifyServerSig } from '../src/core/server-sig.js';
 import { Follow, INTENT_MS, isAtBottom, ScrollIntent, scrollEvent } from '../src/core/follow.js';
@@ -254,19 +254,29 @@ describe('DOM-text rendering (G-GUI-07): markup in a block string is text, never
 });
 
 /** A stand-in page for static/boot.js: the root's attributes, a cache, the OS colour scheme and its timers. */
-function bootPage(o: { cached: string | null; dark: boolean; storageThrows?: boolean }): { attrs: Record<string, string>; timers: Array<{ fn: () => void; ms: number }>; document: unknown; localStorage: unknown; matchMedia: unknown; setTimeout: unknown } {
+function bootPage(o: { cached: string | null; dark: boolean; storageThrows?: boolean }): { attrs: Record<string, string>; writes: string[]; timers: Array<{ fn: () => void; ms: number }>; document: unknown; localStorage: unknown; matchMedia: unknown; setTimeout: unknown } {
   const attrs: Record<string, string> = {};
   const timers: Array<{ fn: () => void; ms: number }> = [];
+  /** every write boot.js makes: to the root's attributes and to storage (it may make none to storage) */
+  const writes: string[] = [];
+  const root = new Proxy(
+    { setAttribute: (k: string, v: string) => void (writes.push(`attr ${k}=${v}`), (attrs[k] = v)), removeAttribute: (k: string) => void delete attrs[k] },
+    { set: (_t, k) => (writes.push(`root.${String(k)}`), true) },
+  );
   return {
     attrs,
+    writes,
     timers,
-    document: { documentElement: { setAttribute: (k: string, v: string) => void (attrs[k] = v), removeAttribute: (k: string) => void delete attrs[k] } },
-    localStorage: {
-      getItem: (k: string) => {
-        if (o.storageThrows) throw new Error('storage refused');
-        return k === 'gnomon.gui.theme' ? o.cached : null;
+    document: new Proxy({ documentElement: root }, { get: (t, k) => (k === 'documentElement' ? t.documentElement : (writes.push(`document.${String(k)}`), undefined)) }),
+    localStorage: new Proxy(
+      {
+        getItem: (k: string) => {
+          if (o.storageThrows) throw new Error('storage refused');
+          return k === 'gnomon.gui.theme' ? o.cached : null;
+        },
       },
-    },
+      { get: (t, k) => (k === 'getItem' ? t.getItem : (writes.push(`localStorage.${String(k)}`), () => undefined)), set: (_t, k) => (writes.push(`localStorage.${String(k)}=`), true) },
+    ),
     matchMedia: (q: string) => ({ matches: q === '(prefers-color-scheme: dark)' && o.dark }),
     setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }),
   };
@@ -276,6 +286,105 @@ describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
   it('parses exactly #launch=<b64url>&k=<b64url>', () => {
     expect(parseLaunchFragment('#launch=abc_-1&k=MCow')).toEqual({ launchToken: 'abc_-1', kernelPublicKey: 'MCow' });
     for (const bad of ['', '#', '#launch=a', '#k=a&launch=b&x=c', '#launch=a&launch=b&k=c', '#launch=a b&k=c', '#launch=<x>&k=c']) expect(parseLaunchFragment(bad)).toBeNull();
+  });
+  it('G-PRF-05 look hint: the parser admits only &look=day|night, in the kernel\'s place (after k, before cwd); anything else is not a fragment the kernel built', () => {
+    const c = 'L1VzZXJzL21l'; // /Users/me
+    expect(parseLaunchFragment('#launch=t&k=K&look=day')).toEqual({ launchToken: 't', kernelPublicKey: 'K', look: 'day' });
+    expect(parseLaunchFragment('#launch=t&k=K&look=night')).toEqual({ launchToken: 't', kernelPublicKey: 'K', look: 'night' });
+    expect(parseLaunchFragment(`#launch=t&k=K&look=day&cwd=${c}`)).toEqual({ launchToken: 't', kernelPublicKey: 'K', look: 'day', cwd: c });
+    expect(parseLaunchFragment(`#launch=t&k=K&look=night&cwd=${c}`)).toEqual({ launchToken: 't', kernelPublicKey: 'K', look: 'night', cwd: c });
+    // a malformed FOLDER hint still drops only the folder hint: the look is the kernel's and stays
+    expect(parseLaunchFragment('#launch=t&k=K&look=day&cwd=%2Fetc')).toEqual({ launchToken: 't', kernelPublicKey: 'K', look: 'day' });
+    // without a look, nothing changed
+    expect(parseLaunchFragment(`#launch=t&k=K&cwd=${c}`)).toEqual({ launchToken: 't', kernelPublicKey: 'K', cwd: c });
+    for (const bad of [
+      '#launch=t&k=K&look=dusk', // outside the closed set
+      '#launch=t&k=K&look=auto',
+      '#launch=t&k=K&look=',
+      '#launch=t&k=K&look',
+      '#launch=t&k=K&look=Day',
+      '#launch=t&k=K&look=day%20',
+      '#launch=t&k=K&look=day&look=day', // duplicated
+      '#launch=t&k=K&look=day&look=night',
+      '#launch=t&look=day', // no k
+      '#launch=t&look=day&k=K', // before k
+      '#look=day&launch=t&k=K',
+      `#launch=t&k=K&cwd=${c}&look=day`, // after cwd: the wrong order
+      '#launch=t&k=K&look=day&x=1',
+      '#launch=t&k=K&Look=day',
+      '#launch=t&k=K&look=constructor',
+      '#launch=t&k=K&look=__proto__',
+    ]) expect(parseLaunchFragment(bad), bad).toBeNull();
+    // the setup forms never carry a look
+    const tok = 'A'.repeat(43);
+    expect(parseSetupFragment(`#setup=${tok}&k=K`)).toEqual({ setupToken: tok, setupPublicKey: 'K' });
+    for (const bad of [`#setup=${tok}&k=K&look=day`, `#setup=${tok}&k=K&look=night&cwd=${c}`, `#setup=${tok}&k=K&cwd=${c}&look=day`]) {
+      expect(parseSetupFragment(bad), bad).toBeNull();
+      expect(parseLaunchFragment(bad), bad).toBeNull();
+    }
+  });
+  it('G-PRF-05 look hint in boot.js: the look wins over the cache and the OS through the fixed table; no match falls through; nothing is written to storage or to the page but the two attributes', () => {
+    const src = readFileSync(path.join(ROOT, 'static', 'boot.js'), 'utf8');
+    const run = (hash: string, o: { cached: string | null; dark: boolean; storageThrows?: boolean }): ReturnType<typeof bootPage> => {
+      const page = bootPage(o);
+      const fn = new (Object.getPrototypeOf(function () {}).constructor)('location', 'history', 'globalThis', 'document', 'localStorage', 'matchMedia', 'setTimeout', src);
+      fn({ hash, pathname: '/', search: '' }, { replaceState: () => undefined }, {}, page.document, page.localStorage, page.matchMedia, page.setTimeout);
+      return page;
+    };
+    const c = 'L1VzZXJzL21l';
+    // the founder's case: a dark Mac, an empty cache (a new port), Day stored in the kernel
+    expect(run('#launch=t&k=K&look=day', { cached: null, dark: true }).attrs).toEqual({ 'data-theme': 'day', 'data-boot': 'hold' });
+    expect(run('#launch=t&k=K', { cached: null, dark: true }).attrs['data-theme']).toBe('night'); // the same launch without the hint: the OS scheme
+    expect(run('#launch=t&k=K&look=night', { cached: null, dark: false }).attrs['data-theme']).toBe('night');
+    // the look wins over the cache, and over a refused storage
+    expect(run('#launch=t&k=K&look=day', { cached: 'night', dark: true }).attrs['data-theme']).toBe('day');
+    expect(run('#launch=t&k=K&look=night', { cached: 'day', dark: false }).attrs['data-theme']).toBe('night');
+    expect(run('#launch=t&k=K&look=day', { cached: 'night', dark: true, storageThrows: true }).attrs['data-theme']).toBe('day');
+    // with the CLI's folder hint after it
+    expect(run(`#launch=t&k=K&look=day&cwd=${c}`, { cached: null, dark: true }).attrs['data-theme']).toBe('day');
+    // no match falls through to the cache, then the OS (boot.js alone is tolerant: app.js's parser judges the launch)
+    for (const off of [
+      '#launch=t&k=K&look=dusk',
+      '#launch=t&k=K&look=day&look=night',
+      '#launch=t&k=K&look=day&x=1',
+      '#launch=t&k=K&look=day" onload="x',
+      '#launch=t&k=K&look=day%0A',
+      '#launch=t&k=K&look=Day',
+      '#launch=t&look=day',
+      '#launch=t&look=day&k=K',
+      `#launch=t&k=K&cwd=${c}&look=day`,
+      '#look=day',
+      '#x=1&launch=t&k=K&look=day',
+      '#launch=t&k=K&look=day\n',
+      '',
+    ]) {
+      expect(run(off, { cached: null, dark: true }).attrs['data-theme'], off).toBe('night');
+      expect(run(off, { cached: 'night', dark: false }).attrs['data-theme'], off).toBe('night');
+      expect(run(off, { cached: null, dark: false }).attrs['data-theme'], off).toBe('day');
+    }
+    // every write boot.js makes, with a hint: the two attributes, from the table. Nothing to storage, nothing else to the page
+    for (const hash of ['#launch=t&k=K&look=day', '#launch=t&k=K&look=night', '#launch=t&k=K&look=dusk', '#launch=t&k=K']) {
+      const p = run(hash, { cached: null, dark: true });
+      expect(p.writes, hash).toEqual([`attr data-theme=${hash.endsWith('look=day') ? 'day' : 'night'}`, 'attr data-boot=hold']);
+    }
+    // the source: ONE pattern, anchored on the whole launch grammar, look before the optional cwd; no storage write at all
+    expect(src).toContain('/^#launch=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+&look=(day|night)(?:&cwd=[A-Za-z0-9_-]+)?$/.exec(location.hash)');
+    expect((src.match(/look=/g) ?? []).length).toBe(2); // the comment and the pattern
+    expect((src.match(/\.exec\(|\.match\(|\.test\(/g) ?? []).length).toBe(2); // the setup early return and this pattern
+    expect(src).not.toMatch(/setItem|removeItem|localStorage\[|sessionStorage|document\.cookie|dataset/);
+    expect(src).toContain("look === 'day' ? 'day' : look === 'night' ? 'night' : cached === 'day' ? 'day' : cached === 'night' ? 'night' : dark ? 'night' : 'day'");
+    // a setup launch is never themed by a look
+    const setup = run('#setup=t&k=K&look=night', { cached: null, dark: true });
+    expect(setup.attrs).toEqual({});
+    expect(setup.writes).toEqual([]);
+    // app.js keeps the hint only for the first frames: dropped before the shell is shown, never stored or sent
+    const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
+    expect(app).toMatch(/function releaseBoot\(\): void \{\s*dropFirstFrameLook\(\);/);
+    expect(app).toContain('if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, FIRST_FRAME_LOOK_MS);');
+    expect(app).toContain('const FIRST_FRAME_LOOK_MS = 800;');
+    expect((app.match(/\bfirstFrameLook\b/g) ?? []).length).toBe(8);
+    expect((app.match(/\bfrag\??\.look\b/g) ?? []).length).toBe(1); // read once, into firstFrameLook; no preference is set from it
+    expect(app).not.toMatch(/prefs\.(set|write|request)\w*\([^)]*firstFrameLook/);
   });
   it('boot.js reads and clears the fragment with history.replaceState before app.js, and hands it over once', () => {
     const src = readFileSync(path.join(ROOT, 'static', 'boot.js'), 'utf8');

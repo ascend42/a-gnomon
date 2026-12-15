@@ -1766,8 +1766,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   log.onCommit((e) => sessionNames.observe(e));
   // #config-prefs (8.3:linked-sessions, spec §11.3): presentation preferences per device, a fold over the kernel-signed
   // #config-prefs rows seeded from the log (the page's origin changes at every kernel start, so localStorage does not
-  // survive one). DISPLAY STATE ONLY: its one reader is the auth result of the device's own connection (the `prefs`
-  // port below); nothing in the kernel decides anything from it (test/config-prefs-fence.test.ts).
+  // survive one). DISPLAY STATE ONLY: its two readers are the auth result of the device's own connection (the `prefs`
+  // port below) and the look hint of the device's own launch (the web endpoint's `launchLook`); nothing in the kernel
+  // decides anything from it (test/config-prefs-fence.test.ts).
   const configPrefs = new ConfigPrefs({
     kernelPrincipal,
     append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, deviceId: ids.deviceId }).then(() => undefined),
@@ -2135,6 +2136,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       ...(opts.web?.inheritFd !== undefined ? { inheritFd: opts.web.inheritFd } : {}),
       resume: resumeGate,
       kernelPublicKeyPem: pem,
+      // the launch look hint (spec §11.2 rule 2, G-PRF-05): the fold's second reader, display only (day | night | null)
+      launchLook: (deviceId: string) => configPrefs.lookHint(deviceId),
       log: (kind, payload, ids) => logSocketRow(kind as `socket.${string}`, payload, ids),
       // §2.4 rule 3 / §11.2: an open GUI WebSocket is a subscriber; a closed one counts for nothing
       holdIdle: () => idle.hold('subscriber'),

@@ -80,8 +80,11 @@ components:
       `gnomon dev up --wrapper`. The app spawns `node --disable-sigusr1
       <gnomon.js> up --wrapper` with a clean env; the child writes NDJSON on
       its stdout pipe (up, launch{port, launchToken, kernelPublicKey,
-      bundleHash, expiresAt}, launch-failed, refused{code, reason, message,
-      next}, down) and reads `launch` | `quit` on stdin (EOF = quit). The
+      bundleHash, expiresAt, look?}, launch-failed, refused{code, reason,
+      message, next}, down; look is the optional launch look hint, 'day' |
+      'night', spec §11.2 rule 2, G-PRF-05: written from the two literals
+      only, absent when the device has no day or night theme stored, and an
+      older wrapper ignores it) and reads `launch` | `quit` on stdin (EOF = quit). The
       token is on that pipe only. Child side: src/cli/launch-tty.ts
       (serveWrapperChannel, wrapperChannelProblem, channelRefused,
       WRAPPER_LAUNCH_CAP 8/min with one mint in flight, stopping re-checked

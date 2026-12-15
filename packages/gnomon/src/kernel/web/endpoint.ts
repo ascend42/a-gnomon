@@ -164,6 +164,12 @@ export interface WebEndpointOptions {
   inheritFd?: number;
   /** TD-2026-10-19-063 #gui-resume: the successor's single-use `{resumeToken}` gate (none: the form is refused unknown-token). */
   resume?: ResumeGate;
+  /**
+   * The launch look hint (spec §11.2 rule 2, G-PRF-05): the stored theme of the device that asks for a launch, when it
+   * is `day` or `night`. Display only: it is called once per mint, before the token exists; a throw or any other
+   * value means no hint. It is never in the launch binding, status() or a log row.
+   */
+  launchLook?: (deviceId: string) => 'day' | 'night' | null;
 }
 
 /** What the test seam may substitute: the launcher and the pinned bundle. */
@@ -179,8 +185,15 @@ export interface LaunchGrant {
   /** base64url SPKI DER of the kernel Ed25519 key (`#launch=<token>&k=<spki>`). */
   kernelPublicKey: string;
   bundleHash: string;
+  /** The look hint, when the device's stored theme is day or night (the url carries it as `&look=`; display only). */
+  look?: LaunchLook;
   url: string;
 }
+
+/** The closed look hint of a launch grant. */
+export type LaunchLook = 'day' | 'night';
+/** The ONLY text a look hint adds to a launch URL: the URL is composed from this table, never from the value. */
+export const LAUNCH_LOOK_FRAGMENT: Readonly<Record<LaunchLook, string>> = Object.freeze({ day: '&look=day', night: '&look=night' });
 
 interface WsConn {
   rid: number;
@@ -339,9 +352,20 @@ export class WebEndpoint {
     const binding: LaunchBinding = { deviceId: asker.deviceId, principal: asker.principal, askedBy: asker.connId, ...(appBound ? { appBound: true as const } : {}) };
     // everything that can throw comes BEFORE the token exists: the cap refunds the slot of a mint that throws
     const kernelPublicKey = spkiBase64Url(this.#o.kernelPublicKeyPem);
+    // the look hint is read BEFORE the mint and can never fail one: a throw, or anything but the two literals, is no
+    // hint. It is display only: not in the binding above, not in status(), not in a log row.
+    let look: LaunchLook | null = null;
+    try {
+      const hint: unknown = this.#o.launchLook?.(asker.deviceId);
+      look = hint === 'day' ? 'day' : hint === 'night' ? 'night' : null;
+    } catch {
+      look = null;
+    }
     const { launchToken, expiresAt } = this.access.mint(binding);
     this.#lingerCheck(); // the linger timer re-arms while a launch token is pending
-    return { port: this.#port, launchToken, expiresAt, kernelPublicKey, bundleHash: this.#bundle.hash, url: `http://127.0.0.1:${this.#port}/#launch=${launchToken}&k=${kernelPublicKey}` };
+    // key order: #launch=<t>&k=<spki>[&look=day|night]; a CLI appends its `&cwd=` after it
+    const url = `http://127.0.0.1:${this.#port}/#launch=${launchToken}&k=${kernelPublicKey}${look === null ? '' : LAUNCH_LOOK_FRAGMENT[look]}`;
+    return { port: this.#port, launchToken, expiresAt, kernelPublicKey, bundleHash: this.#bundle.hash, ...(look === null ? {} : { look }), url };
   }
 
   /**

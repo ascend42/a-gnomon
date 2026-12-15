@@ -35,8 +35,10 @@
  * `changed:false`. Writes are serialised, so two requests with the same `base` cannot both pass.
  *
  * PREFERENCES ARE DISPLAY STATE, NOT A CAPABILITY. The kernel never reads this fold to decide anything: no kernel
- * check, no voice capture or send, no permission depends on it. Its only reader is `forDevice`, which the dispatcher
- * calls once, to fill the `auth` result of the device's own connection (test/config-prefs-fence.test.ts holds that).
+ * check, no voice capture or send, no permission depends on it. It has two readers (test/config-prefs-fence.test.ts
+ * holds that): `forDevice`, which the dispatcher calls once, to fill the `auth` result of the device's own
+ * connection, and `lookHint`, which the web endpoint calls once per launch of the device's own, to give the launch
+ * grant a look hint (`day`, `night` or nothing) so the page's first frame has the chosen ground.
  * The voice keys are a selection only; the liability acknowledgement is a consent record and lives in
  * voice/liability-ack.ts, never here.
  */
@@ -141,11 +143,26 @@ export class ConfigPrefs {
 
   /**
    * The `auth` result field of ONE device's own connection: its rev and whole object (rev 0 and {} when it has never
-   * written). The fold's only reader; nothing in the kernel decides anything from it.
+   * written). One of the fold's two readers; nothing in the kernel decides anything from it.
    */
   forDevice(deviceId: string): AuthPrefs {
     const cur = this.#byDevice.get(deviceId);
     return cur ? { rev: cur.rev, values: structuredClone(cur.prefs) } : { rev: 0, values: {} };
+  }
+
+  /**
+   * The launch look hint of ONE device's own launch (spec §11.2 rule 2, G-PRF-05): 'day' or 'night' when that is the
+   * device's stored theme, else null (`auto`, nothing stored, a device that fell out of the fold, or anything that is
+   * not a device id). The fold's second reader. It returns one of two literals or null and never throws: the stored
+   * value is compared, never returned.
+   */
+  lookHint(deviceId: string): 'day' | 'night' | null {
+    try {
+      const theme: unknown = this.#byDevice.get(deviceId)?.prefs.theme;
+      return theme === 'day' ? 'day' : theme === 'night' ? 'night' : null;
+    } catch {
+      return null;
+    }
   }
 
   /** request.config.prefs{base, set} from the human (see the header). */
