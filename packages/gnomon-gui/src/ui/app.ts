@@ -6164,7 +6164,9 @@ export function main(raw?: string): void {
   prefs.subscribe((keys, source) => void (source === 'kernel' && kernelPrefs(keys)));
   // the look hint of this launch keeps the first frames' ground until the auth result is applied (releaseBoot)
   firstFrameLook = frag?.look ?? null;
-  if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, FIRST_FRAME_LOOK_MS);
+  // counted from page start, not from here: boot.js started its 800 ms release at page start, and the hint must be
+  // gone before the shell can be shown by that timer (Aegis look-hint review)
+  if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, Math.max(0, FIRST_FRAME_LOOK_MS - performance.now()));
   applyLook();
   applyLayout();
   wire();

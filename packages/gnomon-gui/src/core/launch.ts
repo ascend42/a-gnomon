@@ -143,7 +143,9 @@ export function parseLaunchFragment(hash: string): LaunchFragment | null {
   // before any `cwd`). Anything else is not a fragment the kernel built, so the launch is refused, not the hint.
   let look: LaunchLook | undefined;
   if (lookRaw !== undefined) {
-    if ([...params.keys()][2] !== 'look') return null;
+    const order = [...params.keys()];
+    // exactly the kernel's order, as boot.js's anchored regex requires: launch, k, look (Aegis look-hint review)
+    if (order[0] !== 'launch' || order[1] !== 'k' || order[2] !== 'look') return null;
     if (lookRaw === 'day') look = 'day';
     else if (lookRaw === 'night') look = 'night';
     else return null;

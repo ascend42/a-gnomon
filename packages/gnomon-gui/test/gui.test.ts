@@ -309,6 +309,7 @@ describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
       '#launch=t&look=day', // no k
       '#launch=t&look=day&k=K', // before k
       '#look=day&launch=t&k=K',
+      '#k=K&launch=t&look=day', // k before launch: not the kernel's order
       `#launch=t&k=K&cwd=${c}&look=day`, // after cwd: the wrong order
       '#launch=t&k=K&look=day&x=1',
       '#launch=t&k=K&Look=day',
@@ -380,7 +381,7 @@ describe('launch fragment and key pin (§11.2 rule 2, §4.9)', () => {
     // app.js keeps the hint only for the first frames: dropped before the shell is shown, never stored or sent
     const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
     expect(app).toMatch(/function releaseBoot\(\): void \{\s*dropFirstFrameLook\(\);/);
-    expect(app).toContain('if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, FIRST_FRAME_LOOK_MS);');
+    expect(app).toContain('if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, Math.max(0, FIRST_FRAME_LOOK_MS - performance.now()));');
     expect(app).toContain('const FIRST_FRAME_LOOK_MS = 800;');
     expect((app.match(/\bfirstFrameLook\b/g) ?? []).length).toBe(8);
     expect((app.match(/\bfrag\??\.look\b/g) ?? []).length).toBe(1); // read once, into firstFrameLook; no preference is set from it
