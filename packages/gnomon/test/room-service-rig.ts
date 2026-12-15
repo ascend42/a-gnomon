@@ -98,6 +98,10 @@ export interface ServiceRig {
   advance(ms: number): void;
   /** make the Nth room append from now fail (1 = the next one); null: none */
   failAt(n: number | null): void;
+  /** fault injection on room appends: `fail` rejects a matching row, `hang` never settles one */
+  fault: { fail: ((kind: string, payload: Record<string, unknown>) => boolean) | null; hang: ((kind: string) => boolean) | null };
+  /** the sessions the human hid (the names fold's `isHidden`) */
+  hidden: Set<string>;
   /** every row of the log (full view), optionally of some kinds */
   rows(kinds?: readonly string[]): EventV1[];
   /** the room rows of the log as `kind` and payload */
@@ -119,7 +123,7 @@ interface SharedKernel {
   cleanup: () => void;
 }
 /** `realClock`: the rig's clock is the wall clock (for a test that runs a real session beside it); `advance` then does nothing. */
-export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel } = {}): ServiceRig {
+export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appendWaitMs?: number } = {}): ServiceRig {
   const t: SharedKernel = o.shared ?? { ...tempHome('gnomon-room-'), signer: SoftwareEd25519Signer.generate('kernel'), clock: { t: T0 } };
   const clock = o.realClock
     ? {
@@ -136,11 +140,15 @@ export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel } = {
   const names = new Map<string, string>();
   const liveElse: ServiceRig['liveElse'] = { of: null };
   let failIn: number | null = null;
+  const fault: ServiceRig['fault'] = { fail: null, hang: null };
+  const hidden = new Set<string>();
   const service = new RoomService({
     kernelPrincipal: KERNEL,
     append: async (kind, payload, ids) => {
       // a slow chain write: two operations that were not serialised would interleave their rows here
       await new Promise((r) => setImmediate(r));
+      if (fault.hang?.(kind)) await new Promise(() => undefined);
+      if (fault.fail?.(kind, payload)) throw new Error('append failed (fault injection)');
       if (failIn !== null && --failIn === 0) {
         failIn = null;
         throw new Error('append failed (fault injection)');
@@ -149,6 +157,8 @@ export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel } = {
     },
     live: (hsid) => live.get(hsid) ?? liveElse.of?.(hsid) ?? null,
     now: () => clock.t,
+    hidden: (hsid) => hidden.has(hsid),
+    ...(o.appendWaitMs !== undefined ? { appendWaitMs: o.appendWaitMs } : {}),
   });
   const seed: RoomCommit[] = [];
   for (const v of log.read({ reader: { class: 'human' }, kinds: ROOM_FOLD_KINDS })) if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, at: v.event.at, seq: v.event.seq, payload: v.event.payload });
@@ -168,6 +178,8 @@ export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel } = {
     live,
     liveElse,
     names,
+    fault,
+    hidden,
     now: () => clock.t,
     advance: (ms) => {
       clock.t += ms;

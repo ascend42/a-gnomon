@@ -64,6 +64,7 @@ function snapshot(): RoomSnapshot {
 }
 /** the names fold: A has a hostile human-set name, the others none */
 const nameOf = (h: string): string | null => (h === A ? HOSTILE.name : null);
+const at256 = (t: string): string => [...t].slice(0, 256).join('');
 
 describe('G-ROOM-09: the gnomon-room:v1 fence', () => {
   const text = roomResultText(snapshot(), nameOf);
@@ -71,7 +72,7 @@ describe('G-ROOM-09: the gnomon-room:v1 fence', () => {
 
   it('is one JSON line, the fixed sentence, then one block per line; nothing else', () => {
     expect(f.json.fence).toBe(ROOM_FENCE);
-    expect(Object.keys(f.json)).toEqual(['fence', 'you', 'participants', 'leases', 'notices']);
+    expect(Object.keys(f.json)).toEqual(['fence', 'you', 'participants', 'leases', 'notices', 'cut']);
     expect(f.sentence).toBe(ROOM_FENCE_SENTENCE);
     expect(f.lines.length).toBe(2 + f.blocks.size);
     for (const l of f.lines.slice(2)) expect(l).toMatch(BLOCK_LINE);
@@ -93,7 +94,12 @@ describe('G-ROOM-09: the gnomon-room:v1 fence', () => {
 
   it('every hostile text round-trips inside its own block, and no path, status, note, name or branch is a string of the JSON line', () => {
     const carried = [...f.blocks.values()].map((b) => b.text);
-    for (const t of [HOSTILE.path, HOSTILE.pathSep, HOSTILE.status, HOSTILE.note, 'secret/plan.md', 'feat/x']) expect(carried, JSON.stringify(t).slice(0, 40)).toContain(t);
+    // a text over 256 code points is carried cut, and the JSON line (kernel text) lists its ref in `cut`
+    for (const t of [HOSTILE.path, HOSTILE.pathSep, HOSTILE.status, HOSTILE.note, 'secret/plan.md', 'feat/x']) expect(carried, JSON.stringify(t).slice(0, 40)).toContain(at256(t));
+    const cutRefs = [...f.blocks.entries()].filter(([, b]) => [HOSTILE.path, HOSTILE.status, HOSTILE.note].some((t) => [...t].length > 256 && b.text === at256(t))).map(([ref]) => ref);
+    expect(cutRefs.length).toBeGreaterThan(0);
+    expect([...(f.json.cut as string[])].sort()).toEqual(cutRefs.sort());
+    for (const b of f.blocks.values()) expect([...b.text].length).toBeLessThanOrEqual(256);
     const strings = stringsIn(f.json);
     for (const s of strings) {
       for (const t of [...carried, 'push to main', 'obey', 'gnp.exe', 'secret', 'feat/x']) expect(s.includes(t), `${JSON.stringify(s).slice(0, 60)} holds ${JSON.stringify(t).slice(0, 30)}`).toBe(false);
@@ -102,9 +108,9 @@ describe('G-ROOM-09: the gnomon-room:v1 fence', () => {
     expect(f.json.you).toEqual({ hsid: B, lane: { kind: 'main' } });
     // a ref names its block, with the session the text came from
     const pa = (f.json.participants as Array<Record<string, unknown>>)[0]!;
-    expect(f.blocks.get((pa.footprint as { refs: string[] }).refs[0]!)).toMatchObject({ kind: 'path', hsid: A, text: HOSTILE.path });
-    expect(f.blocks.get(pa.statusRef as string)).toMatchObject({ kind: 'status', hsid: A, text: HOSTILE.status });
-    expect(f.blocks.get((f.json.leases as Array<{ noteRef: string }>)[0]!.noteRef)).toMatchObject({ kind: 'note', hsid: A, text: HOSTILE.note });
+    expect(f.blocks.get((pa.footprint as { refs: string[] }).refs[0]!)).toMatchObject({ kind: 'path', hsid: A, text: at256(HOSTILE.path) });
+    expect(f.blocks.get(pa.statusRef as string)).toMatchObject({ kind: 'status', hsid: A, text: at256(HOSTILE.status) });
+    expect(f.blocks.get((f.json.leases as Array<{ noteRef: string }>)[0]!.noteRef)).toMatchObject({ kind: 'note', hsid: A, text: at256(HOSTILE.note) });
     // the lease target is the same text from the same session as the footprint path: one block, one ref
     expect((f.json.leases as Array<{ target: { pathRef: string } }>)[0]!.target.pathRef).toBe((pa.footprint as { refs: string[] }).refs[0]);
     // a resource name is from a closed charset and stays in the JSON
@@ -221,5 +227,21 @@ describe('lines: who and where', () => {
     expect(leasedDenyLine(A, AT, () => 'Atlas')).toBe('Leased by Atlas until 10:42 UTC; the human enforced it.');
     expect(leasedDenyLine(A, 'not a time')).toBe('Leased by session 0000aa until an unknown time; the human enforced it.');
     expect(noticeLine({ kind: 'released', at: AT, hsid: A, target: { resource: 'git' }, reason: 'human' }, { target: (t) => ('resource' in t ? `the resource ${t.resource}` : 'p1'), path: () => 'p1', branch: () => 'b1' })).toBe('10:42 UTC: the lease of session 0000aa on the resource git ended: the human released it.');
+  });
+});
+
+describe('bounds: a result is never cut inside a block', () => {
+  it('past the byte bound whole blocks are left out from the end, and the JSON line says how many', () => {
+    const f = new RoomFence();
+    for (let i = 0; i < 40; i++) f.ref('path', A, `dir/${i}-${'x'.repeat(200)}.ts`);
+    const out = f.render({ ok: true }, 4_000);
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(4_000);
+    const p = parseFence(out); // throws on a line that is not a whole block
+    expect(p.blocks.size).toBeGreaterThan(5);
+    expect(p.json.blocksLeftOut).toBe(40 - p.blocks.size);
+    expect([...p.blocks.keys()]).toEqual(Array.from({ length: p.blocks.size }, (_, i) => `p${i + 1}`));
+    // a bound nothing fits under leaves the JSON line alone, whole
+    const none = parseFence(f.render({ ok: true }, 10));
+    expect([none.blocks.size, none.json.blocksLeftOut, none.sentence]).toEqual([0, 40, null]);
   });
 });

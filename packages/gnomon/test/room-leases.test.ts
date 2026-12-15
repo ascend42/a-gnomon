@@ -291,15 +291,16 @@ describe('G-ROOM-04: every way a lease ends writes its reason; a drain keeps lea
     expect(t.rows[0]!.payload).toEqual({ leaseId: id, gen: 1, reason: 'holder-exited' });
   });
 
-  it('no timer holds the daemon open: only the service arms a timer (one, unref\'d), and no module starts a watcher', () => {
+  it('no timer holds the daemon open: only the service arms timers (each unref\'d), and no module starts a watcher', () => {
     const files = walk(path.join(PKG_ROOT, 'src', 'kernel', 'room'), (f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThanOrEqual(5);
     for (const f of files) {
       const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
       if (path.basename(f) === 'service.ts') {
         // slice 10: the one owner of the state arms ONE timer and unrefs it (test/room-service.test.ts `holdsLoop`)
-        expect(code.match(/\bsetTimeout\b/g)).toHaveLength(1);
-        expect(code).toMatch(/this\.#timer\.unref\(\);/);
+        // the lease timer and the bound on one append: each is unref'd where it is armed
+        expect(code.match(/\bsetTimeout\b/g)).toHaveLength(2);
+        expect(code.match(/\.unref\(\);/g)).toHaveLength(2);
         expect(/\b(setInterval|setImmediate)\b|\bwatch(File)?\s*\(|\bconsole\./.test(code), f).toBe(false);
         continue;
       }

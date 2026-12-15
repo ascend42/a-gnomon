@@ -117,6 +117,7 @@ describe.skipIf(!HAVE_GIT)('membership', () => {
     expect(granted(again)).toMatchObject([{ leaseId: la, gen: 2 }]);
     // a second drain, and this time the resume is refused: the kept lease is released
     await r.service.left(a, 'drained');
+    r.live.delete(a); // the supervisor no longer holds a drained session
     from = r.roomRows().length;
     await r.service.resumeRefused(a);
     expect(r.roomRows().slice(from).map((x) => [x.kind, x.payload.reason])).toEqual([['room.left', 'refused'], ['lease.released', 'holder-exited']]);
@@ -472,6 +473,7 @@ describe.skipIf(!HAVE_GIT)('the supervisor\'s refused-resume call (no session is
     const a = await r.session(g.main);
     const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!.leaseId;
     await r.service.left(a, 'drained');
+    r.live.delete(a);
     const supRows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
     const log = async (kind: string, payload: Record<string, unknown>): Promise<void> => void supRows.push({ kind, payload });
     const home = path.join(g.base, 'sup-home');
@@ -488,5 +490,254 @@ describe.skipIf(!HAVE_GIT)('the supervisor\'s refused-resume call (no session is
     expect(supRows.filter((x) => x.kind === 'session.refused').map((x) => x.payload.resume)).toEqual(['cwd-gone']);
     expect(r.roomRows().slice(from).map((x) => [x.kind, x.payload.reason, x.payload.leaseId ?? x.payload.hsid])).toEqual([['room.left', 'refused', a], ['lease.released', 'holder-exited', lease]]);
     expect(r.service.engine.state.rooms.size).toBe(0);
+  });
+});
+
+/* ── Aegis review of slice 10: bounds, the hidden view, row budgets, compensation, the bounded queue ───────────── */
+
+describe.skipIf(!HAVE_GIT)('bounds on a gnomon_room result', () => {
+  it('64 long footprint paths, 32 long lease paths, a long status and note of one session cannot push another session\'s result past the bound', async () => {
+    const r = rig();
+    const big = await r.session(g.main);
+    const b = await r.session(g.main);
+    const long = (i: number, tag: string): string => `${tag}/${String(i).padStart(3, '0')}-${'é'.repeat(900)}.ts`;
+    const h = `sha256:${'1'.repeat(64)}`;
+    for (let i = 0; i < 64; i++) await r.kernelRow('approval.auto', { hsid: big, tool: 'Write', inputHash: h, modeRef: 'mode:auto-edits', path: path.join(g.main, long(i, 'foot')) }, big);
+    for (let c = 0; c < 2; c++) expect((await r.call(big, 'gnomon_lease', { targets: Array.from({ length: 16 }, (_, i) => ({ path: long(c * 16 + i, 'lease') })), note: 'n'.repeat(120) })).ok).toBe(true);
+    await r.call(big, 'gnomon_room_status', { text: 's'.repeat(200) });
+    const seen = await r.call(b, 'gnomon_room', {});
+    expect(Buffer.byteLength(seen.text, 'utf8')).toBeLessThanOrEqual(48_000);
+    expect(seen.text.length).toBeLessThan(64 * 1024);
+    // it still parses: the JSON line whole, every block closed (parseFence refuses any other line)
+    expect(seen.fence).not.toBeNull();
+    const j = seen.fence!.json as { participants: Array<{ hsid: string; footprint: { n: number; refs: string[] } }>; leases: unknown[]; cut?: string[]; blocksLeftOut?: number; leasesLeftOut?: number };
+    const p = j.participants.find((x) => x.hsid === big)!;
+    expect(p.footprint.n).toBe(64);
+    expect(p.footprint.refs.length).toBeLessThanOrEqual(16);
+    // every block's text is at most 256 code points, and the JSON line (kernel text) names the refs that were cut
+    for (const [ref, blk] of seen.fence!.blocks) {
+      expect([...blk.text].length, ref).toBeLessThanOrEqual(256);
+      if (blk.kind === 'path') expect(j.cut, ref).toContain(ref);
+    }
+    expect(j.leases.length + (j.leasesLeftOut ?? 0)).toBe(32);
+    // the own answer of a wide lease call is bounded the same way
+    const own = await r.call(b, 'gnomon_lease', { targets: Array.from({ length: 16 }, (_, i) => ({ path: long(i, 'mine') })) });
+    expect(Buffer.byteLength(own.text, 'utf8')).toBeLessThanOrEqual(48_000);
+    expect(own.fence).not.toBeNull();
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('the lane-leases view of a session the human hid', () => {
+  it('a hidden session joins lane-leases; a session.hidden row of a live participant re-joins it; it shows lane and leases only', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    r.names.set(b, 'Secret work');
+    await r.call(b, 'gnomon_lease', { targets: [{ path: 'docs/' }] });
+    await r.call(b, 'gnomon_room_status', { text: 'private status' });
+    await r.kernelRow('approval.auto', { hsid: b, tool: 'Write', inputHash: `sha256:${'1'.repeat(64)}`, modeRef: 'mode:auto-edits', path: path.join(g.main, 'private.md') }, b);
+    const entry = async (): Promise<Json> => ((await r.call(a, 'gnomon_room', {})).fence!.json as { participants: Json[] }).participants.find((p) => p.hsid === b)!;
+    expect(Object.keys(await entry())).toContain('nameRef');
+    // the human hides B while it is live (not possible through request.session.hide today, which refuses a live session; the room follows the row all the same)
+    const from = r.roomRows().length;
+    await r.kernelRow('session.hidden', { hsid: b, hidden: true });
+    await r.service.idle();
+    expect(r.roomRows().slice(from).map((x) => [x.kind, x.payload.hsid, x.payload.view])).toEqual([['room.joined', b, 'lane-leases']]);
+    const hiddenEntry = await entry();
+    expect(Object.keys(hiddenEntry).sort()).toEqual(['hsid', 'lane', 'leases']);
+    expect((hiddenEntry.leases as string[]).length).toBe(1);
+    const text = (await r.call(a, 'gnomon_room', {})).text;
+    for (const t of ['Secret work', 'private status', 'private.md']) expect(text, t).not.toContain(t);
+    expect([...(await r.call(a, 'gnomon_room', {})).fence!.blocks.values()].filter((x) => x.hsid === b).map((x) => x.kind)).toEqual(['path']); // its lease target only
+    // shown again: back to full
+    await r.kernelRow('session.hidden', { hsid: b, hidden: false });
+    await r.service.idle();
+    expect(r.roomRows().at(-1)!.payload).toMatchObject({ hsid: b, view: 'full' });
+    // a session that is hidden when it joins (the names fold says so) joins lane-leases
+    r.hidden.add('nobody');
+    const c = await r.session(g.main);
+    r.hidden.add(c);
+    await r.service.joined({ hsid: c, roots: [g.main], laneRoot: g.main, editRoots: [g.main], loop: false, resumed: true });
+    expect(r.roomRows().at(-1)!.payload).toMatchObject({ hsid: c, view: 'lane-leases', resumed: true });
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('G-ROOM-10 (the flood half): per-holder row budgets', () => {
+  it('a flood of refusals over varied targets writes at most 10 lease.refused rows a minute and leaves the room\'s notices in place', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/' }] });
+    const from = r.roomRows().length;
+    for (let i = 0; i < 28; i++) {
+      const c = await r.call(b, 'gnomon_lease', { targets: [{ path: `src/varied-${i}.ts` }] });
+      expect(c.fence!.json, `refusal ${i}`).toMatchObject({ ok: false, refused: 'lease-conflict' });
+    }
+    expect(r.roomRows().slice(from).filter((x) => x.kind === 'lease.refused')).toHaveLength(10);
+    expect(r.roomRows().slice(from)).toHaveLength(10);
+    // the take notice is still there, with at most 3 refusals beside it
+    const notices = ((await r.call(a, 'gnomon_room', {})).fence!.json as { notices: string[] }).notices;
+    expect(notices.filter((n) => /took an exclusive lease/.test(n))).toHaveLength(1);
+    expect(notices.filter((n) => /was refused/.test(n))).toHaveLength(3);
+    // a minute later the budget is back
+    r.advance(MIN);
+    await r.call(b, 'gnomon_lease', { targets: [{ path: 'src/later.ts' }] });
+    expect(r.roomRows().slice(from).filter((x) => x.kind === 'lease.refused')).toHaveLength(11);
+  });
+
+  it('take and release churn stops at 64 lease.taken rows a minute per holder, refused with no row', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    let taken = 0;
+    let last = await r.call(a, 'gnomon_room', {});
+    for (let i = 0; i < 12 && taken < 80; i++) {
+      last = await r.call(a, 'gnomon_lease', { targets: Array.from({ length: 16 }, (_, k) => ({ path: `churn/${i}-${k}.ts` })) });
+      if (!last.ok) break;
+      taken += 16;
+      await r.call(a, 'gnomon_lease_release', {});
+    }
+    expect(taken).toBe(64);
+    expect([last.ok, last.why, last.text]).toEqual([false, 'busy', 'gnomon_lease: at most 64 new leases a minute per session. Nothing was leased. Wait before leasing more.']);
+    expect(r.roomRows().filter((x) => x.kind === 'lease.taken')).toHaveLength(64);
+    const n = r.rows().length;
+    await r.call(a, 'gnomon_lease', { targets: [{ path: 'one-more.ts' }] });
+    expect(r.rows()).toHaveLength(n);
+    r.advance(MIN);
+    expect((await r.call(a, 'gnomon_lease', { targets: [{ path: 'one-more.ts' }] })).ok).toBe(true);
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('answer and rows agree when an append fails', () => {
+  it('the release of a half-taken lease runs inside the call; when it fails too the lease is owed and the tick releases it', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    let takes = 0;
+    // the second lease.taken fails, and so does every lease.released until the fault is lifted
+    r.fault.fail = (kind) => (kind === 'lease.taken' ? ++takes === 2 : kind === 'lease.released');
+    const racing = r.call(b, 'gnomon_room', {}); // queued behind the take
+    const c = await r.call(a, 'gnomon_lease', { targets: [{ path: 'one.ts' }, { path: 'two.ts' }] });
+    expect(c.fence!.json).toMatchObject({ ok: false, refused: 'engine' });
+    expect(String(c.fence!.json.line)).toBe('Gnomon could not record this in its log. Nothing new was leased. 1 lease this call took is still being released; it shows in gnomon_room until then. Call gnomon_room to see what you hold.');
+    await racing;
+    const room = (): { leases: Map<string, unknown> } | undefined => [...r.service.engine.state.rooms.values()][0];
+    expect(room()!.leases.size).toBe(1);
+    expect(r.service.armed).toBe(true);
+    // the tick retries; while the log still refuses, the lease stays owed
+    r.advance(5_000);
+    await r.service.tick();
+    expect(room()!.leases.size).toBe(1);
+    r.fault.fail = null;
+    r.advance(5_000);
+    await r.service.tick();
+    expect(room()!.leases.size).toBe(0);
+    expect(r.roomRows().slice(-1).map((x) => [x.kind, x.payload.reason])).toEqual([['lease.released', 'released']]);
+    // with a working release the compensation is inside the call: the next queued operation never sees the lease
+    takes = 0;
+    r.fault.fail = (kind) => kind === 'lease.taken' && ++takes === 2;
+    const call = r.call(a, 'gnomon_lease', { targets: [{ path: 'three.ts' }, { path: 'four.ts' }] });
+    const after = r.call(b, 'gnomon_room', {});
+    expect((await call).text).toContain('Nothing was leased or changed by this call.');
+    expect(((await after).fence!.json as { leases: unknown[] }).leases).toEqual([]);
+  });
+
+  it('a wider take that had already released the caller\'s narrower leases says so when it fails', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const narrow = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/x.ts' }, { path: 'src/a/y.ts' }] })).map((x) => x.leaseId);
+    r.fault.fail = (kind) => kind === 'lease.taken';
+    const c = await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }] });
+    r.fault.fail = null;
+    expect(c.fence!.json).toMatchObject({ ok: false, refused: 'engine', released: narrow });
+    expect(String(c.fence!.json.line)).toBe('Gnomon could not record this in its log. Nothing new was leased. 2 of your earlier leases were released while this call merged them and are no longer held (see released). Call gnomon_room to see what you hold.');
+    expect([...r.service.engine.state.rooms.values()][0]!.leases.size).toBe(0);
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('a refused resume that names a live session, and a log that hangs', () => {
+  it('resumeRefused changes nothing for a session the supervisor holds live', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/' }] });
+    const from = r.roomRows().length;
+    await r.service.resumeRefused(a);
+    expect(r.roomRows()).toHaveLength(from);
+    expect(r.service.hasRoom(a)).toBe(true);
+    expect((await r.call(a, 'gnomon_room', {})).ok).toBe(true);
+  });
+
+  it('a hung append is bounded: the session still opens and exits without the room, a tool answers engine, and the queue moves on', async () => {
+    const r = serviceRig({ appendWaitMs: 60 });
+    rigs.push(r);
+    r.fault.hang = (kind) => kind === 'room.joined' || kind === 'room.left';
+    const t0 = Date.now();
+    const a = await r.session(g.main); // resolves: the supervisor's open goes on
+    await r.service.left(a, 'exited'); // nothing to leave; resolves
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(r.service.hasRoom(a)).toBe(false);
+    r.fault.hang = null;
+    const b = await r.session(g.main);
+    r.fault.hang = (kind) => kind === 'lease.taken';
+    expect((await r.call(b, 'gnomon_lease', { targets: [{ path: 'x.ts' }] })).fence!.json).toMatchObject({ ok: false, refused: 'engine' });
+    r.fault.hang = null;
+    expect((await r.call(b, 'gnomon_lease', { targets: [{ path: 'x.ts' }] })).ok).toBe(true);
+    await r.service.close(); // close is bounded too
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('caps and taint through the tools', () => {
+  it('room full: the 65th session has no room and is told why; the 257th lease of a room is refused lease-cap', async () => {
+    const r = rig();
+    const all: string[] = [];
+    for (let i = 0; i < 64; i++) all.push(await r.session(g.main));
+    const late = await r.session(g.main);
+    expect(r.service.hasRoom(late)).toBe(false);
+    expect(String((await r.call(late, 'gnomon_room', {})).fence!.json.line)).toBe('This session has no room: the room of this repository already holds 64 sessions. Nothing was leased or listed.');
+    for (let s = 0; s < 8; s++) for (let c = 0; c < 2; c++) expect((await r.call(all[s]!, 'gnomon_lease', { targets: Array.from({ length: 16 }, (_, k) => ({ path: `cap/${s}/${c}/${k}.ts` })) })).ok).toBe(true);
+    const over = await r.call(all[9]!, 'gnomon_lease', { targets: [{ path: 'cap/over.ts' }] });
+    expect(over.fence!.json).toMatchObject({ ok: false, refused: 'lease-cap', granted: [] });
+    expect([...r.service.engine.state.rooms.values()][0]!.leases.size).toBe(256);
+    // and a room result over 64 sessions and 256 leases stays under the bound
+    const seen = await r.call(all[10]!, 'gnomon_room', {});
+    expect(seen.fence).not.toBeNull();
+    expect(Buffer.byteLength(seen.text, 'utf8')).toBeLessThanOrEqual(48_000);
+  });
+
+  it('a tainted holder\'s git lease is advisory; a rewritten text keeps its taint; after a restart a status is a hash and a byte count', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const t = await r.session(g.main, { tainted: true });
+    expect(granted(await r.call(t, 'gnomon_lease', { targets: [{ resource: 'git' }] }))[0]).toMatchObject({ state: 'advisory', target: { resource: 'git' } });
+    await r.call(t, 'gnomon_room_status', { text: 'same words' });
+    // the taint is lifted (it never is today), and the same text is written again: it stays a hash for the others
+    r.live.set(t, { working: false, pendingCards: 0, tainted: false });
+    r.advance(30_000);
+    await r.call(t, 'gnomon_room_status', { text: 'same words' });
+    const st = (c: { fence: { json: Json } | null }, of: string): Json => (c.fence!.json as { participants: Json[] }).participants.find((p) => p.hsid === of)!;
+    expect('statusRef' in st(await r.call(a, 'gnomon_room', {}), t)).toBe(false);
+    r.advance(30_000);
+    await r.call(a, 'gnomon_room_status', { text: 'clean words' });
+    expect('statusRef' in st(await r.call(t, 'gnomon_room', {}), a)).toBe(true);
+    // a restart: the fold keeps the hash, the text is gone
+    const n = await r.reboot();
+    rigs.push(n);
+    n.live.set(a, { working: false, pendingCards: 0, tainted: false });
+    n.live.set(t, { working: false, pendingCards: 0, tainted: false });
+    const after = st(await n.call(t, 'gnomon_room', {}), a);
+    expect(after.statusHash).toMatch(/^sha256:/);
+    expect(after.statusBytes).toBe(Buffer.byteLength('clean words'));
+    expect('statusRef' in after).toBe(false);
+  });
+
+  it('a lane notice gives no branch for a lane only loop sessions are on', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    await r.session(g.side, { loop: true });
+    const repoId = r.roomRows()[0]!.payload.repoId as string;
+    await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'wt', name: 'side' }, from: 'refs/heads/feat/room', to: 'refs/heads/secret-plan', branch: 'secret-plan' } });
+    await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'main' }, from: 'refs/heads/trunk', to: 'refs/heads/next', branch: 'next' } });
+    const seen = await r.call(a, 'gnomon_room', {});
+    expect((seen.fence!.json as { notices: string[] }).notices.map((n) => n.replace(/^\S+ UTC: /, ''))).toEqual(['A worktree moved to a detached commit.', 'The main checkout moved to branch b2.']);
+    expect(seen.text).not.toContain('secret-plan');
   });
 });

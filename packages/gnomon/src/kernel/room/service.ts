@@ -13,7 +13,18 @@
  * listeners synchronously inside the append, before the append's promise resolves (log/kernel-log.ts `#notifyCommit`;
  * asserted in test/room-service.test.ts), so when an `await append` returns, the row is in the fold.
  * AN APPEND THAT FAILS answers `engine`. The rows before it are committed and folded; a lease this operation had
- * already taken is released by an operation queued right behind it, so no half-taken lease stays.
+ * already taken is released INSIDE the same operation. A release that fails too is owed: its lease id is kept and the
+ * timer's tick retries it until the lease is gone. The answer names the caller's own narrower leases that a wider
+ * take had already released, and says when a release is still owed.
+ * EVERY APPEND IS BOUNDED (ROOM_APPEND_WAIT_MS, 5 s; the supervisor's own in-process waits are 1 to 15 s). An append
+ * that has not settled by then counts as failed and the queue moves on; a membership call then returns and the
+ * session opens or exits without the room. No row is written for that: no existing anomaly reason fits, and this
+ * slice adds no contract kind. If the late append commits after all, its row is folded like any other, and a
+ * `lease.taken` that arrives late is owed a release.
+ * ROW BUDGETS per holder per minute: 10 `lease.refused` rows (a further refusal is answered with no row) and 64
+ * `lease.taken` rows (a further take is refused with no row). They are counted from the committed rows.
+ * VIEWS. A loop session joins `lane-state`. A session the human hid (`hidden`, the #session-names fold) joins
+ * `lane-leases`; a kernel `session.hidden` row of a participant re-joins it at the view the row asks for.
  *
  * LIVE INPUTS ARE PULLED. `live(hsid)` is one read-only getter of the supervisor: is a turn running, how many of the
  * session's cards wait on the human, is it tainted. It is read at the start of each operation for every holder of
@@ -38,7 +49,7 @@ import { HSID_PATTERN, ROOM_CAPS, isPlainObject, type LeaseMode, type LeaseScope
 import { ROOM_FOLD_KINDS, leaseById, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
 import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot } from './footprint.js';
 import { roomPlaceOf, type RoomPlace } from './identity.js';
-import { createLaneRate, laneBaseline, laneFlush, laneForget, laneNextDeadline, laneRateObserve, type LaneRateState, type RoomRowDraft } from './lanes.js';
+import { createLaneRate, laneBaseline, laneFlush, laneForget, laneNextDeadline, laneRateObserve, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
 import { RoomEngine, leaseStale, type TakeAnswer } from './leases.js';
 import type { NoRoomWhy, RoomNotice } from './lines.js';
 
@@ -68,6 +79,10 @@ export interface RoomServiceOptions {
   mintLeaseId?: () => string;
   /** where a session stands (default identity.ts `roomPlaceOf`) */
   placeOf?: (roots: readonly string[], laneRoot: string) => RoomPlace | null;
+  /** did the human hide the session (#session-names `isHidden`)? Such a participant shows lane and leases only */
+  hidden?: (hsid: string) => boolean;
+  /** how long one append may take before it counts as failed; default ROOM_APPEND_WAIT_MS */
+  appendWaitMs?: number;
 }
 
 /** One session becoming live (the supervisor's join call). */
@@ -118,7 +133,22 @@ export interface RoomSnapshot {
   notices: RoomNotice[];
 }
 
-export type RoomAnswer<T> = ({ ok: true } & T) | { ok: false; why: 'no-room'; reason: NoRoomWhy } | { ok: false; why: 'engine' };
+export type RoomAnswer<T> =
+  | ({ ok: true } & T)
+  | { ok: false; why: 'no-room'; reason: NoRoomWhy }
+  /** `lost`: the caller's own leases the failed call had already released; `owed`: leases it took that are still being released */
+  | { ok: false; why: 'engine'; lost?: string[]; owed?: number }
+  /** past a per-holder row budget: nothing was written */
+  | { ok: false; why: 'rate' };
+
+/** One append may take this long; then it counts as failed and the queue moves on. */
+export const ROOM_APPEND_WAIT_MS = 5_000;
+/** `lease.refused` rows one holder may cause per minute; a further refusal is answered with no row. */
+export const LEASE_REFUSED_ROWS_PER_MINUTE = 10;
+/** `lease.taken` rows one holder may cause per minute; a further take is refused with no row. */
+export const LEASE_TAKEN_ROWS_PER_MINUTE = 64;
+/** Of the notices a room result keeps, at most this many are refusals, so a flood of refusals leaves the rest in place. */
+export const ROOM_NOTICE_REFUSALS = 3;
 
 /** An append failed: the rows before it are committed. */
 class AppendFailed extends Error {
@@ -154,8 +184,16 @@ export class RoomService {
   readonly #noRoom = new Map<string, NoRoomWhy>();
   /** hsid → the footprint roots its next `room.joined` row starts tracking under */
   readonly #joining = new Map<string, FootprintRoot[]>();
-  /** repoId → its newest notices, oldest first */
+  /** repoId → its newest notices that are not refusals, oldest first */
   readonly #notices = new Map<string, RoomNotice[]>();
+  /** repoId → its newest refusal notices (kept apart, so neither kind pushes the other out) */
+  readonly #refusals = new Map<string, RoomNotice[]>();
+  /** holder → the kernel times of its lease.refused and lease.taken rows inside the last minute */
+  readonly #rowTimes = new Map<string, { refused: number[]; taken: number[] }>();
+  /** leaseId → holder: leases a failed call took whose release could not be written yet (retried on every tick) */
+  readonly #owed = new Map<string, string>();
+  /** hsid → the newest `session.hidden` row seen for a participant */
+  readonly #hiddenSeen = new Map<string, boolean>();
   /** hsid → text hash → the text a session wrote (a status or a note) and whether its writer was tainted then */
   readonly #texts = new Map<string, Map<string, { text: string; tainted: boolean }>>();
 
@@ -207,17 +245,45 @@ export class RoomService {
     );
     return run;
   }
+  /** One append, bounded: `timeout` when it has not settled in time (it may still commit later). */
+  #bounded(p: Promise<unknown>): Promise<'ok' | 'failed' | 'timeout'> {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve('timeout'), this.#o.appendWaitMs ?? ROOM_APPEND_WAIT_MS);
+      t.unref();
+      p.then(
+        () => (clearTimeout(t), resolve('ok')),
+        () => (clearTimeout(t), resolve('failed')),
+      );
+    });
+  }
   /** Append the rows in order; each is folded by `observe` (the commit listener) before its append returns. */
   async #commit(rows: readonly RoomRowDraft[]): Promise<void> {
     const done: RoomRowDraft[] = [];
     for (const r of rows) {
-      try {
-        await this.#o.append(r.kind, r.payload, r.session !== undefined ? { session: r.session } : {});
-      } catch {
+      const p = Promise.resolve().then(() => this.#o.append(r.kind, r.payload, r.session !== undefined ? { session: r.session } : {}));
+      const how = await this.#bounded(p);
+      if (how !== 'ok') {
+        // a take that commits after its call was answered `engine` is owed a release
+        if (how === 'timeout' && r.kind === 'lease.taken') void p.then(() => this.#owe([String(r.payload.leaseId)], String(r.payload.holder)), () => undefined);
         throw new AppendFailed(done);
       }
       done.push(r);
     }
+  }
+  /** Keep lease ids whose release is owed, and have the timer retry them. */
+  #owe(leaseIds: readonly string[], holder: string): void {
+    for (const id of leaseIds) this.#owed.set(id, holder);
+    this.#retryAt = this.#now() + TIMER_RETRY_MS;
+    this.#arm();
+  }
+  /** The row times of a holder inside the last minute. */
+  #recent(hsid: string): { refused: number[]; taken: number[] } {
+    const now = this.#now();
+    const e = this.#rowTimes.get(hsid) ?? { refused: [], taken: [] };
+    e.refused = e.refused.filter((t) => now - t < 60_000);
+    e.taken = e.taken.filter((t) => now - t < 60_000);
+    this.#rowTimes.set(hsid, e);
+    return e;
   }
   /** The operations queued so far have settled (tests, and `close`). */
   idle(): Promise<void> {
@@ -240,6 +306,14 @@ export class RoomService {
         return;
       }
       if (e.principal !== this.#o.kernelPrincipal) return;
+      if (e.kind === 'session.hidden' || e.kind === 'session.open') {
+        const h = isPlainObject(e.payload) && typeof e.payload.hsid === 'string' ? e.payload.hsid : null;
+        if (h === null || !roomOfSession(this.engine.state, h)) return;
+        // a (re)open clears the flag, as in the names fold; a hide or unhide of a participant changes its view
+        this.#hiddenSeen.set(h, e.kind === 'session.hidden' && (e.payload as Record<string, unknown>).hidden === true);
+        void this.#enqueue(() => this.#review(h)).catch(() => undefined);
+        return;
+      }
       const footprint = FOOTPRINT_KINDS.includes(e.kind);
       if (!footprint && !e.kind.startsWith('turn.')) return;
       const hsid = isPlainObject(e.payload) && typeof e.payload.hsid === 'string' ? e.payload.hsid : typeof e.session === 'string' ? e.session : null;
@@ -263,11 +337,16 @@ export class RoomService {
     const hsid = typeof p.hsid === 'string' ? p.hsid : undefined;
     const note = (n: RoomNotice): void => {
       if (repoId === undefined) return;
-      const list = this.#notices.get(repoId) ?? [];
+      const [map, max] = n.kind === 'refused' ? [this.#refusals, ROOM_NOTICE_REFUSALS] : [this.#notices, ROOM_CAPS.notices];
+      const list = map.get(repoId) ?? [];
       list.push(n);
-      while (list.length > ROOM_CAPS.notices) list.shift();
-      this.#notices.set(repoId, list);
+      while (list.length > max) list.shift();
+      map.set(repoId, list);
     };
+    // counted at the row's own time, so rows read back at boot do not count as new
+    if (e.kind === 'lease.taken' && typeof p.holder === 'string') this.#recent(p.holder).taken.push(Date.parse(e.at));
+    if (e.kind === 'lease.refused' && typeof p.holder === 'string') this.#recent(p.holder).refused.push(Date.parse(e.at));
+    if (e.kind === 'lease.released' && typeof p.leaseId === 'string') this.#owed.delete(p.leaseId);
     switch (e.kind) {
       case 'room.joined':
         if (hsid !== undefined) {
@@ -305,6 +384,7 @@ export class RoomService {
     // the room emptied: what was held for it goes
     if (repoId !== undefined && !this.engine.state.rooms.has(repoId)) {
       this.#notices.delete(repoId);
+      this.#refusals.delete(repoId);
       laneForget(this.#rate, repoId);
     }
     return true;
@@ -314,6 +394,30 @@ export class RoomService {
     this.footprints.forget(hsid);
     this.engine.forget(hsid);
     this.#texts.delete(hsid);
+    this.#rowTimes.delete(hsid);
+    this.#hiddenSeen.delete(hsid);
+  }
+  /** The view a session joins at: a loop session lane and state, a session the human hid lane and leases. */
+  #viewOf(hsid: string, loop: boolean): 'full' | 'lane-state' | 'lane-leases' {
+    if (loop) return 'lane-state';
+    let hidden = this.#hiddenSeen.get(hsid);
+    if (hidden === undefined) {
+      try {
+        hidden = this.#o.hidden?.(hsid) === true;
+      } catch {
+        hidden = true; // an unreadable flag shows less
+      }
+    }
+    return hidden ? 'lane-leases' : 'full';
+  }
+  /** A participant was hidden or shown again: it joins again at the view that asks for (one room.joined row). */
+  async #review(hsid: string): Promise<void> {
+    const at = roomOfSession(this.engine.state, hsid);
+    if (!at || at.participant.view === 'lane-state') return;
+    const view = this.#viewOf(hsid, false);
+    if (view === at.participant.view) return;
+    const p = at.participant;
+    await this.#commit(this.engine.join({ hsid, repoId: at.room.repoId, lane: p.lane, ...(p.branch !== undefined ? { branch: p.branch } : {}), view }).rows);
   }
   #keepText(hsid: string, hash: string, text: string, tainted: boolean): void {
     let m = this.#texts.get(hsid);
@@ -322,7 +426,8 @@ export class RoomService {
       m = new Map();
       this.#texts.set(hsid, m);
     }
-    m.set(hash, { text, tainted });
+    // sticky: a text a tainted writer wrote once stays tainted for that holder in this kernel lifetime
+    m.set(hash, { text, tainted: tainted || m.get(hash)?.tainted === true });
     while (m.size > ROOM_CAPS.leasesPerParticipant + 1) m.delete(m.keys().next().value as string);
   }
 
@@ -335,7 +440,9 @@ export class RoomService {
     const now = this.#now();
     const a = this.engine.nextDeadline(now);
     const b = laneNextDeadline(this.#rate, now);
-    const next = a === null ? b : b === null ? a : Math.min(a, b);
+    let next = a === null ? b : b === null ? a : Math.min(a, b);
+    // an owed release is retried even when no lease deadline is near
+    if (this.#owed.size) next = next === null ? Math.max(now, this.#retryAt) : Math.min(next, Math.max(now, this.#retryAt));
     if (next === null) return;
     const wait = Math.min(TIMER_MAX_MS, Math.max(0, Math.max(next, this.#retryAt) - now));
     this.#timer = setTimeout(() => {
@@ -359,7 +466,14 @@ export class RoomService {
       if (this.#closed) return;
       const now = this.#now();
       try {
-        await this.#commit([...this.engine.expire(now), ...laneFlush(this.#rate, now)]);
+        // owed releases first: a lease a failed call took must not stay while its holder was told nothing was leased
+        const owed: RoomRowDraft[] = [];
+        for (const [id, holder] of [...this.#owed]) {
+          if (!leaseById(this.engine.state, id)) this.#owed.delete(id);
+          else owed.push(...this.engine.release({ hsid: holder, leaseIds: [id] }).rows);
+        }
+        const due = this.engine.expire(now).filter((r) => !owed.some((o) => o.payload.leaseId === r.payload.leaseId));
+        await this.#commit([...owed, ...due, ...laneFlush(this.#rate, now)]);
         this.#retryAt = 0;
       } catch {
         this.#retryAt = now + TIMER_RETRY_MS;
@@ -415,7 +529,7 @@ export class RoomService {
         return;
       }
       this.#refresh(this.engine.state.rooms.get(place.repoId));
-      const out = this.engine.join({ hsid: m.hsid, repoId: place.repoId, lane: place.lane, ...(place.branch !== undefined ? { branch: place.branch } : {}), view: m.loop ? 'lane-state' : 'full', ...(m.resumed ? { resumed: true } : {}) });
+      const out = this.engine.join({ hsid: m.hsid, repoId: place.repoId, lane: place.lane, ...(place.branch !== undefined ? { branch: place.branch } : {}), view: this.#viewOf(m.hsid, m.loop), ...(m.resumed ? { resumed: true } : {}) });
       if (!out.answer.joined) {
         this.#noRoom.set(m.hsid, out.answer.refused === 'room-full' ? 'room-full' : 'no-repo');
         return;
@@ -441,6 +555,8 @@ export class RoomService {
   /** A drained session's resume was refused: the leases it kept are released. */
   resumeRefused(hsid: string): Promise<void> {
     return this.#enqueue(async () => {
+      // the supervisor calls this for any resume that throws; one that named a session that is LIVE changes nothing
+      if (this.#liveOf(hsid) !== null) return;
       await this.#commit(this.engine.leave(hsid, 'refused').rows);
       this.#forget(hsid);
     }).catch(() => undefined);
@@ -504,8 +620,19 @@ export class RoomService {
           ...(l.noteHash !== undefined ? { note: { hash: l.noteHash, ...(kept && !kept.tainted ? { text: kept.text } : {}) } } : {}),
         };
       });
-      return { ok: true, room: { repoId: room.repoId, you: { hsid, lane: { ...participant.lane } }, participants, leases, notices: [...(this.#notices.get(room.repoId) ?? [])] } };
+      return { ok: true, room: { repoId: room.repoId, you: { hsid, lane: { ...participant.lane } }, participants, leases, notices: this.#noticesOf(room) } };
     }).catch((): RoomAnswer<{ room: RoomSnapshot }> => ({ ok: false, why: 'engine' }));
+  }
+
+  /** The notices of a room result: at most 10, of which at most 3 refusals, in time order. */
+  #noticesOf(room: FoldRoom): RoomNotice[] {
+    const refusals = this.#refusals.get(room.repoId) ?? [];
+    const rest = (this.#notices.get(room.repoId) ?? []).slice(-(ROOM_CAPS.notices - refusals.length));
+    const shownLane = (lane: RoomLane): boolean => [...room.participants.values()].some((x) => x.view !== 'lane-state' && sameLane(x.lane, lane));
+    return [...refusals, ...rest]
+      .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))
+      // a lane only loop sessions are on shows that it moved, never to which branch
+      .map((n) => (n.kind === 'lane' && n.branch !== undefined && !shownLane(n.lane) ? { kind: 'lane', at: n.at, lane: n.lane } : n));
   }
 
   /** gnomon_lease: all or nothing. The `lease.refused` rows of a refusal are appended before the answer. */
@@ -514,18 +641,36 @@ export class RoomService {
       const at = roomOfSession(this.engine.state, hsid);
       if (!at) return this.#noRoomAnswer(hsid);
       this.#refresh(at.room);
-      const tainted = this.#tainted(hsid);
       const noteHash = req.note !== undefined ? sha(req.note) : undefined;
-      const out = this.engine.take({ hsid, targets: req.targets, ...(req.mode !== undefined ? { mode: req.mode } : {}), ...(req.ttlMin !== undefined ? { ttlMin: req.ttlMin } : {}), ...(noteHash !== undefined ? { noteHash } : {}), tainted });
+      const tainted = this.#tainted(hsid) || (noteHash !== undefined && this.#texts.get(hsid)?.get(noteHash)?.tainted === true);
+      const out = this.engine.take({ hsid, targets: req.targets, ...(req.mode !== undefined ? { mode: req.mode } : {}), ...(req.ttlMin !== undefined ? { ttlMin: req.ttlMin } : {}), ...(noteHash !== undefined ? { noteHash } : {}), tainted: this.#tainted(hsid) });
+      // the per-holder row budgets (varied targets do not get around them: they count rows, not targets)
+      const recent = this.#recent(hsid);
+      const takes = out.rows.filter((r) => r.kind === 'lease.taken').length;
+      if (takes > 0 && recent.taken.length + takes > LEASE_TAKEN_ROWS_PER_MINUTE) return { ok: false, why: 'rate' };
+      let refusalsLeft = Math.max(0, LEASE_REFUSED_ROWS_PER_MINUTE - recent.refused.length);
+      const rows = out.rows.filter((r) => r.kind !== 'lease.refused' || refusalsLeft-- > 0);
       // the note's text is held before its row is committed, so no reader finds the hash without it
       if (out.answer.ok && req.note !== undefined && noteHash !== undefined) this.#keepText(hsid, noteHash, req.note, tainted);
       try {
-        await this.#commit(out.rows);
+        await this.#commit(rows);
       } catch (err) {
-        const taken = err instanceof AppendFailed ? err.committed.filter((r) => r.kind === 'lease.taken').map((r) => String(r.payload.leaseId)) : [];
-        // all or nothing: a lease this call already took is released by the next operation in the queue
-        if (taken.length) void this.#enqueue(() => this.#commit(this.engine.release({ hsid, leaseIds: taken }).rows)).catch(() => undefined);
-        return { ok: false, why: 'engine' };
+        const committed = err instanceof AppendFailed ? err.committed : [];
+        const taken = committed.filter((r) => r.kind === 'lease.taken').map((r) => String(r.payload.leaseId));
+        // the caller's own narrower leases a wider take had already released: they are gone, and the answer says so
+        const lost = committed.filter((r) => r.kind === 'lease.released' && r.session === hsid && r.payload.reason === 'released').map((r) => String(r.payload.leaseId));
+        let owed = 0;
+        if (taken.length) {
+          // all or nothing: what this call took is released here, in the same operation
+          try {
+            await this.#commit(this.engine.release({ hsid, leaseIds: taken }).rows);
+          } catch {
+            const left = taken.filter((id) => leaseById(this.engine.state, id) !== undefined);
+            owed = left.length;
+            this.#owe(left, hsid);
+          }
+        }
+        return { ok: false, why: 'engine', ...(lost.length ? { lost } : {}), ...(owed ? { owed } : {}) };
       }
       return { ok: true, answer: out.answer };
     }).catch((): RoomAnswer<{ answer: TakeAnswer }> => ({ ok: false, why: 'engine' }));
@@ -553,8 +698,8 @@ export class RoomService {
   status(hsid: string, text: string): Promise<RoomAnswer<object>> {
     return this.#enqueue(async (): Promise<RoomAnswer<object>> => {
       if (!roomOfSession(this.engine.state, hsid)) return this.#noRoomAnswer(hsid);
-      const tainted = this.#tainted(hsid);
       const textHash = sha(text);
+      const tainted = this.#tainted(hsid) || this.#texts.get(hsid)?.get(textHash)?.tainted === true;
       this.#keepText(hsid, textHash, text, tainted);
       try {
         await this.#commit(this.engine.status({ hsid, textHash, bytes: Buffer.byteLength(text, 'utf8'), tainted }));

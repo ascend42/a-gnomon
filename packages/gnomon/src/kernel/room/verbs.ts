@@ -21,9 +21,9 @@
  */
 import { ROOM_CAPS, ROOM_TEXT_MAX, ROOM_TOOLS, isRoomBranch, type LeaseTarget, type RoomLane } from '@a-company/gnomon-contracts';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
-import { RoomFence } from './fence.js';
+import { ROOM_RESULT_MAX_BYTES, RoomFence } from './fence.js';
 import { isCleanRoomText } from './lanes.js';
-import { PATH_LEASE_ADVISORY_LINE, ROOM_ENGINE_LINE, ROOM_LOOP_LINE, badInputLine, leaseRefusedLine, noRoomLine, noticeLine, toolCapLine, type NameOf } from './lines.js';
+import { LEASE_RATE_LINE, PATH_LEASE_ADVISORY_LINE, ROOM_ENGINE_LINE, ROOM_LOOP_LINE, engineLine, badInputLine, leaseRefusedLine, noRoomLine, noticeLine, toolCapLine, type NameOf } from './lines.js';
 import type { RoomService, RoomSnapshot } from './service.js';
 
 export type RoomTool = (typeof ROOM_TOOLS)[number];
@@ -179,11 +179,13 @@ export class RoomVerbs {
     }
   }
 
-  #refusal(r: { ok: false; why: 'no-room'; reason: 'no-repo' | 'room-full' } | { ok: false; why: 'engine' }): VerbResult {
-    const line = r.why === 'no-room' ? noRoomLine(r.reason) : ROOM_ENGINE_LINE;
-    return { ok: false, text: new RoomFence().render({ ok: false, refused: r.why, line }) };
+  #refusal(r: { ok: false; why: 'no-room'; reason: 'no-repo' | 'room-full' } | { ok: false; why: 'engine'; lost?: string[]; owed?: number } | { ok: false; why: 'rate' }): VerbResult {
+    if (r.why === 'rate') return { ok: false, text: LEASE_RATE_LINE, why: 'busy' };
+    const line = r.why === 'no-room' ? noRoomLine(r.reason) : engineLine(r.lost?.length ?? 0, r.owed ?? 0);
+    return { ok: false, text: new RoomFence().render({ ok: false, refused: r.why, ...(r.why === 'engine' && r.lost?.length ? { released: r.lost } : {}), line }) };
   }
 
+  // TODO(slice 11, Aegis follow-up): cap the path text of a TAINTED holder's lease target before it is shown to others.
   async #lease(hsid: string, req: { targets: unknown[]; mode?: unknown; ttlMin?: unknown; note?: string }): Promise<VerbResult> {
     const r = await this.#o.room.lease(hsid, req);
     if (!r.ok) return this.#refusal(r);
@@ -215,18 +217,39 @@ export class RoomVerbs {
   }
 }
 
-/** The `gnomon_room` result of one snapshot (pure). `nameOf` gives a session's human-set name or null; a name that is not clean display text is left out. */
-export function roomResultText(room: RoomSnapshot, nameOf: (hsid: string) => string | null): string {
+/** Footprint refs listed per participant in a `gnomon_room` result (the count `n` is still the true number). */
+export const ROOM_RESULT_FOOTPRINT_REFS = 16;
+
+/**
+ * The `gnomon_room` result of one snapshot (pure), always at most ROOM_RESULT_MAX_BYTES. `nameOf` gives a session's
+ * human-set name or null; a name that is not clean display text is left out. When the result would be too large it is
+ * built again with less: fewer footprint refs, then fewer leases (`leasesLeftOut` says how many), and last the fence
+ * drops whole blocks from the end (`blocksLeftOut`). Nothing is ever cut inside a block or inside the JSON line.
+ */
+export function roomResultText(room: RoomSnapshot, nameOf: (hsid: string) => string | null, maxBytes: number = ROOM_RESULT_MAX_BYTES): string {
+  const steps: Array<{ refs: number; leases: number }> = [];
+  for (const refs of [ROOM_RESULT_FOOTPRINT_REFS, 8, 4, 0]) steps.push({ refs, leases: ROOM_CAPS.leasesPerRoom });
+  for (const leases of [128, 64, 32, 16, 8, 0]) steps.push({ refs: 0, leases });
+  let text = '';
+  for (const lim of steps) {
+    text = roomResultAt(room, nameOf, lim, maxBytes);
+    if (!/"blocksLeftOut":/.test(text.slice(0, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n'))) && Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  }
+  return text;
+}
+
+function roomResultAt(room: RoomSnapshot, nameOf: (hsid: string) => string | null, lim: { refs: number; leases: number }, maxBytes: number): string {
   const f = new RoomFence();
   const lane = (l: RoomLane, hsid: string): Record<string, string> => (l.kind === 'main' ? { kind: 'main' } : { kind: 'wt', ...(isCleanRoomText(l.name, ROOM_TEXT_MAX.name) ? { nameRef: f.ref('name', hsid, l.name) } : {}) });
   const target = (t: LeaseTarget, hsid: string): Record<string, string> => ('path' in t ? { pathRef: f.ref('path', hsid, t.path) } : { resource: t.resource });
   const viewOf = new Map(room.participants.map((p) => [p.hsid, p.view]));
+  const idsOf = (ids: string[]): string[] => ids.slice(0, lim.leases);
   const participants = room.participants.map((p) => {
     const base = { hsid: p.hsid, lane: lane(p.lane, p.hsid) };
     // a loop session: lane and state only
     if (p.view === 'lane-state') return { ...base, state: p.state };
     // a hidden or sensitive session: lane and leases only
-    if (p.view === 'lane-leases') return { ...base, leases: p.leases };
+    if (p.view === 'lane-leases') return { ...base, leases: idsOf(p.leases) };
     const raw = nameOf(p.hsid);
     const name = typeof raw === 'string' && isCleanRoomText(raw, ROOM_TEXT_MAX.name) ? raw : null;
     const status = p.status;
@@ -234,8 +257,8 @@ export function roomResultText(room: RoomSnapshot, nameOf: (hsid: string) => str
       ...base,
       state: p.state,
       lastActiveAt: p.lastActiveAt,
-      footprint: { n: p.footprint.n, refs: p.footprint.paths.slice(0, ROOM_CAPS.footprint).map((x) => f.ref('path', p.hsid, x)) },
-      leases: p.leases,
+      footprint: { n: p.footprint.n, refs: p.footprint.paths.slice(0, lim.refs).map((x) => f.ref('path', p.hsid, x)) },
+      leases: idsOf(p.leases),
       ...(name !== null ? { nameRef: f.ref('name', p.hsid, name) } : {}),
       ...(p.branch !== undefined && isRoomBranch(p.branch) ? { branchRef: f.ref('branch', p.hsid, p.branch) } : {}),
       // a tainted writer's status, and one whose text is not held, reach an agent as a hash and a byte count
@@ -243,28 +266,28 @@ export function roomResultText(room: RoomSnapshot, nameOf: (hsid: string) => str
     };
   });
   // a loop session takes no lease; were one folded for it, it is not listed (its entry is lane and state only)
-  const leases = room.leases
-    .filter((l) => viewOf.get(l.holder) !== 'lane-state')
-    .map((l) => ({
-      leaseId: l.leaseId,
-      gen: l.gen,
-      holder: l.holder,
-      lane: lane(l.lane, l.holder),
-      target: target(l.target, l.holder),
-      scope: l.scope,
-      mode: l.mode,
-      state: l.state,
-      stale: l.stale,
-      expiresAt: l.expiresAt,
-      ...(l.note ? (l.note.text !== undefined ? { noteRef: f.ref('note', l.holder, l.note.text) } : { noteHash: l.note.hash }) : {}),
-    }));
+  const shown = room.leases.filter((l) => viewOf.get(l.holder) !== 'lane-state');
+  const leases = shown.slice(0, lim.leases).map((l) => ({
+    leaseId: l.leaseId,
+    gen: l.gen,
+    holder: l.holder,
+    lane: lane(l.lane, l.holder),
+    target: target(l.target, l.holder),
+    scope: l.scope,
+    mode: l.mode,
+    state: l.state,
+    stale: l.stale,
+    expiresAt: l.expiresAt,
+    ...(l.note ? (l.note.text !== undefined ? { noteRef: f.ref('note', l.holder, l.note.text) } : { noteHash: l.note.hash }) : {}),
+  }));
   const notices = room.notices.slice(-ROOM_CAPS.notices).map((n) =>
     noticeLine(n, {
-      nameOf,
+      // a session that is not shown in full (a loop, a hidden session) is named by its hsid tail only
+      nameOf: (h) => (viewOf.get(h) === 'full' ? nameOf(h) : null),
       target: (t, h) => ('path' in t ? f.ref('path', h, t.path) : `the resource ${t.resource}`),
       path: (x, h) => f.ref('path', h, x),
       branch: (b) => (isRoomBranch(b) ? f.ref('branch', '', b) : 'a branch'),
     }),
   );
-  return f.render({ you: { hsid: room.you.hsid, lane: lane(room.you.lane, room.you.hsid) }, participants, leases, notices });
+  return f.render({ you: { hsid: room.you.hsid, lane: lane(room.you.lane, room.you.hsid) }, participants, leases, ...(shown.length > leases.length ? { leasesLeftOut: shown.length - leases.length } : {}), notices }, maxBytes);
 }

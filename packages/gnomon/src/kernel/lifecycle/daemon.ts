@@ -1285,6 +1285,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     kernelPrincipal,
     append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}) }),
     live: (hsid) => supervisor.roomLive(hsid),
+    // a session the human hid shows its lane and leases only (the names fold is built below; read at call time)
+    hidden: (hsid) => sessionNames.isHidden(hsid),
     ...(opts.clock ? { now: opts.clock } : {}),
   });
   try {

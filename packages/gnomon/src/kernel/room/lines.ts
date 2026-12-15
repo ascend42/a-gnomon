@@ -62,6 +62,21 @@ export function noRoomLine(why: NoRoomWhy): string {
 
 export const ROOM_LOOP_LINE = 'Loop sessions never run room tools.';
 export const ROOM_ENGINE_LINE = 'Gnomon could not record this in its log. Nothing was leased or changed by this call.';
+/**
+ * The line of a call whose rows could not all be written. `lost`: how many of the caller's own leases a wider take had
+ * already released before it failed; `owed`: how many leases the call took that Gnomon is still releasing.
+ */
+export function engineLine(lost = 0, owed = 0): string {
+  if (lost === 0 && owed === 0) return ROOM_ENGINE_LINE;
+  return [
+    'Gnomon could not record this in its log. Nothing new was leased.',
+    ...(lost ? [`${lost} of your earlier leases ${lost === 1 ? 'was' : 'were'} released while this call merged them and ${lost === 1 ? 'is' : 'are'} no longer held (see released).`] : []),
+    ...(owed ? [`${owed} ${owed === 1 ? 'lease this call took is' : 'leases this call took are'} still being released; ${owed === 1 ? 'it shows' : 'they show'} in gnomon_room until then.`] : []),
+    'Call gnomon_room to see what you hold.',
+  ].join(' ');
+}
+/** The line of a take past the per-holder budget of new leases. */
+export const LEASE_RATE_LINE = 'gnomon_lease: at most 64 new leases a minute per session. Nothing was leased. Wait before leasing more.';
 /** Said with every granted path lease, and in the tool description. */
 export const PATH_LEASE_ADVISORY_LINE = 'A path lease only warns other sessions until the human enforces it.';
 

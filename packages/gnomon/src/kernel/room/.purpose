@@ -25,6 +25,18 @@ context:
     next queued operation. Live inputs are pulled through one supervisor
     getter (roomLive); an hsid it does not know reads as tainted.
   - >-
+    After Aegis's review of slice 10. A room tool result is at most 48,000
+    bytes: 16 footprint refs per participant, 256 code points per block
+    (the JSON line's cut lists the refs), fewer leases then whole blocks
+    left out, never a cut inside a block. A session the human hid joins
+    lane-leases, and a session.hidden row of a participant re-joins it.
+    Per holder per minute: 10 lease.refused rows and 64 lease.taken rows;
+    past them the answer is given with no row. A failed take is released
+    inside the same operation; a release that fails is owed and retried on
+    every tick. Each append is bounded at 5 seconds, so a hung log cannot
+    hold a session's open, exit, the boot or close. resumeRefused does
+    nothing for a session the supervisor holds live.
+  - >-
     Kept in memory for one kernel lifetime only: live inputs, footprints,
     hold-back marks, notices, and the texts of statuses and notes (the
     kernel has no blob store, so a text is held by its hash; when it is not
