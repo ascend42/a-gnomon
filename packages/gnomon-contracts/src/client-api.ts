@@ -55,6 +55,11 @@ import { CONTEXT_SOURCES, OFFER_BLOCK_KEYS, OFFER_BLOCK_MAX, OFFER_DECISIONS, OF
 import { CHECKPOINT_NOTE_CAPS, CHECKPOINT_SECTIONS, INTAKE_SRC_KINDS, INTAKE_VIAS, MCP_OUTSIDE_MARKS, MCP_OUTSIDE_OPS, MCP_OUTSIDE_WHYS, NET_CLASSES, OUTSIDE_CHOICE_STATES, OUTSIDE_FIRST_MAX, OUTSIDE_LEDGER_KEYS, OUTSIDE_HELD_REASONS, OUTSIDE_LEDGER_OPTIONAL_KEYS, OUTSIDE_CONTEXT_MARKS_KEYS, NETGUARD_RESUME_DECISIONS, PARADIGM_TEXT_MAX, PARADIGM_TEXT_WHYS, FILE_REVIEW_ITEM_KEYS, OUTSIDE_REWIND_STATES, OUTSIDE_REWIND_WHYS, OUTSIDE_TEXT_DECISIONS, OUTSIDE_TEXT_VOICE_DECISIONS, REWIND_MODES, REWIND_REFUSAL_REASONS, REWIND_SINCE_LIST_MAX, REWIND_SINCE_NOTE_KEYS, REWIND_SINCE_NOTE_TAG, SESSION_RESET_VIAS, TAINT_CHOICES, TAINT_CHOICE_VIAS, FILE_INTAKE_VIAS, FILE_MARK_RETIRE_REASONS, FILE_REVIEW_MAX_ITEMS, FILE_WRITE_TOOLS, NET_GUARD_REASONS, NET_GUARD_ROW_STATES, NET_GUARD_STATES, NET_REFUSED_BY, NET_REFUSED_REASONS, NET_RUN_PHASES, NET_WINDOW_PHASES } from './event.js';
 import { AUTO_WORK_OFF_REASONS, AUTO_WORK_SUSPEND_MAX_PATHS, AUTO_WORK_SUSPEND_REASONS, WORK_CHECK_FAMILIES, WORK_CHECK_ROW_FAMILIES, WORK_CHECK_PHASES, WORK_CHECK_REASONS, WRAPPER_IDENTITY_REASONS, CHECKPOINT_REF_PATTERN, KIND_PAYLOAD_OPTIONAL, MOD_INSTALL_LIMITS, MOD_INSTALL_SOURCES, MOD_INSTALL_URL_PATTERN, OFFER_MUTE_SCOPES, MODEL_SWITCH_CONTEXT_GUARD, SESSION_MODEL_OUTCOMES, STANDING_GRANT_MAX_MS, STANDING_PRESENCE_PREFIX, STANDING_REPO_TUPLES, STANDING_REVOKE_REASONS, STANDING_TUPLES, TURN_RESULT_PAIRING, OFFER_RETIRE_REASONS, SESSION_ANOMALY_REASONS, SESSION_ANOMALY_FIELDS, SWEEP_KILL_KINDS, SESSION_NAME_MAX, SESSION_NAME_INPUT_MAX, RULES_APPLY_MAX, RULE_OFF_MAX_MS, RULE_CHANGE_OPS, RULE_ENABLE_CAUSES, RULES_BATCH_PATTERN, GIT_VERBS, GIT_VERB_PHASES, GIT_VERB_REASONS, GIT_VERB_HOST_PATTERN, TOOL_BROKER_CLASSES, TOOL_BROKERED_DECISIONS, TOOL_BROKERED_AUTHORS, APPROVAL_AUTO_AUTHORS, APPROVAL_AUTO_GUARDED_MODE_REFS, TOOL_CALL_ID_PATTERN, TOOL_RESULT_POLICIES, TOOL_RESULT_SENT_POLICIES, SKILL_NAME_PATTERN, SKILL_RUN_VIAS, SKILL_RUN_DECISIONS, TOOL_BROKER_SERVER_PATTERN, TOOL_BROKER_TOOL_PATTERN, TOOL_SELECTION_TRIGGERS, TOOL_SELECTION_ID_PATTERN, TOOL_SELECTION_MAX_IDS, SESSION_MCP_STATES, SESSION_MCP_FITS, SESSION_MCP_ERROR_MAX, TOOL_TRUST_OPS, TOOL_TRUST_WHYS, TOOL_TRUST_ID_PATTERN, TOOL_TRUST_LAUNCH_PATTERN, SESSION_MEMORY_OPS, SESSION_MEMORY_KINDS, SESSION_MEMORY_REFUSALS, SESSION_MEMORY_SOURCE_PATTERN, SESSION_MEMORY_ID_PATTERN } from './event.js';
 import { CONTRACT_SCHEMAS } from './schemas.js';
+import { ROOMS_DESCRIPTOR } from './room.js';
+import { PREFS_DESCRIPTOR } from './prefs.js';
+import { LEASE_REFUSAL_REASONS } from './refusal.js';
+import { INIT_TOOL_NAME_PATTERN, MESSAGING_RECIPIENT_KINDS } from './event.js';
+import { SHA256_TAGGED } from './internal.js';
 import { DIM_BY_CLASSES, DIM_CORE_KINDS, DIM_FALLBACK_LEAD, DIM_HASH_VECTOR_HASH, DIM_HASH_VECTOR_ROWS, DIM_ID_PATTERN, DIM_KIND_PATTERN, DIM_KINDS, DIM_LIMITS, DIM_MOD_ID, DIM_NODE_ID_PATTERN, DIM_NODE_KEYS, DIM_NODE_REQUIRED, DIM_OP_KEYS, DIM_OP_TYPES, DIM_OPENED, DIM_REF_PATTERN, DIM_REF_SCHEMES, DIM_REFUSAL_CODES, DIM_REL_PATTERN, DIM_ROW_VERSION, DIM_SHAPE_V1, DIM_SURFACES, DIM_WRITABLE_OP_TYPES, DIM_Z_PATTERN } from './dim.js';
 import { CONTENT_PALETTE_V1, CONTENT_SWATCH_NAMES, CUSTOM_COLOUR_PATTERN } from './content-palette.js';
 import { LOOP_AUTONOMY, LOOP_CLOSURE_BY, LOOP_LAND_WAIT_REASONS, LOOP_PAUSE_REASONS, LOOP_REQUEST_OPS, LOOP_RUN_END_REASONS, LOOP_SCOPES, LOOP_SESSION_ORIGIN, LOOP_VERDICTS } from './event.js';
@@ -388,6 +393,33 @@ export const CLIENT_API_DESCRIPTOR = deepFreeze({
       hashVector: { rows: DIM_HASH_VECTOR_ROWS, hash: DIM_HASH_VECTOR_HASH },
     },
     palette: { schemaVersion: CONTENT_PALETTE_V1, swatches: [...CONTENT_SWATCH_NAMES], customPattern: CUSTOM_COLOUR_PATTERN.source },
+  },
+  // ── 8.3:linked-sessions (TD-2026-12-15-790; the arc's ONE clientApiId move) ───────────────────────────────────
+  // messaging (spec §3.3, #messaging-closure): Claude Code's own cross-session messaging is closed. A send to a subagent
+  // the session started passes under approval.auto{modeRef:'subagent-message'}; everything else is denied and writes
+  // session.anomaly with one of these reasons (the reasons also ride sessionAnomaly.reasons; their fields are here, so
+  // sessionAnomaly.fields stays the 8.2.4 pair).
+  messaging: {
+    modeRef: 'subagent-message',
+    anomaly: {
+      reasons: ['messaging-open', 'messaging-refused', 'init-tool-unknown'],
+      fields: { 'messaging-refused': [...SESSION_ANOMALY_FIELDS['messaging-refused']], 'init-tool-unknown': [...SESSION_ANOMALY_FIELDS['init-tool-unknown']] },
+      toHashPattern: SHA256_TAGGED.source,
+      recipientKinds: [...MESSAGING_RECIPIENT_KINDS],
+      toolPattern: INIT_TOOL_NAME_PATTERN.source,
+    },
+  },
+  // rooms (spec §3.10, #repo-room): the rows' closed values, the caps, status.rooms, the lease refusal reasons, where a
+  // foreign lease shows up in older rows (git.verb{why}, loop.land.waiting{reason}) and the phase 2 names (reserved only).
+  rooms: { ...ROOMS_DESCRIPTOR, refusals: [...LEASE_REFUSAL_REASONS], gitVerbWhy: 'leased', landWaitReason: 'leased' },
+  // prefs (spec §11.3, #config-prefs): the spec's prefs{keys, maxBytes}, each key's closed values, the row, the
+  // dispatcher-only request and the auth result field.
+  prefs: PREFS_DESCRIPTOR,
+  // The voice liability acknowledgement (spec §11.3): a consent record, never a preference.
+  voiceLiabilityAck: {
+    request: { kind: 'request.voice.liability.ack', keys: ['textHash'] },
+    row: { kind: 'voice.liability.ack', keys: ['principal', 'textHash', 'at'] },
+    status: { field: 'status.voice.liabilityAck', keys: ['at'] },
   },
 });
 

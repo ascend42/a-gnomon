@@ -591,8 +591,14 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === bad.hsid))).toBe(true);
     expect(r.kinds('session.exited').map((x) => x.payload.hsid)).toEqual([bad.hsid]);
     expect(r.kinds('session.exited')[0]!.payload.reason).toBe('messaging-open');
-    // the anomaly row is written once gnomon-contracts admits the reason (slice 4); a written one names only the reason
-    for (const a of r.kinds('session.anomaly')) expect(a.payload).toEqual({ hsid: bad.hsid, why: 'messaging-open' });
+    // the rows are written now that gnomon-contracts admits the reasons (8.3:linked-sessions). The stop writes ONE
+    // messaging-open row, naming only the reason. ListAgents is also a built-in outside the pinned list, so the same
+    // init's pin check writes its own init-tool-unknown row first; the session that only listed SendMessage wrote none.
+    expect(r.kinds('session.anomaly').map((x) => x.payload)).toEqual([
+      { hsid: bad.hsid, why: 'init-tool-unknown', tool: 'ListAgents' },
+      { hsid: bad.hsid, why: 'messaging-open' },
+    ]);
+    expect(r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-open')).toHaveLength(1);
     // an init with NO tool list proves nothing, so it stops the session too (fail closed)
     setMode(w, { initTools: null });
     const blind = await open(r.sup);
@@ -608,8 +614,9 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     await r.sup.send(HUMAN, { hsid: s.hsid, text: 'still here' });
     expect(await waitFor(() => trace(w).some((t) => t.t === 'stdin' && JSON.stringify(t).includes('still here')))).toBe(true);
     expect(r.kinds('session.exited')).toEqual([]);
-    // the anomaly row is written once gnomon-contracts admits the reason (slice 4); a written one names only the tool
-    for (const a of r.kinds('session.anomaly')) expect(a.payload).toEqual({ hsid: s.hsid, why: 'init-tool-unknown', tool: 'TeleportSession' });
+    // the anomaly row names only the tool (the MCP tool is per-session and never part of the pin)
+    expect(r.kinds('session.anomaly')).toHaveLength(1);
+    expect(r.kinds('session.anomaly')[0]!.payload).toEqual({ hsid: s.hsid, why: 'init-tool-unknown', tool: 'TeleportSession' });
     const st = await r.sup.stop(HUMAN, { hsid: s.hsid });
     expect(st.exited).toBe(true);
   });

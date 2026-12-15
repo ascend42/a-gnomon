@@ -6,11 +6,15 @@
  *   - autoWork.rowFamilies (WORK_CHECK_ROW_FAMILIES: work.check{family} on the row adds 'unknown').
  * Removing it gives back the released 8.2.4 id (sha256:2ee22b3b…), so this delta is the 8.2.5 move and nothing else.
  * Every older inverse strips it first (withoutGaps824Delta, the innermost 8.2.4 inverse, calls it).
+ * The 8.3:linked-sessions move (linked-sessions-delta.ts) came after it, so this inverse strips that first.
  */
+import { withoutLinkedSessionsDelta } from './linked-sessions-delta.js';
+
 const TAG = '8.2.5:auto-work';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutAutoWork825Delta(d: any): any {
+  withoutLinkedSessionsDelta(d);
   // idempotent, and safe on a copy an earlier inverse already trimmed (autoWork may be gone)
   if (d.autoWork) {
     delete d.autoWork.why;

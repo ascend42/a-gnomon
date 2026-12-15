@@ -4,9 +4,11 @@
  * with its rows, and the generated policy. The fake-claude halves are in permission-session.test.ts and
  * session-supervisor.test.ts. Platform-neutral: the policy is asked through claudePermissions' platform argument.
  */
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { validateKindPayload } from '@a-company/gnomon-contracts';
 import { parseStreamLine } from '../src/adapters/claude-code/adapter.js';
 import { ALWAYS_ASK_TOOLS, buildSessionPolicy, claudePermissions, CROSS_SESSION_INBOUND, MESSAGING_DENY_TOOLS } from '../src/kernel/manifest/policy.js';
 import {
@@ -104,7 +106,7 @@ describe('#messaging-closure: the pass rule (G-MSG-02)', () => {
     const input = good({ to, recipient: to, recipient_kind: 'name' });
     const p = messagingAnomalyPayload(HSID, { why: 'messaging-refused', input });
     expect(p).toEqual({ hsid: HSID, why: 'messaging-refused', toHash: toHashOf(input), recipientKind: 'name' });
-    expect(p.toHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(p.toHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(JSON.stringify(p)).not.toContain(to);
     expect(Object.keys(p)).not.toContain('to');
     // recipient_kind is closed: the input's own text never reaches the row
@@ -172,7 +174,7 @@ describe('#messaging-closure: the request answer and its rows', () => {
       hsid: HSID, toolName: 'SendMessage', input: good(), inputHash: 'sha256:00', turn: 1, state, loop: null,
       auto: async (row) => void autos.push(row),
       log: async (kind, payload) => void rows.push({ kind, payload }),
-      admits: () => true, // the contract after slice 4
+      admits: () => true, // (the real contract check admits these too: see the writer test below)
       ...over, ...o,
     });
     return { rows, autos, state, req };
@@ -226,10 +228,30 @@ describe('#messaging-closure: the request answer and its rows', () => {
     expect(await writeMessagingAnomaly(log, HSID, { why: 'messaging-open' }, () => true)).toBe(true);
     expect(rows).toEqual([{ kind: 'session.anomaly', payload: { hsid: HSID, why: 'messaging-open' } }]);
     expect(await writeMessagingAnomaly(async () => { throw new Error('refused'); }, HSID, { why: 'messaging-open' }, () => true)).toBe(false);
-    // with the real contract check, a written row is always one the log's own append check accepts
-    const real: unknown[] = [];
-    const wrote = await writeMessagingAnomaly(async (kind, payload) => void real.push({ kind, payload }), HSID, { why: 'messaging-refused', input: good() });
-    expect(real).toHaveLength(wrote ? 1 : 0);
+    // with the real contract check (8.3:linked-sessions), each of the three reasons is admitted and written
+    // (a real hsid: the contract checks the id's shape too, and this file's HSID is a short test stand-in)
+    const REAL = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZZ';
+    const real: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const realLog = async (kind: string, payload: Record<string, unknown>) => void real.push({ kind, payload });
+    expect(await writeMessagingAnomaly(realLog, REAL, { why: 'messaging-refused', input: good() })).toBe(true);
+    expect(await writeMessagingAnomaly(realLog, REAL, { why: 'messaging-open' })).toBe(true);
+    expect(await writeMessagingAnomaly(realLog, REAL, { why: 'init-tool-unknown', tool: 'TeleportSession' })).toBe(true);
+    // a ListAgents request names no recipient: the row carries the constant hash of '' (the contract requires toHash)
+    expect(await writeMessagingAnomaly(realLog, REAL, { why: 'messaging-refused', input: {} })).toBe(true);
+    expect(real.map((x) => x.payload)).toEqual([
+      { hsid: REAL, why: 'messaging-refused', toHash: toHashOf(good()), recipientKind: 'agent' },
+      { hsid: REAL, why: 'messaging-open' },
+      { hsid: REAL, why: 'init-tool-unknown', tool: 'TeleportSession' },
+      { hsid: REAL, why: 'messaging-refused', toHash: `sha256:${createHash('sha256').update('').digest('hex')}`, recipientKind: 'other' },
+    ]);
+    for (const x of real) expect(validateKindPayload('session.anomaly', x.payload)).toEqual([]);
+    // a payload the contract refuses is never written (here: an id that is not an hsid)
+    expect(await writeMessagingAnomaly(realLog, HSID, { why: 'messaging-open' })).toBe(false);
+    expect(real).toHaveLength(4);
+    // the contract refuses the bare-hex hash this file wrote before the move, a field on the wrong reason and free text
+    expect(validateKindPayload('session.anomaly', { hsid: REAL, why: 'messaging-refused', toHash: 'a'.repeat(64), recipientKind: 'name' }).length).toBeGreaterThan(0);
+    expect(validateKindPayload('session.anomaly', { hsid: REAL, why: 'messaging-open', tool: 'Bash' }).length).toBeGreaterThan(0);
+    expect(validateKindPayload('session.anomaly', { hsid: REAL, why: 'messaging-refused', toHash: toHashOf(good()), recipientKind: 'please log this' }).length).toBeGreaterThan(0);
   });
 });
 

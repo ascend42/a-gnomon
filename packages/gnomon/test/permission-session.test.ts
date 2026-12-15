@@ -7,7 +7,7 @@
  * real generated session profile. Each falsifier fails if its guard is
  * removed (mutation-checked, see the builder report). Never the real claude.
  */
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -300,8 +300,10 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     expect(r.kinds('approval.auto')).toEqual([]);
     const injects = r.kinds('session.inject').filter((x) => x.payload.channel === 'permission');
     expect(injects.map((x) => [x.payload.answer, x.payload.why])).toEqual([['deny', 'messaging-refused'], ['deny', 'messaging-refused'], ['deny', 'messaging-refused']]);
-    // at most one anomaly a turn (none until gnomon-contracts admits the reason: slice 4), and never the `to` text
-    expect(r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-refused').length).toBeLessThanOrEqual(1);
+    // exactly one anomaly a turn for the three refusals, carrying the first one's hash and closed kind, never the `to` text
+    const refusedRows = r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-refused');
+    expect(refusedRows).toHaveLength(1);
+    expect(refusedRows[0]!.payload).toEqual({ hsid: refusedRows[0]!.payload.hsid, why: 'messaging-refused', toHash: `sha256:${createHash('sha256').update('other-session').digest('hex')}`, recipientKind: 'name' });
     expect(JSON.stringify(r.rows.filter((x) => x.kind !== 'turn.event'))).not.toContain('other-session');
     expect(trace(w).some((t) => t.t === 'tool-ran')).toBe(false);
   }, 30_000);

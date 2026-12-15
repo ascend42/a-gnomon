@@ -137,7 +137,8 @@ describe('drain-and-resume wire (§2.4 rule 11, T-2026-10-19-014 B1/B2; Aegis M1
 
 describe('reserved values', () => {
   it('hello features, reasons, card kind and expiry why', () => {
-    expect([...RESERVED_HELLO_FEATURES]).toEqual(['journal.cursor', 'session.resume']);
+    // 8.3:linked-sessions reserved rooms and prefs after the two P8-D98 features
+    expect([...RESERVED_HELLO_FEATURES]).toEqual(['journal.cursor', 'session.resume', 'rooms', 'prefs']);
     expect(D98_REASON_ROUTES).toMatchObject({
       'stale-claim': { code: 'CAS_LOST' }, 'claim-expired': { code: 'CAS_LOST' }, 'claim-superseded': { code: 'CAS_LOST' },
       'cursor-epoch': { code: 'BAD_REQUEST' }, draining: { code: 'ENGINE' },

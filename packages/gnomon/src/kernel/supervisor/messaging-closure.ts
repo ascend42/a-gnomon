@@ -30,10 +30,11 @@
  *               outside the pin and its reviewed alternates (unknownInitTools; at most INIT_TOOL_ANOMALY_CAP an
  *               init). ANOMALY ONLY, never a stop: a Claude Code upgrade must not halt every session.
  *
- * CONTRACTS (slice 4). session.anomaly is a closed kind checked at append. Until gnomon-contracts lists the three reasons
- * and the three fields, writeMessagingAnomaly writes NOTHING (the row would be refused); it asks the contract's own
- * validator, so it starts writing the day the contract admits the payload, with no change here. The deny, the stop and
- * the approval.auto row (modeRef is an open string) do not wait on it.
+ * CONTRACTS. session.anomaly is a closed kind checked at append. gnomon-contracts lists the three reasons and their
+ * fields (8.3:linked-sessions: toHash is `sha256:<64 hex>`, recipientKind is agent | name | other, tool is a plain name
+ * of 1..64 characters; each field is required for its reason and refused for every other). writeMessagingAnomaly still
+ * asks the contract's own validator first and writes nothing it does not admit, so a row is never refused at append.
+ * The deny, the stop and the approval.auto row (modeRef is an open string) do not depend on it.
  *
  * NOT A PROOF (Aegis slice 2 review, required fix 3). The seen set is MODEL-WRITABLE: the session's model can have a
  * foreground subagent print a line shaped like `agentId: <a peer's name>`, and a peer name fits the id pattern. So the
@@ -109,7 +110,7 @@ export const PINNED_INIT_TOOLS: readonly string[] = Object.freeze([
  *   TodoWrite, TaskCreate, TaskUpdate, TaskList   reset-checkpoint.ts, probe p-tasks-writes (2.1.333)
  */
 export const INIT_TOOL_ALTERNATES: readonly string[] = Object.freeze(['Agent', 'Glob', 'Grep', 'MultiEdit', 'PowerShell', 'TaskCreate', 'TaskList', 'TaskUpdate', 'TodoWrite']);
-/** The shape of session.anomaly{init-tool-unknown}'s `tool` (slice 4's contract): at most 64 chars. */
+/** The shape of session.anomaly{init-tool-unknown}'s `tool` (the contract's INIT_TOOL_NAME_PATTERN): at most 64 chars. */
 export const INIT_TOOL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** What an init entry that does not fit INIT_TOOL_NAME_PATTERN is reported as (its own text never reaches a row). */
 export const INIT_TOOL_MALFORMED = 'malformed_name';
@@ -230,15 +231,19 @@ export function recipientKindOf(input: unknown): MessagingRecipientKind {
   return k === 'agent' ? 'agent' : k === 'name' ? 'name' : 'other';
 }
 
-/** sha256 hex of the `to` text (of '' when it is not text). */
+/**
+ * The tagged sha256 (`sha256:<64 hex>`, the contract's shape) of the `to` text, of '' when it is not text. The contract
+ * requires toHash on every messaging-refused row, so a request with no `to` (every ListAgents request, whose input
+ * names no recipient) carries this constant hash of '' rather than no field.
+ */
 export function toHashOf(input: unknown): string {
   const to = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>).to : undefined;
-  return createHash('sha256').update(typeof to === 'string' ? to : '', 'utf8').digest('hex');
+  return `sha256:${createHash('sha256').update(typeof to === 'string' ? to : '', 'utf8').digest('hex')}`;
 }
 
 export type MessagingAnomaly = { why: typeof MESSAGING_OPEN_WHY } | { why: typeof MESSAGING_REFUSED_WHY; input: unknown } | { why: typeof INIT_TOOL_UNKNOWN_WHY; tool: string };
 
-/** The intended session.anomaly payload (slice 4's contract): never the `to` text, never any other input text. */
+/** The session.anomaly payload (the 8.3:linked-sessions contract): never the `to` text, never any other input text. */
 export function messagingAnomalyPayload(hsid: string, a: MessagingAnomaly): Record<string, unknown> {
   if (a.why === MESSAGING_OPEN_WHY) return { hsid, why: MESSAGING_OPEN_WHY };
   if (a.why === INIT_TOOL_UNKNOWN_WHY) return { hsid, why: INIT_TOOL_UNKNOWN_WHY, tool: INIT_TOOL_NAME_PATTERN.test(a.tool) ? a.tool : INIT_TOOL_MALFORMED };
@@ -248,7 +253,7 @@ export function messagingAnomalyPayload(hsid: string, a: MessagingAnomaly): Reco
 type Log = (kind: string, payload: Record<string, unknown>, ids: { session: string }) => Promise<unknown>;
 
 /**
- * The ONE place a messaging anomaly row is written. It writes only a payload the contract admits today (see CONTRACTS
+ * The ONE place a messaging anomaly row is written. It writes only a payload the contract admits (see CONTRACTS
  * above), and never throws. Returns whether a row was written.
  */
 export async function writeMessagingAnomaly(log: Log, hsid: string, a: MessagingAnomaly, admits: (payload: Record<string, unknown>) => boolean = contractAdmits): Promise<boolean> {
@@ -265,7 +270,7 @@ export async function writeMessagingAnomaly(log: Log, hsid: string, a: Messaging
 /**
  * The supervisor's ONE call per system.init for the pin: one session.anomaly{why:'init-tool-unknown', tool} per name
  * unknownInitTools reports. It never stops the session and never throws. Returns how many rows were written (none
- * until the contract admits the reason, see CONTRACTS above).
+ * when the contract check refuses a payload, see CONTRACTS above).
  */
 export async function noteInitTools(log: Log, hsid: string, tools: unknown, admits?: (payload: Record<string, unknown>) => boolean): Promise<number> {
   let written = 0;

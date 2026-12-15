@@ -102,6 +102,11 @@
     "key.registry.unsigned",
     "key.rotate",
     "key.token.revoked",
+    "lease.enforced",
+    "lease.refused",
+    "lease.released",
+    "lease.renewed",
+    "lease.taken",
     "link.auth.fail",
     "link.brief.accepted",
     "link.brief.declined",
@@ -210,6 +215,8 @@
     "request.grant.standing",
     "request.grant.standing.revoke",
     "request.incident",
+    "request.lease.enforce",
+    "request.lease.release",
     "request.link.revoke",
     "request.loop.budget",
     "request.loop.delete",
@@ -225,6 +232,7 @@
     "request.offer.mute",
     "request.paradigm.review",
     "request.presence.mode",
+    "request.room.post",
     "request.session.back",
     "request.session.hide",
     "request.session.model",
@@ -234,10 +242,18 @@
     "request.session.restart",
     "request.strictness.set",
     "request.voice.arm",
+    "request.voice.liability.ack",
     "request.voice.narrow",
     "rewind.anchor",
     "rewind.refused",
     "rewind.since",
+    "room.joined",
+    "room.lane",
+    "room.left",
+    "room.overlap",
+    "room.post",
+    "room.read",
+    "room.status",
     "schedule.automation.due",
     "schedule.dropped",
     "schedule.due",
@@ -313,6 +329,7 @@
     "voice.enrol",
     "voice.focus",
     "voice.forget",
+    "voice.liability.ack",
     "voice.session.end",
     "voice.session.start",
     "voice.share",
@@ -375,6 +392,11 @@
     "grant.standing.revoked": "8.0:TD-2026-10-20-086",
     "grant.standing.used": "8.0:TD-2026-10-20-086",
     "key.token.revoked": "M1.4:P8-D89",
+    "lease.enforced": "8.3:linked-sessions",
+    "lease.refused": "8.3:linked-sessions",
+    "lease.released": "8.3:linked-sessions",
+    "lease.renewed": "8.3:linked-sessions",
+    "lease.taken": "8.3:linked-sessions",
     "link.auth.fail": "M1.1:P8-R9",
     "link.brief.accepted": "M1.1:P8-R9",
     "link.brief.declined": "M1.1:P8-R9",
@@ -439,6 +461,8 @@
     "request.grant.standing": "8.0:TD-2026-10-20-086",
     "request.grant.standing.revoke": "8.0:TD-2026-10-20-086",
     "request.incident": "M1.1:P8-D86-D88",
+    "request.lease.enforce": "8.3:linked-sessions",
+    "request.lease.release": "8.3:linked-sessions",
     "request.link.revoke": "M1.1:P8-R9",
     "request.loop.budget": "8.0:loops",
     "request.loop.delete": "8.0:loops",
@@ -454,6 +478,7 @@
     "request.offer.mute": "8.0:TD-2026-10-20-812",
     "request.paradigm.review": "8.2.4:approvals",
     "request.presence.mode": "8.2:click",
+    "request.room.post": "8.3:linked-sessions",
     "request.session.back": "8.2.4:approvals",
     "request.session.hide": "8.2:session-hide",
     "request.session.model": "8.0:model-switch",
@@ -463,10 +488,18 @@
     "request.session.restart": "8.0:TD-2026-10-20-812",
     "request.strictness.set": "M1.1:P8-D86-D88",
     "request.voice.arm": "M1.1:P8-D58",
+    "request.voice.liability.ack": "8.3:linked-sessions",
     "request.voice.narrow": "M1.1:P8-D58",
     "rewind.anchor": "8.2.4:approvals",
     "rewind.refused": "8.2.4:approvals",
     "rewind.since": "8.2.4:approvals",
+    "room.joined": "8.3:linked-sessions",
+    "room.lane": "8.3:linked-sessions",
+    "room.left": "8.3:linked-sessions",
+    "room.overlap": "8.3:linked-sessions",
+    "room.post": "8.3:linked-sessions",
+    "room.read": "8.3:linked-sessions",
+    "room.status": "8.3:linked-sessions",
     "session.anomaly": "8.0:T-2026-10-21-008",
     "session.context": "8.0:local-lane",
     "session.context.threshold": "8.0:TD-2026-10-20-812",
@@ -487,6 +520,7 @@
     "tool.selection": "8.0:local-lane",
     "tool.trust": "8.0:local-lane",
     "verdict.incident": "M1.1:P8-D86-D88",
+    "voice.liability.ack": "8.3:linked-sessions",
     "work.check": "8.2.4:approvals",
     "wrapper.identity": "8.2.4:approvals"
   },
@@ -579,7 +613,17 @@
       "startUs": "8.2.4:approvals",
       "killKind": "8.2.4:approvals",
       "removed": "8.2.4:approvals",
-      "multiLinked": "8.2.4:approvals"
+      "multiLinked": "8.2.4:approvals",
+      "toHash": "8.3:linked-sessions",
+      "recipientKind": "8.3:linked-sessions",
+      "tool": "8.3:linked-sessions"
+    },
+    "config.prefs": {
+      "principal": "8.3:linked-sessions",
+      "deviceId": "8.3:linked-sessions",
+      "connId": "8.3:linked-sessions",
+      "rev": "8.3:linked-sessions",
+      "prefs": "8.3:linked-sessions"
     },
     "approval.expire": {
       "why": "8.0:P8-D98"
@@ -1031,7 +1075,10 @@
       "startUs",
       "killKind",
       "removed",
-      "multiLinked"
+      "multiLinked",
+      "toHash",
+      "recipientKind",
+      "tool"
     ],
     "request.mod.install": [
       "source",
@@ -1386,6 +1433,97 @@
     "request.mcp.outside": [
       "id",
       "op"
+    ],
+    "room.joined": [
+      "hsid",
+      "repoId",
+      "lane",
+      "branch",
+      "view",
+      "resumed"
+    ],
+    "room.left": [
+      "hsid",
+      "repoId",
+      "reason"
+    ],
+    "room.status": [
+      "hsid",
+      "repoId",
+      "textHash",
+      "bytes",
+      "tainted"
+    ],
+    "room.lane": [
+      "repoId",
+      "lane",
+      "from",
+      "to",
+      "branch"
+    ],
+    "room.overlap": [
+      "repoId",
+      "hsid",
+      "other",
+      "path",
+      "via",
+      "leaseId"
+    ],
+    "lease.taken": [
+      "leaseId",
+      "gen",
+      "holder",
+      "repoId",
+      "lane",
+      "target",
+      "scope",
+      "mode",
+      "state",
+      "expiresAt",
+      "noteHash"
+    ],
+    "lease.renewed": [
+      "leaseId",
+      "gen",
+      "expiresAt"
+    ],
+    "lease.enforced": [
+      "leaseId",
+      "gen",
+      "connId"
+    ],
+    "lease.released": [
+      "leaseId",
+      "gen",
+      "reason"
+    ],
+    "lease.refused": [
+      "holder",
+      "repoId",
+      "target",
+      "why",
+      "against"
+    ],
+    "request.lease.release": [
+      "leaseId"
+    ],
+    "request.lease.enforce": [
+      "leaseId"
+    ],
+    "config.prefs": [
+      "principal",
+      "deviceId",
+      "connId",
+      "rev",
+      "prefs"
+    ],
+    "request.voice.liability.ack": [
+      "textHash"
+    ],
+    "voice.liability.ack": [
+      "principal",
+      "textHash",
+      "at"
     ]
   },
   "x-gnomon-compaction-reasons": [

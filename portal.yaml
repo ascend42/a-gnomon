@@ -147,6 +147,18 @@ gates:
     location: packages/gnomon/src/kernel/budget/fuse.ts (BudgetFuse reserve, reattribute) + packages/gnomon/src/kernel/budget/billing.ts (scanApiBilling) + packages/gnomon/src/kernel/supervisor/supervisor.ts (#spawnClaude law7Scan, assertClaudePermit, #watch)
     check: backend claude-code AND kind not tool.permission ⇒ scanApiBilling(...) is empty (an api-token kernel spawn ignores only its injected ANTHROPIC_API_KEY), else BILLING_REFUSED; assertClaudePermit(permit, hsid) AND permit.billing === 'subscription' before claude spawns
     prizes: []
+  room-member:
+    description: 'Gnomon linked sessions (#repo-room, spec §3.10 RM2, TD-2026-12-15-790): a room tool serves only the caller''s own room, at each participant''s view. Reserved with the 8.3:linked-sessions contract move; the kernel builds it with the room tools (kernel/room/, no route).'
+    type: access
+    location: packages/gnomon/src/kernel/room/ (#repo-room, not built yet; the shapes are in packages/gnomon-contracts/src/room.ts)
+    check: the calling session is a live participant of the room it reads (its repoId is the room's), and every other participant is shown at its own view (full, lane-state or lane-leases)
+    prizes: []
+  lease-holder:
+    description: 'Gnomon linked sessions (#repo-room, spec §3.10 RM3, TD-2026-12-15-790): only the holder or the human releases a lease. Only the human enforces a path lease; the kernel enforces a known resource lease at grant, for an untainted holder only. Reserved with the 8.3:linked-sessions contract move; the kernel builds it with the leases (kernel/room/, no route).'
+    type: capability
+    location: packages/gnomon/src/kernel/room/ (#repo-room, not built yet; the shapes are in packages/gnomon-contracts/src/room.ts)
+    check: 'release: the caller is the lease''s holder, or a human on a gui or device credential (request.lease.release); enforce: a human on a gui or device credential (request.lease.enforce) for a path lease; a known resource lease is enforced at grant only when its holder is not tainted'
+    prizes: []
   web-loopback-origin:
     description: 'Gnomon kernel web endpoint (#web-endpoint, spec §11.2 rules 3-7, G-WEB-01..08): the kernel listens on the 127.0.0.1 literal only (an OS-chosen or inherited port) and the gnomon-web transport child parses bytes only; the kernel decides every request in rules.ts. Host must be exactly 127.0.0.1:<port> else 421 before routing. On /rpc, /diag, /blob/<sha> and every WebSocket upgrade the Origin must be exactly http://127.0.0.1:<port> else 403; a present Sec-Fetch-Site must be same-origin or none else 403 (an absent one passes only an upgrade and the token-gated /diag and /blob). /diag and /blob are POST only: any other method gets 405, after the Origin check, so a same-origin GET (which carries no Origin) gets 403; a POST needs a live GUI token in X-Gnomon-Token (403 otherwise, logged gui-token); HTTP /rpc is 426 (no HTTP RPC). A WebSocket must hello and authenticate within WEB_AUTH_DEADLINE_MS (5 s) else 1008; read tokens never authenticate here. No cookies, no ACAO; the rule-6 security headers on every response. In setup mode #setup-endpoint serves the same routes under the same rules; no GUI token exists there, so /diag and /blob fail closed (403), and ^setup-token in place of the GUI auth covers the WebSocket only.'
     type: network
