@@ -37,8 +37,10 @@ components:
       out-of-set value, a modelByFolder path that is not absolute or that the
       §4.5 display sanitizer would change: refused, never stripped),
       BAD_REQUEST{stale-base} (data.rev), BAD_REQUEST{too-large},
-      BAD_REQUEST{rate-limited} (more than 30 writes a minute on one
-      connection, retryAfterMs). A success appends ONE config.prefs row with
+      BAD_REQUEST{rate-limited} (more than 30 writes a minute or 300 an hour
+      for one DEVICE, retryAfterMs; reconnecting does not reset it). The fold
+      ignores a row whose envelope and payload disagree on the device and a
+      row whose rev is not higher than the held one. A success appends ONE config.prefs row with
       rev = previous + 1; a request that changes nothing writes none
       (changed:false); writes are serialised so two requests on one base
       cannot both pass. forDevice(deviceId) is the fold's ONLY reader: the

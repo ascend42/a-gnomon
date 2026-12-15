@@ -504,13 +504,12 @@ export interface HumanRequestPort {
   /**
    * 8.3:linked-sessions (#config-prefs, spec §11.3): request.config.prefs{base, set} from the human on a gui or device
    * connection ONLY, for the CONNECTION's own device (the asker and its deviceId are stamped here, never taken from
-   * params). Dispatcher-only and never a row; the fold writes the kernel-signed config.prefs row. forDevice fills the
+   * params). Dispatcher-only and never a row; the fold writes the kernel-signed #config-prefs row. forDevice fills the
    * `auth` result's `prefs{rev, values}` and is called nowhere else: the kernel decides nothing from preferences.
    */
   prefs?: {
     request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; deviceId?: string }, payload: unknown): Promise<unknown>;
     forDevice(deviceId: string): AuthPrefs;
-    connectionClosed?(connId: string): void;
   };
   /**
    * 8.3:linked-sessions (spec §11.3, a consent record): request.voice.liability.ack{textHash} from the human on a gui or
@@ -1482,7 +1481,6 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       o.voice?.connectionClosed(ctx.connId);
       o.voiceClient?.connectionClosed(ctx.connId);
       o.requests?.folders?.connectionClosed?.(ctx.connId); // #folder-picker (Aegis M2): its chooser closes with it
-      o.requests?.prefs?.connectionClosed?.(ctx.connId); // #config-prefs: its rate window goes with it
       clearTimers(ctx.connId);
       conns.delete(ctx.connId);
     },

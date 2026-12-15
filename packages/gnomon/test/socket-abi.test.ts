@@ -1062,7 +1062,22 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
     expect(rows(r.home).slice(before).every((x) => x.kind.startsWith('socket.'))).toBe(true);
     expect((ok(await hc.call('status')) as { voice?: Res }).voice).not.toHaveProperty('liabilityAck');
 
+    // a read-token follower of config.prefs rows: `prefs` is redacted, who wrote which rev stays visible
+    const tok = await asToken(r, mintReadToken(r.home, r.root, { principalId: `p:${r.root.ns}/console`, ttlMs: 60_000 }).token);
+    const followed: Array<{ row?: LogView }> = [];
+    tok.conn.onNotification((_m, p) => followed.push(p as { row?: LogView }));
+    ok(await tok.conn.call('log.read', { follow: true, kinds: ['config.prefs'], since: { logId: r.d.log.logId, seq: r.d.log.head().seq } }));
+
     expect(ok(await hc.call('log.append', write))).toEqual({ rev: 1, values: { theme: 'night' }, changed: true });
+    for (let i = 0; i < 100 && !followed.some((f) => f.row); i++) await sleep(20);
+    const tokRow = followed.find((f) => f.row)!.row as { view: string; event: EventV1 };
+    expect(tokRow.view).toBe('full');
+    expect(tokRow.event).toMatchObject({ kind: 'config.prefs', principal: K, deviceId: cred.deviceId });
+    expect(tokRow.event.payload).toEqual({ principal: cred.principalId, deviceId: cred.deviceId, connId: tokRow.event.connId, rev: 1, prefs: { redacted: true } });
+    expect(JSON.stringify(followed)).not.toContain('night');
+    const tokPage = ok(await tok.conn.call('log.read', { kinds: ['config.prefs'], limit: 100 })) as { rows: Array<{ event?: EventV1 }> };
+    expect(tokPage.rows.map((v) => v.event?.payload)).toEqual([{ principal: cred.principalId, deviceId: cred.deviceId, connId: tokRow.event.connId, rev: 1, prefs: { redacted: true } }]);
+    await tok.conn.close();
     const acked = ok(await hc.call('log.append', ack)) as { at: string; changed: boolean };
     expect(acked.changed).toBe(true);
     expect(ok(await hc.call('log.append', ack))).toEqual({ at: acked.at, changed: false });

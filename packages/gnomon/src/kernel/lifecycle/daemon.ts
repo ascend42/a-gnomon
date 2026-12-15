@@ -1765,7 +1765,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   }
   log.onCommit((e) => sessionNames.observe(e));
   // #config-prefs (8.3:linked-sessions, spec §11.3): presentation preferences per device, a fold over the kernel-signed
-  // config.prefs rows seeded from the log (the page's origin changes at every kernel start, so localStorage does not
+  // #config-prefs rows seeded from the log (the page's origin changes at every kernel start, so localStorage does not
   // survive one). DISPLAY STATE ONLY: its one reader is the auth result of the device's own connection (the `prefs`
   // port below); nothing in the kernel decides anything from it (test/config-prefs-fence.test.ts).
   const configPrefs = new ConfigPrefs({
@@ -1776,7 +1776,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   try {
     const seed: PrefsRow[] = [];
     for (const v of log.read({ reader: { class: 'human' }, kinds: CONFIG_PREFS_SEED_KINDS })) {
-      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, payload: v.event.payload });
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, ...(v.event.deviceId ? { deviceId: v.event.deviceId } : {}), payload: v.event.payload });
     }
     configPrefs.seed(seed);
   } catch {
@@ -2084,7 +2084,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
-      prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId), connectionClosed: (connId: string) => configPrefs.connectionClosed(connId) },
+      prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId) },
       voiceLiabilityAck: { ack: (asker: LiabilityAckAsker, payload: unknown) => voiceAcks.ack(asker, payload), ackFor: (principal: string | undefined) => voiceAcks.ackFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)

@@ -11,12 +11,13 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CONFIG_PREFS_REQUEST, PREFS_MAX_BYTES, PREFS_WRITES_PER_MINUTE, canonicalJson, validateAuthPrefs, validateKindPayload, type EventV1 } from '@a-company/gnomon-contracts';
-import { ConfigPrefs, CONFIG_PREFS_DEVICES_CAP, CONFIG_PREFS_SEED_KINDS, type PrefsAsker, type PrefsRow } from '../src/kernel/config/prefs.js';
+import { ConfigPrefs, CONFIG_PREFS_DEVICES_CAP, CONFIG_PREFS_HOUR_WINDOW_MS, CONFIG_PREFS_SEED_KINDS, CONFIG_PREFS_WRITES_PER_HOUR, type PrefsAsker, type PrefsRow } from '../src/kernel/config/prefs.js';
 import { UnprovisionedRootAuthority } from '../src/kernel/identity/index.js';
 import { SoftwareEd25519Signer, type KernelLog } from '../src/kernel/log/index.js';
 import { createKernelDispatcher, RpcRefusal, SERVER_FEATURES, SocketAuthenticator, SubscriptionHub } from '../src/kernel/socket/index.js';
 import { createWebEndpointForTest, openKernelLog } from '../src/kernel/testing.js';
 import type { WebEndpoint } from '../src/kernel/web/index.js';
+import { mintResumeToken, ResumeGate, resumeRecordOf } from '../src/kernel/web/resume.js';
 import { PKG_ROOT } from './helpers.js';
 import { tempHome } from './daemon-helpers.js';
 import { HELLO, rpc, wsConnect, type RawWs } from './web-helpers.js';
@@ -172,7 +173,7 @@ describe('#config-prefs G-PRF-03: the fold and the row', () => {
     expect(CONFIG_PREFS_DEVICES_CAP).toBe(1024);
   });
 
-  it(`the rate cap: the ${PREFS_WRITES_PER_MINUTE + 1}st write in a minute on one connection is refused and writes no row; another connection and a later minute are not`, async () => {
+  it(`the rate cap is the DEVICE's: the ${PREFS_WRITES_PER_MINUTE + 1}st write in a minute is refused and writes no row, on any connection of that device; another device and a later minute are not`, async () => {
     const t = rig();
     const themes = ['day', 'night'];
     for (let i = 0; i < PREFS_WRITES_PER_MINUTE; i++) {
@@ -183,18 +184,55 @@ describe('#config-prefs G-PRF-03: the fold and the row', () => {
     const r = await refusal(t.prefs.request(asker(), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } }));
     expect(r).toMatchObject({ code: 'BAD_REQUEST', reason: 'rate-limited' });
     expect(r.data.retryAfterMs).toBe(60_000 - (PREFS_WRITES_PER_MINUTE - 1) * 100);
+    // reconnecting does NOT reset it: the same device on a new connection is refused too
+    expect(await refusal(t.prefs.request(asker(DEV_A, { connId: conn(2) }), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } }))).toMatchObject({ code: 'BAD_REQUEST', reason: 'rate-limited' });
     expect(t.written.length).toBe(PREFS_WRITES_PER_MINUTE);
     expect(t.prefs.forDevice(DEV_A).rev).toBe(PREFS_WRITES_PER_MINUTE);
-    // the cap is per connection: the same device's other tab still writes
-    expect(await t.prefs.request(asker(DEV_A, { connId: conn(2) }), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } })).toMatchObject({ rev: PREFS_WRITES_PER_MINUTE + 1, changed: true });
-    // and a minute after its first write the first connection writes again
+    // another device is not held back by it
+    expect(await t.prefs.request(asker(DEV_B, { connId: conn(3) }), { base: 0, set: { theme: 'auto' } })).toMatchObject({ rev: 1, changed: true });
+    // and a minute after its first write the device writes again
     t.clock.t += 60_000;
-    expect(await t.prefs.request(asker(), { base: PREFS_WRITES_PER_MINUTE + 1, set: { theme: 'day' } })).toMatchObject({ changed: true });
-    // a closed connection's window goes with it
-    for (let i = 0; i < PREFS_WRITES_PER_MINUTE; i++) await t.prefs.request(asker(DEV_B, { connId: conn(3) }), { base: i, set: { theme: themes[i % 2] } });
-    expect(await refusal(t.prefs.request(asker(DEV_B, { connId: conn(3) }), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } }))).toMatchObject({ reason: 'rate-limited' });
-    t.prefs.connectionClosed(conn(3));
-    expect(await t.prefs.request(asker(DEV_B, { connId: conn(3) }), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } })).toMatchObject({ changed: true });
+    expect(await t.prefs.request(asker(DEV_A, { connId: conn(2) }), { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'auto' } })).toMatchObject({ changed: true });
+  });
+
+  it(`the hourly bound: ${CONFIG_PREFS_WRITES_PER_HOUR} writes an hour per device, whatever the pace; retryAfterMs names the window that is full`, async () => {
+    const t = rig();
+    let rev = 0;
+    const write = (connId = conn(1)) => t.prefs.request(asker(DEV_A, { connId }), { base: rev, set: { pastOpen: rev % 2 === 0 } }).then((x) => void (rev = x.rev));
+    // 10 s apart: never more than 6 a minute, so only the hour can stop it
+    const start = t.clock.t;
+    for (let i = 0; i < CONFIG_PREFS_WRITES_PER_HOUR; i++) {
+      await write(conn(1 + (i % 7))); // across seven connections: one device, one cap
+      t.clock.t += 10_000;
+    }
+    expect(t.written.length).toBe(CONFIG_PREFS_WRITES_PER_HOUR);
+    const r = await refusal(write());
+    expect(r).toMatchObject({ code: 'BAD_REQUEST', reason: 'rate-limited' });
+    expect(r.data.retryAfterMs).toBe(CONFIG_PREFS_HOUR_WINDOW_MS - (t.clock.t - start));
+    expect(t.written.length).toBe(CONFIG_PREFS_WRITES_PER_HOUR);
+    // when the first write leaves the hour, exactly one more is taken
+    t.clock.t = start + CONFIG_PREFS_HOUR_WINDOW_MS;
+    await write();
+    expect(await refusal(write())).toMatchObject({ reason: 'rate-limited' });
+    expect(t.written.length).toBe(CONFIG_PREFS_WRITES_PER_HOUR + 1);
+  });
+
+  it('the fold never goes backwards and never takes a row for another device than its envelope names', () => {
+    const t = rig();
+    const row = (deviceId: string, rev: number, theme: string) => ({ principal: HUMAN, deviceId, connId: conn(1), rev, prefs: { theme } });
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, deviceId: DEV_A, payload: row(DEV_A, 2, 'night') });
+    // a lower or equal rev is ignored
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, deviceId: DEV_A, payload: row(DEV_A, 1, 'day') });
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, deviceId: DEV_A, payload: row(DEV_A, 2, 'auto') });
+    expect(t.prefs.forDevice(DEV_A)).toEqual({ rev: 2, values: { theme: 'night' } });
+    // the envelope says device B wrote it, the payload says device A: ignored for both
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, deviceId: DEV_B, payload: row(DEV_A, 3, 'day') });
+    expect(t.prefs.forDevice(DEV_A)).toEqual({ rev: 2, values: { theme: 'night' } });
+    expect(t.prefs.forDevice(DEV_B)).toEqual({ rev: 0, values: {} });
+    // a higher rev whose envelope agrees (or gives no device) is taken
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, deviceId: DEV_A, payload: row(DEV_A, 3, 'day') });
+    t.prefs.observe({ kind: 'config.prefs', principal: KERNEL, payload: row(DEV_A, 4, 'auto') });
+    expect(t.prefs.forDevice(DEV_A)).toEqual({ rev: 4, values: { theme: 'auto' } });
   });
 });
 
@@ -224,7 +262,7 @@ function dispatchRig() {
     } as never,
     status,
     log: async () => undefined,
-    requests: { modeSet: async () => ({}), status: () => ({}), prefs: { request: (a, payload) => t.prefs.request(a, payload), forDevice: (deviceId) => t.prefs.forDevice(deviceId), connectionClosed: (c) => t.prefs.connectionClosed(c) } },
+    requests: { modeSet: async () => ({}), status: () => ({}), prefs: { request: (a, payload) => t.prefs.request(a, payload), forDevice: (deviceId) => t.prefs.forDevice(deviceId) } },
   });
   let n = 0;
   const connect = async (who: Who) => {
@@ -281,16 +319,26 @@ describe('#config-prefs at the dispatcher (G-PRF-02, the auth result)', () => {
     expect(SERVER_FEATURES).not.toContain('rooms');
   });
 
-  it('the rate cap is the connection\'s and ends with it', async () => {
+  it('reconnecting does not reset the rate cap: it is the device\'s', async () => {
     const r = dispatchRig();
     const c = await r.connect({ kind: 'human', credential: 'gui' });
     for (let i = 0; i < PREFS_WRITES_PER_MINUTE; i++) await c.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: i, set: { pastOpen: i % 2 === 0 } } });
     expect(await refusal(c.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'day' } } }) as Promise<unknown>)).toMatchObject({ code: 'BAD_REQUEST', reason: 'rate-limited' });
     expect(r.written.length).toBe(PREFS_WRITES_PER_MINUTE);
     c.close();
-    const again = await r.connect({ kind: 'human', credential: 'gui' });
-    expect(again.auth.prefs).toMatchObject({ rev: PREFS_WRITES_PER_MINUTE });
-    expect(await again.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'day' } } })).toMatchObject({ changed: true });
+    for (const credential of ['gui', 'device'] as const) {
+      const again = await r.connect({ kind: 'human', credential });
+      expect(again.auth.prefs).toMatchObject({ rev: PREFS_WRITES_PER_MINUTE });
+      expect(await refusal(again.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'day' } } }) as Promise<unknown>), credential).toMatchObject({ code: 'BAD_REQUEST', reason: 'rate-limited' });
+      again.close();
+    }
+    expect(r.written.length).toBe(PREFS_WRITES_PER_MINUTE);
+    // another device writes; a minute later so does the first
+    const other = await r.connect({ kind: 'human', credential: 'gui', deviceId: DEV_B });
+    expect(await other.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: 0, set: { theme: 'day' } } })).toMatchObject({ changed: true });
+    r.clock.t += 60_000;
+    const later = await r.connect({ kind: 'human', credential: 'gui' });
+    expect(await later.call('log.append', { kind: CONFIG_PREFS_REQUEST, payload: { base: PREFS_WRITES_PER_MINUTE, set: { theme: 'day' } } })).toMatchObject({ changed: true });
   });
 });
 
@@ -301,13 +349,13 @@ const device = (deviceId: string, n: number) => ({ connId: conn(90 + n), phase: 
 type Frame = { id?: number; result?: Record<string, unknown>; error?: { data?: { code?: string; data?: { reason?: string } } }; method?: string; params?: { subscription?: string; row?: { event?: EventV1 } } };
 
 /** The real dispatcher behind the real `gnomon-web` child, over a real kernel log and its subscription hub. */
-function kernelRig(home: string, signer: SoftwareEd25519Signer) {
+function kernelRig(home: string, signer: SoftwareEd25519Signer, resume?: { token: string; deviceId: string }) {
   const log: KernelLog = openKernelLog({ home, kernelPrincipal: KERNEL, signer });
   const hub = new SubscriptionHub({ log });
   const prefs = new ConfigPrefs({ kernelPrincipal: KERNEL, append: (kind, payload, ids) => log.append({ kind, principal: KERNEL, payload: { ...payload }, connId: ids.connId, deviceId: ids.deviceId }).then(() => undefined) });
   // boot, as the daemon does it: seed from the log, then follow every commit
   const seed: PrefsRow[] = [];
-  for (const v of log.read({ reader: { class: 'human' }, kinds: CONFIG_PREFS_SEED_KINDS })) if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, payload: v.event.payload });
+  for (const v of log.read({ reader: { class: 'human' }, kinds: CONFIG_PREFS_SEED_KINDS })) if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, ...(v.event.deviceId ? { deviceId: v.event.deviceId } : {}), payload: v.event.payload });
   prefs.seed(seed);
   log.onCommit((e) => prefs.observe(e));
   const trust = new UnprovisionedRootAuthority();
@@ -318,6 +366,8 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer) {
       kernelPublicKeyPem: signer.publicKeyPem,
       scriptPath: CHILD,
       log: async () => undefined,
+      // #gui-resume: the page that was open across the restart reattaches once with its resume token, as its device
+      ...(resume ? { resume: new ResumeGate({ record: resumeRecordOf(resume.token, { principal: HUMAN, deviceId: resume.deviceId, ns: 'abcdefgh' }, Date.now()), ns: 'abcdefgh', isHumanDevice: (p, d) => p === HUMAN && d === resume.deviceId }) } : {}),
       dispatcher: (endpointPath, web) =>
         createKernelDispatcher({
           authenticator: new SocketAuthenticator({ home, endpointPath, kernelSigner: signer, trust }),
@@ -325,20 +375,21 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer) {
           reads: { log, hub },
           log: async () => undefined,
           status: { daemon: () => ({}), log: () => ({}), kernelKey: () => ({ keyId: signer.keyId, custody: 'partial', source: 'test' }), root: () => ({ state: 'unprovisioned', rootKeyId: null }), web: () => ep.status() },
-          requests: { modeSet: async () => ({}), status: () => ({}), prefs: { request: (a, payload) => prefs.request(a, payload), forDevice: (deviceId) => prefs.forDevice(deviceId), connectionClosed: (c) => prefs.connectionClosed(c) } },
+          requests: { modeSet: async () => ({}), status: () => ({}), prefs: { request: (a, payload) => prefs.request(a, payload), forDevice: (deviceId) => prefs.forDevice(deviceId) } },
         }),
     },
     {},
   );
   let launches = 0;
   /** One GUI page: its own launch token, minted for `deviceId`'s device connection. */
-  const gui = async (deviceId: string, features: string[] = ['journal.cursor', 'prefs']) => {
-    const grant = await ep.requestLaunch(device(deviceId, ++launches));
+  const gui = async (deviceId: string, features: string[] = ['journal.cursor', 'prefs'], resumeToken?: string) => {
+    // a resumed page holds no launch token: it reconnects to the endpoint that is already up (deviceId is unused)
+    const grant = resumeToken === undefined ? await ep.requestLaunch(device(deviceId, ++launches)) : { port: ep.port, launchToken: '' };
     const ws: RawWs = await wsConnect(grant.port);
     cleanups.push(() => ws.end());
     ws.sendJson(rpc(1, 'hello', { ...HELLO('browser'), features }));
     const hello = ((await ws.nextJson()) as Frame).result as { features: string[] };
-    ws.sendJson(rpc(2, 'auth', { launchToken: grant.launchToken }));
+    ws.sendJson(rpc(2, 'auth', resumeToken === undefined ? { launchToken: grant.launchToken } : { resumeToken }));
     const auth = ((await ws.nextJson()) as Frame).result as { connId: string; principal: string; guiToken: string; prefs?: { rev: number; values: Record<string, unknown> } };
     let id = 10;
     const pushed: Frame[] = [];
@@ -367,7 +418,7 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer) {
     hub.close();
     await log.close();
   };
-  return { log, gui, rows, stop };
+  return { log, gui, rows, stop, port: () => ep.port };
 }
 
 describe('#config-prefs over real GUI connections (G-PRF-03)', () => {
@@ -425,5 +476,39 @@ describe('#config-prefs over real GUI connections (G-PRF-03)', () => {
     expect((await k.gui(DEV_B)).auth.prefs).toEqual({ rev: 1, values: { theme: 'day' } });
     expect((await a3.write(2, { theme: null })).result).toEqual({ rev: 3, values: { modelByFolder: { [FOLDER]: 'sonnet' }, motion: 'reduced' }, changed: true });
     expect(k.rows().length).toBe(4);
+  }, 60_000);
+
+  it('a gui connection made through RESUME (not launch) carries its device: it gets that device\'s prefs and its write is stamped with it', async () => {
+    const t = tempHome('gr-');
+    cleanups.push(t.cleanup);
+    mkdirSync(t.home, { recursive: true, mode: 0o700 });
+    const signer = SoftwareEd25519Signer.generate('kernel');
+    const first = kernelRig(t.home, signer);
+    let firstUp = true;
+    cleanups.push(() => (firstUp ? first.stop() : undefined));
+    expect((await (await first.gui(DEV_A)).write(0, { theme: 'night' })).result).toMatchObject({ rev: 1 });
+    expect((await (await first.gui(DEV_B)).write(0, { theme: 'day' })).result).toMatchObject({ rev: 1 });
+    await first.stop();
+    firstUp = false;
+
+    const token = mintResumeToken();
+    const k = kernelRig(t.home, signer, { token, deviceId: DEV_A });
+    cleanups.push(() => k.stop());
+    await k.gui(DEV_B); // the endpoint is up (a launch for ANOTHER device)
+    const resumed = await k.gui('unused', ['journal.cursor', 'prefs'], token);
+    expect(resumed.auth.guiToken).toEqual(expect.any(String));
+    expect(resumed.auth.prefs).toEqual({ rev: 1, values: { theme: 'night' } }); // device A's, from the resume binding
+    expect((await resumed.write(1, { motion: 'reduced' })).result).toEqual({ rev: 2, values: { theme: 'night', motion: 'reduced' }, changed: true });
+    const last = k.rows().at(-1)!;
+    expect(last).toMatchObject({ principal: KERNEL, deviceId: DEV_A, connId: resumed.auth.connId, payload: { principal: HUMAN, deviceId: DEV_A, connId: resumed.auth.connId, rev: 2 } });
+    // the token is single use: a second page with it is refused and gets no prefs
+    const ws = await wsConnect(k.port());
+    cleanups.push(() => ws.end());
+    ws.sendJson(rpc(1, 'hello', { ...HELLO('browser'), features: ['prefs'] }));
+    await ws.nextJson();
+    ws.sendJson(rpc(2, 'auth', { resumeToken: token }));
+    const again = (await ws.nextJson()) as Frame;
+    expect(again.result).toBeUndefined();
+    expect(again.error?.data?.code).toBe('AUTH');
   }, 60_000);
 });
