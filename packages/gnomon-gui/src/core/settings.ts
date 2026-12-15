@@ -263,7 +263,7 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
       id: 'theme',
       label: 'Theme',
       options: themeSwitchEntries(i.theme, i.prefersDark).map((e) => ({ run: e.run, label: e.label, current: e.current, note: e.title })),
-      note: `showing ${look === 'day' ? 'day (papercraft)' : 'night (phosphor)'}${i.theme === 'auto' ? `: the Mac is in ${i.prefersDark ? 'dark' : 'light'} mode` : ''} · kept in this browser`,
+      note: `showing ${look === 'day' ? 'day (papercraft)' : 'night (phosphor)'}${i.theme === 'auto' ? `: the Mac is in ${i.prefersDark ? 'dark' : 'light'} mode` : ''} · kept by Gnomon for this Mac`,
     },
     {
       kind: 'choice',
@@ -290,7 +290,7 @@ export function settingsModel(i: SettingsInput): SettingsSection[] {
       id: 'preset',
       label: 'Preset',
       options: Object.keys(PRESETS).map((n) => ({ run: `layout.${n}`, label: n === 'desk' ? 'Desk' : n === 'focus' ? 'Focus' : n === 'decide' ? 'Decide' : n, current: i.layout.name === n, note: n === 'desk' ? 'sessions · chat · stack' : n === 'focus' ? 'the chat only' : 'the stack wide' })),
-      note: i.layout.name === 'custom' ? 'custom: you changed a pane' : 'kept in this browser',
+      note: i.layout.name === 'custom' ? 'custom: you changed a pane' : 'kept by Gnomon for this Mac',
     },
     { kind: 'toggle', id: 'pane-sessions', label: 'Sessions pane', run: 'pane.sessions.toggle', on: i.layout.visible.sessions },
     { kind: 'toggle', id: 'pane-stack', label: 'Decision stack', run: 'pane.stack.toggle', on: i.layout.visible.stack },

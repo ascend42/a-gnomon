@@ -252,7 +252,11 @@ motionQ.addEventListener('change', () => (applyLook(), settings.repaint()));
  * coming (a failed attach, the reconnect sheet), or by boot.js's own timeout.
  */
 function releaseBoot(): void {
+  const held = document.documentElement.hasAttribute('data-boot');
   document.documentElement.removeAttribute('data-boot');
+  // Mika (slice 6 review): a shortcut pressed during the hold opens the palette while it is hidden, where focus() does
+  // nothing; once the shell is painted, give the open palette its field back
+  if (held && !$('palette').hidden) ($('palette-input') as HTMLInputElement).focus();
 }
 /** Read every preference from the store into the page's state. Nothing else: no request, no attach, no microphone. */
 function pullPrefs(): void {
