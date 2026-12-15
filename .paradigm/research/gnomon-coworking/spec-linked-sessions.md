@@ -242,7 +242,7 @@ Each slice is one builder. Every brief carries the Windows CI traps. Aegis revie
 15. **1b room leaf.** `ui/room-panel.ts` (roster with `talk` on each row, leases, release, enforce, notices). Tests: browser; `atelier check`; Mika review. Depends on 14.
 
 **Ship gate.** The arc does not merge to main until these real tests pass:
-- A. Real Claude under the real profile: init lists neither tool, no socket is bound anywhere, a turn runs.
+- A. Real Claude under the real profile: init does not list `ListAgents` (nor `SendMessage` in fallback mode), no socket is bound anywhere, a turn runs.
 - B. An unsandboxed hand-opened session sends to a kernel session: no byte delivered, no turn started.
 - C. A subagent message by agentId passes, and a forged `recipient_kind: 'agent'` to a peer is denied.
 - D. `G-MSG-03` in the real sandbox.

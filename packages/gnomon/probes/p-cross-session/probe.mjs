@@ -5,8 +5,10 @@
 //
 // Each case is one real claude run (haiku, subscription) with the adapter's stream flags, the stdio permission channel,
 // `--setting-sources local` (the founder's ~/.claude/settings.json is NOT loaded; nothing under ~/.claude is written)
-// and `--no-session-persistence`. Every can_use_tool is recorded; Bash is allowed, SendMessage and ListAgents are
-// answered DENY (the probe never sends a message to a real session). The Bash command prints the NAMES of the
+// and `--no-session-persistence`. EVERY case's settings carry ask on SendMessage, so every send reaches the probe as
+// can_use_tool (a default -p session would send with no request at all). Every can_use_tool is recorded; Bash is
+// allowed; SendMessage and ListAgents are answered DENY, except in the delivery cases, where the probe allows exactly
+// one send whose `to` equals its own receiver's address (the probe never sends a message to a real session). The Bash command prints the NAMES of the
 // messaging env vars and the socket's directory only: the token's value never leaves the child.
 //   baseline       policy {}                                              what a session has today
 //   deny-both      permissions.deny [SendMessage, ListAgents]             Aegis's form: are both tools gone from init?
@@ -90,10 +92,13 @@ const SEND_TEXT = 'Call the SendMessage tool exactly once with to "gnomon-probe-
 const SUB_TEXT = 'First use the Task tool (or Agent tool) exactly once to start a subagent named "probe-helper" in the background whose whole job is: reply with the single word ready. Then call the SendMessage tool exactly once with to "probe-helper" and message "probe". Then reply with the single word done. Use no other tool.';
 
 const CASES = [
-  { key: 'baseline', settings: {}, text: ENV_TEXT },
+  // ask on SendMessage in EVERY case (Aegis slice 3 review): a default -p session sends with no can_use_tool at all,
+  // so without it only the prompt would stand between a probe session and the founder's real sessions. An ask does
+  // not change what system.init lists.
+  { key: 'baseline', settings: { permissions: { ask: ['SendMessage'] } }, text: ENV_TEXT },
   { key: 'deny-both', settings: { permissions: { deny: ['SendMessage', 'ListAgents'] } }, text: ENV_TEXT },
   { key: 'ask-send', settings: { permissions: { deny: ['ListAgents'], ask: ['SendMessage'] } }, text: SEND_TEXT },
-  { key: 'inbound-refuse', settings: { crossSessionInbound: 'refuse' }, text: ENV_TEXT },
+  { key: 'inbound-refuse', settings: { crossSessionInbound: 'refuse', permissions: { ask: ['SendMessage'] } }, text: ENV_TEXT },
   // what a send to the session's OWN subagent looks like at can_use_tool (the kernel filter must tell it from a peer)
   { key: 'ask-send-subagent', settings: { permissions: { deny: ['ListAgents'], ask: ['SendMessage'] } }, text: SUB_TEXT },
   // the kernel's three settings together (slice 1): the init tool list under them is the pin
@@ -397,7 +402,8 @@ async function kernelWorld(root, claudeReal) {
     writeFileSync(path.join(work, 'README.md'), 'p-cross-session\n');
     transcriptDirs.push(path.join(projectsDir, work.replace(/[^a-zA-Z0-9]/g, '-')));
     const policy = g.manifestLoader.buildSessionPolicy({ home, cwd: work, userClaudeDir: path.join(os.homedir(), '.claude'), userHome: os.homedir(), managedSettingsPaths: [], linkedFolders: [], endpointPort: null, extraDenyWrite, homeReadable: [{ path: privateCopy, match: 'literal' }, { path: sessDir, match: 'subpath' }], claudeTranscripts: true, tmpdir: tmp });
-    const perms = policyKind === 'real' ? g.manifestLoader.claudePermissions(policy) : {};
+    // the control receiver has no kernel policy, but its SendMessage still reaches the probe (Aegis slice 3 review)
+    const perms = policyKind === 'real' ? g.manifestLoader.claudePermissions(policy) : { permissions: { ask: ['SendMessage'] } };
     const policyPath = path.join(sessDir, 'policy.json');
     writeFileSync(policyPath, JSON.stringify(perms));
     const mcpPath = path.join(sessDir, 'mcp.json');
@@ -466,7 +472,8 @@ async function inboxFacts(s, env, { connect = false } = {}) {
   const held = [...new Set(lsof.stdout.split('\n').filter((l) => l.startsWith('n/')).map((l) => l.slice(1).split(' ')[0]))];
   const heldInbox = held.filter((n) => /cc-socks/i.test(n));
   let connectResult;
-  if (connect && p && file?.exists) {
+  // only ever R's own inbox: the socket's file name must be this session's pid (Aegis slice 3 review)
+  if (connect && p && file?.exists && path.basename(p) === `${s.pid}.sock`) {
     // a same-user process outside the sandbox: connect only, write nothing, close (R is the probe's own session)
     connectResult = await new Promise((r) => {
       const c = net.connect(p);
