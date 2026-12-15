@@ -388,7 +388,17 @@ components:
       hello feature prefs, for its own device only; it is the one place the
       kernel reads the prefs fold. status.voice.liabilityAck{at} is the
       asking human's own. SERVER_FEATURES is journal.cursor, session.resume,
-      prefs (rooms is not built).
+      prefs, rooms.
+      8.3:linked-sessions slice 12 (#repo-room): dispatch.ts routes
+      request.lease.release and request.lease.enforce (a human on a gui or
+      device credential, the asker and connId stamped from the connection,
+      no presence) to requests.rooms, and adds status.rooms for such a
+      connection when it negotiated the hello feature rooms; no other class
+      or credential gets the key. Both kinds are in log-append.ts
+      HUMAN_REQUEST_KINDS, so any other caller's append ends in the house
+      refusal (FORBIDDEN{matrix} for a session and a read token,
+      FORBIDDEN{kernel-owned} for an agent, a mod and voice). Tests:
+      test/room-human.test.ts, test/socket-abi.test.ts.
     path: src/kernel/socket/
     type: module
     tags: [gnomon, kernel, socket, paradigm-8, pr-5]

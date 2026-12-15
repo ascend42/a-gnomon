@@ -156,7 +156,7 @@ gates:
   lease-holder:
     description: 'Gnomon linked sessions (#repo-room, spec §3.10 RM3, TD-2026-12-15-790): only the holder or the human releases a lease. Only the human enforces a path lease; the kernel enforces a known resource lease at grant, for an untainted holder only. Reserved with the 8.3:linked-sessions contract move; the kernel builds it with the leases (kernel/room/, no route).'
     type: capability
-    location: packages/gnomon/src/kernel/room/leases.ts and verbs.ts (#repo-room; the human's release and enforce requests are not served yet; the shapes are in packages/gnomon-contracts/src/room.ts)
+    location: packages/gnomon/src/kernel/room/leases.ts and verbs.ts (#repo-room; the human's release and enforce requests are served by packages/gnomon/src/kernel/room/requests.ts through packages/gnomon/src/kernel/socket/dispatch.ts; the shapes are in packages/gnomon-contracts/src/room.ts)
     check: 'release: the caller is the lease''s holder, or a human on a gui or device credential (request.lease.release); enforce: a human on a gui or device credential (request.lease.enforce) for a path lease; a known resource lease is enforced at grant only when its holder is not tainted'
     prizes: []
   web-loopback-origin:

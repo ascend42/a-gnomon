@@ -101,6 +101,7 @@ Other commands (`gnomon help` lists them all):
 - `gnomon up` starts the kernel the same way, without a folder suggestion.
 - `gnomon session repin-claude` re-pins the Claude Code binary after it updates.
 - `gnomon rules list | revoke` shows or removes standing always-allow rules.
+- `gnomon room ls` shows the sessions that share the current repository, their lanes and their leases.
 
 **Gnomon.app** runs the same kernel without a terminal. Build it once with
 `packages/gnomon-wrapper/README.md`, then double-click it. Use one or the other

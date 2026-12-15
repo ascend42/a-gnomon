@@ -12,10 +12,33 @@ context:
     one owner of the state in a running kernel, verbs.ts the tools, fence.ts
     and lines.ts the text shapes. Slice 11 wired the points where a lease
     acts: the permission gate (gate.ts), the git verb gate, the loop land
-    gate, the HEAD watchers and the late-taint downgrade. NOT WIRED YET
-    (slice 12): there is no status.rooms, no human request (so no handler
-    enforces a lease yet) and no CLI. The hello feature rooms is not
-    advertised. path: values stay relative to packages/gnomon.
+    gate, the HEAD watchers and the late-taint downgrade. Slice 12 is the
+    human's surface: status.ts (the pure status.rooms assembly),
+    requests.ts (request.lease.release and request.lease.enforce) and the
+    service's humanRooms, humanRelease and humanEnforce; the dispatcher
+    serves them behind the hello feature rooms, and `gnomon room ls`
+    (src/cli/room-cli.ts) reads status.rooms. path: values stay relative
+    to packages/gnomon.
+  - >-
+    Slice 12, the human's surface. status.rooms goes to a human on a gui or
+    device credential whose connection negotiated rooms: every room with a
+    participant or a lease (at most 64), each participant at its view (a
+    loop session: lane and state; a session the asking human hid, read at
+    status time, or one that joined hidden: lane and leases, counted in
+    hidden.n), the real status, note and path text (sanitized, one line,
+    capped; a text this kernel no longer holds is left out), bounded by the
+    contract's caps, each entry checked with validateStatusRooms (one that
+    fails is left out and reported through onFault, a daemon.desk event).
+    The two requests take no presence and are rate-bound at 60 a minute per
+    connection. Release: request row, then lease.released{human}; answers
+    {leaseId, released}. Enforce: request row, then lease.enforced{leaseId,
+    gen, connId}; answers {leaseId, gen, state, changed}. A path lease of
+    any holder (tainted included) becomes enforced. A known resource lease
+    is never enforced by a request: it answers changed false with the state
+    it has, so a tainted or manual holder's stays advisory. Refusals:
+    NOT_FOUND{not-found}, BAD_REQUEST{bad-target} (unknown resource; the
+    lease.refused row is written), BAD_REQUEST{bad-params},
+    BAD_REQUEST{rate-limited}, ENGINE{engine}, FORBIDDEN{matrix}.
   - >-
     Slice 11, where a lease acts. gate (service.ts over gate.ts) is the
     supervisor's one call per permission request, ahead of every allow
@@ -212,4 +235,6 @@ components:
       - test/room-git-gate.test.ts
       - test/room-gate-session.test.ts
       - test/local-write-check.test.ts
+      - test/room-human.test.ts
+      - test/room-cli.test.ts
     oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-06, G-ROOM-07, G-ROOM-08, G-ROOM-09, G-ROOM-10, G-ROOM-11, G-ROOM-12, G-ROOM-13, G-ROOM-14]

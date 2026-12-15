@@ -315,6 +315,30 @@ components:
     tests:
       - test/always-rules.test.ts
     oracles: [G-BRK-05]
+  room-cli:
+    description: >-
+      #room-cli `gnomon room ls [--json] [--home <abs>]`
+      (src/cli/room-cli.ts; spec §3.10 "CLI", 8.3:linked-sessions slice 12).
+      Read-only. Finds the room from the working directory's repository id
+      (kernel/room/identity.ts), connects to the RUNNING daemon as the
+      home's human device the way `gnomon rules revoke` does (the hello's
+      key id pinned from the home), offers the hello feature rooms and reads
+      status.rooms. Kernel lines (room, lanes, participants with state,
+      leases with holder, target, advisory or enforced, stale, time left)
+      name agent-influenced text by a ref; the text is printed below the
+      fixed sentence ROOM_CLI_SENTENCE, escaped by displayPath (the
+      folder-hint rule). A tainted writer's status prints as sha256 and a
+      byte count. --json prints the entry after validateStatusRooms, or
+      null. Exit 0 printed or no room (one plain line), 1 refused (no
+      daemon, no human device, unpinned server, no rooms feature, an entry
+      that fails the check), 64 usage. Registered in gnomon.ts as the verb
+      `room`; listed in GNOMON_HELP.
+    path: src/cli/room-cli.ts
+    type: module
+    tags: [gnomon, cli, linked-sessions, repo-room, paradigm-8]
+    tests:
+      - test/room-cli.test.ts
+    oracles: [G-ROOM-09]
   mode-cli:
     description: >-
       #mode-cli `gnomon mode [manual|ask|auto-edits] [--session <hsid>]

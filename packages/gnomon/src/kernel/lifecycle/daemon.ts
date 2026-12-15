@@ -136,6 +136,7 @@ import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supe
 import { GitVerbs } from '../git/kernel-verbs.js';
 import { ROOM_FOLD_KINDS } from '../room/fold.js';
 import { RoomService, type RoomCommit } from '../room/service.js';
+import { RoomRequests, type LeaseAsker, type LeaseRequestKind } from '../room/requests.js';
 import { RoomVerbs } from '../room/verbs.js';
 import { WorkCheckVerb, workCheckToolchain } from '../supervisor/work-check-verb.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
@@ -1285,14 +1286,18 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // session names are built below and read at call time.
   const room = new RoomService({
     kernelPrincipal,
-    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}) }),
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}), ...(ids.connId ? { connId: ids.connId } : {}) }),
     live: (hsid) => supervisor.roomLive(hsid),
     // a session the human hid shows its lane and leases only (the names fold is built below; read at call time)
     hidden: (hsid) => sessionNames.isHidden(hsid),
     // the deny, refusal, land-wait and card lines name a holder by its human-set name, else its hsid tail
     nameOf: (hsid) => sessionNames.nameOf(hsid),
+    // a status.rooms entry that failed its own check was left out of the status
+    onFault: (event, data) => emit({ kind: 'daemon.desk', event: `room.${event}`, ...data } as DaemonEvent),
     ...(opts.clock ? { now: opts.clock } : {}),
   });
+  // slice 12: the human's surface of the room (status.rooms and the two lease requests; the names fold is built below)
+  const roomRequests = new RoomRequests({ room, hiddenFor: (principal) => sessionNames.hiddenFor(principal), ...(opts.clock ? { now: opts.clock } : {}) });
   try {
     const seed: RoomCommit[] = [];
     for (const v of log.read({ reader: { class: 'human' }, kinds: ROOM_FOLD_KINDS })) {
@@ -2125,6 +2130,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
       prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId) },
+      rooms: { request: (asker: LeaseAsker, kind: LeaseRequestKind, payload: unknown) => roomRequests.request(asker, kind, payload), status: (principal: string) => roomRequests.status(principal) },
       voiceLiabilityAck: { ack: (asker: LiabilityAckAsker, payload: unknown) => voiceAcks.ack(asker, payload), ackFor: (principal: string | undefined) => voiceAcks.ackFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)

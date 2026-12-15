@@ -74,13 +74,14 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { HSID_PATTERN, ROOM_CAPS, isPlainObject, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
+import { HSID_PATTERN, ROOM_CAPS, isPlainObject, validateStatusRooms, type StatusRoom, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
 import { ROOM_FOLD_KINDS, leaseById, leasesOf, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
 import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot, type PlacedPath } from './footprint.js';
 import { laneOfRoot, roomPlaceOf, type RoomPlace } from './identity.js';
 import { isGateWriteTool, roomGate, type GateAnswer, type GateQuery, type GateReads } from './gate.js';
 import { createLaneRate, laneBaseline, laneFlush, laneForget, laneKey, laneMoved, laneNextDeadline, laneRateObserve, readHead, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
 import { RoomEngine, leaseStale, type LeaseHit, type TakeAnswer } from './leases.js';
+import { STATUS_ROOMS_MAX, roomLabelOf, statusRoomOf } from './status.js';
 import { ROOM_GATE_FAILED_LINE, gitLeasedLine, landLeasedLine, type NameOf, type NoRoomWhy, type RoomNotice } from './lines.js';
 
 /** What the supervisor knows of a live session that no row carries. */
@@ -109,7 +110,7 @@ export interface RoomCommit extends RoomRow {
 export interface RoomServiceOptions {
   kernelPrincipal: string;
   /** append one kernel row; resolves after the log's commit listeners ran */
-  append: (kind: string, payload: Record<string, unknown>, ids: { session?: string }) => Promise<unknown>;
+  append: (kind: string, payload: Record<string, unknown>, ids: { session?: string; connId?: string }) => Promise<unknown>;
   /** the supervisor's read-only getter; null: it does not know the hsid */
   live?: (hsid: string) => RoomLive | null;
   /** kernel clock (ms); default Date.now */
@@ -126,6 +127,8 @@ export interface RoomServiceOptions {
   nameOf?: NameOf;
   /** TEST seam: the directory watch behind the HEAD watchers (default `fs.watch`, not persistent, unref'd) */
   watchDir?: RoomWatchDir;
+  /** an internal fault that no row fits (a `status.rooms` entry that failed its own check and was left out) */
+  onFault?: (event: string, data: Record<string, unknown>) => void;
 }
 
 /** One session becoming live (the supervisor's join call). */
@@ -215,6 +218,8 @@ const TEXT_SESSIONS_MAX = 1024;
 /** How long the timer waits before trying again after an expiry whose append failed. */
 const TIMER_RETRY_MS = 5_000;
 const TIMER_MAX_MS = 2 ** 31 - 1;
+/** Room labels kept (one per repository a session joined from). */
+const LABELS_MAX = 256;
 
 /** The default directory watch: an event is a trigger only, and the watch never keeps the process alive. */
 const watchDirDefault: RoomWatchDir = (dir, onEvent, onError) => {
@@ -267,6 +272,8 @@ export class RoomService {
   readonly #refusals = new Map<string, RoomNotice[]>();
   /** holder → the kernel times of its lease.refused and lease.taken rows inside the last minute */
   readonly #rowTimes = new Map<string, { refused: number[]; taken: number[] }>();
+  /** repoId → the repo folder's name, as display text (set at a join; bounded) */
+  readonly #labels = new Map<string, string>();
   /** leaseId → holder: leases a failed call took whose release could not be written yet (retried on every tick) */
   readonly #owed = new Map<string, string>();
   /** hsid → the newest `session.hidden` row seen for a participant */
@@ -383,11 +390,11 @@ export class RoomService {
       );
     });
   }
-  /** Append the rows in order; each is folded by `observe` (the commit listener) before its append returns. */
-  async #commit(rows: readonly RoomRowDraft[]): Promise<void> {
+  /** Append the rows in order; each is folded by `observe` (the commit listener) before its append returns. `connId`: the human connection that asked. */
+  async #commit(rows: readonly RoomRowDraft[], connId?: string): Promise<void> {
     const done: RoomRowDraft[] = [];
     for (const r of rows) {
-      const p = Promise.resolve().then(() => this.#o.append(r.kind, r.payload, r.session !== undefined ? { session: r.session } : {}));
+      const p = Promise.resolve().then(() => this.#o.append(r.kind, r.payload, { ...(r.session !== undefined ? { session: r.session } : {}), ...(connId !== undefined ? { connId } : {}) }));
       const how = await this.#bounded(p);
       if (how !== 'ok') {
         // a take that commits after its call was answered `engine` is owed a release
@@ -915,6 +922,9 @@ export class RoomService {
         return;
       }
       this.#joining.set(m.hsid, this.#footRoots(place, m.editRoots, m.roots));
+      this.#labels.delete(place.repoId);
+      this.#labels.set(place.repoId, roomLabelOf(place.commonDir, place.repoId));
+      while (this.#labels.size > LABELS_MAX) this.#labels.delete(this.#labels.keys().next().value as string);
       laneBaseline(this.#rate, place.repoId, place.lane, place.head);
       try {
         await this.#commit(out.rows);
@@ -1094,5 +1104,124 @@ export class RoomService {
       }
       return { ok: true };
     }).catch((): RoomAnswer<object> => ({ ok: false, why: 'engine' }));
+  }
+
+  /* ── the human's surface (slice 12: status.rooms and the two requests; requests.ts checks the asker and the payload) ── */
+
+  /**
+   * status.rooms: every room with a participant or a lease, as the HUMAN reads it (real status, note and path text,
+   * sanitized and capped), each participant at its view. `hiddenNow`: the sessions the asking human hid, read now; such
+   * a participant is listed at `lane-leases`, and `hidden.n` counts the participants listed at that view. Bounded:
+   * STATUS_ROOMS_MAX rooms, and per room the contract's caps (status.ts). Each room is checked with the contract's
+   * validator; one that fails is left out and reported through `onFault`. Synchronous, writes nothing, never throws.
+   */
+  humanRooms(hiddenNow: (hsid: string) => boolean = () => false): StatusRoom[] {
+    const out: StatusRoom[] = [];
+    try {
+      for (const room of this.engine.state.rooms.values()) {
+        if (out.length >= STATUS_ROOMS_MAX) break;
+        if (room.participants.size === 0 && room.leases.size === 0) continue;
+        try {
+          this.#refresh(room);
+          const ctx = { now: this.#now(), live: (h: string) => this.engine.live(h) };
+          const entry = statusRoomOf({
+            repoId: room.repoId,
+            label: this.#labels.get(room.repoId) ?? roomLabelOf(null, room.repoId),
+            participants: [...room.participants.values()].map((p) => {
+              const st = this.engine.participantState(p.hsid) ?? { state: 'idle' as const, lastActiveAt: p.joinedAt };
+              let hidden = true; // an unreadable flag shows less
+              try {
+                hidden = hiddenNow(p.hsid) === true;
+              } catch {
+                hidden = true;
+              }
+              const text = p.status ? this.#texts.get(p.hsid)?.get(p.status.textHash)?.text : undefined;
+              return {
+                hsid: p.hsid,
+                lane: { ...p.lane },
+                view: p.view === 'lane-state' ? ('lane-state' as const) : p.view === 'lane-leases' || hidden ? ('lane-leases' as const) : ('full' as const),
+                ...(p.branch !== undefined ? { branch: p.branch } : {}),
+                state: st.state,
+                lastActiveAt: st.lastActiveAt,
+                footprint: this.footprints.of(p.hsid),
+                leases: [...room.leases.values()].filter((l) => l.holder === p.hsid).map((l) => l.leaseId),
+                // the human reads the text whoever wrote it; a status whose text this kernel does not hold is left out
+                ...(p.status && text !== undefined ? { status: { text, at: p.status.at, tainted: p.status.tainted } } : {}),
+              };
+            }),
+            leases: [...room.leases.values()].map((l) => {
+              const note = l.noteHash !== undefined ? this.#texts.get(l.holder)?.get(l.noteHash)?.text : undefined;
+              return { leaseId: l.leaseId, gen: l.gen, holder: l.holder, lane: { ...l.lane }, target: { ...l.target }, scope: l.scope, mode: l.mode, state: l.state, stale: leaseStale(room, l, ctx), expiresAt: l.expiresAt, ...(note !== undefined ? { note } : {}) };
+            }),
+          });
+          const errs = validateStatusRooms([entry]);
+          if (errs.length) this.#fault('status-invalid', { repoId: room.repoId, n: errs.length, first: String(errs[0]).slice(0, 200) });
+          else out.push(entry);
+        } catch {
+          this.#fault('status-failed', { repoId: room.repoId });
+        }
+      }
+    } catch {
+      this.#fault('status-failed', {});
+    }
+    return out;
+  }
+  #fault(event: string, data: Record<string, unknown>): void {
+    try {
+      this.#o.onFault?.(event, data);
+    } catch {
+      /* a fault report that fails changes nothing */
+    }
+  }
+
+  /**
+   * request.lease.release: the human releases any lease. The request row, then `lease.released{reason:'human'}`, both
+   * stamped with the asking connection. `not-found`: no such lease now (unknown, or already released); nothing is written.
+   */
+  humanRelease(leaseId: string, connId: string): Promise<{ ok: true; holder: string } | { ok: false; why: 'not-found' | 'engine' }> {
+    return this.#enqueue(async (): Promise<{ ok: true; holder: string } | { ok: false; why: 'not-found' | 'engine' }> => {
+      const l = leaseById(this.engine.state, leaseId);
+      const out = this.engine.humanRelease(leaseId);
+      if (!l || !out.answer.ok) return { ok: false, why: 'not-found' };
+      try {
+        await this.#commit([{ kind: 'request.lease.release', payload: { leaseId }, session: l.holder }, ...out.rows], connId);
+      } catch {
+        return { ok: false, why: 'engine' };
+      }
+      return { ok: true, holder: l.holder };
+    }).catch((): { ok: false; why: 'engine' } => ({ ok: false, why: 'engine' }));
+  }
+
+  /**
+   * request.lease.enforce: the human enforces a PATH lease, whoever holds it (the request row, then
+   * `lease.enforced{leaseId, gen, connId}`). A lease that is already enforced answers `changed: false` and writes
+   * nothing. A known RESOURCE lease is the kernel's to enforce, at grant and for an untainted holder in a run mode other
+   * than manual: one that is advisory stays advisory (`changed: false`, nothing written). An unknown resource is
+   * `bad-target` (the engine's `lease.refused` row is written, inside the holder's row budget).
+   */
+  humanEnforce(leaseId: string, connId: string): Promise<{ ok: true; holder: string; gen: number; state: LeaseState; changed: boolean } | { ok: false; why: 'not-found' | 'bad-target' | 'engine' }> {
+    type A = { ok: true; holder: string; gen: number; state: LeaseState; changed: boolean } | { ok: false; why: 'not-found' | 'bad-target' | 'engine' };
+    return this.#enqueue(async (): Promise<A> => {
+      const l = leaseById(this.engine.state, leaseId);
+      if (!l) return { ok: false, why: 'not-found' };
+      const { holder, gen } = l;
+      const resource = 'resource' in l.target;
+      const out = this.engine.enforce(leaseId, connId);
+      if (out.answer.refused === 'bad-target') {
+        let left = Math.max(0, LEASE_REFUSED_ROWS_PER_MINUTE - this.#recent(holder).refused.length);
+        await this.#commit(out.rows.filter((r) => r.kind !== 'lease.refused' || left-- > 0)).catch(() => undefined);
+        return { ok: false, why: 'bad-target' };
+      }
+      if (!out.answer.ok) return { ok: false, why: 'not-found' };
+      // a resource lease is never enforced by a request: it is `enforced` from its grant, or advisory by the holder's taint or run mode
+      if (resource || !out.answer.changed) return { ok: true, holder, gen, state: l.state, changed: false };
+      try {
+        await this.#commit([{ kind: 'request.lease.enforce', payload: { leaseId }, session: holder }, ...out.rows], connId);
+      } catch {
+        return { ok: false, why: 'engine' };
+      }
+      const now = leaseById(this.engine.state, leaseId);
+      return now && now.state === 'enforced' ? { ok: true, holder, gen: now.gen, state: 'enforced', changed: true } : { ok: false, why: 'engine' };
+    }).catch((): A => ({ ok: false, why: 'engine' }));
   }
 }

@@ -123,7 +123,7 @@ interface SharedKernel {
   cleanup: () => void;
 }
 /** `realClock`: the rig's clock is the wall clock (for a test that runs a real session beside it); `advance` then does nothing. */
-export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appendWaitMs?: number; watchDir?: RoomWatchDir } = {}): ServiceRig {
+export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appendWaitMs?: number; watchDir?: RoomWatchDir; onFault?: (event: string, data: Record<string, unknown>) => void } = {}): ServiceRig {
   const t: SharedKernel = o.shared ?? { ...tempHome('gnomon-room-'), signer: SoftwareEd25519Signer.generate('kernel'), clock: { t: T0 } };
   const clock = o.realClock
     ? {
@@ -153,13 +153,14 @@ export function serviceRig(o: { realClock?: boolean; shared?: SharedKernel; appe
         failIn = null;
         throw new Error('append failed (fault injection)');
       }
-      await log.append({ kind, principal: KERNEL, payload, ...(ids.session ? { session: ids.session } : {}) });
+      await log.append({ kind, principal: KERNEL, payload, ...(ids.session ? { session: ids.session } : {}), ...(ids.connId ? { connId: ids.connId } : {}) });
     },
     live: (hsid) => live.get(hsid) ?? liveElse.of?.(hsid) ?? null,
     now: () => clock.t,
     hidden: (hsid) => hidden.has(hsid),
     nameOf: (h) => names.get(h) ?? null,
     ...(o.watchDir ? { watchDir: o.watchDir } : {}),
+    ...(o.onFault ? { onFault: o.onFault } : {}),
     ...(o.appendWaitMs !== undefined ? { appendWaitMs: o.appendWaitMs } : {}),
   });
   const seed: RoomCommit[] = [];

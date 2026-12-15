@@ -47,7 +47,7 @@ components:
       forDevice(deviceId): the dispatcher calls it once, in authPrefs, to put
       prefs{rev, values} in the auth result of a first-party human connection
       (gui or device) that negotiated the hello feature prefs
-      (SERVER_FEATURES advertises it; rooms is not built).
+      (SERVER_FEATURES advertises it).
       lookHint(deviceId) (the launch look hint, spec §11.2 rule 2, G-PRF-05):
       returns only 'day' | 'night' | null and cannot throw; null for auto,
       for nothing stored and for a device that fell out of the fold. The

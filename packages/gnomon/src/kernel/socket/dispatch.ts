@@ -132,7 +132,7 @@ import { SERVER_FEATURES } from './auth.js';
 import { resolveRef } from '../refs/resolve.js';
 import { refuseAppend, type AppendClass } from './log-append.js';
 import type { SessionPort } from '../supervisor/port.js';
-import { CONFIG_PREFS_REQUEST, isModId, MOD_ABI_ID, PREFS_HELLO_FEATURE, RefusedError, type AuthPrefs } from '@a-company/gnomon-contracts';
+import { CONFIG_PREFS_REQUEST, isModId, MOD_ABI_ID, PREFS_HELLO_FEATURE, ROOMS_HELLO_FEATURE, RefusedError, type AuthPrefs } from '@a-company/gnomon-contracts';
 import type { VoiceControl } from '../voice/voice-control.js';
 
 const SESSION_METHODS: readonly string[] = ['session.open', 'session.send', 'session.stop'];
@@ -512,6 +512,15 @@ export interface HumanRequestPort {
     forDevice(deviceId: string): AuthPrefs;
   };
   /**
+   * 8.3:linked-sessions (#repo-room, spec §3.10): request.lease.release{leaseId} and request.lease.enforce{leaseId} from
+   * the human on a gui or device connection ONLY (the asker and its connId are stamped here; no presence). status() is
+   * the human class's status.rooms for THAT human, sent only to a connection that negotiated the hello feature `rooms`.
+   */
+  rooms?: {
+    request(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, kind: 'request.lease.release' | 'request.lease.enforce', payload: unknown): Promise<unknown>;
+    status(principal: string): unknown[];
+  };
+  /**
    * 8.3:linked-sessions (spec §11.3, a consent record): request.voice.liability.ack{textHash} from the human on a gui or
    * device connection ONLY; the kernel writes the request row and voice.liability.ack{principal, textHash, at}.
    * ackFor is status.voice.liabilityAck{at} for THIS human (absent: not acknowledged, or the text changed).
@@ -720,6 +729,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       // 8.2:session-hide (Aegis condition 5): THIS human's hidden sessions only; the GUI's authority after an eviction
       ...(o.requests?.sessionNames?.hiddenFor && cls === 'human' && s.principal ? { sessionsHidden: o.requests.sessionNames.hiddenFor(s.principal) } : {}),
       ...(o.requests?.loops && cls === 'human' ? { loops: o.requests.loops.status() } : {}),
+      // 8.3:linked-sessions (#repo-room): the rooms, for a human on a gui or device connection that negotiated `rooms`
+      ...(o.requests?.rooms && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && s.principal && (s.features ?? []).includes(ROOMS_HELLO_FEATURE) ? { rooms: o.requests.rooms.status(s.principal) } : {}),
       // S4 (#click-approvals): the Touch ID switch, the arming state and whether THIS connection is the app (human only)
       ...(o.requests?.presenceMode && cls === 'human' ? { clickApprovals: o.requests.presenceMode.status({ connId: s.connId, principalClass: cls, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}) }) } : {}),
       // 8.0:rules-view: status.rules to the human class only (rule words and file paths are project detail)
@@ -1157,6 +1168,17 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.prefs.request({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential, ...(s.deviceId ? { deviceId: s.deviceId } : {}) }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // 8.3:linked-sessions (#repo-room): the human releases or enforces a lease (gui/device human connections only;
+      // stamped with this connection's connId; no presence)
+      if ((pa?.kind === 'request.lease.release' || pa?.kind === 'request.lease.enforce') && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.rooms) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.rooms.request({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.kind, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

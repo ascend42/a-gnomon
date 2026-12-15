@@ -816,11 +816,12 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.voice.liability.ack' || kind === 'request.session.outside' || kind === 'request.session.reset' || kind === 'request.session.back' || kind === 'request.mcp.outside' || kind === 'request.presence.mode' || kind === 'request.file.marks' || kind === 'request.file.review' || kind === 'request.paradigm.review')) {
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.lease.release' || kind === 'request.lease.enforce' || kind === 'request.voice.liability.ack' || kind === 'request.session.outside' || kind === 'request.session.reset' || kind === 'request.session.back' || kind === 'request.mcp.outside' || kind === 'request.presence.mode' || kind === 'request.file.marks' || kind === 'request.file.review' || kind === 'request.paradigm.review')) {
           // 8.2.4 (#file-review): the marks list and the two review confirms are served for the human's own device too
           // 8.2:click (#click-approvals): request.presence.mode is served for the human too
           // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           // 8.3:linked-sessions: request.voice.liability.ack (a consent record) is served for the human's own device too
+          // 8.3:linked-sessions slice 12 (#repo-room): request.lease.release and request.lease.enforce are served for the human's own device too
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
           // 8.0:loops (#loop-registry, #loop-runner): served for the human's own device; a bad payload is BAD_REQUEST and appends nothing

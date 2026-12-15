@@ -340,7 +340,6 @@ describe('#config-prefs at the dispatcher (G-PRF-02, the auth result)', () => {
     const old = await r.connect({ kind: 'human', credential: 'gui', deviceId: DEV_A, features: ['journal.cursor'] });
     expect(old.auth).toEqual({ guiToken: 'g', principal: HUMAN, connId: old.connId });
     expect(SERVER_FEATURES).toContain('prefs');
-    expect(SERVER_FEATURES).not.toContain('rooms');
   });
 
   it('reconnecting does not reset the rate cap: it is the device\'s', async () => {
