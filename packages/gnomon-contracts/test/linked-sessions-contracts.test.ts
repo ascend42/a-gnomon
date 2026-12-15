@@ -35,6 +35,10 @@ import {
   LOOP_LAND_WAIT_REASONS,
   MOD_ABI_ID,
   PREFS_LAYOUT_MAX_BYTES,
+  PREF_LAYOUT_KEYS,
+  PREF_LAYOUT_NAME_MAX,
+  PREF_LAYOUT_PANES,
+  PREF_LAYOUT_WORKSHOP_PLACES,
   PREFS_MAX_BYTES,
   PREF_KEYS,
   PREF_VALIDATORS,
@@ -98,9 +102,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.3:linked-sessions: the one contract move', () => {
-  it('pins: clientApiId is sha256:2dfcc8d4…; kitId and modAbiId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:37512d4b…; kitId and modAbiId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.3:linked-sessions');
-    expect(CLIENT_API_ID).toBe('sha256:2dfcc8d41c0baaa7dee86b3c866638d35efe0687a8d7f617b8ceda7a3a5ef777');
+    expect(CLIENT_API_ID).toBe('sha256:37512d4bffcde2ddd62d938abccc52260a5a6b9dc2573b7da60ef4088719d262');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -346,7 +350,11 @@ describe('8.3:linked-sessions: #repo-room rows', () => {
     }
     ok('lease.taken', { ...t, target: { resource: 'my-thing' }, state: 'advisory' });
     bad('lease.taken', { ...t, target: { resource: 'my-thing' }, state: 'enforced' });
-    ok('lease.taken', { ...t, state: 'enforced' }); // a path the human enforced is a lease.enforced row; the fold's state may be re-stated
+    // a path lease is never TAKEN enforced, whatever its depth: only a later lease.enforced{connId} row enforces one
+    ok('lease.taken', { ...t, state: 'advisory' });
+    bad('lease.taken', { ...t, state: 'enforced' });
+    bad('lease.taken', { ...t, target: { path: 'README.md' }, state: 'enforced' });
+    ok('lease.taken', { ...t, target: { resource: 'git' }, scope: 'lane', state: 'enforced' }); // a known resource is enforced at grant
     bad('lease.taken', { ...t, scope: 'repo' }); // a path lease has lane scope
     bad('lease.taken', { ...t, state: 'held' });
     bad('lease.taken', { ...t, mode: 'write' });
@@ -464,10 +472,11 @@ describe('8.3:linked-sessions: status.rooms', () => {
 });
 
 describe('8.3:linked-sessions: #config-prefs', () => {
+  const LAYOUT = { name: 'desk', visible: { sessions: true, transcript: true, stack: true, workshop: false }, stackWide: false, workshop: 'footer' };
   const prefs = {
     theme: 'night',
     motion: 'reduced',
-    layout: { name: 'desk', visible: { sessions: true, transcript: true, stack: true, workshop: false }, stackWide: false, workshop: 'footer' },
+    layout: LAYOUT,
     pastOpen: true,
     groupsCollapsed: [H('1'), H('2')],
     pinnedLocations: [H('3')],
@@ -492,6 +501,26 @@ describe('8.3:linked-sessions: #config-prefs', () => {
     expect(CLIENT_API_DESCRIPTOR.prefs.selectionOnly).toEqual(['dictationDelayMs', 'voicePreset', 'voiceCapture']);
     expect(RESERVED_HELLO_FEATURES).toContain('prefs');
   });
+  it('layout is the closed Layout shape: {name, visible:{sessions, transcript, stack, workshop}, stackWide, workshop}', () => {
+    // The shape is the GUI's Layout (packages/gnomon-gui/src/core/commands.ts: Layout, PANES, WORKSHOP_PLACES), written
+    // out again here because contracts never imports the GUI package. NOTE for slice 6 (#config-prefs, GUI): add the
+    // parity test there, asserting PANES equals PREF_LAYOUT_PANES, WORKSHOP_PLACES equals PREF_LAYOUT_WORKSHOP_PLACES
+    // and that every PRESETS entry and serializeLayout output passes PREF_VALIDATORS.layout.
+    expect([...PREF_LAYOUT_KEYS]).toEqual(['name', 'visible', 'stackWide', 'workshop']);
+    expect([...PREF_LAYOUT_PANES]).toEqual(['sessions', 'transcript', 'stack', 'workshop']);
+    expect([...PREF_LAYOUT_WORKSHOP_PLACES]).toEqual(['footer', 'right', 'left']);
+    expect(PREF_LAYOUT_NAME_MAX).toBe(40);
+    expect(CLIENT_API_DESCRIPTOR.prefs.values.layout).toEqual({
+      keys: ['name', 'visible', 'stackWide', 'workshop'],
+      nameMax: 40,
+      visibleKeys: ['sessions', 'transcript', 'stack', 'workshop'],
+      workshopPlaces: ['footer', 'right', 'left'],
+      maxBytes: 2048,
+    });
+    for (const workshop of PREF_LAYOUT_WORKSHOP_PLACES) expect(validatePrefs({ layout: { ...LAYOUT, workshop } })).toEqual([]);
+    for (const name of ['desk', 'focus', 'decide', 'custom', 'my layout', 'n'.repeat(40)]) expect(validatePrefs({ layout: { ...LAYOUT, name } })).toEqual([]);
+    expect(validatePrefs({ layout: { ...LAYOUT, visible: { sessions: false, transcript: true, stack: false, workshop: false }, stackWide: true } })).toEqual([]);
+  });
   it('an unknown key and a value outside its closed set are refused', () => {
     const no = (v: unknown) => expect(validatePrefs(v).length).toBeGreaterThan(0);
     no(null);
@@ -501,7 +530,23 @@ describe('8.3:linked-sessions: #config-prefs', () => {
     const out: Record<string, unknown[]> = {
       theme: ['dark', 'Day', 1, null],
       motion: ['reduce', 'system', true],
-      layout: ['desk', [], null, { big: 'x'.repeat(PREFS_LAYOUT_MAX_BYTES) }, { n: Number.NaN }],
+      layout: [
+        'desk',
+        [],
+        null,
+        {},
+        { ...LAYOUT, extra: 1 },
+        { ...LAYOUT, visible: { ...LAYOUT.visible, shuttle: true } },
+        { ...LAYOUT, visible: { sessions: true, transcript: true, stack: true } },
+        { ...LAYOUT, visible: { ...LAYOUT.visible, stack: 'yes' } },
+        { ...LAYOUT, stackWide: 0 },
+        { ...LAYOUT, workshop: 'top' },
+        { ...LAYOUT, name: '' },
+        { ...LAYOUT, name: 'n'.repeat(41) },
+        { ...LAYOUT, name: 'de\u202esk' },
+        { ...LAYOUT, name: 'de\nsk' },
+        { name: 'desk', visible: LAYOUT.visible, stackWide: false },
+      ],
       pastOpen: ['1', 1, null],
       groupsCollapsed: [[`/Users/x/repo`], ['a'.repeat(64)], [H('1'), H('1')], Array.from({ length: 65 }, (_x, i) => `sha256:${i.toString(16).padStart(64, '0')}`), H('1')],
       pinnedLocations: [['~/repo'], [7]],
@@ -528,9 +573,10 @@ describe('8.3:linked-sessions: #config-prefs', () => {
     expect(utf8(canonicalJson(over)).length).toBeGreaterThan(PREFS_MAX_BYTES);
     expect(validatePrefs(under)).toEqual([]);
     expect(validatePrefs(over).length).toBeGreaterThan(0);
-    const layout = (n: number) => ({ layout: { pad: 'x'.repeat(n) } });
-    expect(validatePrefs(layout(PREFS_LAYOUT_MAX_BYTES - 10))).toEqual([]);
-    expect(validatePrefs(layout(PREFS_LAYOUT_MAX_BYTES - 9)).length).toBeGreaterThan(0);
+    // the closed layout is far under its own cap: the largest one (a 40 code point name of 4-byte characters)
+    const widest = { ...LAYOUT, name: '\u{1F600}'.repeat(40), workshop: 'footer' };
+    expect(validatePrefs({ layout: widest })).toEqual([]);
+    expect(utf8(canonicalJson(widest)).length).toBeLessThanOrEqual(PREFS_LAYOUT_MAX_BYTES);
   });
   it('config.prefs{principal, deviceId, connId, rev, prefs}: closed, kernel-owned, the whole object in every row', () => {
     const row = { principal: PRINCIPAL, deviceId: DEVICE, connId: CONN, rev: 1, prefs };

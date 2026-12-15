@@ -171,7 +171,7 @@ describe('#messaging-closure: the request answer and its rows', () => {
     const state = newMessagingState();
     state.seen.add(ID);
     const req = (o: Partial<MessagingRequest> = {}): MessagingRequest => ({
-      hsid: HSID, toolName: 'SendMessage', input: good(), inputHash: 'sha256:00', turn: 1, state, loop: null,
+      hsid: HSID, toolName: 'SendMessage', input: good(), inputHash: 'sha256:00', turn: 1, turnOutstanding: true, state, loop: null,
       auto: async (row) => void autos.push(row),
       log: async (kind, payload) => void rows.push({ kind, payload }),
       admits: () => true, // (the real contract check admits these too: see the writer test below)
@@ -185,6 +185,18 @@ describe('#messaging-closure: the request answer and its rows', () => {
     expect(await answerMessagingRequest(r.req())).toEqual({ answer: 'allow', why: 'subagent-message' });
     expect(r.autos).toEqual([{ hsid: HSID, tool: 'SendMessage', inputHash: 'sha256:00', modeRef: 'subagent-message' }]);
     expect(r.rows).toEqual([]);
+  });
+
+  it('the turn rule: the same send with no kernel-sent turn outstanding is denied with the fixed line and the anomaly row', async () => {
+    const r = rig();
+    expect(await answerMessagingRequest(r.req({ turnOutstanding: false }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_DENY_LINE });
+    expect(r.autos).toEqual([]);
+    // recipientKind as it arrived (agent): the request was well formed, only the turn was missing
+    expect(r.rows).toEqual([{ kind: 'session.anomaly', payload: { hsid: HSID, why: 'messaging-refused', toHash: toHashOf(good()), recipientKind: 'agent' } }]);
+    // with a turn outstanding the same request passes
+    expect(await answerMessagingRequest(r.req({ turn: 2, turnOutstanding: true }))).toEqual({ answer: 'allow', why: 'subagent-message' });
+    expect(r.autos).toHaveLength(1);
+    expect(r.rows).toHaveLength(1);
   });
 
   it('no row, no allow: a missing or failing approval surface denies', async () => {
@@ -310,7 +322,10 @@ describe('#messaging-closure: the detector names and the init check (G-MSG-01)',
     expect(unknownInitTools([])).toEqual([]);
     expect(unknownInitTools([...PINNED_INIT_TOOLS, 'TeleportSession'])).toEqual(['TeleportSession']);
     expect(unknownInitTools(['Bash', 'mcp__x__y', 'mcp__gnomon__gnomon_room', 'mcp__'])).toEqual([]);
-    expect(unknownInitTools(['NewOne', 'Bash', 'NewOne', 'ListAgents', 'bash'])).toEqual(['NewOne', 'ListAgents', 'bash']);
+    // a denied messaging tool is messagingOpenAtInit's finding (one messaging-open row), never also an unknown tool
+    expect(unknownInitTools(['NewOne', 'Bash', 'NewOne', 'ListAgents', 'bash'])).toEqual(['NewOne', 'bash']);
+    for (const t of MESSAGING_DENY_TOOLS) expect(unknownInitTools([t])).toEqual([]);
+    expect(messagingOpenAtInit(['Bash', 'ListAgents'])).toBe(true);
     // win32 lists PowerShell and no Bash: neither form is unknown
     expect(unknownInitTools(PINNED_INIT_TOOLS.map((t) => (t === 'Bash' ? 'PowerShell' : t)))).toEqual([]);
   });

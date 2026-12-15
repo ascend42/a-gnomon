@@ -15,7 +15,9 @@
  *               `Agent` or `Task` (never an error or a rejected call), capped at MESSAGING_AGENT_ID_CAP per session. Past
  *               the cap a new id is not recorded, so its send is denied (fail closed).
  *   request     answerMessagingRequest(...): the supervisor's ONE call in the permission path, after its held denies.
- *               `ListAgents` is always denied. A pass is behind the loop clamp (loopClampAllows('subagent-message'))
+ *               `ListAgents` is always denied. A `SendMessage` is also denied when the session has no kernel-sent turn
+ *               outstanding (turnOutstanding: a background Agent's completion is a turn the kernel did not send, and a
+ *               send passed inside it would be repeatable by the model). A pass is behind the loop clamp (loopClampAllows('subagent-message'))
  *               and writes approval.auto{modeRef:'subagent-message'} BEFORE the allow (no row ⇒ deny). A refusal by
  *               the rule writes at most one session.anomaly{why:'messaging-refused', toHash, recipientKind} per turn;
  *               the `to` text is never logged, and recipientKind is a closed value, never the input's own text.
@@ -179,6 +181,8 @@ export function unknownInitTools(tools: unknown): string[] {
     if (typeof t === 'string' && t.startsWith(MCP_TOOL_PREFIX)) continue;
     const name = typeof t === 'string' && INIT_TOOL_NAME_PATTERN.test(t) ? t : INIT_TOOL_MALFORMED;
     if (name !== INIT_TOOL_MALFORMED && (PINNED_INIT_TOOLS.includes(name) || INIT_TOOL_ALTERNATES.includes(name))) continue;
+    // a denied messaging tool in the list is messagingOpenAtInit's finding (one messaging-open row and a stop), not an unknown
+    if ((MESSAGING_DENY_TOOLS as readonly string[]).includes(name)) continue;
     if (!out.includes(name)) out.push(name);
   }
   return out;
@@ -293,6 +297,12 @@ export interface MessagingRequest {
   inputHash: string;
   /** the session's turn counter (one refusal anomaly per value) */
   turn: number;
+  /**
+   * Does the session have a kernel-sent turn outstanding right now (the supervisor's turn permits)? A SendMessage
+   * outside one is denied: a background Agent's completion gives Claude Code a turn the kernel did not send, and a
+   * passed send inside it would let the model keep such turns going with no human turn behind them.
+   */
+  turnOutstanding: boolean;
   state: MessagingState;
   /** the session's loop origin, when it is a loop session (^loop-origin-clamp) */
   loop: { trustCard?: string } | null;
@@ -310,7 +320,8 @@ export type MessagingAnswer = { answer: 'allow'; why: typeof MESSAGING_MODE_REF 
  * writes the allow or the deny line; it raises no card and offers no Always.
  */
 export async function answerMessagingRequest(r: MessagingRequest): Promise<MessagingAnswer> {
-  const d: MessagingDecision = r.toolName === SEND_MESSAGE_TOOL ? messagingDecision(r.input, r.state.seen) : { pass: false, line: MESSAGING_DENY_LINE };
+  // the turn rule: a subagent is messaged only inside a turn the human (or the kernel on the human's behalf) started
+  const d: MessagingDecision = r.toolName === SEND_MESSAGE_TOOL && r.turnOutstanding ? messagingDecision(r.input, r.state.seen) : { pass: false, line: MESSAGING_DENY_LINE };
   if (!d.pass) {
     if (r.state.anomalyTurn !== r.turn) {
       r.state.anomalyTurn = r.turn;

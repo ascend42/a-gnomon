@@ -337,6 +337,38 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     expect(r.kinds('approval.suspect')).toEqual([]);
   }, 30_000);
 
+  it('#messaging-closure (G-MSG-02, the turn rule): a SendMessage to a seen agent id that arrives after the turn\'s result is denied with the fixed line and no card', async () => {
+    const r = rig();
+    const id = 'aa652a20d4c6e8b18';
+    const launch = `Async agent launched successfully.\nagentId: ${id} (internal ID - do not mention to user.)\nThe agent is working in the background.`;
+    const input = { content: 'go on', message: 'go on', recipient: id, recipient_kind: 'agent', summary: 'continue the work', to: id, type: 'message' };
+    const s = await r.open(
+      [
+        { line: { type: 'assistant', message: { id: 'm_a', content: [{ type: 'tool_use', id: 'toolu_agent_1', name: 'Agent', input: { prompt: 'work', run_in_background: true } }] } } },
+        { line: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent_1', content: [{ type: 'text', text: launch }] }] } } },
+      ],
+      {
+        // written AFTER the turn's result: the background agent finished and Claude Code took a turn the kernel did not send
+        afterResult: [
+          { type: 'assistant', message: { id: 'm_late', content: [{ type: 'tool_use', id: 'toolu_msg_late', name: 'SendMessage', input }] } },
+          { type: 'control_request', request_id: 'req-msg-late', request: { subtype: 'can_use_tool', tool_name: 'SendMessage', display_name: 'SendMessage', input, tool_use_id: 'toolu_msg_late' } },
+        ],
+      },
+    );
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-msg-late'))).toBe(true);
+    expect(r.answers().find((a) => a.id === 'req-msg-late')).toMatchObject({ behavior: 'deny', message: MESSAGING_DENY_LINE });
+    // the turn's result came first: no kernel-sent turn was outstanding when the request arrived
+    expect(r.idx('turn.result')).toBeGreaterThanOrEqual(0);
+    expect(r.idx('turn.result')).toBeLessThan(r.idx('session.inject', (p) => p.requestId === 'req-msg-late'));
+    expect(r.kinds('approval.auto')).toEqual([]);
+    expect(r.kinds('approval.request')).toEqual([]);
+    expect(r.broker.cards()).toEqual([]);
+    expect(r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-refused').map((x) => x.payload)).toEqual([
+      { hsid: s.hsid, why: 'messaging-refused', toHash: `sha256:${createHash('sha256').update(id).digest('hex')}`, recipientKind: 'agent' },
+    ]);
+    expect(trace(w).some((t) => t.t === 'tool-ran' && t.tool === 'SendMessage')).toBe(false);
+  }, 30_000);
+
   it('#messaging-closure: a SendMessage or ListAgents that runs with no can_use_tool request is approval.suspect{ungated-tool-use}', async () => {
     const r = rig();
     await r.open([

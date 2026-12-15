@@ -24,8 +24,25 @@ import { isInstallPath } from './event.js';
 export const PREFS_HELLO_FEATURE = 'prefs' as const;
 /** The whole object's cap: bytes of its canonical JSON (UTF-8). */
 export const PREFS_MAX_BYTES = 8192;
-/** `layout`'s own cap: bytes of its canonical JSON (UTF-8). */
+/** `layout`'s own cap: bytes of its canonical JSON (UTF-8). The closed shape below is always well under it. */
 export const PREFS_LAYOUT_MAX_BYTES = 2048;
+/**
+ * `layout` is the GUI's closed Layout shape (pane and Workshop placement): {name, visible:{sessions, transcript,
+ * stack, workshop}, stackWide, workshop}. The shape, the pane list and the Workshop places are the same as
+ * packages/gnomon-gui/src/core/commands.ts (interface Layout, PANES, WORKSHOP_PLACES); they are written out again here
+ * because this package never imports the GUI package. A change there needs the same change here (a clientApiId move).
+ */
+export const PREF_LAYOUT_KEYS = ['name', 'visible', 'stackWide', 'workshop'] as const;
+export const PREF_LAYOUT_PANES = ['sessions', 'transcript', 'stack', 'workshop'] as const;
+export const PREF_LAYOUT_WORKSHOP_PLACES = ['footer', 'right', 'left'] as const;
+/** A layout's name: plain single-line display text of 1..40 code points, no control or format character. */
+export const PREF_LAYOUT_NAME_MAX = 40;
+export interface PrefLayout {
+  name: string;
+  visible: Record<(typeof PREF_LAYOUT_PANES)[number], boolean>;
+  stackWide: boolean;
+  workshop: (typeof PREF_LAYOUT_WORKSHOP_PLACES)[number];
+}
 /** The most entries of groupsCollapsed, pinnedLocations and modelByFolder. */
 export const PREFS_LIST_MAX = 64;
 /** The most request.config.prefs writes one connection makes per minute. */
@@ -49,8 +66,8 @@ export const PREF_SELECTION_ONLY_KEYS = ['dictationDelayMs', 'voicePreset', 'voi
 export interface Prefs {
   theme?: (typeof PREF_THEMES)[number];
   motion?: (typeof PREF_MOTIONS)[number];
-  /** the GUI's Layout (pane and Workshop placement); opaque to the kernel */
-  layout?: Record<string, unknown>;
+  /** the GUI's Layout (pane and Workshop placement), closed */
+  layout?: PrefLayout;
   pastOpen?: boolean;
   /** location hashes (the repoId format), never paths */
   groupsCollapsed?: string[];
@@ -67,14 +84,19 @@ export interface Prefs {
 
 const bytesOf = (v: unknown): number => utf8(canonicalJson(v)).length;
 
-/** True when `v` is plain JSON (null, booleans, finite numbers, strings, arrays and plain objects), at most `depth` deep. */
-function isJson(v: unknown, depth: number): boolean {
-  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
-  if (typeof v === 'number') return Number.isFinite(v);
-  if (depth <= 0) return false;
-  if (Array.isArray(v)) return v.every((x) => isJson(x, depth - 1));
-  if (isPlainObject(v)) return Object.values(v).every((x) => isJson(x, depth - 1));
-  return false;
+const LAYOUT_NAME_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+const sameKeys = (o: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+function layoutProblem(v: unknown): string | null {
+  if (!isPlainObject(v) || !sameKeys(v, PREF_LAYOUT_KEYS)) return `must be an object with exactly ${PREF_LAYOUT_KEYS.join(', ')}`;
+  const name = v.name;
+  if (typeof name !== 'string' || name.length === 0 || name.length > PREF_LAYOUT_NAME_MAX * 2 || [...name].length > PREF_LAYOUT_NAME_MAX || LAYOUT_NAME_UNSAFE.test(name)) {
+    return `name must be plain text of 1..${PREF_LAYOUT_NAME_MAX} characters, no control or format character`;
+  }
+  const visible = v.visible;
+  if (!isPlainObject(visible) || !sameKeys(visible, PREF_LAYOUT_PANES) || !PREF_LAYOUT_PANES.every((p) => typeof visible[p] === 'boolean')) return `visible must be a boolean for exactly ${PREF_LAYOUT_PANES.join(', ')}`;
+  if (typeof v.stackWide !== 'boolean') return 'stackWide must be a boolean';
+  if (!(PREF_LAYOUT_WORKSHOP_PLACES as readonly unknown[]).includes(v.workshop)) return `workshop must be one of ${PREF_LAYOUT_WORKSHOP_PLACES.join('|')}`;
+  return bytesOf(v) <= PREFS_LAYOUT_MAX_BYTES ? null : `is at most ${PREFS_LAYOUT_MAX_BYTES} bytes of canonical JSON`;
 }
 
 function hashListProblem(v: unknown): string | null {
@@ -89,13 +111,7 @@ function hashListProblem(v: unknown): string | null {
 export const PREF_VALIDATORS: Readonly<Record<PrefKey, (v: unknown) => string | null>> = Object.freeze({
   theme: (v) => ((PREF_THEMES as readonly unknown[]).includes(v) ? null : `must be one of ${PREF_THEMES.join('|')}`),
   motion: (v) => ((PREF_MOTIONS as readonly unknown[]).includes(v) ? null : `must be one of ${PREF_MOTIONS.join('|')}`),
-  // TODO(#config-prefs): the closed Layout shape lives only in packages/gnomon-gui/src/core/commands.ts (interface
-  // Layout, parseLayout); contracts never imports the GUI package. Until that shape moves here, `layout` is an opaque
-  // JSON object capped at PREFS_LAYOUT_MAX_BYTES, and the page re-parses it with parseLayout before it uses it.
-  layout: (v) => {
-    if (!isPlainObject(v) || !isJson(v, 8)) return 'must be a JSON object';
-    return bytesOf(v) <= PREFS_LAYOUT_MAX_BYTES ? null : `is at most ${PREFS_LAYOUT_MAX_BYTES} bytes of canonical JSON`;
-  },
+  layout: layoutProblem,
   pastOpen: (v) => (typeof v === 'boolean' ? null : 'must be a boolean'),
   groupsCollapsed: hashListProblem,
   pinnedLocations: hashListProblem,
@@ -231,7 +247,7 @@ export const PREFS_DESCRIPTOR = Object.freeze({
   values: {
     theme: [...PREF_THEMES],
     motion: [...PREF_MOTIONS],
-    layout: { type: 'object', maxBytes: PREFS_LAYOUT_MAX_BYTES },
+    layout: { keys: [...PREF_LAYOUT_KEYS], nameMax: PREF_LAYOUT_NAME_MAX, visibleKeys: [...PREF_LAYOUT_PANES], workshopPlaces: [...PREF_LAYOUT_WORKSHOP_PLACES], maxBytes: PREFS_LAYOUT_MAX_BYTES },
     pastOpen: 'boolean',
     groupsCollapsed: { type: 'location-hashes', max: PREFS_LIST_MAX, pattern: SHA256_TAGGED.source },
     pinnedLocations: { type: 'location-hashes', max: PREFS_LIST_MAX, pattern: SHA256_TAGGED.source },

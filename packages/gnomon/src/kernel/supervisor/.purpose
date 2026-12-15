@@ -1477,6 +1477,14 @@ components:
       'name') and test/messaging-closure-claude.probe.test.ts
       (GNOMON_REAL_CLAUDE=1: a real session under the real supervisor, the
       subagent send allowed with its approval.auto row, a peer name denied).
+      The turn rule (Aegis slice 4 review): answerMessagingRequest also denies
+      a SendMessage when the session has no kernel-sent turn outstanding
+      (turnOutstanding, the supervisor's turn permits, passed from the one call
+      site): a background Agent's completion is a turn the kernel did not send,
+      and a send passed inside it would be repeatable by the model; the deny is
+      the fixed line and the messaging-refused row. unknownInitTools skips
+      MESSAGING_DENY_TOOLS, so an init naming ListAgents writes ONE row
+      (messaging-open), not two.
       Aegis slice 2 review: an init with NO tool list also stops the session
       (fail closed), and the seen-agent-id set is model-writable (a foreground
       subagent can print an agentId line), so recipient_kind is the SOLE gate

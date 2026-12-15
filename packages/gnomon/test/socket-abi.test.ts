@@ -841,10 +841,8 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
           expect(e, kind).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
           expect((await s.conn.call('log.append', { kind })) as { error: { data: { data: Res } } }).toMatchObject({ error: { data: { data: { needs: 'first-party human-class connection' } } } });
         } else if (cls === 'voice' && kind === 'request.voice.arm') expect(e, kind).toMatchObject({ c: 'ENGINE', reason: 'not-implemented', milestone: 'voice V7' });
-        // 8.3:linked-sessions: voice.liability.ack is the one kernel-owned kind in the voice namespace. The voice principal's
-        // voice.* appends are answered by the voice port's closed list before the ownership gate, so its refusal is
-        // FORBIDDEN{ungranted}: still refused, for every class (the other three get kernel-owned below)
-        else if (cls === 'voice' && kind === 'voice.liability.ack') expect(e, `${cls} ${kind}`).toMatchObject({ code: -32002, c: 'FORBIDDEN', reason: 'ungranted' });
+        // (8.3:linked-sessions: voice.liability.ack, the one kernel-owned kind in the voice namespace, is kernel-owned for the
+        // voice principal too: dispatch applies ownership before the voice port's own append list)
         else expect(e, `${cls} ${kind}`).toMatchObject({ code: -32002, c: 'FORBIDDEN', reason: 'kernel-owned' });
       }
       await s.conn.close();

@@ -27,9 +27,9 @@ const HSID = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
 const H = (c: string) => `sha256:${c.repeat(64)}`;
 
 describe('8.2.5:auto-work: the one contract move', () => {
-  it('pins: clientApiId is sha256:2dfcc8d4…; kitId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:37512d4b…; kitId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.2.5:auto-work');
-    expect(CLIENT_API_ID).toBe('sha256:2dfcc8d41c0baaa7dee86b3c866638d35efe0687a8d7f617b8ceda7a3a5ef777');
+    expect(CLIENT_API_ID).toBe('sha256:37512d4bffcde2ddd62d938abccc52260a5a6b9dc2573b7da60ef4088719d262');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });

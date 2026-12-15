@@ -3494,7 +3494,7 @@ export class SessionSupervisor {
     // line; never a card, never an Always rule
     if (isMessagingTool(ev.toolName)) {
       const b0 = this.#o.broker;
-      const m = await answerMessagingRequest({ hsid: s.hsid, toolName: ev.toolName, input: ev.input, inputHash: inputHash(ev.input), turn: s.turns, state: s.messaging, loop: s.loopOrigin ?? null, auto: b0 && typeof b0.auto === 'function' ? (row) => b0.auto!(row) : null, log: this.#o.log });
+      const m = await answerMessagingRequest({ hsid: s.hsid, toolName: ev.toolName, input: ev.input, inputHash: inputHash(ev.input), turn: s.turns, turnOutstanding: s.state === 'running' && s.turnPermits.length > 0, state: s.messaging, loop: s.loopOrigin ?? null, auto: b0 && typeof b0.auto === 'function' ? (row) => b0.auto!(row) : null, log: this.#o.log });
       await this.#write(s, m.answer === 'allow' ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, m.line), { answer: m.answer, requestId, why: m.why });
       return;
     }

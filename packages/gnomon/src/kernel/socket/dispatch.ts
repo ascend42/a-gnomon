@@ -116,6 +116,7 @@ import {
   HUMAN_DEVICE_VERB_NAMES,
   canonicalJson,
   hex,
+  kindOwner,
   sanitizeDisplayText,
   sha256,
   type Access,
@@ -1339,7 +1340,9 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
           throw asRpcRefusal(err);
         }
       }
-      if (o.voice && cls === 'voice' && vkind.startsWith('voice.') && s.principal) {
+      // ownership first: a kernel-owned kind in the voice namespace (voice.liability.ack, a consent record) never reaches
+      // the voice port; it falls through to refuseAppend's FORBIDDEN{kernel-owned} like every other kernel kind
+      if (o.voice && cls === 'voice' && vkind.startsWith('voice.') && kindOwner(vkind) === 'userland' && s.principal) {
         try {
           return await o.voice.voiceAppend({ connId: s.connId, principal: s.principal }, frame.params);
         } catch (err) {

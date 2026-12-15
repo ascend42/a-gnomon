@@ -255,6 +255,9 @@ export function checkRoomKindPayload(c: Checker, kind: string, v: Record<string,
         const t = v.target;
         // a path lease covers its lane; a resource the kernel knows has the scope the spec gives it
         if ('path' in t && v.scope === 'repo') c.fail('scope', 'a path lease has lane scope');
+        // a path lease is never TAKEN enforced: only the human's request.lease.enforce enforces one, as a later
+        // lease.enforced{connId} row
+        if ('path' in t && v.state === 'enforced') c.fail('state', 'a path lease is taken advisory');
         if (typeof t.resource === 'string') {
           const known = (LEASE_KNOWN_RESOURCES.lane as readonly string[]).includes(t.resource) ? 'lane' : (LEASE_KNOWN_RESOURCES.repo as readonly string[]).includes(t.resource) ? 'repo' : null;
           if (known !== null && (v.scope === 'lane' || v.scope === 'repo') && v.scope !== known) c.fail('scope', `${t.resource} has ${known} scope`);

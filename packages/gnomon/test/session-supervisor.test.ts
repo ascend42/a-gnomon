@@ -591,14 +591,9 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === bad.hsid))).toBe(true);
     expect(r.kinds('session.exited').map((x) => x.payload.hsid)).toEqual([bad.hsid]);
     expect(r.kinds('session.exited')[0]!.payload.reason).toBe('messaging-open');
-    // the rows are written now that gnomon-contracts admits the reasons (8.3:linked-sessions). The stop writes ONE
-    // messaging-open row, naming only the reason. ListAgents is also a built-in outside the pinned list, so the same
-    // init's pin check writes its own init-tool-unknown row first; the session that only listed SendMessage wrote none.
-    expect(r.kinds('session.anomaly').map((x) => x.payload)).toEqual([
-      { hsid: bad.hsid, why: 'init-tool-unknown', tool: 'ListAgents' },
-      { hsid: bad.hsid, why: 'messaging-open' },
-    ]);
-    expect(r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-open')).toHaveLength(1);
+    // exactly ONE row, naming only the reason: a denied messaging tool in the list is not also an unknown init tool,
+    // and the session that only listed SendMessage wrote none
+    expect(r.kinds('session.anomaly').map((x) => x.payload)).toEqual([{ hsid: bad.hsid, why: 'messaging-open' }]);
     // an init with NO tool list proves nothing, so it stops the session too (fail closed)
     setMode(w, { initTools: null });
     const blind = await open(r.sup);
