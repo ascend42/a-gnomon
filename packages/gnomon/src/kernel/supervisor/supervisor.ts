@@ -106,7 +106,7 @@ import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUA
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
@@ -167,6 +167,7 @@ import type { PrincipalKind, RunMode, SessionAnomalyReason, TaintCause, VoiceSen
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
+import { answerMessagingRequest, isMessagingTool, messagingOpenAtInit, MESSAGING_OPEN_WHY, newMessagingState, noteAgentResult, ungatedDetectorCovers, writeMessagingAnomaly, type MessagingState } from './messaging-closure.js';
 import { guidanceHashOf } from '../voice/table-talk.js';
 import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
@@ -654,6 +655,8 @@ interface Session {
   /** Aegis 8.2.4 M2: unresolved web tool_use ids (never evicted by the toolNames FIFO; dropped past WEB_USE_CAP ⇒ taint) */
   webUses: Map<string, string>;
   requested: Set<string>;
+  /** #messaging-closure: the agent ids read from this session's own Agent/Task results, and its refusal-anomaly turn */
+  messaging: MessagingState;
   /** item 3: ExitPlanMode tool_use input.plan by tool_use id (bounded TOOL_ID_CAP) and the last plan-file Write content (display only) */
   planUses: Map<string, string>;
   lastPlanFile: string | null;
@@ -1747,7 +1750,7 @@ export class SessionSupervisor {
       const spawnRec: SpawnRecord | null = marker && c.pid !== undefined ? { claudePid: c.pid, pgid: c.pid, startedAtMs, markerPath: marker.markerPath, controlPath: marker.controlPath } : null;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), messaging: newMessagingState(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
         netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash, launchExtras: extras, refusedHosts } : {}),
@@ -2046,6 +2049,11 @@ export class SessionSupervisor {
           await this.#o.log('billing.api.refused', { hsid: s.hsid, where: ['init.apiKeySource'], keys: [ev.apiKeySource] }, { session: s.hsid });
           await this.#stopSession(s, 'api-key-source');
         }
+        // #messaging-closure: at EVERY init, a tool list naming ListAgents (or no tool list at all) stops the session
+        if (s.state === 'running' && messagingOpenAtInit(ev.tools)) {
+          await writeMessagingAnomaly(this.#o.log, s.hsid, { why: MESSAGING_OPEN_WHY });
+          await this.#stopSession(s, MESSAGING_OPEN_WHY);
+        }
         return;
       case 'partial':
         if (ev.parentToolUseId === null) this.#replyEdge(s, ev.type, ev.stopReason);
@@ -2166,6 +2174,7 @@ export class SessionSupervisor {
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
           const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
           s.webUses.delete(r.toolUseId);
+          noteAgentResult(s.messaging, tool, r); // #messaging-closure: the agent ids of this session's own Agent/Task results
           if (resultTaints(tool, r.decision)) {
             await this.#intakeOfTool(s, tool!, r.toolUseId);
             continue;
@@ -2205,7 +2214,7 @@ export class SessionSupervisor {
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
           const tool = s.toolNames.get(r.toolUseId);
-          if (!tool || !(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || s.requested.has(r.toolUseId)) continue;
+          if (!tool || !ungatedDetectorCovers(tool) || s.requested.has(r.toolUseId)) continue; // #messaging-closure: names SendMessage and ListAgents
           if (r.decision === 'accept' || (r.decision === null && !r.isError)) {
             await this.#o.broker?.suspect?.('ungated-tool-use', { hsid: s.hsid, tool, toolUseId: r.toolUseId, decision: r.decision }, s.hsid).catch(() => undefined);
           }
@@ -3476,6 +3485,15 @@ export class SessionSupervisor {
     // ^checkpoint-verb: gnomon_checkpoint outside reset:checkpoint is never allowed
     if (ev.toolName === kernelToolName(CHECKPOINT_TOOL)) {
       await this.#write(s, drv.denyLine(requestId, CHECKPOINT_NOT_ASKED_LINE), { answer: 'deny', requestId, why: 'kernel-verb' });
+      return;
+    }
+    // #messaging-closure: SendMessage and ListAgents are decided by the kernel's rule, after the held denies above and
+    // behind the loop clamp (the same loopClampAllows mayAuto asks): approval.auto{subagent-message} or the fixed deny
+    // line; never a card, never an Always rule
+    if (isMessagingTool(ev.toolName)) {
+      const b0 = this.#o.broker;
+      const m = await answerMessagingRequest({ hsid: s.hsid, toolName: ev.toolName, input: ev.input, inputHash: inputHash(ev.input), turn: s.turns, state: s.messaging, loop: s.loopOrigin ?? null, auto: b0 && typeof b0.auto === 'function' ? (row) => b0.auto!(row) : null, log: this.#o.log });
+      await this.#write(s, m.answer === 'allow' ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, m.line), { answer: m.answer, requestId, why: m.why });
       return;
     }
     // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result

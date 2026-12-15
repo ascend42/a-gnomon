@@ -1,0 +1,266 @@
+/**
+ * #messaging-closure (linked sessions arc, phase 0, T-2026-12-15-002): the pure half of G-MSG-01 and G-MSG-02. The
+ * pass rule, the agent-id reader (against probe p-cross-session's recorded result text), the one-call request answer
+ * with its rows, and the generated policy. The fake-claude halves are in permission-session.test.ts and
+ * session-supervisor.test.ts. Platform-neutral: the policy is asked through claudePermissions' platform argument.
+ */
+import * as fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { parseStreamLine } from '../src/adapters/claude-code/adapter.js';
+import { ALWAYS_ASK_TOOLS, buildSessionPolicy, claudePermissions, CROSS_SESSION_INBOUND, MESSAGING_DENY_TOOLS } from '../src/kernel/manifest/policy.js';
+import {
+  agentIdsOf,
+  answerMessagingRequest,
+  isMessagingTool,
+  MESSAGING_AGENT_ID_CAP,
+  MESSAGING_DENY_LINE,
+  MESSAGING_IDS_PER_RESULT,
+  MESSAGING_NO_SURFACE_LINE,
+  messagingAnomalyPayload,
+  messagingDecision,
+  messagingOpenAtInit,
+  newMessagingState,
+  noteAgentResult,
+  recipientKindOf,
+  SEND_MESSAGE_KEYS,
+  toHashOf,
+  ungatedDetectorCovers,
+  writeMessagingAnomaly,
+  type MessagingRequest,
+} from '../src/kernel/supervisor/messaging-closure.js';
+import { GOLDEN_INPUT } from './fixtures/session-golden-input.js';
+
+const PROBE = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../probes/results/p-cross-session.darwin.json', import.meta.url)), 'utf8')) as {
+  evidence: { answers: { askSendInputKeys: string[]; subagentRouting: Array<Record<string, string>>; peerRouting: Array<Record<string, string>> }; cases: Array<{ key: string; toolResults?: Array<{ isError: boolean; text: string }> }> };
+};
+const ID = PROBE.evidence.answers.subagentRouting[0]!.to!;
+const LAUNCH_TEXT = PROBE.evidence.cases.find((c) => c.key === 'ask-send-subagent')!.toolResults![0]!.text;
+const good = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ content: 'hi', message: 'hi', recipient: ID, recipient_kind: 'agent', summary: 'a short recap', to: ID, type: 'message', ...over });
+const without = (k: string): Record<string, unknown> => Object.fromEntries(Object.entries(good()).filter(([x]) => x !== k));
+const SEEN: ReadonlySet<string> = new Set([ID]);
+const HSID = 'hs_01HZZZZZZZZZZZZZZZZZZZZZZZ';
+
+describe('#messaging-closure: the pass rule (G-MSG-02)', () => {
+  it('the probe measured the seven keys the rule pins', () => {
+    expect([...PROBE.evidence.answers.askSendInputKeys].sort()).toEqual([...SEND_MESSAGE_KEYS]);
+    expect(ID).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+  });
+
+  it('the fixed line', () => {
+    expect(MESSAGING_DENY_LINE).toBe('Messages to other sessions are off in Gnomon. To message a subagent you started, use its agentId. To see other sessions, call gnomon_room.');
+  });
+
+  it('passes the probed subagent shape to an id the kernel saw', () => {
+    expect(messagingDecision(good(), SEEN)).toEqual({ pass: true, to: ID });
+    expect(messagingDecision(good({ ...PROBE.evidence.answers.subagentRouting[0] }), SEEN)).toEqual({ pass: true, to: ID });
+  });
+
+  const denied: Array<[string, unknown, ReadonlySet<string>]> = [
+    ["recipient_kind 'name' (a peer, or the subagent by name)", good({ recipient_kind: 'name' }), SEEN],
+    ['the probed peer routing', good({ ...PROBE.evidence.answers.peerRouting[0] }), new Set([ID, PROBE.evidence.answers.peerRouting[0]!.to!])],
+    ["a ' [ref]' suffix on to and recipient", good({ to: `${ID} [ref]`, recipient: `${ID} [ref]` }), new Set([ID, `${ID} [ref]`])],
+    ["a ' [ref]' suffix on to only", good({ to: `${ID} [ref]` }), SEEN],
+    ['an unseen id', good({ to: 'a0000000000000000', recipient: 'a0000000000000000' }), SEEN],
+    ['no id seen at all', good(), new Set()],
+    ['an extra key', good({ extra: 1 }), SEEN],
+    ['a missing key', without('summary'), SEEN],
+    ['a missing key, another in its place', { ...without('summary'), also: '' }, SEEN],
+    ['to differs from recipient', good({ recipient: 'a0000000000000000' }), new Set([ID, 'a0000000000000000'])],
+    ["type other than 'message'", good({ type: 'shutdown_request' }), SEEN],
+    ['type missing its value', good({ type: undefined }), SEEN],
+    ['recipient_kind not text', good({ recipient_kind: ['agent'] }), SEEN],
+    ['to not text', good({ to: 7, recipient: 7 }), SEEN],
+    ['an id with a slash', good({ to: '../x', recipient: '../x' }), new Set(['../x'])],
+    ['an id with a space', good({ to: 'a b', recipient: 'a b' }), new Set(['a b'])],
+    ['an id with a newline', good({ to: `${ID}\n`, recipient: `${ID}\n` }), new Set([`${ID}\n`])],
+    ['an empty id', good({ to: '', recipient: '' }), new Set([''])],
+    ['an id of 65 characters', good({ to: 'a'.repeat(65), recipient: 'a'.repeat(65) }), new Set(['a'.repeat(65)])],
+    ['null', null, SEEN],
+    ['an array', [good()], SEEN],
+    ['text', JSON.stringify(good()), SEEN],
+    ['undefined', undefined, SEEN],
+  ];
+  it.each(denied)('denies %s', (_name, input, seen) => {
+    expect(messagingDecision(input, seen)).toEqual({ pass: false, line: MESSAGING_DENY_LINE });
+  });
+
+  it('the anomaly payload carries a hash of `to` and a closed kind, never the text', () => {
+    const to = 'peer-session-name with spaces';
+    const input = good({ to, recipient: to, recipient_kind: 'name' });
+    const p = messagingAnomalyPayload(HSID, { why: 'messaging-refused', input });
+    expect(p).toEqual({ hsid: HSID, why: 'messaging-refused', toHash: toHashOf(input), recipientKind: 'name' });
+    expect(p.toHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(p)).not.toContain(to);
+    expect(Object.keys(p)).not.toContain('to');
+    // recipient_kind is closed: the input's own text never reaches the row
+    expect(recipientKindOf(good({ recipient_kind: 'please log this' }))).toBe('other');
+    expect(recipientKindOf(null)).toBe('other');
+    expect(toHashOf(null)).toBe(toHashOf({ to: '' }));
+    expect(messagingAnomalyPayload(HSID, { why: 'messaging-open' })).toEqual({ hsid: HSID, why: 'messaging-open' });
+  });
+});
+
+describe('#messaging-closure: the agent ids the kernel reads', () => {
+  it("reads the id from the probe's recorded Agent result text", () => {
+    expect(LAUNCH_TEXT).toContain(`agentId: ${ID}`);
+    expect(agentIdsOf(LAUNCH_TEXT)).toEqual([ID]);
+    expect(agentIdsOf(LAUNCH_TEXT.replaceAll('\n', '\r\n'))).toEqual([ID]);
+  });
+
+  it('reads whole lines only', () => {
+    expect(agentIdsOf('agentId: abc_DEF-1')).toEqual(['abc_DEF-1']);
+    expect(agentIdsOf('note agentId: abc')).toEqual([]);
+    expect(agentIdsOf(' agentId: abc')).toEqual([]);
+    expect(agentIdsOf('agentId: abc def')).toEqual([]);
+    expect(agentIdsOf('agentId: abc [ref]')).toEqual([]);
+    expect(agentIdsOf('agentId:abc')).toEqual([]);
+    expect(agentIdsOf('agentId: ../abc')).toEqual([]);
+    expect(agentIdsOf(`agentId: ${'a'.repeat(65)}`)).toEqual([]);
+    expect(agentIdsOf('')).toEqual([]);
+    expect(agentIdsOf(undefined)).toEqual([]);
+    const many = Array.from({ length: 9 }, (_, i) => `agentId: id${i}`).join('\n');
+    expect(agentIdsOf(many)).toHaveLength(MESSAGING_IDS_PER_RESULT);
+  });
+
+  it('records only from Agent and Task results that ran', () => {
+    const st = newMessagingState();
+    const r = { isError: false, decision: null, text: LAUNCH_TEXT };
+    for (const tool of ['Bash', 'Read', 'WebFetch', 'SendMessage', 'mcp__x__Agent', 'agent', undefined]) expect(noteAgentResult(st, tool, r)).toBe(0);
+    expect(noteAgentResult(st, 'Agent', { ...r, isError: true })).toBe(0);
+    expect(noteAgentResult(st, 'Agent', { ...r, decision: 'reject' })).toBe(0);
+    expect(noteAgentResult(st, 'Agent', { isError: false, decision: null })).toBe(0);
+    expect(st.seen.size).toBe(0);
+    expect(noteAgentResult(st, 'Agent', r)).toBe(1);
+    expect(noteAgentResult(st, 'Task', { isError: false, decision: 'accept', text: 'agentId: t1' })).toBe(1);
+    expect(noteAgentResult(st, 'Task', { isError: false, decision: 'accept', text: 'agentId: t1' })).toBe(0);
+    expect([...st.seen]).toEqual([ID, 't1']);
+  });
+
+  it(`holds at most ${MESSAGING_AGENT_ID_CAP} ids; a later id is not recorded, so its send is denied`, () => {
+    const st = newMessagingState();
+    for (let i = 0; i < MESSAGING_AGENT_ID_CAP + 20; i++) noteAgentResult(st, 'Agent', { isError: false, decision: null, text: `agentId: id-${i}` });
+    expect(st.seen.size).toBe(MESSAGING_AGENT_ID_CAP);
+    expect(st.seen.has('id-0')).toBe(true);
+    const late = `id-${MESSAGING_AGENT_ID_CAP + 5}`;
+    expect(st.seen.has(late)).toBe(false);
+    expect(messagingDecision(good({ to: late, recipient: late }), st.seen).pass).toBe(false);
+  });
+});
+
+describe('#messaging-closure: the request answer and its rows', () => {
+  function rig(over: Partial<MessagingRequest> = {}) {
+    const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+    const autos: Array<Record<string, unknown>> = [];
+    const state = newMessagingState();
+    state.seen.add(ID);
+    const req = (o: Partial<MessagingRequest> = {}): MessagingRequest => ({
+      hsid: HSID, toolName: 'SendMessage', input: good(), inputHash: 'sha256:00', turn: 1, state, loop: null,
+      auto: async (row) => void autos.push(row),
+      log: async (kind, payload) => void rows.push({ kind, payload }),
+      admits: () => true, // the contract after slice 4
+      ...over, ...o,
+    });
+    return { rows, autos, state, req };
+  }
+
+  it('a pass writes approval.auto{modeRef:subagent-message} and no anomaly', async () => {
+    const r = rig();
+    expect(await answerMessagingRequest(r.req())).toEqual({ answer: 'allow', why: 'subagent-message' });
+    expect(r.autos).toEqual([{ hsid: HSID, tool: 'SendMessage', inputHash: 'sha256:00', modeRef: 'subagent-message' }]);
+    expect(r.rows).toEqual([]);
+  });
+
+  it('no row, no allow: a missing or failing approval surface denies', async () => {
+    const r = rig();
+    expect(await answerMessagingRequest(r.req({ auto: null }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_NO_SURFACE_LINE });
+    expect(await answerMessagingRequest(r.req({ auto: async () => { throw new Error('append failed'); } }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_NO_SURFACE_LINE });
+    expect(r.autos).toEqual([]);
+  });
+
+  it("a loop session's send is denied by the clamp, with no approval.auto row", async () => {
+    const r = rig();
+    for (const loop of [{}, { trustCard: 'card:01HZZZZZZZZZZZZZZZZZZZZZZZ' }]) expect(await answerMessagingRequest(r.req({ loop }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_DENY_LINE });
+    expect(r.autos).toEqual([]);
+  });
+
+  it('a refusal answers the fixed line and writes at most one anomaly per turn, without the `to` text', async () => {
+    const r = rig();
+    const peer = good({ to: 'other-session', recipient: 'other-session', recipient_kind: 'name' });
+    for (let i = 0; i < 3; i++) expect(await answerMessagingRequest(r.req({ input: peer }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_DENY_LINE });
+    expect(r.rows).toEqual([{ kind: 'session.anomaly', payload: { hsid: HSID, why: 'messaging-refused', toHash: toHashOf(peer), recipientKind: 'name' } }]);
+    expect(JSON.stringify(r.rows)).not.toContain('other-session');
+    expect(await answerMessagingRequest(r.req({ input: peer, turn: 2 }))).toMatchObject({ answer: 'deny' });
+    expect(r.rows).toHaveLength(2);
+    expect(r.autos).toEqual([]);
+  });
+
+  it('ListAgents is denied the same way, whatever its input', async () => {
+    const r = rig();
+    expect(isMessagingTool('ListAgents')).toBe(true);
+    expect(await answerMessagingRequest(r.req({ toolName: 'ListAgents', input: {} }))).toEqual({ answer: 'deny', why: 'messaging-refused', line: MESSAGING_DENY_LINE });
+    expect(await answerMessagingRequest(r.req({ toolName: 'ListAgents', input: good(), turn: 2 }))).toMatchObject({ answer: 'deny', line: MESSAGING_DENY_LINE });
+    expect(r.rows.map((x) => x.payload.why)).toEqual(['messaging-refused', 'messaging-refused']);
+    expect(r.autos).toEqual([]);
+  });
+
+  it('the anomaly writer writes only what the contract admits, and never throws', async () => {
+    const rows: unknown[] = [];
+    const log = async (kind: string, payload: Record<string, unknown>) => void rows.push({ kind, payload });
+    expect(await writeMessagingAnomaly(log, HSID, { why: 'messaging-open' }, () => false)).toBe(false);
+    expect(rows).toEqual([]);
+    expect(await writeMessagingAnomaly(log, HSID, { why: 'messaging-open' }, () => true)).toBe(true);
+    expect(rows).toEqual([{ kind: 'session.anomaly', payload: { hsid: HSID, why: 'messaging-open' } }]);
+    expect(await writeMessagingAnomaly(async () => { throw new Error('refused'); }, HSID, { why: 'messaging-open' }, () => true)).toBe(false);
+    // with the real contract check, a written row is always one the log's own append check accepts
+    const real: unknown[] = [];
+    const wrote = await writeMessagingAnomaly(async (kind, payload) => void real.push({ kind, payload }), HSID, { why: 'messaging-refused', input: good() });
+    expect(real).toHaveLength(wrote ? 1 : 0);
+  });
+});
+
+describe('#messaging-closure: the detector names and the init check (G-MSG-01)', () => {
+  it('the ungated-tool detector covers both messaging tools and every always-asked tool', () => {
+    for (const t of ['SendMessage', 'ListAgents', ...ALWAYS_ASK_TOOLS]) expect(ungatedDetectorCovers(t)).toBe(true);
+    for (const t of ['Read', 'Grep', 'Task', 'Agent', 'sendmessage', '']) expect(ungatedDetectorCovers(t)).toBe(false);
+  });
+
+  it('an init tool list naming ListAgents is open; anything else is not', () => {
+    expect(messagingOpenAtInit(['Bash', 'ListAgents', 'SendMessage'])).toBe(true);
+    expect(messagingOpenAtInit(['Bash', 'SendMessage', 'Task'])).toBe(false);
+    expect(messagingOpenAtInit(['mcp__x__ListAgents', 'listagents'])).toBe(false);
+    expect(messagingOpenAtInit([])).toBe(false);
+    // no tool list proves nothing: fail closed (Aegis slice 2 review, required fix 2)
+    expect(messagingOpenAtInit(undefined)).toBe(true);
+    expect(messagingOpenAtInit(null)).toBe(true);
+    expect(messagingOpenAtInit('ListAgents')).toBe(true);
+    expect(messagingOpenAtInit({ 0: 'Bash' })).toBe(true);
+  });
+
+  it("the adapter hands the supervisor init's tool names", () => {
+    const ev = parseStreamLine(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource: 'none', tools: ['Bash', 7, 'ListAgents', null] }));
+    expect(ev).toMatchObject({ kind: 'init', tools: ['Bash', 'ListAgents'] });
+    const none = parseStreamLine(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's' }));
+    expect(none.kind).toBe('init');
+    expect('tools' in none).toBe(false);
+  });
+});
+
+describe('#messaging-closure: the generated policy (G-MSG-01, policy half)', () => {
+  it.each(['darwin', 'win32', 'linux'])('%s: denies ListAgents, asks SendMessage, refuses cross-session inbound', (platform) => {
+    const perms = claudePermissions(buildSessionPolicy(GOLDEN_INPUT), platform);
+    expect(perms.permissions.deny).toContain('ListAgents');
+    expect(perms.permissions.deny).not.toContain('SendMessage');
+    expect(perms.permissions.ask).toContain('SendMessage');
+    expect(perms.permissions.ask).not.toContain('ListAgents');
+    expect(perms.crossSessionInbound).toBe('refuse');
+    // what the supervisor writes: the object is spread into policy.json, so the key is top-level there
+    expect(JSON.parse(JSON.stringify({ ...perms, permissions: { ...perms.permissions } }))).toMatchObject({ crossSessionInbound: 'refuse', permissions: { deny: expect.arrayContaining(['ListAgents']), ask: expect.arrayContaining(['SendMessage']) } });
+  });
+
+  it('the constants', () => {
+    expect([...MESSAGING_DENY_TOOLS]).toEqual(['ListAgents']);
+    expect(CROSS_SESSION_INBOUND).toBe('refuse');
+    expect(ALWAYS_ASK_TOOLS).toContain('SendMessage');
+  });
+});

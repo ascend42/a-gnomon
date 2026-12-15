@@ -1423,6 +1423,53 @@ components:
       - test/approval-prefix-scope.test.ts
       - test/always-prefix-rules.test.ts
       - test/permission-session.test.ts
+  messaging-closure:
+    description: >-
+      #messaging-closure (linked sessions arc, phase 0, T-2026-12-15-002; probe
+      p-cross-session) in src/kernel/supervisor/messaging-closure.ts. Claude
+      Code's built-in cross-session messaging is closed in every session the
+      kernel spawns. Policy half (manifest/policy.ts): ListAgents is a bare
+      name in policy.json permissions.deny on every platform
+      (MESSAGING_DENY_TOOLS), SendMessage is in ALWAYS_ASK_TOOLS, and
+      policy.json carries crossSessionInbound 'refuse' (defence in depth).
+      Kernel half, pure functions with one call per site in supervisor.ts:
+      messagingDecision passes a SendMessage only when its input has exactly
+      the seven probed keys, type 'message', recipient_kind 'agent', to equal
+      to recipient, and to an agent id (1 to 64 of A-Z a-z 0-9 _ -) that
+      noteAgentResult read from an `agentId: <id>` line of THIS session's own
+      Agent or Task result (never an error or rejected result; at most 4 a
+      result and 256 a session, past which a new id is not recorded and its
+      send is denied). answerMessagingRequest is the permission path's call,
+      after the held denies and before any card is composed: a pass is behind
+      the loop clamp (loopClampAllows 'subagent-message') and writes
+      approval.auto{modeRef:'subagent-message'} before the allow (no row, no
+      allow); everything else, and every ListAgents request, is denied with
+      the fixed line MESSAGING_DENY_LINE, no card and no Always, and at most
+      one session.anomaly{why:'messaging-refused', toHash, recipientKind} a
+      turn (a sha256 hex of `to`, a closed kind, never the text).
+      ungatedDetectorCovers names SendMessage and ListAgents for the
+      ungated-tool detector. messagingOpenAtInit: at every system.init a tool
+      list naming ListAgents stops the session (reason 'messaging-open') with
+      session.anomaly{why:'messaging-open'}; the adapter's init event carries
+      the tool names for it. The two anomaly reasons are not in
+      gnomon-contracts yet: writeMessagingAnomaly asks the contract's
+      validateKindPayload and writes nothing until it admits the payload
+      (slice 4), so the deny and the stop never wait on the row. Not built
+      here: the session profile's socket denies and the init tool-name pin
+      (slice 3).
+      Aegis slice 2 review: an init with NO tool list also stops the session
+      (fail closed), and the seen-agent-id set is model-writable (a foreground
+      subagent can print an agentId line), so recipient_kind is the SOLE gate
+      until slice 3's forged-recipient_kind probe; if that fails, fallback mode.
+    path: src/kernel/supervisor/messaging-closure.ts
+    type: module
+    signals: ['!approval.auto', '!session.anomaly']
+    tags: [gnomon, kernel, security, messaging, linked-sessions, phase-0]
+    tests:
+      - test/messaging-closure.test.ts
+      - test/permission-session.test.ts
+      - test/session-supervisor.test.ts
+    oracles: [G-MSG-01, G-MSG-02]
 flows:
   tainted-egress-guard:
     description: >-

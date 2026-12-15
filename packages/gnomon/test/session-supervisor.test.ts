@@ -581,6 +581,25 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     expect(await waitFor(() => r.kinds('session.exited').length === 1)).toBe(true);
     expect(r.kinds('billing.api.refused')[0]!.payload.where).toEqual(['init.apiKeySource']);
   });
+  it('#messaging-closure (G-MSG-01): an init whose tool list names ListAgents stops the session; SendMessage alone does not', async () => {
+    const r = rig();
+    setMode(w, { initTools: ['Bash', 'SendMessage', 'Task'] });
+    const ok = await open(r.sup);
+    expect(await waitFor(() => r.kinds('turn.event').some((x) => x.payload.hsid === ok.hsid && x.payload.type === 'system.init'))).toBe(true);
+    setMode(w, { initTools: ['Bash', 'ListAgents', 'SendMessage'] });
+    const bad = await open(r.sup);
+    expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === bad.hsid))).toBe(true);
+    expect(r.kinds('session.exited').map((x) => x.payload.hsid)).toEqual([bad.hsid]);
+    expect(r.kinds('session.exited')[0]!.payload.reason).toBe('messaging-open');
+    // the anomaly row is written once gnomon-contracts admits the reason (slice 4); a written one names only the reason
+    for (const a of r.kinds('session.anomaly')) expect(a.payload).toEqual({ hsid: bad.hsid, why: 'messaging-open' });
+    // an init with NO tool list proves nothing, so it stops the session too (fail closed)
+    setMode(w, { initTools: null });
+    const blind = await open(r.sup);
+    expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === blind.hsid))).toBe(true);
+    expect(r.kinds('session.exited').find((x) => x.payload.hsid === blind.hsid)!.payload.reason).toBe('messaging-open');
+    await r.sup.stop(HUMAN, { hsid: ok.hsid });
+  });
   it('tolerant: unknown types/fields and malformed lines are logged turn.events, never acted on', async () => {
     const r = rig();
     setMode(w, { extraLines: ['{"type":"from_the_future","x":1}', 'not json at all', '{"type":"assistant","message":{"content":[]},"novel":{"a":[1]}}'] });

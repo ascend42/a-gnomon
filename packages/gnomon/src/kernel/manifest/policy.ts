@@ -794,8 +794,22 @@ function rule(tool: 'Read' | 'Edit', p: PolicyPath): string {
  * P8-D96 (Aegis C2, probe p01b (h)): every tool that writes, runs or fetches is ALWAYS asked. An `allow` rule in
  * any loaded settings layer would otherwise run it with no can_use_tool request (no card); `ask` wins over `allow`,
  * so the request reaches the kernel and the card stays the gate. `deny` still wins over `ask`.
+ *
+ * #messaging-closure (T-2026-12-15-002): `SendMessage` is asked too, so every send reaches the kernel, which decides it
+ * by rule with no card (supervisor/messaging-closure.ts). Fallback mode moves it from here to MESSAGING_DENY_TOOLS.
  */
-export const ALWAYS_ASK_TOOLS = Object.freeze(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'PowerShell']);
+export const ALWAYS_ASK_TOOLS = Object.freeze(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'PowerShell', 'SendMessage']);
+
+/**
+ * #messaging-closure: Claude Code's built-in tools that are dropped from every session on every platform (a bare tool
+ * name in `permissions.deny` removes the tool; probe p-cross-session). `ListAgents` lists the user's other sessions.
+ */
+export const MESSAGING_DENY_TOOLS = Object.freeze(['ListAgents']);
+/**
+ * #messaging-closure: policy.json's top-level `crossSessionInbound`. Defence in depth only: the probe shows Claude Code
+ * accepts `refuse` and still binds its inbox (the session profile closes the socket).
+ */
+export const CROSS_SESSION_INBOUND = 'refuse' as const;
 
 /** The `policy.json` permissions block: the sandbox deny mirror (§6.1 step 6) and the always-ask tools (P8-D96). */
 /**
@@ -805,8 +819,8 @@ export const ALWAYS_ASK_TOOLS = Object.freeze(['Bash', 'Edit', 'Write', 'MultiEd
  */
 export const CLAUDE_SESSION_ENV: Readonly<Record<string, string>> = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
 
-export function claudePermissions(p: SessionPolicy, platform: string = process.platform): { permissions: { deny: string[]; ask: string[] }; env: Record<string, string> } {
-  const deny = new Set<string>();
+export function claudePermissions(p: SessionPolicy, platform: string = process.platform): { permissions: { deny: string[]; ask: string[] }; env: Record<string, string>; crossSessionInbound: typeof CROSS_SESSION_INBOUND } {
+  const deny = new Set<string>(MESSAGING_DENY_TOOLS); // #messaging-closure: every platform
   // W5 (win32): sessions run at Low integrity, where Git Bash cannot start nested: Claude Code's PowerShell tool is the
   // shell and its Bash tool is removed (a bare tool name in deny drops it from the session)
   const win = platform === 'win32';
@@ -829,5 +843,5 @@ export function claudePermissions(p: SessionPolicy, platform: string = process.p
     const base = rule('Edit', { ...d, match: 'literal' }).slice(0, -1);
     for (const g of ['**/CLAUDE*.md', '**/claude*.md', '**/.claude/**', '**/.Claude/**']) deny.add(`${base}/${g})`);
   }
-  return { permissions: { deny: [...deny].sort(), ask: [...ALWAYS_ASK_TOOLS] }, env: { ...CLAUDE_SESSION_ENV, ...(win ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } : {}) } };
+  return { permissions: { deny: [...deny].sort(), ask: [...ALWAYS_ASK_TOOLS] }, env: { ...CLAUDE_SESSION_ENV, ...(win ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } : {}) }, crossSessionInbound: CROSS_SESSION_INBOUND };
 }
