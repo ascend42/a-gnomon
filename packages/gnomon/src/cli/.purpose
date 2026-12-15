@@ -327,9 +327,11 @@ components:
       leases with holder, target, advisory or enforced, stale, time left)
       name agent-influenced text by a ref; the text is printed below the
       fixed sentence ROOM_CLI_SENTENCE, escaped by displayPath (the
-      folder-hint rule). A tainted writer's status prints as sha256 and a
-      byte count. --json prints the entry after validateStatusRooms, or
-      null. Exit 0 printed or no room (one plain line), 1 refused (no
+      folder-hint rule). A tainted participant's line says tainted; a
+      tainted writer's status and a tainted holder's lease note print as
+      sha256 and a byte count. --json prints the entry after
+      validateStatusRooms, or null, with DEL, C1, format and line-separator
+      characters written as \uXXXX (terminalJson). Exit 0 printed or no room (one plain line), 1 refused (no
       daemon, no human device, unpinned server, no rooms feature, an entry
       that fails the check), 64 usage. Registered in gnomon.ts as the verb
       `room`; listed in GNOMON_HELP.

@@ -433,7 +433,8 @@ export function takeLeases(s: RoomsState, req: TakeRequest, ctx: LeaseCtx): Outc
     if (cover && !downgrade) {
       const cur = renews.get(cover.leaseId)?.expiresAt ?? ms(cover.expiresAt);
       const next = Math.max(cur, ctx.now + w.ttlMs);
-      if (next > ms(cover.expiresAt)) renews.set(cover.leaseId, { lease: cover, expiresAt: next });
+      // a lease the human enforced ends at the expiry the human saw: its holder's retake answers it as it is, with no row
+      if (next > ms(cover.expiresAt) && cover.enforcedBy === undefined) renews.set(cover.leaseId, { lease: cover, expiresAt: next });
       grants.push({ renew: cover });
       continue;
     }
@@ -519,8 +520,9 @@ export function renewLeases(s: RoomsState, req: { hsid: string; leaseIds?: reado
       renewed.push({ leaseId, gen: 1, target: { ...l.target }, state: 'advisory', expiresAt });
       return;
     }
-    if (expiresAt === l.expiresAt) {
-      renewed.push({ leaseId: l.leaseId, gen: l.gen, target: { ...l.target }, state: l.state, expiresAt });
+    // a lease the human enforced ends at the expiry the human saw: a renew answers it as it is, with no row
+    if (expiresAt === l.expiresAt || l.enforcedBy !== undefined) {
+      renewed.push({ leaseId: l.leaseId, gen: l.gen, target: { ...l.target }, state: l.state, expiresAt: l.expiresAt });
       return;
     }
     rows.push({ kind: 'lease.renewed', payload: { leaseId: l.leaseId, gen: l.gen + 1, expiresAt }, session: req.hsid });

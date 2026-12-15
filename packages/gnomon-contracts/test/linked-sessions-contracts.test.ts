@@ -102,9 +102,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.3:linked-sessions: the one contract move', () => {
-  it('pins: clientApiId is sha256:37512d4b…; kitId and modAbiId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:83af06c9…; kitId and modAbiId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.3:linked-sessions');
-    expect(CLIENT_API_ID).toBe('sha256:37512d4bffcde2ddd62d938abccc52260a5a6b9dc2573b7da60ef4088719d262');
+    expect(CLIENT_API_ID).toBe('sha256:83af06c9643eb5c84a5c3fcaa5debaa192ab7ce2511d6e0851e67c34c8146e12');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -417,8 +417,8 @@ describe('8.3:linked-sessions: #repo-room rows', () => {
 
 describe('8.3:linked-sessions: status.rooms', () => {
   const lease = { leaseId: LEASE, gen: 1, holder: HSID, lane: { kind: 'main' }, target: { path: 'src/' }, scope: 'lane', mode: 'exclusive', state: 'advisory', stale: false, expiresAt: AT, note: 'refactoring the fold' };
-  const full = { hsid: HSID, lane: { kind: 'main' }, branch: 'main', view: 'full', state: 'working', lastActiveAt: AT, footprint: { n: 70, paths: ['src/a.ts'] }, status: { text: 'on the fold', at: AT, tainted: false }, leases: [LEASE] };
-  const loop = { hsid: OTHER, lane: { kind: 'wt', name: 'loop-1' }, view: 'lane-state', state: 'idle', lastActiveAt: AT, footprint: { n: 0, paths: [] }, leases: [] };
+  const full = { hsid: HSID, lane: { kind: 'main' }, branch: 'main', view: 'full', state: 'working', lastActiveAt: AT, tainted: false, footprint: { n: 70, paths: ['src/a.ts'] }, status: { text: 'on the fold', at: AT, tainted: false }, leases: [LEASE] };
+  const loop = { hsid: OTHER, lane: { kind: 'wt', name: 'loop-1' }, view: 'lane-state', state: 'idle', lastActiveAt: AT, tainted: true, footprint: { n: 0, paths: [] }, leases: [] };
   const room = { repoId: REPO, label: 'a-gnomon', participants: [full, loop], hidden: { n: 1 }, leases: [lease] };
   const rooms = (over: Record<string, unknown> = {}) => [{ ...room, ...over }];
   const good = (v: unknown) => expect(validateStatusRooms(v)).toEqual([]);
@@ -428,7 +428,7 @@ describe('8.3:linked-sessions: status.rooms', () => {
     expect(CLIENT_API_DESCRIPTOR.rooms.status).toMatchObject({
       field: 'status.rooms',
       keys: ['repoId', 'label', 'participants', 'hidden', 'leases'],
-      participantKeys: ['hsid', 'lane', 'branch', 'view', 'state', 'lastActiveAt', 'footprint', 'status', 'leases'],
+      participantKeys: ['hsid', 'lane', 'branch', 'view', 'state', 'lastActiveAt', 'tainted', 'footprint', 'status', 'leases'],
       leaseKeys: ['leaseId', 'gen', 'holder', 'lane', 'target', 'scope', 'mode', 'state', 'stale', 'expiresAt', 'note'],
     });
     good([]);
@@ -444,6 +444,10 @@ describe('8.3:linked-sessions: status.rooms', () => {
     wrong(rooms({ hidden: { n: -1 } }));
     wrong(rooms({ hidden: { n: 1, hsids: [] } }));
     wrong(rooms({ participants: [{ ...full, state: 'thinking' }] }));
+    // the holder's taint is required at every view
+    wrong(rooms({ participants: [{ ...full, tainted: 'no' }] }));
+    wrong(rooms({ participants: [(({ tainted: _t, ...rest }) => rest)(full)] }));
+    wrong(rooms({ participants: [(({ tainted: _t, ...rest }) => rest)(loop)] }));
     wrong(rooms({ participants: [{ ...full, cwd: '/Users/x' }] }));
     wrong(rooms({ participants: [{ ...full, footprint: { n: 0, paths: ['src/a.ts'] } }] }));
     wrong(rooms({ participants: [{ ...full, footprint: { n: 1, paths: ['/abs'] } }] }));

@@ -105,6 +105,8 @@ export type RoomWatchDir = (dir: string, onEvent: (file: string | null) => void,
 /** A committed log row as the commit listener gets it. */
 export interface RoomCommit extends RoomRow {
   session?: string | null;
+  /** the human connection a row was written for (the envelope's connId) */
+  connId?: string | null;
 }
 
 export interface RoomServiceOptions {
@@ -272,6 +274,8 @@ export class RoomService {
   readonly #refusals = new Map<string, RoomNotice[]>();
   /** holder → the kernel times of its lease.refused and lease.taken rows inside the last minute */
   readonly #rowTimes = new Map<string, { refused: number[]; taken: number[] }>();
+  /** the repositories whose `status.rooms` entry failed its check at the last read (the fault is reported once) */
+  readonly #statusFaults = new Set<string>();
   /** repoId → the repo folder's name, as display text (set at a join; bounded) */
   readonly #labels = new Map<string, string>();
   /** leaseId → holder: leases a failed call took whose release could not be written yet (retried on every tick) */
@@ -532,7 +536,8 @@ export class RoomService {
     };
     // counted at the row's own time, so rows read back at boot do not count as new
     if (e.kind === 'lease.taken' && typeof p.holder === 'string') this.#recent(p.holder).taken.push(Date.parse(e.at));
-    if (e.kind === 'lease.refused' && typeof p.holder === 'string') this.#recent(p.holder).refused.push(Date.parse(e.at));
+    // a refusal row a human connection asked for (request.lease.enforce on an unknown resource) is not the holder's doing
+    if (e.kind === 'lease.refused' && typeof p.holder === 'string' && typeof e.connId !== 'string') this.#recent(p.holder).refused.push(Date.parse(e.at));
     if (e.kind === 'lease.released' && typeof p.leaseId === 'string') this.#owed.delete(p.leaseId);
     switch (e.kind) {
       case 'room.joined':
@@ -1143,6 +1148,8 @@ export class RoomService {
                 ...(p.branch !== undefined ? { branch: p.branch } : {}),
                 state: st.state,
                 lastActiveAt: st.lastActiveAt,
+                // the supervisor's taint fact, as the lease engine reads it: a session it does not know is tainted
+                tainted: this.#tainted(p.hsid),
                 footprint: this.footprints.of(p.hsid),
                 leases: [...room.leases.values()].filter((l) => l.holder === p.hsid).map((l) => l.leaseId),
                 // the human reads the text whoever wrote it; a status whose text this kernel does not hold is left out
@@ -1155,8 +1162,15 @@ export class RoomService {
             }),
           });
           const errs = validateStatusRooms([entry]);
-          if (errs.length) this.#fault('status-invalid', { repoId: room.repoId, n: errs.length, first: String(errs[0]).slice(0, 200) });
-          else out.push(entry);
+          if (errs.length) {
+            // reported once per repository while it stays invalid, so a status poll does not repeat it
+            if (!this.#statusFaults.has(room.repoId)) this.#fault('status-invalid', { repoId: room.repoId, n: errs.length, first: String(errs[0]).slice(0, 200) });
+            this.#statusFaults.add(room.repoId);
+            while (this.#statusFaults.size > LABELS_MAX) this.#statusFaults.delete(this.#statusFaults.values().next().value as string);
+          } else {
+            this.#statusFaults.delete(room.repoId);
+            out.push(entry);
+          }
         } catch {
           this.#fault('status-failed', { repoId: room.repoId });
         }
@@ -1197,7 +1211,8 @@ export class RoomService {
    * `lease.enforced{leaseId, gen, connId}`). A lease that is already enforced answers `changed: false` and writes
    * nothing. A known RESOURCE lease is the kernel's to enforce, at grant and for an untainted holder in a run mode other
    * than manual: one that is advisory stays advisory (`changed: false`, nothing written). An unknown resource is
-   * `bad-target` (the engine's `lease.refused` row is written, inside the holder's row budget).
+   * `bad-target` (the engine's `lease.refused` row is written with the asker's connId on its envelope; it does not count
+   * against the holder's row budget).
    */
   humanEnforce(leaseId: string, connId: string): Promise<{ ok: true; holder: string; gen: number; state: LeaseState; changed: boolean } | { ok: false; why: 'not-found' | 'bad-target' | 'engine' }> {
     type A = { ok: true; holder: string; gen: number; state: LeaseState; changed: boolean } | { ok: false; why: 'not-found' | 'bad-target' | 'engine' };
@@ -1208,8 +1223,9 @@ export class RoomService {
       const resource = 'resource' in l.target;
       const out = this.engine.enforce(leaseId, connId);
       if (out.answer.refused === 'bad-target') {
-        let left = Math.max(0, LEASE_REFUSED_ROWS_PER_MINUTE - this.#recent(holder).refused.length);
-        await this.#commit(out.rows.filter((r) => r.kind !== 'lease.refused' || left-- > 0)).catch(() => undefined);
+        // the human's own refusal: the row carries the asking connection on its envelope and is not counted against the
+        // holder's refusal budget (the engine writes at most one per target a minute; requests.ts bounds the asker)
+        await this.#commit(out.rows, connId).catch(() => undefined);
         return { ok: false, why: 'bad-target' };
       }
       if (!out.answer.ok) return { ok: false, why: 'not-found' };

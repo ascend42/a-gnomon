@@ -16,7 +16,7 @@ import { KIND_DECISIONS } from '../src/kernel/broker/classes.js';
 // session-reset (8.2.4 C6): Restart and Back are the human's hand only (contracts VOICE_ALLOWLIST row({}, []))
 const FULLY_HAND_ONLY: readonly string[] = ['incident', 'daemon-stop', 'loop-trust', 'session-reset', 'file-review', 'netguard-resume'];
 const GOLDEN_ABI_ID = 'sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35';
-const GOLDEN_CLIENT_API_ID = 'sha256:37512d4bffcde2ddd62d938abccc52260a5a6b9dc2573b7da60ef4088719d262';
+const GOLDEN_CLIENT_API_ID = 'sha256:83af06c9643eb5c84a5c3fcaa5debaa192ab7ce2511d6e0851e67c34c8146e12';
 
 describe('voice golden: abiId and clientApiId are unchanged by every voice slice', () => {
   it('ABI_ID and CLIENT_API_ID equal the pre-voice literals', () => {

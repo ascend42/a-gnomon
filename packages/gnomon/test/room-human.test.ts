@@ -3,8 +3,8 @@
  * and the two lease requests, through the REAL dispatcher over a real RoomService and a real KernelLog (the
  * room-service rig). The authenticator is a stand-in that stamps the caller class, credential and hello features a
  * test names, as test/config-prefs.test.ts does.
- * Falsifiers: G-ROOM-07 (the request half), the status shape, views, bounds and text rule, and the first test of the
- * whole chain with the real request: enforce, the gate's deny with no card, release, the gate passes.
+ * Falsifiers: G-ROOM-07 (the request half), the status shape, views, bounds and text rule, and the real request against
+ * the service's gate: enforce, the gate's deny with no card, release, the gate passes. No supervisor or daemon runs here.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -18,7 +18,7 @@ import { HAVE_GIT, KERNEL, MIN, gitWorld, serviceRig, type GitWorld, type Servic
 const HUMAN = 'p:abcdefgh/founder';
 const H = `sha256:${'1'.repeat(64)}`;
 type Json = Record<string, unknown>;
-type Who = { kind: 'human' | 'agent' | 'session' | 'mod' | 'voice'; credential?: 'device' | 'gui'; features?: string[] } | { kind: 'readToken' };
+type Who = { kind: 'human' | 'agent' | 'session' | 'mod' | 'voice' | 'peer'; credential?: 'device' | 'gui'; features?: string[] } | { kind: 'readToken' };
 const conn = (n: number): string => `conn:01JZ00000000000000000000${String(n).padStart(2, '0')}`;
 
 let g: GitWorld;
@@ -83,7 +83,7 @@ const granted = (c: { fence: { json: Json } | null }): Array<{ leaseId: string; 
 const write = (hsid: string, file: string) => ({ hsid, tool: 'Write', input: { file_path: file, content: 'x' }, paths: [file] });
 
 describe.skipIf(!HAVE_GIT)('#repo-room G-ROOM-07, the request half: only the human enforces a path lease', () => {
-  it('the whole chain: a GUI human enforces A\'s path lease, B\'s edit inside it is denied with the kernel line and no card, the human releases it, and B\'s edit passes', async () => {
+  it('through the real dispatcher, room service and log (a stand-in authenticator, and the gate asked directly): a GUI human enforces A\'s path lease, the gate denies B\'s edit inside it with the kernel line and raises no card, the human releases it, and the gate passes B\'s edit', async () => {
     const { r, connect } = rig();
     const a = await r.session(g.main);
     const b = await r.session(g.main);
@@ -128,6 +128,47 @@ describe.skipIf(!HAVE_GIT)('#repo-room G-ROOM-07, the request half: only the hum
     expect(r.rows().length).toBe(before);
   });
 
+  it('a holder cannot extend a lease the human enforced: a renew, a retake of the same target and a wider retake leave its gen and expiry, write no lease.renewed, and the deny ends at the expiry the human saw; an un-enforced lease and a kernel-enforced resource lease renew as before', async () => {
+    const { r, connect } = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    const gui = await connect({ kind: 'human', credential: 'gui' });
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }], ttlMin: 10 }))[0]!;
+    const free = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'docs/' }], ttlMin: 5 }))[0]!;
+    const build = granted(await r.call(a, 'gnomon_lease', { targets: [{ resource: 'build' }], ttlMin: 5 }))[0]!;
+    await gui.ask('request.lease.enforce', { leaseId: lease.leaseId });
+    const file = path.join(g.main, 'src', 'a', 'x.ts');
+    r.advance(3 * MIN);
+    const before = r.rows(['lease.renewed']).length;
+    // the same target, with the longest ttl: answered as it is
+    expect(granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }], ttlMin: 240 }))[0]).toMatchObject({ leaseId: lease.leaseId, gen: lease.gen, expiresAt: lease.expiresAt, state: 'enforced' });
+    expect(r.rows(['lease.renewed']).length).toBe(before);
+    // the engine's renew of every lease to 15 minutes from now: the enforced one stays, the other two move
+    const out = r.service.engine.renew({ hsid: a, ttlMin: 15 });
+    expect(out.answer.renewed.find((x) => x.leaseId === lease.leaseId)).toMatchObject({ gen: lease.gen, expiresAt: lease.expiresAt });
+    expect(out.rows.map((x) => [x.kind, x.payload.leaseId]).sort()).toEqual([['lease.renewed', build.leaseId], ['lease.renewed', free.leaseId]].sort());
+    // an un-enforced lease still renews through the tool
+    const again = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'docs/' }], ttlMin: 240 }))[0]!;
+    expect(again).toMatchObject({ leaseId: free.leaseId, gen: free.gen + 1 });
+    expect(Date.parse(again.expiresAt)).toBeGreaterThan(Date.parse(free.expiresAt));
+    // a kernel-enforced resource lease renews within its own rules
+    const b2 = granted(await r.call(a, 'gnomon_lease', { targets: [{ resource: 'build' }], ttlMin: 15 }))[0]!;
+    expect(b2).toMatchObject({ leaseId: build.leaseId, gen: build.gen + 1, state: 'enforced' });
+    // a wider retake is a new advisory lease; the enforced one is not merged into it and keeps its expiry
+    const wide = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/' }], ttlMin: 240 }))[0]!;
+    expect(wide.leaseId).not.toBe(lease.leaseId);
+    expect(wide.state).toBe('advisory');
+    const held = (await gui.rooms())![0]!.leases.find((l) => l.leaseId === lease.leaseId)!;
+    expect(held).toMatchObject({ gen: lease.gen, expiresAt: lease.expiresAt, state: 'enforced' });
+    // one minute before the expiry the human saw the gate still denies; at it, the lease is gone and the gate passes
+    r.advance(Date.parse(lease.expiresAt) - r.now() - MIN);
+    expect(r.service.gate(write(b, file))?.deny).toMatch(/the human enforced it\.$/);
+    r.advance(MIN + 1);
+    await r.service.tick();
+    expect(r.service.engine.state.rooms.values().next().value!.leases.has(lease.leaseId)).toBe(false);
+    expect(r.service.gate(write(b, file))?.deny).toBeUndefined();
+  });
+
   it('enforce on an unknown resource refuses bad-target; a known resource lease is never enforced by a request: enforced at grant answers changed false, a tainted holder\'s git lease stays advisory; the human may enforce a tainted holder\'s path lease', async () => {
     const { r, connect } = rig();
     const a = await r.session(g.main);
@@ -137,7 +178,12 @@ describe.skipIf(!HAVE_GIT)('#repo-room G-ROOM-07, the request half: only the hum
     expect(unknown.state).toBe('advisory');
     expect(await refusal(gui.ask('request.lease.enforce', { leaseId: unknown.leaseId }))).toEqual({ code: 'BAD_REQUEST', reason: 'bad-target' });
     expect(r.rows(['request.lease.enforce', 'lease.enforced'])).toEqual([]);
-    expect(r.roomRows().filter((x) => x.kind === 'lease.refused').map((x) => x.payload.why)).toEqual(['bad-target']);
+    // the refusal row carries the asking connection, and it is not charged to the holder: A's own refusal budget is whole
+    expect(r.rows(['lease.refused']).map((e) => [(e.payload as Json).why, e.connId, e.session])).toEqual([['bad-target', gui.connId, a]]);
+    const w = await r.session(g.main);
+    await r.call(w, 'gnomon_lease', { targets: [{ path: 'held/' }] });
+    for (let i = 0; i < 10; i++) await r.call(a, 'gnomon_lease', { targets: [{ path: `held/f${i}.ts` }] });
+    expect(r.rows(['lease.refused']).filter((e) => e.connId === undefined || e.connId === null)).toHaveLength(10);
 
     const build = granted(await r.call(a, 'gnomon_lease', { targets: [{ resource: 'build' }] }))[0]!;
     expect(build.state).toBe('enforced');
@@ -166,6 +212,8 @@ describe.skipIf(!HAVE_GIT)('#repo-room G-ROOM-07, the request half: only the hum
       expect(await refusal((await connect({ kind: 'session' })).ask(kind, payload)), `session ${kind}`).toEqual({ code: 'FORBIDDEN', reason: 'matrix' });
       for (const cls of ['agent', 'mod', 'voice'] as const) expect(await refusal((await connect({ kind: cls })).ask(kind, payload)), `${cls} ${kind}`).toEqual({ code: 'FORBIDDEN', reason: 'kernel-owned' });
       expect((await refusal((await connect({ kind: 'readToken' })).ask(kind, payload))).code, `read token ${kind}`).toBe('FORBIDDEN');
+      // a peer (a linked kernel) is refused by the dispatcher too
+      expect((await refusal((await connect({ kind: 'peer' })).ask(kind, payload))).code, `peer ${kind}`).toBe('FORBIDDEN');
       // the handler's own check (the dispatcher routes only gui and device human connections to it)
       for (const asker of [
         { connId: conn(90), principal: HUMAN, principalClass: 'human', credential: 'read-token' },
@@ -219,10 +267,16 @@ describe.skipIf(!HAVE_GIT)('#repo-room status.rooms: the human class only, behin
     expect(by.get(a)).toMatchObject({ lane: { kind: 'main' }, branch: 'trunk', view: 'full', state: 'idle', footprint: { n: 1, paths: ['src/a/x.ts'] }, status: { text: 'parser half done', tainted: false }, leases: [lease.leaseId] });
     expect(by.get(w)).toMatchObject({ lane: { kind: 'wt', name: 'side' }, branch: 'feat/room', view: 'full', leases: [wl.leaseId] });
     // a loop session: lane and state only
-    expect(Object.keys(by.get(loop)!).sort()).toEqual(['footprint', 'hsid', 'lane', 'lastActiveAt', 'leases', 'state', 'view']);
+    expect(Object.keys(by.get(loop)!).sort()).toEqual(['footprint', 'hsid', 'lane', 'lastActiveAt', 'leases', 'state', 'tainted', 'view']);
     expect(by.get(loop)).toMatchObject({ view: 'lane-state', footprint: { n: 0, paths: [] }, leases: [] });
     // the human reads a tainted writer's status as text, flagged
     expect(by.get(t)!.status).toMatchObject({ text: 'read a web page', tainted: true });
+    // the holder's taint is the kernel's own fact, at every view: T is tainted, the others are not
+    expect(room.participants.map((p) => [p.hsid, p.tainted])).toEqual([[a, false], [w, false], [loop, false], [t, true]]);
+    // a session the supervisor does not know reads as tainted
+    r.live.delete(w);
+    expect((await gui.rooms())![0]!.participants.find((p) => p.hsid === w)!.tainted).toBe(true);
+    r.live.set(w, { working: false, pendingCards: 0, tainted: false });
     expect(room.leases.map((l) => [l.leaseId, l.holder, l.state, l.stale, l.note])).toEqual([
       [lease.leaseId, a, 'advisory', false, 'reworking the parser'],
       [wl.leaseId, w, 'enforced', false, undefined],
@@ -234,7 +288,7 @@ describe.skipIf(!HAVE_GIT)('#repo-room status.rooms: the human class only, behin
     expect(validateStatusRooms([after])).toEqual([]);
     expect(after.hidden).toEqual({ n: 1 });
     const ha = after.participants.find((p) => p.hsid === a)!;
-    expect(Object.keys(ha).sort()).toEqual(['footprint', 'hsid', 'lane', 'lastActiveAt', 'leases', 'state', 'view']);
+    expect(Object.keys(ha).sort()).toEqual(['footprint', 'hsid', 'lane', 'lastActiveAt', 'leases', 'state', 'tainted', 'view']);
     expect(ha).toMatchObject({ view: 'lane-leases', footprint: { n: 0, paths: [] }, leases: [lease.leaseId] });
     expect(after.leases.map((l) => l.leaseId)).toContain(lease.leaseId);
   });
@@ -281,7 +335,7 @@ describe.skipIf(!HAVE_GIT)('#repo-room status.rooms: the human class only, behin
     const hostile = statusRoomOf({
       repoId: base.repoId,
       label: 'main',
-      participants: [{ hsid: a, lane: { kind: 'main' }, view: 'full', branch: '../evil branch\n', state: 'idle', lastActiveAt: p.lastActiveAt, footprint: { n: 3, paths: ['ok/a.ts', '/abs/path', '../up', 'bad\u0001ctl'] }, leases: Array.from({ length: 40 }, () => base.leases[0]!.leaseId), status: { text: '\u0000\u0001', at: p.lastActiveAt, tainted: true } }],
+      participants: [{ hsid: a, lane: { kind: 'main' }, view: 'full', branch: '../evil branch\n', state: 'idle', lastActiveAt: p.lastActiveAt, tainted: false, footprint: { n: 3, paths: ['ok/a.ts', '/abs/path', '../up', 'bad\u0001ctl'] }, leases: Array.from({ length: 40 }, () => base.leases[0]!.leaseId), status: { text: '\u0000\u0001', at: p.lastActiveAt, tainted: true } }],
       leases: [{ ...base.leases[0]!, note: '\u001b]0;title\u0007' }],
     });
     expect(validateStatusRooms([hostile])).toEqual([]);
@@ -300,6 +354,9 @@ describe.skipIf(!HAVE_GIT)('#repo-room status.rooms: the human class only, behin
     expect(r.service.humanRooms()).toHaveLength(1);
     // a fold state no row could produce: a participant whose lane is not a lane
     (r.service.engine.state.rooms.values().next().value!.participants.get(a) as unknown as { lane: unknown }).lane = { kind: 'nowhere' };
+    expect(r.service.humanRooms()).toEqual([]);
+    // a status poll does not repeat the report while the entry stays invalid
+    expect(r.service.humanRooms()).toEqual([]);
     expect(r.service.humanRooms()).toEqual([]);
     expect(faults).toHaveLength(1);
     expect(faults[0]).toMatchObject({ event: 'status-invalid', data: { n: expect.any(Number) } });

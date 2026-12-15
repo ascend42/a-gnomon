@@ -133,7 +133,7 @@ components:
     linked-sessions-contract: >-
       8.3:linked-sessions (TD-2026-12-15-790; the linked-sessions arc's ONE clientApiId move,
       contracts first: sha256:acd79d92c54c9a567686725bd27b0c72d6ce58b6830bd2764c4cf97dbd2631b0
-      -> sha256:37512d4bffcde2ddd62d938abccc52260a5a6b9dc2573b7da60ef4088719d262; kitId and
+      -> sha256:83af06c9643eb5c84a5c3fcaa5debaa192ab7ce2511d6e0851e67c34c8146e12; kitId and
       modAbiId unchanged). Contracts only (no room, lease or prefs behaviour). Built-in
       messaging closed (#messaging-closure, spec §3.3): session.anomaly{why: messaging-open |
       messaging-refused | init-tool-unknown} with toHash (sha256:<64 hex>) and recipientKind

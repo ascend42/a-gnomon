@@ -39,9 +39,9 @@ function busyLog(): { rows: RoomRow[]; digest: string } {
   r.run(r.engine.take({ hsid: b, targets: [{ path: 'src/a.ts' }] })); // refused: a lease.refused row
   r.run(r.engine.take({ hsid: c, targets: [{ path: 'src/a.ts' }], mode: 'shared' })); // another lane: mergeRisk
   r.run(r.engine.take({ hsid: d, targets: [{ resource: 'release' }] }));
+  r.run(r.engine.take({ hsid: a, targets: [{ path: 'src/a.ts' }], ttlMin: 30 })); // renewed
   r.run(r.engine.enforce(t1.answer.granted[0]!.leaseId, CONN));
   r.advance(2 * MIN);
-  r.run(r.engine.take({ hsid: a, targets: [{ path: 'src/a.ts' }], ttlMin: 30 })); // renewed
   r.footprints.set(a, new Set(['lib/z.ts']));
   r.commit(r.engine.overlapRows({ hsid: b, path: 'lib/z.ts', overlaps: r.engine.checkWrite({ hsid: b, path: 'lib/z.ts' }).overlaps }));
   r.run(r.engine.release({ hsid: a, leaseIds: [t1.answer.granted[1]!.leaseId] }));

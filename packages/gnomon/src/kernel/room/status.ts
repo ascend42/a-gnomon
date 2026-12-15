@@ -5,6 +5,8 @@
  * it, in the contract's shape (gnomon-contracts room.ts `StatusRoom`). Pure: service.ts gathers the fold, the live
  * state and the texts it holds, and this file applies each participant's view, the text rule and the bounds.
  *
+ * TAINT. Every participant carries `tainted` at every view: the kernel's own taint fact for the session now.
+ *
  * VIEWS. `full`: everything. `lane-state` (a loop session): lane, state and lastActiveAt; no branch, status, footprint
  * or lease, and its leases are not listed. `lane-leases` (a session the asking human hid, or one that joined at that
  * view): lane, state, lastActiveAt and its lease ids; no branch, status or footprint. `hidden.n` counts the participants listed at
@@ -36,6 +38,8 @@ export interface StatusRoomInput {
     branch?: string;
     state: RoomParticipantState;
     lastActiveAt: string;
+    /** the kernel's taint fact for the session now (unknown reads as true) */
+    tainted: boolean;
     footprint: { n: number; paths: string[] };
     leases: string[];
     status?: { text: string; at: string; tainted: boolean };
@@ -64,7 +68,7 @@ export function statusRoomOf(r: StatusRoomInput): StatusRoom {
   const shown = r.participants.slice(0, ROOM_CAPS.participants);
   const viewOf = new Map(r.participants.map((p) => [p.hsid, p.view]));
   const participants: StatusRoomParticipant[] = shown.map((p) => {
-    const base = { hsid: p.hsid, lane: { ...p.lane }, view: p.view, state: p.state, lastActiveAt: p.lastActiveAt };
+    const base = { hsid: p.hsid, lane: { ...p.lane }, view: p.view, state: p.state, lastActiveAt: p.lastActiveAt, tainted: p.tainted !== false };
     if (p.view === 'lane-state') return { ...base, footprint: { n: 0, paths: [] }, leases: [] };
     const leases = p.leases.slice(0, ROOM_CAPS.leasesPerParticipant);
     if (p.view === 'lane-leases') return { ...base, footprint: { n: 0, paths: [] }, leases };

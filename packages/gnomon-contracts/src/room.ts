@@ -305,7 +305,7 @@ export function checkRoomKindPayload(c: Checker, kind: string, v: Record<string,
 /* ── status.rooms (the human class only) ──────────────────────────────────────────────────────────────────────── */
 
 export const STATUS_ROOM_KEYS = ['repoId', 'label', 'participants', 'hidden', 'leases'] as const;
-export const STATUS_ROOM_PARTICIPANT_KEYS = ['hsid', 'lane', 'branch', 'view', 'state', 'lastActiveAt', 'footprint', 'status', 'leases'] as const;
+export const STATUS_ROOM_PARTICIPANT_KEYS = ['hsid', 'lane', 'branch', 'view', 'state', 'lastActiveAt', 'tainted', 'footprint', 'status', 'leases'] as const;
 export const STATUS_ROOM_PARTICIPANT_OPTIONAL = ['branch', 'status'] as const;
 export const STATUS_ROOM_FOOTPRINT_KEYS = ['n', 'paths'] as const;
 export const STATUS_ROOM_STATUS_KEYS = ['text', 'at', 'tainted'] as const;
@@ -335,6 +335,8 @@ export interface StatusRoomParticipant {
   view: RoomView;
   state: RoomParticipantState;
   lastActiveAt: string;
+  /** the kernel's own taint fact for the session now, at every view (a session the kernel does not know reads as tainted) */
+  tainted: boolean;
   footprint: { n: number; paths: string[] };
   status?: { text: string; at: string; tainted: boolean };
   leases: string[];
@@ -385,6 +387,7 @@ function checkParticipant(c: Checker, p: string, x: unknown): void {
   if ('view' in x) c.closedEnum(`${p}.view`, x.view, ROOM_VIEWS);
   if ('state' in x) c.closedEnum(`${p}.state`, x.state, ROOM_PARTICIPANT_STATES);
   if ('lastActiveAt' in x) c.str(`${p}.lastActiveAt`, x.lastActiveAt, ISO_DATE_TIME, 'an ISO date-time');
+  if ('tainted' in x) c.bool(`${p}.tainted`, x.tainted);
   if ('footprint' in x && c.obj(`${p}.footprint`, x.footprint)) {
     const f = x.footprint;
     c.closed(`${p}.footprint`, f, STATUS_ROOM_FOOTPRINT_KEYS);

@@ -39,6 +39,14 @@ context:
     NOT_FOUND{not-found}, BAD_REQUEST{bad-target} (unknown resource; the
     lease.refused row is written), BAD_REQUEST{bad-params},
     BAD_REQUEST{rate-limited}, ENGINE{engine}, FORBIDDEN{matrix}.
+    After Aegis's slice 12 review: a lease the human enforced cannot be
+    extended by its holder (a renew or a covering retake answers its
+    current gen and expiry and writes no row); every status.rooms
+    participant carries tainted (the supervisor's taint fact, unknown reads
+    as true); the bad-target lease.refused row of a human's enforce carries
+    the asker's connId on its envelope and is not counted in the holder's
+    refusal budget; the status-invalid fault is reported once per
+    repository while its entry stays invalid.
   - >-
     Slice 11, where a lease acts. gate (service.ts over gate.ts) is the
     supervisor's one call per permission request, ahead of every allow

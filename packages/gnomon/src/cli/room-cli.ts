@@ -11,7 +11,9 @@
  * each lease (holder, target, advisory or enforced, stale, time left). Agent-influenced text (a branch, a worktree
  * name, a status, a lease note, a lease path, a changed path) is never on those lines: a line names it by a ref, and
  * the text is printed below the fixed sentence ROOM_CLI_SENTENCE, one ref per line, escaped by the folder-hint rule
- * (kernel/folders/display-path.ts `displayPath`). A tainted writer's status prints as its hash and byte count.
+ * (kernel/folders/display-path.ts `displayPath`). A tainted writer's status and a tainted holder's lease note print as
+ * a hash and byte count, and a tainted participant's line says `tainted`. `--json` output escapes DEL, C1, format and
+ * line-separator characters as \uXXXX.
  * `--json` prints the folder's `status.rooms` entry after the contract's check, or `null` when the folder has no room.
  *
  * EXIT. 0: printed, or the folder has no room (said plainly). 1: refused (no daemon, no human device, an unpinned
@@ -106,6 +108,15 @@ const span = (ms: number): string => {
   const m = Math.max(0, Math.round(ms / 60_000));
   return m < 1 ? 'under 1m' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 };
+/** A text shown by its hash and size: `sha256:<hex> (N bytes` (the caller closes the bracket with its reason). */
+const hashed = (text: string): string => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')} (${Buffer.byteLength(text, 'utf8')} bytes`;
+/**
+ * JSON for a terminal: JSON.stringify leaves DEL, the C1 controls, format characters (bidi overrides among them) and the
+ * line and paragraph separators as they are. Each is written as \uXXXX, so the output parses to the same value.
+ */
+export function terminalJson(v: unknown): string {
+  return JSON.stringify(v).replace(/[\u007f-\u009f\u2028\u2029\p{Cf}]/gu, (c) => Array.from({ length: c.length }, (_x, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
+}
 const laneKeyOf = (l: RoomLane): string => (l.kind === 'main' ? 'main' : `wt:${l.name ?? ''}`);
 
 /** The room as lines: kernel lines, then the fixed sentence and the agent-written text by ref. Pure. */
@@ -129,6 +140,7 @@ export function roomLines(room: StatusRoom, now: number): string[] {
   };
   const lane = (l: RoomLane): string => (l.kind === 'main' ? 'the main checkout' : typeof l.name === 'string' && l.name ? `a worktree (name ${once('worktree', l.name)})` : 'a worktree');
   const out: string[] = [];
+  const taintedNow = new Set(room.participants.filter((p) => p.tainted).map((p) => p.hsid));
   const lanes = new Map<string, RoomLane>();
   for (const x of [...room.participants, ...room.leases]) if (!lanes.has(laneKeyOf(x.lane))) lanes.set(laneKeyOf(x.lane), x.lane);
   // the label is the repository folder's name, which a session may have chosen: it is printed by ref too
@@ -136,7 +148,7 @@ export function roomLines(room: StatusRoom, now: number): string[] {
   out.push(`  lanes         ${lanes.size}: ${[...lanes.values()].map(lane).join('; ') || 'none'}`);
   out.push(`  participants  ${room.participants.length}${room.hidden.n ? ` (${room.hidden.n} hidden: lane and leases only)` : ''}`);
   for (const p of room.participants) {
-    const bits = [`session ${tail(p.hsid)}`, lane(p.lane), p.state, `active ${span(now - Date.parse(p.lastActiveAt))} ago`];
+    const bits = [`session ${tail(p.hsid)}`, lane(p.lane), p.state, ...(p.tainted ? ['tainted'] : []), `active ${span(now - Date.parse(p.lastActiveAt))} ago`];
     if (p.view === 'lane-state') bits.push('a loop session');
     else {
       bits.push(`${p.leases.length} lease${p.leases.length === 1 ? '' : 's'}`);
@@ -149,7 +161,7 @@ export function roomLines(room: StatusRoom, now: number): string[] {
         }
         if (p.status) {
           // a tainted writer's status is shown by its hash and size only
-          if (p.status.tainted) bits.push(`status sha256:${createHash('sha256').update(p.status.text, 'utf8').digest('hex')} (${Buffer.byteLength(p.status.text, 'utf8')} bytes, its writer was tainted)`);
+          if (p.status.tainted) bits.push(`status ${hashed(p.status.text)}, its writer was tainted)`);
           else bits.push(`status ${ref('status', p.status.text)}`);
         }
       }
@@ -167,7 +179,8 @@ export function roomLines(room: StatusRoom, now: number): string[] {
       l.mode,
       ...(l.stale ? ['stale'] : []),
       left > 0 ? `${span(left)} left` : 'past its time',
-      ...(l.note !== undefined ? [`note ${ref('note', l.note)}`] : []),
+      // a tainted holder's note is shown by its hash and size only, like a tainted writer's status
+      ...(l.note !== undefined ? [taintedNow.has(l.holder) ? `note ${hashed(l.note)}, its holder is tainted)` : `note ${ref('note', l.note)}`] : []),
     ];
     out.push(`    ${bits.join(' · ')}`);
   }
@@ -232,7 +245,7 @@ export async function runRoomCommand(argv: readonly string[], io: { stdout: Out;
     return ROOM_EXIT_REFUSED;
   }
   const room = entry as StatusRoom;
-  if (json) io.stdout.write(`${JSON.stringify(room)}\n`);
+  if (json) io.stdout.write(`${terminalJson(room)}\n`);
   else io.stdout.write(`${roomLines(room, (deps.now ?? Date.now)()).join('\n')}\n`);
   return ROOM_EXIT_OK;
 }
