@@ -1308,6 +1308,56 @@ components:
       - test/prefs.test.ts
       - test/gui.test.ts
       - ../gnomon/test/gui-prefs-browser-darwin.test.ts
+  gui-room:
+    description: >-
+      The room in the app, part one (spec §3.10 "Client API and GUI";
+      8.3:linked-sessions slices 13 and 14; design
+      .paradigm/research/gnomon-coworking/luna-room-ui.md revision 3): the
+      page's room state and the session rail's LOCATION GROUPS. The page offers
+      the hello feature `rooms` (core/client.ts GUI_FEATURES). core/room.ts
+      (pure, no DOM): RoomState holds status.rooms, each entry checked again
+      with the contract's validateStatusRooms (a failing entry is dropped),
+      and applies the followed room.* and lease.* rows of the ONE log follow
+      in seq order, each checked with validateKindPayload; a row at or before
+      the status read, an older seq, a row that is not the kernel's and a row
+      about a room or lease the page does not hold are ignored. After an
+      applied row ui/app.ts reads status again (a row has no label, status
+      text or taint). buildRail is the rail's view model: a session that is a
+      participant of a room is in that repo's group across lanes (main
+      checkout, then worktrees by name); any other session groups by its
+      folder (a folder a room covers joins that room's group); a session with
+      no folder is a group of its own. Groups: repos, folders, the rest, each
+      by name; rows in open order. A location is keyed by a HASH, never a
+      path: a room by its repoId, a folder by folderLocationHash (sha256 of a
+      fixed prefix and the folder, computed in the page). The preference
+      keys groupsCollapsed and pinnedLocations (core/prefs.ts) hold only these
+      hashes; a pin writes the folder's hash, and a pinned location with no
+      live session is named from a folder the page holds from kernel rows (a
+      past session's folder), never from the hash. The header line: count,
+      hidden count, and when folded the working count or the cards waiting; ◆
+      for a collision the human has not looked at; a staple when a folded
+      group holds an enforced lease. Rows: one staple in four forms and ◌ for
+      the kernel's taint fact, each with its words; a hidden session is a line
+      of its lane ("1 hidden · holds git"), never a row; past eight sessions
+      the quiet rows fold under "▸ N idle". ui/room-rail.ts builds the group's
+      DOM: a plain disclosure button (aria-expanded) with the pin key and `+`
+      beside it; every name is a text node, never an attribute, class or
+      selector; a branch and a worktree name sit dash-underlined in the lane's
+      heading, never in a key. `+` opens the New session sheet on the group's
+      folder (the one the page holds for its sessions), hung beside the key,
+      with one fact line ("billing-ui is working here too · same checkout"),
+      Open focused, no folder choice and no worktree; session.open carries
+      {cwd, model, attended}. ui/room-leaf.ts is the seam for the room leaf
+      (roster, leases, notices): ROOM_LEAF_READY is false, so no room key is
+      drawn and openRoomLeaf opens nothing. Preview fixtures: rooms,
+      rooms-many.
+    path: src/core/room.ts
+    type: module
+    tags: [gnomon, gui, rooms, security]
+    related: ["#repo-room", "#gui", "#gui-prefs", "#gui-folder-field", "#gui-session-options", "#gui-session-hide", "#gui-preview"]
+    tests:
+      - test/room.test.ts
+      - test/room-browser.test.ts
   gui-wire-row:
     description: >-
       wireRowOf (core/store.ts; Aegis L1, review of PR #120) - a row read

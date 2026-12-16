@@ -1036,7 +1036,7 @@ describe('#gui log.read cursor (journal.cursor)', () => {
   const epoch = () => new RpcError({ code: 'BAD_REQUEST', reason: 'cursor-epoch', message: 'the cursor names another log', next: [], data: { reason: 'cursor-epoch' } });
 
   it('the hello offers journal.cursor', () => {
-    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs']); // prefs: #config-prefs (the auth result carries this device's preferences)
+    expect(GUI_FEATURES).toEqual(['journal.cursor', 'session.resume', 'prefs', 'rooms']); // prefs: #config-prefs (the auth result carries this device's preferences)
   });
 
   it('every resume sends the {logId, seq} cursor, never a bare seq', async () => {

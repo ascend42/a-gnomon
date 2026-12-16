@@ -27,7 +27,7 @@ import { followLog, GnomonClient, GUI_CLIENT, gnomonPost, RpcError, webSocketTra
 import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting, RESTART_GUIDANCE, RESTART_KEY_REFUSED, resumeRepinText, takeRestart, upgradeBannerOf, waitForOrigin } from '../core/restart.js';
 import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
-import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
+import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, displayPath, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
 import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
 import { base64UrlToBytes, keyIdOfSpki, verifiedDecisions } from '../core/server-sig.js';
 import { Follow, INTENT_MS, ScrollIntent, scrollEvent } from '../core/follow.js';
@@ -39,6 +39,9 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
+import { buildRail, groupLaunch, hashList, isRoomRowKind, pinKeysOf, railStateWord, unpinKeysOf, ROOMS_FEATURE, RoomState, UNPIN_UNDO_MS, withHashes, type GroupLaunch, type RailRowView, type RailSession, type RailView } from '../core/room.js';
+import { openRoomLeaf, ROOM_LEAF_READY } from './room-leaf.js';
+import { groupEl, rowMarksEl } from './room-rail.js';
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
@@ -279,6 +282,8 @@ function pullPrefs(): void {
   motion = pageMotion(prefs.get('motion'));
   layout = pageLayout(prefs.get('layout')) ?? (prefs.kernel ? applyPreset('desk') : layout);
   pastOpen = prefs.get('pastOpen') === true;
+  groupsCollapsed = hashList(prefs.get('groupsCollapsed'));
+  pinnedLocations = hashList(prefs.get('pinnedLocations'));
   composerTall = prefs.get('composerTall') === true;
   voicePreset = parsePreset(prefs.get('voicePreset') ?? null);
   capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
@@ -295,7 +300,7 @@ function kernelPrefs(keys: readonly string[]): void {
   if (has('theme', 'motion')) applyLook();
   if (has('layout')) applyLayout();
   if (has('theme', 'motion', 'layout')) settings.repaint();
-  if (has('pastOpen')) paintSessions();
+  if (has('pastOpen', 'groupsCollapsed', 'pinnedLocations')) paintSessions();
   if (has('composerTall')) fitComposer();
   if (has('voicePreset', 'voiceCapture', 'dictationDelayMs')) {
     if (!$('voice-menu').hidden) paintVoiceMenu();
@@ -349,6 +354,23 @@ let rawMode = false; // "show raw events": every row as its one-line summary
 let feedView = false; // S2.3: the kernel feed is a palette view (view.kernel-feed), never the default centre
 const expandedActs = new Set<string>(); // S2.5: activity lines the human expanded (keys are stable per transcript)
 let pastOpen = prefs.get('pastOpen') === true; // S2.2: Past is collapsed by default; the toggle persists per device
+/* #gui-room (core/room.ts): what the kernel said about rooms, and the rail's two preferences. Both lists hold location
+   hashes only (a room's repoId, or the page's hash of a folder), never a path. */
+const roomState = new RoomState();
+let groupsCollapsed = hashList(prefs.get('groupsCollapsed'));
+let pinnedLocations = hashList(prefs.get('pinnedLocations'));
+/** the "▸ N idle" keys the person opened (this page load) */
+const unfoldedIdle = new Set<string>();
+/** rooms seen in this page load: a pinned room that emptied keeps its name and folder */
+const roomsRemembered = new Map<string, { label: string; folder: string | null }>();
+/** an empty location just unpinned: its undo line stands for 8 seconds */
+let unpinUndo: { key: string; keys: string[]; name: string; folder: string | null; repo: boolean } | null = null;
+let unpinTimer: ReturnType<typeof setTimeout> | null = null;
+/** the rail as last painted, and the sessions it was built from */
+let railView: RailView | null = null;
+let railSessions: RailSession[] = [];
+let roomStatusTimer: ReturnType<typeof setTimeout> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 /* #gui-session-hide (8.2:session-hide): "Show removed (N)" is off by default (per tab); the in-place undo lines and
    the sessions stopped from "Stop and remove", waiting to end (core/hide.ts) */
 let showRemoved = false;
@@ -1223,7 +1245,7 @@ type RailRow = ReturnType<GuiStore['groups']>[number]['sessions'][number];
  * inside a button), shown on the wrap's hover or focus. A row removed in this tab collapses in place to
  * "Removed · Undo" while its undo window stands; under "Show removed" a removed row is dimmed with Restore.
  */
-function railRowEl(s: RailRow, hue: number): HTMLElement {
+function railRowEl(s: RailRow, hue: number, grp: RailRowView | null = null): HTMLElement {
   const title = sessionTitle(s);
   const kind = s.hidden ? removedLines.kindOf(s.hsid) : null;
   if (kind) {
@@ -1245,16 +1267,18 @@ function railRowEl(s: RailRow, hue: number): HTMLElement {
   // #gui-session-options (T-2026-11-29-005): the row's one key is ⋯; every verb (Stop, Stop and remove, Remove) is in
   // the session sheet it opens. Shown on hover, focus-within and while its sheet is open; never over the title
   return h(doc, 'div', { class: 'srow' },
-    sessionRowEl(s, hue),
+    sessionRowEl(s, hue, undefined, grp),
     h(doc, 'button', { class: 'key quiet srow-key srow-opt', type: 'button', 'data-opt': s.hsid, 'aria-label': ROW_KEY.aria(title), 'aria-haspopup': 'dialog', 'aria-expanded': String(sessionSheet?.hsid() === s.hsid), title: ROW_KEY.title }, ROW_KEY.glyph),
   ) as unknown as HTMLElement;
 }
-function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
+function sessionRowEl(s: RailRow, hue: number, removedText?: string, grp: RailRowView | null = null): HTMLElement {
   const was = lastState.get(s.hsid);
   lastState.set(s.hsid, s.state);
   if (s.state === 'failed' && was !== undefined && was !== 'failed') drooped.add(s.hsid);
   const knot = [...store.cards.values()].some((c) => c.hsid === s.hsid && /knot/.test(c.kind));
-  const n0 = sessionNote({ ...s, knot });
+  const n00 = sessionNote({ ...s, knot });
+  // #gui-room: a grouped row's plain state is the design's word (new, working, idle 12m); a failure carries its ✕
+  const n0 = !grp ? n00 : n00.tone === 'plain' ? { text: railStateWord(s.state, s.lastAt ?? null, Date.now()), tone: n00.tone } : n00.tone === 'fail' ? { text: `✕ ${n00.text}`, tone: n00.tone } : n00;
   // #gui-session-options: a session stopped from its sheet (or waiting to be removed) says so until it ends
   const n1 = isLiveState(s.state) && isStopping(s.hsid) && n0.tone === 'plain' ? { text: 'stopping', tone: n0.tone } : n0;
   // #gui-outside-ledger (Luna §3, §5, §7b): `◌` before the state note; held reads `◌ needs you`; a replaced one `○ restarted`
@@ -1270,13 +1294,67 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
   return h(
     doc,
     'button',
-    { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
-    h(doc, 'span', { class: `swatch h${hue}` }),
-    h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
+    { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}${grp ? ` in-grp${grp.loop ? ' loop' : ''}` : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
+    grp ? null : h(doc, 'span', { class: `swatch h${hue}` }),
+    h(doc, 'span', { class: 'sname' }, grp?.loop ? '↻ a loop' : sessionTitle(s)),
+    grp ? rowMarksEl(doc, grp, !(rm && !replaced)) : null,
     // Mika 824 S17 (W§5): the ◌ is ink, never the need tone: it sits in its own span
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}${grp && note.text === 'working' ? ' work' : ''}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
     rm && !replaced && removedText === undefined ? h(doc, 'span', { class: 'sr-only' }, rm.name) : null,
   ) as unknown as HTMLElement;
+}
+/** #gui-room: a session as core/room.ts groups it: what the store holds from kernel rows, and the row's title. */
+function railSessionOf(s: RailRow): RailSession {
+  return { hsid: s.hsid, title: sessionTitle(s), name: s.name ?? null, state: s.state, pending: s.pending, openedSeq: s.openedSeq, cwd: s.cwd ?? null, repo: s.repo && s.repo !== UNSCOPED ? s.repo : null, worktree: s.worktree ?? null, loop: s.loop === true, hidden: s.hidden, lastAt: s.lastAt ?? null };
+}
+/** #gui-room: fold or unfold a group; the choice is kept in the preference `groupsCollapsed` (location hashes). */
+function toggleGroup(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  if (!g || g.searching) return;
+  groupsCollapsed = withHashes(groupsCollapsed, g.collapsed ? g.keys : [g.key], !g.collapsed);
+  prefs.set({ groupsCollapsed });
+  paintSessions();
+}
+/** #gui-room: pin or unpin a location (`pinnedLocations`). Unpinning an empty one leaves its undo line for 8 seconds. */
+function togglePin(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  if (!g || !g.canPin) return;
+  const keys = pinKeysOf(g);
+  pinnedLocations = g.pinned ? withHashes(pinnedLocations, unpinKeysOf(g), false) : withHashes(pinnedLocations, keys, true);
+  prefs.set({ pinnedLocations });
+  if (g.pinned && g.empty) {
+    unpinUndo = { key: g.key, keys, name: g.name, folder: g.folder, repo: g.kind === 'repo' };
+    if (unpinTimer) clearTimeout(unpinTimer);
+    unpinTimer = setTimeout(() => {
+      unpinTimer = null;
+      unpinUndo = null;
+      paintSessions();
+    }, UNPIN_UNDO_MS);
+    railFocus = `[data-gundo="${CSS.escape(g.key)}"]`;
+    put($('toast-say'), `Unpinned ${g.name}. Undo is in the sidebar for 8 seconds.`);
+  }
+  paintSessions();
+}
+function undoUnpin(): void {
+  const u = unpinUndo;
+  if (!u) return;
+  if (unpinTimer) clearTimeout(unpinTimer);
+  unpinTimer = null;
+  unpinUndo = null;
+  pinnedLocations = withHashes(pinnedLocations, u.keys, true);
+  prefs.set({ pinnedLocations });
+  railFocus = `[data-gpin="${CSS.escape(u.key)}"]`;
+  paintSessions();
+}
+/** #gui-room: one followed room.* or lease.* row. Applied in order; then status is read again, since a row has no label, status text or taint. */
+function roomRow(r: Row): void {
+  if (!isRoomRowKind(r.kind) || !roomState.applyRow(r, { kernelPrincipal: kernelPrincipalOf(session?.principal) })) return;
+  paintSessions();
+  if (roomStatusTimer) clearTimeout(roomStatusTimer);
+  roomStatusTimer = setTimeout(() => {
+    roomStatusTimer = null;
+    void refreshStatus();
+  }, 150);
 }
 function paintSessions(): void {
   // #gui-session-rename: a list rename holds the rail still (a repaint would drop the input); it repaints on settle
@@ -1284,11 +1362,19 @@ function paintSessions(): void {
   const list = $('session-list');
   // #gui-session-hide: a repaint keeps keyboard focus on the same row or key (a kernel row repaints the rail)
   const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
-  const keepFocus = had ? (['hsid', 'remove', 'unhide'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
+  const keepFocus = had ? (['hsid', 'remove', 'unhide', 'grp', 'gpin', 'gadd', 'gfold', 'gundo', 'groom'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
   // Mika B4: if the focused key's line goes, focus moves to the row after it (else the one before)
   const wrap = had?.closest('.srow');
   const nextRow = (wrap?.nextElementSibling?.querySelector('button[data-hsid]') ?? wrap?.previousElementSibling?.querySelector('button[data-hsid]')) as HTMLElement | null | undefined;
-  const nextSel = nextRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nextRow.dataset.hsid)}"]` : null;
+  // #gui-room: rows sit inside groups and lanes, so a row with no sibling falls back to the row after it in the rail
+  const railRows = had?.dataset.hsid || wrap ? [...list.querySelectorAll<HTMLElement>('button[data-hsid]')] : [];
+  const at = wrap ? railRows.indexOf(wrap.querySelector<HTMLElement>('button[data-hsid]') ?? had!) : -1;
+  const nearRow = nextRow ?? (at >= 0 ? (railRows[at + 1] ?? railRows[at - 1]) : null);
+  const nextSel = nearRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nearRow.dataset.hsid)}"]` : null;
+  // a group key whose group goes (an undo line that ran out): the header of the group after it, else before it
+  const grpOf = had && !wrap ? had.closest('.grp') : null;
+  const nearGrp = (grpOf?.nextElementSibling?.querySelector('[data-grp], [data-gadd]') ?? grpOf?.previousElementSibling?.querySelector('[data-grp], [data-gadd]')) as HTMLElement | null | undefined;
+  const grpSel = nearGrp ? (nearGrp.dataset.grp ? `[data-grp="${CSS.escape(nearGrp.dataset.grp)}"]` : `[data-gadd="${CSS.escape(nearGrp.dataset.gadd ?? '')}"]`) : null;
   railPainting = true; // clearing drops the focused key: its focusout must not repaint inside this paint
   const linesBefore = new Map([...list.querySelectorAll<HTMLElement>('.removed-line')].map((x) => [x.dataset.removed!, { title: x.dataset.title ?? '', kind: x.classList.contains('stopped') ? ('stopped' as const) : ('removed' as const) }]));
   clear(list);
@@ -1300,12 +1386,33 @@ function paintSessions(): void {
   const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
   const held = (s: RailRow): boolean => s.hidden && undoInActive.has(s.hsid) && removedLines.showing(s.hsid);
   // Mika 824 S11: a session stopped by a failed restart stays in Active while its restart card waits
-  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || stoppedByGuard(s.hsid) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
+  // #gui-room: the Active sessions before the search (core/room.ts groups them by location and applies the search)
+  const active = all.flatMap((g) => g.sessions.filter((s) => inPlace(s) && (held(s) || stoppedByGuard(s.hsid) || splitActivePast([s]).active.length > 0)));
   const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s) && !stoppedByGuard(s.hsid))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
   for (const h of [...undoInActive]) if (!stopThenHide.has(h) && !removedLines.showing(h)) undoInActive.delete(h);
-  const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
-  list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
-  for (const g of active) for (const s of g.sessions) list.appendChild(railRowEl(s, g.hue));
+  railSessions = active.map(railSessionOf);
+  const view = buildRail({
+    sessions: railSessions,
+    rooms: roomState,
+    collapsed: groupsCollapsed,
+    pinned: pinnedLocations,
+    known: [...store.sessions.values()].filter((s) => typeof s.cwd === 'string' && s.cwd).map((s) => ({ folder: s.cwd!, repo: s.repo && s.repo !== UNSCOPED ? s.repo : null })),
+    remembered: roomsRemembered,
+    query: q,
+    matches: (s, name) => matchesSearch({ hsid: s.hsid }, `${name} ${s.repo ?? ''}`, s.title, q, false),
+    unfolded: unfoldedIdle,
+    focused,
+    undo: unpinUndo,
+  });
+  railView = view;
+  for (const g of view.groups) if (roomState.rooms.has(g.key)) roomsRemembered.set(g.key, { label: g.name, folder: g.folder });
+  list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(view.total))) as unknown as Node);
+  const rowOf = new Map(active.map((s) => [s.hsid, s]));
+  for (const g of view.groups) {
+    const hue = groupHue(g.hueKey, []);
+    list.appendChild(groupEl(doc, g, { hue, row: (r) => (rowOf.has(r.hsid) ? railRowEl(rowOf.get(r.hsid)!, hue, r) : null), launching: nsGroupKey === g.key && !$('new-session-dialog').hidden, roomKey: ROOM_LEAF_READY }) as unknown as Node);
+  }
+  if (view.groups.length === 0) list.appendChild(h(doc, 'p', { class: 'rail-none' }, q ? 'No session matches' : 'No sessions yet') as unknown as Node);
   list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.filter((x) => !x.s.hidden).length))) as unknown as Node);
   if (pastOpen) for (const { s, hue } of past) list.appendChild(railRowEl(s, hue));
   const removed = all.flatMap((g) => g.sessions.filter((s) => s.hidden && !removedLines.showing(s.hsid)).map((s) => ({ s, hue: g.hue, repo: g.repo }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
@@ -1319,6 +1426,7 @@ function paintSessions(): void {
     placingFocus = true;
     if (k) k.focus();
     else if (nextSel) list.querySelector<HTMLElement>(nextSel)?.focus();
+    else if (grpSel) list.querySelector<HTMLElement>(grpSel)?.focus();
     placingFocus = false;
   }
   railPainting = false;
@@ -1336,6 +1444,12 @@ function paintSessions(): void {
   }
   // #gui-session-options: an open sheet survives the repaint (re-rendered, re-placed, its row's ⋯ pressed again)
   sessionSheet?.repaint();
+  // #gui-room: a grouped row says how long it has been idle ("idle 12m"): while one shows, the rail paints again in a minute
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = railSessions.some((s) => s.state === 'idle' && !s.hidden) ? setTimeout(() => {
+    idleTimer = null;
+    paintSessions();
+  }, 60_000) : null;
   // one timer: the next undo line to go repaints the rail
   if (removedTimer) clearTimeout(removedTimer);
   removedTimer = null;
@@ -2686,6 +2800,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   // #config-prefs "Load": the kernel's preferences for this device are applied BEFORE the held shell is shown
   // (G-PRF-01). No `prefs` in the auth result (an older kernel): the legacy localStorage store, as before.
   ackByKernel = Array.isArray(out.session.hello.features) && out.session.hello.features.includes(PREFS_FEATURE);
+  roomState.reset(Array.isArray(out.session.hello.features) && out.session.hello.features.includes(ROOMS_FEATURE)); // #gui-room
   prefs.applyAuth(out.session.prefs);
   releaseBoot();
   if (verifyKey !== pin.verifyWith) verified.clear(); // I4: decisions verified under another key are not reused
@@ -2726,6 +2841,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
       const r = wireRowOf(p.row); // Aegis L1: never a page-only field from the wire
       if (r) {
         dictationRow(r); // dictation: only LIVE rows feed the composer (the backlog page never does)
+        roomRow(r); // #gui-room: room.* and lease.* rows of this one follow
         offerVoiceRow(r); // #gui-offer-slip L1: only a LIVE heard "not now" dismisses (never a backlog replay)
         standingFeed.row(r); // F6: a live grant.standing.used row is a toast + a feed line
         loopRow(r); // #gui-loops: loop done toasts and a status re-read
@@ -2762,6 +2878,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
     status = await c.call<Record<string, unknown>>('status');
     statusAt = Date.now();
     hiddenFromStatus(status);
+    roomState.setStatus(status.rooms, store.head); // #gui-room: each entry is checked again before use
   } catch {
     status = null;
   }
@@ -2781,6 +2898,8 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   // the backlog is read: the sessions get THIS socket's client object itself (a gesture stamp is numbered per client
   // object), and an open dimension is rebuilt from the log as it now stands. Never for a socket that already closed.
   if (client === c) dimSessions.connect({ client: c, principal: out.session.principal, connId: out.session.connId }, { backlog });
+  // #gui-room: a room row read in the backlog pages is not applied, so the rooms are read once more at the head
+  if (client === c && roomState.negotiated) void refreshStatus();
   boardDock.repaint();
   dispatchDictation({ type: 'start', sinceSeq: store.head, now: Date.now() }); // everything read so far is backlog
   offerLiveSince = store.head; // #gui-offer-slip: a slip shown after this slides in
@@ -2901,6 +3020,12 @@ async function openSession(cwd: string, model: string): Promise<{ why: string; r
 /* ── New session sheet (#gui-folder-field, TD-2026-10-23-162) ─────────────────────────────────────────────────── */
 let nsMounted: MountedFolderField | null = null;
 let nsOpening = false;
+/* #gui-room (design 2b): the sheet opened from a group's `+`. The folder is the group's own and is not chosen again;
+   one fact line says who is already in that checkout. A refusal puts the folder field back, with the refusal in place. */
+let nsGroup: GroupLaunch | null = null;
+let nsGroupKey: string | null = null;
+let nsGroupName = '';
+let nsGroupChecked = false;
 /** The New session folder field: recents, the kernel's chooser, a typed path (core/folder-field.ts). */
 const nsField: FolderField = new FolderField({
   purpose: 'session',
@@ -2915,6 +3040,14 @@ function paintNewSession(): void {
   if ($('new-session-dialog').hidden) return;
   nsMounted.paint();
   const why = nsOpening ? null : nsField.whyOff();
+  // the group's folder failed its check: the folder field shows why, and another folder can be chosen
+  if (nsGroup && nsGroupChecked && why !== null) nsGroup = null;
+  put($('ns-title'), nsGroup ? nsGroup.title : 'New session');
+  $('ns-folder').hidden = nsGroup !== null;
+  const factText = !nsGroup ? '' : !nsGroupChecked && !nsOpening ? `reading ${nsGroupName}…` : (nsGroup.fact ?? '');
+  put($('ns-fact'), factText);
+  $('ns-fact').hidden = factText === '';
+  placeGroupSheet();
   const open = $<HTMLButtonElement>('ns-open');
   open.textContent = nsOpening ? FF_COPY.opening : FF_COPY.open;
   open.disabled = nsOpening || why !== null;
@@ -2927,7 +3060,11 @@ function paintNewSession(): void {
  * ⌘N, + New session, the palette, or a verified terminal hint: the sheet opens on the centre session's folder (C2).
  * `kept`: it reopens on the choice Review re-pin card held (the folder; its remembered model follows), Open focused.
  */
-function openNewSessionSheet(kept: KeptChoice | null = null): void {
+function openNewSessionSheet(kept: KeptChoice | null = null, group: { launch: GroupLaunch; key: string; name: string } | null = null): void {
+  nsGroup = group?.launch ?? null;
+  nsGroupKey = group?.key ?? null;
+  nsGroupName = group?.name ?? '';
+  nsGroupChecked = false;
   nsField.reset();
   nsField.setStatus(status);
   nsOpening = false;
@@ -2935,7 +3072,8 @@ function openNewSessionSheet(kept: KeptChoice | null = null): void {
   if (!hintBox.note.hidden) nsField.setHint(hintBox.note.textContent ?? '', hintBox.input.value || null);
   if (kept) nsField.restore(kept);
   paintNewSession();
-  if (kept) void nsField.settled().then(() => (paintNewSession(), $<HTMLButtonElement>('ns-open').focus()));
+  if (kept) void nsField.settled().then(() => ((nsGroupChecked = true), paintNewSession(), $<HTMLButtonElement>('ns-open').focus()));
+  if (group) paintSessions(); // its `+` reads pressed while the sheet is open
   modelPicker?.onDialogOpen();
   const centre = focused ? (store.sessions.get(focused)?.cwd ?? null) : null;
   void nsField.loadRecents(centre).then(() => paintNewSession());
@@ -2948,6 +3086,36 @@ function closeNewSessionSheet(): void {
   nsField.closed();
   nsOpening = false;
   hintBox.input.value = '';
+  // #gui-room: a sheet opened from a group's `+` gives focus back to that key (not after a session opened)
+  const back = nsGroupKey;
+  nsGroup = null;
+  nsGroupKey = null;
+  $('new-session-dialog').classList.remove('ns-hung');
+  if (back) {
+    railFocus = `[data-gadd="${CSS.escape(back)}"]`;
+    paintSessions();
+  }
+}
+/** #gui-room: `+` on a group: the sheet opens on the folder the page holds for that group, with Open focused once the kernel has checked it. */
+function openGroupSheet(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  const launch = g ? groupLaunch(g, railSessions) : null;
+  if (!g || !launch) return;
+  const choice = { real: launch.cwd, display: displayPath(launch.cwd), name: g.name, source: 'value' as const, when: '' };
+  openNewSessionSheet({ chosen: choice, extra: [choice] }, { launch, key, name: g.name });
+}
+/** The group sheet hangs beside its `+` at desktop widths (a tab and a hairline tie it to the key); narrower, it is the centred sheet. */
+function placeGroupSheet(): void {
+  const dlg = $('new-session-dialog');
+  const key = nsGroup && nsGroupKey ? $('session-list').querySelector<HTMLElement>(`[data-gadd="${CSS.escape(nsGroupKey)}"]`) : null;
+  const r = key?.getBoundingClientRect();
+  const hung = !!r && r.width > 0 && window.innerWidth > 900;
+  dlg.classList.toggle('ns-hung', hung);
+  if (!hung || !r) return;
+  const top = Math.max(8, Math.min(r.top, window.innerHeight - 300));
+  dlg.style.setProperty('--ns-top', `${Math.round(top)}px`);
+  dlg.style.setProperty('--ns-key-top', `${Math.round(r.top)}px`);
+  dlg.style.setProperty('--ns-left', `${Math.round(r.right + 12)}px`);
 }
 
 /** Open (a trusted press or Enter): the sheet stays open, busy "Opening…", until session.open answers. */
@@ -2964,10 +3132,12 @@ async function submitNewSession(trusted: boolean): Promise<void> {
   const refused = await openSession(cwd, model);
   nsOpening = false;
   if (refused === null) {
+    nsGroupKey = null; // focus goes to the session that opened, not back to the group's key
     closeNewSessionSheet();
     clearCwdHint(hintTarget());
     return;
   }
+  nsGroup = null; // #gui-room: a refusal shows in the folder field, in place
   // a refusal shows in place and keeps the choice (design-system folder-field never: a refusal that closes the sheet)
   // only a refusal of the FOLDER marks it ✕ and asks for another one (Open off, focus on the chosen row); any other
   // refusal (no kernel, a changed binary, a limit) keeps the folder as it was and Open enabled, focused for a retry
@@ -3848,6 +4018,7 @@ async function refreshStatus(): Promise<void> {
     status = await client.call<Record<string, unknown>>('status');
     statusAt = Date.now(); // Aegis L2: the capture overlay ages from here (a failed read keeps the old status)
     hiddenFromStatus(status);
+    roomState.setStatus(status.rooms, store.head); // #gui-room: each entry is checked again before use
   } catch {
     /* keep the last status; the control shows what it last knew */
   }
@@ -5663,6 +5834,22 @@ function wire(): void {
     paintTaintChip();
   });
   $('session-list').addEventListener('click', (e) => {
+    // #gui-room: the group header, its pin and `+`, the idle fold, the unpin undo and the room key
+    const gk = (e.target as HTMLElement).closest<HTMLElement>('[data-grp], [data-gpin], [data-gadd], [data-gfold], [data-gundo], [data-groom]');
+    if (gk) {
+      const d = gk.dataset;
+      if (d.grp) return toggleGroup(d.grp);
+      if (d.gpin) return togglePin(d.gpin);
+      if (d.gundo) return undoUnpin();
+      if (d.gfold) {
+        if (!unfoldedIdle.delete(d.gfold)) unfoldedIdle.add(d.gfold);
+        return paintSessions();
+      }
+      if (!e.isTrusted || !singlePress((e as MouseEvent).detail)) return;
+      if (d.gadd) return openGroupSheet(d.gadd);
+      if (d.groom) return openRoomLeaf(d.groom, gk);
+      return;
+    }
     if ((e.target as HTMLElement).closest('[data-past-toggle]')) {
       pastOpen = !pastOpen;
       prefs.set({ pastOpen });

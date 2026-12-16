@@ -336,6 +336,8 @@ export class FakeKernel implements Transport {
         return { label: 'mod:workshop', dev: false, block };
       }
       case 'session.open':
+        // #gui-room: a browser test reads what the page asked for (it sets __previewOpens to an array first)
+        if (Array.isArray((globalThis as { __previewOpens?: unknown[] }).__previewOpens)) (globalThis as { __previewOpens?: unknown[] }).__previewOpens!.push(structuredClone(p));
         throw refusal('UNAVAILABLE', 'preview', 'this is the GUI fixture preview: there is no kernel, so no session was opened');
       default:
         throw refusal('NOT_FOUND', 'unknown-method', `the preview kernel does not answer ${method}`);

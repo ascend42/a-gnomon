@@ -964,6 +964,70 @@ html, body {
 .snote .rail-mark { color: var(--ink); font-weight: 400; }
 .session-row.state-failed { border-left: 0; }
 
+/* ── #gui-room: location groups in the rail (design luna-room-ui.md 2a to 2c). A group is a header and its rows, set
+   apart by one rule and spacing, never a box. The header is one line: caret, project swatch, name, count; the pin key
+   and + sit beside it. A lane is a short ruled column headed by the kernel's words. State is a word, marks are shapes. */
+.grp + .grp { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 6px; }
+.grp-head { position: relative; display: flex; align-items: center; gap: 2px; }
+.grp-tog { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 10px 12px minmax(0, 1fr) auto; gap: 6px; align-items: center; height: var(--key-h); padding: 0 6px; font: inherit; font-size: var(--fs-control); color: var(--ink); background: transparent; border: 0; border-radius: var(--radius); text-align: left; }
+button.grp-tog { cursor: pointer; }
+button.grp-tog:hover { background: var(--fold); }
+button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.grp-tog .car { font-size: var(--fs-label); color: var(--sec); }
+.grp-tog .gname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grp-tog .gname.mid { display: flex; min-width: 0; }
+.gname.mid .hd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gname.mid .tl { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.grp-tog .gcount { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grp-tog .gcount .att { color: var(--warn-ink); font-weight: 500; }
+.grp-tog.none-live { color: var(--ink2); }
+.grp-tog.none-live .gname { font-weight: 500; }
+.sessions .swatch.folder { background: transparent; border-style: dashed; border-color: var(--sec); }
+.grp-add { flex: none; font-size: var(--fs-reading); }
+.grp-pin { flex: none; }
+.key.quiet.pressed { background: var(--fold); color: var(--ink); }
+/* the pin (the board's pin: a hollow ring, filled with its short shadow when pinned). Unpinned, it shows on hover and
+   focus, over the count and never over the name; pinned, it stays */
+.grp-head:not(.is-pinned) > .grp-pin { position: absolute; right: calc(var(--key-h) + 2px); top: 0; visibility: hidden; background: var(--sheet); }
+.grp-head:not(.is-pinned):hover > .grp-pin, .grp-head:not(.is-pinned):focus-within > .grp-pin { visibility: visible; }
+.grp-head:not(:has(> .grp-add)):not(.is-pinned) > .grp-pin { right: 0; }
+.pinmark { box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink); flex: none; }
+.pinmark.on { background: var(--ink); box-shadow: 1px 2px 0 color-mix(in srgb, var(--ink) 30%, transparent); }
+.grp-body { position: relative; padding-left: 12px; }
+.lane { border-left: 1px solid var(--sec); }
+.lane.flat { border-left-color: transparent; }
+.lane-head { position: relative; height: 22px; line-height: 22px; padding-left: 14px; font-size: var(--fs-label); color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane-head .ln { color: var(--ink2); }
+.lane-head::before { content: ""; position: absolute; left: 0; top: 10px; width: 8px; border-top: 1px solid var(--sec); }
+/* a name a session can write (a branch, a worktree name): dash-underlined, never bold, never in a key */
+.un { font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--sec); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.lane:not(.flat) > .srow::before { content: ""; position: absolute; left: 0; top: 14px; width: 4px; border-top: 1px solid var(--sec); }
+.session-row.sess.in-grp { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 28px; padding: 4px 8px 4px 14px; }
+.session-row.sess.in-grp.loop { color: var(--sec); }
+.session-row .marks { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--ink2); }
+.session-row .marks .rail-mark { color: var(--ink); }
+.snote.work { color: var(--ink2); font-weight: 500; }
+.hid { position: relative; display: flex; align-items: center; gap: 6px; height: 22px; line-height: 22px; padding-left: 14px; font-size: var(--fs-label); color: var(--sec); }
+/* the staple: a session holds a lease. Filled, enforced · thin, advisory · solid, a shared resource in force · dashed, stale */
+.staple { box-sizing: content-box; display: inline-block; width: 10px; height: 6px; border: 2px solid var(--ink); border-bottom: 0; flex: none; }
+.staple.adv { border-width: 1px; border-bottom: 0; }
+.staple.enf { height: 8px; background: var(--ink); border-bottom: 2px solid var(--ink); }
+.staple.stale { border-width: 1px; border-style: dashed; border-color: var(--sec); border-bottom: 0; }
+.key.more { margin: 2px 0 2px 14px; font-size: var(--fs-label); }
+.key.roomkey { position: relative; display: flex; justify-content: flex-start; gap: 6px; width: calc(100% - 12px); margin: 4px 0 0 12px; padding: 0 6px 0 8px; }
+.roomkey strong { font-weight: 500; color: var(--ink); }
+.roomkey .rk { font-size: var(--fs-label); color: var(--sec); }
+.roomkey .go { margin-left: auto; font-size: var(--fs-label); color: var(--ink2); }
+.undo-line { display: flex; align-items: center; justify-content: space-between; min-height: var(--key-h); padding: 0 0 0 28px; font-size: var(--fs-label); color: var(--sec); }
+.rail-none { margin: 4px 6px; font-size: var(--fs-label); color: var(--sec); }
+/* the sheet a group's + opens: it hangs beside the key (a 2px tab the key's height and one hairline tie them); the
+   folder is the group's, so the sheet is a fact line, the model and Open */
+.ns-fact { margin: 0; font-size: var(--fs-control); color: var(--ink2); overflow-wrap: anywhere; }
+.overlay.ns-hung { display: block; padding: 0; background: transparent; }
+.overlay.ns-hung .ns-card { position: fixed; top: var(--ns-top, 14vh); left: var(--ns-left, 272px); width: 340px; max-width: calc(100vw - var(--ns-left, 272px) - 16px); border-color: var(--key-edge); }
+.overlay.ns-hung::before { content: ""; position: fixed; z-index: 1; left: calc(var(--ns-left, 272px) - 1px); top: var(--ns-key-top, 14vh); width: 2px; height: var(--key-h); background: var(--key-edge); }
+.overlay.ns-hung::after { content: ""; position: fixed; left: calc(var(--ns-left, 272px) - 12px); top: calc(var(--ns-key-top, 14vh) + var(--key-h) / 2); width: 12px; border-top: 1px solid var(--key-edge); }
+
 /* ── header (board header-5b, design-system gnomon.voice.header; refs/header-5b.html option C): four things, the
    wordmark menu · the ⌘K palette · quiet kernel status · the voice pill. ONE control height (28px), nothing wraps
    inside a control (nowrap), the row itself never wraps (it truncates: the palette's words, then the pill's fact). */

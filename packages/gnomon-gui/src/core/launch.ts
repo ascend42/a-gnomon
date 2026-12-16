@@ -61,6 +61,15 @@ const SAFE_CP = /^[\p{L}\p{N}\p{P}\p{S} ]$/u;
 const HIDDEN_CP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\ufffd\\]/u;
 const escapes = (c: string): boolean => !SAFE_CP.test(c) || HIDDEN_CP.test(c);
 
+/**
+ * A path, or one part of one, for display by the rule above: NFC, each code point the rule escapes shown as \\u{hex},
+ * cut to the display cap. For textContent only; never a value sent to the kernel.
+ */
+export function displayPath(p: string): string {
+  const q = [...p.normalize('NFC')];
+  return q.slice(0, CWD_DISPLAY_CAP).map((c) => (c === '\\' ? '\\\\' : escapes(c) ? `\\u{${c.codePointAt(0)!.toString(16)}}` : c)).join('') + (q.length > CWD_DISPLAY_CAP ? '…' : '');
+}
+
 export interface CwdHint {
   /** The path for display: escaped and capped, for textContent only. */
   display: string;

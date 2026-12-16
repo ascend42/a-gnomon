@@ -26,9 +26,10 @@ export const GUI_CLIENT = Object.freeze({ name: 'gnomon-gui', version: '8.0.0-m1
 /**
  * Hello features the GUI implements: the `{logId, seq}` log.read cursor (P8-D98, §5), resumed sessions
  * (session.resume, §2.4 rule 11) and kernel-held preferences (`prefs`, #config-prefs §11.3: the auth result then
- * carries `prefs{rev, values}` for this page's device).
+ * carries `prefs{rev, values}` for this page's device) and rooms (`rooms`, #gui-room §3.10: status then carries
+ * `rooms` for a human connection, and the log follow carries the room.* and lease.* rows).
  */
-export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs']);
+export const GUI_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs', 'rooms']);
 
 /** The message channel the client needs: one JSON text per message. */
 export interface Transport {
