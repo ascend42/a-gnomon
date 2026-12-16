@@ -30,7 +30,7 @@ const BILLING = sha256Tagged('preview repo billing');
 const WARP = folderLocationHash('/Users/matt/code/warpline');
 const grp = (k: string): string => `#session-list [data-grp="${k}"]`;
 const add = (k: string): string => `#session-list [data-gadd="${k}"]`;
-const rail = `(() => [...document.querySelectorAll('#session-list .grp')].map((g) => ({ head: g.querySelector('.gname')?.textContent ?? g.querySelector('.undo-line span')?.textContent ?? null, count: g.querySelector('.gcount')?.textContent ?? null, expanded: g.querySelector('[data-grp]')?.getAttribute('aria-expanded') ?? null, rows: [...g.querySelectorAll('button[data-hsid]')].map((b) => b.dataset.hsid), lanes: [...g.querySelectorAll('.lane-head')].map((l) => l.textContent), hid: g.querySelector('.hid')?.textContent ?? null })))()`;
+const rail = `(() => [...document.querySelectorAll('#session-list .grp')].map((g) => ({ head: g.querySelector('.gname .sr-only')?.textContent ?? g.querySelector('.gname')?.textContent ?? g.querySelector('.undo-line span')?.textContent ?? null, count: g.querySelector('.gcount')?.textContent ?? null, expanded: g.querySelector('[data-grp]')?.getAttribute('aria-expanded') ?? null, rows: [...g.querySelectorAll('button[data-hsid]')].map((b) => b.dataset.hsid), lanes: [...g.querySelectorAll('.lane-head')].map((l) => l.textContent), hid: g.querySelector('.hid')?.textContent ?? null })))()`;
 const sheet = `(() => { const d = document.getElementById('new-session-dialog'); const a = document.activeElement; return { open: !d.hidden, hung: d.classList.contains('ns-hung'), title: document.getElementById('ns-title').textContent, fact: document.getElementById('ns-fact').hidden ? null : document.getElementById('ns-fact').textContent, folderShown: !document.getElementById('ns-folder').hidden, focus: a ? (a.id || a.dataset.gadd || a.tagName) : null, openOff: document.getElementById('ns-open').disabled }; })()`;
 
 describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
@@ -40,8 +40,8 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     p = await startPreview({ port: 0 });
   }, 60_000);
   afterAll(() => p.close());
-  const real = async (actions: unknown[], o: { theme?: 'day' | 'night'; width?: number; height?: number; shot?: string } = {}): Promise<Record<string, any>> => {
-    const r = (await shootLeaf({ chrome, url: fixtureUrl(p.url, 'rooms', o.theme ?? 'day', 'off'), width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 90_000, actions })) as { png: Buffer; acted: Record<string, unknown> };
+  const real = async (actions: unknown[], o: { theme?: 'day' | 'night'; width?: number; height?: number; shot?: string; fixture?: string } = {}): Promise<Record<string, any>> => {
+    const r = (await shootLeaf({ chrome, url: fixtureUrl(p.url, o.fixture ?? 'rooms', o.theme ?? 'day', 'off'), width: o.width ?? 1440, height: o.height ?? 900, timeoutMs: 90_000, actions })) as { png: Buffer; acted: Record<string, unknown> };
     if (o.shot) keep(o.shot, r.png);
     return r.acted;
   };
@@ -63,7 +63,7 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(a.first.find((g: Record<string, unknown>) => g.head === 'gnomon-web')).toMatchObject({ expanded: 'false', rows: [], count: '2 · 1 card' });
     expect(a.first.find((g: Record<string, unknown>) => g.head === 'warpline')).toMatchObject({ expanded: null, rows: [], count: 'none live' });
     expect(billing(a.folded)).toMatchObject({ expanded: 'false', rows: [] });
-    expect(billing(a.folded).count).toContain('1 card');
+    expect(billing(a.folded).count).toBe('3 · 1 card');
     expect(a.focusAfterFold).toBe(BILLING); // the repaint kept focus on the header
     expect(billing(a.unfolded)).toMatchObject({ expanded: 'true' });
     expect(billing(a.unfolded).rows).toHaveLength(3);
@@ -83,7 +83,7 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
       { wait: 300 }, { read: sheet, as: 'refused' },
       { key: 'Escape' }, { wait: 200 }, { read: sheet, as: 'closed' },
     ], { shot: SHOTS ? 'sheet' : undefined });
-    expect(a.opened).toMatchObject({ open: true, hung: true, title: 'New session in billing', fact: '3 sessions are working here too · same checkout', folderShown: false, focus: 'ns-open', openOff: false });
+    expect(a.opened).toMatchObject({ open: true, hung: true, title: 'New session in billing', fact: '3 sessions here too · 1 working · 1 hidden · same checkout', folderShown: false, focus: 'ns-open', openOff: false });
     expect(a.pressed).toBe('true');
     expect(a.opens).toHaveLength(1);
     expect(Object.keys(a.opens[0]).sort()).toEqual(['attended', 'cwd', 'model']);
@@ -109,6 +109,68 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(a.focusUndo).toBe(WARP);
     expect(a.back.find((g: Record<string, unknown>) => g.head === 'warpline')).toMatchObject({ count: 'none live' });
     expect(a.focusPin).toBe(WARP);
+  }, 120_000);
+
+  it.each([['day', 1440], ['night', 1440], ['day', 1024]] as const)('a folded group with its header focused keeps its name, its card count and its lease mark beside the pin, %s at %d', async (theme, width) => {
+    const box = (sel: string): string => `(() => { const r = document.querySelector('${sel}')?.getBoundingClientRect(); return r ? { l: r.left, r: r.right, w: r.width } : null; })()`;
+    const head = `#session-list .grp-head:has([data-grp="${BILLING}"])`;
+    const a = await real([
+      { until: `!!document.querySelector('${grp(BILLING)}')`, as: 'the billing group' },
+      { press: grp(BILLING) }, { wait: 200 },
+      { read: `document.activeElement?.dataset.grp ?? null`, as: 'focus' },
+      { read: `(() => { const n = document.querySelector('${head} .gname'); return { text: n.textContent, cut: n.scrollWidth > n.clientWidth + 1 }; })()`, as: 'name' },
+      { read: box(`${head} .gname`), as: 'nameBox' }, { read: box(`${head} .att`), as: 'att' }, { read: box(`${head} .staple`), as: 'staple' }, { read: box(`${head} .grp-pin`), as: 'pin' }, { read: box(`${head} .grp-add`), as: 'add' },
+      { read: `document.querySelector('${head} .gcount').textContent`, as: 'count' },
+      { read: `(() => { const n = document.querySelector('${head} .gtext'); return { cut: n.scrollWidth > n.clientWidth + 1 }; })()`, as: 'text' },
+    ], { theme, width, height: width === 1440 ? 900 : 768, shot: `folded-focused-${theme}-${width}` });
+    expect(a.focus).toBe(BILLING);
+    expect(a.name).toEqual({ text: 'billing', cut: false });
+    expect(a.count).toBe('3 · 1 card');
+    expect(a.text.cut, 'the count is not cut').toBe(false);
+    expect(a.pin.w).toBeGreaterThanOrEqual(20); // shown, in its own slot
+    for (const k of ['nameBox', 'att', 'staple']) expect(a[k].r, k).toBeLessThanOrEqual(a.pin.l + 0.5); // nothing under the pin
+    expect(a.pin.r).toBeLessThanOrEqual(a.add.l + 0.5);
+  }, 120_000);
+
+  it.each([['day', 1440], ['day', 1024]] as const)('long and unusual folders are cut in the middle with every mark in place, %s at %d', async (theme, width) => {
+    const a = await real([
+      { until: `document.querySelectorAll('#session-list .gname.mid').length >= 4`, as: 'the folder groups' },
+      { read: `([...document.querySelectorAll('#session-list .gname.mid')].pop().scrollIntoView({ block: 'end' }), 1)`, as: 's' }, { wait: 150 },
+      { read: `[...document.querySelectorAll('#session-list .gname.mid')].map((n) => { const hd = n.querySelector('.hd'); const tl = n.querySelector('.tl'); const r = n.getBoundingClientRect(); return { said: n.querySelector('.sr-only').textContent, hd: hd.textContent, tl: tl.textContent, hdCut: hd.scrollWidth > hd.clientWidth + 1, tlCut: tl.scrollWidth > tl.clientWidth + 1, hdW: hd.getBoundingClientRect().width, inside: tl.getBoundingClientRect().right <= r.right + 0.5 }; })`, as: 'names' },
+    ], { theme, width, height: width === 1440 ? 900 : 768, fixture: 'rooms-many', shot: `folders-${theme}-${width}` });
+    expect(a.names.map((n: Record<string, unknown>) => n.said)).toEqual(['~/Documents/clients/northwind-renewal-2027', '~/Documents/clients/Q1 notes v2.1 (final).d', '~/Desktop/scratch', '~/Documents/проекты/שלום-עולם-договор-2027']);
+    for (const n of a.names as Array<Record<string, any>>) {
+      expect(n.inside, n.said).toBe(true);
+      expect(n.hdW, n.said).toBeGreaterThan(15); // the head keeps its start
+    }
+  }, 120_000);
+
+  it('a long session name: cut on one line; pointed at or focused, the row shows the whole name as text, and no attribute holds it', async () => {
+    const H = hsidOf('room northwind');
+    const sel = `#session-list button[data-hsid="${H}"]`;
+    const read = `(() => { const b = document.querySelector('${sel}'); const f = b.querySelector('.sn-full'); const c = b.querySelector('.sn-cut'); const fr = f.getBoundingClientRect(); return { full: f.textContent, cut: c.textContent, fullShown: fr.width > 40 && fr.height > 10, cutShown: c.getBoundingClientRect().width > 0, rowH: b.getBoundingClientRect().height, attrs: [...b.querySelectorAll('*'), b].flatMap((x) => [...x.attributes].map((t) => t.value)).join(' ') }; })()`;
+    const a = await real([
+      { until: `!!document.querySelector('${sel} .sn-full')`, as: 'the long row' },
+      { read: `(document.querySelector('${sel}').scrollIntoView({ block: 'center' }), 1)`, as: 's' },
+      { read, as: 'rest' },
+      { read: `(document.querySelector('${sel}').focus(), 1)`, as: 'f' }, { wait: 100 },
+      { read, as: 'focused' },
+    ], { fixture: 'rooms-many', shot: 'row-name-focused' });
+    const full = 'move invoice rounding into the shared money module and keep the old export';
+    expect(a.rest).toMatchObject({ full, fullShown: false, cutShown: true });
+    expect(a.rest.cut).toBe("move invoice rounding into…");
+    expect(a.focused).toMatchObject({ full, fullShown: true, cutShown: false });
+    expect(a.focused.rowH).toBeGreaterThan(a.rest.rowH); // it wraps: the whole name is on screen
+    expect(a.focused.attrs).not.toContain('invoice');
+  }, 120_000);
+
+  it('a folder with non-Latin letters: found by the search, drawn inside its header, its path read as one string', async () => {
+    const a = await real([
+      { until: `document.querySelectorAll('#session-list .gname.mid').length >= 4`, as: 'the folder groups' },
+      { read: `(() => { const i = document.getElementById('session-search'); i.value = 'contract'; i.dispatchEvent(new Event('input')); return 1; })()`, as: 's' }, { wait: 150 },
+      { read: `[...document.querySelectorAll('#session-list .grp')].map((g) => { const n = g.querySelector('.gname.mid'); const t = n.querySelector('.tl').getBoundingClientRect(); const r = n.getBoundingClientRect(); return { said: n.querySelector('.sr-only').textContent, inside: t.right <= r.right + 0.5 && t.left >= r.left - 0.5, disabled: g.querySelector('[data-grp]').getAttribute('aria-disabled') }; })`, as: 'groups' },
+    ], { fixture: 'rooms-many', shot: 'folder-non-latin' });
+    expect(a.groups).toEqual([{ said: '~/Documents/проекты/שלום-עולם-договор-2027', inside: true, disabled: 'true' }]);
   }, 120_000);
 
   it.each([['day', 1440, 900], ['night', 1440, 900], ['day', 1024, 768], ['night', 1024, 768]] as const)('the launch sheet beside its group, %s at %d', async (theme, width, height) => {

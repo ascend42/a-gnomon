@@ -45,6 +45,16 @@ export function rowMarksEl(doc: MiniDoc, r: RailRowView, drawTaint: boolean): Mi
   );
 }
 
+/**
+ * A grouped row's name. The cut name shows on one line; when the whole name is longer, it follows as text a screen
+ * reader gets, and the stylesheet shows it in place of the cut one while the row is pointed at or focused. Both are
+ * text nodes: a session's name is never written to an attribute.
+ */
+export function rowNameEl(doc: MiniDoc, shown: string, full: string): MiniEl {
+  if (full === shown) return h(doc, 'span', { class: 'sname' }, shown);
+  return h(doc, 'span', { class: 'sname' }, h(doc, 'span', { class: 'sn-cut', 'aria-hidden': 'true' }, shown), h(doc, 'span', { class: 'sn-full' }, full));
+}
+
 export function groupEl(doc: MiniDoc, g: RailGroupView, o: GroupElOptions): MiniEl {
   const el = (tag: string, attrs: Record<string, string> | null, ...kids: Array<MiniEl | string | null | false>): MiniEl => h(doc, tag, attrs, ...kids);
   const say = (text: string): MiniEl => el('span', { class: 'sr-only' }, text);
@@ -52,12 +62,13 @@ export function groupEl(doc: MiniDoc, g: RailGroupView, o: GroupElOptions): Mini
     return el('div', { class: 'grp' }, el('div', { class: 'undo-line' }, el('span', null, `Unpinned ${g.name}`), el('button', { class: 'key quiet', type: 'button', 'data-gundo': g.key }, 'Undo')));
   }
   const swatch = el('span', { class: g.kind === 'repo' ? `swatch h${o.hue}` : 'swatch folder', 'aria-hidden': 'true' });
-  const name = g.path ? el('span', { class: 'gname mid' }, el('span', { class: 'hd' }, g.path.head), el('span', { class: 'tl' }, g.path.tail)) : el('span', { class: 'gname' }, g.name);
-  const count = el('span', { class: 'gcount', 'aria-hidden': 'true' }, g.countText, g.attention ? ' · ' : null, g.attention ? el('span', { class: 'att' }, g.attention) : null, g.enforced ? ' ' : null, g.enforced ? el('span', { class: 'staple enf' }) : null);
+  // a path is drawn as head and tail (the middle is cut by the stylesheet) and read as one unbroken string
+  const name = g.path ? el('span', { class: 'gname mid' }, el('span', { class: 'hd', 'aria-hidden': 'true' }, g.path.head), el('span', { class: 'tl', 'aria-hidden': 'true' }, el('span', null, g.path.tail)), say(`${g.path.head}${g.path.tail}`)) : el('span', { class: 'gname' }, g.name);
+  const count = el('span', { class: 'gcount', 'aria-hidden': 'true', ...(g.empty ? {} : { title: g.searching ? `${g.summary} · clear the search to fold` : g.summary }) }, el('span', { class: 'gtext' }, g.countText, g.attention ? ' · ' : null, g.attention ? el('span', { class: 'att' }, g.attention) : null), g.enforced ? el('span', { class: 'staple enf' }) : null);
   const open = !g.collapsed;
   const tog = g.empty
     ? el('div', { class: 'grp-tog none-live' }, el('span', { class: 'car' }), swatch, name, count, say(' · no live session'))
-    : el('button', { class: 'grp-tog', type: 'button', 'data-grp': g.key, 'aria-expanded': String(open), title: g.searching ? `${g.summary} · clear the search to fold` : g.summary }, el('span', { class: 'car', 'aria-hidden': 'true' }, open ? '▾' : '▸'), swatch, name, count, say(` · ${g.summary}`));
+    : el('button', { class: 'grp-tog', type: 'button', 'data-grp': g.key, 'aria-expanded': String(open), ...(g.searching ? { 'aria-disabled': 'true' } : {}) }, el('span', { class: 'car', 'aria-hidden': 'true' }, open ? '▾' : '▸'), swatch, name, count, say(` · ${g.summary}`));
   const head = el(
     'div',
     { class: `grp-head${g.pinned ? ' is-pinned' : ''}` },

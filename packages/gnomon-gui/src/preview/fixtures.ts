@@ -579,6 +579,9 @@ function roomsChain(many = false): Chain {
     });
     card('room warp bash', WARP[1]!, '14:05', 'warpline');
     idle(NORTHWIND, '13:59', open(NORTHWIND, '13:20', null, '/Users/matt/Documents/clients/northwind-renewal-2027', { say: 'move invoice rounding into the shared money module and keep the old export' }));
+    // plain folders whose names hold spaces, dots, brackets and non-Latin letters (the middle cut must not move a mark)
+    idle(hsidOf('room odd 1'), '13:58', open(hsidOf('room odd 1'), '13:21', null, '/Users/matt/Documents/clients/Q1 notes v2.1 (final).d', { say: 'tidy the notes' }));
+    idle(hsidOf('room odd 2'), '13:57', open(hsidOf('room odd 2'), '13:22', null, '/Users/matt/Documents/проекты/שלום-עולם-договор-2027', { say: 'check the contract dates' }));
   }
   return c;
 }

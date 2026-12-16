@@ -12,7 +12,7 @@ import { displayPath } from '../src/core/launch.js';
 import { PREFS_DEBOUNCE_MS, PrefsStore, type PrefsSendRequest } from '../src/core/prefs.js';
 import type { MiniDoc } from '../src/core/render.js';
 import { buildRail, FOLD_OVER, folderLocationHash, folderParts, groupLaunch, groupOpenRequest, hashList, isLocationHash, LOCATION_LIST_MAX, pinKeysOf, railStateWord, RoomState, sessionSaidName, stapleOf, unpinKeysOf, withHashes, type RailGroupView, type RailSession } from '../src/core/room.js';
-import { groupEl, rowMarksEl } from '../src/ui/room-rail.js';
+import { groupEl, rowMarksEl, rowNameEl } from '../src/ui/room-rail.js';
 import { ROOM_LEAF_READY } from '../src/ui/room-leaf.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -229,14 +229,19 @@ describe('#gui-room: the header line and the collapsed summary', () => {
     const s = state(b.rooms);
     const g = group(rail([b.ui, b.docs, b.api], s, { collapsed: [repo('billing')] }), 'billing');
     expect(g.collapsed).toBe(true);
-    expect(g.countText).toBe('3 · 1 hidden');
+    // folded with a card to show: the card takes the line and the hidden count is left to the summary words
+    expect(g.countText).toBe('3');
     expect(g.attention).toBe('1 card');
+    expect(g.summary).toContain('1 hidden');
     expect(g.enforced).toBe(true);
     const calm = group(rail([{ ...b.ui, pending: 0 }, b.docs, b.api], s, { collapsed: [repo('billing')] }), 'billing');
     expect(calm.countText).toBe('3 · 1 hidden · 2 working');
     expect(calm.attention).toBeNull();
     const two = group(rail([{ ...b.ui, pending: 2 }, { ...b.docs, state: 'failed' }], s, { collapsed: [repo('billing')] }), 'billing');
     expect(two.attention).toBe('2 cards ✕ 1 failed');
+    expect(two.countText).toBe('2');
+    const failedOnly = group(rail([{ ...b.ui, pending: 0, state: 'failed' }, b.docs, b.api], s, { collapsed: [repo('billing')] }), 'billing');
+    expect([failedOnly.countText, failedOnly.attention]).toEqual(['3', '✕ 1 failed']);
   });
   it('a folder collapsed by its hash stays collapsed; another location’s hash does nothing', () => {
     const s1 = sess('a', { cwd: '/Users/matt/Desktop/scratch' });
@@ -605,9 +610,19 @@ describe('#gui-room: starting a session from a group', () => {
     const solo = [room('billing', [part(b.ui.hsid)])];
     expect(fact([b.ui], solo)).toBe('billing-ui is working here too · same checkout');
     expect(fact([{ ...b.ui, state: 'idle' }], solo)).toBe('billing-ui is here too · same checkout');
-    expect(fact([{ ...b.ui, name: null, title: 'fix invoice rounding' }], solo)).toMatch(/^session [0-9A-Z]{4} is working here too · same checkout$/);
-    // the worktree's session is not in this checkout; the hidden one is counted, not named
-    expect(fact([b.ui, b.docs, b.api], b.rooms)).toBe('3 sessions are working here too · same checkout');
+    // no human-set name: the SAME title its rail row shows, never another identifier
+    expect(fact([{ ...b.ui, name: null, title: 'draft the Q1 investor note', state: 'idle' }], solo)).toBe('draft the Q1 investor note is here too · same checkout');
+    // the worktree's session is not in this checkout; one of the two here is working; the hidden one is counted, not named
+    expect(fact([b.ui, b.docs, b.api], b.rooms)).toBe('3 sessions here too · 1 working · 1 hidden · same checkout');
+    expect(fact([{ ...b.ui, state: 'idle' }, b.docs, b.api], b.rooms)).toBe('3 sessions here too · 1 hidden · same checkout');
+    const two = [room('billing', [part(b.ui.hsid), part(b.docs.hsid)])];
+    expect(fact([b.ui, { ...b.docs, state: 'streaming' }], two)).toBe('2 sessions here too · 2 working · same checkout');
+    expect(fact([{ ...b.ui, state: 'idle' }, b.docs], two)).toBe('2 sessions here too · same checkout');
+    // one visible and one hidden is two, so nobody is named; a hidden session alone is said as hidden
+    const oneAndHidden = [room('billing', [part(b.ui.hsid), part(b.hidden, { view: 'lane-leases' })])];
+    expect(fact([b.ui], oneAndHidden)).toBe('2 sessions here too · 1 working · 1 hidden · same checkout');
+    const hiddenOnly = [room('billing', [part(b.api.hsid, { lane: WT }), part(b.hidden, { view: 'lane-leases' })])];
+    expect(fact([b.api], hiddenOnly)).toBe('1 hidden session is here too · same checkout');
     const empty = rail([], state([]), { pinned: [folderLocationHash('/w')], known: [{ folder: '/w', repo: 'w' }] }).groups[0]!;
     expect(groupLaunch(empty, [])).toEqual({ cwd: '/w', title: 'New session in w', fact: null });
   });
@@ -728,6 +743,55 @@ describe('#gui-room: the group’s DOM (the security conditions)', () => {
     const undo = draw(rail([], state([]), { undo: { key: folderLocationHash(W), name: 'warpline', folder: W, repo: true } }).groups[0]!);
     expect(undo.text).toBe('Unpinned warplineUndo');
     expect(buttons(undo).map((x) => [x.text, x.attrs.get('data-gundo')])).toEqual([['Undo', folderLocationHash(W)]]);
+  });
+});
+
+describe('#gui-room: what a screen reader gets, and where the names are', () => {
+  it('the header’s summary is said once: the title sits on the count, not on the button', () => {
+    const b = billing();
+    const el = draw(group(rail([b.ui, b.docs, b.api], state(b.rooms)), 'billing'));
+    const tog = buttons(el)[0]!;
+    expect(tog.attrs.has('title')).toBe(false);
+    expect(tog.attrs.has('aria-disabled')).toBe(false);
+    const count = tog.all().find((x) => x.className === 'gcount')!;
+    expect(count.attrs.get('title')).toBe('3 sessions · 1 hidden · 1 working · 1 card waiting on you · 2 enforced leases');
+    expect(count.attrs.get('aria-hidden')).toBe('true');
+  });
+  it('while a search is on, the header that does not fold is aria-disabled and its count says why', () => {
+    const b = billing();
+    const g = group(rail([b.ui, b.docs, b.api], state(b.rooms), { query: 'billing', matches: () => true }), 'billing');
+    const tog = buttons(draw(g))[0]!;
+    expect(tog.attrs.get('aria-disabled')).toBe('true');
+    expect(tog.attrs.get('aria-expanded')).toBe('true');
+    expect(tog.all().find((x) => x.className === 'gcount')!.attrs.get('title')).toMatch(/ · clear the search to fold$/);
+    expect(APP).toContain('if (!g || g.searching) return;');
+  });
+  it('a path is read as one unbroken string: the drawn head and tail are hidden from a screen reader', () => {
+    const g = rail([sess('s', { cwd: '/Users/matt/Desktop/scratch' })], state([])).groups[0]!;
+    const name = draw(g).all().find((x) => x.className === 'gname mid')!;
+    const [hd, tl, said] = name.children as FEl[];
+    expect([hd!.className, hd!.attrs.get('aria-hidden'), hd!.text]).toEqual(['hd', 'true', '~/Desktop']);
+    expect([tl!.className, tl!.attrs.get('aria-hidden'), tl!.text]).toEqual(['tl', 'true', '/scratch']);
+    expect([said!.className, said!.text]).toEqual(['sr-only', '~/Desktop/scratch']);
+    expect(name.all().filter((x) => !x.attrs.has('aria-hidden') && x !== name && !name.all().some((p) => p !== x && p.attrs.has('aria-hidden') && p.all().includes(x))).map((x) => x.text)).toEqual(['~/Desktop/scratch']);
+    expect(buttons(draw(g))[0]!.text).not.toContain('Desktop /');
+  });
+  it('a row’s whole name is text in the row, never an attribute: the cut name is hidden from a screen reader when the whole one follows', () => {
+    const short = rowNameEl(FDOC, 'billing-ui', 'billing-ui') as unknown as FEl;
+    expect([short.className, short.text, short.children.length]).toEqual(['sname', 'billing-ui', 1]);
+    const full = 'move invoice rounding into the shared money module and keep the old export';
+    const long = rowNameEl(FDOC, 'move invoice rounding into t…', full) as unknown as FEl;
+    const [cut, whole] = long.children as FEl[];
+    expect([cut!.className, cut!.attrs.get('aria-hidden'), cut!.text]).toEqual(['sn-cut', 'true', 'move invoice rounding into t…']);
+    expect([whole!.className, whole!.text, [...whole!.attrs.keys()]]).toEqual(['sn-full', full, []]);
+    const hostile = rowNameEl(FDOC, `${HOSTILE.slice(0, 8)}…`, HOSTILE) as unknown as FEl;
+    const attrs = attrText(hostile);
+    for (const bad of ['<img', 'onerror', 'alert(1)', '"', "'"]) expect(attrs).not.toContain(bad);
+    expect(hostile.text).toContain('<img src=x onerror=alert(1)>');
+    // the page's row: the name goes through this builder, and the row's title attribute is its id and backend only
+    expect(APP).toContain('grp && !grp.loop ? rowNameEl(doc, sessionTitle(s), sessionFullTitle(s))');
+    expect(APP).toMatch(/'data-hsid': s\.hsid, title: `\$\{s\.hsid\}\$\{s\.backend \? ` · \$\{backendWord\(s\.backend\)\}` : ''\}`\}/);
+    expect(RAIL).not.toMatch(/title: [^,}]*(g\.name|\bfull\b|\bshown\b|Label|g\.path|l\.name|l\.branch)/);
   });
 });
 

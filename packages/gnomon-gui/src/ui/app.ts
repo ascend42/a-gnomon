@@ -41,7 +41,7 @@ import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
 import { buildRail, groupLaunch, hashList, isRoomRowKind, pinKeysOf, railStateWord, unpinKeysOf, ROOMS_FEATURE, RoomState, UNPIN_UNDO_MS, withHashes, type GroupLaunch, type RailRowView, type RailSession, type RailView } from '../core/room.js';
 import { openRoomLeaf, ROOM_LEAF_READY } from './room-leaf.js';
-import { groupEl, rowMarksEl } from './room-rail.js';
+import { groupEl, rowMarksEl, rowNameEl } from './room-rail.js';
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
@@ -1296,7 +1296,7 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string, grp: RailRo
     'button',
     { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}${grp ? ` in-grp${grp.loop ? ' loop' : ''}` : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
     grp ? null : h(doc, 'span', { class: `swatch h${hue}` }),
-    h(doc, 'span', { class: 'sname' }, grp?.loop ? '↻ a loop' : sessionTitle(s)),
+    grp && !grp.loop ? rowNameEl(doc, sessionTitle(s), sessionFullTitle(s)) : h(doc, 'span', { class: 'sname' }, grp?.loop ? '↻ a loop' : sessionTitle(s)),
     grp ? rowMarksEl(doc, grp, !(rm && !replaced)) : null,
     // Mika 824 S17 (W§5): the ◌ is ink, never the need tone: it sits in its own span
     h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}${grp && note.text === 'working' ? ' work' : ''}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),

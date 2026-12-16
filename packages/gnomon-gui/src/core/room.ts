@@ -673,7 +673,8 @@ function groupView(d: Draft, input: RailInput, collapsedSet: ReadonlySet<string>
   const enforcedN = room ? room.leases.filter((l) => l.state === 'enforced' && !l.stale).length : 0;
   const all = listed.filter((s) => !s.hidden).length;
   let countText = searching && counted.length !== all ? `${counted.length} of ${all}` : String(counted.length);
-  if (hiddenN) countText += ` · ${hiddenN} hidden`;
+  // folded with a card or a failure to show: those take the line, and the hidden count is left to the summary words
+  if (hiddenN && !(isCollapsed && (cards || failed))) countText += ` · ${hiddenN} hidden`;
   if (isCollapsed && working && !cards && !failed) countText += ` · ${working} working`;
   const att = [...(isCollapsed && cards ? [plural(cards, 'card')] : []), ...(isCollapsed && failed ? [`✕ ${failed} failed`] : []), ...(conflict ? ['◆'] : [])];
   const summary = [
@@ -736,7 +737,7 @@ export interface GroupLaunch {
   cwd: string;
   /** the sheet's title */
   title: string;
-  /** "billing-ui is working here too · same checkout", or null when nobody is there */
+  /** "billing-ui is working here too · same checkout", "3 sessions here too · 1 working · 1 hidden · same checkout", or null when nobody is there */
   fact: string | null;
 }
 /**
@@ -750,8 +751,11 @@ export function groupLaunch(g: RailGroupView, sessions: readonly RailSession[]):
   const here = sessions.filter((s) => ids.has(s.hsid) && !s.hidden && !TERMINAL_STATES.has(s.state));
   const hiddenHere = main.reduce((n, l) => n + (l.hidden?.n ?? 0), 0);
   const n = here.length + hiddenHere;
-  const working = here.some((s) => WORKING.has(s.state));
-  const fact = n === 0 ? null : n === 1 && here.length === 1 ? `${sessionSaidName(here[0]!)} is ${working ? 'working ' : ''}here too · same checkout` : `${n} sessions are ${working ? 'working ' : ''}here too · same checkout`;
+  const working = here.filter((s) => WORKING.has(s.state)).length;
+  // one other session is named as its rail row names it (the human's name for it, else the row's title); more are
+  // counted as they are: how many are here, and how many of those are working
+  const one = here.length === 1 && hiddenHere === 0 ? here[0]! : null;
+  const fact = n === 0 ? null : one ? `${one.name || one.title} is ${working ? 'working ' : ''}here too · same checkout` : n === 1 ? '1 hidden session is here too · same checkout' : `${n} sessions here too${working ? ` · ${working} working` : ''}${hiddenHere ? ` · ${hiddenHere} hidden` : ''} · same checkout`;
   const shown = g.path ? `${g.path.head}${g.path.tail}` : g.name;
   return { cwd: g.folder, title: `New session in ${shown}`, fact };
 }

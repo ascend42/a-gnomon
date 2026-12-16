@@ -969,28 +969,32 @@ html, body {
    and + sit beside it. A lane is a short ruled column headed by the kernel's words. State is a word, marks are shapes. */
 .grp + .grp { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 6px; }
 .grp-head { position: relative; display: flex; align-items: center; gap: 2px; }
-.grp-tog { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 10px 12px minmax(0, 1fr) auto; gap: 6px; align-items: center; height: var(--key-h); padding: 0 6px; font: inherit; font-size: var(--fs-control); color: var(--ink); background: transparent; border: 0; border-radius: var(--radius); text-align: left; }
+.grp-tog { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 10px 12px minmax(8ch, 1fr) minmax(0, auto); gap: 6px; align-items: center; height: var(--key-h); padding: 0 4px 0 6px; font: inherit; font-size: var(--fs-control); color: var(--ink); background: transparent; border: 0; border-radius: var(--radius); text-align: left; }
 button.grp-tog { cursor: pointer; }
 button.grp-tog:hover { background: var(--fold); }
 button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
 .grp-tog .car { font-size: var(--fs-label); color: var(--sec); }
 .grp-tog .gname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grp-tog .gname.mid { display: flex; min-width: 0; }
-.gname.mid .hd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.gname.mid .tl { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.grp-tog .gcount { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a long folder is cut in the middle: the head keeps its start and gives way first, down to "~/…"; the tail keeps its end (its box runs right to
+   left so it clips at its start, under the head's one ellipsis; its text is an isolated left-to-right run, so no mark or letter changes place) */
+.gname.mid .hd { flex: 0 9999 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.gname.mid .tl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: clip; direction: rtl; text-align: left; }
+.gname.mid .tl > span { direction: ltr; unicode-bidi: isolate; }
+.grp-tog .gcount { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* the count's words give way before its lease mark does */
+.grp-tog .gcount .gtext { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .grp-tog .gcount .att { color: var(--warn-ink); font-weight: 500; }
 .grp-tog.none-live { color: var(--ink2); }
 .grp-tog.none-live .gname { font-weight: 500; }
 .sessions .swatch.folder { background: transparent; border-style: dashed; border-color: var(--sec); }
 .grp-add { flex: none; font-size: var(--fs-reading); }
-.grp-pin { flex: none; }
+.grp-pin.key.quiet { flex: none; width: 20px; min-width: 20px; padding: 0; }
 .key.quiet.pressed { background: var(--fold); color: var(--ink); }
 /* the pin (the board's pin: a hollow ring, filled with its short shadow when pinned). Unpinned, it shows on hover and
-   focus, over the count and never over the name; pinned, it stays */
-.grp-head:not(.is-pinned) > .grp-pin { position: absolute; right: calc(var(--key-h) + 2px); top: 0; visibility: hidden; background: var(--sheet); }
-.grp-head:not(.is-pinned):hover > .grp-pin, .grp-head:not(.is-pinned):focus-within > .grp-pin { visibility: visible; }
-.grp-head:not(:has(> .grp-add)):not(.is-pinned) > .grp-pin { right: 0; }
+   focus in its own slot beside the count: the count moves over, and nothing is covered; pinned, it stays */
+.grp-head:not(.is-pinned) > .grp-pin { display: none; }
+.grp-head:not(.is-pinned):hover > .grp-pin, .grp-head:not(.is-pinned):focus-within > .grp-pin { display: inline-flex; }
 .pinmark { box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink); flex: none; }
 .pinmark.on { background: var(--ink); box-shadow: 1px 2px 0 color-mix(in srgb, var(--ink) 30%, transparent); }
 .grp-body { position: relative; padding-left: 12px; }
@@ -1004,6 +1008,13 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .lane:not(.flat) > .srow::before { content: ""; position: absolute; left: 0; top: 14px; width: 4px; border-top: 1px solid var(--sec); }
 .session-row.sess.in-grp { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 28px; padding: 4px 8px 4px 14px; }
 .session-row.sess.in-grp.loop { color: var(--sec); }
+/* a grouped row's name: one line, cut by the row's width. Pointed at or focused, the row shows the whole name: it
+   takes the line (the state word is hidden there already, under the ⋯ key) and wraps, up to three lines */
+.sname .sn-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.srow:hover > .session-row.in-grp .sname, .srow:focus-within > .session-row.in-grp .sname { grid-column: 1 / -1; padding-right: var(--key-h); white-space: normal; overflow-wrap: anywhere; }
+.srow:hover > .session-row.in-grp .sn-cut, .srow:focus-within > .session-row.in-grp .sn-cut { display: none; }
+.srow:hover > .session-row.in-grp .sn-full, .srow:focus-within > .session-row.in-grp .sn-full { position: static; width: auto; height: auto; clip: auto; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.srow:hover > .session-row.in-grp .marks, .srow:focus-within > .session-row.in-grp .marks, .srow:hover > .session-row.in-grp .snote, .srow:focus-within > .session-row.in-grp .snote { display: none; }
 .session-row .marks { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--ink2); }
 .session-row .marks .rail-mark { color: var(--ink); }
 .snote.work { color: var(--ink2); font-weight: 500; }
