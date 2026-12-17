@@ -185,4 +185,147 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(a.g.bottom).toBeLessThanOrEqual(a.g.h);
     expect(Math.abs(a.g.top - a.g.keyTop)).toBeLessThanOrEqual(1);
   }, 120_000);
+
+  /* ── the room leaf (slice 15) ── */
+  const ROOMKEY = `#session-list [data-groom="${BILLING}"]`;
+  const leafOpen = `!!document.querySelector('.rp-leaf:not([hidden]) .leaf-split')`;
+  const nthLease = (n: number, key: 'enforce' | 'release'): string => `.rp-leaf .rp-leases [role=list] > .lease:nth-child(${n}) [data-rp-${key}]`;
+  const leafRead = `(() => { const l = document.querySelector('.rp-leaf'); const a = document.activeElement; const s = l.querySelector('.rp-confirm'); return { hidden: l.hidden, title: l.querySelector('.leaf-head .title')?.textContent ?? null, sub: l.querySelector('.leaf-sub .txt')?.textContent ?? null, names: [...l.querySelectorAll('.ros .l1 strong')].map((x) => x.textContent), leases: [...l.querySelectorAll('.lease')].map((x) => x.querySelector('.k1').textContent + ' | ' + x.querySelector('.state').textContent), said: l.querySelector('.rp-said')?.textContent ?? null, focus: a ? (a.dataset.rpSheet ?? a.dataset.rp ?? a.dataset.groom ?? a.dataset.rpEnforce ?? a.dataset.rpRelease ?? a.tagName) : null, inSheet: !!(s && s.contains(a)), sheet: s ? { text: s.textContent, enforceOff: s.querySelector('[data-rp-sheet=enforce]')?.disabled ?? null, keys: [...s.querySelectorAll('button')].map((b) => b.textContent), describedBy: s.getAttribute('aria-describedby'), readout: document.getElementById(s.getAttribute('aria-describedby'))?.textContent ?? null } : null, asks: globalThis.__previewLeaseAsks ?? null, cols: getComputedStyle(l.querySelector('.leaf-split') ?? l).gridTemplateColumns, seg: l.querySelector('.rp-seg') ? getComputedStyle(l.querySelector('.rp-seg')).display : null }; })()`;
+
+  it('the room key opens the leaf over the centre: roster by lane, leases, notices; Esc folds it and focus returns to the key', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY },
+      { until: leafOpen, as: 'the leaf' },
+      { read: leafRead, as: 'opened' },
+      { key: 'Escape' }, { wait: 150 },
+      { read: leafRead, as: 'folded' },
+    ], { shot: 'leaf-day-1440' });
+    expect(a.opened).toMatchObject({ hidden: false, title: 'billing › room', names: ['billing-ui', 'billing-docs', 'billing-api'], focus: 'fold' });
+    expect(a.opened.sub).toBe('3 sessions and 1 hidden · 1 tainted · 2 lanes · 4 leases, 2 enforced');
+    expect(a.opened.cols.split(' ')[0]).toBe('372px');
+    expect(a.opened.seg).toBe('none');
+    expect(a.opened.leases[0]).toContain('enforced by you until');
+    expect(a.folded).toMatchObject({ hidden: true, focus: BILLING });
+  }, 120_000);
+
+  it('release is one press: the lease id sent is the status’s, the row leaves with the next status', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__previewLeaseAsks = [], document.querySelector('${nthLease(3, 'release')}').dataset.rpRelease)`, as: 'id' },
+      { press: nthLease(3, 'release') },
+      { until: `document.querySelectorAll('.rp-leaf .lease').length === 3`, as: 'the row left' },
+      { read: leafRead, as: 'after' },
+    ]);
+    expect(a.after.asks).toEqual([{ kind: 'request.lease.release', payload: { leaseId: a.id } }]);
+    expect(a.after.leases.join('\n')).not.toContain('git');
+  }, 120_000);
+
+  it('two-step enforce: focus on cancel, Continue, then a step-2 key that is never the default, deaf for 500ms, deaf to Enter; Tab stays inside', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__previewLeaseAsks = [], 1)`, as: 'x' },
+      { press: nthLease(2, 'enforce') },
+      { until: `document.activeElement?.dataset.rpSheet === 'cancel' && !document.querySelector('[data-rp-sheet=continue]')?.disabled`, as: 'step 1, cancel focused' },
+      { read: leafRead, as: 'step1' },
+      { key: 'Tab' }, { key: 'Tab' }, { key: 'Tab' },
+      { read: leafRead, as: 'tabbed' },
+      { press: '[data-rp-sheet=continue]' },
+      { press: '[data-rp-sheet=enforce]' },
+      { read: leafRead, as: 'tooSoon' },
+      { wait: 600 },
+      { read: `(document.querySelector('[data-rp-sheet=enforce]').focus(), 1)`, as: 'f' },
+      { key: 'Enter', text: '\r' }, { wait: 200 },
+      { read: leafRead, as: 'enter' },
+      { press: '[data-rp-sheet=enforce]' },
+      { until: `(globalThis.__previewLeaseAsks ?? []).length === 1 && !document.querySelector('.rp-confirm')`, as: 'enforced' },
+      { until: `[...document.querySelectorAll('.rp-leaf .lease .state')][1]?.textContent.startsWith('enforced by you')`, as: 'the row is enforced' },
+      { read: leafRead, as: 'after' },
+      { read: `document.body.textContent.includes('release is one press')`, as: 'toast' },
+    ], { shot: 'leaf-enforce-step2' });
+    expect(a.step1.sheet.keys).toEqual(['cancel', 'Continue…']);
+    expect(a.step1.sheet.text).toContain('Two steps, because the holder is tainted and the path is a top-level folder.');
+    expect(a.step1.sheet.describedBy).toBe('rp-sheet-read');
+    expect(a.step1.sheet.readout).toContain('it asked for “docs/”');
+    expect(a.step1.sheet.readout).toContain('billing-docs · ◌ tainted: it has read outside text');
+    expect(a.step1.sheet.readout).toContain('billing-ui and 1 hidden session, the other sessions in this lane');
+    expect(a.tabbed.inSheet).toBe(true);
+    expect(a.tooSoon.asks).toEqual([]); // the press inside the first half second did nothing
+    expect(a.tooSoon.sheet.keys).toEqual(['back', 'Enforce until 14:45']);
+    expect(a.enter.asks).toEqual([]); // Enter never enforces in the two-step form
+    expect(a.after.asks).toEqual([{ kind: 'request.lease.enforce', payload: { leaseId: expect.stringMatching(/^lease:/) } }]);
+    expect(a.after.leases[1]).toContain('enforced by you until 14:45');
+    expect(a.toast).toBe(true);
+  }, 120_000);
+
+  it('the normal enforce form opens on cancel; Esc cancels it and nothing is sent', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__previewLeaseAsks = [], 1)`, as: 'x' },
+      { press: nthLease(4, 'enforce') },
+      { until: `document.activeElement?.dataset.rpSheet === 'cancel' && document.querySelector('[data-rp-sheet=enforce]')?.disabled === false`, as: 'ready' },
+      { read: leafRead, as: 'sheet' },
+      { key: 'Escape' }, { wait: 150 },
+      { read: leafRead, as: 'cancelled' },
+    ], { theme: 'night', shot: 'leaf-enforce-normal-night' });
+    expect(a.sheet.sheet.keys).toEqual(['cancel', 'Enforce until 14:45']);
+    expect(a.sheet.sheet.readout).toContain('billing-api · not tainted');
+    expect(a.sheet.sheet.readout).toContain('nobody else is in this lane now');
+    expect(a.cancelled).toMatchObject({ hidden: false, sheet: null, asks: [] });
+  }, 120_000);
+
+  it('at 1024 the leaf is one column and the segment key switches sessions, leases and notices', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: leafRead, as: 'narrow' },
+      { press: '.rp-seg [data-rp-pane=leases]' }, { wait: 100 },
+      { read: `[getComputedStyle(document.querySelector('.rp-roster')).display, getComputedStyle(document.querySelector('.rp-leases')).display]`, as: 'leases' },
+    ], { width: 1024, height: 768, shot: 'leaf-day-1024' });
+    expect(a.narrow.seg).not.toBe('none');
+    expect(a.narrow.cols.split(' ')).toHaveLength(1);
+    expect(a.leases).toEqual(['none', 'block']);
+  }, 120_000);
+
+  it.each([['day', 1440, 900, 'leaf'], ['night', 1440, 900, 'leaf'], ['day', 1440, 900, 'step2'], ['night', 1024, 768, 'step2']] as const)('the leaf as drawn, %s at %d (%s)', async (theme, width, height, what) => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      ...(what === 'step2' ? [{ press: width < 1200 ? '.rp-seg [data-rp-pane=leases]' : ROOMKEY }, { wait: 50 }, { press: nthLease(2, 'enforce') }, { until: `!document.querySelector('[data-rp-sheet=continue]')?.disabled && !!document.querySelector('[data-rp-sheet=continue]')`, as: 'step 1' }, { press: '[data-rp-sheet=continue]' }, { wait: 50 }] : []),
+      { read: `(() => { const s = document.querySelector('.rp-confirm')?.getBoundingClientRect(); const l = document.querySelector('.rp-leaf').getBoundingClientRect(); return s ? { inside: s.left >= l.left && s.right <= l.right + 0.5 && s.bottom <= l.bottom + 0.5 && s.top >= l.top, w: Math.round(s.width) } : null; })()`, as: 'sheet' },
+    ], { theme, width, height, shot: `leaf-${what}-${theme}-${width}` });
+    if (what === 'step2') expect(a.sheet).toMatchObject({ inside: true });
+    if (what === 'step2' && width >= 1200) expect(a.sheet.w).toBe(420);
+  }, 120_000);
+
+  it('B1: a repaint keeps the column’s scroll, and the hung row is brought into view and kept there; B2: the tab is level with its row', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(() => { const c = document.querySelector('.rp-leaf .lcol'); c.scrollTop = 120; return c.scrollTop; })()`, as: 'scrolled' },
+      { press: nthLease(2, 'enforce') },
+      { until: `!!document.querySelector('[data-rp-sheet=continue]') && !document.querySelector('[data-rp-sheet=continue]').disabled`, as: 'step 1' },
+      { read: `(() => { const l = document.querySelector('.rp-leaf').getBoundingClientRect(); const c = document.querySelector('.rp-leaf .lcol'); const row = document.querySelector('.rp-leaf .lease.hung').getBoundingClientRect(); const s = document.querySelector('.rp-confirm'); const sr = s.getBoundingClientRect(); const tab = getComputedStyle(s, '::after'); return { top: c.scrollTop, rowIn: row.top >= l.top && row.bottom <= l.bottom, bar: getComputedStyle(document.querySelector('.rp-leaf .lease.hung')).boxShadow !== 'none', tabTop: Math.round(sr.top + parseFloat(tab.top)), rowTop: Math.round(row.top) }; })()`, as: 'after' },
+    ], { width: 1440, height: 640, shot: 'leaf-short-sheet' });
+    expect(a.scrolled).toBe(120);
+    expect(a.after.rowIn).toBe(true);
+    expect(a.after.bar).toBe(true);
+    expect(Math.abs(a.after.tabTop - a.after.rowTop)).toBeLessThanOrEqual(1);
+    expect(a.after.top).toBeGreaterThan(0); // never snapped back to the top
+  }, 120_000);
+
+  it('B3: a keyboard release moves focus to the next lease row and says what it did, politely', async () => {
+    const a = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__previewLeaseAsks = [], document.querySelector('${nthLease(3, 'release')}').focus(), document.querySelector('${nthLease(4, 'enforce')}').closest('[data-rp-lease]').dataset.rpLease)`, as: 'nextId' },
+      { key: 'Enter', text: '\r' },
+      { until: `document.querySelectorAll('.rp-leaf .lease').length === 3 && (document.querySelector('.rp-live')?.textContent ?? '') !== ''`, as: 'released and said' },
+      { read: `(() => { const a = document.activeElement; return { row: a?.closest('[data-rp-lease]')?.dataset.rpLease ?? null, tag: a?.tagName ?? null, live: document.querySelector('.rp-live').textContent, role: document.querySelector('.rp-live').getAttribute('role') }; })()`, as: 'after' },
+    ]);
+    expect(a.after).toEqual({ row: a.nextId, tag: 'BUTTON', live: 'You released the lease on git held by a hidden session. Its holder is told.', role: 'status' });
+  }, 120_000);
 });

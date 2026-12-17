@@ -284,6 +284,28 @@ export class FakeKernel implements Transport {
           this.append('session.hidden', { hsid: pl.hsid, hidden: pl.hidden }, pl.hsid);
           return { hsid: pl.hsid, hidden: pl.hidden, changed: true };
         }
+        // #gui-room: the human releases or enforces a lease (the kernel's answers, socket room requests.ts); a browser
+        // test reads what the page sent (it sets __previewLeaseAsks to an array first)
+        if (p.kind === 'request.lease.release' || p.kind === 'request.lease.enforce') {
+          const asks = (globalThis as { __previewLeaseAsks?: unknown[] }).__previewLeaseAsks;
+          if (Array.isArray(asks)) asks.push(structuredClone(p));
+          const id = (p.payload as { leaseId?: unknown } | undefined)?.leaseId;
+          const rooms = (Array.isArray(this.#status.rooms) ? this.#status.rooms : []) as Array<{ leases: Array<Record<string, unknown>> }>;
+          const room = rooms.find((r) => r.leases.some((l) => l.leaseId === id));
+          const lease = room?.leases.find((l) => l.leaseId === id);
+          if (!room || !lease) throw refusal('NOT_FOUND', 'not-found', 'no such lease: it was released, or it never was');
+          if (p.kind === 'request.lease.release') {
+            room.leases = room.leases.filter((l) => l !== lease);
+            this.append('lease.released', { leaseId: id, gen: lease.gen, reason: 'human' }, lease.holder as string);
+            return { leaseId: id, released: true };
+          }
+          if ('resource' in (lease.target as object)) return { leaseId: id, gen: lease.gen, state: lease.state, changed: false };
+          if (lease.state === 'enforced') return { leaseId: id, gen: lease.gen, state: 'enforced', changed: false };
+          lease.state = 'enforced';
+          lease.gen = (lease.gen as number) + 1;
+          this.append('lease.enforced', { leaseId: id, gen: lease.gen, connId: this.connId }, lease.holder as string);
+          return { leaseId: id, gen: lease.gen, state: 'enforced', changed: true };
+        }
         // #gui-folder-field: request.folder.* answered from the preview set (a shot may override it: __ffPreview)
         if (typeof p.kind === 'string' && p.kind.startsWith('request.folder.')) return previewFolderAnswer(p.kind, (p.payload ?? {}) as Record<string, unknown>);
         // #gui-offer-slip: the kernel decides the offer (offer.decided on the offer's own conversation)

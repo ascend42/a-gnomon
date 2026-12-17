@@ -804,15 +804,17 @@ describe('#gui-room: the room key and the seam for the room leaf', () => {
     expect(rail([b.ui, b.docs, b.api], state(b.rooms, false)).groups[0]!.roomKey).toBeNull();
     expect(rail([sess('s', { cwd: '/x/y' })], state(b.rooms)).groups[0]!.roomKey).toBeNull();
   });
-  it('the key is drawn only when the leaf is ready, with kernel words and counts; today it is not drawn, so no dead control ships', () => {
+  it('the key is drawn only when the leaf is ready, with kernel words and counts; the leaf is built (slice 15), so the rail draws it', () => {
     const b = billing();
     const g = group(rail([b.ui, b.docs, b.api], state(b.rooms)), 'billing');
     const key = buttons(draw(g, true)).find((x) => x.attrs.has('data-groom'))!;
     expect(key.text).toBe('room4 leases · 2 enforced▸ of billing');
     expect(key.attrs.get('data-groom')).toBe(repo('billing'));
     expect(buttons(draw(g, false)).some((x) => x.attrs.has('data-groom'))).toBe(false);
-    expect(ROOM_LEAF_READY).toBe(false);
+    expect(ROOM_LEAF_READY).toBe(true);
     expect(APP).toContain('roomKey: ROOM_LEAF_READY');
+    // the seam opens the one mounted leaf (ui/room-panel.ts); app.ts gives it to the seam
+    expect(APP).toContain('setRoomPanel(roomPanel);');
     expect(APP).toContain('if (d.groom) return openRoomLeaf(d.groom, gk);');
   });
 });

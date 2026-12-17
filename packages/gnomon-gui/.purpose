@@ -1310,8 +1310,8 @@ components:
       - ../gnomon/test/gui-prefs-browser-darwin.test.ts
   gui-room:
     description: >-
-      The room in the app, part one (spec §3.10 "Client API and GUI";
-      8.3:linked-sessions slices 13 and 14; design
+      The room in the app (spec §11.4.2 and §3.10 "Client API and GUI";
+      8.3:linked-sessions slices 13 to 15; design
       .paradigm/research/gnomon-coworking/luna-room-ui.md revision 3): the
       page's room state and the session rail's LOCATION GROUPS. The page offers
       the hello feature `rooms` (core/client.ts GUI_FEATURES). core/room.ts
@@ -1347,16 +1347,63 @@ components:
       folder (the one the page holds for its sessions), hung beside the key,
       with one fact line ("billing-ui is working here too · same checkout"),
       Open focused, no folder choice and no worktree; session.open carries
-      {cwd, model, attended}. ui/room-leaf.ts is the seam for the room leaf
-      (roster, leases, notices): ROOM_LEAF_READY is false, so no room key is
-      drawn and openRoomLeaf opens nothing. Preview fixtures: rooms,
-      rooms-many.
+      {cwd, model, attended}. ui/room-leaf.ts is the seam for the room leaf:
+      ROOM_LEAF_READY is true, so the rail draws the room key, and
+      openRoomLeaf opens the one leaf app.ts mounted (setRoomPanel). Preview
+      fixtures: rooms, rooms-many.
+      Part two, THE ROOM LEAF (8.3:linked-sessions slice 15; design
+      luna-room-ui.md revision 3, sections 2d to 2j, 3 and 5;
+      src/core/room-panel.ts and src/ui/room-panel.ts). A leaf over the
+      centre column, as Loops is, opened from a group's room key; opening it
+      calls RoomState.markSeen. Left 372px: Sessions by lane (seal, the
+      human's name for the session or "session 4f2a", never the derived
+      title; state; "◌ tainted: it has read outside text"; the status quoted
+      behind "it says"; model · mode · edited n files; `talk` and `open`),
+      then Leases (staple, kind in kernel words, holder, keys; the state
+      always in words; the path, an unknown resource's name and the note
+      quoted behind "it asked for" / "its note"; grouped by holder past
+      eight). Right: Notices, at most ROOM_NOTICES_MAX, oldest first, ⊙ a
+      fact, ● your action, ◆ a collision, composed from RoomState.notices.
+      Under 600px of leaf width one column and a segment key. The kernel
+      restart and link-down wordings, "opening the room…", "Only X is here."
+      core/room-panel.ts (pure) builds every line; ui/room-panel.ts draws it
+      with text nodes only. READS: status.rooms through RoomState, the
+      followed room.* and lease.* rows, the page's session names, models and
+      run modes, status.voice, and the last daemon.start (GuiStore.restartAt).
+      SENDS, each only on the human's own trusted press on a kernel-drawn key:
+      request.lease.release{leaseId} (one press, no confirm, no undo) and
+      request.lease.enforce{leaseId} (log.append), and `talk` = the existing
+      voice attach (voice.session.start{hsid} through setVoice; a press on
+      the attached session detaches). The leaseId is read from the CURRENT
+      status at the press (leaseForPress); a lease no longer there sends
+      nothing and shows the ended state. changed:false and NOT_FOUND re-read
+      status, refresh the leaf, then say why and what next. The enforce sheet
+      (420px, hung from its row, modal focus, no scrim, Tab trapped, Esc
+      cancels, focus on cancel, described by its readout): path, covers,
+      lane, holder and taint, ends, blocks, all from the current status. Two
+      steps when the holder is tainted or the path is a top-level folder or
+      the whole repo: Continue…, then a step-2 key that is never the
+      default, sits where Continue was not, takes no press in its first
+      500ms and ignores Enter. After an enforce the toast "Enforced until
+      HH:MM · release is one press". No enforce on an unknown resource; no
+      enforce-all. Esc folds the sheet, then the leaf; focus returns to the
+      room key. After Mika's review: a repaint keeps each column's scroll
+      and the hung row is kept in view (in one column, above the sheet); the
+      sheet's tab sits level with its row, which carries a 2px ink bar; a
+      release moves focus to the next lease row (else the one before, else
+      the Leases heading) and writes one polite line into the leaf's single
+      live region, made once at mount; toasts hang under the leaf's sub-line
+      while it is open; RoomState.leaseSeen remembers the holder and target
+      of every lease the page saw (at most LEASES_SEEN_MAX), so a release
+      notice names a lease that has left status. The left column's width is
+      the token --rp-col (372px, design-system space.room-leaf.column).
     path: src/core/room.ts
     type: module
     tags: [gnomon, gui, rooms, security]
-    related: ["#repo-room", "#gui", "#gui-prefs", "#gui-folder-field", "#gui-session-options", "#gui-session-hide", "#gui-preview"]
+    related: ["#repo-room", "#gui", "#gui-prefs", "#gui-folder-field", "#gui-session-options", "#gui-session-hide", "#gui-preview", "#gui-toast", "#gui-loops"]
     tests:
       - test/room.test.ts
+      - test/room-panel.test.ts
       - test/room-browser.test.ts
   gui-wire-row:
     description: >-

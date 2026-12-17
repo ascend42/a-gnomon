@@ -1030,6 +1030,126 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .roomkey .rk { font-size: var(--fs-label); color: var(--sec); }
 .roomkey .go { margin-left: auto; font-size: var(--fs-label); color: var(--ink2); }
 .undo-line { display: flex; align-items: center; justify-content: space-between; min-height: var(--key-h); padding: 0 0 0 28px; font-size: var(--fs-label); color: var(--sec); }
+/* ── #gui-room: the room leaf (design luna-room-ui.md 2d to 2j; ui/room-panel.ts). A leaf over the centre column, as
+   Loops is: left 372px (sessions by lane, then leases), right the notices. Under 600px of leaf width one column and a
+   segment key. Rows are set apart by dashed rules and spacing, never boxes. Agent text only in .say (a dashed rule and a
+   kernel lead) or .aq (quoted, dash-underlined); no key is in or beside either. */
+.rp-leaf { --rp-col: 372px; position: absolute; inset: 0; z-index: 13; container-type: inline-size; overflow: hidden; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet); border-left: 1px solid var(--rule); }
+.rp-leaf[hidden] { display: none; }
+.rp-leaf > .rp-view { display: contents; }
+.rp-leaf .leaf-head, .rp-leaf .leaf-sub { flex: none; }
+.rp-leaf .leaf-split { flex-basis: 0; flex-grow: 1; }
+.rp-leaf .leaf-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 20px 0; }
+.rp-leaf .leaf-head .swatch { align-self: center; width: 12px; height: 12px; }
+.rp-leaf .leaf-head .title { margin: 0; font-size: var(--title-size, var(--fs-title)); line-height: 1.3; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .leaf-head .crumb { color: var(--sec); font-family: var(--mono); font-weight: 400; font-size: var(--fs-control); text-transform: none; letter-spacing: 0; }
+.rp-leaf .leaf-head .keys { margin-left: auto; display: flex; gap: 8px; align-self: center; }
+.rp-leaf .leaf-sub { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 20px 8px; font-size: var(--fs-control); color: var(--sec); border-bottom: 1px solid var(--rule); }
+.rp-leaf .leaf-sub .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rp-leaf .leaf-sub .alone { flex: none; color: var(--ink2); }
+.rp-leaf .leaf-sub.down .txt { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .rp-seg { display: none; margin-left: auto; gap: 0; flex-wrap: nowrap; }
+.rp-leaf .rp-seg { flex: none; border: 1px solid var(--key-edge); border-radius: var(--radius); overflow: hidden; }
+.rp-leaf .rp-seg .key { border: 0; border-radius: 0; box-shadow: none; font-weight: 400; white-space: nowrap; padding: 0 8px; }
+.rp-leaf .rp-seg .key + .key { border-left: 1px solid var(--key-edge); }
+.rp-leaf .rp-seg .key[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); font-weight: 500; }
+.rp-leaf .leaf-split { flex: 1 1 auto; min-height: 0; height: auto; display: grid; grid-template-columns: var(--rp-col) minmax(0, 1fr); }
+.rp-leaf .lcol { padding: 4px 16px 16px 20px; border-right: 1px solid var(--rule); overflow-y: auto; min-width: 0; background: var(--ground); }
+.rp-leaf .rcol { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.rp-leaf .loading { padding: 12px 20px; font-size: var(--fs-control); color: var(--sec); }
+.rp-leaf .rp-h { margin: 8px 0 2px; font-size: var(--fs-reading); font-weight: 600; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.rp-leaf .rp-h .n { font-size: var(--fs-label); font-weight: 400; color: var(--sec); }
+.rp-leaf .rp-sect + .rp-sect { border-top: 1px solid var(--rule); margin-top: 8px; }
+.rp-leaf .rp-empty { margin: 4px 0; font-size: var(--fs-control); color: var(--sec); }
+.rp-leaf .rp-said { margin: 0; font-size: var(--fs-control); color: var(--ink2); }
+.rp-leaf .rp-said:empty { display: none; }
+.rp-leaf .rp-said strong { color: var(--warn-ink); font-weight: 600; }
+.rp-leaf .rlane { font-size: var(--fs-label); color: var(--sec); margin: 6px 0 0; }
+.rp-leaf .un, .rp-leaf .aq { font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--sec); text-decoration-thickness: 1px; text-underline-offset: 4px; overflow-wrap: anywhere; }
+/* the roster: a seal, then the row's lines */
+.rp-leaf .ros { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; padding: 4px 0 2px; }
+.rp-leaf .ros + .ros { border-top: 1px dashed var(--rule); }
+.rp-leaf .seal { position: relative; width: 16px; height: 16px; margin-top: 2px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--ink); font-size: var(--fs-label); font-weight: 600; line-height: 12px; text-align: center; color: var(--ink); background: var(--sheet); }
+.rp-leaf .seal::after { content: ""; position: absolute; right: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink); }
+.rp-leaf .seal.hidden { border-style: dotted; border-color: var(--sec); background: transparent; }
+.rp-leaf .seal.hidden::after { content: none; }
+.rp-leaf .ros .l1 { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-control); white-space: nowrap; min-width: 0; }
+.rp-leaf .ros .l1 strong { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .ros .l1 .st { margin-left: auto; font-size: var(--fs-label); color: var(--sec); }
+.rp-leaf .ros .l1 .st.need { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .ros .l1 .st.work { color: var(--ink2); font-weight: 500; }
+.rp-leaf .ros .taint { margin: 0; font-size: var(--fs-label); color: var(--ink); font-weight: 500; line-height: 16px; }
+.rp-leaf .ros .none { margin: 2px 0; padding-left: 8px; border-left: 1px dotted var(--sec); font-size: var(--fs-label); color: var(--sec); line-height: 16px; }
+.rp-leaf .ros .l3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--sec); min-height: var(--key-h); }
+.rp-leaf .ros .l3 .t { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .ros .l3 .key { flex: none; }
+.rp-leaf .dot { flex: none; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--sec); display: inline-block; }
+.rp-leaf .dot.on { background: var(--ink); border-color: var(--ink); }
+.rp-leaf .key.pressed { background: var(--fold); color: var(--ink); font-weight: 500; }
+/* a quoted region: a dashed rule and a kernel lead; nothing in it can be pressed or focused */
+.rp-leaf .say { margin: 2px 0; padding: 0 0 0 8px; border-left: 1px dashed var(--sec); font-size: var(--fs-control); line-height: 1.45; color: var(--ink2); overflow-wrap: anywhere; user-select: text; }
+.rp-leaf .say .who { display: inline; font-size: var(--fs-label); color: var(--sec); }
+/* lease rows: staple, kind and holder, keys; then the state in words; then the quoted region */
+.rp-leaf .lease { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px 0; }
+.rp-leaf .lease + .lease { border-top: 1px dashed var(--rule); }
+.rp-leaf .lease .staple { justify-self: center; }
+.rp-leaf .lease .k1 { font-size: var(--fs-control); color: var(--ink2); line-height: 16px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.rp-leaf .lease .k1 strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .lease .ks { display: flex; gap: 6px; align-self: start; }
+.rp-leaf .lease .state { grid-column: 2 / -1; font-size: var(--fs-label); color: var(--ink2); line-height: 16px; font-variant-numeric: tabular-nums; }
+.rp-leaf .lease .state strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .lease .state .w { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .lease .say { grid-column: 2 / -1; margin: 4px 0 0; }
+.rp-leaf .lease.hung { background: color-mix(in srgb, var(--fold) 55%, transparent); box-shadow: inset 2px 0 0 var(--key-edge); }
+/* notices: time, mark, sentence */
+.rp-leaf .log-head { display: flex; align-items: center; gap: 6px 10px; padding: 8px 20px 6px; border-bottom: 1px solid var(--rule); }
+.rp-leaf .log-head .rp-h { margin: 0; }
+.rp-leaf .log { flex: 1 1 auto; min-height: 0; padding: 6px 20px 16px; overflow-y: auto; }
+.rp-leaf .lg { display: grid; grid-template-columns: 40px 18px minmax(0, 1fr); column-gap: 8px; padding: 4px 0; }
+.rp-leaf .lg .tm { font-size: var(--fs-label); color: var(--sec); line-height: 20px; font-variant-numeric: tabular-nums; }
+.rp-leaf .lg .kmark { font-size: var(--fs-reading); line-height: 20px; color: var(--ink2); text-align: center; }
+.rp-leaf .lg .pin { width: 10px; height: 10px; margin: 4px 4px 0; border-radius: 50%; background: var(--ink); box-shadow: 1px 2px 0 color-mix(in srgb, var(--ink) 25%, transparent); }
+.rp-leaf .lg .hd { font-size: var(--fs-control); line-height: 20px; color: var(--ink2); overflow-wrap: anywhere; }
+.rp-leaf .lg.warn .hd, .rp-leaf .lg.warn .kmark { color: var(--warn-ink); }
+/* the enforce sheet: 420px, hung from its lease row, modal focus and no scrim */
+.rp-leaf .rp-confirm { position: absolute; z-index: 5; left: var(--rp-col); margin-left: 8px; top: var(--rp-row-top, 120px); width: 420px; max-width: calc(100% - 400px); background: var(--sheet); border: 1px solid var(--key-edge); border-radius: var(--radius); box-shadow: var(--sheet-shadow); font-size: var(--fs-control); }
+.rp-leaf .rp-confirm .sheet-head { padding: 10px 12px 6px 14px; }
+.rp-leaf .rp-confirm .sheet-head .title { font-size: var(--fs-reading); }
+.rp-leaf .rp-confirm .read { max-height: 40vh; overflow-y: auto; margin: 0; padding: 2px 12px 8px 14px; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; }
+.rp-leaf .rp-confirm .read dt { font-size: var(--fs-label); color: var(--sec); line-height: 18px; }
+.rp-leaf .rp-confirm .read dd { margin: 0; color: var(--ink2); line-height: 18px; min-width: 0; }
+.rp-leaf .rp-confirm .read dd strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .rp-confirm .read dd .say { margin: 0; }
+.rp-leaf .rp-confirm .blk.cut .b-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rp-leaf .rp-confirm:focus-within .blk.cut .b-full { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+.rp-leaf .rp-confirm:focus-within .blk.cut .b-short { display: none; }
+.rp-leaf .rp-confirm .read-wait { margin: 0; padding: 2px 12px 8px 14px; color: var(--sec); }
+.rp-leaf .rp-confirm .does { margin: 0; padding: 8px 12px 10px 14px; border-top: 1px solid var(--rule); color: var(--ink); }
+.rp-leaf .rp-confirm .does.ended { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .rp-confirm .sheet-foot { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px 12px 14px; border-top: 1px solid var(--rule); }
+.rp-leaf .rp-confirm .step { padding: 8px 12px 12px 14px; border-top: 1px solid var(--warn-edge); background: var(--warn-bg); color: var(--warn-ink); }
+.rp-leaf .rp-confirm .step p { margin: 0 0 8px; }
+.rp-leaf .rp-confirm .step .sn { font-weight: 600; }
+.rp-leaf .rp-confirm .step .ks { display: flex; justify-content: space-between; align-items: center; }
+.rp-leaf .rp-confirm .step .ks.two { justify-content: flex-start; gap: 24px; }
+.rp-leaf .rp-confirm .step.done { padding-bottom: 8px; background: transparent; border-top-color: var(--rule); color: var(--sec); }
+.rp-leaf .rp-confirm::before { content: ""; position: absolute; left: -9px; top: calc(var(--rp-tab-top, 0px) + 10px); width: 8px; height: 0; border-top: 1px solid var(--key-edge); } .rp-leaf .rp-confirm::after { content: ""; position: absolute; left: -1px; top: var(--rp-tab-top, 0px); width: 2px; height: var(--rp-tab-h, var(--key-h)); background: var(--key-edge); }
+@container (min-width: 600px) and (max-width: 819px) {
+  .rp-leaf .rp-confirm { left: auto; right: 20px; margin-left: 0; width: min(420px, calc(100% - 40px)); max-width: none; }
+}
+@container (max-width: 599px) {
+  .rp-leaf .leaf-split { grid-template-columns: minmax(0, 1fr); }
+  .rp-leaf .lcol { border-right: 0; padding-right: 20px; }
+  .rp-leaf .rp-seg { display: inline-flex; }
+  .rp-leaf .leaf-sub { padding-top: 6px; }
+  .rp-leaf .leaf-sub { flex-wrap: wrap; row-gap: 6px; }
+  .rp-leaf .leaf-sub .txt { flex: 1 1 100%; white-space: normal; }
+  .rp-leaf[data-pane="log"] .lcol, .rp-leaf:not([data-pane="log"]) .rcol { display: none; }
+  .rp-leaf[data-pane="roster"] .rp-leases, .rp-leaf[data-pane="leases"] .rp-roster { display: none; }
+  .rp-leaf[data-pane="leases"] .rp-leases { border-top: 0; margin-top: 0; }
+  .rp-leaf .rp-confirm { left: 20px; right: 20px; margin-left: 0; width: auto; max-width: none; top: auto; bottom: 12px; }
+  .rp-leaf .rp-confirm::before, .rp-leaf .rp-confirm::after { content: none; }
+}
 .rail-none { margin: 4px 6px; font-size: var(--fs-label); color: var(--sec); }
 /* the sheet a group's + opens: it hangs beside the key (a 2px tab the key's height and one hairline tie them); the
    folder is the group's, so the sheet is a fact line, the model and Open */
@@ -1536,6 +1656,8 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 .lp-tab-on, .bd-tab-on { --edge-tab-inset: 14px; }
 .lp-tab-on .viewport > .trow, .bd-tab-on .viewport > .trow { right: var(--edge-tab-inset); }
 .bd-open .feed > .toast-anchor { top: 48px; }
+/* #gui-room: while the room leaf is open its toasts hang under the leaf's sub-line, never over its head or keys */
+#pane-transcript.rp-on .feed > .toast-anchor { top: var(--rp-toast-top, 96px); }
 /* The Reconnect dialog yields to an open board (Mika, review of PR #119): it sat at 14vh, over the text a person
    was typing when the link went. While a board is open its sheet sits at the foot of the window, clear of the leaf. */
 body:has(.transcript.bd-open) #reconnect { align-items: flex-end; padding-top: 0; padding-bottom: 24px; }

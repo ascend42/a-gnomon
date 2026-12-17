@@ -40,7 +40,8 @@ import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
 import { buildRail, groupLaunch, hashList, isRoomRowKind, pinKeysOf, railStateWord, unpinKeysOf, ROOMS_FEATURE, RoomState, UNPIN_UNDO_MS, withHashes, type GroupLaunch, type RailRowView, type RailSession, type RailView } from '../core/room.js';
-import { openRoomLeaf, ROOM_LEAF_READY } from './room-leaf.js';
+import { openRoomLeaf, ROOM_LEAF_READY, setRoomPanel } from './room-leaf.js';
+import { mountRoomPanel } from './room-panel.js';
 import { groupEl, rowMarksEl, rowNameEl } from './room-rail.js';
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
@@ -2675,6 +2676,59 @@ const loopsView = mountLoopsView({
   hasCard: (cardId) => store.cards.has(cardId),
   onCardClick: (e) => onCardPress(e),
 });
+/**
+ * #gui-room: the room leaf (ui/room-panel.ts), over the centre column as Loops is. It reads the room state and the
+ * page's own facts of each session, and sends only request.lease.release / request.lease.enforce (log.append) and the
+ * existing voice attach, each on the human's own press.
+ */
+const roomPanel = mountRoomPanel({
+  doc: document,
+  host: $('pane-transcript'),
+  rooms: () => roomState,
+  facts: (hsid) => {
+    const s = store.sessions.get(hsid);
+    const live = !!s && isLiveState(s.state);
+    return { name: s?.name ?? null, model: s ? (sessionModelOf(store.transcript(hsid))?.model ?? null) : null, mode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, pending: s ? (store.groups({ includeHidden: true }).flatMap((g) => g.sessions).find((x) => x.hsid === hsid)?.pending ?? 0) : 0 };
+  },
+  talking: () => {
+    const v = voiceStatusOf(status);
+    return v.state !== 'off' ? v.hsid : null;
+  },
+  restartAt: () => store.restartAt,
+  linkUp: () => client !== null,
+  statusAt: () => statusAt,
+  hue: (repoId) => groupHue(repoId, []),
+  refresh: () => refreshStatus(),
+  send: async (req) => {
+    if (!client) return { ok: false, code: 'UNAVAILABLE', reason: 'link-down' };
+    try {
+      return { ok: true, result: (await client.call<Record<string, unknown>>('log.append', req)) ?? {} };
+    } catch (err) {
+      return err instanceof RpcError ? { ok: false, code: err.refusal.code, reason: err.refusal.reason } : { ok: false, code: 'ENGINE', reason: null };
+    }
+  },
+  talk: (hsid, trusted) => void talkTo(hsid, trusted),
+  open: (hsid) => focus(hsid),
+  say: (text) => notice(text, 'info', { source: 'room' }),
+  seen: (repoId) => {
+    roomState.markSeen(repoId);
+    paintSessions();
+  },
+});
+setRoomPanel(roomPanel);
+/**
+ * #gui-room: `talk` on a room's session row is the existing voice attach (voice.session.start{hsid} through setVoice,
+ * at the rung the person last chose); on the attached session it detaches. No wire shape is added.
+ */
+async function talkTo(hsid: string, trusted: boolean): Promise<void> {
+  if (!trusted) return;
+  const v = voiceStatusOf(status);
+  if (v.state !== 'off' && v.hsid === hsid) return setVoice('off', hsid, true);
+  const r = RUNG_OF_PRESET[actingVoicePreset()];
+  const c = chooseRung(r, readiness());
+  if (c.kind === 'setup') return openVoiceSettings(c.section, r);
+  await setVoice(stateOfRung(r), hsid, true, sendOfRung(r));
+}
 const modsPanel = mountMods(document, { client: () => client, status: () => status, cards: () => store.cards.values(), refreshStatus: () => refreshStatus(), focusCard: (cardId) => focusCard(cardId) });
 store.onChange(() => {
   modsPanel.repaint();
@@ -4044,6 +4098,7 @@ async function refreshStatus(): Promise<void> {
   modPanelsStatus(status); // a mod installed, paused or removed: its views (and the Workshop key) follow
   paintLoopsWord(); // #gui-loops: the header's loops word, the leaf, the edge tab and the stack's loop pieces
   loopsView.repaint();
+  roomPanel.repaint(); // #gui-room: the leaf is the kernel's status as of this read
   if (loopStackSig() !== stackLoopSig) void paintStack();
   syncDictationContext();
   foldVoiceReports();
@@ -6281,6 +6336,8 @@ function wire(): void {
       settings.escape(); // #gui-local-model: an open form (or the turn-off confirm) closes first, then the sheet
     } else if (e.key === 'Escape' && modsPanel.isOpen()) {
       modsPanel.close();
+    } else if (e.key === 'Escape' && !e.repeat && !editableFocus() && $('palette').hidden && roomPanel.escape()) {
+      e.preventDefault();
     } else if (e.key === 'Escape' && !editableFocus() && $('palette').hidden && loopsView.escape()) {
       e.preventDefault(); // #gui-loops: an unfolded trust card folds first, then the Loops leaf folds to its edge tab
     } else if (e.key === 'Escape' && !editableFocus() && !cardHasFocus(document) && $('palette').hidden && !e.repeat && boardDock.escape(e)) {

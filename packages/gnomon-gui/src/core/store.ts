@@ -224,6 +224,8 @@ export class GuiStore {
   rowsSeen = 0;
   /** daemon.start rows read: each one is a new kernel boot. */
   boot = 0;
+  /** #gui-room: when the kernel last RE-started (the second daemon.start read or later), or null */
+  restartAt: string | null = null;
   /** The log these rows came from (a page's / subscription's `logId`); null before the first read. */
   logId: string | null = null;
   /** V2d: the kernel's ambient idle auto-off (status.voice.ambientIdleMs), set by the page; names the note's minutes */
@@ -290,6 +292,7 @@ export class GuiStore {
     this.head = 0;
     this.rowsSeen = 0;
     this.boot = 0;
+    this.restartAt = null;
     this.position = 0;
     this.logId = null;
     this.voiceToast = null;
@@ -422,6 +425,7 @@ export class GuiStore {
       // Ctrl-C leaves no session.exited, and the sweep only logs the spawns it found). A resume in this boot logs its
       // own session.open AFTER this row and makes the session live again.
       this.boot++;
+      if (this.boot >= 2 && typeof r.at === 'string') this.restartAt = r.at;
       for (const s of this.sessions.values())
         if (s.boot < this.boot && isLiveState(s.state)) {
           s.state = 'ended';

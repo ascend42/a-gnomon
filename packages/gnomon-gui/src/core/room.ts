@@ -35,6 +35,8 @@ export const LOCATION_HASH = /^sha256:[0-9a-f]{64}$/;
 export const FOLD_OVER = 8;
 /** Collision rows kept per room (the room leaf composes its notices from them). */
 export const ROOM_NOTICES_MAX = 20;
+/** Leases whose holder and target the page remembers after they leave status (a notice names them). */
+export const LEASES_SEEN_MAX = 512;
 /** How long the line "Unpinned … · Undo" stands. */
 export const UNPIN_UNDO_MS = 8000;
 
@@ -91,6 +93,18 @@ export class RoomState {
   #lastSeq = 0;
   /** entries of the last status read that failed the contract's check */
   dropped = 0;
+  /** every lease this page has seen (status or a followed lease.taken), so a notice can name a lease that has since left status */
+  readonly #leaseSeen = new Map<string, { holder: string; target: StatusRoomLease['target'] }>();
+
+  /** The holder and target of a lease the page has seen, or null. */
+  leaseSeen(leaseId: string): { holder: string; target: StatusRoomLease['target'] } | null {
+    return this.#leaseSeen.get(leaseId) ?? null;
+  }
+  #see(l: { leaseId: string; holder: string; target: StatusRoomLease['target'] }): void {
+    this.#leaseSeen.delete(l.leaseId);
+    this.#leaseSeen.set(l.leaseId, { holder: l.holder, target: structuredClone(l.target) });
+    while (this.#leaseSeen.size > LEASES_SEEN_MAX) this.#leaseSeen.delete(this.#leaseSeen.keys().next().value as string);
+  }
 
   /** A new connection: nothing is known until its status is read. */
   reset(negotiated: boolean): void {
@@ -118,7 +132,10 @@ export class RoomState {
       }
       const r = cloneRoom(entry as StatusRoom);
       if (this.rooms.has(r.repoId)) this.dropped++;
-      else this.rooms.set(r.repoId, r);
+      else {
+        this.rooms.set(r.repoId, r);
+        for (const l of r.leases) this.#see(l);
+      }
     }
     for (const k of [...this.#notices.keys()]) if (!this.rooms.has(k)) this.#notices.delete(k);
   }
@@ -271,6 +288,7 @@ export class RoomState {
           expiresAt: p.expiresAt as string,
         };
         room.leases = [...room.leases.filter((l) => l.leaseId !== lease.leaseId), lease];
+        this.#see(lease);
         if (!holder.leases.includes(lease.leaseId) && holder.view !== 'lane-state') holder.leases = [...holder.leases, lease.leaseId];
         this.#note(room.repoId, row, p);
         return true;
