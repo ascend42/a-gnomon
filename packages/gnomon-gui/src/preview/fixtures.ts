@@ -17,6 +17,7 @@
  */
 import { crockford, defaultLabelsFor, projectHue, sha256, sha256Tagged, type LogRow } from '@a-company/gnomon-contracts';
 import { cardContentHash, toolInputHash } from '../core/render.js';
+import { folderLocationHash } from '../core/room.js';
 import { PARADIGM_CONTEXT_STATUS } from './paradigm-context.js';
 
 export const PREVIEW_NS = '7k2m9q4x';
@@ -47,6 +48,8 @@ export interface Fixture {
   open?: 'mods' | 'settings' | 'app-menu' | 'model-switch' | 'offer-armed' | 'voice-ladder' | 'voice-settings' | 'loops-waiting' | 'loops-trust' | 'steps' | 'rules' | 'mcp' | 'board';
   /** #gui-rules-view: the Rules block's staged state for the shot (none, off-open, staged, tighten, close, refused, waiting) */
   rulesState?: string;
+  /** #gui-prefs: the auth result's `prefs{rev, values}` (this device's kernel-held preferences); absent: an older kernel */
+  prefs?: { rev: number; values: Record<string, unknown> };
 }
 
 /* ── the chain builder ───────────────────────────────────────────── */
@@ -510,10 +513,113 @@ const MIC_FIXTURES = {
   'voice-input': fixture('voice-input', 'Voice settings with the input row: AirPods chosen (a long name), headphones so no echo cancel', deskChain({ voice: 'armed' }), micStatus({ device: devOf(AIRPODS), aec: 'headphones', level: 0.55 }, { id: AIRPODS.id, name: AIRPODS.name }), BILLING, false, { open: 'voice-settings' }),
 };
 
+/* ── #gui-room: the room design's cast (luna-room-ui.md, room-ui-mock.html): atelier with one session; billing with
+   three sessions on two lanes and one hidden; gnomon-web folded with a card; ledgerette failed; warpline pinned with
+   nothing live; a plain folder. `many`: one location with twelve sessions and a long plain folder. ── */
+const roomIdOf = (name: string): string => sha256Tagged(`preview repo ${name}`);
+const leaseIdOf = (name: string): string => `lease:${ulid(`lease ${name}`)}`;
+const R = {
+  atelier: hsidOf('room atelier'),
+  ui: hsidOf('room billing-ui'),
+  docs: hsidOf('room billing-docs'),
+  api: hsidOf('room billing-api'),
+  hidden: hsidOf('room billing-hidden'),
+  web1: hsidOf('room web 1'),
+  web2: hsidOf('room web 2'),
+  ledger: hsidOf('room ledgerette'),
+  scratch: hsidOf('room scratch'),
+};
+const WARP = Array.from({ length: 12 }, (_, i) => hsidOf(`room warp ${i}`));
+const WARP_NAMES = ['warp-core', 'warp-net', 'warp-seal', 'warp-docs', 'warp-bench', 'warp-lint', 'warp-fsck', 'warp-cli', 'warp-ui', 'warp-ci', 'warp-notes', 'warp-release'];
+const NORTHWIND = hsidOf('room northwind');
+function roomsChain(many = false): Chain {
+  const c = new Chain();
+  c.add(T('09:00', '2026-10-17'), 'daemon.start', { version: '8.0.0', pid: 3110 });
+  PAST.forEach(([label, repo, day], i) => {
+    const hsid = hsidOf(`past ${label}`);
+    const s = { session: hsid, repo };
+    c.add(T(`1${i % 8}:00`, day), 'session.open', { hsid, backend: 'claude', model: 'claude', cwd: `/Users/matt/code/${repo}` }, s);
+    c.add(T(`1${i % 8}:21`, day), 'session.exited', { hsid, reason: 'stopped', code: 0 }, s);
+  });
+  c.add(T('13:00'), 'daemon.start', { version: '8.0.0', pid: 4242 });
+  const open = (hsid: string, at: string, repo: string | null, cwd: string, o: { name?: string; say?: string; worktree?: string; branch?: string } = {}): { session: string; repo?: string } => {
+    const s = { session: hsid, ...(repo ? { repo } : {}) };
+    c.add(T(at), 'session.open', { hsid, backend: 'claude', model: 'claude', cwd, by: 'human', ...(o.worktree ? { worktree: o.worktree } : {}), ...(o.branch ? { branch: o.branch } : {}) }, s);
+    if (o.name) c.add(T(`${at}:05`), 'session.renamed', { hsid, name: o.name }, s);
+    if (o.say) {
+      c.add(T(`${at}:10`), 'turn.sent', { hsid, bytes: o.say.length, contentHash: sha256Tagged(o.say), source: 'gui' }, s);
+      c.add(T(`${at}:11`), 'turn.event', { hsid, type: 'user', line: userLine(o.say) }, { ...s, principal: SESSION_PRINCIPAL });
+    }
+    return s;
+  };
+  const working = (hsid: string, at: string, s: { session: string; repo?: string }): void => c.add(T(at), 'turn.partial', { hsid, n: 1 }, s);
+  const idle = (hsid: string, at: string, s: { session: string; repo?: string }): void => c.add(T(at), 'turn.result', { hsid, subtype: 'success', cost: 0.2, usage: { tokens: 20110 } }, s);
+  const card = (name: string, hsid: string, at: string, repo: string): void => {
+    const k = cardOf({ name, kind: 'permission', hsid, lines: ['The session asks to run Bash', `repo: ${repo}`, 'command: pnpm test', 'description: Run the tests'], detail: { tool: 'Bash', inputHash: sha256Tagged(`${name} input`) }, decisions: ['allow', 'deny'] });
+    c.add(T(at), 'approval.request', { card: k, flags: [], tool: 'Bash', tool_input: { command: 'pnpm test' } }, { session: hsid, repo });
+  };
+  working(R.atelier, '13:31', open(R.atelier, '13:30', 'atelier', '/Users/matt/code/atelier', { say: 'fix the session panel tether' }));
+  const ui = open(R.ui, '13:40', 'billing', '/Users/matt/code/billing', { name: 'billing-ui', say: 'fix invoice rounding', branch: 'main' });
+  working(R.ui, '14:05', ui);
+  card('room billing-ui bash', R.ui, '14:06', 'billing');
+  idle(R.docs, '13:55', open(R.docs, '13:45', 'billing', '/Users/matt/code/billing', { name: 'billing-docs', say: 'update the billing docs', branch: 'main' }));
+  working(R.api, '14:06', open(R.api, '13:50', 'billing', '/Users/matt/code/billing', { name: 'billing-api', say: 'round once in the totals route', worktree: '/Users/matt/code/billing/.claude/worktrees/fix-rounding', branch: 'fix/rounding-once' }));
+  const w1 = open(R.web1, '13:52', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'tighten the landing copy' });
+  working(R.web1, '14:04', w1);
+  card('room web bash', R.web1, '14:05', 'gnomon-web');
+  idle(R.web2, '14:01', open(R.web2, '13:56', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'check the auth redirect' }));
+  const led = open(R.ledger, '14:02', 'ledgerette', '/Users/matt/code/ledgerette');
+  c.add(T('14:04'), 'session.exited', { hsid: R.ledger, reason: 'error', code: 2 }, led);
+  idle(R.scratch, '14:04', open(R.scratch, '13:35', null, '/Users/matt/Desktop/scratch', { say: 'draft the Q1 investor note' }));
+  if (many) {
+    WARP.forEach((hsid, i) => {
+      const s = open(hsid, `13:${String(10 + i)}`, 'warpline', '/Users/matt/code/warpline', { name: WARP_NAMES[i]!, say: `warpline task ${i + 1}` });
+      if (i === 0 || i === 4 || i === 9) working(hsid, '14:06', s);
+      else idle(hsid, `13:${String(40 + i)}`, s);
+    });
+    card('room warp bash', WARP[1]!, '14:05', 'warpline');
+    idle(NORTHWIND, '13:59', open(NORTHWIND, '13:20', null, '/Users/matt/Documents/clients/northwind-renewal-2027', { say: 'move invoice rounding into the shared money module and keep the old export' }));
+    // plain folders whose names hold spaces, dots, brackets and non-Latin letters (the middle cut must not move a mark)
+    idle(hsidOf('room odd 1'), '13:58', open(hsidOf('room odd 1'), '13:21', null, '/Users/matt/Documents/clients/Q1 notes v2.1 (final).d', { say: 'tidy the notes' }));
+    idle(hsidOf('room odd 2'), '13:57', open(hsidOf('room odd 2'), '13:22', null, '/Users/matt/Documents/проекты/שלום-עולם-договор-2027', { say: 'check the contract dates' }));
+  }
+  return c;
+}
+function roomsStatus(many = false): Record<string, unknown> {
+  const main = { kind: 'main' };
+  const part = (hsid: string, o: Record<string, unknown> = {}): Record<string, unknown> => ({ hsid, lane: main, view: 'full', state: 'idle', lastActiveAt: T('14:06'), tainted: false, footprint: { n: 0, paths: [] }, leases: [], ...o });
+  const lease = (name: string, holder: string, target: Record<string, string>, o: Record<string, unknown> = {}): Record<string, unknown> => ({ leaseId: leaseIdOf(name), gen: 1, holder, lane: main, target, scope: 'lane', mode: 'exclusive', state: 'advisory', stale: false, expiresAt: T('14:45'), ...o });
+  const wt = { kind: 'wt', name: 'fix-rounding' };
+  const rooms: Record<string, unknown>[] = [
+    { repoId: roomIdOf('atelier'), label: 'atelier', participants: [part(R.atelier, { branch: 'main', state: 'working' })], hidden: { n: 0 }, leases: [] },
+    {
+      repoId: roomIdOf('billing'),
+      label: 'billing',
+      participants: [
+        part(R.ui, { branch: 'main', state: 'waiting-on-human', footprint: { n: 2, paths: ['src/totals/round.ts', 'src/totals/sum.ts'] }, status: { text: 'rounding once, in the totals module', at: T('14:05'), tainted: false }, leases: [leaseIdOf('ui totals')] }),
+        part(R.docs, { branch: 'main', tainted: true, lastActiveAt: T('13:55'), status: { text: 'reading the billing guide', at: T('13:54'), tainted: true }, leases: [leaseIdOf('docs docs')] }),
+        part(R.hidden, { view: 'lane-leases', leases: [leaseIdOf('hidden git')] }),
+        part(R.api, { lane: wt, branch: 'fix/rounding-once', state: 'working', leases: [leaseIdOf('api routes')] }),
+      ],
+      hidden: { n: 1 },
+      leases: [
+        lease('ui totals', R.ui, { path: 'src/totals/' }, { state: 'enforced', gen: 2 }),
+        lease('docs docs', R.docs, { path: 'docs/' }, { stale: true, note: 'the billing guide' }),
+        lease('hidden git', R.hidden, { resource: 'git' }, { state: 'enforced', expiresAt: T('14:24') }),
+        lease('api routes', R.api, { path: 'src/routes/' }, { lane: wt }),
+      ],
+    },
+    { repoId: roomIdOf('gnomon-web'), label: 'gnomon-web', participants: [part(R.web1, { branch: 'main', state: 'waiting-on-human' }), part(R.web2, { branch: 'main' })], hidden: { n: 0 }, leases: [] },
+  ];
+  if (many) rooms.push({ repoId: roomIdOf('warpline'), label: 'warpline', participants: WARP.map((hsid, i) => part(hsid, { branch: 'main', state: i === 0 || i === 4 || i === 9 ? 'working' : i === 1 ? 'waiting-on-human' : 'idle', leases: i === 0 ? [leaseIdOf('warp core')] : [] })), hidden: { n: 0 }, leases: [lease('warp core', WARP[0]!, { path: 'src/seal/' })] });
+  return { ...statusOf(VOICE_RUNNING), rooms };
+}
+const ROOMS_PREFS = { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')], pinnedLocations: [folderLocationHash('/Users/matt/code/warpline')] } };
+
 /** S5: the Workshop's declared view as #mod-host status reports a running mod's views. */
 const WORKSHOP_VIEW = { name: 'gnomon.workshop', viewId: 'workshop.strip', slot: 'sidebar', placement: 'append', dev: false };
 
-function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState'> = {}): Fixture {
+function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState' | 'prefs'> = {}): Fixture {
   return { name, title, rows: c.rows(), status, focus, workshop, ...extra };
 }
 
@@ -911,6 +1017,8 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'mods-setup-session': fixture('mods-setup-session', "The session's line: two mod servers aren't set up, one failed to start", deskChain({ modFail: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
   'mods-relay-refused': fixture('mods-relay-refused', "Mods: neurons' server was not started (its drive isn't connected)", deskChain(), { ...statusOf(VOICE_RUNNING), ...modSetupStatus({ refused: "drive Vault isn't connected: connect it, and the next new session starts it" }) }, BILLING, false, { open: 'mods' }),
   'mods-relay-card': fixture('mods-relay-card', 'The setup card of a mod server behind the relay: its folder on a drive, the Obsidian line and the git sign-in', deskChain({ relayCard: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
+  rooms: fixture('rooms', 'Location groups: atelier, billing on two lanes with a hidden session, gnomon-web folded with a card, ledgerette failed, warpline pinned and empty, a plain folder', roomsChain(), roomsStatus(), R.ui, false, { prefs: ROOMS_PREFS }),
+  'rooms-many': fixture('rooms-many', 'Location groups: twelve sessions in one location (the quiet ones fold), a long plain folder', roomsChain(true), roomsStatus(true), R.ui, false, { prefs: { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')] } } }),
   desk: fixture('desk', 'Desk: 5 active, 12 past, the billing chat, 4 cards', deskChain(), statusOf(VOICE_RUNNING), BILLING),
   // #gui-board (boards S1.0, DEV ONLY): the stock engine mounted over the transcript through the real lazy loader,
   // under the kernel's CSP (scripts/preview.mjs). No product code opens a board yet; the reskin is S1.1.
@@ -918,6 +1026,10 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   empty: fixture('empty', 'Fresh install: no sessions, voice app not started', emptyChain(), statusOf({ attached: false, clientConnected: false, client: { phase: 'stopped', restarts: 0, devUnsigned: false }, enrolled: [] }, { runModes: false }), null),
   'voice-armed': fixture('voice-armed', 'Dictate attached to billing, hearing', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false }, level: 0.62, dictation: { activity: 'speaking', holdToggles: 0, at: T('14:08:05') } }), BILLING),
   'voice-crashed': fixture('voice-crashed', 'Dictate attached, the voice app crashed (backoff)', deskChain({ voice: 'crashed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: false, client: { phase: 'backoff', restarts: 2, devUnsigned: false, lastError: 'gnomon-voice-io exited (SIGABRT): the input device went away' } }), BILLING),
+  // #gui-prefs (the founder's ruling, Mika fix 1): a Send word / Pieces preset restored from the kernel after a reload
+  // is PAUSED until it is chosen again: the pill reads "Dictate · Send word paused" and the ladder row says so
+  'voice-paused-word': fixture('voice-paused-word', 'After a reload: Send word is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'word', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
+  'voice-paused-pieces': fixture('voice-paused-pieces', 'After a reload: Pieces is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'pieces', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'pieces' } } }),
   'voice-ladder': fixture('voice-ladder', 'The voice pill open: the trust ladder (Dictate live, Send word not set up)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder' }),
   'voice-settings': fixture('voice-settings', 'The Voice settings sheet (your voice, send word, keys, listen, timing, risk)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-settings' }),
   ...MIC_FIXTURES,

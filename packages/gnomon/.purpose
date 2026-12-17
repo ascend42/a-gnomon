@@ -22,7 +22,7 @@ context:
     src/kernel/sandbox/, src/kernel/refs/, src/kernel/manifest/,
     src/kernel/log/, src/kernel/budget/, src/kernel/scheduler/,
     src/kernel/runner/, src/kernel/trace/, src/kernel/folders/,
-    src/kernel/modhost/, src/cli/, src/adapters/, src/loops/, src/clients/,
+    src/kernel/config/, src/kernel/room/, src/kernel/modhost/, src/cli/, src/adapters/, src/loops/, src/clients/,
     probes/, scripts/, launcher/); path: values in those files stay relative
     to packages/gnomon.
   - >-

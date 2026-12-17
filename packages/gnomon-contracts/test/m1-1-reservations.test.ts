@@ -266,7 +266,7 @@ const COVERAGE: Record<string, Entry> = {
 // Moved again by 8.0:local-lane (TD-2026-10-27-833 slice C6'a1: session.mcp, descriptor sessionMcp): was sha256:f2b45e1b…156a.
 // Moved again by 8.0:local-lane (Aegis C6'a1 L1: session.mcp fit disabled): was sha256:58e12025…e405.
 // Moved again by 8.0:local-lane (TD-2026-10-28-956 / -969 slice C6'a2-3: tool.result.sent policy once, descriptor toolResult.sentPolicies): was sha256:ef710386…e6c3.
-const PINNED_CLIENT_API_ID = 'sha256:acd79d92c54c9a567686725bd27b0c72d6ce58b6830bd2764c4cf97dbd2631b0';
+const PINNED_CLIENT_API_ID = 'sha256:83af06c9643eb5c84a5c3fcaa5debaa192ab7ce2511d6e0851e67c34c8146e12';
 
 const EXPECTED_GAPS = ['permit.log', 'brief:v1', 'cowork.msg:v1', 'gnomon-link:v1', 'linkApiId'];
 
@@ -637,6 +637,15 @@ describe('event labels and payload docs (round 2)', () => {
       'file.reviewed': { path: 'sensitive', root: 'sensitive' },
       'file.mark.retired': { path: 'sensitive' },
       'request.file.review': { items: 'sensitive' },
+      // 8.3:linked-sessions (#repo-room): a worktree name (the whole lane), a branch, a HEAD value, a path and a lease
+      // target are project detail and agent-influenced; a note's digest confirms a guess of short text
+      'room.joined': { lane: 'sensitive', branch: 'sensitive' },
+      'room.lane': { lane: 'sensitive', from: 'sensitive', to: 'sensitive', branch: 'sensitive' },
+      'room.overlap': { path: 'sensitive' },
+      'lease.taken': { target: 'sensitive', lane: 'sensitive', noteHash: 'sensitive' },
+      'lease.refused': { target: 'sensitive' },
+      // 8.3:linked-sessions (#config-prefs): modelByFolder's keys are folder paths, so the whole object is labelled
+      'config.prefs': { prefs: 'sensitive' },
     });
   });
   it('incident kinds carry no free-text field, so no sensitive field label is needed', () => {

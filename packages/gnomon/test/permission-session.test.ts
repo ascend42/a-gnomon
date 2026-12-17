@@ -7,13 +7,14 @@
  * real generated session profile. Each falsifier fails if its guard is
  * removed (mutation-checked, see the builder report). Never the real claude.
  */
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RefusedError, scopeDigest } from '@a-company/gnomon-contracts';
 import { assertPermissionChannel, buildClaudeArgv, parseStreamLine, permissionAllowLine } from '../src/adapters/claude-code/adapter.js';
 import { ApprovalBroker, approvalsKeyFrom, contentHashOf, PresenceDenied, type PresenceProvider } from '../src/kernel/broker/index.js';
+import { MESSAGING_DENY_LINE } from '../src/kernel/supervisor/messaging-closure.js';
 import { RuleBook } from '../src/kernel/supervisor/rules.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
@@ -276,9 +277,110 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     await r.open([], { hold: true });
     const dir = path.join(w.home, 'sessions', fs.readdirSync(path.join(w.home, 'sessions'))[0]!);
     const pol = JSON.parse(fs.readFileSync(path.join(dir, 'policy.json'), 'utf8')) as { permissions: { ask: string[]; deny: string[] } };
-    expect(pol.permissions.ask).toEqual(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'PowerShell']);
+    expect(pol.permissions.ask).toEqual(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'PowerShell', 'SendMessage']);
     expect(pol.permissions.deny.length).toBeGreaterThan(0);
+    // #messaging-closure (G-MSG-01, policy half): the written file drops ListAgents and refuses cross-session inbound
+    expect(pol.permissions.deny).toContain('ListAgents');
+    expect((pol as { crossSessionInbound?: unknown }).crossSessionInbound).toBe('refuse');
   });
+
+  it('#messaging-closure (G-MSG-02): a SendMessage to a peer name, and a ListAgents request, are denied with the fixed line and no card', async () => {
+    const r = rig();
+    const peer = { content: 'hi', message: 'hi', recipient: 'other-session', recipient_kind: 'name', summary: 'hello there', to: 'other-session', type: 'message' };
+    await r.open([
+      { request: { id: 'req-msg-peer', tool: 'SendMessage', toolUseId: 'toolu_msg_peer', input: peer } },
+      { request: { id: 'req-msg-forged', tool: 'SendMessage', toolUseId: 'toolu_msg_forged', input: { ...peer, recipient_kind: 'agent' } } },
+      { request: { id: 'req-list', tool: 'ListAgents', toolUseId: 'toolu_list', input: {} } },
+    ]);
+    expect(await waitFor(() => r.answers().length >= 3)).toBe(true);
+    for (const a of r.answers()) expect(a).toMatchObject({ behavior: 'deny', message: MESSAGING_DENY_LINE });
+    expect(r.answers().map((a) => a.id)).toEqual(['req-msg-peer', 'req-msg-forged', 'req-list']);
+    expect(r.broker.cards()).toEqual([]);
+    expect(r.kinds('approval.request')).toEqual([]);
+    expect(r.kinds('approval.auto')).toEqual([]);
+    const injects = r.kinds('session.inject').filter((x) => x.payload.channel === 'permission');
+    expect(injects.map((x) => [x.payload.answer, x.payload.why])).toEqual([['deny', 'messaging-refused'], ['deny', 'messaging-refused'], ['deny', 'messaging-refused']]);
+    // exactly one anomaly a turn for the three refusals, carrying the first one's hash and closed kind, never the `to` text
+    const refusedRows = r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-refused');
+    expect(refusedRows).toHaveLength(1);
+    expect(refusedRows[0]!.payload).toEqual({ hsid: refusedRows[0]!.payload.hsid, why: 'messaging-refused', toHash: `sha256:${createHash('sha256').update('other-session').digest('hex')}`, recipientKind: 'name' });
+    expect(JSON.stringify(r.rows.filter((x) => x.kind !== 'turn.event'))).not.toContain('other-session');
+    expect(trace(w).some((t) => t.t === 'tool-ran')).toBe(false);
+  }, 30_000);
+
+  it('#messaging-closure (G-MSG-02): a SendMessage to an agent id read from this session\'s own Agent result passes with approval.auto{subagent-message}; an unseen id is denied', async () => {
+    const r = rig();
+    const id = 'aa652a20d4c6e8b18';
+    const launch = `Async agent launched successfully.\nagentId: ${id} (internal ID - do not mention to user.)\nThe agent is working in the background.`;
+    const msg = (to: string) => ({ content: 'go on', message: 'go on', recipient: to, recipient_kind: 'agent', summary: 'continue the work', to, type: 'message' });
+    const s = await r.open([
+      // an id named by another tool's result (a file the session read) is never recorded
+      { line: { type: 'assistant', message: { id: 'm_b', content: [{ type: 'tool_use', id: 'toolu_read_x', name: 'Read', input: { file_path: 'notes.txt' } }] } } },
+      { line: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read_x', content: 'agentId: fromRead' }] } } },
+      { line: { type: 'assistant', message: { id: 'm_a', content: [{ type: 'tool_use', id: 'toolu_agent_1', name: 'Agent', input: { prompt: 'work', run_in_background: true } }] } } },
+      { line: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent_1', content: [{ type: 'text', text: launch }] }] } } },
+      { request: { id: 'req-msg-sub', tool: 'SendMessage', toolUseId: 'toolu_msg_sub', input: msg(id) } },
+      { request: { id: 'req-msg-read', tool: 'SendMessage', toolUseId: 'toolu_msg_read', input: msg('fromRead') } },
+      { request: { id: 'req-msg-unseen', tool: 'SendMessage', toolUseId: 'toolu_msg_unseen', input: msg('a0000000000000000') } },
+    ]);
+    expect(await waitFor(() => r.answers().length >= 3)).toBe(true);
+    const by = Object.fromEntries(r.answers().map((a) => [String(a.id), a]));
+    expect(by['req-msg-sub']).toMatchObject({ behavior: 'allow', updatedInput: msg(id) });
+    expect(by['req-msg-read']).toMatchObject({ behavior: 'deny', message: MESSAGING_DENY_LINE });
+    expect(by['req-msg-unseen']).toMatchObject({ behavior: 'deny', message: MESSAGING_DENY_LINE });
+    expect(r.kinds('approval.auto').map((x) => x.payload)).toEqual([{ hsid: s.hsid, tool: 'SendMessage', inputHash: inputHash(msg(id)), modeRef: 'subagent-message' }]);
+    // log before effect: the row precedes the allow
+    expect(r.idx('approval.auto')).toBeLessThan(r.idx('session.inject', (p) => p.answer === 'allow' && p.why === 'subagent-message'));
+    expect(r.broker.cards()).toEqual([]);
+    // a requested send that ran is not suspect
+    expect(await waitFor(() => trace(w).some((t) => t.t === 'tool-ran' && t.tool === 'SendMessage'))).toBe(true);
+    expect(r.kinds('approval.suspect')).toEqual([]);
+  }, 30_000);
+
+  it('#messaging-closure (G-MSG-02, the turn rule): a SendMessage to a seen agent id that arrives after the turn\'s result is denied with the fixed line and no card', async () => {
+    const r = rig();
+    const id = 'aa652a20d4c6e8b18';
+    const launch = `Async agent launched successfully.\nagentId: ${id} (internal ID - do not mention to user.)\nThe agent is working in the background.`;
+    const input = { content: 'go on', message: 'go on', recipient: id, recipient_kind: 'agent', summary: 'continue the work', to: id, type: 'message' };
+    const s = await r.open(
+      [
+        { line: { type: 'assistant', message: { id: 'm_a', content: [{ type: 'tool_use', id: 'toolu_agent_1', name: 'Agent', input: { prompt: 'work', run_in_background: true } }] } } },
+        { line: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_agent_1', content: [{ type: 'text', text: launch }] }] } } },
+      ],
+      {
+        // written AFTER the turn's result: the background agent finished and Claude Code took a turn the kernel did not send
+        afterResult: [
+          { type: 'assistant', message: { id: 'm_late', content: [{ type: 'tool_use', id: 'toolu_msg_late', name: 'SendMessage', input }] } },
+          { type: 'control_request', request_id: 'req-msg-late', request: { subtype: 'can_use_tool', tool_name: 'SendMessage', display_name: 'SendMessage', input, tool_use_id: 'toolu_msg_late' } },
+        ],
+      },
+    );
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-msg-late'))).toBe(true);
+    expect(r.answers().find((a) => a.id === 'req-msg-late')).toMatchObject({ behavior: 'deny', message: MESSAGING_DENY_LINE });
+    // the turn's result came first: no kernel-sent turn was outstanding when the request arrived
+    expect(r.idx('turn.result')).toBeGreaterThanOrEqual(0);
+    expect(r.idx('turn.result')).toBeLessThan(r.idx('session.inject', (p) => p.requestId === 'req-msg-late'));
+    expect(r.kinds('approval.auto')).toEqual([]);
+    expect(r.kinds('approval.request')).toEqual([]);
+    expect(r.broker.cards()).toEqual([]);
+    expect(r.kinds('session.anomaly').filter((x) => x.payload.why === 'messaging-refused').map((x) => x.payload)).toEqual([
+      { hsid: s.hsid, why: 'messaging-refused', toHash: `sha256:${createHash('sha256').update(id).digest('hex')}`, recipientKind: 'agent' },
+    ]);
+    expect(trace(w).some((t) => t.t === 'tool-ran' && t.tool === 'SendMessage')).toBe(false);
+  }, 30_000);
+
+  it('#messaging-closure: a SendMessage or ListAgents that runs with no can_use_tool request is approval.suspect{ungated-tool-use}', async () => {
+    const r = rig();
+    await r.open([
+      { ungated: { tool: 'SendMessage', toolUseId: 'toolu_ung_send', input: { to: 'other-session' } } },
+      { ungated: { tool: 'ListAgents', toolUseId: 'toolu_ung_list', input: {} } },
+    ]);
+    expect(await waitFor(() => r.kinds('approval.suspect').length >= 2)).toBe(true);
+    expect(r.kinds('approval.suspect').map((x) => x.payload)).toEqual([
+      expect.objectContaining({ why: 'ungated-tool-use', tool: 'SendMessage', toolUseId: 'toolu_ung_send', decision: 'accept' }),
+      expect.objectContaining({ why: 'ungated-tool-use', tool: 'ListAgents', toolUseId: 'toolu_ung_list', decision: 'accept' }),
+    ]);
+  }, 30_000);
 
   it('3. allow: the card gates, the marker is written, updatedInput hashes to the card inputHash, the answer follows approval.decide', async () => {
     const r = rig();

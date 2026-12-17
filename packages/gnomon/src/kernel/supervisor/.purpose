@@ -14,6 +14,53 @@ context:
     session-names.ts folds session.open / session.renamed / session.hidden rows; host-guidance.ts
     and voice-origin.ts shape what a turn carries.
   - >-
+    #repo-room (spec §3.10, slice 10): supervisor.ts calls the room once per
+    event and holds no room logic: joined after a session is live (not for a
+    guarded respawn of a live member), left in the exit path (drained or
+    exited) and when a failed guard ends a session, resumeRefused in
+    resume()'s catch. local-session.ts joins at open and leaves at exit. The
+    four room tools are composed into the kernel SDK server for every
+    session that is not a loop session, pass the kernel-tool permission
+    branch (approval.auto modeRef kernel-verb; a loop session is denied),
+    and roomLive(hsid) is the one read-only getter the room pulls (slice
+    11: it also says whether the session's effective run mode is manual).
+  - >-
+    #repo-room, slice 11 (^lease-holder; G-ROOM-06, G-ROOM-13): ONE more
+    call, in #onPermission: room.gate({hsid, tool, input, landing}) right
+    after the auto-edits pass resolved the landing path and BEFORE every
+    allow route (auto-edits, the read-only passes, a standing rule, the
+    card). It is synchronous and never throws. deny: the request is
+    answered with the room's kernel line through the usual deny write
+    (session.inject why room-lease) and no card is raised. cardLine: one
+    line spliced into a card that exists anyway, where the unreviewed-marks
+    line is spliced. Nothing else in the permission path knows the room:
+    room.overlap, the late-taint downgrade and the HEAD watchers reach it
+    through committed rows. The supervisor resolves the write's path for
+    the gate in every run mode (permission.ts writeForms: relative against
+    the cwd, lexical and real forms); a deny whose check failed is logged
+    why room-lease-check-failed.
+  - >-
+    #repo-room, the local lane's write check (G-ROOM-14): a local child's
+    write_file and edit make no kernel permission request, so the child
+    asks. local-session.ts sets roomCheck in the config of an attended
+    session when the lane has a room gate, holds every prompt until the
+    child's capabilities line said writeCheck (a child that does not is
+    stopped, session.refused code write-check-unsupported; a capabilities
+    line that does not arrive in time: write-check-timeout), and answers
+    each write_check line in the stdout handler, ahead of the serial
+    queue, through local-write-check.ts: the bounds on the line, then ONE
+    call to room.gate with the child's forms and writeForms' own. A deny
+    writes session.inject {hsid, origin kernel, hash, bytes, why,
+    toolUseId} (why room-lease, room-lease-check-failed or
+    write-check-refused; never a path) and the write_check line is a
+    hash-only turn.event. An allow is remembered by the tool call's label
+    until its end event: a successful write_file/edit end with no allow
+    stops the session (write-without-check; only a SUCCESSFUL end uses
+    an allow, and a run's unused allows are dropped when its agent_end is
+    processed); one with an allow calls
+    room.wrote(hsid, abs) with the kernel's own form of the path, which
+    feeds the footprint and room.overlap. No file.written row is written.
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
@@ -556,7 +603,10 @@ components:
       paragraph every Claude Code session the #supervisor spawns carries in
       its --append-system-prompt (sessionSystemPrompt: the caller's
       systemPrompt, then HOST_GUIDANCE, then GIT_VERBS_GUIDANCE when the
-      kernel verbs are on). It says the session runs inside Gnomon headless:
+      kernel verbs are on). ROOM_GUIDANCE, the fixed line of spec §3.10, is
+      added after HOST_GUIDANCE only for a session that has a room and is
+      served the room tools; it rides argv and is not an input of the resume
+      layers hash. It says the session runs inside Gnomon headless:
       no slash commands (/plugin, /mcp, /config, /login), no TUI the human
       can type into, no "restart the session" or interactive claude; prefer
       Gnomon's tools (gnomon_git_*) and Settings screens (MCP servers,
@@ -1423,6 +1473,82 @@ components:
       - test/approval-prefix-scope.test.ts
       - test/always-prefix-rules.test.ts
       - test/permission-session.test.ts
+  messaging-closure:
+    description: >-
+      #messaging-closure (linked sessions arc, phase 0, T-2026-12-15-002; probe
+      p-cross-session) in src/kernel/supervisor/messaging-closure.ts. Claude
+      Code's built-in cross-session messaging is closed in every session the
+      kernel spawns. Policy half (manifest/policy.ts): ListAgents is a bare
+      name in policy.json permissions.deny on every platform
+      (MESSAGING_DENY_TOOLS), SendMessage is in ALWAYS_ASK_TOOLS, and
+      policy.json carries crossSessionInbound 'refuse' (defence in depth).
+      Kernel half, pure functions with one call per site in supervisor.ts:
+      messagingDecision passes a SendMessage only when its input has exactly
+      the seven probed keys, type 'message', recipient_kind 'agent', to equal
+      to recipient, and to an agent id (1 to 64 of A-Z a-z 0-9 _ -) that
+      noteAgentResult read from an `agentId: <id>` line of THIS session's own
+      Agent or Task result (never an error or rejected result; at most 4 a
+      result and 256 a session, past which a new id is not recorded and its
+      send is denied). answerMessagingRequest is the permission path's call,
+      after the held denies and before any card is composed: a pass is behind
+      the loop clamp (loopClampAllows 'subagent-message') and writes
+      approval.auto{modeRef:'subagent-message'} before the allow (no row, no
+      allow); everything else, and every ListAgents request, is denied with
+      the fixed line MESSAGING_DENY_LINE, no card and no Always, and at most
+      one session.anomaly{why:'messaging-refused', toHash, recipientKind} a
+      turn (a sha256 hex of `to`, a closed kind, never the text).
+      ungatedDetectorCovers names SendMessage and ListAgents for the
+      ungated-tool detector. messagingOpenAtInit: at every system.init a tool
+      list naming ListAgents stops the session (reason 'messaging-open') with
+      session.anomaly{why:'messaging-open'}; the adapter's init event carries
+      the tool names for it. The two anomaly reasons are not in
+      gnomon-contracts yet: writeMessagingAnomaly asks the contract's
+      validateKindPayload and writes nothing until it admits the payload
+      (slice 4), so the deny and the stop never wait on the row. Not built
+      here: the session profile's socket denies (platform/darwin).
+      The init tool pin (G-MSG-01): PINNED_INIT_TOOLS is the 25 built-in
+      names probe p-cross-session recorded for a kernel launch
+      (answers.kernelLaunchInitTools, claude 2.1.340, darwin); re-run the
+      probe at every Claude repin, the test reads the result file so the two
+      cannot drift. INIT_TOOL_ALTERNATES are the names outside it the kernel
+      already handles by name (PowerShell for win32, MultiEdit, Agent, Glob,
+      Grep, TodoWrite, TaskCreate, TaskUpdate, TaskList), since the binary is
+      pinned by sha256 and any Claude Code from the 2.1.288 floor can be it.
+      At every system.init noteInitTools (the supervisor's one call) writes
+      one session.anomaly{why:'init-tool-unknown', tool} per built-in name
+      outside both (unknownInitTools: mcp__ names skipped, at most 8 an init,
+      an entry that is not a plain name reported once as 'malformed_name').
+      An anomaly only: it never stops the session. The reason waits on the
+      contract like the other two. messagingOpenAtInit(tools, {fallback})
+      also stops on SendMessage when fallback is true; nothing sets it
+      (fallback mode is not in force).
+      Real-Claude proofs: probe p-cross-session answers.forgedKindRealPeer (a
+      forged recipient_kind 'agent' aimed at a real peer address arrives as
+      'name') and test/messaging-closure-claude.probe.test.ts
+      (GNOMON_REAL_CLAUDE=1: a real session under the real supervisor, the
+      subagent send allowed with its approval.auto row, a peer name denied).
+      The turn rule (Aegis slice 4 review): answerMessagingRequest also denies
+      a SendMessage when the session has no kernel-sent turn outstanding
+      (turnOutstanding, the supervisor's turn permits, passed from the one call
+      site): a background Agent's completion is a turn the kernel did not send,
+      and a send passed inside it would be repeatable by the model; the deny is
+      the fixed line and the messaging-refused row. unknownInitTools skips
+      MESSAGING_DENY_TOOLS, so an init naming ListAgents writes ONE row
+      (messaging-open), not two.
+      Aegis slice 2 review: an init with NO tool list also stops the session
+      (fail closed), and the seen-agent-id set is model-writable (a foreground
+      subagent can print an agentId line), so recipient_kind is the SOLE gate
+      until slice 3's forged-recipient_kind probe; if that fails, fallback mode.
+    path: src/kernel/supervisor/messaging-closure.ts
+    type: module
+    signals: ['!approval.auto', '!session.anomaly']
+    tags: [gnomon, kernel, security, messaging, linked-sessions, phase-0]
+    tests:
+      - test/messaging-closure.test.ts
+      - test/permission-session.test.ts
+      - test/session-supervisor.test.ts
+      - test/messaging-closure-claude.probe.test.ts
+    oracles: [G-MSG-01, G-MSG-02]
 flows:
   tainted-egress-guard:
     description: >-

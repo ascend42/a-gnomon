@@ -134,6 +134,10 @@ import { claudeCodePlatform } from '../../platform/claude-code.js';
 import { repoHookDecisionsFrom } from '../supervisor/repo-hooks.js';
 import { catchUp, rekeyRuleOnLegacyMatch, RuleBook, ruleSourceOf } from '../supervisor/rules.js';
 import { GitVerbs } from '../git/kernel-verbs.js';
+import { ROOM_FOLD_KINDS } from '../room/fold.js';
+import { RoomService, type RoomCommit } from '../room/service.js';
+import { RoomRequests, type LeaseAsker, type LeaseRequestKind } from '../room/requests.js';
+import { RoomVerbs } from '../room/verbs.js';
 import { WorkCheckVerb, workCheckToolchain } from '../supervisor/work-check-verb.js';
 import { createRulesRevokeHandler } from '../socket/rules-revoke.js';
 import { createRulesApply, createRulesLock, rulesStatus } from '../socket/rules-apply.js';
@@ -188,6 +192,8 @@ import { ModsAdmin, type ModAsker } from '../modhost/mods-admin.js';
 import { DeskTally } from '../desk/desk-stats.js';
 import { EconomyTally } from '../desk/turn-economy.js';
 import { FolderPicker, type ChooserRunner, type FolderAsker, type FolderRow } from '../folders/folders.js';
+import { ConfigPrefs, CONFIG_PREFS_SEED_KINDS, type PrefsAsker, type PrefsRow } from '../config/prefs.js';
+import { VoiceLiabilityAcks, VOICE_LIABILITY_ACK_SEED_KINDS, type LiabilityAckAsker, type LiabilityAckRow } from '../voice/liability-ack.js';
 import { spawn as spawnChild } from 'node:child_process';
 import { childNodePath, runningAsSea } from './sea.js';
 import { custodyOf, KERNEL_SEAL_ROW_KIND, KernelPubSealed, migrationCardLines, migrationRows, readKernelSeal, requestKernelCert, resolveCustody, sealFilePresent, sealRowPayload, tamperCardLines, writeKernelSeal, type CustodyResolution, type KernelCertResult, type KernelCustodyStatus, type SealRead } from '../identity/index.js';
@@ -777,6 +783,12 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         } catch {
           /* shutdown before the git verbs existed */
         }
+        try {
+          // #repo-room: its timer is cleared and its queued rows settle before the lock is released
+          await room.close();
+        } catch {
+          /* shutdown before the room existed */
+        }
         clearInterval(diagTimer);
         clearInterval(tokenTimer);
         clearInterval(brokerTimer);
@@ -1251,6 +1263,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     alwaysRule: (repoKey, tool, hash, input, ctx) => syncRuleBook().match(repoKey, tool, hash, input, ctx),
     gnomonHome: home,
     userHome: () => supSeams.userHome ?? osUserHome(),
+    // #repo-room (G-ROOM-08): a foreign enforced `git` lease on the caller's lane refuses the verb (the room is built below; read at call time)
+    leased: (hsid) => room.gitGate(hsid),
   });
   // 8.2.4 #auto-work (^auto-work-gate): the kernel verb gnomon_check, runs contained under the work-check profile
   const workCheck = new WorkCheckVerb({
@@ -1267,6 +1281,34 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   });
   // Aegis H1: the push config snapshot (the human's credential helper and ssh settings only), taken at daemon start
   void gitVerbs.refreshPushConfig().catch(() => undefined);
+  // #repo-room (spec §3.10, 8.3:linked-sessions slice 10): the one owner of the room's state. A fold over the kernel's
+  // room.* and lease.* rows, seeded from the log, then fed EVERY commit (its only way to change). The supervisor and the
+  // session names are built below and read at call time.
+  const room = new RoomService({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload, ...(ids.session ? { session: ids.session } : {}), ...(ids.connId ? { connId: ids.connId } : {}) }),
+    live: (hsid) => supervisor.roomLive(hsid),
+    // a session the human hid shows its lane and leases only (the names fold is built below; read at call time)
+    hidden: (hsid) => sessionNames.isHidden(hsid),
+    // the deny, refusal, land-wait and card lines name a holder by its human-set name, else its hsid tail
+    nameOf: (hsid) => sessionNames.nameOf(hsid),
+    // a status.rooms entry that failed its own check was left out of the status
+    onFault: (event, data) => emit({ kind: 'daemon.desk', event: `room.${event}`, ...data } as DaemonEvent),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  // slice 12: the human's surface of the room (status.rooms and the two lease requests; the names fold is built below)
+  const roomRequests = new RoomRequests({ room, hiddenFor: (principal) => sessionNames.hiddenFor(principal), ...(opts.clock ? { now: opts.clock } : {}) });
+  try {
+    const seed: RoomCommit[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: ROOM_FOLD_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, at: v.event.at, seq: v.event.seq, payload: v.event.payload });
+    }
+    room.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: the boot sweep below then has nothing to release */
+  }
+  log.onCommit((e) => room.observe(e));
+  const roomVerbs = new RoomVerbs({ room, nameOf: (hsid) => sessionNames.nameOf(hsid), ...(opts.clock ? { now: opts.clock } : {}) });
   // #mcp-servers (T-2026-10-23-003): the first-party Paradigm MCP (on by default) and the human's own Claude Code
   // servers they turned on, composed into every session's mcp.json (still --strict-mcp-config); names in events only
   const mcpUserHome = seams.supervisor?.userHome ?? osUserHome();
@@ -1444,6 +1486,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     runMode: (hsid, repoKey) => runModes.view(hsid, repoKey),
     gitVerbs,
     workCheck,
+    room,
+    roomVerbs,
     modBridge,
     ...(() => {
       // the CI SIP stub reaches the supervisor only with a `claudePath` seam (tests pass the fake); sessionSipProbe checks it again
@@ -1593,6 +1637,24 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       }
     }
   }
+  // 8.3:linked-sessions (spec §11.3, a consent record): the human's acknowledgement of the voice liability text, a fold
+  // over the kernel-signed voice.liability.ack rows seeded from the log, so it survives a restart (the page's origin,
+  // and so its localStorage, does not). The attach check below reads it; nothing else does.
+  const voiceAcks = new VoiceLiabilityAcks({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId }).then(() => undefined),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  try {
+    const seed: LiabilityAckRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: VOICE_LIABILITY_ACK_SEED_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, payload: v.event.payload });
+    }
+    voiceAcks.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: no acknowledgement is invented (the human is asked again) */
+  }
+  log.onCommit((e) => voiceAcks.observe(e));
   // voice slice V1 (#gnomon-voice, talk-only): attachment by human gesture, forwarding guards, voice.* shape checks.
   // Voice rows are userland (voice.* is the voice principal's grant, A23-2): appended `as: 'userland'` under the
   // appending principal, kernel-key attested like modns rows. Enrolment is read from the root-signed file each check.
@@ -1609,6 +1671,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       return { seq: r.seq, hash: r.hash, id: r.event.id };
     },
     enrolled: () => readEnrolled(home, authority),
+    // 8.3:linked-sessions: a word or pieces attach with no hash passes when the kernel holds the acknowledgement row
+    liabilityAcked: (principal) => voiceAcks.acked(principal),
     // Aegis M3: a voice follow subscription never outlives the attachment it was opened under; V2e: attaching
     // (or re-attaching at a wider ceiling) auto-starts the kernel-spawned voice client when it is not running
     onAttachmentChange: () => {
@@ -1742,6 +1806,26 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     /* an unreadable history seeds nothing: no owner or name is invented (a rename is refused NOT_FOUND) */
   }
   log.onCommit((e) => sessionNames.observe(e));
+  // #config-prefs (8.3:linked-sessions, spec §11.3): presentation preferences per device, a fold over the kernel-signed
+  // #config-prefs rows seeded from the log (the page's origin changes at every kernel start, so localStorage does not
+  // survive one). DISPLAY STATE ONLY: its two readers are the auth result of the device's own connection (the `prefs`
+  // port below) and the look hint of the device's own launch (the web endpoint's `launchLook`); nothing in the kernel
+  // decides anything from it (test/config-prefs-fence.test.ts).
+  const configPrefs = new ConfigPrefs({
+    kernelPrincipal,
+    append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, deviceId: ids.deviceId }).then(() => undefined),
+    ...(opts.clock ? { now: opts.clock } : {}),
+  });
+  try {
+    const seed: PrefsRow[] = [];
+    for (const v of log.read({ reader: { class: 'human' }, kinds: CONFIG_PREFS_SEED_KINDS })) {
+      if (v.view === 'full') seed.push({ kind: v.event.kind, principal: v.event.principal, ...(v.event.deviceId ? { deviceId: v.event.deviceId } : {}), payload: v.event.payload });
+    }
+    configPrefs.seed(seed);
+  } catch {
+    /* an unreadable history seeds nothing: every device reads as defaults, rev 0 */
+  }
+  log.onCommit((e) => configPrefs.observe(e));
   // #folder-picker (TD-2026-10-23-162): the New session sheet's recent folders, a fold over the kernel's session.open
   // rows seeded from the log (so recents survive a restart); the chooser itself is opened by the kernel (founder C1)
   const folderPicker = new FolderPicker({ kernelPrincipal, ...(seams.supervisor?.userHome ? { userHome: seams.supervisor.userHome } : {}), ...(seams.folders?.runChooser ? { runChooser: seams.folders.runChooser } : {}), ...(seams.folders?.platform ? { platform: seams.folders.platform } : {}) });
@@ -1810,6 +1894,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     isLoopSession: (hsid) => supervisor.isLoopSession(hsid),
     // step 11 (#loop-land): a land waits while a human session in the repo has a turn in flight
     humanTurns: () => supervisor.humanTurns(),
+    // #repo-room (G-ROOM-08): a land waits `leased` under a foreign enforced git lease or a human-enforced path lease
+    landLeased: (repo, paths, approved) => room.landGate(repo, paths, approved),
     // TD-2026-10-23-268: a `network: on` check never reaches the kernel's own web transport
     // Aegis M1: every kernel listener (the web endpoint, every mod egress proxy) and the configured local-model
     // endpoints, read live at each check
@@ -2043,6 +2129,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         append: (kind, payload, ids) => log.append({ kind, principal: kernelPrincipal, payload: { ...payload }, session: ids.session, connId: ids.connId }).then(() => undefined),
       }, asker, payload),
       sessionNames: { rename: (asker: Parameters<SessionNames['rename']>[0], payload: unknown) => sessionNames.rename(asker, payload), namesFor: (principal: string) => sessionNames.namesFor(principal), hide: (asker: Parameters<SessionNames['hide']>[0], payload: unknown) => sessionNames.hide(asker, payload), hiddenFor: (principal: string) => sessionNames.hiddenFor(principal) },
+      prefs: { request: (asker: PrefsAsker, payload: unknown) => configPrefs.request(asker, payload), forDevice: (deviceId: string) => configPrefs.forDevice(deviceId) },
+      rooms: { request: (asker: LeaseAsker, kind: LeaseRequestKind, payload: unknown) => roomRequests.request(asker, kind, payload), status: (principal: string) => roomRequests.status(principal) },
+      voiceLiabilityAck: { ack: (asker: LiabilityAckAsker, payload: unknown) => voiceAcks.ack(asker, payload), ackFor: (principal: string | undefined) => voiceAcks.ackFor(principal) },
       loops: loops.port,
       // Aegis M2: status.local is the human's (dispatch.ts gives other classes only configured / loopbackOnly / offered)
       // TD-2026-10-23-162 (#folder-picker): the folder field's three read-only asks (status.folders is the human's)
@@ -2092,6 +2181,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
       ...(opts.web?.inheritFd !== undefined ? { inheritFd: opts.web.inheritFd } : {}),
       resume: resumeGate,
       kernelPublicKeyPem: pem,
+      // the launch look hint (spec §11.2 rule 2, G-PRF-05): the fold's second reader, display only (day | night | null)
+      launchLook: (deviceId: string) => configPrefs.lookHint(deviceId),
       log: (kind, payload, ids) => logSocketRow(kind as `socket.${string}`, payload, ids),
       // §2.4 rule 3 / §11.2: an open GUI WebSocket is a subscriber; a closed one counts for nothing
       holdIdle: () => idle.hold('subscriber'),
@@ -2149,6 +2240,9 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
         }
       },
     });
+    // #repo-room: before anyone is served, every room participant and drained holder this boot will not resume leaves
+    // `orphaned` and its leases are released (a resumable session keeps its own until its resume joins or is refused)
+    await room.sweep(new Set(resumePlan.resume.map((c) => c.hsid)));
     server = await listenSocket({
       socketPath: choice.path,
       handle: dispatcher.handle,

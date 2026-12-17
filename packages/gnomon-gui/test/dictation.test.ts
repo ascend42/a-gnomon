@@ -337,7 +337,9 @@ describe('dictation: page wiring (read from the source)', () => {
     expect(html).toMatch(/id="dictation-live"[^>]*aria-live="polite"/);
     // the delay picks moved from the pill menu to the Voice settings sheet's timing row (#gui-voice-settings)
     expect(readFileSync(path.join(ROOT, 'src', 'ui', 'voice-settings.ts'), 'utf8')).toContain('DELAY_CHOICES');
-    expect(app).toContain('DELAY_KEY');
+    // #gui-prefs: the delay is a kernel-held preference of this device (core/prefs.ts), no longer a localStorage write
+    expect(app).toContain('prefs.set({ dictationDelayMs: prefDelay(d) });');
+    expect(app).not.toContain('DELAY_KEY');
   });
   it('reduced motion shows a text countdown instead of the draining ring', () => {
     expect(css).toMatch(/prefers-reduced-motion[^]*dictation-ring/);

@@ -7,6 +7,8 @@
  * builds first.
  */
 import { contentSecurityPolicy } from '../src/kernel/web/rules.js';
+import { parseLaunchFragment } from '../../gnomon-gui/src/core/launch.js';
+import { isOpenableUrl } from '../src/cli/open-browser.js';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as net from 'node:net';
@@ -42,7 +44,7 @@ interface Row {
 }
 const HUMAN = { connId: 'conn:01JTESTASKER0000000000000', phase: 'authenticated' as const, credential: 'device' as const, principalKind: 'human' as const, principal: 'p:00000000/founder', deviceId: 'dev:00000000/mac-1' };
 
-async function rig(o: { logDelay?: { kind: string; ms: number }; handoffAckMs?: number; lingerMs?: number; authDeadlineMs?: number; maxConnections?: number; blobs?: BlobSource; bundle?: { dir: string; hash: string }; now?: { t: number }; launcher?: WebEndpointSeams['launcher']; mods?: ModRelayPort } = {}) {
+async function rig(o: { launchLook?: (deviceId: string) => 'day' | 'night' | null; logDelay?: { kind: string; ms: number }; handoffAckMs?: number; lingerMs?: number; authDeadlineMs?: number; maxConnections?: number; blobs?: BlobSource; bundle?: { dir: string; hash: string }; now?: { t: number }; launcher?: WebEndpointSeams['launcher']; mods?: ModRelayPort } = {}) {
   const t = tempHome('gw-');
   cleanups.push(t.cleanup);
   mkdirSync(t.home, { recursive: true, mode: 0o700 });
@@ -60,6 +62,7 @@ async function rig(o: { logDelay?: { kind: string; ms: number }; handoffAckMs?: 
       kernelPublicKeyPem: kernel.publicKeyPem,
       scriptPath: CHILD,
       log,
+      ...(o.launchLook ? { launchLook: o.launchLook } : {}),
       ...(o.lingerMs !== undefined ? { lingerMs: o.lingerMs } : {}),
       ...(o.handoffAckMs !== undefined ? { handoffAckMs: o.handoffAckMs } : {}),
       ...(o.authDeadlineMs !== undefined ? { authDeadlineMs: o.authDeadlineMs } : {}),
@@ -367,6 +370,79 @@ describe('G-WEB-05 launch token → GUI token; theft inside the TTL; replay afte
     const g2 = await ep.requestLaunch(HUMAN);
     now.t += 60_001;
     expect(reason((await attach(ep, g2.launchToken)).auth)).toBe('token-expired');
+  });
+});
+
+describe('G-PRF-05 the launch look hint (spec §11.2 rule 2)', () => {
+  const FRAG = /^http:\/\/127\.0\.0\.1:\d+\/#launch=[A-Za-z0-9_-]{43}&k=[A-Za-z0-9_-]+$/;
+  it('the grant and its URL carry day or night from the fixed table, after k; null, a throw or any other value is no hint and still mints', async () => {
+    const asked: string[] = [];
+    let answer: () => unknown = () => null;
+    const now = { t: Date.now() };
+    const { ep, rows } = await rig({ now, launchLook: (d) => (asked.push(d), answer() as 'day' | 'night' | null) });
+    // anything but the two literals is no hint: the value is compared, never interpolated (the clock moves past the
+    // launch cap's window between these mints; the cap is not what is under test)
+    for (const odd of ['auto', 'dusk', 'day&cwd=L2V0Yw', 'DAY', '', 1, true, {}, ['day'], undefined, { toString: () => 'day' }]) {
+      answer = () => odd;
+      const g = await ep.requestLaunch(HUMAN);
+      expect(g.url, JSON.stringify(odd)).toMatch(FRAG);
+      expect('look' in g).toBe(false);
+      now.t += 61_000;
+    }
+    answer = () => null;
+    const none = await ep.requestLaunch(HUMAN);
+    expect(none.url).toMatch(FRAG);
+    expect('look' in none).toBe(false);
+    answer = () => 'day';
+    const day = await ep.requestLaunch(HUMAN);
+    expect(day.look).toBe('day');
+    expect(day.url).toBe(`http://127.0.0.1:${ep.port}/#launch=${day.launchToken}&k=${day.kernelPublicKey}&look=day`);
+    answer = () => 'night';
+    const night = await ep.requestLaunch(HUMAN);
+    expect(night.look).toBe('night');
+    expect(night.url).toBe(`http://127.0.0.1:${ep.port}/#launch=${night.launchToken}&k=${night.kernelPublicKey}&look=night`);
+    // the page's parser admits each; the opener's pattern admits each, with a CLI's folder hint after it
+    for (const g of [none, day, night]) {
+      expect(parseLaunchFragment(new URL(g.url).hash)).toEqual({ launchToken: g.launchToken, kernelPublicKey: g.kernelPublicKey, ...(g.look ? { look: g.look } : {}) });
+      expect(isOpenableUrl(g.url)).toBe(true);
+      expect(isOpenableUrl(`${g.url}&cwd=L1VzZXJzL21l`)).toBe(true);
+      expect(parseLaunchFragment(new URL(`${g.url}&cwd=L1VzZXJzL21l`).hash)).toMatchObject({ launchToken: g.launchToken, cwd: 'L1VzZXJzL21l' });
+    }
+    // a throwing launchLook still mints: a URL without a look, a live single-use token, and the cap slot is kept (no refund)
+    const used = ep.launchCap.count();
+    const pending = ep.access.pendingLaunches();
+    answer = () => {
+      throw new Error('the fold is on fire');
+    };
+    const thrown = await ep.requestLaunch(HUMAN);
+    expect(thrown.url).toMatch(FRAG);
+    expect('look' in thrown).toBe(false);
+    expect(ep.launchCap.count()).toBe(used + 1);
+    expect(ep.access.pendingLaunches()).toBe(pending + 1);
+    const a = await attach(ep, thrown.launchToken);
+    expect((a.auth.result as { guiToken?: string }).guiToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // asked once per launch, with the asking connection's own device
+    expect(asked.length).toBe(11 + 3 + 1);
+    expect([...new Set(asked)]).toEqual([HUMAN.deviceId]);
+    // the hinted launch authenticates exactly as an unhinted one: the look is not part of what the token is bound to
+    const d = await attach(ep, day.launchToken);
+    expect(Object.keys(d.auth.result as object).sort()).toEqual(Object.keys(a.auth.result as object).sort());
+    d.ws.sendJson(rpc(9, 'status'));
+    const status = (await d.ws.nextJson()).result;
+    // the look is in no log row, not in status(), and not in the page's auth or status results
+    await until(() => rows.filter((r) => r.kind === 'socket.auth.ok').length === 2);
+    expect(rows.length).toBeGreaterThan(3);
+    for (const blob of [JSON.stringify(rows), JSON.stringify(ep.status()), JSON.stringify(status), JSON.stringify(d.auth), JSON.stringify(d.hello)]) expect(blob).not.toMatch(/look|"day"|"night"|=day|=night/i);
+  });
+
+  it('a launch that is refused never asks for the look; an endpoint without the option sends none', async () => {
+    const asked: string[] = [];
+    const { ep } = await rig({ launchLook: (d) => (asked.push(d), 'day') });
+    await expect(ep.requestLaunch({ ...HUMAN, principalKind: 'agent' as never })).rejects.toBeInstanceOf(LifecycleRefusal);
+    await expect(ep.requestLaunch({ ...HUMAN, deviceId: undefined as never })).rejects.toBeInstanceOf(LifecycleRefusal);
+    expect(asked).toEqual([]);
+    const plain = await rig();
+    expect((await plain.ep.requestLaunch(HUMAN)).url).toMatch(FRAG);
   });
 });
 

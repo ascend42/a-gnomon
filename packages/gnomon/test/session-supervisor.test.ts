@@ -581,6 +581,40 @@ describe.skipIf(!SANDBOX_OK)('a session end to end (fake claude, real profile, r
     expect(await waitFor(() => r.kinds('session.exited').length === 1)).toBe(true);
     expect(r.kinds('billing.api.refused')[0]!.payload.where).toEqual(['init.apiKeySource']);
   });
+  it('#messaging-closure (G-MSG-01): an init whose tool list names ListAgents stops the session; SendMessage alone does not', async () => {
+    const r = rig();
+    setMode(w, { initTools: ['Bash', 'SendMessage', 'Task'] });
+    const ok = await open(r.sup);
+    expect(await waitFor(() => r.kinds('turn.event').some((x) => x.payload.hsid === ok.hsid && x.payload.type === 'system.init'))).toBe(true);
+    setMode(w, { initTools: ['Bash', 'ListAgents', 'SendMessage'] });
+    const bad = await open(r.sup);
+    expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === bad.hsid))).toBe(true);
+    expect(r.kinds('session.exited').map((x) => x.payload.hsid)).toEqual([bad.hsid]);
+    expect(r.kinds('session.exited')[0]!.payload.reason).toBe('messaging-open');
+    // exactly ONE row, naming only the reason: a denied messaging tool in the list is not also an unknown init tool,
+    // and the session that only listed SendMessage wrote none
+    expect(r.kinds('session.anomaly').map((x) => x.payload)).toEqual([{ hsid: bad.hsid, why: 'messaging-open' }]);
+    // an init with NO tool list proves nothing, so it stops the session too (fail closed)
+    setMode(w, { initTools: null });
+    const blind = await open(r.sup);
+    expect(await waitFor(() => r.kinds('session.exited').some((x) => x.payload.hsid === blind.hsid))).toBe(true);
+    expect(r.kinds('session.exited').find((x) => x.payload.hsid === blind.hsid)!.payload.reason).toBe('messaging-open');
+    await r.sup.stop(HUMAN, { hsid: ok.hsid });
+  });
+  it('#messaging-closure (G-MSG-01, the pin): an init naming a built-in outside the pinned list does not stop the session', async () => {
+    const r = rig();
+    setMode(w, { initTools: ['Bash', 'SendMessage', 'Task', 'TeleportSession', 'mcp__x__y'] });
+    const s = await open(r.sup);
+    expect(await waitFor(() => r.kinds('turn.event').some((x) => x.payload.hsid === s.hsid && x.payload.type === 'system.init'))).toBe(true);
+    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'still here' });
+    expect(await waitFor(() => trace(w).some((t) => t.t === 'stdin' && JSON.stringify(t).includes('still here')))).toBe(true);
+    expect(r.kinds('session.exited')).toEqual([]);
+    // the anomaly row names only the tool (the MCP tool is per-session and never part of the pin)
+    expect(r.kinds('session.anomaly')).toHaveLength(1);
+    expect(r.kinds('session.anomaly')[0]!.payload).toEqual({ hsid: s.hsid, why: 'init-tool-unknown', tool: 'TeleportSession' });
+    const st = await r.sup.stop(HUMAN, { hsid: s.hsid });
+    expect(st.exited).toBe(true);
+  });
   it('tolerant: unknown types/fields and malformed lines are logged turn.events, never acted on', async () => {
     const r = rig();
     setMode(w, { extraLines: ['{"type":"from_the_future","x":1}', 'not json at all', '{"type":"assistant","message":{"content":[]},"novel":{"a":[1]}}'] });

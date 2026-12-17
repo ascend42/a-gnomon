@@ -1,0 +1,248 @@
+version: "2.0"
+name: gnomon-kernel-room
+description: >-
+  The room (spec §3.10, #repo-room): sessions of one kernel that work in one
+  repository see each other and lease what they are about to change. A pure
+  core (identity and lanes, the fold and the footprint, the lease engine),
+  the service that owns it in a running kernel, and the four room tools.
+context:
+  - >-
+    Slices 7 to 9 built the pure core (identity, lanes, fold, footprint,
+    leases). Slice 10 wired membership and the four tools: service.ts is the
+    one owner of the state in a running kernel, verbs.ts the tools, fence.ts
+    and lines.ts the text shapes. Slice 11 wired the points where a lease
+    acts: the permission gate (gate.ts), the git verb gate, the loop land
+    gate, the HEAD watchers and the late-taint downgrade. Slice 12 is the
+    human's surface: status.ts (the pure status.rooms assembly),
+    requests.ts (request.lease.release and request.lease.enforce) and the
+    service's humanRooms, humanRelease and humanEnforce; the dispatcher
+    serves them behind the hello feature rooms, and `gnomon room ls`
+    (src/cli/room-cli.ts) reads status.rooms. path: values stay relative
+    to packages/gnomon.
+  - >-
+    Slice 12, the human's surface. status.rooms goes to a human on a gui or
+    device credential whose connection negotiated rooms: every room with a
+    participant or a lease (at most 64), each participant at its view (a
+    loop session: lane and state; a session the asking human hid, read at
+    status time, or one that joined hidden: lane and leases, counted in
+    hidden.n), the real status, note and path text (sanitized, one line,
+    capped; a text this kernel no longer holds is left out), bounded by the
+    contract's caps, each entry checked with validateStatusRooms (one that
+    fails is left out and reported through onFault, a daemon.desk event).
+    The two requests take no presence and are rate-bound at 60 a minute per
+    connection. Release: request row, then lease.released{human}; answers
+    {leaseId, released}. Enforce: request row, then lease.enforced{leaseId,
+    gen, connId}; answers {leaseId, gen, state, changed}. A path lease of
+    any holder (tainted included) becomes enforced. A known resource lease
+    is never enforced by a request: it answers changed false with the state
+    it has, so a tainted or manual holder's stays advisory. Refusals:
+    NOT_FOUND{not-found}, BAD_REQUEST{bad-target} (unknown resource; the
+    lease.refused row is written), BAD_REQUEST{bad-params},
+    BAD_REQUEST{rate-limited}, ENGINE{engine}, FORBIDDEN{matrix}.
+    After Aegis's slice 12 review: a lease the human enforced cannot be
+    extended by its holder (a renew or a covering retake answers its
+    current gen and expiry and writes no row); every status.rooms
+    participant carries tainted (the supervisor's taint fact, unknown reads
+    as true); the bad-target lease.refused row of a human's enforce carries
+    the asker's connId on its envelope and is not counted in the holder's
+    refusal budget; the status-invalid fault is reported once per
+    repository while its entry stays invalid.
+  - >-
+    Slice 11, where a lease acts. gate (service.ts over gate.ts) is the
+    supervisor's one call per permission request, ahead of every allow
+    route: one synchronous read of the fold, no await, no queue, no file.
+    A path lease of another participant that the HUMAN enforced denies a
+    file tool with the kernel line and no card; an advisory lease or a
+    footprint gives one line for a card that exists anyway; a Bash command
+    whose first word is git, npm, pnpm, yarn or bun gets a line when the
+    matching resource is leased (display only). If the gate throws: with a
+    foreign human-enforced path lease in the asker's lane (a flag rebuilt
+    at each folded row) the file tool is denied with a fixed line and no
+    card; otherwise null, and the edit goes on. A throw writes no row: no
+    existing kind or session.anomaly reason fits one. room.overlap is
+    queued by the commit listener from the footprint row of an allowed
+    write, so the permission path never waits for it. gitGate and landGate
+    are synchronous reads too and call noteBlocked. A tainted holder and a
+    manual-mode holder (RoomLive.manual) get a known resource as advisory;
+    a session.tainted row of a holder queues the release and advisory
+    retake of its kernel-enforced leases, and the git and land gates pass
+    over such a holder and queue the same. A tainted holder's lease path
+    is shown to other agents as a hash and a byte count.
+  - >-
+    After Aegis's review of slice 11. The caller resolves the path
+    (supervisor/permission.ts writeForms: relative against the cwd, the
+    lexical form, realpathLoose, realpathFollow) and the gate denies when
+    ANY form is covered. Each form is placed under the deepest root that
+    holds it and judged in the lane of THAT root: every footprint root
+    carries the lane of its own checkout top, and the service remembers
+    the top of each lane of a room, so a write into another lane meets
+    that lane's leases; the footprint and room.overlap use the same lane
+    (LeaseCtx.footprintIn). A deny from a failed check carries failed:
+    true. gitGate and landGate judge every holder of a shared git lease.
+    landGate(repo, null) is the git lease alone (asked before the index
+    lock); approved skips the git lease and keeps the human-enforced path
+    leases. HEAD of a lane is read at most once per second
+    (HEAD_READ_MIN_GAP_MS); a trigger inside the gap is one read on the
+    timer's tick. NOT GATED: a local-model session's built-in write_file
+    and edit run inside the gnomon-local child with no kernel permission
+    request, so no kernel call site exists for them (spec §3.10 "What a
+    human-enforced lease does not stop").
+  - >-
+    service.ts runs every operation on ONE kernel-wide promise chain: refresh
+    the live inputs, call the engine, await the append of each row in order,
+    answer. The fold changes only in observe, the daemon's log.onCommit
+    listener; KernelLog calls it inside the append, before the append
+    resolves (test/room-service.test.ts asserts it). An append that fails
+    answers engine, and a lease the call already took is released by the
+    next queued operation. Live inputs are pulled through one supervisor
+    getter (roomLive); an hsid it does not know reads as tainted.
+  - >-
+    After Aegis's review of slice 10. A room tool result is at most 48,000
+    bytes: 16 footprint refs per participant, 256 code points per block
+    (the JSON line's cut lists the refs), fewer leases then whole blocks
+    left out, never a cut inside a block. A session the human hid joins
+    lane-leases, and a session.hidden row of a participant re-joins it.
+    Per holder per minute: 10 lease.refused rows and 64 lease.taken rows;
+    past them the answer is given with no row. A failed take is released
+    inside the same operation; a release that fails is owed and retried on
+    every tick. Each append is bounded at 5 seconds, so a hung log cannot
+    hold a session's open, exit, the boot or close. resumeRefused does
+    nothing for a session the supervisor holds live.
+  - >-
+    Kept in memory for one kernel lifetime only: live inputs, footprints,
+    hold-back marks, notices, and the texts of statuses and notes (the
+    kernel has no blob store, so a text is held by its hash; when it is not
+    held it is shown as a hash and a byte count).
+  - >-
+    The five core modules never append a row, start a timer or start a watcher. Every
+    operation returns the rows to append and the answer; state changes only
+    when a committed row is observed. test/room-leases.test.ts scans the
+    folder for timers, watchers and console output: service.ts alone has
+    two unref'd timers and ONE fs.watch call site (not persistent, unref'd).
+  - >-
+    The HEAD watchers (service.ts). One fs.watch per lane with a live
+    participant, on the directory that holds the lane's HEAD (git replaces
+    HEAD by rename), opened at the lane's first join and closed at its last
+    leave (a drain is a leave) and at close. An event is a trigger only:
+    one queued read of HEAD through readHead, then the lane rate rule. A
+    watcher that errors or cannot be opened is dropped and the session
+    carries on. gnomon_room and gnomon_lease read the caller's lane HEAD
+    the same way, which covers a platform whose directory watch misses a
+    rename.
+  - >-
+    As written or folded (Aegis's question). A lease target in a lease.* row
+    is the comparison key itself: NFC, and lower-cased on darwin. A footprint
+    path and room.overlap{path} are the path as written, in NFC, and are
+    compared through the same key (footprint.ts pathKey). The source rows of a
+    footprint (approval.auto, file.written) are not the room's and stay as
+    written.
+  - >-
+    Live inputs no row carries, which the wiring must feed RoomEngine: a
+    session's turn activity (noteActivity), its count of cards waiting on the
+    human (setPendingCards), whether a turn runs (setWorking), its taint (the
+    tainted option), the footprints (footprintHas), and the lease that caused
+    a leased refusal or a land wait (noteBlocked). They are lost at a kernel
+    restart: staleness then counts from the join row, and hold-back marks are
+    gone.
+components:
+  repo-room:
+    description: >-
+      #repo-room (spec §3.10; TD-2026-12-15-790; reservation
+      8.3:linked-sessions): the kernel core in five modules, and its wiring
+      in five (slices 10 and 11).
+      gate.ts (^lease-holder; G-ROOM-06, the line half of G-ROOM-09, the
+      wiring half of G-ROOM-13): roomGate, the pure synchronous permission
+      gate over the fold: deny under a foreign human-enforced path lease,
+      one card line for an advisory lease, a footprint or a leased resource
+      of a Bash command, else null.
+      The local lane (G-ROOM-14): a local-model session's write_file and
+      edit ask the SAME gate over the child's wire
+      (supervisor/local-write-check.ts), and service.ts wrote(hsid, abs)
+      takes each write the kernel allowed there into the in-memory
+      footprint and the room.overlap notice (no row feeds it, so it starts
+      empty after a restart).
+      service.ts: RoomService owns the RoomEngine, the Footprints and the
+      lane rate state; one queue; one unref'd timer armed from the earlier of
+      the next lease deadline and the next lane flush; joined, left,
+      resumeRefused and sweep (membership, one supervisor call per event);
+      room, lease, release and status (the tools' operations); gate, gitGate
+      and landGate (where a lease acts, each synchronous and unable to
+      throw); the HEAD watchers; the late-taint and manual-mode downgrade.
+      verbs.ts (^room-member, ^lease-holder; G-ROOM-11 and 12): RoomVerbs, a
+      KernelVerbSet of gnomon_room, gnomon_lease, gnomon_lease_release and
+      gnomon_room_status with closed input schemas; the hsid is the
+      channel's; a loop session is refused; caps per hsid before the queue
+      and with no row (gnomon_room 6 a minute, gnomon_lease 30 a minute,
+      gnomon_room_status 1 per 30 seconds); each participant shown at its
+      view.
+      fence.ts (G-ROOM-09): the gnomon-room:v1 result, one ASCII JSON line
+      of kernel values, the fixed sentence, and one gnomon-room-data block
+      per path, branch, name, status or note, each escaped.
+      lines.ts: the kernel sentences of refusals and notices; a holder is
+      its human-set session name or its hsid tail, a lane is "the main
+      checkout" or "a worktree".
+      identity.ts (G-ROOM-01): repoIdOfRoots(roots) is repoKeyOfCommonDir of
+      the VERIFIED git common dir every root resolves to (gitCommonDirOf),
+      non-null only; a plain folder, an unverified worktree link and roots in
+      two repos have no room, and the root-set fallback key is never a repoId.
+      laneOfRoot gives main (the .git above the root is a directory) or
+      wt:<name> (a verified linked worktree; the name is the basename of its
+      git dir and must be clean display text of at most 80 code points), with
+      the lane's own HEAD path and the checkout top. roomPlaceOf(roots,
+      laneRoot) adds the branch.
+      lanes.ts (the HEAD and rate halves of G-ROOM-10): readHead reads HEAD
+      through manifest/layers.ts readGitPointer (O_NOFOLLOW | O_NONBLOCK,
+      fstat on the descriptor, a regular file of at most 4096 bytes, read
+      from that descriptor), accepts only ref: refs/heads/<plain name> or a
+      40 or 64 hex id, and leaves out a branch that is not a plain ref name
+      or that the §4.5 display sanitizer would change. It never throws and
+      never blocks. laneMoved, laneFlush and laneNextDeadline are the
+      room.lane rate rule as pure functions of an injected clock: one row per
+      lane per 10 s with moves between coalesced, 60 per room per hour, then
+      churning and nothing written. fs.watch is the wiring's.
+      fold.ts (RM1; G-ROOM-12's replay half): room state is a fold of the
+      kernel-signed room.joined, room.left, room.status, room.lane,
+      room.overlap and lease.* rows; a row that is not the kernel's or fails
+      contracts validateKindPayload is ignored; roomsDigest gives the same
+      bytes for the same rows; 64 participants per room; a drained holder is
+      kept as away with its leases; no lease leaves without lease.released.
+      footprint.ts (G-ROOM-02): a participant's footprint from the rows the
+      kernel already writes for an allowed file-tool write (approval.auto
+      with a file tool and a landing path, file.written of an editing tool),
+      the newest 64 repo-relative paths and a count; no agent call feeds it.
+      leases.ts ($cowork-lease, ^lease-holder; G-ROOM-03, 04, 05, the state
+      half of 07, the engine halves of 08 and 13, the caps half of 10):
+      takeLeases (all or nothing over 1..16 targets), renewLeases,
+      releaseLeases, humanRelease, enforceLease (the human only), joinRoom,
+      leaveRoom, orphanSweep, expireLeases and nextDeadline (log-derived),
+      and the queries checkWrite, checkGit, checkLand, resourceLeases and
+      overlapRows. Every agent-taken path lease is advisory; only
+      enforceLease makes one enforced; a known resource is enforced at grant
+      for an untainted holder; an unknown resource is advisory and enforce on
+      it refuses bad-target. Caps refuse and never evict (32 per participant,
+      256 per room). A stale holder (20 minutes without turn activity, never
+      with a pending card) stops blocking, and a takeover writes
+      lease.released{idle} first. A holder whose lease caused a refusal is
+      held back until another participant held the target or 5 minutes
+      passed. RoomEngine wraps the fold with the live inputs.
+    path: src/kernel/room/index.ts
+    type: module
+    tags: [gnomon, kernel, linked-sessions, repo-room, paradigm-8]
+    tests:
+      - test/room-identity.test.ts
+      - test/room-lanes.test.ts
+      - test/room-fold.test.ts
+      - test/room-leases.test.ts
+      - test/room-service.test.ts
+      - test/room-fence.test.ts
+      - test/room-local-broker.test.ts
+      - test/room-local-lane.test.ts
+      - test/room-session.test.ts
+      - test/room-gate.test.ts
+      - test/room-watch.test.ts
+      - test/room-git-gate.test.ts
+      - test/room-gate-session.test.ts
+      - test/local-write-check.test.ts
+      - test/room-human.test.ts
+      - test/room-cli.test.ts
+    oracles: [G-ROOM-01, G-ROOM-02, G-ROOM-03, G-ROOM-04, G-ROOM-05, G-ROOM-06, G-ROOM-07, G-ROOM-08, G-ROOM-09, G-ROOM-10, G-ROOM-11, G-ROOM-12, G-ROOM-13, G-ROOM-14]

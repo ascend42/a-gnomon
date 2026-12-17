@@ -89,6 +89,7 @@ export class FakeKernel implements Transport {
   readonly #status: Record<string, unknown>;
   /** #paradigm-context-mod slices by hsid (the fixture stands in for the host's K3 join), null: the mod is not installed */
   readonly #paradigm: Readonly<Record<string, unknown>> | null;
+  readonly #prefs: { rev: number; values: Record<string, unknown> } | null;
   readonly #key: PreviewKey;
   readonly #endpointPath: string;
   #open = true;
@@ -106,10 +107,11 @@ export class FakeKernel implements Transport {
   readonly followed: Promise<void>;
   #resolveFollowed!: () => void;
 
-  constructor(fx: Pick<Fixture, 'status'> & Partial<Pick<Fixture, 'paradigm'>>, signedRows: readonly LogRow[], key: PreviewKey, endpointPath: string) {
+  constructor(fx: Pick<Fixture, 'status'> & Partial<Pick<Fixture, 'paradigm' | 'prefs'>>, signedRows: readonly LogRow[], key: PreviewKey, endpointPath: string) {
     this.rows = [...signedRows];
     this.#status = fx.status;
     this.#paradigm = fx.paradigm ?? null;
+    this.#prefs = fx.prefs ?? null;
     this.#key = key;
     this.#endpointPath = endpointPath;
     this.followed = new Promise((r) => (this.#resolveFollowed = r));
@@ -244,7 +246,8 @@ export class FakeKernel implements Transport {
         return hello;
       }
       case 'auth':
-        return { guiToken: 'preview-gui-token', principal: this.principal, connId: this.connId };
+        // #gui-prefs: a fixture that names prefs is a kernel that holds this device's preferences (the auth result's `prefs`)
+        return { guiToken: 'preview-gui-token', principal: this.principal, connId: this.connId, ...(this.#prefs ? { prefs: structuredClone(this.#prefs) } : {}) };
       case 'status':
         // #gui-folder-field: the kernel opens the chooser (a shot sets __ffPreview.chooser false for no-chooser)
         // founder report 2026-10-23 (dictation at the caret): a shot may show live words (__vxPreview.capture: status.voice.capture)
@@ -280,6 +283,28 @@ export class FakeKernel implements Transport {
           this.append('request.session.hide', { hsid: pl.hsid, hidden: pl.hidden }, pl.hsid);
           this.append('session.hidden', { hsid: pl.hsid, hidden: pl.hidden }, pl.hsid);
           return { hsid: pl.hsid, hidden: pl.hidden, changed: true };
+        }
+        // #gui-room: the human releases or enforces a lease (the kernel's answers, socket room requests.ts); a browser
+        // test reads what the page sent (it sets __previewLeaseAsks to an array first)
+        if (p.kind === 'request.lease.release' || p.kind === 'request.lease.enforce') {
+          const asks = (globalThis as { __previewLeaseAsks?: unknown[] }).__previewLeaseAsks;
+          if (Array.isArray(asks)) asks.push(structuredClone(p));
+          const id = (p.payload as { leaseId?: unknown } | undefined)?.leaseId;
+          const rooms = (Array.isArray(this.#status.rooms) ? this.#status.rooms : []) as Array<{ leases: Array<Record<string, unknown>> }>;
+          const room = rooms.find((r) => r.leases.some((l) => l.leaseId === id));
+          const lease = room?.leases.find((l) => l.leaseId === id);
+          if (!room || !lease) throw refusal('NOT_FOUND', 'not-found', 'no such lease: it was released, or it never was');
+          if (p.kind === 'request.lease.release') {
+            room.leases = room.leases.filter((l) => l !== lease);
+            this.append('lease.released', { leaseId: id, gen: lease.gen, reason: 'human' }, lease.holder as string);
+            return { leaseId: id, released: true };
+          }
+          if ('resource' in (lease.target as object)) return { leaseId: id, gen: lease.gen, state: lease.state, changed: false };
+          if (lease.state === 'enforced') return { leaseId: id, gen: lease.gen, state: 'enforced', changed: false };
+          lease.state = 'enforced';
+          lease.gen = (lease.gen as number) + 1;
+          this.append('lease.enforced', { leaseId: id, gen: lease.gen, connId: this.connId }, lease.holder as string);
+          return { leaseId: id, gen: lease.gen, state: 'enforced', changed: true };
         }
         // #gui-folder-field: request.folder.* answered from the preview set (a shot may override it: __ffPreview)
         if (typeof p.kind === 'string' && p.kind.startsWith('request.folder.')) return previewFolderAnswer(p.kind, (p.payload ?? {}) as Record<string, unknown>);
@@ -333,6 +358,8 @@ export class FakeKernel implements Transport {
         return { label: 'mod:workshop', dev: false, block };
       }
       case 'session.open':
+        // #gui-room: a browser test reads what the page asked for (it sets __previewOpens to an array first)
+        if (Array.isArray((globalThis as { __previewOpens?: unknown[] }).__previewOpens)) (globalThis as { __previewOpens?: unknown[] }).__previewOpens!.push(structuredClone(p));
         throw refusal('UNAVAILABLE', 'preview', 'this is the GUI fixture preview: there is no kernel, so no session was opened');
       default:
         throw refusal('NOT_FOUND', 'unknown-method', `the preview kernel does not answer ${method}`);

@@ -335,7 +335,7 @@ describe('G-GUI-15 the Voice settings sheet: one place for everything voice conf
     expect(APP).toMatch(/if \(r\.kind === 'voice\.turn\.user' && teachOpen\(\)\) \{\s*if \(r\.seq > dict\.lastSeq\) dict = \{ \.\.\.dict, lastSeq: r\.seq \};\s*if \(teach\?\.step === 'takes'\) teachHeard\(\);\s*return;/);
     expect(APP).toContain("if (teach) teach = reduceTeach(teach, { type: 'keepVariant', variant: value.slice(2), on: value.startsWith('1:') });");
     // the risk check right before save IS the acknowledgement
-    expect(APP).toMatch(/payload: commit \}\);\s*if \(me\) recordAck\(localStorage, me\);/);
+    expect(APP).toMatch(/payload: commit \}\);\s*await recordLiabilityAck\(trusted\);/);
   });
   it('Pieces waits on the risk row: the exact text, "I understand", then "turn on Pieces"', () => {
     const r = root(sheetEls(fdoc, view({ flow: { kind: 'risk', rung: 'pieces', ack: false } })));
@@ -409,8 +409,9 @@ describe('the composer grows, caps, and has a tall view; ONE send control (gnomo
     expect(parseTall(serializeTall(true))).toBe(true);
     expect(parseTall(serializeTall(false))).toBe(false);
     expect(parseTall(null)).toBe(false);
-    expect(APP).toMatch(/let composerTall = parseTall\(localStorage\.getItem\(TALL_KEY\)\);/);
-    expect(APP).toContain('localStorage.setItem(TALL_KEY, serializeTall(composerTall));');
+    // #gui-prefs: kept per device through the preferences store (the legacy key is its cache: core/prefs.ts LEGACY)
+    expect(APP).toMatch(/let composerTall = prefs\.get\('composerTall'\) === true;/);
+    expect(APP).toContain('prefs.set({ composerTall });');
     expect(APP).toMatch(/\$\('composer-text'\)\.addEventListener\('input', \(\) => \{\s*fitComposer\(\);/);
   });
   it('the composer region has exactly one send control, the ⤢ key and the line count beside it', () => {

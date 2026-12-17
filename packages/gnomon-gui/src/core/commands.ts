@@ -193,7 +193,7 @@ export function placeWorkshop(l: Layout, place: WorkshopPlace): Layout {
   return { ...l, visible: { ...l.visible, workshop: true }, workshop: place };
 }
 
-/** Round-trip shape for the per-device preset save (localStorage now; kernel `config.prefs` later). */
+/** Round-trip shape for the per-device preset save (the legacy localStorage cache; the kernel holds it as `config.prefs` layout, core/prefs.ts). */
 export function serializeLayout(l: Layout): string {
   return JSON.stringify({ name: l.name, visible: l.visible, stackWide: l.stackWide, workshop: l.workshop });
 }

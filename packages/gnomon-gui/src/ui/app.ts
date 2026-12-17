@@ -18,15 +18,16 @@
 import { isCardDecidable, sanitizeDisplayText, VOICE_LIABILITY_ACK_HASH } from '@a-company/gnomon-contracts';
 import { initialTeach, reduceTeach, teachCommit, type TeachEvent, type TeachState } from '../core/send-word-teach.js';
 import { replyModeOf, replyModeRequest, type ReplyMode } from '../core/voice-ladder.js';
-import { chooseRung, clientFactOf, crashCauseOf, inputChoices, ladderAria, ladderEntries, ladderFoot, ladderTargetLine, presetOfRung, rungNameOf, rungOf, rungOfPresetCommand, sendOfRung, sheetRows, stateOfRung, voicePillOf, type Readiness, type Rung, type SheetSection } from '../core/voice-ladder.js';
+import { chooseRung, clientFactOf, crashCauseOf, inputChoices, ladderAria, ladderEntries, ladderFoot, ladderTargetLine, presetOfRung, rungNameOf, rungOfPresetCommand, shownRungOf, sendOfRung, sheetRows, stateOfRung, voicePillOf, type Readiness, type Rung, type SheetSection } from '../core/voice-ladder.js';
 import { ladderEls, mountVoiceSheet, trapNext, type FlowView, type SheetView } from './voice-settings.js';
-import { COMPOSER_LINES, composerFit, fitTallRoom, lineCountLabel, lineCountShown, parseTall, serializeTall, TALL_FEED_MIN_PX, TALL_KEY } from '../core/composer.js';
-import { acked, ackedAt, attachSend, captureOf, CAPTURE_KEY, parseCapturePref, parsePreset, policyOf, PRESET_KEY, recordAck, saidTag, sendWordOf, voiceWho } from '../core/voice-presets.js';
+import { COMPOSER_LINES, composerFit, fitTallRoom, lineCountLabel, lineCountShown, TALL_FEED_MIN_PX } from '../core/composer.js';
+import { actingPreset, CONFIG_PREFS_KIND, legacyStorage, pageDelay, pageLayout, pageMotion, pageTheme, prefDelay, prefLayout, prefMotion, PREFS_FEATURE, PrefsStore, type PrefsCache } from '../core/prefs.js';
+import { acked, ackedAt, attachSend, captureOf, liabilityAckOf, liabilityAckRequest, parseCapturePref, parsePreset, policyOf, recordAck, saidTag, sendWordOf, voiceWho } from '../core/voice-presets.js';
 import { followLog, GnomonClient, GUI_CLIENT, gnomonPost, RpcError, webSocketTransport, type Session, type ShownRefusal } from '../core/client.js';
 import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting, RESTART_GUIDANCE, RESTART_KEY_REFUSED, resumeRepinText, takeRestart, upgradeBannerOf, waitForOrigin } from '../core/restart.js';
-import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, parseLayout, placeWorkshop, resolveMotion, resolveTheme, serializeLayout, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
+import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
-import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, type CwdHint, type CwdHintTarget, hostSurface, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
+import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, displayPath, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
 import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
 import { base64UrlToBytes, keyIdOfSpki, verifiedDecisions } from '../core/server-sig.js';
 import { Follow, INTENT_MS, ScrollIntent, scrollEvent } from '../core/follow.js';
@@ -38,6 +39,10 @@ import { renderOfferSlip, wireOfferSlips } from './offer-slip.js';
 import { renderHostSlips, wireHostSlips } from './host-slip.js';
 import { copyTextOf, hostHintsOf, type HostHint } from '../core/host-hints.js';
 import { bindInlineRename, planRename, renameRequest, type RenameBinding } from '../core/rename.js';
+import { buildRail, groupLaunch, hashList, isRoomRowKind, pinKeysOf, railStateWord, unpinKeysOf, ROOMS_FEATURE, RoomState, UNPIN_UNDO_MS, withHashes, type GroupLaunch, type RailRowView, type RailSession, type RailView } from '../core/room.js';
+import { openRoomLeaf, ROOM_LEAF_READY, setRoomPanel } from './room-leaf.js';
+import { mountRoomPanel } from './room-panel.js';
+import { groupEl, rowMarksEl, rowNameEl } from './room-rail.js';
 import { hideRequest, isRemoveKey, matchesSearch, planRemove, removedLineWords, RemovedLines, removedNote, removedSay, removedToggleWords, removeKeyPlan, singlePress, StopThenHide } from '../core/hide.js';
 import { ROW_KEY, sessionUsageOf, sheetClock, type ActionId, type SheetSession } from '../core/session-options.js';
 import { mountSessionSheet, type SessionSheet } from './session-options.js';
@@ -55,13 +60,13 @@ import { LocalModelController } from './local-model.js';
 import { McpServersController } from './mcp-servers.js';
 import { MCP_SECTION, mcpStatusOf } from '../core/mcp-servers.js';
 import { changeForm, localCurrentOf, localStatusOf, requestLine, setupForm, LOCAL_SECTION } from '../core/local-model.js';
-import { MOTION_KEY, parseMotion, parseTheme, settingsModel, THEME_KEY, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
+import { parseMotion, parseTheme, settingsModel, themeSwitchEntries, unlockSeenOf } from '../core/settings.js';
 import { autoWorkGrantRequest, grantCoversFor, grantRequest, isKernelPrincipal, kernelPrincipalOf, revokeOutcome, revokeRequest, standingStatusOf } from '../core/standing.js';
 import { autoWorkAvailable, autoWorkGrantRow, autoWorkOffer, defaultScope, EDIT_RULE_REVOKE_LABEL, EDIT_RULE_REVOKE_NOTE, EDITS_BY_RULE_CHIP, EDITS_BY_RULE_NARROW, EDITS_BY_RULE_NARROW_NAME, menuEntries, modeChip, modeLabel, modeRequest, nextRunMode, planFor, RUN_MODES, scopeEntries, sessionModeOf, type ModeScope, type RunMode } from '../core/modes.js';
 import { captureDismiss, captureDisplayOf, capturePollMs, captureStatusOf, captureStep, freshCapture, meterShownOf, type CaptureTrack, type GhostText, voiceRefusalText } from '../core/capture.js';
 import { appMenuModel, APP_MENU_RUNS, linkView, menuKey, PANES_RUN, triggerKey, whoLine, type AppMenuRow, type LinkState } from '../core/header.js';
 import { CLIENT_POLL_MS, clientOf, clientPillOf, micTitleLine, clientPollWanted, pillActionOf, clientRequest, stopSpeakingRequest, devBannerOf, enrolAllowed, enrolNudgeOf, ENROL_POLL_MS, enrolRequest, enrolSent, enrolStart, ERROR_TITLE_MAX, forgetRequest, isEnrolCard, needsStart, noticeOf, oneLine, reduceEnrolStatus, toastFresh } from '../core/voice-client.js';
-import { DELAY_KEY, DICTATION_POLL_MS, delayLabel, placeWords, plainAppend, type TextRange, dictationNote, dictationStatusOf, draftControls, hasDraft, inheritedQuote, initialDictation, liveLine, parseDelay, pieceFraction, reduceDictation, releaseTurnRows, ringFraction, ringRemaining, sendClaim, sendRequest, serializeDelay, uncheckedWords, unverifiedQuote, unverifiedTextsOf, type DictationEvent, type QueuedTurnRow } from '../core/dictation.js';
+import { DICTATION_POLL_MS, delayLabel, placeWords, plainAppend, type TextRange, dictationNote, dictationStatusOf, draftControls, hasDraft, inheritedQuote, initialDictation, liveLine, parseDelay, pieceFraction, reduceDictation, releaseTurnRows, ringFraction, ringRemaining, sendClaim, sendRequest, uncheckedWords, unverifiedQuote, unverifiedTextsOf, type DictationEvent, type QueuedTurnRow } from '../core/dictation.js';
 import { modPanelsFocus, modPanelsStatus, mountModPanels } from './mod-panels-mount.js';
 import { mountMods, requestMod } from './mods-panel.js';
 import { modServerNotices, modsViewOf, noticeLines, setupRequest } from '../core/mods.js';
@@ -155,10 +160,27 @@ store.loopCardsHidden = () => loopsOff(loopsOf(status)); // TD-2026-10-24-447: s
 let focused: string | null = null; // hsid
 let modPanelRow: (row: { kind?: unknown } | null) => void = () => undefined; // K0 mod panels hook
 let stackScoped = false;
-let theme: ThemeChoice = 'auto';
-let motion: 'reduce' | 'system' = 'system';
-const LAYOUT_KEY = 'gnomon.gui.layout';
-let layout: Layout = parseLayout(localStorage.getItem(LAYOUT_KEY) ?? '') ?? applyPreset('desk'); // S5.2: persisted per browser
+/**
+ * #gui-prefs (#config-prefs, spec §11.3): the preferences of THIS device. The kernel holds them (the auth result's
+ * `prefs`, applied in attach before the shell is shown); localStorage is the same-origin cache for the first frame,
+ * and the whole store against a kernel without the hello feature `prefs` (core/prefs.ts).
+ */
+const prefsCache = ((): PrefsCache | null => {
+  try {
+    return localStorage;
+  } catch {
+    return null; // a private window may refuse storage: preferences still apply for this page
+  }
+})();
+const prefs = new PrefsStore({
+  cache: prefsCache,
+  send: (req) => (client ? client.call('log.append', req) : Promise.reject(new RpcError({ code: 'CLOSED', reason: 'connection-closed', message: 'the connection is closed', next: [], data: null }))),
+});
+/** the legacy string keys over the store, for the model picker's memory and the standing offer's day */
+const prefsStorage = legacyStorage(prefs);
+let theme: ThemeChoice = pageTheme(prefs.get('theme'));
+let motion: 'reduce' | 'system' = pageMotion(prefs.get('motion'));
+let layout: Layout = pageLayout(prefs.get('layout')) ?? applyPreset('desk'); // S5.2: persisted per device
 const local: Row[] = []; // this page's own composer lines (memory only)
 let localRev = 0; // review M1: bumped when a local row is stamped or marked unsent in place (the memo key reads it)
 const refusals = new Map<string, ShownRefusal>();
@@ -218,30 +240,83 @@ function refusalText(r: ShownRefusal): string {
 /* ── theme / motion ─────────────────────────────────────────────── */
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const motionQ = matchMedia('(prefers-reduced-motion: reduce)');
+/**
+ * The launch link's look hint (spec §11.2 rule 2, G-PRF-05), as static/boot.js applied it to the first frame. Held so
+ * that the start of this script does not repaint the empty ground from the (empty) cache or the OS scheme before the
+ * `auth` result arrives. It is NOT a preference: never stored, never sent, never shown in a menu. It is dropped when
+ * the boot hold ends (the auth result's preferences, which always win; no auth coming) and after FIRST_FRAME_LOOK_MS
+ * at the latest, the same bound as boot.js's hold.
+ */
+let firstFrameLook: LaunchLook | null = null;
+const FIRST_FRAME_LOOK_MS = 800;
+function dropFirstFrameLook(): void {
+  if (firstFrameLook === null) return;
+  firstFrameLook = null;
+  applyLook();
+}
 function applyLook(): void {
-  document.documentElement.dataset.theme = resolveTheme(theme, darkQ.matches);
+  document.documentElement.dataset.theme = firstFrameLook === 'day' ? 'day' : firstFrameLook === 'night' ? 'night' : resolveTheme(theme, darkQ.matches);
   document.documentElement.dataset.motion = resolveMotion(motion, motionQ.matches);
   boardLook(document.documentElement.dataset.theme === 'night' ? 'night' : 'day');
   // #gui-wordmark-menu: the theme row in the open Gnomon menu shows the choice (auto names what it resolves to now)
   if (document.getElementById('wordmark-menu')?.hidden === false) paintAppMenu();
 }
-/** #gui-settings: a presentation preference kept per browser (a private window may refuse storage: it still applies). */
-function keep(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* not kept; applied for this page */
-  }
-}
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
 darkQ.addEventListener('change', () => (applyLook(), settings.repaint()));
 motionQ.addEventListener('change', () => (applyLook(), settings.repaint()));
+
+/**
+ * #gui-prefs boot hold (G-PRF-01): static/boot.js holds the shell hidden (html[data-boot="hold"], styles.css) so the
+ * first painted shell already has the kernel's theme. Released when the auth result was applied, when no auth is
+ * coming (a failed attach, the reconnect sheet), or by boot.js's own timeout.
+ */
+function releaseBoot(): void {
+  dropFirstFrameLook(); // before the shell is shown: it is painted from the preferences, never from the hint
+  const held = document.documentElement.hasAttribute('data-boot');
+  document.documentElement.removeAttribute('data-boot');
+  // Mika (slice 6 review): a shortcut pressed during the hold opens the palette while it is hidden, where focus() does
+  // nothing; once the shell is painted, give the open palette its field back
+  if (held && !$('palette').hidden) ($('palette-input') as HTMLInputElement).focus();
+}
+/** Read every preference from the store into the page's state. Nothing else: no request, no attach, no microphone. */
+function pullPrefs(): void {
+  theme = pageTheme(prefs.get('theme'));
+  motion = pageMotion(prefs.get('motion'));
+  layout = pageLayout(prefs.get('layout')) ?? (prefs.kernel ? applyPreset('desk') : layout);
+  pastOpen = prefs.get('pastOpen') === true;
+  groupsCollapsed = hashList(prefs.get('groupsCollapsed'));
+  pinnedLocations = hashList(prefs.get('pinnedLocations'));
+  composerTall = prefs.get('composerTall') === true;
+  voicePreset = parsePreset(prefs.get('voicePreset') ?? null);
+  capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
+  const d = storedDelay();
+  if (d !== dict.delayMs) {
+    if (hasDraft(dict)) delayWaiting = { ms: d };
+    else dict = { ...dict, delayMs: d };
+  }
+}
+/** The kernel's values arrived (the auth result, or another tab's followed row): repaint what changed. */
+function kernelPrefs(keys: readonly string[]): void {
+  pullPrefs();
+  const has = (...k: string[]): boolean => k.some((x) => keys.includes(x));
+  if (has('theme', 'motion')) applyLook();
+  if (has('layout')) applyLayout();
+  if (has('theme', 'motion', 'layout')) settings.repaint();
+  if (has('pastOpen', 'groupsCollapsed', 'pinnedLocations')) paintSessions();
+  if (has('composerTall')) fitComposer();
+  if (has('voicePreset', 'voiceCapture', 'dictationDelayMs')) {
+    if (!$('voice-menu').hidden) paintVoiceMenu();
+    voiceSheet.repaint();
+  }
+  if (has('standingOfferedDay')) standingFeed.repaint();
+}
+/** A live row from the one log follow: a `config.prefs` row is offered to the store, which applies only this device's. */
+function prefsRow(w: unknown): void {
+  const o = w && typeof w === 'object' ? (w as { view?: unknown; event?: unknown }) : null;
+  const e = o?.view === 'full' && o.event && typeof o.event === 'object' ? (o.event as { kind?: unknown; payload?: unknown }) : null;
+  if (!e || e.kind !== CONFIG_PREFS_KIND) return;
+  const own = (status as { deviceId?: unknown } | null)?.deviceId;
+  prefs.applyRow(e, e.payload, { ownDeviceId: typeof own === 'string' ? own : null, kernelPrincipal: kernelPrincipalOf(session?.principal) });
+}
 
 function applyLayout(): void {
   const d = document.querySelector('.desk')!;
@@ -263,11 +338,9 @@ function applyLayout(): void {
   d.classList.toggle('ws-right', show && place === 'right');
   foot.classList.toggle('slim', place !== 'footer');
   foot.hidden = !show;
-  try {
-    localStorage.setItem(LAYOUT_KEY, serializeLayout(layout));
-  } catch {
-    /* a private window may refuse storage: the layout still applies */
-  }
+  // kept per device (a no-op writes nothing; the untouched default desk is never written for a device that has none)
+  const pl = prefLayout(layout);
+  if (prefs.get('layout') !== undefined || JSON.stringify(pl) !== JSON.stringify(prefLayout(applyPreset('desk')))) prefs.set({ layout: pl });
 }
 const narrowQ = matchMedia('(max-width: 900px)');
 narrowQ.addEventListener('change', () => applyLayout());
@@ -281,8 +354,24 @@ let hiddenRows = 0;
 let rawMode = false; // "show raw events": every row as its one-line summary
 let feedView = false; // S2.3: the kernel feed is a palette view (view.kernel-feed), never the default centre
 const expandedActs = new Set<string>(); // S2.5: activity lines the human expanded (keys are stable per transcript)
-const PAST_KEY = 'gnomon.gui.pastOpen';
-let pastOpen = localStorage.getItem(PAST_KEY) === '1'; // S2.2: Past is collapsed by default; the toggle persists per browser
+let pastOpen = prefs.get('pastOpen') === true; // S2.2: Past is collapsed by default; the toggle persists per device
+/* #gui-room (core/room.ts): what the kernel said about rooms, and the rail's two preferences. Both lists hold location
+   hashes only (a room's repoId, or the page's hash of a folder), never a path. */
+const roomState = new RoomState();
+let groupsCollapsed = hashList(prefs.get('groupsCollapsed'));
+let pinnedLocations = hashList(prefs.get('pinnedLocations'));
+/** the "▸ N idle" keys the person opened (this page load) */
+const unfoldedIdle = new Set<string>();
+/** rooms seen in this page load: a pinned room that emptied keeps its name and folder */
+const roomsRemembered = new Map<string, { label: string; folder: string | null }>();
+/** an empty location just unpinned: its undo line stands for 8 seconds */
+let unpinUndo: { key: string; keys: string[]; name: string; folder: string | null; repo: boolean } | null = null;
+let unpinTimer: ReturnType<typeof setTimeout> | null = null;
+/** the rail as last painted, and the sessions it was built from */
+let railView: RailView | null = null;
+let railSessions: RailSession[] = [];
+let roomStatusTimer: ReturnType<typeof setTimeout> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 /* #gui-session-hide (8.2:session-hide): "Show removed (N)" is off by default (per tab); the in-place undo lines and
    the sessions stopped from "Stop and remove", waiting to end (core/hide.ts) */
 let showRemoved = false;
@@ -1157,7 +1246,7 @@ type RailRow = ReturnType<GuiStore['groups']>[number]['sessions'][number];
  * inside a button), shown on the wrap's hover or focus. A row removed in this tab collapses in place to
  * "Removed · Undo" while its undo window stands; under "Show removed" a removed row is dimmed with Restore.
  */
-function railRowEl(s: RailRow, hue: number): HTMLElement {
+function railRowEl(s: RailRow, hue: number, grp: RailRowView | null = null): HTMLElement {
   const title = sessionTitle(s);
   const kind = s.hidden ? removedLines.kindOf(s.hsid) : null;
   if (kind) {
@@ -1179,16 +1268,18 @@ function railRowEl(s: RailRow, hue: number): HTMLElement {
   // #gui-session-options (T-2026-11-29-005): the row's one key is ⋯; every verb (Stop, Stop and remove, Remove) is in
   // the session sheet it opens. Shown on hover, focus-within and while its sheet is open; never over the title
   return h(doc, 'div', { class: 'srow' },
-    sessionRowEl(s, hue),
+    sessionRowEl(s, hue, undefined, grp),
     h(doc, 'button', { class: 'key quiet srow-key srow-opt', type: 'button', 'data-opt': s.hsid, 'aria-label': ROW_KEY.aria(title), 'aria-haspopup': 'dialog', 'aria-expanded': String(sessionSheet?.hsid() === s.hsid), title: ROW_KEY.title }, ROW_KEY.glyph),
   ) as unknown as HTMLElement;
 }
-function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElement {
+function sessionRowEl(s: RailRow, hue: number, removedText?: string, grp: RailRowView | null = null): HTMLElement {
   const was = lastState.get(s.hsid);
   lastState.set(s.hsid, s.state);
   if (s.state === 'failed' && was !== undefined && was !== 'failed') drooped.add(s.hsid);
   const knot = [...store.cards.values()].some((c) => c.hsid === s.hsid && /knot/.test(c.kind));
-  const n0 = sessionNote({ ...s, knot });
+  const n00 = sessionNote({ ...s, knot });
+  // #gui-room: a grouped row's plain state is the design's word (new, working, idle 12m); a failure carries its ✕
+  const n0 = !grp ? n00 : n00.tone === 'plain' ? { text: railStateWord(s.state, s.lastAt ?? null, Date.now()), tone: n00.tone } : n00.tone === 'fail' ? { text: `✕ ${n00.text}`, tone: n00.tone } : n00;
   // #gui-session-options: a session stopped from its sheet (or waiting to be removed) says so until it ends
   const n1 = isLiveState(s.state) && isStopping(s.hsid) && n0.tone === 'plain' ? { text: 'stopping', tone: n0.tone } : n0;
   // #gui-outside-ledger (Luna §3, §5, §7b): `◌` before the state note; held reads `◌ needs you`; a replaced one `○ restarted`
@@ -1204,13 +1295,67 @@ function sessionRowEl(s: RailRow, hue: number, removedText?: string): HTMLElemen
   return h(
     doc,
     'button',
-    { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
-    h(doc, 'span', { class: `swatch h${hue}` }),
-    h(doc, 'span', { class: 'sname' }, sessionTitle(s)),
+    { class: `session-row sess state-${s.state}${isLiveState(s.state) ? ' live' : ' gone'}${focused === s.hsid ? ' active' : ''}${drooped.has(s.hsid) ? ' fx' : ''}${grp ? ` in-grp${grp.loop ? ' loop' : ''}` : ''}`, type: 'button', 'data-hsid': s.hsid, title: `${s.hsid}${s.backend ? ` · ${backendWord(s.backend)}` : ''}`},
+    grp ? null : h(doc, 'span', { class: `swatch h${hue}` }),
+    grp && !grp.loop ? rowNameEl(doc, sessionTitle(s), sessionFullTitle(s)) : h(doc, 'span', { class: 'sname' }, grp?.loop ? '↻ a loop' : sessionTitle(s)),
+    grp ? rowMarksEl(doc, grp, !(rm && !replaced)) : null,
     // Mika 824 S17 (W§5): the ◌ is ink, never the need tone: it sits in its own span
-    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
+    h(doc, 'span', { class: `snote tone-${removedText ? 'info' : note.tone}${grp && note.text === 'working' ? ' work' : ''}`, ...(removedText ? { title: removedText } : rm && !replaced ? { title: rm.title } : {}) }, ...(removedText !== undefined ? [removedText] : [mic, rm && !replaced ? h(doc, 'span', { class: 'rail-mark' }, MARK) : null, rm && !replaced && note.text ? ' ' : '', note.text])),
     rm && !replaced && removedText === undefined ? h(doc, 'span', { class: 'sr-only' }, rm.name) : null,
   ) as unknown as HTMLElement;
+}
+/** #gui-room: a session as core/room.ts groups it: what the store holds from kernel rows, and the row's title. */
+function railSessionOf(s: RailRow): RailSession {
+  return { hsid: s.hsid, title: sessionTitle(s), name: s.name ?? null, state: s.state, pending: s.pending, openedSeq: s.openedSeq, cwd: s.cwd ?? null, repo: s.repo && s.repo !== UNSCOPED ? s.repo : null, worktree: s.worktree ?? null, loop: s.loop === true, hidden: s.hidden, lastAt: s.lastAt ?? null };
+}
+/** #gui-room: fold or unfold a group; the choice is kept in the preference `groupsCollapsed` (location hashes). */
+function toggleGroup(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  if (!g || g.searching) return;
+  groupsCollapsed = withHashes(groupsCollapsed, g.collapsed ? g.keys : [g.key], !g.collapsed);
+  prefs.set({ groupsCollapsed });
+  paintSessions();
+}
+/** #gui-room: pin or unpin a location (`pinnedLocations`). Unpinning an empty one leaves its undo line for 8 seconds. */
+function togglePin(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  if (!g || !g.canPin) return;
+  const keys = pinKeysOf(g);
+  pinnedLocations = g.pinned ? withHashes(pinnedLocations, unpinKeysOf(g), false) : withHashes(pinnedLocations, keys, true);
+  prefs.set({ pinnedLocations });
+  if (g.pinned && g.empty) {
+    unpinUndo = { key: g.key, keys, name: g.name, folder: g.folder, repo: g.kind === 'repo' };
+    if (unpinTimer) clearTimeout(unpinTimer);
+    unpinTimer = setTimeout(() => {
+      unpinTimer = null;
+      unpinUndo = null;
+      paintSessions();
+    }, UNPIN_UNDO_MS);
+    railFocus = `[data-gundo="${CSS.escape(g.key)}"]`;
+    put($('toast-say'), `Unpinned ${g.name}. Undo is in the sidebar for 8 seconds.`);
+  }
+  paintSessions();
+}
+function undoUnpin(): void {
+  const u = unpinUndo;
+  if (!u) return;
+  if (unpinTimer) clearTimeout(unpinTimer);
+  unpinTimer = null;
+  unpinUndo = null;
+  pinnedLocations = withHashes(pinnedLocations, u.keys, true);
+  prefs.set({ pinnedLocations });
+  railFocus = `[data-gpin="${CSS.escape(u.key)}"]`;
+  paintSessions();
+}
+/** #gui-room: one followed room.* or lease.* row. Applied in order; then status is read again, since a row has no label, status text or taint. */
+function roomRow(r: Row): void {
+  if (!isRoomRowKind(r.kind) || !roomState.applyRow(r, { kernelPrincipal: kernelPrincipalOf(session?.principal) })) return;
+  paintSessions();
+  if (roomStatusTimer) clearTimeout(roomStatusTimer);
+  roomStatusTimer = setTimeout(() => {
+    roomStatusTimer = null;
+    void refreshStatus();
+  }, 150);
 }
 function paintSessions(): void {
   // #gui-session-rename: a list rename holds the rail still (a repaint would drop the input); it repaints on settle
@@ -1218,11 +1363,19 @@ function paintSessions(): void {
   const list = $('session-list');
   // #gui-session-hide: a repaint keeps keyboard focus on the same row or key (a kernel row repaints the rail)
   const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
-  const keepFocus = had ? (['hsid', 'remove', 'unhide'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
+  const keepFocus = had ? (['hsid', 'remove', 'unhide', 'grp', 'gpin', 'gadd', 'gfold', 'gundo', 'groom'].map((k) => (had.dataset[k] ? `[data-${k}="${CSS.escape(had.dataset[k]!)}"]` : null)).find(Boolean) ?? null) : null;
   // Mika B4: if the focused key's line goes, focus moves to the row after it (else the one before)
   const wrap = had?.closest('.srow');
   const nextRow = (wrap?.nextElementSibling?.querySelector('button[data-hsid]') ?? wrap?.previousElementSibling?.querySelector('button[data-hsid]')) as HTMLElement | null | undefined;
-  const nextSel = nextRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nextRow.dataset.hsid)}"]` : null;
+  // #gui-room: rows sit inside groups and lanes, so a row with no sibling falls back to the row after it in the rail
+  const railRows = had?.dataset.hsid || wrap ? [...list.querySelectorAll<HTMLElement>('button[data-hsid]')] : [];
+  const at = wrap ? railRows.indexOf(wrap.querySelector<HTMLElement>('button[data-hsid]') ?? had!) : -1;
+  const nearRow = nextRow ?? (at >= 0 ? (railRows[at + 1] ?? railRows[at - 1]) : null);
+  const nextSel = nearRow?.dataset.hsid ? `button[data-hsid="${CSS.escape(nearRow.dataset.hsid)}"]` : null;
+  // a group key whose group goes (an undo line that ran out): the header of the group after it, else before it
+  const grpOf = had && !wrap ? had.closest('.grp') : null;
+  const nearGrp = (grpOf?.nextElementSibling?.querySelector('[data-grp], [data-gadd]') ?? grpOf?.previousElementSibling?.querySelector('[data-grp], [data-gadd]')) as HTMLElement | null | undefined;
+  const grpSel = nearGrp ? (nearGrp.dataset.grp ? `[data-grp="${CSS.escape(nearGrp.dataset.grp)}"]` : `[data-gadd="${CSS.escape(nearGrp.dataset.gadd ?? '')}"]`) : null;
   railPainting = true; // clearing drops the focused key: its focusout must not repaint inside this paint
   const linesBefore = new Map([...list.querySelectorAll<HTMLElement>('.removed-line')].map((x) => [x.dataset.removed!, { title: x.dataset.title ?? '', kind: x.classList.contains('stopped') ? ('stopped' as const) : ('removed' as const) }]));
   clear(list);
@@ -1234,12 +1387,33 @@ function paintSessions(): void {
   const groups = all.map((g) => ({ ...g, sessions: g.sessions.filter((s) => inPlace(s) && matchesSearch({ hsid: s.hsid }, g.repo, sessionTitle(s), q, false)) }));
   const held = (s: RailRow): boolean => s.hidden && undoInActive.has(s.hsid) && removedLines.showing(s.hsid);
   // Mika 824 S11: a session stopped by a failed restart stays in Active while its restart card waits
-  const active = groups.map((g) => ({ ...g, sessions: g.sessions.filter((s) => held(s) || stoppedByGuard(s.hsid) || splitActivePast([s]).active.length) })).filter((g) => g.sessions.length);
+  // #gui-room: the Active sessions before the search (core/room.ts groups them by location and applies the search)
+  const active = all.flatMap((g) => g.sessions.filter((s) => inPlace(s) && (held(s) || stoppedByGuard(s.hsid) || splitActivePast([s]).active.length > 0)));
   const past = groups.flatMap((g) => splitActivePast(g.sessions.filter((s) => !held(s) && !stoppedByGuard(s.hsid))).past.map((s) => ({ s, hue: g.hue }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
   for (const h of [...undoInActive]) if (!stopThenHide.has(h) && !removedLines.showing(h)) undoInActive.delete(h);
-  const nActive = active.reduce((n, g) => n + g.sessions.filter((s) => !s.hidden).length, 0);
-  list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(nActive))) as unknown as Node);
-  for (const g of active) for (const s of g.sessions) list.appendChild(railRowEl(s, g.hue));
+  railSessions = active.map(railSessionOf);
+  const view = buildRail({
+    sessions: railSessions,
+    rooms: roomState,
+    collapsed: groupsCollapsed,
+    pinned: pinnedLocations,
+    known: [...store.sessions.values()].filter((s) => typeof s.cwd === 'string' && s.cwd).map((s) => ({ folder: s.cwd!, repo: s.repo && s.repo !== UNSCOPED ? s.repo : null })),
+    remembered: roomsRemembered,
+    query: q,
+    matches: (s, name) => matchesSearch({ hsid: s.hsid }, `${name} ${s.repo ?? ''}`, s.title, q, false),
+    unfolded: unfoldedIdle,
+    focused,
+    undo: unpinUndo,
+  });
+  railView = view;
+  for (const g of view.groups) if (roomState.rooms.has(g.key)) roomsRemembered.set(g.key, { label: g.name, folder: g.folder });
+  list.appendChild(h(doc, 'div', { class: 'sec-head' }, h(doc, 'span', null, 'Active'), h(doc, 'span', null, String(view.total))) as unknown as Node);
+  const rowOf = new Map(active.map((s) => [s.hsid, s]));
+  for (const g of view.groups) {
+    const hue = groupHue(g.hueKey, []);
+    list.appendChild(groupEl(doc, g, { hue, row: (r) => (rowOf.has(r.hsid) ? railRowEl(rowOf.get(r.hsid)!, hue, r) : null), launching: nsGroupKey === g.key && !$('new-session-dialog').hidden, roomKey: ROOM_LEAF_READY }) as unknown as Node);
+  }
+  if (view.groups.length === 0) list.appendChild(h(doc, 'p', { class: 'rail-none' }, q ? 'No session matches' : 'No sessions yet') as unknown as Node);
   list.appendChild(h(doc, 'button', { class: 'sec-head sec-toggle', type: 'button', 'data-past-toggle': '1', 'aria-expanded': String(pastOpen) }, h(doc, 'span', null, `${pastOpen ? '▾' : '▸'} Past`), h(doc, 'span', null, String(past.filter((x) => !x.s.hidden).length))) as unknown as Node);
   if (pastOpen) for (const { s, hue } of past) list.appendChild(railRowEl(s, hue));
   const removed = all.flatMap((g) => g.sessions.filter((s) => s.hidden && !removedLines.showing(s.hsid)).map((s) => ({ s, hue: g.hue, repo: g.repo }))).sort((a, b) => b.s.lastSeq - a.s.lastSeq);
@@ -1253,6 +1427,7 @@ function paintSessions(): void {
     placingFocus = true;
     if (k) k.focus();
     else if (nextSel) list.querySelector<HTMLElement>(nextSel)?.focus();
+    else if (grpSel) list.querySelector<HTMLElement>(grpSel)?.focus();
     placingFocus = false;
   }
   railPainting = false;
@@ -1270,6 +1445,12 @@ function paintSessions(): void {
   }
   // #gui-session-options: an open sheet survives the repaint (re-rendered, re-placed, its row's ⋯ pressed again)
   sessionSheet?.repaint();
+  // #gui-room: a grouped row says how long it has been idle ("idle 12m"): while one shows, the rail paints again in a minute
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = railSessions.some((s) => s.state === 'idle' && !s.hidden) ? setTimeout(() => {
+    idleTimer = null;
+    paintSessions();
+  }, 60_000) : null;
   // one timer: the next undo line to go repaints the rail
   if (removedTimer) clearTimeout(removedTimer);
   removedTimer = null;
@@ -2162,10 +2343,11 @@ const standingFeed = mountStandingFeed(document, {
   toast: (text, o) => toasts().show(text, o),
   focusCard: (cardId) => focusCard(cardId, 'grant card'),
   kernelPrincipal: () => kernelPrincipalOf(session?.principal),
+  storage: prefsStorage,
 });
 store.onChange(() => standingFeed.repaint());
 // #gui-model-picker: the New-session model select, the header chip + switch, the Settings slot; its own module
-modelPicker = mountModelPicker(document, { client: () => client, rows: (hsid) => store.transcript(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), focused: () => focused, notice, folder: () => nsField.value() });
+modelPicker = mountModelPicker(document, { client: () => client, rows: (hsid) => store.transcript(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), focused: () => focused, notice, folder: () => nsField.value(), storage: prefsStorage });
 store.onChange(() => modelPicker?.repaint());
 // #gui-tool-tier (C4'b): a local session's tool tier in the header (the owner's key ▾, a plain chip otherwise)
 tierPicker = mountTierPicker(document, { client: () => client, session: (hsid) => store.sessions.get(hsid), live: (hsid) => isLiveState(store.sessions.get(hsid)?.state ?? 'seen'), me: () => session?.principal ?? myPrincipal(), model: (hsid) => sessionModelOf(store.transcript(hsid))?.model ?? 'this model', notice, openTools: (hsid, trusted, opener) => void toolsDrawer?.open(hsid, 'tools', trusted, opener) });
@@ -2494,6 +2676,59 @@ const loopsView = mountLoopsView({
   hasCard: (cardId) => store.cards.has(cardId),
   onCardClick: (e) => onCardPress(e),
 });
+/**
+ * #gui-room: the room leaf (ui/room-panel.ts), over the centre column as Loops is. It reads the room state and the
+ * page's own facts of each session, and sends only request.lease.release / request.lease.enforce (log.append) and the
+ * existing voice attach, each on the human's own press.
+ */
+const roomPanel = mountRoomPanel({
+  doc: document,
+  host: $('pane-transcript'),
+  rooms: () => roomState,
+  facts: (hsid) => {
+    const s = store.sessions.get(hsid);
+    const live = !!s && isLiveState(s.state);
+    return { name: s?.name ?? null, model: s ? (sessionModelOf(store.transcript(hsid))?.model ?? null) : null, mode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, pending: s ? (store.groups({ includeHidden: true }).flatMap((g) => g.sessions).find((x) => x.hsid === hsid)?.pending ?? 0) : 0 };
+  },
+  talking: () => {
+    const v = voiceStatusOf(status);
+    return v.state !== 'off' ? v.hsid : null;
+  },
+  restartAt: () => store.restartAt,
+  linkUp: () => client !== null,
+  statusAt: () => statusAt,
+  hue: (repoId) => groupHue(repoId, []),
+  refresh: () => refreshStatus(),
+  send: async (req) => {
+    if (!client) return { ok: false, code: 'UNAVAILABLE', reason: 'link-down' };
+    try {
+      return { ok: true, result: (await client.call<Record<string, unknown>>('log.append', req)) ?? {} };
+    } catch (err) {
+      return err instanceof RpcError ? { ok: false, code: err.refusal.code, reason: err.refusal.reason } : { ok: false, code: 'ENGINE', reason: null };
+    }
+  },
+  talk: (hsid, trusted) => void talkTo(hsid, trusted),
+  open: (hsid) => focus(hsid),
+  say: (text) => notice(text, 'info', { source: 'room' }),
+  seen: (repoId) => {
+    roomState.markSeen(repoId);
+    paintSessions();
+  },
+});
+setRoomPanel(roomPanel);
+/**
+ * #gui-room: `talk` on a room's session row is the existing voice attach (voice.session.start{hsid} through setVoice,
+ * at the rung the person last chose); on the attached session it detaches. No wire shape is added.
+ */
+async function talkTo(hsid: string, trusted: boolean): Promise<void> {
+  if (!trusted) return;
+  const v = voiceStatusOf(status);
+  if (v.state !== 'off' && v.hsid === hsid) return setVoice('off', hsid, true);
+  const r = RUNG_OF_PRESET[actingVoicePreset()];
+  const c = chooseRung(r, readiness());
+  if (c.kind === 'setup') return openVoiceSettings(c.section, r);
+  await setVoice(stateOfRung(r), hsid, true, sendOfRung(r));
+}
 const modsPanel = mountMods(document, { client: () => client, status: () => status, cards: () => store.cards.values(), refreshStatus: () => refreshStatus(), focusCard: (cardId) => focusCard(cardId) });
 store.onChange(() => {
   modsPanel.repaint();
@@ -2591,6 +2826,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   const c = new GnomonClient(t);
   const out = await c.connect({ surface: SURFACE, endpointPath, verifyKey: pin.verifyWith, auth, subtle: globalThis.crypto?.subtle });
   if (!out.ok) {
+    releaseBoot();
     c.close();
     if (out.stage === 'server-sig') {
       // a forged or foreign serverSig: render nothing but the error and send nothing more (§4.9, G-GUI-12 page side)
@@ -2615,6 +2851,12 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   client = c;
   if (previous && previous !== c) previous.close();
   session = out.session;
+  // #config-prefs "Load": the kernel's preferences for this device are applied BEFORE the held shell is shown
+  // (G-PRF-01). No `prefs` in the auth result (an older kernel): the legacy localStorage store, as before.
+  ackByKernel = Array.isArray(out.session.hello.features) && out.session.hello.features.includes(PREFS_FEATURE);
+  roomState.reset(Array.isArray(out.session.hello.features) && out.session.hello.features.includes(ROOMS_FEATURE)); // #gui-room
+  prefs.applyAuth(out.session.prefs);
+  releaseBoot();
   if (verifyKey !== pin.verifyWith) verified.clear(); // I4: decisions verified under another key are not reused
   verifyKey = pin.verifyWith;
   // #bare-entry (Aegis M1): the folder hint is shown ONLY after this launch token verified (hello + serverSig ok);
@@ -2648,10 +2890,12 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
     if (method !== 'event') return;
     const p = (params ?? {}) as { row?: unknown; end?: { since?: number } };
     if (p.row) {
+      prefsRow(p.row); // #gui-prefs: another tab of this device changed a preference (the one follow, no second read)
       logStore.apply([p.row]); // the GUI store and the dimension sessions, both
       const r = wireRowOf(p.row); // Aegis L1: never a page-only field from the wire
       if (r) {
         dictationRow(r); // dictation: only LIVE rows feed the composer (the backlog page never does)
+        roomRow(r); // #gui-room: room.* and lease.* rows of this one follow
         offerVoiceRow(r); // #gui-offer-slip L1: only a LIVE heard "not now" dismisses (never a backlog replay)
         standingFeed.row(r); // F6: a live grant.standing.used row is a toast + a feed line
         loopRow(r); // #gui-loops: loop done toasts and a status re-read
@@ -2688,6 +2932,7 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
     status = await c.call<Record<string, unknown>>('status');
     statusAt = Date.now();
     hiddenFromStatus(status);
+    roomState.setStatus(status.rooms, store.head); // #gui-room: each entry is checked again before use
   } catch {
     status = null;
   }
@@ -2707,6 +2952,8 @@ async function attach(auth: { launchToken: string } | { reconnect: true } | { re
   // the backlog is read: the sessions get THIS socket's client object itself (a gesture stamp is numbered per client
   // object), and an open dimension is rebuilt from the log as it now stands. Never for a socket that already closed.
   if (client === c) dimSessions.connect({ client: c, principal: out.session.principal, connId: out.session.connId }, { backlog });
+  // #gui-room: a room row read in the backlog pages is not applied, so the rooms are read once more at the head
+  if (client === c && roomState.negotiated) void refreshStatus();
   boardDock.repaint();
   dispatchDictation({ type: 'start', sinceSeq: store.head, now: Date.now() }); // everything read so far is backlog
   offerLiveSince = store.head; // #gui-offer-slip: a slip shown after this slides in
@@ -2750,6 +2997,7 @@ async function goStale(): Promise<void> {
 }
 
 function showReconnect(why: string): void {
+  releaseBoot(); // no auth is coming until the person reconnects: show the shell
   setLink('none');
   put($('reconnect-why'), why);
   $('reconnect').hidden = false;
@@ -2826,6 +3074,12 @@ async function openSession(cwd: string, model: string): Promise<{ why: string; r
 /* ── New session sheet (#gui-folder-field, TD-2026-10-23-162) ─────────────────────────────────────────────────── */
 let nsMounted: MountedFolderField | null = null;
 let nsOpening = false;
+/* #gui-room (design 2b): the sheet opened from a group's `+`. The folder is the group's own and is not chosen again;
+   one fact line says who is already in that checkout. A refusal puts the folder field back, with the refusal in place. */
+let nsGroup: GroupLaunch | null = null;
+let nsGroupKey: string | null = null;
+let nsGroupName = '';
+let nsGroupChecked = false;
 /** The New session folder field: recents, the kernel's chooser, a typed path (core/folder-field.ts). */
 const nsField: FolderField = new FolderField({
   purpose: 'session',
@@ -2840,6 +3094,14 @@ function paintNewSession(): void {
   if ($('new-session-dialog').hidden) return;
   nsMounted.paint();
   const why = nsOpening ? null : nsField.whyOff();
+  // the group's folder failed its check: the folder field shows why, and another folder can be chosen
+  if (nsGroup && nsGroupChecked && why !== null) nsGroup = null;
+  put($('ns-title'), nsGroup ? nsGroup.title : 'New session');
+  $('ns-folder').hidden = nsGroup !== null;
+  const factText = !nsGroup ? '' : !nsGroupChecked && !nsOpening ? `reading ${nsGroupName}…` : (nsGroup.fact ?? '');
+  put($('ns-fact'), factText);
+  $('ns-fact').hidden = factText === '';
+  placeGroupSheet();
   const open = $<HTMLButtonElement>('ns-open');
   open.textContent = nsOpening ? FF_COPY.opening : FF_COPY.open;
   open.disabled = nsOpening || why !== null;
@@ -2852,7 +3114,11 @@ function paintNewSession(): void {
  * ⌘N, + New session, the palette, or a verified terminal hint: the sheet opens on the centre session's folder (C2).
  * `kept`: it reopens on the choice Review re-pin card held (the folder; its remembered model follows), Open focused.
  */
-function openNewSessionSheet(kept: KeptChoice | null = null): void {
+function openNewSessionSheet(kept: KeptChoice | null = null, group: { launch: GroupLaunch; key: string; name: string } | null = null): void {
+  nsGroup = group?.launch ?? null;
+  nsGroupKey = group?.key ?? null;
+  nsGroupName = group?.name ?? '';
+  nsGroupChecked = false;
   nsField.reset();
   nsField.setStatus(status);
   nsOpening = false;
@@ -2860,7 +3126,8 @@ function openNewSessionSheet(kept: KeptChoice | null = null): void {
   if (!hintBox.note.hidden) nsField.setHint(hintBox.note.textContent ?? '', hintBox.input.value || null);
   if (kept) nsField.restore(kept);
   paintNewSession();
-  if (kept) void nsField.settled().then(() => (paintNewSession(), $<HTMLButtonElement>('ns-open').focus()));
+  if (kept) void nsField.settled().then(() => ((nsGroupChecked = true), paintNewSession(), $<HTMLButtonElement>('ns-open').focus()));
+  if (group) paintSessions(); // its `+` reads pressed while the sheet is open
   modelPicker?.onDialogOpen();
   const centre = focused ? (store.sessions.get(focused)?.cwd ?? null) : null;
   void nsField.loadRecents(centre).then(() => paintNewSession());
@@ -2873,6 +3140,36 @@ function closeNewSessionSheet(): void {
   nsField.closed();
   nsOpening = false;
   hintBox.input.value = '';
+  // #gui-room: a sheet opened from a group's `+` gives focus back to that key (not after a session opened)
+  const back = nsGroupKey;
+  nsGroup = null;
+  nsGroupKey = null;
+  $('new-session-dialog').classList.remove('ns-hung');
+  if (back) {
+    railFocus = `[data-gadd="${CSS.escape(back)}"]`;
+    paintSessions();
+  }
+}
+/** #gui-room: `+` on a group: the sheet opens on the folder the page holds for that group, with Open focused once the kernel has checked it. */
+function openGroupSheet(key: string): void {
+  const g = railView?.groups.find((x) => x.key === key);
+  const launch = g ? groupLaunch(g, railSessions) : null;
+  if (!g || !launch) return;
+  const choice = { real: launch.cwd, display: displayPath(launch.cwd), name: g.name, source: 'value' as const, when: '' };
+  openNewSessionSheet({ chosen: choice, extra: [choice] }, { launch, key, name: g.name });
+}
+/** The group sheet hangs beside its `+` at desktop widths (a tab and a hairline tie it to the key); narrower, it is the centred sheet. */
+function placeGroupSheet(): void {
+  const dlg = $('new-session-dialog');
+  const key = nsGroup && nsGroupKey ? $('session-list').querySelector<HTMLElement>(`[data-gadd="${CSS.escape(nsGroupKey)}"]`) : null;
+  const r = key?.getBoundingClientRect();
+  const hung = !!r && r.width > 0 && window.innerWidth > 900;
+  dlg.classList.toggle('ns-hung', hung);
+  if (!hung || !r) return;
+  const top = Math.max(8, Math.min(r.top, window.innerHeight - 300));
+  dlg.style.setProperty('--ns-top', `${Math.round(top)}px`);
+  dlg.style.setProperty('--ns-key-top', `${Math.round(r.top)}px`);
+  dlg.style.setProperty('--ns-left', `${Math.round(r.right + 12)}px`);
 }
 
 /** Open (a trusted press or Enter): the sheet stays open, busy "Opening…", until session.open answers. */
@@ -2889,10 +3186,12 @@ async function submitNewSession(trusted: boolean): Promise<void> {
   const refused = await openSession(cwd, model);
   nsOpening = false;
   if (refused === null) {
+    nsGroupKey = null; // focus goes to the session that opened, not back to the group's key
     closeNewSessionSheet();
     clearCwdHint(hintTarget());
     return;
   }
+  nsGroup = null; // #gui-room: a refusal shows in the folder field, in place
   // a refusal shows in place and keeps the choice (design-system folder-field never: a refusal that closes the sheet)
   // only a refusal of the FOLDER marks it ✕ and asks for another one (Open off, focus on the chosen row); any other
   // refusal (no kernel, a changed binary, a limit) keeps the folder as it was and Open enabled, focused for a retry
@@ -3015,7 +3314,7 @@ function focus(hsid: string | null): void {
 
 /* ── the growing composer (#gui-composer; core/composer.ts) ─────────── */
 /** the ⤢ tall view (24 lines), per viewer */
-let composerTall = parseTall(localStorage.getItem(TALL_KEY));
+let composerTall = prefs.get('composerTall') === true;
 /** Fit the textarea to its text: it grows to 12 lines (24 in the tall view), then scrolls; the line count follows. */
 function fitComposer(): void {
   const ta = $<HTMLTextAreaElement>('composer-text');
@@ -3057,16 +3356,30 @@ function fitComposer(): void {
 }
 function toggleComposerTall(): void {
   composerTall = !composerTall;
-  localStorage.setItem(TALL_KEY, serializeTall(composerTall));
+  prefs.set({ composerTall });
   fitComposer();
 }
 
 /* ── voice dictation (TD-2026-10-20-262; core/dictation.ts) ────────── */
-let dict = initialDictation(parseDelay(localStorage.getItem(DELAY_KEY)));
+/** the stored auto-send delay, a SELECTION only: restoring it starts no countdown; else the default */
+const storedDelay = (): number | null => {
+  const d = pageDelay(prefs.get('dictationDelayMs'));
+  return d === undefined ? parseDelay(null) : d;
+};
+let dict = initialDictation(storedDelay());
+/** a delay restored while a draft is on the page waits until the draft is gone (a restored value starts no countdown) */
+let delayWaiting: { ms: number | null } | null = null;
 /** TD-2026-10-21-514: the voice preset (per machine) and a pending double-rAF visibility stamp */
-let voicePreset = parsePreset(localStorage.getItem(PRESET_KEY));
-let capturePref = parseCapturePref(localStorage.getItem(CAPTURE_KEY));
+let voicePreset = parsePreset(prefs.get('voicePreset') ?? null);
+let capturePref = parseCapturePref(prefs.get('voiceCapture') ?? null);
+/**
+ * #config-prefs "Voice selections": true once a human gesture in THIS page load chose a rung. Until then a restored
+ * liability preset (Send word, Pieces) is a selection only and the page acts as Dictate (core/prefs.ts actingPreset).
+ */
+let voiceChosen = false;
 /** TD-2026-10-21-514: the capture kind the voice app is (re)started with, from the preset and the listening choice */
+/** the preset the page ACTS on: a restored Send word or Pieces is Dictate until a trusted rung choice in this page load */
+const actingVoicePreset = (): typeof voicePreset => actingPreset(voicePreset, { restored: prefs.kernel, chosenThisLoad: voiceChosen });
 const currentCapture = (): 'ptt' | 'open' | 'toggle' => captureOf(voicePreset, capturePref);
 /** a running voice app is restarted with the new capture kind (the kernel restarts it only when the kind changed) */
 async function applyCapture(): Promise<void> {
@@ -3151,6 +3464,10 @@ function dictationOn(): boolean {
 function dispatchDictation(e: DictationEvent): void {
   const prev = dict;
   dict = reduceDictation(dict, e);
+  if (delayWaiting && !hasDraft(dict)) {
+    dict = { ...dict, delayMs: delayWaiting.ms };
+    delayWaiting = null;
+  }
   const ta = $<HTMLTextAreaElement>('composer-text');
   // the composer shows the draft while its session is focused (a typed edit is already in it)
   if (dict.focusedHere && dict.text !== prev.text && ta.value !== dict.text && e.type !== 'userEdit') ta.value = dict.text;
@@ -3199,7 +3516,7 @@ function stampPainted(): void {
 
 /** TD-2026-10-21-514: the preset's send policy and the kernel-held send word reach the reducer. */
 function syncVoicePolicy(): void {
-  const policy = policyOf(voicePreset);
+  const policy = policyOf(actingVoicePreset());
   const word = sendWordOf(status);
   if (policy !== dict.policy || JSON.stringify(word) !== JSON.stringify(dict.sendWord)) dispatchDictation({ type: 'setPolicy', policy, sendWord: word, now: Date.now() });
 }
@@ -3213,8 +3530,12 @@ function myPrincipal(): string | null {
 function applyVoicePreset(p: typeof voicePreset): void {
   const capture = currentCapture();
   voicePreset = p;
-  localStorage.setItem(PRESET_KEY, p);
+  voiceChosen = true; // only chooseRungUi calls this, after its trusted-gesture check
+  prefs.set({ voicePreset: p });
   syncVoicePolicy();
+  // a paused preset the person chose again is on at once: the pill and the ladder say so even when nothing re-attaches
+  paintVoice();
+  if (!$('voice-menu').hidden) paintVoiceMenu();
   if (currentCapture() !== capture) void applyCapture();
 }
 
@@ -3230,7 +3551,36 @@ let enrolAgreed = false;
 /** when this page last saw a heard voice turn (the pill's "heard Ns ago") */
 let lastHeardAt: number | null = null;
 
-const readiness = (): Readiness => ({ acked: acked(localStorage, myPrincipal()), sendWord: sendWordOf(status) });
+/**
+ * The voice liability acknowledgement (spec §11.3, a consent record). A kernel with the 8.3 surface (hello feature
+ * `prefs`) holds it: the page reads status.voice.liabilityAck{at} and asks for it only from the human's explicit
+ * gesture. It is not presence and the page unlocks nothing from it: the kernel checks its own row at attach. An older
+ * kernel keeps the per-browser record, as before.
+ */
+let ackByKernel = false;
+const liabilityAcked = (): boolean => (ackByKernel ? liabilityAckOf(status) !== null : acked(localStorage, myPrincipal()));
+const liabilityAckedAt = (): string | null => (ackByKernel ? (liabilityAckOf(status)?.at ?? null) : ackedAt(localStorage, myPrincipal()));
+/** Record the acknowledgement: ONLY from the human's explicit gesture (the risk check's "I understand", the teach flow's save). */
+async function recordLiabilityAck(trusted: boolean): Promise<boolean> {
+  if (!trusted) return false;
+  if (!ackByKernel) {
+    const me = myPrincipal();
+    if (!me) return false;
+    recordAck(localStorage, me);
+    return true;
+  }
+  if (liabilityAckOf(status) !== null) return true; // the kernel holds it for the current text
+  if (!client) return notice('not connected: the acknowledgement was not recorded', 'fail', { source: 'voice' }), false;
+  try {
+    await client.call('log.append', liabilityAckRequest());
+    await refreshStatus();
+    return liabilityAckOf(status) !== null;
+  } catch (err) {
+    notice(err instanceof RpcError ? refusalText(err.refusal) : 'the acknowledgement was not recorded', 'fail', { source: 'voice' });
+    return false;
+  }
+}
+const readiness = (): Readiness => ({ acked: liabilityAcked(), sendWord: sendWordOf(status) });
 const RUNG_OF_PRESET: Readonly<Record<typeof voicePreset, Rung>> = Object.freeze({ talk: 'talk', dictate: 'dictate', 'send-word': 'word', pieces: 'pieces' });
 
 /**
@@ -3265,7 +3615,7 @@ function setFlow(f: typeof vsFlow): void {
   if (vsFlow === 'teach' && f !== 'teach') void endTeach();
   if (vsFlow === 'enrol' && f !== 'enrol') void closeEnrol(true);
   vsFlow = f;
-  if (f === 'risk') riskAck = acked(localStorage, myPrincipal());
+  if (f === 'risk') riskAck = liabilityAcked();
   syncEnrolPoll();
 }
 
@@ -3273,7 +3623,7 @@ function sheetView(): SheetView {
   const v = voiceStatusOf(status);
   const c = clientOf(status);
   const r = readiness();
-  const rows = sheetRows({ ...r, ackedAt: ackedAt(localStorage, myPrincipal()), enrolled: c.enrolled, reteach: enrolNudgeOf(c) === 'reteach', micKeyBare: micKeyBareOf(status), capture: capturePref, delayMs: dict.delayMs, hotkey: v.hotkey, attachable: canAttach(status), client: c, replyMode: replyModeOf(status) });
+  const rows = sheetRows({ ...r, ackedAt: liabilityAckedAt(), enrolled: c.enrolled, reteach: enrolNudgeOf(c) === 'reteach', micKeyBare: micKeyBareOf(status), capture: capturePref, delayMs: dict.delayMs, hotkey: v.hotkey, attachable: canAttach(status), client: c, replyMode: replyModeOf(status) });
   let flow: FlowView | null = null;
   if (vsFlow === 'teach' && teach) flow = { kind: 'teach', s: teach, attached: v.hsid !== null };
   else if (vsFlow === 'enrol' && store.enrol) flow = { kind: 'enrol', s: store.enrol, name: enrolName, agreed: enrolAgreed, enrolled: c.enrolled, forgetArmed, level: null };
@@ -3298,14 +3648,14 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
       setFlow('risk');
     } else if (value === 'listen.open' || value === 'listen.toggle') {
       capturePref = value === 'listen.toggle' ? 'toggle' : 'open';
-      localStorage.setItem(CAPTURE_KEY, capturePref);
+      prefs.set({ voiceCapture: capturePref });
       void applyCapture();
     } else if (value === 'reply.show' || value === 'reply.speak') void setReplyMode(value === 'reply.show' ? 'show' : 'speak', trusted);
   } else if (action === 'pick') void teachStep({ type: 'pick', text: value });
   else if (action === 'teach') {
     if (value === 'common-yes' || value === 'common-no') void teachStep({ type: 'confirmCommon', yes: value === 'common-yes' });
     else if (value === 'retry') void retryTeach();
-    else if (value === 'other') void endTeach().then(() => ((teach = initialTeach(acked(localStorage, myPrincipal()), ackedAt(localStorage, myPrincipal()))), (vsFlow = 'teach'), voiceSheet.repaint()));
+    else if (value === 'other') void endTeach().then(() => ((teach = initialTeach(liabilityAcked(), liabilityAckedAt())), (vsFlow = 'teach'), voiceSheet.repaint()));
     else if (value === 'save') void submitTeach(true);
     else if (value === 'cancel') setFlow(null);
   } else if (action === 'variant') {
@@ -3315,7 +3665,7 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
     if (which === 'teach' && teach) teach = reduceTeach(teach, { type: 'ack', on: on === '1' });
     else if (which === 'risk') riskAck = on === '1';
   } else if (action === 'risk') {
-    if (value === 'go') return submitRisk();
+    if (value === 'go') return void submitRisk(trusted);
     setFlow(null);
   } else if (action === 'enrol') {
     if (value === 'go') void submitEnrol(true);
@@ -3331,10 +3681,9 @@ function sheetAct(action: string, value: string, trusted: boolean): void {
 }
 
 /** The risk check (Pieces, or a review): "I understand" records the acknowledgement; a waiting rung then turns on. */
-function submitRisk(): void {
-  const me = myPrincipal();
-  if (!riskAck || !me) return;
-  recordAck(localStorage, me);
+async function submitRisk(trusted: boolean): Promise<void> {
+  if (!trusted || !riskAck || !myPrincipal()) return;
+  if (!(await recordLiabilityAck(trusted))) return voiceSheet.repaint(); // not recorded: the check stays open, the reason is a toast
   const r = pendingRung;
   pendingRung = null;
   setFlow(null);
@@ -3351,7 +3700,7 @@ function teachOpen(): boolean {
 }
 function startTeachFlow(): void {
   setFlow('teach');
-  teach = initialTeach(acked(localStorage, myPrincipal()), ackedAt(localStorage, myPrincipal()));
+  teach = initialTeach(liabilityAcked(), liabilityAckedAt());
 }
 /** Leave the teaching: a trial word never outlives the row (an unsaved 'done' included). */
 async function endTeach(): Promise<void> {
@@ -3391,10 +3740,9 @@ async function submitTeach(trusted: boolean): Promise<void> {
   if (!trusted || !teach || !client) return;
   const commit = teachCommit(teach); // a take heard as the word AND the risk box ticked
   if (!commit) return;
-  const me = myPrincipal();
   try {
     await client.call('log.append', { kind: 'request.voice.sendword', payload: commit });
-    if (me) recordAck(localStorage, me); // the risk check right before save is the acknowledgement
+    await recordLiabilityAck(trusted); // the risk check right before save is the acknowledgement (this trusted press)
     teach = null;
     vsFlow = null;
     await refreshStatus();
@@ -3478,7 +3826,8 @@ function syncDictationContext(): void {
 }
 
 function setDictationDelay(d: number | null): void {
-  localStorage.setItem(DELAY_KEY, serializeDelay(d));
+  delayWaiting = null;
+  prefs.set({ dictationDelayMs: prefDelay(d) });
   dispatchDictation({ type: 'setDelay', delayMs: d, now: Date.now() });
   if (!$('voice-menu').hidden) paintVoiceMenu();
   voiceSheet.repaint();
@@ -3723,6 +4072,7 @@ async function refreshStatus(): Promise<void> {
     status = await client.call<Record<string, unknown>>('status');
     statusAt = Date.now(); // Aegis L2: the capture overlay ages from here (a failed read keeps the old status)
     hiddenFromStatus(status);
+    roomState.setStatus(status.rooms, store.head); // #gui-room: each entry is checked again before use
   } catch {
     /* keep the last status; the control shows what it last knew */
   }
@@ -3748,6 +4098,7 @@ async function refreshStatus(): Promise<void> {
   modPanelsStatus(status); // a mod installed, paused or removed: its views (and the Workshop key) follow
   paintLoopsWord(); // #gui-loops: the header's loops word, the leaf, the edge tab and the stack's loop pieces
   loopsView.repaint();
+  roomPanel.repaint(); // #gui-room: the leaf is the kernel's status as of this read
   if (loopStackSig() !== stackLoopSig) void paintStack();
   syncDictationContext();
   foldVoiceReports();
@@ -4480,7 +4831,8 @@ function paintVoice(): void {
   const cp = clientPillOf(c, attached, canAttach(status));
   const cap = paintCapture(v, cp.label === null);
   const trouble = cp.label !== null || cp.tail !== null;
-  const rung = rungOf(v, voicePreset);
+  // #gui-prefs: the rung shown is the one the page acts on (a restored Send word or Pieces is shown as Dictate, paused)
+  const { rung, paused } = shownRungOf(v, voicePreset, actingVoicePreset());
   const bare = micKeyBareOf(status);
   const pv = voicePillOf({
     rung,
@@ -4501,6 +4853,7 @@ function paintVoice(): void {
     draftWaiting: (draftWaitingShown = draftWaitingOf()),
     // Mika Delta 10: Show only is named on the pill while voice is on (the founder's "speak back or not" at a glance)
     replyMode: replyModeOf(status),
+    paused,
   });
   // board header-5b: when the voice app can't run (nothing attached), the pill IS the action ("Start voice · app not
   // running"); its accessible name says what a click does, and it opens no menu then
@@ -4689,7 +5042,8 @@ let ladderShown = '';
 function paintVoiceMenu(): void {
   const menu = $('voice-menu');
   const v = voiceStatusOf(status);
-  const entries = ladderEntries({ ...readiness(), rung: rungOf(v, voicePreset), hotkey: v.hotkey, attachable: canAttach(status), target: voiceTargetFor('ptt'), ceiling: v.ceiling });
+  const shown = shownRungOf(v, voicePreset, actingVoicePreset());
+  const entries = ladderEntries({ ...readiness(), rung: shown.rung, paused: shown.paused, hotkey: v.hotkey, attachable: canAttach(status), target: voiceTargetFor('ptt'), ceiling: v.ceiling });
   const foot = ladderFoot({ micKeyBare: micKeyBareOf(status), capture: capturePref });
   const target = ladderTargetLine(focused, v.hsid, sessionName);
   menu.setAttribute('aria-label', ladderAria(target));
@@ -4734,7 +5088,7 @@ function closeVoiceMenu(focusPill = false): void {
  * first widening to ambient in this GUI login comes back as a pending presence card this same gesture approves
  * `allow` (the kernel asks for Touch ID), as a run-mode loosening does. A refusal is shown as given.
  */
-async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, send: 'word' | 'pieces' | null = attachSend(voicePreset)): Promise<void> {
+async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, send: 'word' | 'pieces' | null = attachSend(actingVoicePreset())): Promise<void> {
   if (!trusted) return;
   closeVoiceMenu();
   if (!client) return notice('not connected: voice was not changed', 'fail', { source: 'voice' });
@@ -4751,8 +5105,9 @@ async function setVoice(to: VoiceState, hsid: string | null, trusted: boolean, s
   // TD-2026-10-21-514: an ambient attach asks for the rung's send ceiling (word | pieces; pieces takes a presence card)
   const ceil = send;
   // Aegis M-4: the liability acknowledgement (recorded by the dialog) rides the attach; the kernel writes it into the start row
-  const ackOk = acked(localStorage, myPrincipal());
-  const req = req0 && req0.kind === 'voice.session.start' && req0.payload.mode === 'conversation' && ceil && ackOk ? { ...req0, payload: { ...req0.payload, send: ceil, liabilityAck: VOICE_LIABILITY_ACK_HASH } } : req0;
+  // 8.3:linked-sessions: a kernel that holds the acknowledgement row takes a hashless attach; only an older kernel is sent the hash
+  const ackOk = liabilityAcked();
+  const req = req0 && req0.kind === 'voice.session.start' && req0.payload.mode === 'conversation' && ceil && ackOk ? { ...req0, payload: { ...req0.payload, send: ceil, ...(ackByKernel ? {} : { liabilityAck: VOICE_LIABILITY_ACK_HASH }) } } : req0;
   if (!req) return;
   if (voiceBusy) return;
   voiceBusy = true;
@@ -5102,8 +5457,8 @@ function paintPalette(): void {
 function run(id: string, trusted: boolean, event?: Event): void {
   // focus goes back to the opener first, so a sheet the command opens records that (not the hidden palette field) as its own opener
   closePalette();
-  if (id.startsWith('theme.')) keep(THEME_KEY, (theme = parseTheme(id.slice(6))));
-  else if (id === 'motion.reduce' || id === 'motion.system') keep(MOTION_KEY, (motion = parseMotion(id.slice(7))));
+  if (id.startsWith('theme.')) prefs.set({ theme: (theme = parseTheme(id.slice(6))) });
+  else if (id === 'motion.reduce' || id === 'motion.system') prefs.set({ motion: prefMotion((motion = parseMotion(id.slice(7)))) });
   else if (id.startsWith('voice.preset.')) void chooseRungUi(rungOfPresetCommand(id) ?? RUNG_OF_PRESET[parsePreset(id.slice('voice.preset.'.length))], trusted);
   else if (id === 'voice.sendword.teach') {
     openVoiceSettings('sendword');
@@ -5172,6 +5527,7 @@ function run(id: string, trusted: boolean, event?: Event): void {
   else if (id === 'gui.reconnect' && trusted) void attach({ reconnect: true }, null);
   else if (id === 'diag.send' && trusted && session) void gnomonPost(fetch, '/diag', session.guiToken, `diag from palette at ${new Date().toISOString()}`);
   else if (id === 'verb.status' && client) void client.call('status').then((s) => (status = s as Record<string, unknown>));
+  firstFrameLook = null; // a command the person ran: their choice shows at once
   applyLook();
   applyLayout();
   settings.repaint();
@@ -5533,9 +5889,25 @@ function wire(): void {
     paintTaintChip();
   });
   $('session-list').addEventListener('click', (e) => {
+    // #gui-room: the group header, its pin and `+`, the idle fold, the unpin undo and the room key
+    const gk = (e.target as HTMLElement).closest<HTMLElement>('[data-grp], [data-gpin], [data-gadd], [data-gfold], [data-gundo], [data-groom]');
+    if (gk) {
+      const d = gk.dataset;
+      if (d.grp) return toggleGroup(d.grp);
+      if (d.gpin) return togglePin(d.gpin);
+      if (d.gundo) return undoUnpin();
+      if (d.gfold) {
+        if (!unfoldedIdle.delete(d.gfold)) unfoldedIdle.add(d.gfold);
+        return paintSessions();
+      }
+      if (!e.isTrusted || !singlePress((e as MouseEvent).detail)) return;
+      if (d.gadd) return openGroupSheet(d.gadd);
+      if (d.groom) return openRoomLeaf(d.groom, gk);
+      return;
+    }
     if ((e.target as HTMLElement).closest('[data-past-toggle]')) {
       pastOpen = !pastOpen;
-      localStorage.setItem(PAST_KEY, pastOpen ? '1' : '0');
+      prefs.set({ pastOpen });
       return paintSessions();
     }
     // #gui-session-hide: the row's remove control, Undo and Restore, and the "Show removed (N)" toggle
@@ -5964,6 +6336,8 @@ function wire(): void {
       settings.escape(); // #gui-local-model: an open form (or the turn-off confirm) closes first, then the sheet
     } else if (e.key === 'Escape' && modsPanel.isOpen()) {
       modsPanel.close();
+    } else if (e.key === 'Escape' && !e.repeat && !editableFocus() && $('palette').hidden && roomPanel.escape()) {
+      e.preventDefault();
     } else if (e.key === 'Escape' && !editableFocus() && $('palette').hidden && loopsView.escape()) {
       e.preventDefault(); // #gui-loops: an unfolded trust card folds first, then the Loops leaf folds to its edge tab
     } else if (e.key === 'Escape' && !editableFocus() && !cardHasFocus(document) && $('palette').hidden && !e.repeat && boardDock.escape(e)) {
@@ -6027,9 +6401,16 @@ export function devRulesState(kind: string): void {
 export function main(raw?: string): void {
   const take = (globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
   const frag = parseLaunchFragment(raw ?? (take ? take() : ''));
-  layout = parseLayout(localStorage.getItem(LAYOUT_KEY) ?? '') ?? layout; // S5.2: the saved Layout (read at start, not at import)
-  theme = parseTheme(stored(THEME_KEY)); // #gui-settings: the theme and motion choices, per browser
-  motion = parseMotion(stored(MOTION_KEY));
+  // #gui-prefs: the first frame comes from the same-origin cache (read at start, not at import), else the OS colour
+  // scheme; the kernel's values replace it in attach, before the held shell is shown (static/boot.js data-boot)
+  prefs.reload();
+  pullPrefs();
+  prefs.subscribe((keys, source) => void (source === 'kernel' && kernelPrefs(keys)));
+  // the look hint of this launch keeps the first frames' ground until the auth result is applied (releaseBoot)
+  firstFrameLook = frag?.look ?? null;
+  // counted from page start, not from here: boot.js started its 800 ms release at page start, and the hint must be
+  // gone before the shell can be shown by that timer (Aegis look-hint review)
+  if (firstFrameLook !== null) setTimeout(dropFirstFrameLook, Math.max(0, FIRST_FRAME_LOOK_MS - performance.now()));
   applyLook();
   applyLayout();
   wire();

@@ -306,6 +306,16 @@ export const SESSION_HIDE_REFUSAL_REASONS = ['live'] as const;
  *   - `unavailable`: UNSUPPORTED on request.session.reset{via:'rewind'} where the kernel does not serve the rewind.
  */
 export const REVIEW_RESET_REFUSAL_REASONS = ['changed-since-shown', 'seed-changed', 'unavailable'] as const;
+/**
+ * 8.3:linked-sessions (#repo-room, spec §3.10): what a lease or a room call is refused with.
+ *   - `leased`: a kernel git verb on a lane whose enforced `git` lease another session holds (the line names the holder).
+ *   - `lease-conflict`: gnomon_lease on a target an exclusive lease of the same lane covers (lease.refused{why:'conflict'}).
+ *   - `lease-cap`: the participant's or the room's lease cap, or the room's participant cap (nothing is evicted).
+ *   - `lease-cooldown`: the holder's lease made another session wait, so it cannot renew or retake that target yet.
+ *   - `bad-target`: a target that is not a repo-relative path or a resource name, a ttl outside its bounds, or
+ *     request.lease.enforce on a lease nothing in the kernel reads (an unknown resource).
+ */
+export const LEASE_REFUSAL_REASONS = ['leased', 'lease-conflict', 'lease-cap', 'lease-cooldown', 'bad-target'] as const;
 /** Additive: a client renders an unknown reason opaquely. */
 export const REFUSAL_REASONS = [
   ...VOICE_REFUSAL_REASONS,
@@ -321,6 +331,7 @@ export const REFUSAL_REASONS = [
   ...RULES_VIEW_REFUSAL_REASONS,
   ...SESSION_HIDE_REFUSAL_REASONS,
   ...REVIEW_RESET_REFUSAL_REASONS,
+  ...LEASE_REFUSAL_REASONS,
 ] as readonly string[];
 
 /** Which gate (and code) each reserved P8-D86–D88 reason rides on (§4.11). */

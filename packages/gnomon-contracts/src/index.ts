@@ -47,3 +47,5 @@ export * from './secret-rules.js';
 export * from './content-palette.js';
 export * from './dim.js';
 export * from './taint-consequence.js';
+export * from './room.js';
+export * from './prefs.js';

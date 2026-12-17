@@ -276,7 +276,9 @@ foundations:
     # A strict 2px grid: every padding, margin, gap and inset is an even number of pixels. Odd values (1, 3, 5, 7, 9, 11)
     # and rem fractions move to the nearest even step. Fixed layout dimensions are listed apart.
     scale: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36]
-    layout: [48, 64, 76, 110, 140]   # workshop column 76, voice-settings indent 110, pile tail 140, hash gutter 64, mode-menu 48
+    layout: [48, 64, 76, 110, 140, 372]   # workshop column 76, voice-settings indent 110, pile tail 140, hash gutter 64, mode-menu 48, room-leaf column 372
+    room-leaf:
+      column: 372   # --rp-col: the room leaf's left column (sessions, then leases) and the enforce sheet's left edge (luna-room-ui.md 2d)
     roles:
       row-gap: 6          # chips, keys and rows inside a group
       control-pad-x: 10

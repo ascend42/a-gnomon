@@ -29,6 +29,7 @@ import {
   KIT_ID,
   OPEN_USERLAND_NAMESPACES,
   VERBS,
+  VOICE_LIABILITY_ACK_HASH,
   authTokenMessage,
   canonicalJson,
   hex,
@@ -69,6 +70,7 @@ import {
   connectGnomon,
   createKernelDispatcher,
   listenSocket,
+  signAuth,
   type DeviceCredential,
   type GnomonSession,
   type RpcResponseFrame,
@@ -814,10 +816,12 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         if (cls === 'human' && kind === 'request.session.model') {
           // 8.0:model-switch: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.session.outside' || kind === 'request.session.reset' || kind === 'request.session.back' || kind === 'request.mcp.outside' || kind === 'request.presence.mode' || kind === 'request.file.marks' || kind === 'request.file.review' || kind === 'request.paradigm.review')) {
+        } else if (cls === 'human' && (kind === 'request.offer.decide' || kind === 'request.offer.mute' || kind === 'request.session.rename' || kind === 'request.session.hide' || kind === 'request.lease.release' || kind === 'request.lease.enforce' || kind === 'request.voice.liability.ack' || kind === 'request.session.outside' || kind === 'request.session.reset' || kind === 'request.session.back' || kind === 'request.mcp.outside' || kind === 'request.presence.mode' || kind === 'request.file.marks' || kind === 'request.file.review' || kind === 'request.paradigm.review')) {
           // 8.2.4 (#file-review): the marks list and the two review confirms are served for the human's own device too
           // 8.2:click (#click-approvals): request.presence.mode is served for the human too
           // TD-2026-10-20-812 (Aegis D1) / 8.0:session-rename / 8.2:session-hide: served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
+          // 8.3:linked-sessions: request.voice.liability.ack (a consent record) is served for the human's own device too
+          // 8.3:linked-sessions slice 12 (#repo-room): request.lease.release and request.lease.enforce are served for the human's own device too
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
           // 8.0:loops (#loop-registry, #loop-runner): served for the human's own device; a bad payload is BAD_REQUEST and appends nothing
@@ -841,6 +845,8 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
           expect(e, kind).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
           expect((await s.conn.call('log.append', { kind })) as { error: { data: { data: Res } } }).toMatchObject({ error: { data: { data: { needs: 'first-party human-class connection' } } } });
         } else if (cls === 'voice' && kind === 'request.voice.arm') expect(e, kind).toMatchObject({ c: 'ENGINE', reason: 'not-implemented', milestone: 'voice V7' });
+        // (8.3:linked-sessions: voice.liability.ack, the one kernel-owned kind in the voice namespace, is kernel-owned for the
+        // voice principal too: dispatch applies ownership before the voice port's own append list)
         else expect(e, `${cls} ${kind}`).toMatchObject({ code: -32002, c: 'FORBIDDEN', reason: 'kernel-owned' });
       }
       await s.conn.close();
@@ -1022,6 +1028,86 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
     await d2.log.append({ kind: 'session.open', principal: K, session: mine, payload: { hsid: mine, by: human, cwd: '/tmp/x', backend: 'claude-code' } });
     await settle();
     expect((ok(await h2.conn.call('status')) as { sessionsHidden?: unknown }).sessionsHidden).toEqual([]);
+  }, 60_000);
+
+  it('8.3:linked-sessions through the whole daemon: request.config.prefs writes this device\'s kernel-signed config.prefs row and the auth result carries it back; request.voice.liability.ack writes the consent row and status.voice.liabilityAck shows it; both survive a kernel restart; agent, mod and voice never', async () => {
+    const r = await rig();
+    const K = r.d.kernelPrincipal;
+    const cred = r.creds.get('human')!;
+    const FEATURES = ['journal.cursor', 'session.resume', 'prefs'];
+    const asHuman = async (d: DaemonHandle, features?: string[]): Promise<{ s: GnomonSession; auth: Res }> => {
+      // connectGnomon keeps only principal and connId of the auth result, so the auth frame is sent by hand here
+      const c = await RpcConnection.open(d.pidfile.socketPath);
+      cleanups.push(() => c.close());
+      const hello = ok(await c.call('hello', { clientApis: ['gnomon-rpc:v1'], features: features ?? FEATURES, clientNonce: TEST_CLIENT_NONCE, client: CLIENT })) as unknown as HelloResult;
+      const auth = ok(await c.call('auth', { principal: cred.principalId, deviceId: cred.deviceId, sig: signAuth(cred, hello, d.pidfile.socketPath) }));
+      return { s: { conn: c, hello } as unknown as GnomonSession, auth };
+    };
+    const before = r.d.log.head().seq;
+    const write = { kind: 'request.config.prefs', payload: { base: 0, set: { theme: 'night' } } };
+    const ack = { kind: 'request.voice.liability.ack', payload: { textHash: VOICE_LIABILITY_ACK_HASH } };
+    for (const cls of ['agent', 'mod', 'voice'] as const) {
+      const s = await asDevice(r, cls);
+      expect(errOf(await s.conn.call('log.append', write)), cls).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
+      expect(errOf(await s.conn.call('log.append', ack)), cls).toMatchObject({ c: 'FORBIDDEN', reason: 'kernel-owned' });
+      await s.conn.close();
+    }
+    const h = await asHuman(r.d);
+    expect(h.s.hello.features).toEqual(FEATURES);
+    expect(h.auth.prefs).toEqual({ rev: 0, values: {} });
+    const hc = h.s.conn;
+    expect(errOf(await hc.call('log.append', { kind: 'request.config.prefs', payload: { base: 0, set: { theme: 'sepia' } } }))).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+    expect(errOf(await hc.call('log.append', { kind: 'request.config.prefs', payload: { base: 4, set: { theme: 'night' } } }))).toMatchObject({ c: 'BAD_REQUEST', reason: 'stale-base' });
+    expect(errOf(await hc.call('log.append', { kind: 'request.voice.liability.ack', payload: { textHash: SHA } }))).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
+    await settle();
+    expect(rows(r.home).slice(before).every((x) => x.kind.startsWith('socket.'))).toBe(true);
+    expect((ok(await hc.call('status')) as { voice?: Res }).voice).not.toHaveProperty('liabilityAck');
+
+    // a read-token follower of config.prefs rows: `prefs` is redacted, who wrote which rev stays visible
+    const tok = await asToken(r, mintReadToken(r.home, r.root, { principalId: `p:${r.root.ns}/console`, ttlMs: 60_000 }).token);
+    const followed: Array<{ row?: LogView }> = [];
+    tok.conn.onNotification((_m, p) => followed.push(p as { row?: LogView }));
+    ok(await tok.conn.call('log.read', { follow: true, kinds: ['config.prefs'], since: { logId: r.d.log.logId, seq: r.d.log.head().seq } }));
+
+    expect(ok(await hc.call('log.append', write))).toEqual({ rev: 1, values: { theme: 'night' }, changed: true });
+    for (let i = 0; i < 100 && !followed.some((f) => f.row); i++) await sleep(20);
+    const tokRow = followed.find((f) => f.row)!.row as { view: string; event: EventV1 };
+    expect(tokRow.view).toBe('full');
+    expect(tokRow.event).toMatchObject({ kind: 'config.prefs', principal: K, deviceId: cred.deviceId });
+    expect(tokRow.event.payload).toEqual({ principal: cred.principalId, deviceId: cred.deviceId, connId: tokRow.event.connId, rev: 1, prefs: { redacted: true } });
+    expect(JSON.stringify(followed)).not.toContain('night');
+    const tokPage = ok(await tok.conn.call('log.read', { kinds: ['config.prefs'], limit: 100 })) as { rows: Array<{ event?: EventV1 }> };
+    expect(tokPage.rows.map((v) => v.event?.payload)).toEqual([{ principal: cred.principalId, deviceId: cred.deviceId, connId: tokRow.event.connId, rev: 1, prefs: { redacted: true } }]);
+    await tok.conn.close();
+    const acked = ok(await hc.call('log.append', ack)) as { at: string; changed: boolean };
+    expect(acked.changed).toBe(true);
+    expect(ok(await hc.call('log.append', ack))).toEqual({ at: acked.at, changed: false });
+    await settle();
+    const mine = (ok(await hc.call('status')) as { connId: string }).connId;
+    const wrote = rows(r.home).slice(before).filter((x) => !x.kind.startsWith('socket.'));
+    expect(wrote.map((x) => [x.kind, x.env.payload])).toEqual([
+      ['config.prefs', { principal: cred.principalId, deviceId: cred.deviceId, connId: mine, rev: 1, prefs: { theme: 'night' } }],
+      ['request.voice.liability.ack', { textHash: VOICE_LIABILITY_ACK_HASH }],
+      ['voice.liability.ack', { principal: cred.principalId, textHash: VOICE_LIABILITY_ACK_HASH, at: acked.at }],
+    ]);
+    for (const x of wrote) expect(JSON.parse(x.raw) as Res, x.kind).toMatchObject({ principal: K, keyId: r.kernel.keyId, connId: mine }); // kernel-signed, stamped with the asking connection
+    expect(JSON.parse(wrote[0]!.raw) as Res).toMatchObject({ deviceId: cred.deviceId });
+    expect((ok(await hc.call('status')) as { voice?: Res }).voice).toMatchObject({ liabilityAck: { at: acked.at } });
+    // the acknowledgement is the human's own: an agent's status.voice is absent, the voice principal's carries none
+    const v = await asDevice(r, 'voice');
+    expect((ok(await v.conn.call('status')) as { voice?: Res }).voice).not.toHaveProperty('liabilityAck');
+    // a second connection of the same device gets the change in its auth result; one that did not offer the feature gets none
+    expect((await asHuman(r.d)).auth.prefs).toEqual({ rev: 1, values: { theme: 'night' } });
+    expect(Object.keys((await asHuman(r.d, ['journal.cursor'])).auth).sort()).toEqual(['connId', 'principal']);
+
+    await hc.close();
+    await r.d.shutdown('signal');
+    const d2 = await startDaemon({ home: r.home, idleMs: 60_000, kernelSigner: r.kernel, rootAuthority: r.root, clock: () => r.now.t });
+    cleanups.push(() => d2.shutdown('signal'));
+    const h2 = await asHuman(d2);
+    expect(h2.auth.prefs).toEqual({ rev: 1, values: { theme: 'night' } }); // the boot replay
+    expect((ok(await h2.s.conn.call('status')) as { voice?: Res }).voice).toMatchObject({ liabilityAck: { at: acked.at } });
+    expect(ok(await h2.s.conn.call('log.append', { kind: 'request.config.prefs', payload: { base: 1, set: { theme: null, motion: 'reduced' } } }))).toEqual({ rev: 2, values: { motion: 'reduced' }, changed: true });
   }, 60_000);
 
   it('TD-2026-10-23-939 follow-up request.rules.revoke: the human (gui or device) revokes an always rule with no presence (kernel-signed approval.rule.revoked); agent, mod and voice never; an unknown rule is NOT_FOUND', async () => {

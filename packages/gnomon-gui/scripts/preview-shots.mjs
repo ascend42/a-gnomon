@@ -6,7 +6,8 @@
 // It uses Playwright or Puppeteer when one is ALREADY installed in this repo's node_modules (none is added as a
 // dependency). With neither, it says so and skips, unless --chrome is given: then it drives an installed Chrome in real
 // time over the DevTools protocol (no package needed; default path is the macOS app), waiting for each fixture to say
-// it is ready. `--only <fixture>` shoots one fixture. Files are <fixture>-<theme>.png.
+// it is ready. `--only <fixture>` shoots one fixture. Files are <fixture>-<theme>.png. `--size <W>x<H>` shoots at
+// another window size (files are then <fixture>-<theme>-<W>.png).
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -17,8 +18,8 @@ import { fixtureUrl, startPreview, THEMES } from './preview.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(ROOT, '..', '..');
-const W = 1440;
-const H = 900;
+let W = 1440;
+let H = 900;
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 /** Playwright or Puppeteer, if one resolves from the package or the repo root; null otherwise. */
@@ -140,9 +141,12 @@ async function shootWithChrome(bin, jobs) {
 const args = process.argv.slice(2);
 const ci = args.indexOf('--chrome');
 const chrome = ci >= 0 ? (args[ci + 1] && !args[ci + 1].startsWith('--') ? args[ci + 1] : MAC_CHROME) : null;
+const zi = args.indexOf('--size');
+const size = zi >= 0 ? /^(\d{3,4})x(\d{3,4})$/.exec(args[zi + 1] ?? '') : null;
+if (size) [W, H] = [Number(size[1]), Number(size[2])];
 const oi = args.indexOf('--only');
 const only = oi >= 0 ? args[oi + 1] : null;
-const out = args.find((a, i) => !a.startsWith('--') && !(ci >= 0 && i === ci + 1) && !(oi >= 0 && i === oi + 1));
+const out = args.find((a, i) => !a.startsWith('--') && !(ci >= 0 && i === ci + 1) && !(oi >= 0 && i === oi + 1) && !(zi >= 0 && i === zi + 1));
 if (!out) {
   process.stderr.write('✕ usage: preview-shots.mjs <out-dir> [--chrome [path]]\n');
   process.exit(2);
@@ -155,7 +159,7 @@ if (!driver && !chrome) {
 mkdirSync(out, { recursive: true });
 const p = await startPreview({ port: 0 });
 try {
-  const jobs = p.list.filter((f) => !only || f.name === only).flatMap((f) => THEMES.map((t) => ({ url: fixtureUrl(p.url, f.name, t, 'off'), file: path.resolve(out, `${f.name}-${t}.png`) })));
+  const jobs = p.list.filter((f) => !only || f.name === only).flatMap((f) => THEMES.map((t) => ({ url: fixtureUrl(p.url, f.name, t, 'off'), file: path.resolve(out, `${f.name}-${t}${size ? `-${W}` : ''}.png`) })));
   if (driver) await shootWithDriver(driver, jobs);
   else await shootWithChrome(chrome, jobs);
 } finally {

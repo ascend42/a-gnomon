@@ -135,6 +135,22 @@ components:
       (from the M1.5 SessionPolicy + session-denies registry; T-008 git
       denies: .git pointer file, config.worktree, modules/**/{hooks,config,
       info}; launchers open/osascript/lsregister/launchctl by realpath),
+      #messaging-closure platform half (linked sessions phase 0,
+      T-2026-12-15-002, G-MSG-03; profile v17): messagingSocketDenySbpl()
+      renders three lines on EVERY session profile (un-guarded, guarded and
+      mod-mcp), always, not as a policy deny class: deny network-bind (local
+      unix-socket), deny network-outbound (remote unix-socket) and deny
+      file-write*, each on the regex `/[Cc][Cc]-[Ss][Oo][Cc][Kk][Ss](/|$)`,
+      so no unix socket is bound or connected and no file is written,
+      created, renamed or linked on any path with a `cc-socks` component
+      (MESSAGING_SOCKET_DIR, Claude Code's cross-session inbox dir, measured
+      at /tmp/cc-socks by probe p-cross-session): any depth, any letter
+      case, and through a symlink (SBPL matches the resolved path). The
+      lines follow every allow (the guarded kernel-socket and allowUnix
+      allows; in the mod-mcp profile the agent-socket allows) and sit right
+      before the helper denies. Unix sockets elsewhere in the session's
+      TMPDIR and roots are unchanged (test/session-sandbox.test.ts G-MSG-03).
+      win32: not realised (no socket rule in platform/win32/session-sandbox.ts),
       SLICE 2 (T-2026-10-18-010): the WHOLE Gnomon home is read-denied
       (keys/ incl. the device key, kernel.db*, log/** segments, every other
       session dir, the pin); policy.ts homeReadable carves back only the

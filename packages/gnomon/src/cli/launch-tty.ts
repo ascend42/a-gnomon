@@ -331,7 +331,8 @@ export async function serveWrapperChannel(k: InProcessKernel, io: LaunchTtyIo, o
       // the kernel may have begun stopping while the token was minted: never hand out a grant then
       if (stopping) return;
       // the grant's own fields only: the url is rebuilt by the wrapper (it never needs a second copy of the token)
-      channelLine(io.stdout, { t: 'launch', port: g.port, launchToken: g.launchToken, kernelPublicKey: g.kernelPublicKey, bundleHash: g.bundleHash, expiresAt: g.expiresAt });
+      // `look` (day | night, optional) is the first frame's display hint; an older wrapper reads by key and ignores it
+      channelLine(io.stdout, { t: 'launch', port: g.port, launchToken: g.launchToken, kernelPublicKey: g.kernelPublicKey, bundleHash: g.bundleHash, expiresAt: g.expiresAt, ...(g.look === 'day' ? { look: 'day' } : g.look === 'night' ? { look: 'night' } : {}) });
     } catch (e) {
       if (isLifecycleRefusal(e) && e.reason === 'web-launch-capped') {
         channelLine(io.stdout, { t: 'launch-failed', message: e.message.replace(/^gnomond: /, '') });

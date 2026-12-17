@@ -737,7 +737,7 @@ export async function edit(a: Record<string, unknown>, ctx: ToolContext): Promis
       const i = at[0]!;
       const n = (t: string): number => t.split('\n').length;
       return { text: text.slice(0, i) + next + text.slice(i + old.length), result: { content: `edited ${shown}: replaced 1 occurrence at line ${lineAt(i)} (${n(old)} line${n(old) === 1 ? '' : 's'} → ${n(next)})`, isError: false } };
-    });
+    }, path.resolve(ctx.cwd, raw));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${shown} does not exist; use write_file to create it`);
     throw err;

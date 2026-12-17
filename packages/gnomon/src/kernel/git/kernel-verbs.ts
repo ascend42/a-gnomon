@@ -175,6 +175,11 @@ export interface GitVerbsOptions {
   alwaysRule?: (repoKey: string, tool: string, inputHash: string, toolInput?: unknown, ctx?: { prefixRules: boolean; roots: readonly string[]; tainted?: boolean }) => { ruleId: string } | null;
   gnomonHome: string;
   userHome: () => string;
+  /**
+   * #repo-room (spec §3.10, G-ROOM-08): another session holds an enforced `git` lease on this session's lane. Returns
+   * the kernel line that names the holder, or null. Asked once before a verb runs; a line refuses the verb `leased`.
+   */
+  leased?: (hsid: string) => string | null;
   /** TEST SEAMS: the runner, git and gh paths, the env the scrubbed env reads */
   exec?: Exec;
   git?: () => string | null;
@@ -369,6 +374,14 @@ export class GitVerbs {
     const reqHash = inputHash({ verb, root, args: a ?? args ?? null });
     await this.#row(s, verb, 'requested', reqHash);
     if (this.#cancelled(s)) return this.#cancel(s, verb, reqHash);
+    // #repo-room: a foreign enforced `git` lease on the lane refuses the verb before anything runs (no card is raised)
+    let leased: string | null = null;
+    try {
+      leased = this.#o.leased?.(s.hsid) ?? null;
+    } catch {
+      leased = null; // a room that cannot be read refuses nothing
+    }
+    if (leased !== null) return this.#refuse(s, verb, reqHash, 'leased', leased);
     try {
       switch (verb) {
         case 'git.init':

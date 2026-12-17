@@ -117,7 +117,7 @@ out({ type: 'system', subtype: 'hook_started', hook: 'x', futureField: { a: 1 } 
 // 8.0:model-switch: the model that runs (init + every assistant message.model); --model / set_model move it
 const modelId = (m) => (m === undefined || m === 'default' ? 'fake-model' : m.startsWith('claude-') ? m.replace('[1m]', '') : `claude-${m.replace('[1m]', '')}-9`);
 let currentModel = modelId(args.indexOf('--model') >= 0 ? args[args.indexOf('--model') + 1] : undefined);
-out({ type: 'system', subtype: 'init', session_id: session, model: currentModel, apiKeySource: 'apiKeySource' in mode ? mode.apiKeySource : 'none', tools: ['Bash'], brandNewField: true });
+out({ type: 'system', subtype: 'init', session_id: session, model: currentModel, apiKeySource: 'apiKeySource' in mode ? mode.apiKeySource : 'none', ...(mode.initTools === null ? {} : { tools: mode.initTools ?? ['Bash'] }), brandNewField: true });
 for (const l of mode.extraLines ?? []) out(l);
 if (mode.bigLine) out({ type: 'assistant', message: { id: 'big', content: [{ type: 'text', text: 'x'.repeat(mode.bigLine) }] } });
 let n = 0;
