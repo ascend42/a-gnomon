@@ -121,3 +121,127 @@ Then: "Enforcing denies their edits there, with no approval card, and holds appr
 1. May the unlinked handoff card carry "Allow and link" (phase 2)? Recommend yes, only when every condition holds.
 2. Do your own notes to the room ship in phase 2? Recommend yes; they never start a turn.
 3. New: should an enforced lease near its end warn you ("ends in 2m") so you can enforce again? Recommend a notice only, no card.
+
+## Revision 4 (proposed, 2026-12-21): answers to Mika's D1 to D6 and the lease-ending notice
+
+Status: **proposed**. The founder has not seen it. Revision 3 above stands unchanged until he has. Held to Mika's final review of slice 15 (commit 5df94273) and the built code. "Mine" is a design call inside the rulings; "founder" changes what the human can do or where.
+
+| # | Decision | Whose |
+|---|---|---|
+| D1 | The difference is right. An unnamed session's roster row also quotes the rail's title. | mine (Aegis reads the build) |
+| D2 | "Hidden" means a session you took out of the sidebar. The row says so. | mine |
+| D2 key | `show again` on the hidden row. | **founder** |
+| D3 | Leases keep their place. A foot key in the left column takes you to them. | mine |
+| D4 | It is a system rule: `hung-sheet-is-tied-to-its-row`. | mine to word, Mika codifies |
+| D5 | Under 600px the sub-line keeps only what the segment key doesn't say. | mine |
+| D6 | Not safe as built. Wider gap, and `release` takes no press for half a second after the list changes. | mine |
+| Notice | One ⊙ line, five minutes before the end, composed by the page. | mine (the founder ruled notice only) |
+
+### D1. The name in the room and the title in the rail
+
+- **Decision.** Keep both. A kernel sentence never uses a derived title (2e, Aegis block 5), and the rail keeps the title because it is what you recognise. What is missing is the tie, for a session you have not named.
+- **Why.** "session PDA5" and "Fix rounding in the tot…" share nothing a reader can match. A session with a human name needs no tie: both places show that name.
+- **Build.** In `rosterRow` (core/room-panel.ts), when the session has no human name and has a first message, add one quoted region under line 1, before the status: lead `the rail lists it as`, text the rail's title (`sessionTitle`, as cut for the rail). It is a `.say` region like the status: dashed rule, nothing in it presses. `SessionFacts` gains `railTitle: string | null`. Nothing else changes: notices, the alone line, the enforce sheet and every key name keep "session PDA5".
+- A session with no first message already reads "billing · PDA5" in the rail, so it gets no extra line.
+
+### D2. What "hidden" means
+
+- **Decision.** Hidden means one thing: a session you took out of the sidebar (Remove, or Stop and remove). The kernel lists it at `lane-leases` for you and counts it in `hidden.n`, at read time (wiring plan, slice 12; `kernel/room/service.ts` `#viewOf`). Nothing else hides a session today: "sensitive" (R7) has no source in the kernel. A session whose flag the kernel cannot read is also listed this way, so it shows less, not more.
+- **Why.** The preview fixture misled the review: its hidden participant is not one of the fixture's removed sessions, which the kernel cannot produce.
+- **Build, mine.**
+  1. The hidden row gains a second quiet line under "1 hidden session · holds git": `you took it out of the sidebar · it shows its lane and leases only` ("them", "their lanes" for more than one). When the page does not hold the session as removed (`store.isHidden` is false), the line is `the kernel lists it as hidden · it shows its lane and leases only`.
+  2. Fix the fixture: add the `rooms` fixture's hidden participant (`room billing-hidden`) to `REMOVED_HSIDS` in `preview/fixtures.ts`.
+- **Build, needs the founder: the `show again` key.** Recommend yes. It is the sidebar's existing Restore, at the place where you learn a hidden session is in your way ("a hidden session holds git until 14:24"). It needs him because section 7.6 lists the verbs the room carries and this adds one.
+  - A quiet key at the right end of the hidden row, drawn only when the page holds every hidden session of that lane as removed. Words: `show again`; for more than one, `show 2 again`. Name: "Show the hidden session again" / "Show the 2 hidden sessions again".
+  - One trusted press calls the existing `restoreSession` for each. The kernel re-joins them at `full`, so they become roster rows. Focus goes to the first new row's `talk` key. The live line says "1 session is shown again. It is back in the sidebar."
+  - No new kernel request. If he says no: build 1 and 2 only, and the second line ends `· Restore it under Removed in the sidebar`.
+
+### D3. Leases below the fold in a big room
+
+- **Decision.** Keep the order (sessions, then leases). Do not fold roster rows: the roster is where you read each session's status. Give leases their own way up.
+- **Why.** The order follows how you read a room (who is here, then what they hold), and the sub-line already says "4 leases, 1 enforced". What a big room loses is the reach.
+- **Build.** Two columns only (leaf 600px or wider), and only when there is at least one lease and the Leases heading is below the left column's visible foot: a foot key pinned to the bottom of `.lcol`.
+  - Shape: the column's full width, 28px (`--key-h`), a 1px `--rule` line above it, the column's ground behind it, text left-aligned at the column's inset. Not a floating chip.
+  - Words: `Leases 4 · 1 enforced ▾` (the `· n enforced` part only when there is one). Name: "Go to the leases".
+  - Press: scroll `.lcol` so the Leases heading is at its top, and focus the heading (`.rp-h-leases` already takes focus).
+  - It leaves when the heading is in view. In the DOM it sits between the roster and the leases, so Tab reaches it after the last roster key.
+
+### D4. The sheet's tab
+
+- **Decision.** It is a system rule. Two sheets now hang from a row (the session sheet, the enforce sheet) and tie to it the same way.
+- **In this record (2h, added to "opens a 420px sheet hung from its lease row"):** "The sheet's tab sits level with its row and is exactly as tall as the row. The row carries a 2px ink bar on its left edge and the fold tint while its sheet is open. Under 600px the sheet docks at the leaf's foot with no tab; the row keeps its bar."
+- **For Mika to codify (I have not edited either file):**
+  - `design-system.yaml`, under `rules:`:
+    ```yaml
+    - id: hung-sheet-is-tied-to-its-row
+      status: proposed
+      rule: "A sheet hung from a row carries a 2px --key-edge tab on the edge that faces the row, level with the row's top and exactly the row's height, and the row is marked while the sheet is open: a 2px --key-edge bar on its leading edge, or its own pressed key with one 1px --key-edge hairline to the sheet when the row sits in another zone. The tab follows the row as it scrolls and hides when the row is out of view. A sheet docked at a leaf's foot has no tab; its row keeps the bar."
+      from: { record: ".paradigm/research/gnomon-coworking/luna-room-ui.md revision 4 D4", date: 2026-12-21, by: luna, decided_by: none, extends: "components.session-options.device" }
+    ```
+  - `DESIGN.md`, in the sessions paragraph, after "tie the sheet to its row; the row keeps its own fill.": "The room's enforce sheet ties to its lease row the same way: the tab level with the row and as tall as it, and a 2px ink bar on the row."
+- **Build.** No build change (B2 already does this).
+- Note for Mika: the room leaf has only its column token in `design-system.yaml` (`space.room-leaf.column`); it has no component entry yet.
+
+### D5. The sub-line under 600px
+
+- **Decision.** Under 600px the segment key already says "sessions 4 · leases 4 · notices 9", so the sub-line drops the session and lease counts and the lane count (the lane headings show it). It keeps, in this order: enforced, tainted, hidden, the kernel restart.
+- **Why.** At 423px the full line wraps to two or three lines that mostly repeat the key under it.
+- **Build.** `leafHead` returns a second string, `subNarrow`; the DOM writes both and the 600px container query shows one (the other is `display: none`, so it is read once).
+  - Words, joined by " · ", each only when not zero: `1 lease enforced` (`2 leases enforced`), `1 session tainted`, `1 hidden`, `the kernel restarted at 14:01`.
+  - With none of them there is no text line: the segment key stands alone.
+  - Unchanged at every width, never shortened, wrapping in full: the link-down line, "opening the room…", and the alone line.
+
+### D6. `enforce` beside `release`
+
+- **Decision.** The targets pass (39 by 28px or more) but the pair is not safe as built. `enforce` opens a sheet you can cancel; `release` acts at once and cannot be taken back. Two real slips: pressing `release` when you meant `enforce`, and a second press landing on the next row's `release` when the released row leaves and the rows move up under the pointer (a double click, or a held Enter).
+- **Why not a confirm or an undo.** Release is one press by ruling, and an undo would lie: the kernel has released it and told the holder.
+- **Build.**
+  1. `.rp-leaf .lease .ks`: gap 6px to 16px. `release` stays last, so it is in the same place on every row.
+  2. When a paint draws a different list of lease ids, or the same ids in a different order, than the paint before, every `release` key takes no press for 500ms and shows it: `aria-disabled` and the quiet ink, as the step-2 Enforce key does (`ENFORCE_ARM_MS`; the session sheet's Stop keys follow the same rule). A status read that changes no row arms nothing.
+  3. The second press of a double click on `release` is ignored (`event.detail > 1`).
+- It is still one press. Nothing is added to the row.
+
+### The lease-ending notice (section 8, question 3; the founder ruled notice only)
+
+- **What the kernel allows.** A path lease in the enforced state was enforced by the human; no agent act can produce one (G-ROOM-13). Its end is the one you saw: the holder's renew changes nothing and writes no row (`leases.ts:523`), and it cannot be enforced a second time (`fold.ts:277`). So there is no "enforce again" before the end. What you can do is enforce the next lease the holder takes.
+- **The sentence**, one ⊙ line (a fact: nothing collided, and it is not your action):
+
+  ⊙ "billing-ui’s lease on “src/totals/”, which you enforced, ends at 14:45 and can’t be extended. After that, other sessions’ edits there go ahead until a new lease is taken and you enforce it."
+
+  Parts: the holder's said name (the human's name, "session 4f2a", or "a hidden session"), the path as a quoted part, fixed words, the kernel's `expiresAt` as a clock time. No status, no note, no agent text outside the quoted path. Screen-reader lead "Gnomon: ", as for every ⊙.
+- **When.** Five minutes before the end (`LEASE_ENDING_LEAD_MS = 300000`). Five is the shortest path lease, and two minutes is too short to get a session to take a new one. Its time column shows the moment it became true (the end less five minutes), so it reads the same after a reload.
+- **Which leases.** Path leases in the enforced state only. Never a shared resource "in force": you did not enforce it.
+- **Once.** One line per lease, in time order among the other notices. Skip it when the page holds that lease's `lease.enforced` row and the row's time is inside the last five minutes: "You enforced … until 14:45" just said it.
+- **Released, renewed, enforced again, expired.**
+  - Released before the end (by you, or the holder left): the line is removed; the kernel's release notice follows.
+  - Renewed: cannot change an enforced lease, so nothing happens.
+  - Enforced again: cannot happen to the same lease. A new lease has a new id and gets its own line in its turn.
+  - Expired: the line is removed; "billing-ui’s lease on “src/totals/” expired" follows from the kernel's row.
+- **Counts.** Out of every attention count: it does not enter `RoomState.conflict`, the group header, the rail's room key or the staple. No toast, no card. It is counted in "notices n" (the heading and the segment key), which count lines, not attention. The consequence to know: with the leaf folded, nothing tells you a lease is about to end.
+- **No kernel row.** The page composes it from what it holds: `status.rooms[].leases[]` (`target`, `state`, `expiresAt`, `holder`) and the clock.
+  - `noticeLines` takes `now` and derives the line; it is never stored in `RoomState.notices`, so it does not use up the 20 kept rows and needs no clean-up.
+  - While the leaf is open, one timer runs to the next moment a line is due and repaints the leaf; it is cleared on fold. Without it the line would wait for the next status read.
+  - When a line first appears with the leaf open, the live region says once per lease: "The enforced lease on a folder held by billing-ui ends at 14:45." (kernel words only, no path, as `releasedLine`).
+- **Limit.** "which you enforced" follows the row's own "enforced by you": status does not say which of your devices enforced it.
+
+### Build items from revision 4, smallest first
+
+1. D2: add the hidden participant to `REMOVED_HSIDS` in the preview fixture.
+2. D6.1: the keys' gap, 6px to 16px.
+3. D6.3: ignore the second press of a double click on `release`.
+4. D2: the second line on the hidden row.
+5. D5: `subNarrow` and the container-query swap.
+6. D1: `railTitle` and the "the rail lists it as" region.
+7. D6.2: the 500ms hold on `release` after the lease list changes.
+8. D3: the foot key to the leases.
+9. The lease-ending notice: the derived line, the timer, the live line.
+10. After the founder's yes only: the `show again` key (D2).
+
+Not a build item: D4 (Mika codifies the rule).
+
+### Not verified
+
+- Nothing here was rendered; I read the code and Mika's measurements. Mika vets the built result as usual.
+- D1: whether a `.say` region under line 1 keeps the roster row readable at 372px with a taint line and a status too. One more line per unnamed session.
+- D2 key: that `restoreSession` leads the kernel to re-join the session at `full` in the same room is read from `kernel/room/service.ts` and its `.purpose`, not run.
+- Notice: that every enforced path lease in `status.rooms` was enforced by the human is read from `leases.ts:683` (G-ROOM-13), not from a field in status.
