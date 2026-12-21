@@ -1289,8 +1289,11 @@ components:
       screen says so (core/voice-ladder.ts shownRungOf): while the kernel's
       send ceiling is still word or pieces the pill reads "Dictate · Send word
       paused" (or "Pieces paused"; its accessible name and title say the same,
-      as page state), the ladder's paused row is unchecked with "paused by the
-      reload: choose it to send by word again" (PAUSED_LINE), and an attach
+      as page state; with Show only the pause leads, "Send word paused · show
+      only", so a narrow header cuts the tail), the ladder's paused row
+      (RungEntry.paused, class is-paused) is unchecked, its ring hollow with
+      pause bars, its line "paused by the reload; choose it to send by word
+      again" (PAUSED_LINE) in ink2 at weight 600, and an attach
       started without a rung choice uses the acting preset's send ceiling. The
       voice liability acknowledgement is NOT a preference: against a kernel
       with the feature the page sends request.voice.liability.ack{textHash}
@@ -1312,8 +1315,8 @@ components:
     description: >-
       The room in the app (spec §11.4.2 and §3.10 "Client API and GUI";
       8.3:linked-sessions slices 13 to 15; design
-      .paradigm/research/gnomon-coworking/luna-room-ui.md revision 3): the
-      page's room state and the session rail's LOCATION GROUPS. The page offers
+      .paradigm/research/gnomon-coworking/luna-room-ui.md revisions 3 and
+      4): the page's room state and the session rail's LOCATION GROUPS. The page offers
       the hello feature `rooms` (core/client.ts GUI_FEATURES). core/room.ts
       (pure, no DOM): RoomState holds status.rooms, each entry checked again
       with the contract's validateStatusRooms (a failing entry is dropped),
@@ -1357,21 +1360,44 @@ components:
       centre column, as Loops is, opened from a group's room key; opening it
       calls RoomState.markSeen. Left 372px: Sessions by lane (seal, the
       human's name for the session or "session 4f2a", never the derived
-      title; state; "◌ tainted: it has read outside text"; the status quoted
-      behind "it says"; model · mode · edited n files; `talk` and `open`),
+      title; state; for an unnamed session with a first message its rail
+      title quoted behind "the rail lists it as" (SessionFacts.railTitle);
+      "◌ tainted: it has read outside text"; the status quoted
+      behind "it says"; model · mode · edited n files; `talk` and `open`; a
+      lane's hidden sessions are one row whose second line says "you took it
+      out of the sidebar" when the page holds each as removed, else "the
+      kernel lists it as hidden", then "it shows its lane and leases only"),
       then Leases (staple, kind in kernel words, holder, keys; the state
       always in words; the path, an unknown resource's name and the note
       quoted behind "it asked for" / "its note"; grouped by holder past
       eight). Right: Notices, at most ROOM_NOTICES_MAX, oldest first, ⊙ a
-      fact, ● your action, ◆ a collision, composed from RoomState.notices.
-      Under 600px of leaf width one column and a segment key. The kernel
-      restart and link-down wordings, "opening the room…", "Only X is here."
+      fact, ● your action, ◆ a collision, composed from RoomState.notices,
+      plus one derived ⊙ line per enforced path lease in its last five
+      minutes (LEASE_ENDING_LEAD_MS; leasesEnding, from status.rooms leases
+      and the clock, never stored, left out when the page holds that lease's
+      lease.enforced row from inside those minutes): one timer runs while the
+      leaf is open and is cleared on fold, and a line that appears with the
+      leaf open is said once per lease in the live region.
+      Under 600px of leaf width one column and a segment key, and the
+      sub-line is one wrapping paragraph of what the key does not say
+      (leafHead subNarrow: enforced, tainted, hidden, the restart), then
+      "Only X is here."; both lines are in the DOM and the container query
+      shows one. Wide, the alone sentence follows the facts after one join
+      and ends in an ellipsis inside the leaf however long the name. At two
+      columns, while the Leases heading is below the left column's foot, a
+      foot key ("Leases 4 · 1 enforced ▾", named "Go to the leases") is
+      pinned there; it scrolls the heading to the top and focuses it. The
+      kernel restart and link-down wordings and "opening the room…" are said
+      in full at every width.
       core/room-panel.ts (pure) builds every line; ui/room-panel.ts draws it
       with text nodes only. READS: status.rooms through RoomState, the
       followed room.* and lease.* rows, the page's session names, models and
       run modes, status.voice, and the last daemon.start (GuiStore.restartAt).
       SENDS, each only on the human's own trusted press on a kernel-drawn key:
-      request.lease.release{leaseId} (one press, no confirm, no undo) and
+      request.lease.release{leaseId} (one press, no confirm, no undo; the
+      second press of a double click is ignored, and after a paint that draws
+      another list or order of lease ids every release key is aria-disabled
+      and takes no press for half a second, RELEASE_HOLD_MS) and
       request.lease.enforce{leaseId} (log.append), and `talk` = the existing
       voice attach (voice.session.start{hsid} through setVoice; a press on
       the attached session detaches). The leaseId is read from the CURRENT

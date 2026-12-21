@@ -13,7 +13,7 @@ import { crockford, sha256, sha256Tagged } from '@a-company/gnomon-contracts';
 import { describe, expect, it } from 'vitest';
 import type { MiniDoc } from '../src/core/render.js';
 import { RoomState, type RoomNotice } from '../src/core/room.js';
-import { ENFORCE_ARM_MS, enforceView, leafHead, leaseForPress, leaseGroups, leaseOutcome, leaseRequest, leaseRow, noticeLines, releasedLine, rosterLanes, SHEET_DOWN, type LeafInput, type SessionFacts } from '../src/core/room-panel.js';
+import { ENFORCE_ARM_MS, enforceView, hiddenWhy, leafHead, LEASE_ENDING_LEAD_MS, leaseForPress, leaseGroups, leaseListChanged, leaseOutcome, leaseRequest, leaseRow, leasesEnding, noticeLines, RELEASE_HOLD_MS, releasedLine, rosterLanes, SHEET_DOWN, type LeafInput, type SessionFacts } from '../src/core/room-panel.js';
 import { leaseRowEl, leasesEl, noticesEl, readoutEl, rosterEl, sayEl } from '../src/ui/room-panel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +34,7 @@ const DOCS = hs('docs');
 const API = hs('api');
 const HID = hs('hidden');
 const NAMES: Record<string, string> = { [UI]: 'billing-ui', [DOCS]: 'billing-docs', [API]: 'billing-api' };
-const facts = (hsid: string): SessionFacts => ({ name: NAMES[hsid] ?? null, model: 'claude-opus-4', mode: hsid === API ? 'manual' : 'ask', pending: hsid === UI ? 1 : 0 });
+const facts = (hsid: string): SessionFacts => ({ name: NAMES[hsid] ?? null, model: 'claude-opus-4', mode: hsid === API ? 'manual' : 'ask', pending: hsid === UI ? 1 : 0, railTitle: null });
 const part = (hsid: string, o: Record<string, unknown> = {}): Record<string, unknown> => ({ hsid, lane: MAIN, view: 'full', state: 'idle', lastActiveAt: AT, tainted: false, footprint: { n: 0, paths: [] }, leases: [], ...o });
 const lease = (name: string, holder: string, target: Record<string, string>, o: Record<string, unknown> = {}): Record<string, unknown> => ({ leaseId: leaseId(name), gen: 1, holder, lane: MAIN, target, scope: 'lane', mode: 'exclusive', state: 'advisory', stale: false, expiresAt: '2026-12-15T14:45:00.000Z', ...o });
 
@@ -166,8 +166,24 @@ describe('#gui-room leaf: the roster (design 2f) and the head (2d, 2i, 3)', () =
     const [ui, docs] = lanes[0]!.rows;
     expect(ui).toMatchObject({ name: 'billing-ui', state: 'waiting on you · 1 card', stateKind: 'need', tainted: false, status: { lead: 'it says', text: 'Rounding fixed; waiting on the tests.' }, facts: 'opus · ask · edited 3 files', talking: false, talkLabel: 'Talk to billing-ui' });
     expect(docs).toMatchObject({ name: 'billing-docs', tainted: true, status: { lead: 'it says, from a tainted session', text: HOSTILE }, state: 'idle 12m' });
-    expect(lanes[0]!.hidden).toEqual({ words: '1 hidden session · holds git', staple: 'solid' });
+    expect(lanes[0]!.hidden).toEqual({ words: '1 hidden session · holds git', why: 'the kernel lists it as hidden · it shows its lane and leases only', staple: 'solid' });
+    // D2: when the page holds every hidden session of the lane as removed, the line says who hid it
+    expect(rosterLanes(rs.rooms.get(REPO)!, input(rs, { removed: (h) => h === HID }))[0]!.hidden!.why).toBe('you took it out of the sidebar · it shows its lane and leases only');
+    expect([hiddenWhy(2, true), hiddenWhy(2, false)]).toEqual(['you took them out of the sidebar · they show their lanes and leases only', 'the kernel lists them as hidden · they show their lanes and leases only']);
     expect(lanes[1]!.rows[0]).toMatchObject({ name: 'billing-api', state: 'working · 14:00', facts: 'opus · manual · edited 1 file' });
+  });
+  it('D1: an unnamed session with a first message quotes the rail’s title under line 1; a named one, or one with no first message, does not', () => {
+    const room = rs.rooms.get(REPO)!;
+    const rail = (name: string | null, railTitle: string | null) => rosterLanes(room, input(rs, { facts: (h) => ({ ...facts(h), name, railTitle }) }))[0]!.rows[0]!;
+    const r = rail(null, HOSTILE);
+    expect(r.rail).toEqual({ lead: 'the rail lists it as', text: HOSTILE });
+    expect([r.name, r.talkLabel, r.openLabel].join(' ')).not.toContain('img'); // kernel sentences and key names keep "session XXXX"
+    expect(rail('billing-ui', HOSTILE).rail).toBeNull();
+    expect(rail(null, null).rail).toBeNull();
+    const el = rosterEl(FDOC, [{ head: ['main checkout'], rows: [r], hidden: null }], false) as unknown as FEl;
+    const say = el.all().filter((x) => x.className === 'say');
+    expect(say[0]!.text).toBe(`the rail lists it as “${HOSTILE}” `);
+    expect(el.all().filter((x) => x.tag === 'button').every((b) => !b.text.includes('img') && ![...b.attrs.values()].some((v) => v.includes('img')))).toBe(true);
   });
   it('the attached session reads talking, pressed; its key detaches', () => {
     const r = rosterLanes(rs.rooms.get(REPO)!, input(rs, { talking: UI }))[0]!.rows[0]!;
@@ -195,6 +211,19 @@ describe('#gui-room leaf: the roster (design 2f) and the head (2d, 2i, 3)', () =
     one.setStatus([{ repoId: REPO, label: 'billing', participants: [part(UI)], hidden: { n: 0 }, leases: [] }], 1);
     expect(leafHead(input(one)).alone).toBe('Only billing-ui is here.');
   });
+  it('D5: under 600px the sub-line keeps only what the segment key does not say; a state is said in full; D3: the foot key’s words', () => {
+    expect(leafHead(input(rs))).toMatchObject({ subNarrow: '2 leases enforced · 1 session tainted · 1 hidden', toLeases: 'Leases 4 · 2 enforced' });
+    expect(leafHead(input(rs, { restartAt: '2026-12-15T14:01:00.000Z' })).subNarrow).toBe('2 leases enforced · 1 session tainted · 1 hidden · the kernel restarted at 14:01');
+    const calm = billing({ docsTainted: false, leases: [lease('api routes', API, { path: 'src/routes/' }, { lane: WT })] });
+    calm.rooms.get(REPO)!.participants.splice(2, 1); // no hidden session
+    expect(leafHead(input(calm))).toMatchObject({ sub: '3 sessions · 2 lanes · 1 lease', subNarrow: '', toLeases: 'Leases 1' });
+    const one = billing({ docsTainted: false, leases: [lease('ui totals', UI, { path: 'src/totals/' }, { state: 'enforced' })] });
+    expect(leafHead(input(one)).subNarrow).toBe('1 lease enforced · 1 hidden');
+    expect(leafHead(input(billing({ leases: [] }))).toLeases).toBeNull();
+    for (const o of [{ ready: false }, { linkUp: false }]) expect(leafHead(input(rs, o)).subNarrow).toBe(leafHead(input(rs, o)).sub);
+    // both lines are written; the narrow one is one paragraph whose join is written only after a fact
+    expect(PANEL).toContain("head.subNarrow || head.alone ? el('span', { class: 'txt narrow' }, head.subNarrow, head.subNarrow && head.alone ? ' · ' : null, head.alone ? el('span', { class: 'alone' }, head.alone) : null) : null");
+  });
 });
 
 describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your action, ◆ collision', () => {
@@ -204,6 +233,7 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
     const lines = noticeLines({
       room: rs.rooms.get(REPO)!,
       facts,
+      now: NOW,
       notices: [
         n(1, 'room.joined', { hsid: DOCS, repoId: REPO, lane: MAIN, view: 'full' }),
         n(2, 'lease.taken', { leaseId: leaseId('ui totals'), gen: 1, holder: UI, repoId: REPO, lane: MAIN, target: { path: 'src/totals/' }, scope: 'lane', mode: 'exclusive', state: 'advisory', expiresAt: '2026-12-15T14:47:00.000Z' }),
@@ -231,6 +261,44 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
     expect(lines[3]!.parts).toContainEqual({ q: 'src/totals/round.ts' });
     expect(lines[5]!.parts).toEqual([ 'the main checkout', ' changed branch: ', { q: 'main' }, ' to ', { q: 'fix/rounding-once' }]);
     expect(lines[0]!.time).toBe('14:02');
+  });
+
+  describe('the lease-ending notice: derived from status and the clock, never a stored row', () => {
+    const rs = billing();
+    const room = rs.rooms.get(REPO)!;
+    const END = Date.parse('2026-12-15T14:45:00.000Z');
+    const n = (seq: number, kind: string, payload: Record<string, unknown>, at: string): RoomNotice => ({ seq, kind, at, payload });
+    const at = (now: number, notices: RoomNotice[] = []) => ({ room, facts, notices, now });
+    it('one ⊙ line, five minutes before an enforced path lease ends, timed at the moment it became true; the path quoted', () => {
+      expect(LEASE_ENDING_LEAD_MS).toBe(300000);
+      expect(noticeLines(at(END - LEASE_ENDING_LEAD_MS - 1))).toEqual([]);
+      const [line, ...rest] = noticeLines(at(END - 60000));
+      expect(rest).toEqual([]); // the git lease in force is a shared resource: the human did not enforce it
+      expect(line).toMatchObject({ mark: 'fact', time: '14:40', ending: { leaseId: leaseId('ui totals'), say: 'The enforced lease on a folder held by billing-ui ends at 14:45.' } });
+      expect(line!.parts).toEqual(['billing-ui’s lease on ', { q: 'src/totals/' }, ', which you enforced, ends at 14:45 and can’t be extended. After that, other sessions’ edits there go ahead until a new lease is taken and you enforce it.']);
+      expect(line!.ending!.say).not.toContain('src/');
+      expect(noticeLines(at(END))).toEqual([]); // expired: the line is gone; the kernel's row follows
+      expect(leafHead(input(rs, { now: END - 60000 })).counts.notices).toBe(1);
+    });
+    it('skipped when the page holds that lease’s lease.enforced row from inside the last five minutes; kept when the row is older', () => {
+      const enforced = (iso: string) => n(3, 'lease.enforced', { leaseId: leaseId('ui totals'), gen: 2, connId: 'c' }, iso);
+      expect(noticeLines(at(END - 60000, [enforced('2026-12-15T14:41:00.000Z')])).some((l) => l.ending)).toBe(false);
+      expect(noticeLines(at(END - 60000, [enforced('2026-12-15T14:20:00.000Z')])).map((l) => !!l.ending)).toEqual([false, true]);
+    });
+    it('sits in time order among the kernel’s rows, and is not said for an advisory lease or one that left status', () => {
+      const joined = (seq: number, iso: string) => n(seq, 'room.joined', { hsid: DOCS, repoId: REPO, lane: MAIN, view: 'full' }, iso);
+      expect(noticeLines(at(END - 60000, [joined(1, '2026-12-15T14:30:00.000Z'), joined(2, '2026-12-15T14:42:00.000Z')])).map((l) => l.time)).toEqual(['14:30', '14:40', '14:42']);
+      const adv = billing({ leases: [lease('ui totals', UI, { path: 'src/totals/' })] });
+      expect(noticeLines({ room: adv.rooms.get(REPO)!, facts, notices: [], now: END - 60000 })).toEqual([]);
+      expect(noticeLines({ room: billing({ leases: [] }).rooms.get(REPO)!, facts, notices: [], now: END - 60000 })).toEqual([]);
+    });
+    it('the leaf’s one timer: the next moment a line comes due, then the moment its lease ends, then nothing', () => {
+      expect(leasesEnding(at(END - 600000)).next).toBe(END - LEASE_ENDING_LEAD_MS);
+      expect(leasesEnding(at(END - 60000))).toMatchObject({ due: [{ at: END - LEASE_ENDING_LEAD_MS }], next: END });
+      expect(leasesEnding(at(END + 1))).toEqual({ due: [], next: null });
+      expect(PANEL).toContain('if (endingTimer !== null) clearTimeout(endingTimer);');
+      expect(PANEL).not.toMatch(/setInterval/);
+    });
   });
 });
 
@@ -359,10 +427,10 @@ describe('#gui-room leaf: Mika’s review fixes', () => {
     // the next status no longer holds it; no lease.taken row was ever followed (it was taken before the page loaded)
     rs.setStatus([{ ...structuredClone(rs.rooms.get(REPO)!), leases: [] }], 6);
     expect(rs.rooms.get(REPO)!.leases).toEqual([]);
-    const lines = noticeLines({ room: rs.rooms.get(REPO)!, facts, leaseSeen: (x) => rs.leaseSeen(x), notices: [{ seq: 7, kind: 'lease.released', at: AT, payload: { leaseId: id, gen: 1, reason: 'human' } }] });
+    const lines = noticeLines({ room: rs.rooms.get(REPO)!, facts, now: NOW, leaseSeen: (x) => rs.leaseSeen(x), notices: [{ seq: 7, kind: 'lease.released', at: AT, payload: { leaseId: id, gen: 1, reason: 'human' } }] });
     expect(words(lines[0]!.parts)).toBe('You released a hidden session’s lease on git');
     // without the memory it could only say "a lease"
-    expect(words(noticeLines({ room: rs.rooms.get(REPO)!, facts, notices: [{ seq: 7, kind: 'lease.released', at: AT, payload: { leaseId: id, gen: 1, reason: 'human' } }] })[0]!.parts)).toBe('You released a lease');
+    expect(words(noticeLines({ room: rs.rooms.get(REPO)!, facts, now: NOW, notices: [{ seq: 7, kind: 'lease.released', at: AT, payload: { leaseId: id, gen: 1, reason: 'human' } }] })[0]!.parts)).toBe('You released a lease');
     expect(PANEL).toContain('leaseSeen: (id) => rs.leaseSeen(id)');
   });
   it('B3: a release says what it did in kernel words and moves focus to the next row, else the one before, else the Leases heading', () => {
@@ -371,6 +439,18 @@ describe('#gui-room leaf: Mika’s review fixes', () => {
     expect(releasedLine(r)).toBe('You released the lease on a folder held by billing-api. Its holder is told.');
     expect(PANEL).toContain('const near = [ids[at + 1], ids[at - 1]].filter((x): x is string => !!x);');
     expect(PANEL).toContain("(next ?? view.querySelector<HTMLElement>('.rp-h-leases'))?.focus();");
+  });
+  it('D6: a paint that draws another list or order of lease ids holds every release key; the same list, or the first paint, holds nothing', () => {
+    expect(RELEASE_HOLD_MS).toBe(ENFORCE_ARM_MS);
+    expect(leaseListChanged(null, ['a', 'b'])).toBe(false); // the leaf just opened
+    expect(leaseListChanged(['a', 'b'], ['a', 'b'])).toBe(false); // a status read that moves no row
+    expect(leaseListChanged(['a', 'b'], ['b'])).toBe(true); // a row left: the rows below moved up
+    expect(leaseListChanged(['a', 'b'], ['a', 'b', 'c'])).toBe(true);
+    expect(leaseListChanged(['a', 'b'], ['b', 'a'])).toBe(true);
+    expect(leaseListChanged([], [])).toBe(false);
+    // the press: one press only, none inside the hold; the key is aria-disabled, never disabled, so it keeps its focus
+    expect(PANEL).toContain('if (!singlePress(e.detail) || now() - heldAt < RELEASE_HOLD_MS) return;');
+    expect(PANEL).toContain("if (held) b.setAttribute('aria-disabled', 'true');");
   });
   it('B8: one live region made once at mount, outside what a repaint clears; the sub-line and the said line carry no role', () => {
     expect(PANEL).toContain("const live = el('p', { class: 'sr-only rp-live', role: 'status', 'aria-live': 'polite' });");

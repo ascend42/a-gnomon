@@ -2688,7 +2688,7 @@ const roomPanel = mountRoomPanel({
   facts: (hsid) => {
     const s = store.sessions.get(hsid);
     const live = !!s && isLiveState(s.state);
-    return { name: s?.name ?? null, model: s ? (sessionModelOf(store.transcript(hsid))?.model ?? null) : null, mode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, pending: s ? (store.groups({ includeHidden: true }).flatMap((g) => g.sessions).find((x) => x.hsid === hsid)?.pending ?? 0) : 0 };
+    return { name: s?.name ?? null, model: s ? (sessionModelOf(store.transcript(hsid))?.model ?? null) : null, mode: live ? (sessionModeOf(status, hsid)?.effective ?? null) : null, pending: s ? (store.groups({ includeHidden: true }).flatMap((g) => g.sessions).find((x) => x.hsid === hsid)?.pending ?? 0) : 0, railTitle: s && !s.name && s.firstUser ? sessionTitle(s) : null };
   },
   talking: () => {
     const v = voiceStatusOf(status);
@@ -2708,6 +2708,7 @@ const roomPanel = mountRoomPanel({
     }
   },
   talk: (hsid, trusted) => void talkTo(hsid, trusted),
+  removed: (hsid) => store.isHidden(hsid),
   open: (hsid) => focus(hsid),
   say: (text) => notice(text, 'info', { source: 'room' }),
   seen: (repoId) => {

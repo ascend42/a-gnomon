@@ -19,7 +19,8 @@
  */
 import { h, type MiniDoc, type MiniEl } from '../core/render.js';
 import type { RoomNotice, RoomState } from '../core/room.js';
-import { clock, ENFORCE_ARM_MS, ENFORCE_DOES, enforceView, leafHead, leaseForPress, leaseGroups, leaseOutcome, leaseRequest, leaseRow, noticeGlyph, noticeLines, releasedLine, rosterLanes, SHEET_DOWN, TAINT_LINE, type EnforceView, type LeafInput, type LeaseRowView, type NoticeLine, type Part, type RosterLaneView, type RosterRowView, type SessionFacts } from '../core/room-panel.js';
+import { singlePress } from '../core/hide.js';
+import { clock, ENFORCE_ARM_MS, ENFORCE_DOES, enforceView, leafHead, leaseForPress, leaseGroups, leaseListChanged, leaseOutcome, leaseRequest, leaseRow, leasesEnding, noticeGlyph, noticeLines, RELEASE_HOLD_MS, releasedLine, rosterLanes, SHEET_DOWN, TAINT_LINE, type EnforceView, type LeafInput, type LeaseRowView, type NoticeLine, type Part, type RosterLaneView, type RosterRowView, type SessionFacts } from '../core/room-panel.js';
 
 type Kid = MiniEl | string | null | false;
 const mk = (doc: MiniDoc) => (tag: string, attrs: Record<string, string> | null, ...kids: Kid[]): MiniEl => h(doc, tag, attrs, ...kids);
@@ -58,6 +59,7 @@ export function rosterRowEl(doc: MiniDoc, r: RosterRowView, keysOff: boolean): M
       'div',
       { class: 'ros-b' },
       el('div', { class: 'l1' }, el('strong', { title: r.name }, r.name), el('span', { class: `st ${r.stateKind}` }, r.state)),
+      r.rail ? sayEl(doc, [r.rail]) : null,
       r.tainted ? el('p', { class: 'taint' }, TAINT_LINE) : null,
       r.status ? sayEl(doc, [{ lead: r.status.lead, text: r.status.text }]) : null,
       r.none ? el('p', { class: 'none' }, r.none) : null,
@@ -73,7 +75,7 @@ export function rosterEl(doc: MiniDoc, lanes: readonly RosterLaneView[], keysOff
     out.appendChild(el('p', { class: 'rlane' }, ...partsEl(doc, l.head)));
     const list = el('div', { role: 'list' });
     for (const r of l.rows) list.appendChild(rosterRowEl(doc, r, keysOff));
-    if (l.hidden) list.appendChild(el('div', { class: 'ros', role: 'listitem' }, el('span', { class: 'seal hidden', 'aria-hidden': 'true' }), el('div', { class: 'ros-b' }, el('div', { class: 'l3' }, el('span', { class: 't' }, l.hidden.staple ? el('span', { class: `staple ${l.hidden.staple}`, 'aria-hidden': 'true' }) : null, l.hidden.staple ? ' ' : null, l.hidden.words)))));
+    if (l.hidden) list.appendChild(el('div', { class: 'ros', role: 'listitem' }, el('span', { class: 'seal hidden', 'aria-hidden': 'true' }), el('div', { class: 'ros-b' }, el('div', { class: 'l3' }, el('span', { class: 't' }, l.hidden.staple ? el('span', { class: `staple ${l.hidden.staple}`, 'aria-hidden': 'true' }) : null, l.hidden.staple ? ' ' : null, l.hidden.words)), el('p', { class: 'why' }, l.hidden.why))));
     out.appendChild(list);
   }
   return out;
@@ -167,6 +169,8 @@ export interface RoomPanelDeps {
   send: (req: ReturnType<typeof leaseRequest>) => Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; code: string; reason: string | null }>;
   /** the existing voice attach (voice.session.start{hsid}); a second press on the attached session detaches */
   talk: (hsid: string, trusted: boolean) => void;
+  /** the page holds this session as removed from the sidebar (store.isHidden) */
+  removed: (hsid: string) => boolean;
   /** show a session in the centre (the leaf folds first) */
   open: (hsid: string) => void;
   say: (text: string) => void;
@@ -196,6 +200,14 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
   let said: { why: string; next: string } | null = null;
   let sheet: Sheet | null = null;
   let busy = false;
+  // D6: the lease ids the last paint drew, in order, and when a paint last drew another list (the release keys' hold)
+  let drawn: string[] | null = null;
+  let heldAt = -Infinity;
+  // the lease-ending notice: the leases already said in the live region, and the one timer to the next due moment
+  const endingSaid = new Set<string>();
+  let endingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** the paint that opens the leaf */
+  let opening = false;
 
   const leaf = el('section', { class: 'rp-leaf', role: 'region', 'aria-label': 'room' });
   leaf.hidden = true;
@@ -218,7 +230,7 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     const rs = d.rooms();
     const room = repoId ? (rs.rooms.get(repoId) ?? null) : null;
     const notices: readonly RoomNotice[] = repoId ? rs.notices(repoId) : [];
-    return { room, ready: rs.negotiated, notices, leaseSeen: (id) => rs.leaseSeen(id), facts: d.facts, talking: d.talking(), restartAt: d.restartAt(), linkUp: d.linkUp(), statusAt: d.statusAt(), now: now() };
+    return { room, ready: rs.negotiated, notices, leaseSeen: (id) => rs.leaseSeen(id), facts: d.facts, removed: d.removed, talking: d.talking(), restartAt: d.restartAt(), linkUp: d.linkUp(), statusAt: d.statusAt(), now: now() };
   };
 
   function paint(): void {
@@ -241,22 +253,79 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     const seg = el('span', { class: 'seg rp-seg', role: 'group', 'aria-label': 'show' }, ...(['roster', 'leases', 'log'] as const).map((p) => el('button', { class: 'key', type: 'button', 'data-rp-pane': p, 'aria-pressed': String(pane === p) }, `${{ roster: 'sessions', leases: 'leases', log: 'notices' }[p]} ${{ roster: head.counts.sessions, leases: head.counts.leases, log: head.counts.notices }[p]}`)));
     view.append(
       el('div', { class: 'leaf-head' }, el('span', { class: `swatch h${d.hue(repoId)}`, 'aria-hidden': 'true' }), el('h2', { class: 'title' }, r?.label || 'room', el('span', { class: 'crumb' }, ' › room')), el('span', { class: 'keys' }, el('button', { class: 'key quiet', type: 'button', 'data-rp': 'fold', title: 'Fold the room (Esc)' }, el('span', { 'aria-hidden': 'true' }, 'esc'), el('span', { class: 'sr-only' }, 'Fold the room')))),
-      el('div', { class: `leaf-sub${head.down ? ' down' : ''}` }, el('span', { class: 'facts' }, el('span', { class: 'txt' }, head.sub), head.alone ? el('span', { class: 'txt alone' }, ` · ${head.alone}`) : null), seg),
+      // D5: both lines are written and the 600px container query shows one (the other is display: none, so it is read
+      // once). Wide: the facts, then the join and the alone sentence. Narrow: one wrapping paragraph of what the segment
+      // key does not say, then the alone sentence; the join is written only after a fact; with neither, no text line.
+      el(
+        'div',
+        { class: `leaf-sub${head.down ? ' down' : ''}` },
+        el('span', { class: 'facts' }, el('span', { class: 'txt' }, head.sub), head.alone ? el('span', { class: 'join' }, ' · ') : null, head.alone ? el('span', { class: 'txt alone' }, head.alone) : null),
+        head.subNarrow || head.alone ? el('span', { class: 'txt narrow' }, head.subNarrow, head.subNarrow && head.alone ? ' · ' : null, head.alone ? el('span', { class: 'alone' }, head.alone) : null) : null,
+        seg,
+      ),
     );
+    const lines = r && x.ready ? noticeLines(x) : [];
     if (r && x.ready) {
-      const lcol = el('div', { class: 'lcol' }, rosterEl(mdoc, rosterLanes(r, x), head.keysOff) as unknown as HTMLElement, leasesEl(mdoc, leaseGroups(r, x), head.keysOff, said) as unknown as HTMLElement);
-      view.append(el('div', { class: 'leaf-split' }, lcol, noticesEl(mdoc, noticeLines(x)) as unknown as HTMLElement));
+      const groups = leaseGroups(r, x);
+      // D3: the foot key to the leases sits between the roster and the leases (Tab reaches it after the last roster
+      // key) and is pinned to the column's foot; footKey() shows it only while the Leases heading is below that foot
+      const toLeases = head.toLeases ? el('button', { class: 'rp-toleases', type: 'button', 'data-rp': 'leases' }, el('span', { 'aria-hidden': 'true' }, `${head.toLeases} ▾`), el('span', { class: 'sr-only' }, 'Go to the leases')) : null;
+      if (toLeases) toLeases.hidden = true;
+      const lcol = el('div', { class: 'lcol' }, rosterEl(mdoc, rosterLanes(r, x), head.keysOff) as unknown as HTMLElement, toLeases, leasesEl(mdoc, groups, head.keysOff, said) as unknown as HTMLElement);
+      view.append(el('div', { class: 'leaf-split' }, lcol, noticesEl(mdoc, lines) as unknown as HTMLElement));
       lcol.scrollTop = keep.l;
+      lcol.addEventListener('scroll', footKey, { passive: true });
+      const ids = groups.flatMap((g) => g.rows.map((row) => row.leaseId));
+      if (leaseListChanged(drawn, ids)) {
+        heldAt = now();
+        setTimeout(releaseHold, RELEASE_HOLD_MS + 20);
+      }
+      drawn = ids;
       const log = view.querySelector<HTMLElement>('.log');
       if (log) log.scrollTop = keep.nEnd ? log.scrollHeight : keep.n;
     } else view.append(el('p', { class: 'loading' }, head.down ? 'The room shows again when the link is back.' : 'opening the room…'));
     for (const b of view.querySelectorAll<HTMLButtonElement>('[aria-disabled="true"]')) b.disabled = true;
+    releaseHold();
+    footKey();
+    // the lease-ending notice: said once per lease when its line first appears with the leaf open (a line already
+    // there when the leaf opens is only read); then one timer to the next moment a line comes due or leaves
+    const fresh = lines.filter((n) => n.ending && !endingSaid.has(n.ending.leaseId)).map((n) => n.ending!);
+    for (const e of fresh) endingSaid.add(e.leaseId);
+    if (fresh.length && !opening) tell(fresh.map((e) => e.say).join(' '));
+    if (endingTimer !== null) clearTimeout(endingTimer);
+    const next = r && x.ready ? leasesEnding(x).next : null;
+    endingTimer = next === null ? null : setTimeout(() => paint(), Math.min(Math.max(next - x.now, 0) + 50, 0x7fffffff));
     // B4: toasts hang under the leaf's sub-line while the room is open (styles.css #pane-transcript.rp-on)
     const sub = view.querySelector<HTMLElement>('.leaf-sub');
     const feed = d.host.querySelector<HTMLElement>('.feed');
     if (sub && feed) d.host.style.setProperty('--rp-toast-top', `${Math.round(sub.getBoundingClientRect().bottom - feed.getBoundingClientRect().top + 8)}px`);
     paintSheet(x);
     if (focusSel) (leaf.querySelector(focusSel) as HTMLElement | null)?.focus();
+  }
+
+  /**
+   * D6: after a paint that drew another list or order of leases, every `release` key takes no press for the hold and
+   * shows it (aria-disabled, the quiet ink), as the step-2 Enforce key does; the key keeps its focus. Called by every
+   * paint and by the timer the change set: it marks the keys inside the hold and clears them after it.
+   */
+  function releaseHold(): void {
+    const held = now() - heldAt < RELEASE_HOLD_MS;
+    for (const b of view.querySelectorAll<HTMLButtonElement>('[data-rp-release]:not([disabled])')) {
+      if (held) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    }
+  }
+
+  /** D3: the foot key shows only at two columns (styles.css hides it under 600px) while the Leases heading is below the column's foot */
+  function footKey(): void {
+    const key = view.querySelector<HTMLElement>('.rp-toleases');
+    const lcol = view.querySelector<HTMLElement>('.lcol');
+    const head = view.querySelector<HTMLElement>('.rp-h-leases');
+    if (!key || !lcol || !head) return;
+    const below = head.getBoundingClientRect().bottom > lcol.getBoundingClientRect().bottom;
+    if (key.hidden !== below) return;
+    if (!below && doc.activeElement === key) head.focus({ preventScroll: true });
+    key.hidden = !below;
   }
 
   /** the focused key, to find again after a repaint (by its own data attribute: a lease id or an hsid, never text) */
@@ -428,6 +497,15 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     const t = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!t || !leaf.contains(t) || (t as HTMLButtonElement).disabled) return;
     if (t.dataset.rp === 'fold') return fold();
+    if (t.dataset.rp === 'leases') {
+      // D3: the Leases heading to the top of its column, and focus on it
+      const lcol = view.querySelector<HTMLElement>('.lcol');
+      const head = view.querySelector<HTMLElement>('.rp-h-leases');
+      if (!lcol || !head) return;
+      lcol.scrollTop += Math.round(head.getBoundingClientRect().top - lcol.getBoundingClientRect().top);
+      head.focus({ preventScroll: true });
+      return footKey();
+    }
     if (t.dataset.rpPane) {
       pane = t.dataset.rpPane as Pane;
       return paint();
@@ -438,7 +516,11 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
       return d.open(hsid);
     }
     if (t.dataset.rpTalk) return d.linkUp() ? d.talk(t.dataset.rpTalk, true) : undefined;
-    if (t.dataset.rpRelease) return void press('release', t.dataset.rpRelease);
+    if (t.dataset.rpRelease) {
+      // D6: one press only (the second press of a double click is ignored), and none inside the hold after the rows moved
+      if (!singlePress(e.detail) || now() - heldAt < RELEASE_HOLD_MS) return;
+      return void press('release', t.dataset.rpRelease);
+    }
     if (t.dataset.rpEnforce) return void openSheet(t.dataset.rpEnforce);
     const s = t.dataset.rpSheet;
     if (!s || !sheet) return;
@@ -462,6 +544,9 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     }
   });
   leaf.addEventListener('keydown', (e) => {
+    // R4-1: a HELD Enter or Space never presses a lease key: after a release focus lands on the next row's key while
+    // the key still repeats, and the repeat outlasts the hold. Only a fresh key-down presses (release has no undo)
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('[data-rp-release], [data-rp-enforce]')) return e.preventDefault();
     const s = (e.target as HTMLElement).closest('.rp-confirm');
     if (!s) return;
     if (e.key === 'Escape') {
@@ -489,6 +574,7 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
 
   function open(id: string, opener: HTMLElement | null): void {
     if (repoId !== id) {
+      drawn = null;
       sheet = null;
       said = null;
       pane = 'roster';
@@ -498,7 +584,9 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     leaf.hidden = false;
     d.host.classList.add('rp-on');
     d.seen(id);
+    opening = true;
     paint();
+    opening = false;
     (leaf.querySelector('[data-rp="fold"]') as HTMLElement | null)?.focus();
   }
   function fold(): void {
@@ -508,6 +596,9 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     live.textContent = '';
     sheet = null;
     said = null;
+    drawn = null;
+    if (endingTimer !== null) clearTimeout(endingTimer);
+    endingTimer = null;
     d.host.classList.remove('rp-on');
     d.host.style.removeProperty('--rp-toast-top');
     const id = repoId;

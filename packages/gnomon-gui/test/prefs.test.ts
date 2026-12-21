@@ -607,10 +607,10 @@ describe('#gui-prefs: a paused preset is SHOWN as paused (the founder’s ruling
     expect(`${p.name} · ${p.fact}`).toBe('Dictate · Pieces paused');
     expect(p.aria).toBe('Voice: Dictate, mic open, Pieces paused');
     // the title keeps the kernel-owned line and says the pause as PAGE state
-    expect(p.title).toBe('Voice: Dictate on billing (mic open). Pieces is paused on this page since the reload: speech fills the box and you press Enter. Choose Pieces in the ladder to turn it on again. Kernel-owned: it shows what the kernel says. Click for the ladder.');
+    expect(p.title).toBe('Voice: Dictate on billing (mic open). Pieces was paused by the reload: speech fills the box and you press Enter. Choose Pieces in the ladder to turn it on again. Kernel-owned: it shows what the kernel says. Click for the ladder.');
     // it outlasts "heard Ns ago", and a passing fact keeps the pause in the accessible name
     expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', heardAgoS: 3 }).fact).toBe('Send word paused');
-    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', replyMode: 'show' }).fact).toBe('show only · Send word paused');
+    expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', replyMode: 'show' }).fact).toBe('Send word paused · show only');
     expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', replyMode: 'show' }).aria).toBe('Voice: Dictate, mic open, Send word paused, replies shown only, not spoken');
     expect(voicePillOf({ ...pill, rung: 'dictate', paused: 'word', micClosed: true }).aria).toBe('Voice: Dictate, mic closed, mic off · ⌃`, Send word paused');
     // not paused: exactly as before
@@ -621,7 +621,7 @@ describe('#gui-prefs: a paused preset is SHOWN as paused (the founder’s ruling
   });
 
   it('the ladder: the paused row is NOT checked and carries its line; Dictate is the checked row; choosing the row is still offered', () => {
-    for (const [paused, line] of [['word', 'paused by the reload: choose it to send by word again'], ['pieces', 'paused by the reload: choose it to send in pieces again']] as const) {
+    for (const [paused, line] of [['word', 'paused by the reload; choose it to send by word again'], ['pieces', 'paused by the reload; choose it to send in pieces again']] as const) {
       const entries = ladderEntries({ ...ladder, rung: 'dictate', paused });
       const row = entries.find((e) => e.rung === paused)!;
       expect(row.current).toBe(false);
@@ -635,7 +635,8 @@ describe('#gui-prefs: a paused preset is SHOWN as paused (the founder’s ruling
       const els = ladderEls(FDOC, entries, 'foot') as unknown as FEl[];
       const btn = els.find((e) => e.attrs.get('data-rung') === paused)!;
       expect(btn.attrs.get('aria-checked')).toBe('false');
-      expect(btn.className || btn.attrs.get('class')).toBe('rung'); // no "current", no warning class: ink
+      expect(btn.className || btn.attrs.get('class')).toBe('rung is-paused'); // no "current", no warning class: its line in ink at weight 600
+      expect(entries.filter((e) => e.paused).map((e) => e.rung)).toEqual([paused]);
       expect(btn.attrs.get('aria-label')).toBe(`${row.name}: ${line}`);
       expect(btn.text).toContain(line); // the line is on the row itself, as text
       expect(els.find((e) => e.attrs.get('data-rung') === 'dictate')!.attrs.get('aria-checked')).toBe('true');

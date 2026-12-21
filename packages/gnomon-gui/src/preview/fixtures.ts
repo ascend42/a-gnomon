@@ -563,6 +563,10 @@ function roomsChain(many = false): Chain {
   working(R.ui, '14:05', ui);
   card('room billing-ui bash', R.ui, '14:06', 'billing');
   idle(R.docs, '13:55', open(R.docs, '13:45', 'billing', '/Users/matt/code/billing', { name: 'billing-docs', say: 'update the billing docs', branch: 'main' }));
+  // the room's hidden participant is a session the human took out of the sidebar (the only way the kernel hides one)
+  idle(R.hidden, '13:49', open(R.hidden, '13:42', 'billing', '/Users/matt/code/billing', { name: 'billing-old', say: 'rebase the old invoice branch', branch: 'main' }));
+  c.add(T('13:58:00'), 'request.session.hide', { hsid: R.hidden, hidden: true }, { session: R.hidden, repo: 'billing' });
+  c.add(T('13:58:01'), 'session.hidden', { hsid: R.hidden, hidden: true }, { session: R.hidden, repo: 'billing' });
   working(R.api, '14:06', open(R.api, '13:50', 'billing', '/Users/matt/code/billing', { name: 'billing-api', say: 'round once in the totals route', worktree: '/Users/matt/code/billing/.claude/worktrees/fix-rounding', branch: 'fix/rounding-once' }));
   const w1 = open(R.web1, '13:52', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'tighten the landing copy' });
   working(R.web1, '14:04', w1);
@@ -611,8 +615,21 @@ function roomsStatus(many = false): Record<string, unknown> {
     },
     { repoId: roomIdOf('gnomon-web'), label: 'gnomon-web', participants: [part(R.web1, { branch: 'main', state: 'waiting-on-human' }), part(R.web2, { branch: 'main' })], hidden: { n: 0 }, leases: [] },
   ];
-  if (many) rooms.push({ repoId: roomIdOf('warpline'), label: 'warpline', participants: WARP.map((hsid, i) => part(hsid, { branch: 'main', state: i === 0 || i === 4 || i === 9 ? 'working' : i === 1 ? 'waiting-on-human' : 'idle', leases: i === 0 ? [leaseIdOf('warp core')] : [] })), hidden: { n: 0 }, leases: [lease('warp core', WARP[0]!, { path: 'src/seal/' })] });
-  return { ...statusOf(VOICE_RUNNING), rooms };
+  // warpline: twelve sessions (the Leases heading starts below the left column's foot), an enforced path lease inside
+  // its last five minutes (the preview's clock starts at 14:07:10, so its ending notice shows until 14:11:30) and one
+  // not yet there, and a hidden participant the page does NOT hold as removed (the kernel could not read its flag)
+  if (many)
+    rooms.push({
+      repoId: roomIdOf('warpline'),
+      label: 'warpline',
+      participants: [
+        ...WARP.map((hsid, i) => part(hsid, { branch: 'main', state: i === 0 || i === 4 || i === 9 ? 'working' : i === 1 ? 'waiting-on-human' : 'idle', leases: i === 0 ? [leaseIdOf('warp core')] : i === 2 ? [leaseIdOf('warp seal')] : i === 4 ? [leaseIdOf('warp bench')] : [] })),
+        part(hsidOf('room warp unread'), { view: 'lane-leases' }),
+      ],
+      hidden: { n: 1 },
+      leases: [lease('warp core', WARP[0]!, { path: 'src/seal/' }), lease('warp seal', WARP[2]!, { path: 'src/seal/keys/' }, { state: 'enforced', gen: 2, expiresAt: T('14:11:30') }), lease('warp bench', WARP[4]!, { path: 'bench/' }, { state: 'enforced', gen: 2, expiresAt: T('14:40') })],
+    });
+  return { ...statusOf(VOICE_RUNNING), rooms, sessionsHidden: [R.hidden] };
 }
 const ROOMS_PREFS = { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')], pinnedLocations: [folderLocationHash('/Users/matt/code/warpline')] } };
 

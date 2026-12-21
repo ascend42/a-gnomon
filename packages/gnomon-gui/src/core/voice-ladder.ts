@@ -86,11 +86,11 @@ export function shownRungOf(v: Pick<VoiceView, 'state' | 'send'>, stored: VoiceP
 export const pausedFact = (p: PausedRung): string => `${RUNG_NAME[p]} paused`;
 /** The paused rung's line in the ladder (a state, said in ink: choosing the row resumes it). */
 export const PAUSED_LINE: Readonly<Record<PausedRung, string>> = Object.freeze({
-  word: 'paused by the reload: choose it to send by word again',
-  pieces: 'paused by the reload: choose it to send in pieces again',
+  word: 'paused by the reload; choose it to send by word again',
+  pieces: 'paused by the reload; choose it to send in pieces again',
 });
 /** The pill title's sentence: page state, said as such (the kernel-owned line beside it stays the kernel's). */
-export const pausedTitle = (p: PausedRung): string => `${RUNG_NAME[p]} is paused on this page since the reload: speech fills the box and you press Enter. Choose ${RUNG_NAME[p]} in the ladder to turn it on again.`;
+export const pausedTitle = (p: PausedRung): string => `${RUNG_NAME[p]} was paused by the reload: speech fills the box and you press Enter. Choose ${RUNG_NAME[p]} in the ladder to turn it on again.`;
 
 /** The Voice settings sheet's sections, in order (design-system gnomon.voice.setup). */
 export type SheetSection = 'input' | 'voice' | 'sendword' | 'keys' | 'listen' | 'replies' | 'timing' | 'risk';
@@ -131,6 +131,8 @@ export interface RungEntry {
   /** 'cost' and 'setup' tags are the amber tag; 'key' is plain */
   tagKind: 'key' | 'cost' | 'setup' | 'word' | null;
   current: boolean;
+  /** the restored liability preset that waits (LadderInput.paused): its line is a state, drawn in ink at weight 600 */
+  paused: boolean;
   /** not ready: choosing it opens the sheet at `needs` */
   needs: SheetSection | null;
   disabled: boolean;
@@ -165,7 +167,7 @@ export function ladderEntries(i: LadderInput): RungEntry[] {
     if (r === 'talk') [tag, tagKind] = [i.hotkey, 'key'];
     else if (r === 'word') [tag, tagKind] = needs ? ['set up', 'setup'] : [`“${i.sendWord!.text}”`, 'word'];
     else if (r === 'pieces') [tag, tagKind] = needs ? ['set up · Touch ID', 'setup'] : ['Touch ID', 'cost']; // Luna #5: the cost shows while not ready too
-    return { rung: r, name: RUNG_NAME[r], line: r === i.paused ? PAUSED_LINE[i.paused] : RUNG_LINE[r], tag, tagKind, current: r === i.rung, needs, disabled: why !== null && !(r === 'off' && i.attachable), why: r === 'off' && i.attachable ? null : why };
+    return { rung: r, name: RUNG_NAME[r], line: r === i.paused ? PAUSED_LINE[i.paused] : RUNG_LINE[r], tag, tagKind, current: r === i.rung, paused: !!i.paused && r === i.paused, needs, disabled: why !== null && !(r === 'off' && i.attachable), why: r === 'off' && i.attachable ? null : why };
   });
 }
 
@@ -276,7 +278,7 @@ export function voicePillOf(i: PillInput): PillView {
     const cause = fact === i.clientFact && i.clientCause ? i.clientCause : null;
     const title = `Voice: ${name}${i.target ? ` on ${i.target}` : ''} (${mic}).${paused ? ` ${pausedTitle(paused)}` : ''}${showOnly ? ' Replies: show only (written, not spoken).' : ''} Kernel-owned: it shows what the kernel says. Click for the ladder.`;
     // a paused preset is always in the accessible name, whatever passing fact the pill shows
-    const said = fact && fact !== 'show only' ? fact.replace(/^show only · /, '') : '';
+    const said = fact && fact !== 'show only' ? fact.replace(/^show only · /, '').replace(/ · show only$/, '') : '';
     const aria = `Voice: ${name}, ${mic}${said ? `, ${said}` : showOnly && live ? ', listening' : ''}${paused && said !== pausedFact(paused) ? `, ${pausedFact(paused)}` : ''}${cause ? ` (${cause})` : ''}${showOnly ? ', replies shown only, not spoken' : ''}`;
     return { name, fact, tone, live, aria, title: i.clientTitle ? `${title} ${i.clientTitle}` : title };
   };
@@ -297,7 +299,8 @@ export function voicePillOf(i: PillInput): PillView {
   if (i.rung === 'off') return mk('');
   if (i.micClosed && stateOfRung(i.rung) === 'ambient') return mk(`mic off · ${micKeyName(i.micKeyBare)}`);
   // #gui-prefs: a paused preset is the resting fact ("Dictate · Send word paused"), before "heard Ns ago"
-  if (paused) return rest(pausedFact(paused));
+  // the pause leads and the reply mode gives way: a narrow header cuts the tail, never the word "paused" (Mika F1)
+  if (paused) return mk(showOnly ? `${pausedFact(paused)} · show only` : pausedFact(paused));
   if (i.rung !== 'word' && i.heardAgoS !== null && i.heardAgoS >= 0 && i.heardAgoS <= HEARD_AGO_MAX_S) return mk(`heard ${Math.max(1, Math.round(i.heardAgoS))}s ago`);
   if (i.rung === 'talk') return rest(`hold ${i.hotkey}`);
   if (i.rung === 'word') return rest(i.sendWord ? `say “${i.sendWord}”` : 'set up a send word');

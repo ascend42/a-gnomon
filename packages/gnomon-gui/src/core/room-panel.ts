@@ -23,6 +23,10 @@ import { railStateWord, sessionSaidName, stapleOf, type RoomNotice, type RoomSta
 export const LEASE_GROUP_OVER = 8;
 /** The step-2 enforce key takes no press for this long after it appears (design 2h). */
 export const ENFORCE_ARM_MS = 500;
+/** Every `release` key takes no press for this long after a paint draws another list or order of leases (design D6). */
+export const RELEASE_HOLD_MS = ENFORCE_ARM_MS;
+/** An enforced path lease is said to be ending this long before its end (design revision 4, the lease-ending notice). */
+export const LEASE_ENDING_LEAD_MS = 300000;
 export const TAINT_LINE = '◌ tainted: it has read outside text';
 export const ENFORCE_DOES = 'Enforcing denies their edits there, with no approval card, and holds approved landings that touch it.';
 
@@ -38,6 +42,11 @@ export interface SessionFacts {
   mode: string | null;
   /** cards waiting on the human */
   pending: number;
+  /**
+   * the rail's title of a session the human has not named: its first message, cut as the rail cuts it (sessionTitle);
+   * null when it has a name or no first message. Text the session's first turn carried: drawn only in a quoted region.
+   */
+  railTitle: string | null;
 }
 export interface LeafInput {
   room: StatusRoom | null;
@@ -45,6 +54,8 @@ export interface LeafInput {
   ready: boolean;
   notices: readonly RoomNotice[];
   facts: (hsid: string) => SessionFacts;
+  /** the page holds this session as removed from the sidebar (store.isHidden); absent reads as not held */
+  removed?: (hsid: string) => boolean;
   /** the holder and target of a lease the page has seen, though it may have left status (RoomState.leaseSeen) */
   leaseSeen?: (leaseId: string) => { holder: string; target: StatusRoomLease['target'] } | null;
   /** the session voice is attached to, or null */
@@ -196,6 +207,8 @@ export interface RosterRowView {
   state: string;
   stateKind: 'work' | 'need' | 'plain';
   tainted: boolean;
+  /** an unnamed session's rail title, quoted with its kernel lead (design D1); null when it has a name or no first message */
+  rail: { lead: string; text: string } | null;
   /** the quoted status, with its kernel lead */
   status: { lead: string; text: string } | null;
   /** said in place of a status lost to a kernel restart (a dotted rule, not a quote) */
@@ -209,14 +222,20 @@ export interface RosterLaneView {
   head: Part[];
   rows: RosterRowView[];
   /** sessions of this lane hidden from this human, with what they hold */
-  hidden: { words: string; staple: StapleForm | null } | null;
+  hidden: { words: string; why: string; staple: StapleForm | null } | null;
 }
 
 const laneHead = (lane: RoomLane, branch: string | undefined): Part[] => (lane.kind === 'main' ? ['main checkout', ...(branch ? [' · on ', { u: branch } as Part] : [])] : ['worktree ', { u: lane.name ?? '' }]);
 const laneWords = (lane: RoomLane): Part[] => (lane.kind === 'main' ? ['the main checkout'] : ['worktree ', { u: lane.name ?? '' }]);
 const restarted = (restartAt: string | null, lastActiveAt: string): boolean => !!restartAt && lastActiveAt <= restartAt;
 
-export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | 'talking' | 'restartAt' | 'now'>): RosterLaneView[] {
+/** The hidden row's second line (design D2): why the sessions are hidden, as far as the page knows, and what they show. */
+export function hiddenWhy(n: number, pageHoldsAll: boolean): string {
+  const [it, shows, lane] = n === 1 ? ['it', 'it shows', 'its lane'] : ['them', 'they show', 'their lanes'];
+  return `${pageHoldsAll ? `you took ${it} out of the sidebar` : `the kernel lists ${it} as hidden`} · ${shows} ${lane} and leases only`;
+}
+
+export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | 'talking' | 'restartAt' | 'now' | 'removed'>): RosterLaneView[] {
   const lanes: Array<{ lane: RoomLane; ps: StatusRoomParticipant[] }> = [];
   for (const p of room.participants) {
     const at = lanes.find((x) => sameLane(x.lane, p.lane));
@@ -232,7 +251,7 @@ export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | '
     return {
       head: laneHead(lane, shown.find((p) => p.branch)?.branch),
       rows: shown.map((p) => rosterRow(p, input)),
-      hidden: hid.length ? { words: `${plural(hid.length, 'hidden session')}${holds}`, staple: stapleOf(hiddenLeases) } : null,
+      hidden: hid.length ? { words: `${plural(hid.length, 'hidden session')}${holds}`, why: hiddenWhy(hid.length, hid.every((p) => input.removed?.(p.hsid) === true)), staple: stapleOf(hiddenLeases) } : null,
     };
   });
 }
@@ -253,6 +272,7 @@ function rosterRow(p: StatusRoomParticipant, input: Pick<LeafInput, 'facts' | 't
     state,
     stateKind: p.state === 'working' ? 'work' : p.state === 'waiting-on-human' ? 'need' : 'plain',
     tainted: p.tainted,
+    rail: !f.name && f.railTitle ? { lead: 'the rail lists it as', text: f.railTitle } : null,
     status: p.status ? { lead: p.status.tainted ? 'it says, from a tainted session' : 'it says', text: p.status.text } : null,
     none: !p.status && gone ? `no status since the kernel restarted at ${clock(input.restartAt)} · it shows again when the session next sets one` : null,
     facts: [shortModel(f.model), f.mode, edits].filter(Boolean).join(' · '),
@@ -267,6 +287,11 @@ function rosterRow(p: StatusRoomParticipant, input: Pick<LeafInput, 'facts' | 't
 export interface LeafHeadView {
   /** the line under the head: counts, or a state */
   sub: string;
+  /**
+   * the same line under 600px of leaf (design D5): only what the segment key does not say (enforced, tainted, hidden,
+   * the kernel restart), '' when there is none; a state (link down, opening) is said in full at every width
+   */
+  subNarrow: string;
   /** the line is a warning (the link is down) */
   down: boolean;
   /** the request keys are off */
@@ -274,12 +299,15 @@ export interface LeafHeadView {
   /** "Only billing-ui is here." */
   alone: string | null;
   counts: { sessions: number; leases: number; notices: number };
+  /** the foot key to the leases (design D3): "Leases 4 · 1 enforced"; null with no lease */
+  toLeases: string | null;
 }
 export function leafHead(input: LeafInput): LeafHeadView {
   const r = input.room;
   const counts = { sessions: r ? r.participants.filter(isFull).length : 0, leases: r ? r.leases.length : 0, notices: noticeLines(input).length };
-  if (!input.linkUp) return { sub: `Kernel link is down · showing ${clock(input.statusAt)} · leases may have changed`, down: true, keysOff: true, alone: null, counts };
-  if (!input.ready || !r) return { sub: 'opening the room…', down: false, keysOff: true, alone: null, counts };
+  const downSub = `Kernel link is down · showing ${clock(input.statusAt)} · leases may have changed`;
+  if (!input.linkUp) return { sub: downSub, subNarrow: downSub, down: true, keysOff: true, alone: null, counts, toLeases: null };
+  if (!input.ready || !r) return { sub: 'opening the room…', subNarrow: 'opening the room…', down: false, keysOff: true, alone: null, counts, toLeases: null };
   const hidden = r.participants.length - counts.sessions;
   const tainted = r.participants.filter((p) => isFull(p) && p.tainted).length;
   const lanes = new Set(r.participants.map((p) => `${p.lane.kind}:${p.lane.name ?? ''}`)).size;
@@ -290,9 +318,11 @@ export function leafHead(input: LeafInput): LeafHeadView {
     plural(lanes, 'lane'),
     counts.leases ? `${plural(counts.leases, 'lease')}${enforced ? `, ${enforced} enforced` : ''}` : 'no leases',
   ].filter(Boolean);
-  if (input.restartAt && r.participants.some((p) => restarted(input.restartAt, p.lastActiveAt))) parts.push(`the kernel restarted at ${clock(input.restartAt)}`);
+  const restart = input.restartAt && r.participants.some((p) => restarted(input.restartAt, p.lastActiveAt)) ? `the kernel restarted at ${clock(input.restartAt)}` : '';
+  if (restart) parts.push(restart);
+  const narrow = [enforced ? `${plural(enforced, 'lease')} enforced` : '', tainted ? `${plural(tainted, 'session')} tainted` : '', hidden ? `${hidden} hidden` : '', restart].filter(Boolean);
   const only = r.participants.length === 1 && isFull(r.participants[0]!) ? `Only ${nameOf(r, r.participants[0]!.hsid, input.facts)} is here.` : null;
-  return { sub: parts.join(' · '), down: false, keysOff: false, alone: only, counts };
+  return { sub: parts.join(' · '), subNarrow: narrow.join(' · '), down: false, keysOff: false, alone: only, counts, toLeases: counts.leases ? `Leases ${counts.leases}${enforced ? ` · ${enforced} enforced` : ''}` : null };
 }
 
 /* ── notices (design 2j) ─────────────────────────────────────────────────────────────────────────────────────── */
@@ -303,6 +333,8 @@ export interface NoticeLine {
   time: string;
   mark: NoticeMark;
   parts: Part[];
+  /** set on a lease-ending line the page derived (never a kernel row): its lease, and the live region's sentence */
+  ending?: { leaseId: string; say: string };
 }
 const NOTICE_GLYPH: Readonly<Record<NoticeMark, string>> = Object.freeze({ fact: '⊙', you: '●', warn: '◆' });
 export const noticeGlyph = (m: NoticeMark): string => NOTICE_GLYPH[m];
@@ -314,8 +346,36 @@ const mins = (from: string | null, to: unknown): string => {
   return m < 60 ? ` for ${m}m` : ` for ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
 };
 
-/** The notices of a room, oldest first: kernel sentences composed from the followed rows (RoomState.notices). */
-export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' | 'leaseSeen'>): NoticeLine[] {
+/**
+ * The enforced path leases inside their last five minutes (LEASE_ENDING_LEAD_MS), from the current status and `now`.
+ * Never a shared resource in force (the human did not enforce it), and not a lease whose `lease.enforced` row the page
+ * holds from inside those five minutes ("You enforced … until 14:45" just said it). `next` is the moment the answer
+ * next changes (a line comes due, or its lease ends), for the leaf's one timer; null when nothing is ahead.
+ */
+export function leasesEnding(input: Pick<LeafInput, 'room' | 'notices' | 'now'>): { due: Array<{ lease: StatusRoomLease; at: number }>; next: number | null } {
+  const due: Array<{ lease: StatusRoomLease; at: number }> = [];
+  let next: number | null = null;
+  const ahead = (t: number): void => void (next = next === null ? t : Math.min(next, t));
+  for (const l of input.room?.leases ?? []) {
+    if (!isPath(l) || l.state !== 'enforced') continue;
+    const end = Date.parse(l.expiresAt);
+    if (!Number.isFinite(end) || input.now >= end) continue;
+    const at = end - LEASE_ENDING_LEAD_MS;
+    if (input.notices.some((n) => n.kind === 'lease.enforced' && n.payload.leaseId === l.leaseId && !!n.at && Date.parse(n.at) >= at)) continue;
+    if (input.now < at) ahead(at);
+    else {
+      due.push({ lease: l, at });
+      ahead(end);
+    }
+  }
+  return { due: due.sort((a, b) => a.at - b.at), next };
+}
+
+/**
+ * The notices of a room, oldest first: kernel sentences composed from the followed rows (RoomState.notices), and, in
+ * time order among them, one derived line per enforced path lease that is ending (leasesEnding; never stored).
+ */
+export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' | 'leaseSeen' | 'now'>): NoticeLine[] {
   const room = input.room;
   // what the page knows of each lease: the current status, then the lease.taken rows it followed
   const known = new Map<string, { holder: string; target: StatusRoomLease['target']; enforced: boolean }>();
@@ -329,7 +389,21 @@ export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' 
   for (const l of room?.leases ?? []) known.set(l.leaseId, { holder: l.holder, target: l.target, enforced: l.state === 'enforced' });
   const name = (hsid: unknown): string => (typeof hsid === 'string' ? nameOf(room, hsid, input.facts) : 'a session');
   const out: NoticeLine[] = [];
+  const ending = leasesEnding(input).due;
+  const endingLine = (e: { lease: StatusRoomLease; at: number }): NoticeLine => {
+    const l = e.lease;
+    const until = clock(l.expiresAt);
+    return {
+      seq: 0,
+      time: clock(e.at),
+      mark: 'fact',
+      parts: [`${possessive(name(l.holder))} lease on `, targetPart(l.target), `, which you enforced, ends at ${until} and can’t be extended. After that, other sessions’ edits there go ahead until a new lease is taken and you enforce it.`],
+      ending: { leaseId: l.leaseId, say: `The enforced lease on ${leaseKindWords(l)} held by ${name(l.holder)} ends at ${until}.` },
+    };
+  };
   for (const n of input.notices) {
+    // a derived line sits before the first kernel row written after it became true
+    while (ending.length && !!n.at && Date.parse(n.at) > ending[0]!.at) out.push(endingLine(ending.shift()!));
     const p = n.payload;
     const line = (mark: NoticeMark, ...parts: Part[]): void => void out.push({ seq: n.seq, time: clock(n.at), mark, parts });
     const lease = lookup(p.leaseId as string);
@@ -385,6 +459,7 @@ export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' 
         break; // room.status and lease.renewed say nothing new in the room
     }
   }
+  for (const e of ending) out.push(endingLine(e));
   return out;
 }
 
@@ -451,6 +526,14 @@ export function leaseForPress(rooms: Pick<RoomState, 'rooms'>, repoId: string, l
 /** The request a press sends: the leaseId is the status's own value. */
 export function leaseRequest(kind: 'release' | 'enforce', lease: StatusRoomLease): { kind: 'request.lease.release' | 'request.lease.enforce'; payload: { leaseId: string } } {
   return { kind: kind === 'release' ? 'request.lease.release' : 'request.lease.enforce', payload: { leaseId: lease.leaseId } };
+}
+
+/**
+ * Design D6: did this paint draw another list of lease ids, or the same ids in another order, than the paint before?
+ * The first paint of an open leaf (`before` null) changes nothing; a status read that moves no row arms nothing.
+ */
+export function leaseListChanged(before: readonly string[] | null, drawn: readonly string[]): boolean {
+  return before !== null && (before.length !== drawn.length || before.some((id, i) => id !== drawn[i]));
 }
 
 /** The polite line after a release (design 3: a release says what it did, for one column and for a screen reader). */

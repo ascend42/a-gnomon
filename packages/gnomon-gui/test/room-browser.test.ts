@@ -328,4 +328,22 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     ]);
     expect(a.after).toEqual({ row: a.nextId, tag: 'BUTTON', live: 'You released the lease on git held by a hidden session. Its holder is told.', role: 'status' });
   }, 120_000);
+
+  it('R4-1: Enter held on a release releases one lease only, though focus moves to the next row’s release (release has no undo)', async () => {
+    // the second row (docs) is released; focus lands on the third row's only key, its release (git), while Enter still repeats
+    const held = (key: 'Enter' | ' ', text: string): unknown[] => [
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__previewLeaseAsks = [], document.querySelector('${nthLease(2, 'release')}').focus(), document.activeElement?.dataset.rpRelease ?? null)`, as: 'focused' },
+      { key, text, held: 25 }, // 25 repeats 80ms apart: about two seconds, four times the hold
+      { until: `document.querySelectorAll('.rp-leaf .lease').length < 4`, as: 'released' },
+      { wait: 700 },
+      { read: `({ asks: globalThis.__previewLeaseAsks.length, rows: document.querySelectorAll('.rp-leaf .lease').length, onRelease: !!document.activeElement?.dataset.rpRelease })`, as: 'after' },
+    ];
+    const enter = await real(held('Enter', '\r'));
+    expect(enter.focused).not.toBeNull();
+    expect(enter.after).toEqual({ asks: 1, rows: 3, onRelease: true });
+    const space = await real(held(' ', ' '));
+    expect(space.after).toEqual({ asks: 1, rows: 3, onRelease: true });
+  }, 240_000);
 });
