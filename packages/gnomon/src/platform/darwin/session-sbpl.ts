@@ -252,37 +252,48 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'
 const ci = (w: string): string => [...w].map((c) => (/[a-z]/i.test(c) ? `[${c.toUpperCase()}${c.toLowerCase()}]` : reEscape(c))).join('');
 
 function filter(p: PolicyPath): string {
-  if (p.match === 'steering') {
-    // P8-D97 R1: under the root, at any depth, any case: CLAUDE*.md files, and .claude dirs with everything in them
-    q(p.path); // refuse an inexpressible root before it reaches the regex
-    const r = reEscape(p.path);
-    return `(regex #"^${r}/(.+/)?${ci('claude')}[^/]*\\.${ci('md')}$") (regex #"^${r}/(.+/)?\\.${ci('claude')}(/.*)?$")`;
+  // an exhaustive switch with no default: a new PathMatch does not compile until it has a rendering here
+  switch (p.match) {
+    case 'steering': {
+      // P8-D97 R1: under the root, at any depth, any case: CLAUDE*.md files, and .claude dirs with everything in them
+      q(p.path); // refuse an inexpressible root before it reaches the regex
+      const r = reEscape(p.path);
+      return `(regex #"^${r}/(.+/)?${ci('claude')}[^/]*\\.${ci('md')}$") (regex #"^${r}/(.+/)?\\.${ci('claude')}(/.*)?$")`;
+    }
+    case 'dep-steering': {
+      // P8-D97 F2: under the root, inside any node_modules, any case: CLAUDE*.md files and .claude dirs (read-deny)
+      q(p.path);
+      const r = reEscape(p.path);
+      const nm = '(.+/)?node_modules/(.+/)?';
+      return `(regex #"^${r}/${nm}${ci('claude')}[^/]*\\.${ci('md')}$") (regex #"^${r}/${nm}\\.${ci('claude')}(/.*)?$")`;
+    }
+    case 'worktree-guard': {
+      // #git-verbs: each kernel worktree's own entry, its .git pointer and its .mcp.json (any case)
+      q(p.path);
+      const r = reEscape(p.path);
+      return `(regex #"^${r}/[^/]+$") (regex #"^${r}/[^/]+/\\.${ci('git')}$") (regex #"^${r}/[^/]+/\\.${ci('mcp')}\\.${ci('json')}$")`;
+    }
+    case 'dotgit-any': {
+      // Aegis round 2 M5: an entry named .git at any depth below the root, any case
+      q(p.path);
+      return `(regex #"^${reEscape(p.path)}/(.+/)?\\.${ci('git')}$")`;
+    }
+    case 'worktree-gitdir': {
+      // #git-verbs: each worktree git dir's entry and the files that say where its config lives
+      q(p.path);
+      const r = reEscape(p.path);
+      return `(regex #"^${r}/[^/]+$") (regex #"^${r}/[^/]+/(${ci('commondir')}|${ci('gitdir')}|${ci('config')}\\.${ci('worktree')})$")`;
+    }
+    case 'subpath':
+      return `(subpath ${q(p.path)})`;
+    case 'prefix':
+      return `(prefix ${q(p.path)})`;
+    case 'literal':
+    case 'entry': // a directory entry itself (policy.ts PathMatch): an SBPL literal, exactly as `literal` is
+      return `(literal ${q(p.path)})`;
   }
-  if (p.match === 'dep-steering') {
-    // P8-D97 F2: under the root, inside any node_modules, any case: CLAUDE*.md files and .claude dirs (read-deny)
-    q(p.path);
-    const r = reEscape(p.path);
-    const nm = '(.+/)?node_modules/(.+/)?';
-    return `(regex #"^${r}/${nm}${ci('claude')}[^/]*\\.${ci('md')}$") (regex #"^${r}/${nm}\\.${ci('claude')}(/.*)?$")`;
-  }
-  if (p.match === 'worktree-guard') {
-    // #git-verbs: each kernel worktree's own entry, its .git pointer and its .mcp.json (any case)
-    q(p.path);
-    const r = reEscape(p.path);
-    return `(regex #"^${r}/[^/]+$") (regex #"^${r}/[^/]+/\\.${ci('git')}$") (regex #"^${r}/[^/]+/\\.${ci('mcp')}\\.${ci('json')}$")`;
-  }
-  if (p.match === 'dotgit-any') {
-    // Aegis round 2 M5: an entry named .git at any depth below the root, any case
-    q(p.path);
-    return `(regex #"^${reEscape(p.path)}/(.+/)?\\.${ci('git')}$")`;
-  }
-  if (p.match === 'worktree-gitdir') {
-    // #git-verbs: each worktree git dir's entry and the files that say where its config lives
-    q(p.path);
-    const r = reEscape(p.path);
-    return `(regex #"^${r}/[^/]+$") (regex #"^${r}/[^/]+/(${ci('commondir')}|${ci('gitdir')}|${ci('config')}\\.${ci('worktree')})$")`;
-  }
-  return `(${p.match === 'subpath' ? 'subpath' : p.match === 'prefix' ? 'prefix' : 'literal'} ${q(p.path)})`;
+  const unhandled: never = p.match;
+  throw new SbplError(`no SBPL rendering for match ${String(unhandled)}`);
 }
 
 /** #work-check (8.2.4 B1): one PolicyPath as SBPL filter text, the session profile's own rendering (re-used, not copied). */

@@ -404,7 +404,10 @@ components:
       cached by cwd), then level (ceiling below auto-work), else null; test
       test/auto-work-off-reason.test.ts. RunModeDeps.taintOf (Mika S6, optional; the daemon wires
       supervisor.taintOf) puts tainted{cause, at} on each live session of
-      status.runModes.sessions (absent or throwing ⇒ not reported), per repo and per
+      status.runModes.sessions (absent or throwing ⇒ not reported), and
+      RunModeDeps.unaskedOf (optional; the daemon wires supervisor.unaskedOf)
+      puts unasked{ran, refused} on a live session that has any always-asked
+      tool result with no permission request (the unasked-tool tripwire), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its

@@ -56,13 +56,13 @@
  *     every SessionStart/Stop/... hook failed with EPERM. Never the whole
  *     `session-env`: another session's CLAUDE_ENV_FILE there is sourced as
  *     shell by that session (the user's unsandboxed Claude Code included).
- *     `session-env` and `session-env/<uuid>` are literal re-denied (neither can
+ *     `session-env` and `session-env/<uuid>` are re-denied as entries (neither can
  *     be removed or swapped for a link); siblings stay under the `~/.claude`
  *     deny; withheld (`sessionEnvRefused`) if either links elsewhere;
  *   - tasks (write ALLOW, the session-env pattern, darwin, profile v14, probe
  *     p-tasks-writes): ONLY `<userClaudeDir>/tasks/<uuid>/**` (`claudeTasks`),
  *     the task list TaskCreate / TaskUpdate / TaskList keep per session id;
- *     `tasks` and `tasks/<uuid>` literal re-denied; withheld (`tasksRefused`);
+ *     `tasks` and `tasks/<uuid>` re-denied as entries; withheld (`tasksRefused`);
  *   - git (write, Aegis F9; a spec amendment to §15.5): `.git/hooks/**`,
  *     `.git/config`, `.git/info/**` of the cwd and worktree (and the common
  *     git dir of a linked worktree) — the gitHash inputs;
@@ -89,6 +89,7 @@ import * as path from 'node:path';
 import { canonicalJson } from '@a-company/gnomon-contracts';
 import { defaultClaudeJson, resolveGitDirs } from './layers.js';
 
+// The id labels a document nothing parses back (it is hashed and rendered, never read); a bump becomes mandatory the day anything does.
 export const SESSION_POLICY_SCHEMA = 'gnomon-session-policy:v1' as const;
 
 /** §15.5 `session` denies that are not file paths (platform-neutral names). */
@@ -115,7 +116,19 @@ export type SessionDenyClass = (typeof SESSION_DENY_CLASSES)[number];
  * (a planted nested repo or gitfile the human's git would later read). Only the entry itself: an existing nested repo's
  * contents stay as they were. The kernel worktrees' pointers are below it too (and guarded by worktree-guard).
  */
-export type PathMatch = 'subpath' | 'literal' | 'prefix' | 'steering' | 'dep-steering' | 'worktree-guard' | 'worktree-gitdir' | 'dotgit-any';
+/**
+ * `literal`: exactly this path, and the path is a FILE (or a link to one). Claude Code reads a bare path that is a
+ * directory as "everything inside it", so a directory is never a `literal`: it is an `entry`.
+ * `entry`: exactly this path as a directory entry, whatever it is (a directory, a file, a link, or nothing yet): the
+ * entry itself is not created, removed, renamed or swapped; what lies inside it is judged by other entries. The kernel
+ * gate and both platform profiles treat it exactly as `literal` (exactMatch); only the Claude mirror differs (it has no
+ * exact form for it and emits nothing, see claudeRules). Also used for a caller-supplied path that may be either.
+ */
+export type PathMatch = 'subpath' | 'literal' | 'entry' | 'prefix' | 'steering' | 'dep-steering' | 'worktree-guard' | 'worktree-gitdir' | 'dotgit-any';
+/** Does this kind name exactly one path (`literal` or `entry`)? Every consumer but the Claude mirror treats the two alike. */
+export function exactMatch(m: PathMatch): m is 'literal' | 'entry' {
+  return m === 'literal' || m === 'entry';
+}
 /** Where the kernel makes a session's worktrees, relative to a session root (#git-verbs git.worktree.add). */
 export const KERNEL_WORKTREES_REL = '.gnomon/worktrees';
 export interface PolicyPath {
@@ -256,7 +269,7 @@ export interface SessionPolicyInput {
    * every non-alphanumeric → `-`): `<enc>/<uuid>.jsonl` (literal: the transcript, appended), `<enc>/<uuid>` (subpath:
    * subagent transcripts, large tool results) and `<enc>/memory` (subpath: auto-memory, shared by every session of
    * that cwd — a stated residual). A sibling session's transcript, and any new file in `<enc>`, stay write-denied.
-   * `projects`, `projects/<enc>`, `<enc>/<uuid>` and `<enc>/memory` are literal re-denied (none can be removed,
+   * `projects`, `projects/<enc>`, `<enc>/<uuid>` and `<enc>/memory` are re-denied as entries (none can be removed,
    * renamed or swapped for a link); the supervisor pre-creates them (ensureTranscriptScope). A fork carves its NEW
    * uuid only: the old transcript is read, never written. Withheld (allowWriteRefused), all or nothing, on a
    * malformed uuid, no cwd, a relative cwd, an encoding over CLAUDE_PROJECT_ENC_MAX (Claude Code is believed to shorten longer names; unmeasured), any
@@ -271,7 +284,7 @@ export interface SessionPolicyInput {
    * `EPERM mkdir`. Not a path: a uuid, checked against a strict lowercase RFC 4122 shape, so it can never name
    * `..`, a separator or a sibling. Writing another session's dir would let this session plant that session's
    * CLAUDE_ENV_FILE, which Claude Code sources as shell before its Bash commands (the user's unsandboxed Claude Code
-   * included) — so siblings stay denied. `session-env` and `session-env/<uuid>` are both literal re-denied (neither
+   * included) — so siblings stay denied. `session-env` and `session-env/<uuid>` are both re-denied as entries (neither
    * can be removed, renamed or swapped for a link). Withheld (sessionEnvRefused) on a malformed uuid, when the dir's
    * realpath is not exactly `realpath(userClaudeDir)/session-env/<uuid>`, or another write deny covers it.
    */
@@ -281,7 +294,7 @@ export interface SessionPolicyInput {
    * session — carve ONLY `<userClaudeDir>/tasks/<uuid>` back out of the `~/.claude` write deny. TaskCreate /
    * TaskUpdate / TaskList (TodoWrite's replacement) keep the session's task list in `tasks/<session-id>/` (`.lock`,
    * `.highwatermark`, `<n>.json`); denied, every task call failed with ENOENT on `.lock`. Same shape and rules as
-   * `claudeSessionEnv`: a strict uuid, `tasks` and `tasks/<uuid>` literal re-denied, siblings stay denied, withheld
+   * `claudeSessionEnv`: a strict uuid, `tasks` and `tasks/<uuid>` re-denied as entries, siblings stay denied, withheld
    * (tasksRefused) on a malformed uuid, a realpath anywhere but `realpath(userClaudeDir)/tasks/<uuid>`, or another
    * deny covering it. The supervisor passes it only after `claudeTasksInput` pre-created both dirs (transcript-dir.ts).
    */
@@ -289,7 +302,7 @@ export interface SessionPolicyInput {
   /**
    * #git-verbs (T-2026-10-23-002): the session may work in kernel-made worktrees under `<root>/.gnomon/worktrees/<name>`
    * (git.worktree.add runs outside the sandbox). Ordinary files there stay writable (they are under the root); what
-   * steers Claude or git there is write-denied: `<root>/.gnomon` and W as literals (never renamed or removed), each
+   * steers Claude or git there is write-denied: `<root>/.gnomon` and W as entries (never renamed or removed), each
    * worktree's own entry, `.git` pointer and `.mcp.json` (worktree-guard), every CLAUDE*.md and `.claude/**` below W
    * (steering), and each worktree git dir's entry, commondir, gitdir and config.worktree (worktree-gitdir). The common
    * dir's hooks, config and info stay denied as for any root.
@@ -300,7 +313,7 @@ export interface SessionPolicyInput {
   /**
    * TD-2026-10-27-833: the first-party Paradigm MCP's own profile only — its per-session global dir
    * `<home>/sessions/<x>-pg` (kernel-made, empty at open, removed at exit) is carved back WRITABLE after the home
-   * deny (literal re-denied: never removed, renamed or swapped). Any other path (or a realpath elsewhere) is withheld
+   * deny (re-denied as entries: never removed, renamed or swapped). Any other path (or a realpath elsewhere) is withheld
    * (mcpStateRefused) and the server then cannot write its global state.
    */
   mcpStateDir?: string;
@@ -309,7 +322,7 @@ export interface SessionPolicyInput {
   /**
    * T-2026-11-28-004 (#mod-mcp-relay, Aegis condition 4): a `mod-mcp` server's write roots (realpaths the kernel pinned
    * and re-checked at spawn). Each is appended to writeAllow (class mod-state), so every deny still wins; each is
-   * re-denied as a literal (never removed, renamed or swapped) and gets the session roots' full git deny set. Never set
+   * re-denied as an entry (never removed, renamed or swapped) and gets the session roots' full git deny set. Never set
    * for a session's own policy, so session policyHash values do not change.
    */
   modWriteRoots?: readonly string[];
@@ -320,7 +333,7 @@ export interface SessionPolicyInput {
   /**
    * Aegis round 3 M (measured, probe p10m-write-allow): Claude Code writes its task outputs under
    * /private/tmp/claude-<uid>/<encoded cwd>/<session uuid>/, a tree the human's own unsandboxed Claude Code shares. The
-   * whole /private/tmp/claude-<uid> is write-denied and only this session's subtree is carved back (literal re-denied,
+   * whole /private/tmp/claude-<uid> is write-denied and only this session's subtree is carved back (re-denied as entries,
    * so it is never removed or swapped); the supervisor makes its parents first. Absent ⇒ the whole tree stays denied.
    */
   claudeTmp?: { uid: number; uuid: string; cwds: readonly string[] };
@@ -382,7 +395,7 @@ export const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 
 /** Does deny `d` cover path `p` (equal, or an ancestor for subpath / a string prefix for prefix)? Regex matches are judged by the caller. */
 function covers(d: PolicyPath, p: string): boolean {
-  if (d.match === 'literal') return d.path === p;
+  if (exactMatch(d.match)) return d.path === p;
   if (d.match === 'prefix') return p.startsWith(d.path);
   if (d.match === 'subpath') return p === d.path || p.startsWith(d.path.endsWith(path.sep) ? d.path : d.path + path.sep);
   return false;
@@ -576,7 +589,8 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     ...inp.managedSettingsPaths.map((m) => P(m, 'literal', 'settings')),
     ...[...roots, ...(inp.memoryDirs ?? [])].flatMap((r) => [P(path.join(r, '.claude'), 'subpath', 'settings'), P(path.join(r, 'CLAUDE'), 'prefix', 'settings')]),
     ...(inp.memorySubtree ? [P(inp.memorySubtree, 'steering', 'settings')] : []),
-    ...(inp.memoryImports ?? []).map((t) => P(t, 'literal', 'settings')),
+    // an import target is whatever the memory file names (a file, a directory, or nothing yet): an `entry`, never a `literal`
+    ...(inp.memoryImports ?? []).map((t) => P(t, 'entry', 'settings')),
   ];
   // T-2026-10-18-010: the WHOLE Gnomon home is read-denied (keys, the kernel log, other sessions, the device key,
   // the pin, generated plugins…); the session's own reads are carved back explicitly and checked here
@@ -615,12 +629,12 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   });
   const modGit: PolicyPath[] = [
     ...modGitDirs.flatMap((g) => [P(path.join(g, 'hooks'), 'subpath', 'git'), P(path.join(g, 'config'), 'literal', 'git'), P(path.join(g, 'info'), 'subpath', 'git'), P(path.join(g, 'commondir'), 'literal', 'git'), P(path.join(g, 'remotes'), 'subpath', 'git'), P(path.join(g, 'branches'), 'subpath', 'git')]),
-    ...modRoots.flatMap((r) => [P(path.join(r, '.git'), 'literal', 'git'), P(r, 'dotgit-any', 'git'), { path: r, match: 'literal' as const, class: 'mod-state' as const }]),
+    ...modRoots.flatMap((r) => [P(path.join(r, '.git'), 'entry', 'git'), P(r, 'dotgit-any', 'git'), { path: r, match: 'entry' as const, class: 'mod-state' as const }]),
   ];
   const git = [
     ...modGit,
     ...gitDirs.flatMap((g) => [P(path.join(g, 'hooks'), 'subpath', 'git'), P(path.join(g, 'config'), 'literal', 'git'), P(path.join(g, 'info'), 'subpath', 'git'), P(path.join(g, 'commondir'), 'literal', 'git'), P(path.join(g, 'remotes'), 'subpath', 'git'), P(path.join(g, 'branches'), 'subpath', 'git')]),
-    ...roots.map((r) => P(path.join(r, '.git'), 'literal', 'git')),
+    ...roots.map((r) => P(path.join(r, '.git'), 'entry', 'git')),
     // Aegis round 2 M5: no `.git` entry may be created, replaced or renamed anywhere below a root
     ...roots.map((r) => P(r, 'dotgit-any', 'git')),
   ];
@@ -630,9 +644,9 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     : [
         ...roots.flatMap((r) => {
           const w = path.join(r, ...KERNEL_WORKTREES_REL.split('/'));
-          return [P(path.join(r, '.gnomon'), 'literal', 'worktrees'), P(w, 'literal', 'worktrees'), P(w, 'worktree-guard', 'worktrees'), P(w, 'steering', 'settings')];
+          return [P(path.join(r, '.gnomon'), 'entry', 'worktrees'), P(w, 'entry', 'worktrees'), P(w, 'worktree-guard', 'worktrees'), P(w, 'steering', 'settings')];
         }),
-        ...gitDirs.flatMap((g) => [P(path.join(g, 'worktrees'), 'literal', 'git'), P(path.join(g, 'worktrees'), 'worktree-gitdir', 'git')]),
+        ...gitDirs.flatMap((g) => [P(path.join(g, 'worktrees'), 'entry', 'git'), P(path.join(g, 'worktrees'), 'worktree-gitdir', 'git')]),
       ];
   // Aegis round 3 M: the shared Claude Code temp tree, denied whole (this session's own subtree is carved back below)
   const claudeTmpRoot = inp.claudeTmp && Number.isInteger(inp.claudeTmp.uid) && inp.claudeTmp.uid >= 0 ? `/private/tmp/claude-${inp.claudeTmp.uid}` : null;
@@ -673,7 +687,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     const projectsWant = path.join(claudeReal, CLAUDE_TRANSCRIPTS_REL);
     if (realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL)) !== projectsWant) return `transcript dir resolves outside the user Claude dir (${realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL))})`;
     const allows: PolicyPath[] = [];
-    const guards: PolicyPath[] = [{ path: projectsWant, match: 'literal', class: 'transcripts' }];
+    const guards: PolicyPath[] = [{ path: projectsWant, match: 'entry', class: 'transcripts' }];
     for (const enc of encs) {
       const parts: Array<{ rel: string[]; match: PathMatch }> = [
         { rel: [enc], match: 'literal' },
@@ -687,7 +701,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
         if (real !== want) return `transcript path ${x.rel.join('/')} resolves outside its place under the user Claude dir (${real})`;
         const other = denyWrite.filter((d) => d.match !== 'steering' && d.match !== 'dep-steering' && !(d.match === 'subpath' && d.path === claudeReal) && covers(d, real));
         if (other.length) return `transcript path ${x.rel.join('/')} is covered by another write deny (${other.map((d) => `${d.class}:${d.match}:${d.path}`).join(', ')})`;
-        if (x.rel.length === 1) guards.push({ path: want, match: 'literal', class: 'transcripts' });
+        if (x.rel.length === 1) guards.push({ path: want, match: 'entry', class: 'transcripts' });
         else allows.push({ path: want, match: x.match, class: 'transcripts' });
       }
     }
@@ -718,7 +732,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   if (claudeTmpRoot && SESSION_UUID_RE.test(inp.claudeTmp!.uuid)) {
     for (const c of new Set(inp.claudeTmp!.cwds)) allowWrite.push({ path: path.join(claudeTmpRoot, c.replace(/[^A-Za-z0-9]/g, '-'), inp.claudeTmp!.uuid), match: 'subpath', class: 'temp' });
   }
-  // the session-env carve-back follows the transcript one (same fail-closed rules, same literal re-deny of the allowed
+  // the session-env carve-back follows the transcript one (same fail-closed rules, same entry re-deny of the allowed
   // dir below) but is scoped to THIS session's uuid (Aegis H1): never session-env itself, never a sibling
   const sessionEnvUuid = inp.claudeSessionEnv;
   const sessionEnvRefused =
@@ -742,13 +756,13 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     d.match !== 'steering' ? [] : allowWrite.filter((a) => a.match === 'subpath').flatMap((a): PolicyPath[] => (within(a.path, d.path) ? [{ path: a.path, match: 'steering', class: d.class }] : within(d.path, a.path) ? [d] : [])),
   );
   const denyWriteAlways = uniq([
-    ...allowWrite.filter((a) => a.match === 'subpath').map((a): PolicyPath => ({ path: a.path, match: 'literal', class: a.class })),
+    ...allowWrite.filter((a) => a.match === 'subpath').map((a): PolicyPath => ({ path: a.path, match: 'entry', class: a.class })),
     // T-2026-10-21-013: the scoped transcript carve's `projects` and `projects/<enc>` dirs (never removed, renamed or swapped)
     ...transcriptGuards,
     // Aegis M1: the session-env dir itself stays a literal deny too (it cannot be removed, renamed or swapped)
-    ...(allowWrite.some((a) => a.class === 'session-env') ? [{ path: path.join(claudeReal, CLAUDE_SESSION_ENV_REL), match: 'literal' as const, class: 'session-env' as const }] : []),
+    ...(allowWrite.some((a) => a.class === 'session-env') ? [{ path: path.join(claudeReal, CLAUDE_SESSION_ENV_REL), match: 'entry' as const, class: 'session-env' as const }] : []),
     // v14: and the tasks dir (a sibling session's task list can be neither written, removed nor swapped)
-    ...(allowWrite.some((a) => a.class === 'tasks') ? [{ path: path.join(claudeReal, CLAUDE_TASKS_REL), match: 'literal' as const, class: 'tasks' as const }] : []),
+    ...(allowWrite.some((a) => a.class === 'tasks') ? [{ path: path.join(claudeReal, CLAUDE_TASKS_REL), match: 'entry' as const, class: 'tasks' as const }] : []),
     ...denyWrite.filter((d) => d.match !== 'steering' && allowWrite.some((a) => d.path !== a.path && within(d.path, a.path))),
     ...steeringAgain,
   ]);
@@ -760,7 +774,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     profile: 'session',
     denyRead: uniq([...keys, ...browsers, ...kernelLog, P(home, 'subpath', 'gnomon-home'), ...(inp.userHome ? CREDENTIAL_READ_DENY.map((c) => P(path.join(inp.userHome!, ...c.rel.split('/')), c.match, 'keys')) : []), ...(inp.memorySubtree ? [P(inp.memorySubtree, 'dep-steering', 'settings')] : []), ...(inp.extraDenyRead ?? [])]),
     allowRead: uniq(allowRead),
-    allowReadMetadata: uniq([...meta].map((m) => ({ path: m, match: 'literal' as const, class: 'gnomon-home' as const }))),
+    allowReadMetadata: uniq([...meta].map((m) => ({ path: m, match: 'entry' as const, class: 'gnomon-home' as const }))),
     denyReadAlways: uniq([...keys.filter((k) => k.class === 'keys'), ...kernelLog]),
     denyWrite,
     allowWrite,
@@ -779,15 +793,85 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   };
 }
 
+/** git's own test of a git dir (setup.c is_git_directory, the part the file system shows): a HEAD file, objects/ and refs/ dirs. */
+function looksLikeGitDir(dir: string): boolean {
+  try {
+    return fs.statSync(path.join(dir, 'HEAD')).isFile() && fs.statSync(path.join(dir, 'objects')).isDirectory() && fs.statSync(path.join(dir, 'refs')).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every git dir of the session roots, realpath'd and de-duplicated, for the auto-edits pass (auto-edits.ts `git-dir`,
+ * Aegis gate E F1): each root's gitDir and commonDir (resolveGitDirs: `<root>/.git`, a `.git` file followed, so a
+ * `--separate-git-dir` and a linked worktree's git dirs are here), and a root that is itself a git dir (a bare
+ * repository opened as the session root: HEAD, objects/ and refs/ at its top). The gate-class rule knows a git dir only
+ * by the NAME `.git`; these are the ones with another name. Read from the file system, no subprocess; the supervisor
+ * calls it once per spawn.
+ */
+export function sessionGitDirs(roots: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const r of roots) {
+    const d = resolveGitDirs(r);
+    if (d) for (const g of [d.gitDir, d.commonDir]) out.add(realpathLoose(g));
+    if (looksLikeGitDir(r)) out.add(realpathLoose(r));
+  }
+  return [...out];
+}
+
 export function policyHash(p: SessionPolicy): string {
   return `sha256:${createHash('sha256').update(canonicalJson(p), 'utf8').digest('hex')}`;
 }
 
-/** Claude Code permission rule for an absolute path (`//` = filesystem root form). */
-function rule(tool: 'Read' | 'Edit', p: PolicyPath): string {
+/** The Claude globs of the two regex kinds (both common spellings: Claude Code's glob matching may be case-sensitive). */
+const STEERING_GLOBS = Object.freeze(['**/CLAUDE*.md', '**/claude*.md', '**/.claude/**', '**/.Claude/**']);
+const DEP_STEERING_GLOBS = Object.freeze(['**/node_modules/**/CLAUDE*.md', '**/node_modules/**/claude*.md', '**/node_modules/**/.claude/**', '**/node_modules/**/.Claude/**']);
+
+/**
+ * The Claude Code permission rules that mirror ONE policy path (`//` = filesystem root form), or none.
+ *
+ * THE INVARIANT (spec §6.1 step 6): the Claude mirror is never wider than the kernel deny it mirrors. Claude Code
+ * decides a deny rule ALONE: it refuses the call itself and no permission request reaches the kernel, so a rule that
+ * is too wide takes files away with no card, no row and no way for the human to allow them. Claude Code reads a bare
+ * path that is a directory as "everything inside it". So a kind with no exact Claude form emits NOTHING, and the kernel
+ * gate (deniedWrite) and the platform profile, which both judge every kind exactly, stay the deny:
+ *   subpath          `<path>/**`           the directory and everything in it
+ *   prefix           `<path>*`             every path starting with it (narrower than the kernel's string prefix)
+ *   literal          `<path>`              a FILE, bare (a directory is never a literal)
+ *   steering         the STEERING_GLOBS below the path (R1)
+ *   dep-steering     the DEP_STEERING_GLOBS below the path (F2)
+ *   entry            nothing               a bare directory path would deny its whole content
+ *   dotgit-any       nothing               "an entry named .git at any depth" has no glob proven not to take a directory whole
+ *   worktree-guard   nothing               a per-worktree entry and two files below an unknown name
+ *   worktree-gitdir  nothing               the same, in the git dir
+ * The switch has no default branch: a new PathMatch does not compile until it is given a line here. A glob added for
+ * one of the empty kinds needs a real-Claude probe first (test/policy-reach-claude.probe.test.ts) showing both the
+ * refusal and that a sibling write still reaches the kernel.
+ */
+export function claudeRules(tool: 'Read' | 'Edit', p: PolicyPath): string[] {
   const posix = p.path.split(path.sep).join('/');
   const abs = posix.startsWith('/') ? `/${posix}` : `//${posix}`;
-  return `${tool}(${abs}${p.match === 'subpath' ? '/**' : p.match === 'prefix' ? '*' : ''})`;
+  switch (p.match) {
+    case 'subpath':
+      return [`${tool}(${abs}/**)`];
+    case 'prefix':
+      return [`${tool}(${abs}*)`];
+    case 'literal':
+      return [`${tool}(${abs})`];
+    case 'steering':
+      return STEERING_GLOBS.map((g) => `${tool}(${abs}/${g})`);
+    case 'dep-steering':
+      return DEP_STEERING_GLOBS.map((g) => `${tool}(${abs}/${g})`);
+    case 'entry':
+    case 'dotgit-any':
+    case 'worktree-guard':
+    case 'worktree-gitdir':
+      return [];
+  }
+  // no default branch above: every kind returns, so this line is reached only by a value outside PathMatch (fail closed)
+  const unhandled: never = p.match;
+  throw new TypeError(`#manifest-loader: no Claude rule decision for match ${String(unhandled)}`);
 }
 
 /**
@@ -819,29 +903,53 @@ export const CROSS_SESSION_INBOUND = 'refuse' as const;
  */
 export const CLAUDE_SESSION_ENV: Readonly<Record<string, string>> = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' });
 
+/** The most paths `session.sandbox{mirrorDropped.first}` lists. */
+export const MIRROR_DROPPED_LIST_MAX = 5;
+
+/** The native path of a Claude rule with no glob (`Read(//abs)` / `Edit(//abs)`), or null for a glob rule or a bare tool name. */
+export function bareRulePath(rule: string): string | null {
+  const m = /^(?:Read|Edit)\((.*)\)$/s.exec(rule);
+  if (!m || m[1]!.includes('*')) return null;
+  const body = m[1]!;
+  return (/^\/\/[A-Za-z]:/.test(body) ? body.slice(2) : body.slice(1)).split('/').join(path.sep);
+}
+
+/**
+ * The spawn-time GUARD behind the mirror invariant (Aegis gate E F3), not its design: the kinds decide what is
+ * mirrored (claudeRules), and a `literal` is meant to be a file. But some literals come from callers and from fixed
+ * lists (the binary's known locations, managed settings paths, the persistence dotfiles, ~/.claude.json), and nothing
+ * proves each is a file on THIS machine. So where policy.json is written, a rule with no glob whose path is a
+ * directory right now is dropped: Claude Code would read it as "everything inside". `stat`, not `lstat`: a symlink to a
+ * directory is dropped too (Claude Code resolves the path it judges). A path that does not exist, or cannot be read,
+ * keeps its rule (a missing file is still a file rule). The kernel gate and the profile keep the deny either way.
+ */
+export function dropDirectoryRules(deny: readonly string[]): { deny: string[]; dropped: string[] } {
+  const keep: string[] = [];
+  const dropped: string[] = [];
+  for (const r of deny) {
+    const p = bareRulePath(r);
+    let dir = false;
+    if (p !== null) {
+      try {
+        dir = fs.statSync(p).isDirectory();
+      } catch {
+        dir = false;
+      }
+    }
+    if (dir) dropped.push(p!);
+    else keep.push(r);
+  }
+  return { deny: keep, dropped };
+}
+
 export function claudePermissions(p: SessionPolicy, platform: string = process.platform): { permissions: { deny: string[]; ask: string[] }; env: Record<string, string>; crossSessionInbound: typeof CROSS_SESSION_INBOUND } {
   const deny = new Set<string>(MESSAGING_DENY_TOOLS); // #messaging-closure: every platform
   // W5 (win32): sessions run at Low integrity, where Git Bash cannot start nested: Claude Code's PowerShell tool is the
   // shell and its Bash tool is removed (a bare tool name in deny drops it from the session)
   const win = platform === 'win32';
   if (win) deny.add('Bash');
-  for (const d of p.denyRead) {
-    if (d.match !== 'dep-steering') {
-      deny.add(rule('Read', d));
-      continue;
-    }
-    // F2: Claude's own Read rules for dependency-shipped memory (both common spellings: its globs may be case-sensitive)
-    const base = rule('Read', { ...d, match: 'literal' }).slice(0, -1);
-    for (const g of ['**/node_modules/**/CLAUDE*.md', '**/node_modules/**/claude*.md', '**/node_modules/**/.claude/**', '**/node_modules/**/.Claude/**']) deny.add(`${base}/${g})`);
-  }
-  for (const d of p.denyWrite) {
-    if (d.match !== 'steering') {
-      deny.add(rule('Edit', d));
-      continue;
-    }
-    // R1: Claude's own rules for the subtree (its glob matching may be case-sensitive: both common spellings)
-    const base = rule('Edit', { ...d, match: 'literal' }).slice(0, -1);
-    for (const g of ['**/CLAUDE*.md', '**/claude*.md', '**/.claude/**', '**/.Claude/**']) deny.add(`${base}/${g})`);
-  }
+  // the mirror of the sandbox denies: a kind with no exact Claude form adds no rule (claudeRules, the invariant)
+  for (const d of p.denyRead) for (const r of claudeRules('Read', d)) deny.add(r);
+  for (const d of p.denyWrite) for (const r of claudeRules('Edit', d)) deny.add(r);
   return { permissions: { deny: [...deny].sort(), ask: [...ALWAYS_ASK_TOOLS] }, env: { ...CLAUDE_SESSION_ENV, ...(win ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' } : {}) }, crossSessionInbound: CROSS_SESSION_INBOUND };
 }

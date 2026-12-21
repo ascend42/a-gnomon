@@ -27,7 +27,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildSessionPolicy, CREDENTIAL_READ_DENY, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
+import { buildSessionPolicy, CREDENTIAL_READ_DENY, exactMatch, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
 
 export interface WriteRootPin {
   env: string;
@@ -64,7 +64,7 @@ export type PlaceResult = { ok: true; real: string; dev: number; ino: number; mo
 const within = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
 function covers(d: PolicyPath, p: string): boolean {
-  if (d.match === 'literal') return d.path === p;
+  if (exactMatch(d.match)) return d.path === p;
   if (d.match === 'prefix') return p.startsWith(d.path);
   if (d.match === 'subpath') return within(p, d.path);
   return false;
@@ -122,7 +122,7 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
     if (rel[0] === 'Library' && !((rel[1] === 'Mobile Documents' || rel[1] === 'CloudStorage') && rel.length >= 4)) return { ok: false, why: 'under ~/Library a write root is only a folder inside iCloud (Mobile Documents) or CloudStorage' };
   }
   for (const d of i.denyWrite ?? []) {
-    if (d.match !== 'literal' && d.match !== 'subpath' && d.match !== 'prefix') continue;
+    if (!exactMatch(d.match) && d.match !== 'subpath' && d.match !== 'prefix') continue;
     if (covers(d, real)) return { ok: false, why: `a write root is covered by a session write deny (${d.class})` };
     if (d.match !== 'prefix' && within(d.path, real) && d.path !== real) return { ok: false, why: `a write root holds a session write deny (${d.class}: ${d.path})` };
   }

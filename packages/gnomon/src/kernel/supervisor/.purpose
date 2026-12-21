@@ -420,7 +420,31 @@ components:
       control_request turn.event rows hash-only; a malformed body under a
       valid id is denied, a bad id logs approval.suspect
       malformed-permission-request; the ungated-tool-use detector
-      (tool_result of a gated tool with no request); pending entries carry
+      (tool_result of a gated tool with no request) and its other half, the
+      unasked-tool tripwire (G-MIR-02; Aegis gate E, defect A): a tool_result
+      for an ALWAYS_ASK_TOOLS tool whose tool_use id had no can_use_tool
+      request in this session and which Claude Code refused by its own
+      permission rules (claudeRefusedAlone: it reports the call rejected, or
+      the error's first line is Claude Code's permission denial). For Edit,
+      Write, MultiEdit and NotebookEdit the call's own path (from its
+      tool_use input, a relative one resolved as the permission gate resolves
+      it) is judged by deniedWrite over the session's denyWrite: the kernel
+      denies it too ⇒ the mirror did its job, no row and no count; the kernel
+      would not deny it ⇒ approval.suspect{why:'unasked-tool-refusal', hsid,
+      tool, toolUseId, decision, kernelDeny:'no'}. Bash names no path: its row
+      carries kernelDeny:'unknown'. Each half writes at most UNASKED_ROW_CAP
+      (8) rows a session, the rest as one {coalesced, count} row per half at
+      exit; decision is cut at UNASKED_DECISION_MAX. Not judged: a call the
+      kernel answered in any way (auto-pass, card or deny; its id is in
+      Session.requested), a tool_use this stream never showed (a call from
+      before a restart), a replayed line, a tool the policy removes by name
+      (Bash on win32), and Claude Code's own input errors (a file not read
+      yet). Neither half sees an unasked Bash that ran and failed: its error
+      result carries the command's own output, which cannot be told from an
+      input check. unaskedOf(hsid) gives the live session's counts {ran,
+      refused} (each stops at UNASKED_COUNT_MAX) for
+      status.runModes.sessions[].unasked; it never
+      throws into the stream handler; pending entries carry
       closedWhy (the expire why); repo-hook cards for PreToolUse /
       PermissionRequest carry TOOL_APPROVAL_WARNING. P8-D94 / G-SUB-07 (M1.7 slice 2, founder
       ruling): repo-hooks.ts extracts the repo's project/local hooks (strict;
@@ -470,10 +494,21 @@ components:
       FOLLOW-UPS (Aegis F1-F3): symlinked dirs in the subtree are realpath'd
       (outside the git top or into node_modules refuses); `dep-steering`
       read-denies CLAUDE*.md and .claude/** under any node_modules (SBPL
-      regex + Read rules); every in-repo import target (existing or not) is a
-      write-deny literal (memoryImports, MAX_IMPORT_TARGETS) and the repo
+      regex + Read rules); every in-repo import target (existing or not) is an
+      exact write deny (an `entry`: it may be a file or a directory, so it has
+      no Claude rule; memoryImports, MAX_IMPORT_TARGETS) and the repo
       context is staged before the policy; permission.ts deniedWrite matches
       `steering`, so those writes are auto-denied with no card.
+      F1 (Aegis gate E): auto-edits.ts autoEditPass takes the session's git
+      dirs (Session.gitDirs, policy.ts sessionGitDirs, read once at spawn) and
+      refuses gate-class with rule git-dir for a path inside one, so an edit
+      of HEAD or refs in a --separate-git-dir or in a bare repository opened
+      as the root is a card under auto-edits and under a repo-edits rule (the
+      gate-class rule knows a git dir by the name .git only). deniedWrite and
+      the profile renderer end in a never check: a new PathMatch does not
+      compile without its line. At spawn dropDirectoryRules leaves a bare
+      rule on a directory out of policy.json and the session.sandbox row
+      carries mirrorDropped{count, first}.
       F3a: an SBPL-inexpressible import target refuses only its dir; F4: the
       subtree audit collects /^claude[^/]*\.md$/i (CLAUDE.local.md too); F1a:
       dangling symlinked dirs resolved lexically (outside/node_modules refuse).

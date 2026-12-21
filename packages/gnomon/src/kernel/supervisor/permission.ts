@@ -45,7 +45,7 @@
 import * as path from 'node:path';
 import { canonicalJson, sanitizeDisplayText } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
-import { realpathFollow, realpathLoose, UnresolvablePath, type PolicyPath } from '../manifest/policy.js';
+import { realpathFollow, realpathLoose, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
 import { editTargetOf } from './intake-sources.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { simpleArgv } from './shell-readonly.js';
@@ -222,6 +222,27 @@ export function writeForms(tool: string, input: unknown, cwd: string, landing?: 
   return [...out];
 }
 
+/**
+ * Every PathMatch has a line in deniedWrite's loop. A kind added to the type without one does not compile here: the
+ * kernel gate never lets a kind through because nobody wrote its test (dep-steering is a read deny: no write test).
+ */
+function assertJudged(m: PathMatch): void {
+  switch (m) {
+    case 'literal':
+    case 'entry':
+    case 'subpath':
+    case 'prefix':
+    case 'steering':
+    case 'dep-steering':
+    case 'dotgit-any':
+    case 'worktree-guard':
+    case 'worktree-gitdir':
+      return;
+  }
+  const unhandled: never = m;
+  throw new TypeError(`#supervisor: deniedWrite has no test for match ${String(unhandled)}`);
+}
+
 export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
   const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
   const real = realpathLoose(p);
@@ -236,7 +257,7 @@ export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: st
     const cand = fold(raw);
     for (const d of deny) {
       const dp = fold(d.path);
-      if (d.match === 'literal' && cand === dp) return d;
+      if ((d.match === 'literal' || d.match === 'entry') && cand === dp) return d; // an entry is judged as a literal (policy.ts PathMatch)
       if (d.match === 'subpath' && (cand === dp || cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep))) return d;
       if (d.match === 'prefix' && cand.startsWith(dp)) return d;
       // P8-D97 F3: the steering subtree (CLAUDE*.md files, anything in a .claude dir, any case) is auto-denied like the rest
@@ -249,6 +270,7 @@ export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: st
         if (parts.length === 1) return d;
         if (parts.length === 2 && (d.match === 'worktree-guard' ? ['.git', '.mcp.json'] : ['commondir', 'gitdir', 'config.worktree']).includes(parts[1]!)) return d;
       }
+      assertJudged(d.match);
     }
   }
   return null;

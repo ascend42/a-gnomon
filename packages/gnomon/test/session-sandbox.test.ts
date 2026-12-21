@@ -439,8 +439,8 @@ describe.skipIf(!SANDBOX_OK)('session-env carve-back: only this session\'s sessi
     const policy = buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir, userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeSessionEnv: OWN });
     expect(policy.sessionEnvRefused).toBeUndefined();
     expect(policy.allowWrite.map((a) => a.path).sort()).toEqual([path.join(claudeDir, 'projects'), path.join(claudeDir, 'session-env', OWN)].sort());
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env', OWN), match: 'literal', class: 'session-env' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env'), match: 'literal', class: 'session-env' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env', OWN), match: 'entry', class: 'session-env' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env'), match: 'entry', class: 'session-env' });
     const script = path.join(x.root, 'session-env.sh');
     fs.writeFileSync(script, `#!/bin/bash\ncd "${x.userHome}"\n${body}\n`, { mode: 0o755 });
     const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
@@ -645,8 +645,8 @@ describe.skipIf(!SANDBOX_OK)('G-SBX-11 a session writes only its own ~/.claude/t
     expect(withheld).toEqual([]);
     expect(policy.tasksRefused).toBeUndefined();
     expect(policy.allowWrite).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'subpath', class: 'tasks' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'literal', class: 'tasks' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'literal', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'entry', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'entry', class: 'tasks' });
     const script = path.join(x.root, 'g-sbx-11.sh');
     fs.writeFileSync(script, `#!/bin/bash\ncd "${path.join(claudeDir, 'tasks')}"\n${body}\n`, { mode: 0o755 });
     const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');

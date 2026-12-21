@@ -61,6 +61,10 @@ export const STATUS_NUMBERS: Readonly<Record<string, StatusNumberClass>> = Objec
   'mcp.max': 'limit', // #mcp-servers (T-2026-10-23-003): how many servers a human may turn on (declared at the git-verbs merge)
   'budget.subscriptionWindow.windowMs': 'limit',
   'web.port': 'ordinal',
+  // the unasked-tool tripwire (#supervisor): a live session's always-asked tool results that came with no permission
+  // request, by what happened (counters since the session started; each stops at UNASKED_COUNT_MAX)
+  'runModes.sessions[].unasked.ran': 'gauge',
+  'runModes.sessions[].unasked.refused': 'gauge',
   'voice.echoTailMs': 'limit', // configured echo tail (spec §14.7 config)
   'voice.ambientIdleMs': 'limit', // configured idle auto-off of a conversation ceiling (V2a, spec §14.7 config)
   'voice.turns.n': 'gauge', // voice.turn.user rows of the current attachment

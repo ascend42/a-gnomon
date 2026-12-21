@@ -83,6 +83,15 @@ components:
     description: >-
       #net-guard platform half (8.2.4 D4 chunk D2; arky-d4-plan §2c step 4,
       §2d and the Addendum; spec §3.4.6, §15.5 row session-guarded).
+      A policy path of kind `entry` (policy.ts PathMatch: one path as a
+      directory entry) renders as an SBPL literal, byte for byte what `literal`
+      renders, and win32/session-sandbox.ts plans it as a literal too. Both
+      renderers are exhaustive over PathMatch (a never check; an unknown kind
+      is refused, never rendered as a literal). win32 enforces none of
+      dotgit-any, worktree-guard and worktree-gitdir: for each it places only
+      the deny on the .claude dirs that exist below the root (as for
+      steering) and its partial line says NOT enforced on win32 and what
+      stays open (regexKindPartial).
       darwin/session-sbpl.ts sessionProfileSbpl(policy, x, guard?) renders
       the guarded variant (SESSION_PROFILE_VERSION 12, 13 with the T-2026-10-21-013 scoped transcript carve, 14 with the p-tasks-writes tasks/<uuid> carve, now 15 with the Aegis 824 H2 carve link denies: carveLinkDenySbpl renders `(deny file-write-create (require-all (vnode-type SYMLINK) <carve>…))` and `(deny file-link <carve>…)` after the carve allow, and scrubCarvedLinks(paths) is the kernel's exit scrub (lstat first, unlinks only symlinks, reports multi-linked files); guardSbpl): blanket
       network-outbound deny, allow only localhost:<proxyPort> and the

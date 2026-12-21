@@ -26,6 +26,9 @@ import {
   buildSessionPolicy,
   checkEgressHost,
   claudePermissions,
+  bareRulePath,
+  claudeRules,
+  dropDirectoryRules,
   collectGitInputs,
   collectLayerInputs,
   detectWidening,
@@ -59,6 +62,7 @@ import {
   uninstallRepo,
   validateManifest,
   type ManifestV2,
+  type PathMatch,
 } from '../src/kernel/manifest/index.js';
 import { decideInstallCard, mintTestPresence, rollbackModSnapshot } from '../src/kernel/testing.js';
 import { installPresenceBinding, rollbackPresenceBinding } from '../src/kernel/manifest/install.js';
@@ -1343,11 +1347,141 @@ describe('#manifest-loader: per-session policy data (§15.5 session profile; rea
     const p = buildSessionPolicy({ home, cwd, worktree: wt, userClaudeDir: user, managedSettingsPaths: [managed], linkedFolders: [], endpointPort: null });
     const covered = (abs: string): boolean => {
       const r = realpathLoose(abs);
-      return p.denyWrite.some((d) => (d.match === 'literal' ? r === d.path : d.match === 'subpath' ? r === d.path || r.startsWith(d.path + path.sep) : r.startsWith(d.path)));
+      return p.denyWrite.some((d) => (d.match === 'literal' || d.match === 'entry' ? r === d.path : d.match === 'subpath' ? r === d.path || r.startsWith(d.path + path.sep) : d.match === 'prefix' && r.startsWith(d.path)));
     };
     const inputs = [...collectLayerInputs({ cwd, worktree: wt, userClaudeDir: user, managedPaths: [managed] }), ...collectGitInputs(cwd).filter((i) => !i.key.startsWith('repo:'))];
     expect(inputs.length).toBeGreaterThan(10);
     expect(inputs.filter((i) => !i.abs || !covered(i.abs)).map((i) => i.key)).toEqual([]);
+  });
+
+  // Aegis gate E, defect A: Claude Code decides a deny rule ALONE (no permission request reaches the kernel) and reads a
+  // bare path that is a directory as "everything inside it". The mirror is never wider than the kernel deny it mirrors.
+  const ruleOf = (tool: 'Read' | 'Edit', abs: string, tail = ''): string => {
+    const posix = abs.split(path.sep).join('/');
+    return `${tool}(${posix.startsWith('/') ? `/${posix}` : `//${posix}`}${tail})`;
+  };
+  /** The native path a rule without a glob names (the inverse of ruleOf). */
+  const pathOfRule = (rule: string): string => {
+    const body = rule.slice(rule.indexOf('(') + 1, -1);
+    return (/^\/\/[A-Za-z]:/.test(body) ? body.slice(2) : body.slice(1)).split('/').join(path.sep);
+  };
+  const standardWorld = () => {
+    const base = realpathLoose(tmp('gnomon-mirror-'));
+    const home = path.join(base, 'gnomon-home');
+    const userHome = path.join(base, 'userhome');
+    const user = path.join(userHome, '.claude');
+    const cwd = path.join(base, 'repo');
+    const wt = path.join(base, 'second-root');
+    const mod = path.join(base, 'vault');
+    const kw = path.join(cwd, '.gnomon', 'worktrees');
+    // every directory the policy names exists, so "a rule names a directory" is something the fixture can show
+    for (const d of [path.join(home, 'keys'), path.join(user, 'projects'), path.join(userHome, 'Library', 'LaunchAgents'), path.join(userHome, '.ssh'), path.join(cwd, '.git', 'hooks'), path.join(cwd, '.git', 'info'), path.join(cwd, '.git', 'worktrees', 'w1'), path.join(cwd, '.claude'), path.join(cwd, 'sub', 'deep'), path.join(cwd, 'docs'), path.join(kw, 'w1', 'src'), path.join(wt, '.git'), path.join(wt, '.gnomon', 'worktrees'), path.join(mod, '.git', 'hooks'), path.join(mod, 'notes')]) fs.mkdirSync(d, { recursive: true });
+    for (const f of [path.join(cwd, '.git', 'config'), path.join(cwd, 'CLAUDE.md'), path.join(cwd, 'docs', 'rules.md'), path.join(cwd, 'a.txt'), path.join(kw, 'w1', '.git'), path.join(userHome, '.zshrc'), path.join(mod, '.git', 'config')]) fs.writeFileSync(f, 'x');
+    const inp = { home, cwd, worktree: wt, userClaudeDir: user, userHome, managedSettingsPaths: [path.join(base, 'managed', 'managed-settings.json')], linkedFolders: [path.join(base, 'linked')], endpointPort: null, kernelWorktrees: true, memoryDirs: [cwd], memorySubtree: cwd, memoryImports: [path.join(cwd, 'docs', 'rules.md'), path.join(cwd, 'docs')], claudeTranscripts: true };
+    return { base, home, userHome, user, cwd, wt, mod, kw, inp };
+  };
+  const isAncestorOrSelf = (a: string, of: string): boolean => of === a || of.startsWith(a.endsWith(path.sep) ? a : a + path.sep);
+
+  it('G-MIR-01 (Aegis gate E, defect A): no Claude rule without a glob names a session root, an ancestor of one, a mod root or a directory', () => {
+    const w = standardWorld();
+    for (const p of [buildSessionPolicy(w.inp), buildSessionPolicy({ ...w.inp, modWriteRoots: [w.mod] })]) {
+      const deny = claudePermissions(p, 'darwin').permissions.deny;
+      const bare = deny.filter((r) => /^(Read|Edit)\(/.test(r) && !r.includes('*'));
+      expect(bare.length).toBeGreaterThan(5); // the file literals are still mirrored (managed settings, .git/config, ~/.zshrc …)
+      const wide = bare.filter((r) => {
+        const abs = pathOfRule(r);
+        return [w.cwd, w.wt, w.mod].some((root) => isAncestorOrSelf(abs, root)) || (fs.existsSync(abs) && fs.statSync(abs).isDirectory());
+      });
+      expect(wide).toEqual([]);
+      // and every rule WITH a glob names a path below which the kernel denies the same thing (never a root itself)
+      for (const root of [w.cwd, w.wt, w.mod]) for (const tool of ['Read', 'Edit'] as const) expect(deny).not.toContain(ruleOf(tool, root, '/**'));
+    }
+  });
+
+  it('G-MIR-01 (Aegis gate E, defect A): the exact Claude rules per kind for a standard policy (kernel worktrees on, a mod write root)', () => {
+    const w = standardWorld();
+    const p = buildSessionPolicy({ ...w.inp, modWriteRoots: [w.mod] });
+    const kindsOf = (abs: string): string[] => p.denyWrite.filter((d) => d.path === abs).map((d) => d.match).sort();
+    // the kernel deny keeps every kind
+    expect(kindsOf(w.cwd)).toEqual(['dotgit-any', 'steering']); // the steering globs are below it; nothing names the root itself
+    expect(kindsOf(w.mod)).toEqual(['dotgit-any', 'entry']);
+    expect(kindsOf(path.join(w.cwd, '.git'))).toEqual(['entry']);
+    expect(kindsOf(path.join(w.cwd, '.gnomon'))).toEqual(['entry']);
+    expect(kindsOf(w.kw)).toEqual(['entry', 'steering', 'worktree-guard']);
+    expect(kindsOf(path.join(w.cwd, '.git', 'worktrees'))).toEqual(['entry', 'worktree-gitdir']);
+    expect(kindsOf(path.join(w.cwd, 'docs'))).toEqual(['entry']); // an import target that is a directory
+    expect(kindsOf(path.join(w.cwd, '.git', 'config'))).toEqual(['literal']);
+    // no `literal` in the policy names a directory of the fixture
+    for (const d of [...p.denyRead, ...p.denyWrite, ...p.denyWriteAlways, ...p.allowReadMetadata]) if (d.match === 'literal' && fs.existsSync(d.path)) expect(fs.statSync(d.path).isDirectory(), d.path).toBe(false);
+    // the mirror: each entry's rules are claudeRules of it, and the whole deny list is their union and nothing else
+    const want = new Set<string>(['ListAgents']);
+    for (const d of p.denyRead) for (const r of claudeRules('Read', d)) want.add(r);
+    for (const d of p.denyWrite) for (const r of claudeRules('Edit', d)) want.add(r);
+    const deny = claudePermissions(p, 'darwin').permissions.deny; // the platform only adds a tool name (Bash on win32)
+    expect(deny).toEqual([...want].sort());
+    expect(claudePermissions(p, 'win32').permissions.deny).toEqual([...want, 'Bash'].sort());
+    const about = (abs: string): string[] => deny.filter((r) => r.startsWith('Edit(') && (r === ruleOf('Edit', abs) || r.startsWith(ruleOf('Edit', abs).slice(0, -1) + '/') || r.startsWith(ruleOf('Edit', abs).slice(0, -1) + '*')));
+    // the kinds with no exact Claude form add nothing: nothing names the roots, .git, .gnomon or the git worktrees dir itself
+    for (const root of [w.cwd, w.wt, w.mod]) expect(deny.filter((r) => r === ruleOf('Edit', root) || r === ruleOf('Read', root))).toEqual([]);
+    for (const dir of [path.join(w.cwd, '.git'), path.join(w.cwd, '.gnomon'), path.join(w.cwd, '.git', 'worktrees'), path.join(w.mod, '.git'), path.join(w.cwd, 'docs')]) expect(deny).not.toContain(ruleOf('Edit', dir));
+    // what stays mirrored, exactly
+    expect(about(path.join(w.cwd, '.git')).sort()).toEqual(['branches/**', 'commondir', 'config', 'hooks/**', 'info/**', 'remotes/**'].map((x) => ruleOf('Edit', path.join(w.cwd, '.git', ...x.replace('/**', '').split('/')), x.endsWith('/**') ? '/**' : '')).sort());
+    expect(about(w.kw)).toEqual(['**/.Claude/**', '**/.claude/**', '**/CLAUDE*.md', '**/claude*.md'].map((g) => ruleOf('Edit', w.kw, `/${g}`)));
+    expect(about(path.join(w.cwd, '.gnomon'))).toEqual(about(w.kw)); // only the worktrees' steering globs lie below .gnomon
+    expect(deny).toContain(ruleOf('Edit', path.join(w.cwd, 'CLAUDE'), '*'));
+    expect(deny).toContain(ruleOf('Edit', path.join(w.cwd, '.claude'), '/**'));
+    expect(deny).toContain(ruleOf('Edit', path.join(w.userHome, '.zshrc')));
+    expect(deny).toContain(ruleOf('Read', path.join(w.home, 'keys'), '/**'));
+    expect(deny).toContain(ruleOf('Read', w.cwd, '/**/node_modules/**/CLAUDE*.md'));
+  });
+
+  it('G-MIR-01 (Aegis gate E, defect A): claudeRules over every PathMatch (a kind with no exact Claude form emits nothing)', () => {
+    const abs = path.join(realpathLoose(tmp('gnomon-rule-')), 'x');
+    // a Record over PathMatch: a new kind does not typecheck here until it has a row
+    const table: Record<PathMatch, string[]> = {
+      subpath: ['/**'],
+      prefix: ['*'],
+      literal: [''],
+      steering: ['/**/CLAUDE*.md', '/**/claude*.md', '/**/.claude/**', '/**/.Claude/**'],
+      'dep-steering': ['/**/node_modules/**/CLAUDE*.md', '/**/node_modules/**/claude*.md', '/**/node_modules/**/.claude/**', '/**/node_modules/**/.Claude/**'],
+      entry: [],
+      'dotgit-any': [],
+      'worktree-guard': [],
+      'worktree-gitdir': [],
+    };
+    for (const [match, tails] of Object.entries(table) as Array<[PathMatch, string[]]>) {
+      for (const tool of ['Read', 'Edit'] as const) expect(claudeRules(tool, { path: abs, match, class: 'settings' }), `${tool} ${match}`).toEqual(tails.map((t) => ruleOf(tool, abs, t)));
+    }
+    expect(() => claudeRules('Edit', { path: abs, match: 'whole-tree' as PathMatch, class: 'settings' })).toThrow(/no Claude rule decision/);
+    // a policy made only of the empty kinds mirrors nothing but the tool names
+    const empty = buildSessionPolicy({ home: path.join(abs, 'h'), cwd: path.join(abs, 'c'), userClaudeDir: path.join(abs, 'u'), managedSettingsPaths: [], linkedFolders: [], endpointPort: null });
+    const only = { ...empty, denyRead: [{ path: abs, match: 'entry' as const, class: 'git' as const }], denyWrite: (['entry', 'dotgit-any', 'worktree-guard', 'worktree-gitdir'] as const).map((match) => ({ path: abs, match, class: 'git' as const })) };
+    expect(claudePermissions(only, 'darwin').permissions.deny).toEqual(['ListAgents']);
+    expect(claudePermissions(only, 'win32').permissions.deny).toEqual(['Bash', 'ListAgents']);
+  });
+
+  it('F3 (Aegis gate E): dropDirectoryRules drops a rule with no glob whose path is a directory now (a link to one too), and keeps a file, a missing path, a glob rule and a tool name', () => {
+    const base = realpathLoose(tmp('gnomon-drop-'));
+    const dir = path.join(base, 'a-dir');
+    const file = path.join(base, 'a-file');
+    const link = path.join(base, 'a-link');
+    const missing = path.join(base, 'missing', 'x.json');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(file, 'x');
+    let linked = true;
+    try {
+      fs.symlinkSync(dir, link, 'dir');
+    } catch {
+      linked = false; // a Windows runner without the right to make links
+    }
+    const rules = [ruleOf('Edit', dir), ruleOf('Read', dir), ruleOf('Edit', file), ruleOf('Edit', missing), ruleOf('Edit', dir, '/**'), ruleOf('Edit', dir, '*'), 'ListAgents', 'Bash', ...(linked ? [ruleOf('Edit', link)] : [])];
+    const out = dropDirectoryRules(rules);
+    expect(out.deny).toEqual([ruleOf('Edit', file), ruleOf('Edit', missing), ruleOf('Edit', dir, '/**'), ruleOf('Edit', dir, '*'), 'ListAgents', 'Bash']);
+    expect(out.dropped).toEqual([dir, dir, ...(linked ? [link] : [])]);
+    expect(bareRulePath(ruleOf('Edit', file))).toBe(file);
+    expect(bareRulePath(ruleOf('Edit', file, '/**'))).toBeNull();
+    expect(bareRulePath('ListAgents')).toBeNull();
+    expect(dropDirectoryRules([]).dropped).toEqual([]);
   });
 
   it('every platform-neutral deny class has a mechanism row for every platform (the platform registry)', () => {

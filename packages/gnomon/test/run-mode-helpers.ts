@@ -27,7 +27,7 @@ export const errOf = async (p: Promise<unknown>): Promise<RefusedError> => {
 };
 
 /** A broker + run-mode control rig with no session (pure half). */
-export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | 'L3' | null; sessions?: Array<{ hsid: string; repoKey: string; cwd: string }>; userHome?: string; configDefault?: () => 'manual' | 'ask' | 'auto-edits' | null; autoWorkAvailable?: () => boolean; autoWorkWhy?: () => 'platform' | 'macos-version' | 'sip' | 'no-sandbox-exec' | 'home-root' | 'level' | null; taintOf?: (hsid: string) => { cause: string; at: string } | null } = {}) {
+export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | 'L3' | null; sessions?: Array<{ hsid: string; repoKey: string; cwd: string }>; userHome?: string; configDefault?: () => 'manual' | 'ask' | 'auto-edits' | null; autoWorkAvailable?: () => boolean; autoWorkWhy?: () => 'platform' | 'macos-version' | 'sip' | 'no-sandbox-exec' | 'home-root' | 'level' | null; taintOf?: (hsid: string) => { cause: string; at: string } | null; unaskedOf?: (hsid: string) => { ran: number; refused: number } | null } = {}) {
   const rows: Array<{ kind: string; payload: Record<string, unknown>; ids?: Record<string, unknown> }> = [];
   const book = new RunModeBook({ principal: KP, isKernelKey: (k) => k === 'kernel-key' });
   const log = async (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<void> => {
@@ -62,6 +62,7 @@ export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | '
     ...(o.autoWorkAvailable ? { autoWorkAvailable: o.autoWorkAvailable } : {}),
     ...(o.autoWorkWhy ? { autoWorkWhy: o.autoWorkWhy } : {}),
     ...(o.taintOf ? { taintOf: o.taintOf } : {}),
+    ...(o.unaskedOf ? { unaskedOf: o.unaskedOf } : {}),
     onChange: () => {
       changes.n++;
     },

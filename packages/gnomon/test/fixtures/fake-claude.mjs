@@ -243,7 +243,14 @@ process.stdin.on('data', (c) => {
             // a gated tool that runs with NO can_use_tool request (an allow rule / hook would do this in real claude)
             const u = st.ungated;
             const tu = u.toolUseId ?? `toolu_ungated_${turnN}_${++k}`;
-            out({ type: 'assistant', message: { id: `${id}_u${k}`, content: [{ type: 'tool_use', id: tu, name: u.tool, input: u.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+            // `parent`: a subagent's lines; `noUse`: the result of a tool_use this stream never showed
+            const parent = u.parent ? { parent_tool_use_id: u.parent } : {};
+            if (!u.noUse) out({ type: 'assistant', ...parent, message: { id: `${id}_u${k}`, content: [{ type: 'tool_use', id: tu, name: u.tool, input: u.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+            if (u.refused !== undefined) {
+              // Claude Code answers the call itself with an error result (its own deny rule, or an input check): the tool never runs
+              out({ type: 'user', ...parent, ...(u.replay ? { isReplay: true } : {}), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, is_error: true, content: u.refused }] } });
+              continue;
+            }
             runAllowed({ tool: u.tool }, u.input);
             out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: 'ok' }] }, tool_result_meta: [{ id: tu, permission_decision: { decision: 'accept', source: 'config', reason_type: 'rule' } }] });
             continue;
@@ -251,7 +258,7 @@ process.stdin.on('data', (c) => {
           const r = st.request;
           const reqId = r.id ?? `req-${turnN}-${++k}`;
           const toolUseId = r.toolUseId ?? `toolu_${turnN}_${k}`;
-          out({ type: 'assistant', message: { id: `${id}_t${k}`, content: [{ type: 'tool_use', id: toolUseId, name: r.tool, input: r.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+          out({ type: 'assistant', ...(r.parent ? { parent_tool_use_id: r.parent } : {}), message: { id: `${id}_t${k}`, content: [{ type: 'tool_use', id: toolUseId, name: r.tool, input: r.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
           if (!perm.open.has(reqId)) perm.open.set(reqId, { tool: r.tool, input: r.input, toolUseId });
           out({ type: 'control_request', request_id: reqId, request: { subtype: 'can_use_tool', tool_name: r.tool, display_name: r.tool, input: r.input, permission_suggestions: [{ type: 'addRules', rules: [{ toolName: r.tool }], behavior: 'allow', destination: 'localSettings' }], tool_use_id: toolUseId } });
         }

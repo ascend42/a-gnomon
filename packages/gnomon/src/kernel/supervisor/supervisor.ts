@@ -106,7 +106,7 @@ import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUA
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, MIRROR_DROPPED_LIST_MAX, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, dropDirectoryRules, sessionGitDirs, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
@@ -131,7 +131,7 @@ import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
-import { answerFor, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
+import { answerFor, deniedWrite, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
@@ -195,6 +195,45 @@ export const QUEUE_LOW = 32;
 export const HISTORY_CAP = 32;
 /** the detector's per-session memory of tool_use ids (oldest forgotten first) */
 export const TOOL_ID_CAP = 1024;
+/**
+ * The unasked-tool tripwire (Aegis gate E, defect A): `approval.suspect{why}` of an always-asked tool that Claude Code
+ * refused by its own permission rules, with no can_use_tool request, in a place the kernel itself would NOT deny (the
+ * kernel's Claude mirror is wider than the kernel deny it mirrors, policy.ts claudeRules). Its sibling
+ * `ungated-tool-use` is the same detector's "it ran" half.
+ * NEITHER half sees an unasked Bash that ran and failed: with no decision reported, "ran" is read from a result that
+ * is not an error, and "refused" from Claude Code's own permission sentence. A Bash that ran and exited non-zero gives
+ * an error result whose text is the command's own output, which nothing here can tell from Claude Code's input check.
+ */
+export const UNASKED_REFUSAL_WHY = 'unasked-tool-refusal';
+export const UNGATED_RAN_WHY = 'ungated-tool-use';
+/** The most rows EACH half writes one by one in a session; one closing row per half at exit carries the rest as a count. */
+export const UNASKED_ROW_CAP = 8;
+/** Where a session's unasked counts stop (status shows them; a broken or hostile child cannot grow them without end). */
+export const UNASKED_COUNT_MAX = 9999;
+/** The most characters of Claude's reported `decision` a detector row carries (child-supplied text). */
+export const UNASKED_DECISION_MAX = 32;
+/** The four tools whose input names the path they write (the mirror's `Edit(...)` rules judge them by it). */
+const UNASKED_PATH_TOOLS: readonly string[] = Object.freeze(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/**
+ * Did Claude Code refuse this call by its own permission rules? It reports the call rejected, or the result is an
+ * error whose FIRST line (Claude Code's own words; the model's text comes on later lines) speaks of permission and
+ * denial (measured, Claude Code 2.1.353: "File is in a directory that is denied by your permission settings." for
+ * Write and Edit, "Permission to edit <path> has been denied." for NotebookEdit, "Permission to use Bash with command
+ * <command> has been denied." for Bash). An
+ * error of any other wording is Claude Code's input check (a file not read yet, a string not found, a missing
+ * parameter): it also comes with no request and is not a permission decision. Text is matched, never logged.
+ */
+export function claudeRefusedAlone(r: { isError: boolean; decision: string | null; text?: string }): boolean {
+  if (r.decision === 'reject') return true;
+  if (!r.isError || typeof r.text !== 'string') return false;
+  const first = r.text.replace(/^\s*<tool_use_error>/, '').split('\n', 1)[0]!.slice(0, 300);
+  // "Permission to …" opens Claude Code's own sentence; a command of several lines puts its "has been denied" on a later line
+  return /^Permission to /.test(first) || (/\bpermission/i.test(first) && /\bdenied\b/i.test(first));
+}
+/** Claude's reported decision as a detector row carries it: a short string or null (never more of the child's text). */
+function decisionOfRow(d: string | null): string | null {
+  return typeof d === 'string' ? d.slice(0, UNASKED_DECISION_MAX) : null;
+}
 
 /** #git-sweep (8.2.4 gaps): a sweep's git call killed past its bound is session.anomaly{why} (contracts SESSION_ANOMALY_REASONS) */
 const SWEEP_TIMEOUT_WHY: SessionAnomalyReason = 'sweep-timeout';
@@ -823,6 +862,14 @@ interface Session {
   bridgeSuspect?: RowFold;
   /** #mod-tool-bridge detector: suspect appends in flight (awaited, bounded, when the fold is closed) */
   bridgeSuspectPending?: Set<Promise<unknown>>;
+  /**
+   * The unasked-tool tripwire: always-asked tool results that came with no can_use_tool request in this session, by
+   * what happened (`ran`: Claude ran it; `refused`: Claude refused it by its own rules), each stopped at
+   * UNASKED_COUNT_MAX, and how many refusal rows were written (at most UNASKED_ROW_CAP). Absent: none seen.
+   */
+  unasked?: { ran: number; refused: number; rows: number; ranRows: number };
+  /** F1 (Aegis gate E): the session roots' git dirs under any name (policy.ts sessionGitDirs), read once at spawn for the auto-edits pass */
+  gitDirs?: readonly string[];
 }
 
 /** A turn's origin as `turn.sent` records it. */
@@ -1604,7 +1651,11 @@ export class SessionSupervisor {
       const hooks = approved.length ? mergeHooks(hooksJson.hooks, hooksBlock(approved)) : hooksJson.hooks;
       // Aegis round 2 H: the session cache vars also ride the settings env block Claude Code applies to every tool process,
       // so a tool sees them even where Claude Code does not pass its own env through (belt and braces; p10m-write-allow)
-      const perms = claudePermissions(policy, this.#platform);
+      const perms0 = claudePermissions(policy, this.#platform);
+      // F3 (Aegis gate E), a guard: a rule with no glob whose path is a directory on disk now is not handed to Claude
+      // Code (it would deny everything inside, alone); what was dropped rides the session.sandbox row below
+      const mirror = dropDirectoryRules(perms0.permissions.deny);
+      const perms = { ...perms0, permissions: { ...perms0.permissions, deny: mirror.deny } };
       const cacheEnv = scratch ? Object.fromEntries(Object.keys(SESSION_CACHE_ENV).map((k) => [k, env[k]!])) : {};
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
@@ -1775,6 +1826,13 @@ export class SessionSupervisor {
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
         netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash, launchExtras: extras, refusedHosts } : {}),
       };
+      // F1 (Aegis gate E): the roots' git dirs under any name, read once here for the auto-edits pass. Unreadable ⇒ the
+      // roots themselves, so every edit in them is a git-dir card: it fails toward asking, never toward an auto-pass
+      try {
+        s.gitDirs = sessionGitDirs(spawnRoots);
+      } catch {
+        s.gitDirs = spawnRoots.map((r) => realpathLoose(r));
+      }
       if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
       // message under its own mod-mcp profile (derived from THIS session's policy input), outside claude's process tree
@@ -1837,6 +1895,7 @@ export class SessionSupervisor {
         ...(r ? { resumedFrom: r.drainedEventId, drainOutcome: r.outcome } : {}),
         ...(headAt ? { headAt } : {}),
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
+        ...(mirror.dropped.length ? { mirrorDropped: { count: mirror.dropped.length, first: mirror.dropped.slice(0, MIRROR_DROPPED_LIST_MAX) } } : {}),
       }, { session: hsid });
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
       // #file-marks: the session's place (its rows and Paradigm writes are placed by it); a spawn-time taint takes the
@@ -2014,6 +2073,7 @@ export class SessionSupervisor {
     s.consumedTurns = 0;
     // #mod-tool-bridge: the session's folded rows are written now; its rate state dies with it
     await this.#closeBridgeSuspect(s);
+    await this.#closeUnasked(s).catch(() => undefined); // the unasked-tool tripwire's closing count
     await this.#o.modBridge?.closeSession(s.hsid).catch(() => undefined);
     // #mod-mcp-relay: every relayed server's process group is killed with the session, and its dirs go
     if (s.relay) {
@@ -2197,6 +2257,12 @@ export class SessionSupervisor {
         s.chain.onLine({ uuid: ev.uuid ?? null, parentToolUseId: ev.parentToolUseId ?? null, content: ev.content }, s.turns);
         // #intake-sources (plugin-skill, probe p-taint-sources a): the skill body is the synthetic user line after its result
         if (ev.synthetic === true && s.skillBody) await this.#skillFire(s);
+        // the unasked-tool tripwire: each result's edit target, read before the loop below forgets it
+        const refusedTargets = new Map<string, string>();
+        for (const r of ev.toolResults) {
+          const wu = s.writeUses?.get(r.toolUseId);
+          if (wu && typeof wu.path === 'string') refusedTargets.set(r.toolUseId, wu.path);
+        }
         for (const r of ev.toolResults) {
           await this.#closeWindow(s, r.toolUseId, 'closed'); // #net-guard (§2g): a window closes at its tool_use's result
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
@@ -2244,7 +2310,15 @@ export class SessionSupervisor {
           const tool = s.toolNames.get(r.toolUseId);
           if (!tool || !ungatedDetectorCovers(tool) || s.requested.has(r.toolUseId)) continue; // #messaging-closure: names SendMessage and ListAgents
           if (r.decision === 'accept' || (r.decision === null && !r.isError)) {
-            await this.#o.broker?.suspect?.('ungated-tool-use', { hsid: s.hsid, tool, toolUseId: r.toolUseId, decision: r.decision }, s.hsid).catch(() => undefined);
+            // F5: capped like the other half (UNASKED_ROW_CAP rows, then one count at exit)
+            const u = this.#noteUnasked(s, 'ran');
+            if (u.ranRows < UNASKED_ROW_CAP) {
+              u.ranRows++;
+              await this.#o.broker?.suspect?.(UNGATED_RAN_WHY, { hsid: s.hsid, tool, toolUseId: r.toolUseId.slice(0, 128), decision: decisionOfRow(r.decision) }, s.hsid).catch(() => undefined);
+            }
+          } else if (!ev.replay && s.replayLive) {
+            // the tripwire's other half: Claude refused an always-asked tool by its own rules (a history replay is not judged)
+            await this.#unaskedRefusal(s, tool, r, refusedTargets.get(r.toolUseId) ?? null);
           }
         }
         return;
@@ -2361,6 +2435,64 @@ export class SessionSupervisor {
       rate: s.bridgeRate,
       running: () => s.state === 'running',
     };
+  }
+
+  /** The unasked-tool tripwire: one more unasked result of this kind (stops at UNASKED_COUNT_MAX). */
+  #noteUnasked(s: Session, what: 'ran' | 'refused'): { ran: number; refused: number; rows: number; ranRows: number } {
+    const u = (s.unasked ??= { ran: 0, refused: 0, rows: 0, ranRows: 0 });
+    if (u[what] < UNASKED_COUNT_MAX) u[what]++;
+    return u;
+  }
+
+  /**
+   * The unasked-tool tripwire (Aegis gate E, defect A). A tool_result for an always-asked tool (ALWAYS_ASK_TOOLS) whose
+   * tool_use id had NO can_use_tool request in this session, and which Claude Code refused by its own permission rules
+   * (claudeRefusedAlone): Claude decided alone. That is RIGHT where the mirror is exact (a subpath, a file literal, a
+   * steering glob: `<root>/.claude/**`, `~/.claude/**`): the rules exist so that Claude refuses those itself. So for
+   * the four path tools the call's own path (`target`, from its tool_use input; resolved as the permission gate
+   * resolves it: a relative path against the worktree root, else the cwd) is judged by the kernel gate, deniedWrite
+   * over the session's denyWrite. The kernel would deny it too ⇒ an expected mirror refusal: no row, no count. The
+   * kernel would NOT deny it ⇒ the mirror is wider than the kernel deny: approval.suspect{why:'unasked-tool-refusal',
+   * hsid, tool, toolUseId, decision, kernelDeny:'no'} and a count for status (unaskedOf). Bash names no path, and a
+   * path tool whose input was not kept is not known either: the row is written with kernelDeny:'unknown'. At most
+   * UNASKED_ROW_CAP rows a session. Not judged: a call the kernel answered in any way (auto-pass, card or deny: its
+   * request is in Session.requested); a tool_use this stream never showed (a call from before a restart); a tool the
+   * policy removes by bare name (Bash on win32); Claude Code's own input errors. Never throws.
+   */
+  async #unaskedRefusal(s: Session, tool: string, r: { toolUseId: string; isError: boolean; decision: string | null; text?: string }, target: string | null): Promise<void> {
+    try {
+      if (!(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || (this.#platform === 'win32' && tool === 'Bash') || !claudeRefusedAlone(r)) return;
+      let kernelDeny: 'no' | 'unknown' = 'unknown';
+      if (UNASKED_PATH_TOOLS.includes(tool) && target !== null && target !== '' && !target.includes('\u0000')) {
+        const abs = path.isAbsolute(target) ? path.resolve(target) : path.resolve(s.worktree ?? s.cwd, target);
+        if (deniedWrite(abs, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job
+        kernelDeny = 'no';
+      }
+      const u = this.#noteUnasked(s, 'refused');
+      if (u.rows >= UNASKED_ROW_CAP) return;
+      u.rows++;
+      await this.#o.broker?.suspect?.(UNASKED_REFUSAL_WHY, { hsid: s.hsid, tool, toolUseId: r.toolUseId.slice(0, 128), decision: decisionOfRow(r.decision), kernelDeny }, s.hsid).catch(() => undefined);
+    } catch {
+      /* a tripwire never breaks the stream it watches */
+    }
+  }
+
+  /** Both halves at session exit: what each saw past UNASKED_ROW_CAP, as ONE row per half with the count. */
+  async #closeUnasked(s: Session): Promise<void> {
+    const u = s.unasked;
+    if (!u) return;
+    for (const [why, seen, rows] of [[UNASKED_REFUSAL_WHY, u.refused, u.rows], [UNGATED_RAN_WHY, u.ran, u.ranRows]] as const) {
+      if (seen <= rows) continue;
+      await this.#o.broker?.suspect?.(why, { hsid: s.hsid, coalesced: true, count: seen - rows, ...(seen >= UNASKED_COUNT_MAX ? { atLeast: true } : {}) }, s.hsid).catch(() => undefined);
+    }
+    u.rows = u.refused;
+    u.ranRows = u.ran;
+  }
+
+  /** status.runModes.sessions[].unasked: a live session's unasked always-asked tool results (null: none seen). */
+  unaskedOf(hsid: string): { ran: number; refused: number } | null {
+    const u = this.#sessions.get(hsid)?.unasked;
+    return u ? { ran: u.ran, refused: u.refused } : null;
   }
 
   /** #mod-tool-bridge: write this session's suspect row now and wait (bounded) for it to be in the log. */
@@ -3628,7 +3760,7 @@ export class SessionSupervisor {
     // Aegis H1: "edits in this repo" is auto-edits by another name, so it is offered and matched only where the
     // strictness ceiling allows auto-edits (never at L2/L3) and never in manual mode; file rules need only mode ≠ manual
     const repoEdits = mode !== 'manual' && this.#ceilingAllowsAutoEdits(s, repoKey);
-    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
+    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome(), s.gitDirs ?? []) : null;
     // Aegis 3g (G-TNT-25): on a tainted session an edit to a path that steers later sessions (.purpose, README*,
     // docs/**/*.md, skill dirs …) never passes auto-edits or a scoped edit rule: it is a card that says so
     const steerEdit = (p: { ok: boolean; path?: string; root?: string } | null): boolean => s.taint !== null && p !== null && p.ok && p.path !== undefined && p.root !== undefined && steeringPath(path.relative(p.root, p.path).split(path.sep).join('/'));
@@ -3661,7 +3793,7 @@ export class SessionSupervisor {
       }
     }
     if (autoEdits && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
-      const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome());
+      const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome(), s.gitDirs ?? []);
       if (pass.ok && !steerHeld && !steerEdit(pass)) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
         let logged = false;

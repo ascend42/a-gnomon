@@ -278,6 +278,11 @@ export interface RunModeDeps {
   logRequest: (payload: { repo: string; hsid: string | null; to: RunMode }, ids: { connId: string; session?: string }) => Promise<void>;
   /** Mika S6: a live session's taint (status.runModes.sessions[].tainted); absent ⇒ never reported */
   taintOf?: (hsid: string) => { cause: string; at: string } | null;
+  /**
+   * The unasked-tool tripwire (#supervisor unaskedOf): a live session's always-asked tool results that came with no
+   * permission request (status.runModes.sessions[].unasked{ran, refused}); null or absent ⇒ never reported
+   */
+  unaskedOf?: (hsid: string) => { ran: number; refused: number } | null;
   /** #intake (8.2.4 taint arc §5): a live session's small outside-text ledger (validateSessionOutside), null when clean */
   outsideOf?: (hsid: string) => Record<string, unknown> | null;
   /** a repo key for an absolute path (repo-hooks.ts repoKeyOf([path])) */
@@ -627,7 +632,13 @@ export class RunModeControl {
         } catch {
           outside = null;
         }
-        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, autoWorkOff: this.autoWorkOff(s.cwd, v.ceiling), ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(outside ? { outside } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
+        let unasked: { ran: number; refused: number } | null = null;
+        try {
+          unasked = this.#d.unaskedOf?.(s.hsid) ?? null;
+        } catch {
+          unasked = null;
+        }
+        return { hsid: s.hsid, repo: s.repoKey, cwd: s.cwd, ...v, autoWorkOff: this.autoWorkOff(s.cwd, v.ceiling), ...(rule ? { editsByRule: rule } : {}), ...(tainted ? { tainted } : {}), ...(outside ? { outside } : {}), ...(unasked ? { unasked: { ran: unasked.ran, refused: unasked.refused } } : {}), ...(this.#pendingFor(s.repoKey, s.hsid) ? { pendingCardId: this.#pendingFor(s.repoKey, s.hsid) } : {}) };
       }),
     };
   }

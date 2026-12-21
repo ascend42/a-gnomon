@@ -50,7 +50,7 @@ components:
       as they are; the neutral cwd is the only readable home path; claude's
       carve-backs (transcripts, session-env, its /private/tmp subtree) are
       dropped. Write roots (modWriteRoots) go in writeAllow (class mod-state)
-      with a literal re-deny and the full git deny set. An EXTENDED server
+      with an `entry` re-deny and the full git deny set. An EXTENDED server
       (write roots or credentials) gets its own TMPDIR (modTmpDir,
       `<home>/sessions/<x>-mt<n>`) and read+write denies on /private/tmp,
       /private/var/tmp, the session TMPDIR and cache. The darwin generator

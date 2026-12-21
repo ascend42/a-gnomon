@@ -1178,6 +1178,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     sessions: { scope: (hsid) => supervisor.scopeOf(hsid), live: () => supervisor.liveScopes() },
     // Mika S6: the chip reads a session's taint from status.runModes, not only from its transcript's first rows
     taintOf: (hsid) => supervisor.taintOf(hsid),
+    // the unasked-tool tripwire: status.runModes.sessions[].unasked (Claude decided an always-asked tool alone)
+    unaskedOf: (hsid) => supervisor.unaskedOf(hsid),
     // #intake (8.2.4 taint arc §5): status.runModes.sessions[].outside, the small ledger beside tainted
     outsideOf: (hsid) => supervisor.outsideOf(hsid),
     logRequest: (payload, ids) => log.append({ kind: 'request.mode.set', principal: kernelPrincipal, payload: { ...payload }, connId: ids.connId, ...(ids.session ? { session: ids.session } : {}) }).then(() => undefined),
