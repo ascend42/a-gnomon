@@ -1384,8 +1384,8 @@ components:
       steps when the holder is tainted or the path is a top-level folder or
       the whole repo: Continue…, then a step-2 key that is never the
       default, sits where Continue was not, takes no press in its first
-      500ms and ignores Enter. After an enforce the toast "Enforced until
-      HH:MM · release is one press". No enforce on an unknown resource; no
+      half second (ENFORCE_ARM_MS) and ignores Enter. After an enforce the
+      toast "Enforced until HH:MM · release is one press". No enforce on an unknown resource; no
       enforce-all. Esc folds the sheet, then the leaf; focus returns to the
       room key. After Mika's review: a repaint keeps each column's scroll
       and the hung row is kept in view (in one column, above the sheet); the

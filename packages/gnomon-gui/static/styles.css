@@ -1046,7 +1046,9 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .rp-leaf .leaf-head .keys { margin-left: auto; display: flex; gap: 8px; align-self: center; }
 .rp-leaf .leaf-sub { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 20px 8px; font-size: var(--fs-control); color: var(--sec); border-bottom: 1px solid var(--rule); }
 .rp-leaf .leaf-sub .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.rp-leaf .leaf-sub .alone { flex: none; color: var(--ink2); }
+/* the facts and the alone line are one run with no gap: the alone line's own " · " is kept as typed, so it is spaced as the joins inside the facts are */
+.rp-leaf .leaf-sub .facts { display: flex; align-items: center; min-width: 0; }
+.rp-leaf .leaf-sub .alone { flex: none; color: var(--ink2); white-space: pre; }
 .rp-leaf .leaf-sub.down .txt { color: var(--warn-ink); font-weight: 500; }
 .rp-leaf .rp-seg { display: none; margin-left: auto; gap: 0; flex-wrap: nowrap; }
 .rp-leaf .rp-seg { flex: none; border: 1px solid var(--key-edge); border-radius: var(--radius); overflow: hidden; }
@@ -1143,6 +1145,7 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
   .rp-leaf .rp-seg { display: inline-flex; }
   .rp-leaf .leaf-sub { padding-top: 6px; }
   .rp-leaf .leaf-sub { flex-wrap: wrap; row-gap: 6px; }
+  .rp-leaf .leaf-sub .facts { flex: 1 1 100%; flex-wrap: wrap; }
   .rp-leaf .leaf-sub .txt { flex: 1 1 100%; white-space: normal; }
   .rp-leaf[data-pane="log"] .lcol, .rp-leaf:not([data-pane="log"]) .rcol { display: none; }
   .rp-leaf[data-pane="roster"] .rp-leases, .rp-leaf[data-pane="leases"] .rp-roster { display: none; }

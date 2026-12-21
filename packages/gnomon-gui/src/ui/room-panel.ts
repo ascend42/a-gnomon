@@ -241,7 +241,7 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     const seg = el('span', { class: 'seg rp-seg', role: 'group', 'aria-label': 'show' }, ...(['roster', 'leases', 'log'] as const).map((p) => el('button', { class: 'key', type: 'button', 'data-rp-pane': p, 'aria-pressed': String(pane === p) }, `${{ roster: 'sessions', leases: 'leases', log: 'notices' }[p]} ${{ roster: head.counts.sessions, leases: head.counts.leases, log: head.counts.notices }[p]}`)));
     view.append(
       el('div', { class: 'leaf-head' }, el('span', { class: `swatch h${d.hue(repoId)}`, 'aria-hidden': 'true' }), el('h2', { class: 'title' }, r?.label || 'room', el('span', { class: 'crumb' }, ' › room')), el('span', { class: 'keys' }, el('button', { class: 'key quiet', type: 'button', 'data-rp': 'fold', title: 'Fold the room (Esc)' }, el('span', { 'aria-hidden': 'true' }, 'esc'), el('span', { class: 'sr-only' }, 'Fold the room')))),
-      el('div', { class: `leaf-sub${head.down ? ' down' : ''}` }, el('span', { class: 'txt' }, head.sub), head.alone ? el('span', { class: 'txt alone' }, ` · ${head.alone}`) : null, seg),
+      el('div', { class: `leaf-sub${head.down ? ' down' : ''}` }, el('span', { class: 'facts' }, el('span', { class: 'txt' }, head.sub), head.alone ? el('span', { class: 'txt alone' }, ` · ${head.alone}`) : null), seg),
     );
     if (r && x.ready) {
       const lcol = el('div', { class: 'lcol' }, rosterEl(mdoc, rosterLanes(r, x), head.keysOff) as unknown as HTMLElement, leasesEl(mdoc, leaseGroups(r, x), head.keysOff, said) as unknown as HTMLElement);
