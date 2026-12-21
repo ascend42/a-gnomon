@@ -1286,8 +1286,10 @@ components:
       opens no microphone, a restored delay waits while a draft is on the
       page, and a restored Send word or Pieces acts as Dictate until a
       trusted gesture in this page load chooses a rung (actingPreset). The
-      screen says so (core/voice-ladder.ts shownRungOf): while the kernel's
-      send ceiling is still word or pieces the pill reads "Dictate · Send word
+      screen says so (core/voice-ladder.ts shownRungOf): whenever the open
+      mic is on and the stored preset is not the acting one (the old attach
+      outlived the reload, or a new attach in this load was made with no rung
+      choice and sends as Dictate) the pill reads "Dictate · Send word
       paused" (or "Pieces paused"; its accessible name and title say the same,
       as page state; with Show only the pause leads, "Send word paused · show
       only", so a narrow header cuts the tail), the ladder's paused row
@@ -1364,9 +1366,8 @@ components:
       title quoted behind "the rail lists it as" (SessionFacts.railTitle);
       "◌ tainted: it has read outside text"; the status quoted
       behind "it says"; model · mode · edited n files; `talk` and `open`; a
-      lane's hidden sessions are one row whose second line says "you took it
-      out of the sidebar" when the page holds each as removed, else "the
-      kernel lists it as hidden", then "it shows its lane and leases only"),
+      lane's hidden sessions are one row whose second line says "the kernel
+      lists it as hidden · it shows its lane and leases only"; it has no key),
       then Leases (staple, kind in kernel words, holder, keys; the state
       always in words; the path, an unknown resource's name and the note
       quoted behind "it asked for" / "its note"; grouped by holder past

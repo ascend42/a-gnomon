@@ -169,8 +169,6 @@ export interface RoomPanelDeps {
   send: (req: ReturnType<typeof leaseRequest>) => Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; code: string; reason: string | null }>;
   /** the existing voice attach (voice.session.start{hsid}); a second press on the attached session detaches */
   talk: (hsid: string, trusted: boolean) => void;
-  /** the page holds this session as removed from the sidebar (store.isHidden) */
-  removed: (hsid: string) => boolean;
   /** show a session in the centre (the leaf folds first) */
   open: (hsid: string) => void;
   say: (text: string) => void;
@@ -230,7 +228,7 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     const rs = d.rooms();
     const room = repoId ? (rs.rooms.get(repoId) ?? null) : null;
     const notices: readonly RoomNotice[] = repoId ? rs.notices(repoId) : [];
-    return { room, ready: rs.negotiated, notices, leaseSeen: (id) => rs.leaseSeen(id), facts: d.facts, removed: d.removed, talking: d.talking(), restartAt: d.restartAt(), linkUp: d.linkUp(), statusAt: d.statusAt(), now: now() };
+    return { room, ready: rs.negotiated, notices, leaseSeen: (id) => rs.leaseSeen(id), facts: d.facts, talking: d.talking(), restartAt: d.restartAt(), linkUp: d.linkUp(), statusAt: d.statusAt(), now: now() };
   };
 
   function paint(): void {
@@ -544,9 +542,10 @@ export function mountRoomPanel(d: RoomPanelDeps): RoomPanel {
     }
   });
   leaf.addEventListener('keydown', (e) => {
-    // R4-1: a HELD Enter or Space never presses a lease key: after a release focus lands on the next row's key while
-    // the key still repeats, and the repeat outlasts the hold. Only a fresh key-down presses (release has no undo)
-    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('[data-rp-release], [data-rp-enforce]')) return e.preventDefault();
+    // R4-1, R5-1: a HELD Enter or Space never presses a key of the leaf; only a fresh key-down does. After a release
+    // focus lands on the next row's key while the key still repeats and the repeat outlasts the hold (release has no
+    // undo), and a held Enter on `talk` would attach and detach voice at every repeat
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).closest('button')) return e.preventDefault();
     const s = (e.target as HTMLElement).closest('.rp-confirm');
     if (!s) return;
     if (e.key === 'Escape') {

@@ -145,7 +145,7 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     }
   }, 120_000);
 
-  it('a long session name: cut on one line; pointed at or focused, the row shows the whole name as text, and no attribute holds it', async () => {
+  it('a long session name: cut on one line, at rest, pointed at and focused alike (the rail holds still); the whole name is text for a screen reader, and no attribute holds it', async () => {
     const H = hsidOf('room northwind');
     const sel = `#session-list button[data-hsid="${H}"]`;
     const read = `(() => { const b = document.querySelector('${sel}'); const f = b.querySelector('.sn-full'); const c = b.querySelector('.sn-cut'); const fr = f.getBoundingClientRect(); return { full: f.textContent, cut: c.textContent, fullShown: fr.width > 40 && fr.height > 10, cutShown: c.getBoundingClientRect().width > 0, rowH: b.getBoundingClientRect().height, attrs: [...b.querySelectorAll('*'), b].flatMap((x) => [...x.attributes].map((t) => t.value)).join(' ') }; })()`;
@@ -155,12 +155,17 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
       { read, as: 'rest' },
       { read: `(document.querySelector('${sel}').focus(), 1)`, as: 'f' }, { wait: 100 },
       { read, as: 'focused' },
+      { move: sel }, { wait: 100 },
+      { read, as: 'pointed' },
     ], { fixture: 'rooms-many', shot: 'row-name-focused' });
     const full = 'move invoice rounding into the shared money module and keep the old export';
     expect(a.rest).toMatchObject({ full, fullShown: false, cutShown: true });
     expect(a.rest.cut).toBe("move invoice rounding into…");
-    expect(a.focused).toMatchObject({ full, fullShown: true, cutShown: false });
-    expect(a.focused.rowH).toBeGreaterThan(a.rest.rowH); // it wraps: the whole name is on screen
+    // rule rail-holds-still: focus and the pointer change neither the row's height nor which name is drawn
+    for (const st of [a.focused, a.pointed]) {
+      expect(st).toMatchObject({ full, fullShown: false, cutShown: true });
+      expect(st.rowH).toBe(a.rest.rowH);
+    }
     expect(a.focused.attrs).not.toContain('invoice');
   }, 120_000);
 
@@ -329,7 +334,7 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(a.after).toEqual({ row: a.nextId, tag: 'BUTTON', live: 'You released the lease on git held by a hidden session. Its holder is told.', role: 'status' });
   }, 120_000);
 
-  it('R4-1: Enter held on a release releases one lease only, though focus moves to the next row’s release (release has no undo)', async () => {
+  it('R4-1, R5-1: Enter held on a release releases one lease only, though focus moves to the next row’s release (release has no undo); held on talk it presses once', async () => {
     // the second row (docs) is released; focus lands on the third row's only key, its release (git), while Enter still repeats
     const held = (key: 'Enter' | ' ', text: string): unknown[] => [
       { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
@@ -345,5 +350,16 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(enter.after).toEqual({ asks: 1, rows: 3, onRelease: true });
     const space = await real(held(' ', ' '));
     expect(space.after).toEqual({ asks: 1, rows: 3, onRelease: true });
+    // R5-1: the same on any key of the leaf: Enter held on a roster row's `talk` presses it once (each press attaches or detaches voice)
+    const talk = await real([
+      { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+      { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' },
+      { read: `(globalThis.__talkPresses = 0, document.querySelector('.rp-leaf').addEventListener('click', (e) => { if (e.target.closest('[data-rp-talk]')) globalThis.__talkPresses++; }, true), document.querySelector('.rp-leaf [data-rp-talk]').focus(), !!document.activeElement?.dataset.rpTalk)`, as: 'focused' },
+      { key: 'Enter', text: '\r', held: 25 },
+      { wait: 300 },
+      { read: `globalThis.__talkPresses`, as: 'presses' },
+    ]);
+    expect(talk.focused).toBe(true);
+    expect(talk.presses).toBe(1);
   }, 240_000);
 });

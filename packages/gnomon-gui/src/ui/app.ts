@@ -2708,7 +2708,6 @@ const roomPanel = mountRoomPanel({
     }
   },
   talk: (hsid, trusted) => void talkTo(hsid, trusted),
-  removed: (hsid) => store.isHidden(hsid),
   open: (hsid) => focus(hsid),
   say: (text) => notice(text, 'info', { source: 'room' }),
   seen: (repoId) => {

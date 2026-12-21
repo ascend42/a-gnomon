@@ -54,8 +54,6 @@ export interface LeafInput {
   ready: boolean;
   notices: readonly RoomNotice[];
   facts: (hsid: string) => SessionFacts;
-  /** the page holds this session as removed from the sidebar (store.isHidden); absent reads as not held */
-  removed?: (hsid: string) => boolean;
   /** the holder and target of a lease the page has seen, though it may have left status (RoomState.leaseSeen) */
   leaseSeen?: (leaseId: string) => { holder: string; target: StatusRoomLease['target'] } | null;
   /** the session voice is attached to, or null */
@@ -229,13 +227,16 @@ const laneHead = (lane: RoomLane, branch: string | undefined): Part[] => (lane.k
 const laneWords = (lane: RoomLane): Part[] => (lane.kind === 'main' ? ['the main checkout'] : ['worktree ', { u: lane.name ?? '' }]);
 const restarted = (restartAt: string | null, lastActiveAt: string): boolean => !!restartAt && lastActiveAt <= restartAt;
 
-/** The hidden row's second line (design D2): why the sessions are hidden, as far as the page knows, and what they show. */
-export function hiddenWhy(n: number, pageHoldsAll: boolean): string {
-  const [it, shows, lane] = n === 1 ? ['it', 'it shows', 'its lane'] : ['them', 'they show', 'their lanes'];
-  return `${pageHoldsAll ? `you took ${it} out of the sidebar` : `the kernel lists ${it} as hidden`} · ${shows} ${lane} and leases only`;
+/**
+ * The hidden row's second line (design D2). A participant is listed at `lane-leases` when the kernel reads it as hidden
+ * (also when it cannot read the flag); a session the human removed is never a live participant, so the line says only
+ * what the kernel says.
+ */
+export function hiddenWhy(n: number): string {
+  return n === 1 ? 'the kernel lists it as hidden · it shows its lane and leases only' : 'the kernel lists them as hidden · they show their lanes and leases only';
 }
 
-export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | 'talking' | 'restartAt' | 'now' | 'removed'>): RosterLaneView[] {
+export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | 'talking' | 'restartAt' | 'now'>): RosterLaneView[] {
   const lanes: Array<{ lane: RoomLane; ps: StatusRoomParticipant[] }> = [];
   for (const p of room.participants) {
     const at = lanes.find((x) => sameLane(x.lane, p.lane));
@@ -251,7 +252,7 @@ export function rosterLanes(room: StatusRoom, input: Pick<LeafInput, 'facts' | '
     return {
       head: laneHead(lane, shown.find((p) => p.branch)?.branch),
       rows: shown.map((p) => rosterRow(p, input)),
-      hidden: hid.length ? { words: `${plural(hid.length, 'hidden session')}${holds}`, why: hiddenWhy(hid.length, hid.every((p) => input.removed?.(p.hsid) === true)), staple: stapleOf(hiddenLeases) } : null,
+      hidden: hid.length ? { words: `${plural(hid.length, 'hidden session')}${holds}`, why: hiddenWhy(hid.length), staple: stapleOf(hiddenLeases) } : null,
     };
   });
 }

@@ -563,10 +563,6 @@ function roomsChain(many = false): Chain {
   working(R.ui, '14:05', ui);
   card('room billing-ui bash', R.ui, '14:06', 'billing');
   idle(R.docs, '13:55', open(R.docs, '13:45', 'billing', '/Users/matt/code/billing', { name: 'billing-docs', say: 'update the billing docs', branch: 'main' }));
-  // the room's hidden participant is a session the human took out of the sidebar (the only way the kernel hides one)
-  idle(R.hidden, '13:49', open(R.hidden, '13:42', 'billing', '/Users/matt/code/billing', { name: 'billing-old', say: 'rebase the old invoice branch', branch: 'main' }));
-  c.add(T('13:58:00'), 'request.session.hide', { hsid: R.hidden, hidden: true }, { session: R.hidden, repo: 'billing' });
-  c.add(T('13:58:01'), 'session.hidden', { hsid: R.hidden, hidden: true }, { session: R.hidden, repo: 'billing' });
   working(R.api, '14:06', open(R.api, '13:50', 'billing', '/Users/matt/code/billing', { name: 'billing-api', say: 'round once in the totals route', worktree: '/Users/matt/code/billing/.claude/worktrees/fix-rounding', branch: 'fix/rounding-once' }));
   const w1 = open(R.web1, '13:52', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'tighten the landing copy' });
   working(R.web1, '14:04', w1);
@@ -617,7 +613,7 @@ function roomsStatus(many = false): Record<string, unknown> {
   ];
   // warpline: twelve sessions (the Leases heading starts below the left column's foot), an enforced path lease inside
   // its last five minutes (the preview's clock starts at 14:07:10, so its ending notice shows until 14:11:30) and one
-  // not yet there, and a hidden participant the page does NOT hold as removed (the kernel could not read its flag)
+  // not yet there, and a hidden participant (as billing's in `rooms`: one the page does not hold as removed)
   if (many)
     rooms.push({
       repoId: roomIdOf('warpline'),
@@ -629,7 +625,7 @@ function roomsStatus(many = false): Record<string, unknown> {
       hidden: { n: 1 },
       leases: [lease('warp core', WARP[0]!, { path: 'src/seal/' }), lease('warp seal', WARP[2]!, { path: 'src/seal/keys/' }, { state: 'enforced', gen: 2, expiresAt: T('14:11:30') }), lease('warp bench', WARP[4]!, { path: 'bench/' }, { state: 'enforced', gen: 2, expiresAt: T('14:40') })],
     });
-  return { ...statusOf(VOICE_RUNNING), rooms, sessionsHidden: [R.hidden] };
+  return { ...statusOf(VOICE_RUNNING), rooms };
 }
 const ROOMS_PREFS = { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')], pinnedLocations: [folderLocationHash('/Users/matt/code/warpline')] } };
 
@@ -1047,6 +1043,9 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   // is PAUSED until it is chosen again: the pill reads "Dictate · Send word paused" and the ladder row says so
   'voice-paused-word': fixture('voice-paused-word', 'After a reload: Send word is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'word', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
   'voice-paused-pieces': fixture('voice-paused-pieces', 'After a reload: Pieces is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'pieces', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'pieces' } } }),
+  // the founder's ruling of 2026-12-22: the pause also shows after a NEW attach in this load made without a rung choice
+  // (the kernel's send ceiling is Dictate's; the stored Send word preset still waits)
+  'voice-paused-fresh': fixture('voice-paused-fresh', 'After a reload and a fresh attach with no rung choice: it sends as Dictate, and the stored Send word preset reads paused', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'key', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
   'voice-ladder': fixture('voice-ladder', 'The voice pill open: the trust ladder (Dictate live, Send word not set up)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder' }),
   'voice-settings': fixture('voice-settings', 'The Voice settings sheet (your voice, send word, keys, listen, timing, risk)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-settings' }),
   ...MIC_FIXTURES,

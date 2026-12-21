@@ -167,9 +167,7 @@ describe('#gui-room leaf: the roster (design 2f) and the head (2d, 2i, 3)', () =
     expect(ui).toMatchObject({ name: 'billing-ui', state: 'waiting on you · 1 card', stateKind: 'need', tainted: false, status: { lead: 'it says', text: 'Rounding fixed; waiting on the tests.' }, facts: 'opus · ask · edited 3 files', talking: false, talkLabel: 'Talk to billing-ui' });
     expect(docs).toMatchObject({ name: 'billing-docs', tainted: true, status: { lead: 'it says, from a tainted session', text: HOSTILE }, state: 'idle 12m' });
     expect(lanes[0]!.hidden).toEqual({ words: '1 hidden session · holds git', why: 'the kernel lists it as hidden · it shows its lane and leases only', staple: 'solid' });
-    // D2: when the page holds every hidden session of the lane as removed, the line says who hid it
-    expect(rosterLanes(rs.rooms.get(REPO)!, input(rs, { removed: (h) => h === HID }))[0]!.hidden!.why).toBe('you took it out of the sidebar · it shows its lane and leases only');
-    expect([hiddenWhy(2, true), hiddenWhy(2, false)]).toEqual(['you took them out of the sidebar · they show their lanes and leases only', 'the kernel lists them as hidden · they show their lanes and leases only']);
+    expect([hiddenWhy(1), hiddenWhy(2)]).toEqual(['the kernel lists it as hidden · it shows its lane and leases only', 'the kernel lists them as hidden · they show their lanes and leases only']);
     expect(lanes[1]!.rows[0]).toMatchObject({ name: 'billing-api', state: 'working · 14:00', facts: 'opus · manual · edited 1 file' });
   });
   it('D1: an unnamed session with a first message quotes the rail’s title under line 1; a named one, or one with no first message, does not', () => {

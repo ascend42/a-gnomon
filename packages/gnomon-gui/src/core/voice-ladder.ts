@@ -72,14 +72,18 @@ export function rungOf(v: Pick<VoiceView, 'state' | 'send'>, preset: VoicePreset
 /**
  * #gui-prefs "Voice selections" (spec §11.3): the rung the page SHOWS is the one it acts on. A liability preset
  * (Send word, Pieces) that was restored from the kernel's preferences and not chosen by a gesture in this page load
- * is paused: the page acts as Dictate (core/prefs.ts actingPreset), so while the kernel's send ceiling is still
- * word or pieces the shown rung is Dictate and `paused` names what waits. `stored` is the restored preset, `acting`
- * the one the page acts on; equal ⇒ nothing is paused (dictate and talk never are).
+ * is paused: the page acts as Dictate (core/prefs.ts actingPreset). Whenever the open mic is on in that state (the
+ * kernel's attach outlived the reload with its word or pieces ceiling, or a new attach in this load was made without
+ * a rung choice and sends as Dictate) the shown rung is Dictate and `paused` names the STORED preset that waits.
+ * `stored` is the restored preset, `acting` the one the page acts on; equal ⇒ nothing is paused (dictate and talk
+ * never are, and a rung chosen in this load ends the pause until the next reload). Voice off, or Talk held: nothing
+ * reads paused. This is what the screen says only: what an attach sends is the acting preset's (attachSend).
  */
 export type PausedRung = 'word' | 'pieces';
 export function shownRungOf(v: Pick<VoiceView, 'state' | 'send'>, stored: VoicePreset, acting: VoicePreset): { rung: Rung; paused: PausedRung | null } {
   const r = rungOf(v, acting);
-  if (stored !== acting && (r === 'word' || r === 'pieces')) return { rung: 'dictate', paused: r };
+  const waits: PausedRung | null = stored === acting ? null : stored === 'send-word' ? 'word' : stored === 'pieces' ? 'pieces' : null;
+  if (waits && r !== 'off' && r !== 'talk') return { rung: 'dictate', paused: waits };
   return { rung: r, paused: null };
 }
 /** The pill's fact while a preset is paused: with the name it reads "Dictate · Send word paused". */

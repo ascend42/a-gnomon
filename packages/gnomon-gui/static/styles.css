@@ -956,6 +956,8 @@ html, body {
 #session-search { background: transparent; }
 .sec-head { display: flex; justify-content: space-between; width: 100%; margin: 8px 0 4px; padding: 0 6px; font: inherit; font-size: var(--fs-label); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--sec); background: transparent; border: 0; text-align: left; }
 .sec-toggle { cursor: pointer; }
+/* the rail's toggles and session rows take the system's focus ring, not the browser's */
+.sec-toggle:focus-visible, .session-row:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
 .sessions .group-head { padding: 6px 6px 2px; font-size: var(--fs-control); }
 .sessions .swatch, .group-head .swatch { width: 12px; height: 12px; flex: none; }
 .session-row.sess { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: var(--radius); border-left: 0; font-size: var(--fs-control); }
@@ -1013,13 +1015,10 @@ button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .lane:not(.flat) > .srow::before { content: ""; position: absolute; left: 0; top: 14px; width: 4px; border-top: 1px solid var(--sec); }
 .session-row.sess.in-grp { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 28px; padding: 4px 8px 4px 14px; }
 .session-row.sess.in-grp.loop { color: var(--sec); }
-/* a grouped row's name: one line, cut by the row's width. Pointed at or focused, the row shows the whole name: it
-   takes the line (the state word is hidden there already, under the ⋯ key) and wraps, up to three lines */
+/* a grouped row's name: one line, cut by the row's width, at rest, pointed at and focused alike (rule
+   rail-holds-still: nothing in the rail changes height on hover or focus). The whole name is text a screen
+   reader gets (.sn-full) and is read in the session sheet's head */
 .sname .sn-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-.srow:hover > .session-row.in-grp .sname, .srow:focus-within > .session-row.in-grp .sname { grid-column: 1 / -1; padding-right: var(--key-h); white-space: normal; overflow-wrap: anywhere; }
-.srow:hover > .session-row.in-grp .sn-cut, .srow:focus-within > .session-row.in-grp .sn-cut { display: none; }
-.srow:hover > .session-row.in-grp .sn-full, .srow:focus-within > .session-row.in-grp .sn-full { position: static; width: auto; height: auto; clip: auto; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.srow:hover > .session-row.in-grp .marks, .srow:focus-within > .session-row.in-grp .marks, .srow:hover > .session-row.in-grp .snote, .srow:focus-within > .session-row.in-grp .snote { display: none; }
 .session-row .marks { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--ink2); }
 .session-row .marks .rail-mark { color: var(--ink); }
 .snote.work { color: var(--ink2); font-weight: 500; }

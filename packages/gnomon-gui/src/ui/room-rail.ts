@@ -46,9 +46,9 @@ export function rowMarksEl(doc: MiniDoc, r: RailRowView, drawTaint: boolean): Mi
 }
 
 /**
- * A grouped row's name. The cut name shows on one line; when the whole name is longer, it follows as text a screen
- * reader gets, and the stylesheet shows it in place of the cut one while the row is pointed at or focused. Both are
- * text nodes: a session's name is never written to an attribute.
+ * A grouped row's name. The cut name shows on one line, at rest, pointed at and focused alike (rule rail-holds-still);
+ * when the whole name is longer, it follows as text a screen reader gets and is never drawn in the row (it is read in
+ * the session sheet's head). Both are text nodes: a session's name is never written to an attribute.
  */
 export function rowNameEl(doc: MiniDoc, shown: string, full: string): MiniEl {
   if (full === shown) return h(doc, 'span', { class: 'sname' }, shown);

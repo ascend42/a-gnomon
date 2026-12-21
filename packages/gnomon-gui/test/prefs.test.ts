@@ -590,10 +590,23 @@ describe('#gui-prefs: a paused preset is SHOWN as paused (the founder’s ruling
     expect(shownRungOf({ state: 'ambient', send: 'pieces' }, 'pieces', chosen('pieces'))).toEqual({ rung: 'pieces', paused: null });
     expect(shownRungOf({ state: 'ambient', send: 'key' }, 'dictate', restored('dictate'))).toEqual({ rung: 'dictate', paused: null });
     expect(shownRungOf({ state: 'ptt', send: null }, 'talk', restored('talk'))).toEqual({ rung: 'talk', paused: null });
-    // the kernel's ceiling is already Dictate, or nothing is attached: nothing is waiting, so nothing reads paused
-    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'pieces', restored('pieces'))).toEqual({ rung: 'dictate', paused: null });
+    // the founder's ruling of 2026-12-22 (it replaces the older scope asserted here): the pause shows whenever the open
+    // mic is on and the stored preset is not the acting one, also after a NEW attach in this load that sends as Dictate
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'pieces', restored('pieces'))).toEqual({ rung: 'dictate', paused: 'pieces' });
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'send-word', restored('send-word'))).toEqual({ rung: 'dictate', paused: 'word' });
+    expect(shownRungOf({ state: 'ambient', send: null }, 'send-word', restored('send-word'))).toEqual({ rung: 'dictate', paused: 'word' }); // an older status with no send
+    // what waits is the STORED preset, whatever ceiling the kernel's old attach carries
+    expect(shownRungOf({ state: 'ambient', send: 'word' }, 'pieces', restored('pieces'))).toEqual({ rung: 'dictate', paused: 'pieces' });
+    // voice off, or Talk held: nothing reads paused
     expect(shownRungOf({ state: 'off', send: null }, 'pieces', restored('pieces'))).toEqual({ rung: 'off', paused: null });
     expect(shownRungOf({ state: 'ptt', send: null }, 'send-word', restored('send-word'))).toEqual({ rung: 'talk', paused: null });
+    // a rung chosen in this load ends the pause until the next reload: the chosen preset itself, Dictate, or Talk
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'send-word', chosen('send-word'))).toEqual({ rung: 'dictate', paused: null }); // (the kernel's own state shows until the re-attach lands)
+    expect(shownRungOf({ state: 'ambient', send: 'key' }, 'dictate', chosen('dictate'))).toEqual({ rung: 'dictate', paused: null });
+    expect(shownRungOf({ state: 'ptt', send: null }, 'talk', chosen('talk'))).toEqual({ rung: 'talk', paused: null });
+    expect(APP).toMatch(/voicePreset = p;\n\s+voiceChosen = true;/); // every rung choice sets it, and nothing clears it
+    expect(APP.match(/voiceChosen = /g)).toHaveLength(2); // its declaration (false) and that one assignment
+    // what is SENT did not change: an attach with no rung choice still carries the acting preset's ceiling (Dictate's: none)
     // an older kernel (nothing restored from the kernel): as before
     expect(shownRungOf({ state: 'ambient', send: 'pieces' }, 'pieces', actingPreset('pieces', { restored: false, chosenThisLoad: false }))).toEqual({ rung: 'pieces', paused: null });
   });

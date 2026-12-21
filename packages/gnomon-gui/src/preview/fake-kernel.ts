@@ -334,6 +334,16 @@ export class FakeKernel implements Transport {
           const v = (this.#status.voice ??= {}) as Record<string, unknown>;
           v.replyMode = (p.payload as { mode?: unknown }).mode === 'show' ? 'show' : 'speak';
         }
+        // #gui-prefs: a fixture whose status names the send ceiling (the voice-paused ones) follows a rung choice as the
+        // kernel does: the ceiling comes from the attach request, Off detaches. Other fixtures keep their fixed status
+        if (p.kind === 'voice.session.start' || p.kind === 'voice.session.end') {
+          const v = this.#status.voice as Record<string, unknown> | undefined;
+          if (v && typeof v === 'object' && 'send' in v) {
+            const pl = (p.payload ?? {}) as { hsid?: unknown; mode?: unknown; send?: unknown };
+            if (p.kind === 'voice.session.end') Object.assign(v, { attached: false, send: null });
+            else Object.assign(v, { attached: true, hsid: pl.hsid, ceiling: pl.mode, send: pl.mode === 'conversation' ? (pl.send === 'word' || pl.send === 'pieces' ? pl.send : 'key') : null });
+          }
+        }
         return { ok: true };
       }
       case 'session.stop': {
