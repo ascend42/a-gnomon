@@ -224,18 +224,38 @@ Status: **proposed**. The founder has not seen it. Revision 3 above stands uncha
   - When a line first appears with the leaf open, the live region says once per lease: "The enforced lease on a folder held by billing-ui ends at 14:45." (kernel words only, no path, as `releasedLine`).
 - **Limit.** "which you enforced" follows the row's own "enforced by you": status does not say which of your devices enforced it.
 
+### Follow-ups from Mika, 2026-12-21
+
+Proposed, like the rest of revision 4. Both are mine: neither changes what the human can do.
+
+**Q2. The paused preset row in the voice ladder: a mark on its radio? Yes.** (mine; Mika codifies the state)
+
+- **Why the weight is not enough.** The radio column is what you scan, and there the paused row looks the same as a row you never chose. A sending preset you chose is off: that is a state, and here a state is a word and a shape. The ink2 weight-600 line stays as the word.
+- **The mark.** Pause bars drawn inside the ring. The ring stays hollow, because the row is not checked (Dictate is). Never a half fill: it would read as a second, partly-on choice.
+- **Build.** The paused rung takes a class (`is-paused`). In its `.rung-r` (12px ring, 10px inside the 1px edge): two bars in `--ink`, each 2px wide and 4px tall, 2px apart, centred (at 2px and 6px from the inner left, 3px from the inner top). Drawn in CSS, no glyph, no hue, the same by day and night. `.rung-r` stays `aria-hidden`; the line already says "paused". Hover and the focus ring do not change it.
+- **For Mika:** `components.voice-ladder.states` gains `paused`: "hollow ring with pause bars; the line in ink2 at 600; aria-checked false".
+- Not verified: I read `core/voice-ladder.ts` and the `.rung` styles, not the row's DOM in `ui/voice-settings.ts`, and nothing was rendered.
+
+**Q3. Under 600px: facts and the alone line as one paragraph? Yes.** (mine)
+
+- **Why.** After D5 the narrow facts are short or absent, so a row of its own for the alone line is two thin rows where one sentence will do. When alone, "1 hidden" cannot apply; only "1 lease enforced", "1 session tainted" and the restart can come before it.
+- **Build (with D5).** Under 600px the sub-line is one wrapping paragraph: `subNarrow`, then the alone sentence, in one `.txt` (the alone words keep their ink2). The " · " between them is written only when a fact comes before it; with no facts the paragraph is the alone sentence. With neither, no text line. The segment key keeps its own line below. Nothing is cut; it wraps.
+- **The stray "· ".** Hiding the join under 600px is right for today's layout, where the alone line has its own row. It does not fit once D5 lands: in one paragraph the join is needed after a fact. So D5's build moves the join out of the `.alone` span's text and into the composed line, at every width (two columns always have facts before it, so the join stays there). That also ends the double space Mika noted, and the CSS that hides the join goes.
+
 ### Build items from revision 4, smallest first
 
 1. D2: add the hidden participant to `REMOVED_HSIDS` in the preview fixture.
 2. D6.1: the keys' gap, 6px to 16px.
 3. D6.3: ignore the second press of a double click on `release`.
 4. D2: the second line on the hidden row.
-5. D5: `subNarrow` and the container-query swap.
+5. D5 with Q3: `subNarrow`, the container-query swap, the one-paragraph narrow line and the join moved into the composed line.
 6. D1: `railTitle` and the "the rail lists it as" region.
 7. D6.2: the 500ms hold on `release` after the lease list changes.
 8. D3: the foot key to the leases.
 9. The lease-ending notice: the derived line, the timer, the live line.
 10. After the founder's yes only: the `show again` key (D2).
+
+Outside the room leaf: Q2, the pause bars on the paused rung's radio (small; goes with the builder's weight change).
 
 Not a build item: D4 (Mika codifies the rule).
 
