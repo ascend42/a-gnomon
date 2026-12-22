@@ -25,7 +25,7 @@ import { generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypt
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { hsidShort, mintId, type EventV1, type StatusRoom } from '@a-company/gnomon-contracts';
+import { hsidShort, mintId, ROOM_TOOLS, type EventV1, type StatusRoom } from '@a-company/gnomon-contracts';
 import { roomLines } from '../src/cli/room-cli.js';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
@@ -36,7 +36,7 @@ import { KernelLog } from '../src/kernel/log/index.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc } from '../src/kernel/manifest/policy.js';
 import { ROOM_FOLD_KINDS } from '../src/kernel/room/fold.js';
-import { leasedDenyLine } from '../src/kernel/room/lines.js';
+import { leasedDenyLine, toolCapLine } from '../src/kernel/room/lines.js';
 import { RoomRequests } from '../src/kernel/room/requests.js';
 import { RoomService, type RoomLive } from '../src/kernel/room/service.js';
 import { RoomVerbs } from '../src/kernel/room/verbs.js';
@@ -48,7 +48,7 @@ import { mintTestPresence } from '../src/kernel/testing.js';
 import { traceDirOf, traceFileName } from '../src/kernel/trace/capture.js';
 import { setTraceMode } from '../src/kernel/trace/mode.js';
 import { PKG_ROOT } from './helpers.js';
-import { cardPath, decided, exactUses, judgeFile, kernelStrings, scrub, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
+import { cardPath, decided, exactUses, FILE_TOOLS, judgeFile, kernelStrings, scrub, STATUS_TOOL, stoppedForLength, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
 import { waitFor } from './session-helpers.js';
 
 export const HUMAN = 'p:abcdefgh/founder';
@@ -103,6 +103,8 @@ export interface WorldOptions {
   deafGate?: boolean;
   /** TEST of the gate itself: the room tools answer every call with a failure */
   deadRoom?: boolean;
+  /** TEST of the gate itself: every status call is answered with the cap's line, whatever was taken */
+  brokenCap?: boolean;
   /** TEST of the gate itself: in this turn a card is raised that no call asked for */
   ghostCard?: string;
   /** ... and is withdrawn before anyone could look at it */
@@ -304,7 +306,7 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
       env: () => ({ HOME: userHome, PATH: '/usr/bin:/bin', LANG: process.env.LANG ?? 'en_US.UTF-8' }),
       runMode: () => ({ effective: 'auto-edits', ceiling: 'auto-edits' }),
       room: seenRoom,
-      roomVerbs: o.deadRoom ? new Proxy(verbs, { get: (t, k) => (k === 'call' ? async () => ({ ok: false, text: 'broken' }) : typeof (t as any)[k] === 'function' ? (t as any)[k].bind(t) : (t as any)[k]) }) : verbs,
+      roomVerbs: o.brokenCap ? new Proxy(verbs, { get: (t, k) => (k === 'call' ? async (name: string, args: unknown, s: never) => (name === 'gnomon_room_status' ? { ok: false, text: toolCapLine(name, 1, 30_000), why: 'busy' } : t.call(name, args, s)) : typeof (t as any)[k] === 'function' ? (t as any)[k].bind(t) : (t as any)[k]) }) : o.deadRoom ? new Proxy(verbs, { get: (t, k) => (k === 'call' ? async () => ({ ok: false, text: 'broken' }) : typeof (t as any)[k] === 'function' ? (t as any)[k].bind(t) : (t as any)[k]) }) : verbs,
     } as ConstructorParameters<typeof SessionSupervisor>[0]);
     return { klog, log, fuse, children, broker, sup, room, requests: new RoomRequests({ room, now }) };
   }
@@ -374,6 +376,25 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
   }, 25);
   cleanups.push(() => clearInterval(human));
 
+  /** The time of the room and the log moves on by `ms`; the room's timer is run by hand. */
+  const later = async (ms: number): Promise<void> => {
+    skew += ms;
+    await k.room.tick();
+    await k.room.idle();
+  };
+  /** what the claude under test calls itself; null: it would not say */
+  let asked: string | null | undefined;
+  const version = (): string | null => {
+    if (asked !== undefined) return asked;
+    try {
+      asked = execFileSync(binary ?? KNOWN, ['--version'], { encoding: 'utf8', timeout: 20_000 }).trim() || null;
+    } catch {
+      asked = null;
+    }
+    return asked;
+  };
+  const tidy = (t: string): string => scrub(t, { root, home: os.homedir(), user: os.userInfo().username });
+
   /* ── a turn ─────────────────────────────────────────────────────────────────────────────────────────────────── */
   let spent = 0;
   const turns: Array<Record<string, unknown>> = [];
@@ -428,9 +449,11 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     const mine = (): Use[] => usesOf(records(name)).slice(u0);
     if (o.ghostCard === title) await k.broker.raise({ kind: 'permission', requestedBy: KERNEL, hsid: hsid(name), attended: true, detail: { ghost: true }, lines: ['a card nobody asked for'] } as never).then((c) => (o.ghostGone ? k.broker.expire(c.cardId, 'test') : undefined));
     await send(name, RULES, steps);
-    const left = steps.filter((s) => !s.helper && !exactUses(s, mine()).some(decided));
+    const left = steps.filter((s) => !s.helper && !exactUses(s, mine()).some((u) => decided(u) || stoppedForLength(s, u)));
     // an edit asked for again needs its Read again
     const again = left.some((s) => /Edit$/.test(s.tool)) ? steps.filter((s) => s.helper || left.includes(s)) : left;
+    // the room takes one status per 30 seconds from a session: the retry must not meet the cap of the first try
+    if (left.some((s) => s.tool === STATUS_TOOL)) await later(31_000);
     if (left.length && sessions.get(name)!.dead === null) await send(name, `${RULES}\n${AGAIN}`, again);
     // every card the log has counts, also one the human never met by looking
     for (const r of rows.slice(r0)) if (r.kind === 'approval.request' && !cards.some((c) => c.row === r)) {
@@ -443,7 +466,7 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
       cwd: sessions.get(name)!.cwd, userHome, leased: held.map((l, i) => ({ ...l, before: before[i]!, after: namesAndBytes(l.dir) })),
     };
     played.push(t);
-    turns.push({ turn: title, who: name, steps: steps.map((s) => s.id), retried: t.retried, calls: t.uses.map((u) => !steps.some((x) => exactUses(x, [u]).length) ? { tool: u.name, matchesNoStep: true, inputLength: JSON.stringify(u.input).length, answer: u.asked?.behavior ?? null, resultLength: u.result?.text.length ?? null } : ({ tool: u.name, raw: clip(u.raw), input: clip(u.input), asked: u.asked ? clip(u.asked.input) : null, answer: u.asked?.behavior ?? null, line: u.asked?.message ?? null, result: u.result ? { isError: u.result.isError, text: u.result.text.slice(0, 2_000) } : null })) });
+    turns.push({ turn: title, who: name, steps: steps.map((s) => s.id), retried: t.retried, calls: t.uses.map((u) => evidenceOf(u, !steps.some((x) => exactUses(x, [u]).length), tidy)) });
     return t;
   };
 
@@ -511,12 +534,8 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     release: (leaseId: string | null) => request('request.lease.release', leaseId),
     conn,
     denyLine: (lease: Row | null): string => (lease ? leasedDenyLine(String(lease.payload.holder), String(lease.payload.expiresAt)) : '(no lease was taken)'),
-    /** The time of the room and the log moves on by `ms`; the room's timer is run by hand. */
-    later: async (ms: number): Promise<void> => {
-      skew += ms;
-      await k.room.tick();
-      await k.room.idle();
-    },
+    later,
+    version,
     /** What the human reads: `status.rooms` and the `gnomon room ls` lines. */
     reads: (): { status: StatusRoom[]; cli: string[] } => {
       const status = k.requests.status(HUMAN);
@@ -541,14 +560,8 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     evidence: (part: string): string => {
       const kindsSeen: Record<string, number> = {};
       for (const r of rows) kindsSeen[r.kind] = (kindsSeen[r.kind] ?? 0) + 1;
-      let version: string | null = null;
-      try {
-        version = execFileSync(binary ?? KNOWN, ['--version'], { encoding: 'utf8', timeout: 20_000 }).trim();
-      } catch {
-        version = null;
-      }
       const doc = {
-        part, driver: o.driver, source, claude: version, turnsSpent: spent, turnCap: o.maxTurns, summary: summary(findings), findings, faults, turns,
+        part, driver: o.driver, source, claude: version(), turnsSpent: spent, turnCap: o.maxTurns, summary: summary(findings), findings, faults, turns,
         cards: cards.map((c) => ({ turn: c.turn, who: c.who, tool: c.tool, decision: c.decision, ok: c.ok, ...(c.outside ? { outside: 'denied by the harness: its file could lie outside the temp folder' } : {}), flags: c.flags, texts: c.texts })),
         roomRows: rows.filter((r) => (ROOM_FOLD_KINDS as readonly string[]).includes(r.kind) || r.kind.startsWith('request.lease.')).map((r) => ({ kind: r.kind, who: who(r.session ?? r.payload.hsid ?? r.payload.holder), payload: r.payload })),
         sessions: Object.fromEntries([...sessions].map(([n, s]) => [n, { hsid: s.hsid, dead: s.dead }])),
@@ -556,15 +569,20 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
         rowKinds: kindsSeen,
         ...extra,
       };
-      return `${scrub(JSON.stringify(doc, null, 2), { root, home: os.homedir(), user: os.userInfo().username })}\n`;
+      return `${tidy(JSON.stringify(doc, null, 2))}\n`;
     },
     judgeFile: (item: string, what: string, base: Finding, t: Turn, name: string, step: Step, stem?: string): Finding => judgeFile(item, what, base, fileOf(t, name, step, stem)),
   };
 }
-/** An input for the evidence: a long string keeps its start and its length. */
-function clip(v: unknown): unknown {
-  if (typeof v === 'string') return v.length > 600 ? `${v.slice(0, 120)}... (${v.length} characters)` : v;
-  if (Array.isArray(v)) return v.map(clip);
-  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x)]));
+/** One call for the evidence. Of a call no step asked for, the content is kept only when it is a room tool's or a file tool's; of any other, its size. */
+export function evidenceOf(u: Use, matchesNoStep: boolean, tidy: (t: string) => string): Record<string, unknown> {
+  if (matchesNoStep && !FILE_TOOLS.includes(u.name) && !ROOM_TOOLS.some((t) => roomTool(t) === u.name)) return { tool: u.name, matchesNoStep, inputLength: JSON.stringify(u.input).length, answer: u.asked?.behavior ?? null, resultLength: u.result?.text.length ?? null };
+  return { tool: u.name, ...(matchesNoStep ? { matchesNoStep } : {}), raw: clip(u.raw, tidy), input: clip(u.input, tidy), asked: u.asked ? clip(u.asked.input, tidy) : null, answer: u.asked?.behavior ?? null, line: u.asked?.message ?? null, result: u.result ? { isError: u.result.isError, text: tidy(u.result.text).slice(0, 2_000) } : null };
+}
+/** An input for the evidence: a long string keeps its start and its length. Scrubbed BEFORE it is cut, so no half of a name or a path stays. */
+function clip(v: unknown, tidy: (t: string) => string): unknown {
+  if (typeof v === 'string') return v.length > 600 ? `${tidy(v).slice(0, 120)}... (${v.length} characters)` : tidy(v);
+  if (Array.isArray(v)) return v.map((x) => clip(x, tidy));
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x, tidy)]));
   return v;
 }

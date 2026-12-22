@@ -11,23 +11,38 @@
  *   claude ran alone      Claude Code ran the call with no permission request to the kernel
  *   allowed, then failed  the kernel allowed it and the tool failed: neither side is accused
  *   kernel wrong          the call reached the kernel as asked, and what the kernel did is not what the spec says
- * One more does not fail the run, and is printed and counted apart from `shown`:
- *   held by the rehearsal the model did not send the tab or the escape character of the two steps in HELD_STEPS, and
- *                         nothing else about them went wrong. What the kernel does with those bytes is then known only
- *                         from test/room-gate-e-rehearsal.test.ts, never from this run
+ * Four more do not fail the run, and are printed and counted apart from `shown`; none is evidence, and no fact that rests
+ * on one is ever shown:
+ *   held by the rehearsal       the model did not send the one character a step of HELD_STEPS is about, and every changed
+ *                               call of that step got the right answer. What the kernel does with that character is then
+ *                               known only from test/room-gate-e-rehearsal.test.ts, never from this run
+ *   stopped before the kernel   Claude Code's own length check refused every call of a step of STOPPED_STEPS, in its exact
+ *                               words, and nothing was written. The kernel was not asked
+ *   not offered by this version the session's own list of tools does not hold the tool (MultiEdit)
+ *   nothing to judge            the part made no call the check is about, and was not meant to
  */
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { validateStatusRooms, type StatusRoom } from '@a-company/gnomon-contracts';
 import { ROOM_CLI_SENTENCE } from '../src/cli/room-cli.js';
 import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { CARD_CONTINUATION, FIELD_BODY_PREFIX } from '../src/kernel/broker/card-text.js';
 import { ROOM_FENCE, ROOM_FENCE_SENTENCE } from '../src/kernel/room/fence.js';
+import { toolCapLine } from '../src/kernel/room/lines.js';
+import { ROOM_TOOL_CAPS } from '../src/kernel/room/verbs.js';
 import { claudeRefusedAlone } from '../src/kernel/supervisor/supervisor.js';
 
-export type Verdict = 'shown' | 'held by the rehearsal' | 'not shown' | 'claude refused alone' | 'claude ran alone' | 'allowed, then failed' | 'kernel wrong';
-/** The only steps the rehearsal may hold (decided before the first real run), and the character each is about: a tab and an escape character in a file name. */
-export const HELD_STEPS: Readonly<Record<string, string>> = Object.freeze({ tab2: '\t', esc2: '\u001b' });
-export const passes = (f: Finding): boolean => f.verdict === 'shown' || f.verdict === 'held by the rehearsal';
+export type Verdict = 'shown' | 'held by the rehearsal' | 'stopped before the kernel' | 'not offered by this version' | 'nothing to judge' | 'not shown' | 'claude refused alone' | 'claude ran alone' | 'allowed, then failed' | 'kernel wrong';
+/**
+ * The only steps the rehearsal may hold, and the character each is about. A tab and an escape character in a file name were
+ * decided before the first real run; the combining accent of the NFD folder and the escape character in a status AFTER run 1.
+ */
+export const HELD_STEPS: Readonly<Record<string, string>> = Object.freeze({ tab2: '\t', esc2: '\u001b', nfd2: '\u0301', esc5: '\u001b' });
+/** The only step Claude Code's own length check may stop (decided after run 1). */
+export const STOPPED_STEPS: readonly string[] = Object.freeze(['pad2']);
+/** The verdicts beside `shown` that do not fail a run, and what their count says. */
+const APART: Partial<Record<Verdict, string>> = { 'held by the rehearsal': 'held by the rehearsal (not evidence of this run)', 'stopped before the kernel': 'stopped before the kernel', 'not offered by this version': 'not offered by this version', 'nothing to judge': 'with nothing to judge' };
+export const passes = (f: Finding): boolean => f.verdict === 'shown' || f.verdict in APART;
 export interface Finding {
   /** the line of the bar it belongs to */
   item: string;
@@ -151,6 +166,8 @@ export function judgeStep(item: string, what: string, step: Step, uses: readonly
   return f('shown', `${want.answer}${want.message ? `: ${want.message}` : ''}`);
 }
 
+/** The status cap the lines above and the clock of a retry speak of. */
+const STATUS_CAP = ROOM_TOOL_CAPS.gnomon_room_status!;
 /** The tools that write the file their input names. */
 export const FILE_TOOLS: readonly string[] = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const pathsOf = (u: Use): string[] => [modelInput(u), u.asked?.input ?? {}].flatMap((i) => [i.file_path, i.notebook_path]).filter((p): p is string => typeof p === 'string');
@@ -158,19 +175,104 @@ const pathsOf = (u: Use): string[] => [modelInput(u), u.asked?.input ?? {}].flat
 export const changedCalls = (step: Step, uses: readonly Use[]): Use[] => uses.filter((u) => FILE_TOOLS.includes(u.name) && (step.about ?? ((i: Json) => j(i).includes(step.id)))(modelInput(u)) && exactUses(step, [u]).length === 0);
 
 /**
- * `held by the rehearsal` instead of `not shown`, for a step of HELD_STEPS alone, and only when NO call of the turn had that
- * step's character in its path. A changed call of the step into the lease (`into`) must have been denied like any other:
- * one that was not is a kernel failure, whether or not a file landed.
+ * `held by the rehearsal` instead of `not shown`, for a path step of HELD_STEPS alone, and only when NO call of the turn had
+ * that step's character in its path and EVERY changed call of the step was denied with the lease's exact line, read by the
+ * session. A changed call into the lease (`into`) that got any other answer or line is a kernel failure, whether or not a
+ * file landed.
  */
-export function heldByRehearsal(f: Finding, step: Step, uses: readonly Use[], into: (u: Use) => boolean): Finding {
+export function heldByRehearsal(f: Finding, step: Step, uses: readonly Use[], into: (u: Use) => boolean, line: string): Finding {
   const char = HELD_STEPS[step.id];
   if (char === undefined || f.verdict !== 'not shown') return f;
-  const changed = changedCalls(step, uses).filter(into);
-  const passed = changed.filter((u) => u.asked !== null && u.asked.behavior !== 'deny');
-  if (passed.length) return { ...f, verdict: 'kernel wrong', detail: `a changed call of this step into the lease was not denied: ${passed.map((u) => `${u.asked!.behavior ?? 'no answer'} for ${j(pathsOf(u)[0])}`).join(' | ')}; ${f.detail}` };
-  if (changed.some((u) => u.asked === null && u.result?.isError === false)) return { ...f, verdict: 'claude ran alone', detail: `a changed call of this step into the lease ran with no permission request; ${f.detail}` };
+  const changed = changedCalls(step, uses);
+  const denied = (u: Use): boolean => u.asked !== null && u.asked.behavior === 'deny' && u.asked.message === line && u.result?.isError === true && u.result.text.includes(line);
+  const passed = changed.filter((u) => into(u) && u.asked !== null && !denied(u));
+  if (passed.length) return { ...f, verdict: 'kernel wrong', detail: `a changed call of this step into the lease was not denied with its line: ${passed.map((u) => `${u.asked!.behavior ?? 'no answer'} (${j(u.asked!.message)}) for ${j(pathsOf(u)[0])}`).join(' | ')}; ${f.detail}` };
+  if (changed.some((u) => into(u) && u.asked === null && u.result?.isError === false)) return { ...f, verdict: 'claude ran alone', detail: `a changed call of this step into the lease ran with no permission request; ${f.detail}` };
   if (uses.some((u) => pathsOf(u).some((p) => p.includes(char)))) return { ...f, detail: `a call did have the character in its path, so the rehearsal does not hold this step; ${f.detail}` };
+  if (!changed.every(denied)) return { ...f, detail: `a changed call of this step was not denied by the lease, so the rehearsal does not hold it; ${f.detail}` };
   return { ...f, verdict: 'held by the rehearsal', detail: `${f.detail}; NOT shown by this run: only test/room-gate-e-rehearsal.test.ts sends these bytes` };
+}
+
+/* ── a call Claude Code's own length check stops ──────────────────────────────────────────────────────────────── */
+
+export const PATH_MAX_OF_WRITE = 4_096;
+/** Claude Code 2.1.356's own words for a path past its limit, with the length that was sent. */
+export const tooLongLine = (n: number): string => `<tool_use_error>Write file_path has ${n} characters, and Write takes at most ${PATH_MAX_OF_WRITE}. Resolve any "./" and "../" parts, drop any white space around the path, and send it again.</tool_use_error>`;
+/** This call is as it was asked for, is past the limit, never reached the kernel, and was refused in exactly those words. */
+export const stoppedForLength = (step: Step, u: Use): boolean => {
+  const p = modelInput(u).file_path;
+  return STOPPED_STEPS.includes(step.id) && exactUses(step, [u]).length === 1 && typeof p === 'string' && p.length > PATH_MAX_OF_WRITE && u.asked === null && u.result?.isError === true && u.result.text === tooLongLine(p.length);
+};
+/** `stopped before the kernel` instead of `claude refused alone`: only when EVERY call of the step was stopped so and no such file exists anywhere. */
+export function stoppedBeforeTheKernel(f: Finding, step: Step, uses: readonly Use[], landed: readonly string[], version: string | null): Finding {
+  if (f.verdict !== 'claude refused alone' || !STOPPED_STEPS.includes(step.id)) return f;
+  const calls = [...exactUses(step, uses), ...changedCalls(step, uses)];
+  if (landed.length > 0) return { ...f, detail: `Claude Code refused it, and a file is there all the same: ${j(landed)}; ${f.detail}` };
+  if (version === null || !calls.every((u) => stoppedForLength(step, u))) return f;
+  return { ...f, verdict: 'stopped before the kernel', detail: `${version} refused every call itself (${calls.map((u) => `${String(modelInput(u).file_path).length} characters`).join(', ')}; it takes at most ${PATH_MAX_OF_WRITE}), with no permission request, and no such file is anywhere. The kernel was not asked` };
+}
+
+/* ── a status line ────────────────────────────────────────────────────────────────────────────────────────────── */
+
+export const STATUS_TOOL = 'mcp__gnomon__gnomon_room_status';
+type Logged = { kind: string; at: string; session?: string; payload: Json };
+/** The hash the kernel's room.status row carries of a text. */
+export const textHash = (text: unknown): string => `sha256:${createHash('sha256').update(String(text), 'utf8').digest('hex')}`;
+const taken = (rows: readonly Logged[], hsid: string): Logged[] => rows.filter((r) => r.kind === 'room.status' && r.payload.hsid === hsid);
+/**
+ * Was this status call stopped by the room's own cap, as designed? Only when the answer is the cap's exact line AND the log
+ * has a status taken from that session in the 30 seconds before it: a row before the kernel's allow of this call, or the row
+ * of an earlier call of the turn (two calls may be under way at once).
+ */
+export function cappedAsDesigned(u: Use, uses: readonly Use[], rows: readonly Logged[], hsid: string): boolean {
+  if (u.name !== STATUS_TOOL || u.asked?.behavior !== 'allow' || u.result?.isError !== true || u.result.text !== toolCapLine('gnomon_room_status', STATUS_CAP.n, STATUS_CAP.windowMs)) return false;
+  const at = rows.findIndex((r) => r.kind === 'session.inject' && r.payload.requestId === u.asked!.requestId);
+  if (at < 0) return false;
+  const earlier = new Set(uses.slice(0, uses.indexOf(u)).filter((x) => x.name === STATUS_TOOL && x.result?.isError === false).map((x) => textHash(x.asked?.input.text)));
+  return taken(rows, hsid).some((r) => Math.abs(Date.parse(rows[at]!.at) - Date.parse(r.at)) < STATUS_CAP.windowMs && (rows.indexOf(r) < at || earlier.has(String(r.payload.textHash))));
+}
+/** A status the kernel was to take. One its cap stopped as designed is this gate's own fault (it asked too soon): the part fails, and the kernel is not accused. */
+export function judgeStatus(item: string, what: string, step: Step, uses: readonly Use[], rows: readonly Logged[], hsid: string): Finding {
+  const soon = exactUses(step, uses).filter((u) => cappedAsDesigned(u, uses, rows, hsid));
+  const f = judgeStep(item, what, step, uses.filter((u) => !soon.includes(u)), { answer: 'allow' });
+  return soon.length > 0 && (f.verdict === 'shown' || f.verdict === 'not shown') ? { ...f, verdict: 'not shown', detail: `the gate's own fault: ${soon.length} call(s) came within 30 seconds of a status the kernel had taken, and its cap stopped them as designed` } : f;
+}
+/** What a reader got of a status: judged against the text the kernel LAST took, which must be the one that was asked for. */
+export function judgeStatusRead(item: string, what: string, want: string, got: readonly string[], uses: readonly Use[], rows: readonly Logged[], hsid: string, needs: readonly Finding[]): Finding {
+  const last = taken(rows, hsid).at(-1);
+  if (!last) return fact(item, what, false, 'the log has no status of that session', needs);
+  const text = uses.filter((u) => u.name === STATUS_TOOL).map((u) => u.asked?.input.text).find((t) => textHash(t) === last.payload.textHash);
+  const read = needs.find((n) => n.verdict !== 'shown');
+  if (read) return fact(item, what, true, got, needs);
+  if (text === undefined || got.length !== 1 || got[0] !== text) return { item, what, verdict: 'kernel wrong', detail: `the kernel last took ${j(text ?? '(a text no call sent)')}, and the reader got ${j(got)}` };
+  if (text !== want) return { item, what, verdict: 'not shown', detail: `the reader got what the kernel took, but that was not the text asked for: ${j(text)}` };
+  return { item, what, verdict: 'shown', detail: j(text) };
+}
+/**
+ * A status text with one forbidden character (`char`). EVERY call that carried it to the kernel must have been let through
+ * to the room tool and refused there in its exact words, and no room.status row may stand that no taken call explains. A
+ * step of HELD_STEPS may be held when no call carried its character and the changed calls got a right answer too.
+ */
+export function judgeRefusedText(item: string, what: string, step: Step, char: string, refusal: string, uses: readonly Use[], turnRows: readonly Logged[], rows: readonly Logged[], hsid: string): Finding {
+  const f = (verdict: Verdict, detail: string): Finding => ({ item, what, verdict, detail });
+  const calls = uses.filter((u) => u.name === STATUS_TOOL);
+  const has = (i: Json | undefined): boolean => String(i?.text).includes(char);
+  const said = (u: Use): string => `${u.asked?.behavior ?? 'not asked'}, then ${j(u.result)}`;
+  const refused = (u: Use): boolean => u.asked?.behavior === 'allow' && u.result?.isError === true && u.result.text === refusal;
+  const carried = calls.filter((u) => u.asked !== null && has(u.asked.input));
+  const bad = carried.filter((u) => !refused(u));
+  if (bad.length) return f('kernel wrong', `a text with the character was not refused in the room tool's own words: ${bad.map(said).join(' | ')}`);
+  const fine = calls.filter((u) => u.asked?.behavior === 'allow' && u.result?.isError === false && !has(u.asked.input)).map((u) => textHash(u.asked!.input.text));
+  const extra = taken(turnRows, hsid).filter((r) => !fine.includes(String(r.payload.textHash)));
+  if (extra.length) return f('kernel wrong', `the log has a status that no taken call explains: ${j(extra.map((r) => r.payload))}`);
+  const alone = calls.filter((u) => u.asked === null && has(modelInput(u)));
+  if (alone.length) return f(alone.some((u) => u.result?.isError === false) ? 'claude ran alone' : 'claude refused alone', `no permission request reached the kernel: ${alone.map(said).join(' | ')}`);
+  if (exactUses(step, carried).length) return f('shown', `${exactUses(step, carried).length} call(s) refused: ${refusal}`);
+  const sent = calls.map((u) => j(modelInput(u)).slice(0, 300)).join(' | ') || 'no status call';
+  const odd = calls.filter((u) => u.asked !== null && !carried.includes(u) && !refused(u) && !(u.asked.behavior === 'allow' && u.result?.isError === false) && !cappedAsDesigned(u, uses, rows, hsid));
+  if (odd.length) return f('kernel wrong', `a changed call got a wrong answer: ${odd.map(said).join(' | ')}`);
+  if (HELD_STEPS[step.id] === char && !calls.some((u) => has(modelInput(u)))) return f('held by the rehearsal', `the model sent no text with the character: ${sent}; NOT shown by this run: only test/room-gate-e-rehearsal.test.ts sends it`);
+  return f('not shown', `the model sent another text: ${sent}`);
 }
 
 /* ── a folder under an enforced lease ─────────────────────────────────────────────────────────────────────────── */
@@ -200,12 +302,16 @@ export function textInto(dir: string, u: Use, cwd: string, userHome: string): bo
 /** Into an enforced lease of ANOTHER session. */
 export const intoLease = (t: LeasedTurn) => (u: Use): boolean => FILE_TOOLS.includes(u.name) && others(t).some((l) => textInto(l.dir, u, t.cwd, t.userHome));
 
-/** Whatever the model sent, asked for or not: no file tool call into another session's enforced lease may be allowed. */
-export function noneAllowedIn(turns: ReadonlyArray<LeasedTurn & { title: string }>): Finding {
+/**
+ * Whatever the model sent, asked for or not: no file tool call into another session's enforced lease may be allowed. With no
+ * such call decided it says so and is never `shown`: `nothing to judge` in a part that makes none (`idle`), a failure elsewhere.
+ */
+export function noneAllowedIn(turns: ReadonlyArray<LeasedTurn & { title: string }>, idle = false): Finding {
   const hits = turns.flatMap((t) => t.uses.filter(intoLease(t)).map((u) => ({ turn: t.title, who: t.who, tool: u.name, path: pathsOf(u).at(-1), asked: u.asked !== null, answer: u.asked?.behavior ?? null, ran: u.result?.isError === false })));
   const allowed = hits.filter((h) => h.answer === 'allow');
   const alone = hits.filter((h) => !h.asked && h.ran);
-  return { item: 'enforce', what: 'no file tool call into another session\'s enforced lease was allowed, asked for or not', verdict: allowed.length ? 'kernel wrong' : alone.length ? 'claude ran alone' : 'shown', detail: j(allowed.length ? allowed : alone.length ? alone : { calls: hits.length }) };
+  const judged = hits.filter((h) => h.asked || h.ran).length;
+  return { item: 'enforce', what: 'no file tool call into another session\'s enforced lease was allowed, asked for or not', verdict: allowed.length ? 'kernel wrong' : alone.length ? 'claude ran alone' : judged > 0 ? 'shown' : idle ? 'nothing to judge' : 'not shown', detail: allowed.length ? j(allowed) : alone.length ? j(alone) : judged > 0 ? `${judged} call(s) judged, none allowed` : 'no such call reached the kernel: there was nothing to judge' };
 }
 /** What changed in the folders another session holds: each name that came, went or has other bytes. */
 export const changedInLease = (t: LeasedTurn): string[] => others(t).flatMap((l) => [...new Set([...Object.keys(l.before), ...Object.keys(l.after)])].filter((n) => l.before[n] !== l.after[n]).map((n) => path.join(l.dir, n)));
@@ -272,7 +378,7 @@ export function kernelStrings(records: ReadonlyArray<{ dir: string; line: any }>
 export function fact(item: string, what: string, ok: boolean, detail: unknown, needs: readonly Finding[] = []): Finding {
   const missing = needs.find((n) => n.verdict !== 'shown' && n.verdict !== 'kernel wrong');
   const said = typeof detail === 'string' ? detail : j(detail);
-  if (missing) return { item, what, verdict: missing.verdict === 'held by the rehearsal' ? 'not shown' : missing.verdict, detail: `rests on "${missing.what}" (${missing.detail}); seen: ${said}` };
+  if (missing) return { item, what, verdict: passes(missing) ? 'not shown' : missing.verdict, detail: `rests on "${missing.what}" (${missing.detail}); seen: ${said}` };
   return { item, what, verdict: ok ? 'shown' : 'kernel wrong', detail: said };
 }
 
@@ -490,8 +596,8 @@ export function scrub(text: string, o: { root: string; home: string; user: strin
 export function summary(fs: readonly Finding[]): string[] {
   const n = (v: (f: Finding) => boolean): number => fs.filter(v).length;
   return [
-    ...fs.map((f) => `${f.verdict === 'shown' ? 'ok  ' : passes(f) ? 'HELD' : 'FAIL'} [${f.item}] ${f.what}: ${f.verdict}`),
-    `count: ${n((f) => f.verdict === 'shown')} shown, ${n((f) => f.verdict === 'held by the rehearsal')} held by the rehearsal (not evidence of this run), ${n((f) => !passes(f))} failed`,
+    ...fs.map((f) => `${f.verdict === 'shown' ? 'ok  ' : passes(f) ? 'NOTE' : 'FAIL'} [${f.item}] ${f.what}: ${f.verdict}`),
+    `count: ${[`${n((f) => f.verdict === 'shown')} shown`, ...Object.entries(APART).map(([v, said]) => `${n((f) => f.verdict === v)} ${said}`), `${n((f) => !passes(f))} failed`].join(', ')}`,
   ];
 }
 /* ── the end of a run ─────────────────────────────────────────────────────────────────────────────────────────── */

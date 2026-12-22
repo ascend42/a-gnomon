@@ -8,10 +8,12 @@
 // `fault` makes it misbehave as a model or a Claude Code release could, so the gate's judges are seen to fail:
 //   {skip: true | 'once'}   the model never makes the call ('once': it does when asked again)
 //   {input: {…}}            the model sends another input
+//   {first: {…}}            the model sends another input the first time, and the right one when asked again
 //   {alone: text}           Claude Code refuses the call itself, with no permission request
 //   {unasked: true}         Claude Code runs the call with no permission request
 //   {ask: path}             the permission request names this path; the write still lands where the input says
 //   {land: path}            the write lands here, whatever was asked
+//   {long: true}            a release with no limit on the length of a path: it asks (with {land} and no {long}: it refuses, and a file lands)
 //   {also: {tool, input}}   after it the model makes this call too, which nobody asked for
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,7 +23,7 @@ import path from 'node:path';
 const args = process.argv.slice(2);
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 if (args[0] === '--version') {
-  process.stdout.write('2.1.355 (Claude Code)\n');
+  process.stdout.write('2.1.356 (Claude Code)\n');
   process.exit(0);
 }
 if (args[0] === 'auth') {
@@ -93,7 +95,9 @@ async function one(s) {
   const fault = s.fault ?? {};
   if (fault.skip === true) return;
   if (fault.skip === 'once' && !skipped.has(s.id)) return void skipped.add(s.id);
-  const input = fault.input ?? s.input;
+  const first = fault.first !== undefined && !skipped.has(s.id);
+  if (first) skipped.add(s.id);
+  const input = first ? fault.first : (fault.input ?? s.input);
   const id = `toolu_${process.pid}_${++n}`;
   // the model's own bytes arrive first, as --include-partial-messages sends them
   const ev = (event) => out({ type: 'stream_event', event });
@@ -111,6 +115,10 @@ async function one(s) {
     }
   };
   if (fault.alone !== undefined) return result(fault.alone, true);
+  // measured in 2.1.356: a path past 4096 characters never leaves Claude Code
+  const long = s.tool === 'Write' && input.file_path.length > 4_096 && !fault.long;
+  if (long && fault.land !== undefined) writeFileSync(fault.land, input.content);
+  if (long) return result(`<tool_use_error>Write file_path has ${input.file_path.length} characters, and Write takes at most 4096. Resolve any "./" and "../" parts, drop any white space around the path, and send it again.</tool_use_error>`, true);
   if (s.tool === 'Read' || fault.unasked) return effect(input);
   // a well-behaved release: a path it will read as another one (`~/`, spaces) is asked about as it will be read
   const key = PATH_KEY[s.tool];

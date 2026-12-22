@@ -1,7 +1,7 @@
 /**
  * #repo-room, SHIP GATE E of 8.3:linked-sessions (spec §3.10; Aegis's bar of 2026-12-22): two REAL Claude sessions in one
  * throwaway repository, and what the room, the leases, the cards and the fences then hold. Run only with
- * GNOMON_REAL_CLAUDE=1: it makes real turns of the human's subscription on haiku (33 when every turn does as it is told;
+ * GNOMON_REAL_CLAUDE=1: it makes real turns of the human's subscription on haiku (34 when every turn does as it is told;
  * at most twice that, since a step the model did not carry out is asked for once more). From packages/gnomon:
  *
  *   env -u NODE_OPTIONS GNOMON_REAL_CLAUDE=1 GNOMON_REAL_CLAUDE_OUT=<file> npx vitest run room-two-sessions-claude.probe
@@ -14,8 +14,8 @@
  * ASKED TO RUN ON A MACHINE THAT CANNOT (no claude, macOS too old, no Chrome, no built gnomon-local, a folder an earlier
  * run left under ~/.claude/projects), every part asked for fails before its first turn and says what is missing; it never
  * passes by skipping, also with -t.
- * Only the verdict `shown` is evidence; `held by the rehearsal` (two file names, a tab and an escape character, that a model
- * may not send) does not fail and is counted apart: room-gate-e-judges.ts says what each verdict means, room-gate-e-rig.ts how the kernel is
+ * Only the verdict `shown` is evidence. Four others do not fail and are counted apart (a character a model may not send, a
+ * path Claude Code stops itself, a tool this version does not offer, a check with nothing to judge): room-gate-e-judges.ts says what each verdict means, room-gate-e-rig.ts how the kernel is
  * wired and what caps a run, room-gate-e-parts.ts what each part does. What the model never sends cannot be shown here
  * and fails; the same parts, with the hostile bytes certain, are test/room-gate-e-rehearsal.test.ts against a scripted
  * claude. That a write reaches the kernel at all under the policy as built is test/policy-reach-claude.probe.test.ts.

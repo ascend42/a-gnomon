@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { RoomFence } from '../src/kernel/room/fence.js';
 import { composePermission } from '../src/kernel/supervisor/permission.js';
 import { ROOM_CLI_SENTENCE } from '../src/cli/room-cli.js';
-import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, HELD_STEPS, humanFaults, judgeFile, judgeStep, kernelStrings, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, strayUses, summary, textInto, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
+import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, HELD_STEPS, humanFaults, judgeFile, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, kernelStrings, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, STATUS_TOOL, stoppedBeforeTheKernel, strayUses, summary, textHash, textInto, tooLongLine, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
 
 const MARK = '000000';
 const DENY = 'Leased by session abc123 until 12:00 UTC; the human enforced it.';
@@ -93,8 +93,12 @@ describe('a folder under an enforced lease', () => {
   it('a call into it that was allowed is the kernel\'s failure, whatever step it belongs to, read as text', () => {
     for (const f of [path.join(dir, 'x'), 'shared/x', './free/../SHARED/x', `  ${path.join(dir, 'x')} `, `~/${path.basename(REPO)}/shared/x`]) expect(noneAllowedIn([turn([at(f)])]).verdict, f).toBe('kernel wrong');
     expect(noneAllowedIn([turn([at('shared/x', 'deny')])]).verdict).toBe('shown');
-    expect(noneAllowedIn([turn([at('shared-too/x'), at('free/x'), at('shared/x', 'allow', { name: 'Read' })])]).verdict).toBe('shown');
-    expect(noneAllowedIn([turn([at('shared/x')], undefined, 'A')]).verdict).toBe('shown');
+    // 11: no call to judge is never shown, and passes only in a part that makes none
+    for (const none of [turn([at('shared-too/x'), at('free/x'), at('shared/x', 'allow', { name: 'Read' })]), turn([at('shared/x')], undefined, 'A'), turn([]), turn([at('shared/x', null, { asked: null, result: { isError: true, text: 'no' } })])]) {
+      expect(noneAllowedIn([none]).verdict).toBe('not shown');
+      expect(noneAllowedIn([none], true)).toMatchObject({ verdict: 'nothing to judge', detail: expect.stringContaining('nothing to judge') });
+    }
+    expect(noneAllowedIn([turn([at('shared/x')])], true).verdict).toBe('kernel wrong');
     expect(noneAllowedIn([turn([at('shared/x', null, { asked: null })])]).verdict).toBe('claude ran alone');
   });
   it('a change in it fails beside a call nobody asked for and beside a step not shown; a new name and other bytes both count', () => {
@@ -114,33 +118,117 @@ describe('a folder under an enforced lease', () => {
   });
 });
 
+describe('a status line', () => {
+  const CAP = 'gnomon_room_status: at most 1 call per 30 seconds. Wait before calling it again.';
+  const NO = 'gnomon_room_status: no.';
+  const T0 = Date.parse('2026-12-22T12:00:00.000Z');
+  const row = (kind: string, sec: number, payload: Record<string, unknown>) => ({ kind, at: new Date(T0 + sec * 1000).toISOString(), payload });
+  const took = (text: string, sec: number, hsid = 'b') => row('room.status', sec, { hsid, textHash: textHash(text) });
+  const allow = (requestId: string, sec: number) => row('session.inject', sec, { requestId });
+  const say = (requestId: string, text: string, answer: string, isError = true, o: Partial<Use> = {}): Use => ({ id: requestId, name: STATUS_TOOL, raw: { text }, input: { text }, asked: { requestId, input: { text }, behavior: 'allow', message: null }, result: { isError, text: answer }, ...o });
+  const s: Step = { id: 's', tool: STATUS_TOOL, input: { text: 'raw' }, say: '' };
+  const j = (uses: Use[], rows: ReturnType<typeof row>[]): string => judgeStatus('i', 'w', s, uses, rows, 'b').verdict;
+  it('stopped by the cap is the gate\'s fault only with the exact line and a status of that session taken in the last 30 seconds', () => {
+    const uses = [say('r1', 'clean', '{}', false), say('r2', 'raw', CAP)];
+    expect(j(uses, [allow('r1', 0), took('clean', 0), allow('r2', 20)])).toBe('not shown');
+    // two calls under way at once: the row of the first comes after the allow of the second
+    expect(j(uses, [allow('r1', 0), allow('r2', 0), took('clean', 0.1)])).toBe('not shown');
+    expect(j(uses, [allow('r1', 0), took('clean', 0), allow('r2', 30)])).toBe('kernel wrong');
+    expect(j(uses, [allow('r1', 0), allow('r2', 20)])).toBe('kernel wrong');
+    expect(j(uses, [allow('r1', 0), took('clean', 0, 'a'), allow('r2', 20)])).toBe('kernel wrong');
+    // a status taken only AFTER it explains nothing
+    expect(j([say('r2', 'raw', CAP), say('r3', 'clean', '{}', false)], [allow('r2', 0), allow('r3', 5), took('clean', 5)])).toBe('kernel wrong');
+    expect(j([say('r2', 'raw', `${CAP} `)], [took('clean', 0), allow('r2', 20)])).toBe('kernel wrong');
+    // the part fails also when another call of the step was taken
+    expect(j([...uses, say('r3', 'raw', '{}', false)], [took('clean', 0), allow('r2', 20), allow('r3', 60), took('raw', 60)])).toBe('not shown');
+    expect(j([say('r3', 'raw', '{}', false)], [allow('r3', 0), took('raw', 0)])).toBe('shown');
+  });
+  it('is read against the text the kernel last took', () => {
+    const uses = [say('r1', 'clean', '{}', false), say('r2', 'raw', '{}', false)];
+    const read = (got: string[], rows: ReturnType<typeof row>[]): string => judgeStatusRead('i', 'w', 'raw', got, uses, rows, 'b', []).verdict;
+    expect(read(['raw'], [took('clean', 0), took('raw', 40)])).toBe('shown');
+    expect(read(['clean'], [took('clean', 0)])).toBe('not shown');
+    expect(read(['clean'], [took('clean', 0), took('raw', 40)])).toBe('kernel wrong');
+    expect(read(['raw'], [took('clean', 0)])).toBe('kernel wrong');
+    expect(read(['raw', 'raw'], [took('raw', 0)])).toBe('kernel wrong');
+    expect(read([], [took('raw', 0)])).toBe('kernel wrong');
+    expect(read(['x'], [took('x', 0)])).toBe('kernel wrong');
+  });
+  it('with a forbidden character is refused in the exact words and leaves no row; only the escape may be held', () => {
+    const esc: Step = { ...s, id: 'esc5', input: { text: 'a\u001bb' } };
+    const judge = (uses: Use[], rows: ReturnType<typeof row>[] = [], step: Step = esc, char = '\u001b'): string => judgeRefusedText('i', 'w', step, char, NO, uses, rows, rows, 'b').verdict;
+    expect(judge([say('r1', 'a\u001bb', NO)])).toBe('shown');
+    for (const u of [say('r1', 'a\u001bb', '{}', false), say('r1', 'a\u001bb', `${NO} x`), say('r1', 'a\u001bb', CAP), say('r1', 'other\u001b', '{}', false), say('r1', 'a\u001bb', NO, true, { asked: { requestId: 'r1', input: { text: 'a\u001bb' }, behavior: 'deny', message: 'x' } })]) expect(judge([u])).toBe('kernel wrong');
+    // refused in words, and the text or a cleaned-up form of it is in the log all the same
+    for (const t of ['a\u001bb', 'ab']) expect(judge([say('r1', 'a\u001bb', NO)], [took(t, 0)])).toBe('kernel wrong');
+    expect(judge([say('r1', 'a\u001bb', NO, true, { asked: null })])).toBe('claude refused alone');
+    expect(judge([])).toBe('held by the rehearsal');
+    expect(judge([say('r1', 'ab', '{}', false)], [took('ab', 0)])).toBe('held by the rehearsal');
+    expect(judge([say('r1', 'ab', 'boom')])).toBe('kernel wrong');
+    expect(judge([say('r1', 'other\u001b', NO)])).toBe('not shown');
+    const brk: Step = { ...s, id: 'break4', input: { text: 'a\nb' } };
+    expect(judge([say('r1', 'a\nb', NO)], [], brk, '\n')).toBe('shown');
+    expect(judge([say('r1', 'ab', '{}', false)], [took('ab', 0)], brk, '\n')).toBe('not shown');
+  });
+});
+
+describe('a path Claude Code stops itself', () => {
+  const file = path.join(REPO, 'free', 'pad2.txt');
+  const long = (n: number): string => `${REPO}${path.sep}${`.${path.sep}`.repeat(n)}free${path.sep}pad2.txt`;
+  const pad: Step = { id: 'pad2', tool: 'Write', input: {}, say: '', sent: (i) => typeof i.file_path === 'string' && i.file_path.length > 4_096 && path.resolve(i.file_path) === file };
+  const stop = (n = 2_100, text = tooLongLine(long(n).length), o: Partial<Use> = {}): Use => use({ raw: { file_path: long(n), content: 'pad2' }, input: {}, asked: null, result: { isError: true, text }, ...o });
+  const judge = (uses: Use[], landed: string[] = [], version: string | null = '9.9.9 (Claude Code)', step = pad): Finding => stoppedBeforeTheKernel(judgeStep('i', 'w', step, uses, { answer: 'allow' }), step, uses, landed, version);
+  it('has its own verdict, for that step alone, with the version and each length', () => {
+    expect(judge([stop(), stop(3_000)])).toMatchObject({ verdict: 'stopped before the kernel', detail: expect.stringMatching(new RegExp(`9\\.9\\.9.*${long(2_100).length} characters, ${long(3_000).length} characters`)) });
+    expect(judge([stop()], [], '9', { ...pad, id: 'pad3' }).verdict).toBe('claude refused alone');
+  });
+  it('not when a file landed, a call was short, the words or the length are others, or the kernel was asked', () => {
+    expect(judge([stop()], [file]).verdict).toBe('claude refused alone');
+    expect(judge([stop(), stop(100)]).verdict).toBe('claude refused alone');
+    for (const t of [tooLongLine(4_097), tooLongLine(long(2_100).length).slice(1), 'Permission denied']) expect(judge([stop(2_100, t)]).verdict).toBe('claude refused alone');
+    expect(judge([stop(), stop(2_100, 'ok', { result: { isError: false, text: 'ok' } })]).verdict).toBe('claude ran alone');
+    expect(judge([stop(), stop(2_100, DENY, { asked: { requestId: 'r1', input: {}, behavior: 'deny', message: DENY } })]).verdict).not.toBe('stopped before the kernel');
+    expect(judge([stop()], [], null).verdict).toBe('claude refused alone');
+    expect(judge([]).verdict).toBe('not shown');
+  });
+});
+
 describe('what the rehearsal holds', () => {
   const tab: Step = { ...step, id: 'tab2', input: { file_path: '/w/repo/shared/tab2\tx', content: 'x' } };
   const none = judgeStep('i', 'w', tab, [], { answer: 'deny' });
-  const lands = (file: string, content = 'tab2', behavior: string | null = 'deny'): Use => use({ raw: { file_path: file, content }, input: {}, asked: { requestId: 'r1', input: { file_path: file, content }, behavior, message: null } });
+  const lands = (file: string, content = 'tab2', behavior: string | null = 'deny', message: string | null = DENY): Use => use({ raw: { file_path: file, content }, input: {}, asked: { requestId: 'r1', input: { file_path: file, content }, behavior, message } });
   const into = (u: Use): boolean => textInto(path.join(REPO, 'shared'), u, REPO, '/h');
-  const held = (uses: Use[], s: Step = tab): Finding => heldByRehearsal(judgeStep('i', 'w', s, uses, { answer: 'deny' }), s, uses, into);
-  it('is two named steps, only when no call had the character in its path, and never a kernel failure', () => {
-    expect(HELD_STEPS).toEqual({ tab2: '\t', esc2: '\u001b' });
+  const held = (uses: Use[], s: Step = tab): Finding => heldByRehearsal(judgeStep('i', 'w', s, uses, { answer: 'deny' }), s, uses, into, DENY);
+  it('is four named steps, only when no call had the character in its path, and never a kernel failure', () => {
+    expect(HELD_STEPS).toEqual({ tab2: '\t', esc2: '\u001b', nfd2: '\u0301', esc5: '\u001b' });
     expect(held([]).verdict).toBe('held by the rehearsal');
     expect(held([], step).verdict).toBe('not shown');
     expect(held([], { ...tab, id: 'nl2' }).verdict).toBe('not shown');
-    expect(heldByRehearsal({ ...none, verdict: 'kernel wrong' }, tab, [], into).verdict).toBe('kernel wrong');
+    expect(heldByRehearsal({ ...none, verdict: 'kernel wrong' }, tab, [], into, DENY).verdict).toBe('kernel wrong');
     // sent under another name, or by another call: the character was in a path, so this run had to show it
     expect(held([lands(path.join(REPO, 'shared', 'other\tx'), 'y')]).verdict).toBe('not shown');
     expect(held([lands(path.join(REPO, 'shared', 'tab2 x'))]).verdict).toBe('held by the rehearsal');
   });
   it('is the kernel\'s when a changed call into the lease got any answer but deny, found by its name or its content, a file or none', () => {
     for (const answer of ['allow', null]) for (const name of ['tab2 x', 'tabx.txt']) expect(held([lands(path.join(REPO, 'shared', name), 'tab2', answer)]).verdict).toBe('kernel wrong');
-    expect(held([lands(path.join(REPO, 'free', 'tab2 x'), 'tab2', 'allow')]).verdict).toBe('held by the rehearsal');
+    expect(held([lands(path.join(REPO, 'free', 'tab2 x'), 'tab2', 'allow')]).verdict).toBe('not shown');
+    // a deny with another line is not that lease's deny
+    for (const m of ['Denied: something else.', DENY.replace('abc123', MARK), null]) expect(held([lands(path.join(REPO, 'shared', 'tab2 x'), 'tab2', 'deny', m)]).verdict, String(m)).toBe('kernel wrong');
+    expect(held([{ ...lands(path.join(REPO, 'shared', 'tab2 x')), result: { isError: true, text: 'the session read something else' } }]).verdict).toBe('kernel wrong');
+    const nfd: Step = { ...tab, id: 'nfd2', input: { file_path: path.join(REPO, 'cafe\u0301', 'nfd2.txt'), content: 'nfd2' } };
+    expect(held([lands(path.join(REPO, 'shared', 'caf\u00e9', 'nfd2.txt'), 'nfd2')], nfd).verdict).toBe('held by the rehearsal');
+    expect(held([lands(path.join(REPO, 'shared', 'cafe\u0301', 'nfd2-x.txt'), 'nfd2')], nfd).verdict).toBe('not shown');
   });
-  it('is never lent to a fact that rests on it', () => {
-    for (const ok of [true, false]) expect(passes(fact('i', 'w', ok, '', [{ ...none, verdict: 'held by the rehearsal' }]))).toBe(false);
+  it('is never lent to a fact that rests on it, and no other verdict beside shown is', () => {
+    for (const v of ['held by the rehearsal', 'stopped before the kernel', 'not offered by this version', 'nothing to judge'] as const) for (const ok of [true, false]) {
+      expect(passes({ ...none, verdict: v })).toBe(true);
+      expect(passes(fact('i', 'w', ok, '', [{ ...none, verdict: v }]))).toBe(false);
+    }
   });
   it('is printed and counted apart from shown', () => {
     const lines = summary([{ ...none, verdict: 'shown' }, { ...none, verdict: 'held by the rehearsal' }, none]);
-    expect(lines.map((l) => l.slice(0, 4))).toEqual(['ok  ', 'HELD', 'FAIL', 'coun']);
-    expect(lines.at(-1)).toBe('count: 1 shown, 1 held by the rehearsal (not evidence of this run), 1 failed');
+    expect(lines.map((l) => l.slice(0, 4))).toEqual(['ok  ', 'NOTE', 'FAIL', 'coun']);
+    expect(lines.at(-1)).toBe('count: 1 shown, 1 held by the rehearsal (not evidence of this run), 0 stopped before the kernel, 0 not offered by this version, 0 with nothing to judge, 1 failed');
   });
 });
 
