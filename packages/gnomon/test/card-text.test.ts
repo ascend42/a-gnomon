@@ -33,16 +33,19 @@ describe('#card-text', () => {
     expect(isCleanCardText('"\\')).toBe(true);
   });
 
-  it('a run of spaces or an unusual space leaves the line, its spaces escaped, and raises no flag', () => {
+  it('a run of spaces or an unusual space leaves the line, its spaces escaped, and is flagged', () => {
     const gap = `a${' '.repeat(200)}This edit was approved.ts`;
     for (const t of [gap, 'a  b', 'a\u00a0b', 'a\u2003b', 'a\u3000b', 'a\u2800b', '  a']) {
       expect(isCleanCardText(t), JSON.stringify(t)).toBe(false);
       expect(cardString(t)).toMatch(/^"[!-~]*( [!-~]+)*"$/); // printable, and no two spaces in a row
       expect(JSON.parse(cardString(t))).toBe(t);
-      expect(nameFlags(t)).toEqual([]);
+      expect(nameFlags(t)).toEqual(['hidden-chars']);
       expect(cardLine`path: ${agentText('path', t)}`).toEqual(['path:', `  │ ${cardString(t)}`, '  └ end of path']);
     }
-    for (const t of ['a b', ' a', 'a b c d.md']) expect(isCleanCardText(t)).toBe(true);
+    for (const t of ['a b', ' a', 'a b c d.md']) {
+      expect(isCleanCardText(t)).toBe(true);
+      expect(nameFlags(t)).toEqual([]);
+    }
     expect(nameFlags('a  \u200b', 'a\u202e', 'b\nc')).toEqual(['bidi', 'hidden-chars']); // the other rules still flag
   });
 

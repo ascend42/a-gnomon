@@ -127,8 +127,8 @@ components:
       (textFlags of each), since the escaped form flags nothing: every caller
       of agentText that raises a card passes them (test/card-name-flags.test.ts
       fails a file that does not). ODD_SPACES_FLAGS is the one place that
-      decides what a name whose only fault is its spaces raises: nothing, so
-      auto-edits still passes it. displayLines is the backstop under
+      decides what a name whose only fault is its spaces raises: hidden-chars,
+      so auto-edits asks for it. displayLines is the backstop under
       card.ts blockOf and manifest/install.ts wrappedBlock: split at every
       line break, each further line marked CARD_CONTINUATION, so no Text node
       of a kernel card holds a line break. Used by permission.ts, taint.ts (a

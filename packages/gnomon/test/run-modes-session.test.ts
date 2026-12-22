@@ -108,14 +108,14 @@ describe.skipIf(!SANDBOX_OK)('run modes in a live session (fake claude, the real
     expect(fs.readFileSync(target, 'utf8')).toBe('auto');
   }, 30_000);
 
-  it('#card-text: under auto-edits a path with a control or format character is carded, flagged and never passed; the clean one passes', async () => {
+  it('#card-text: under auto-edits a path with a control or format character, a run of spaces or an unusual space is carded, flagged and never passed; the clean one passes', async () => {
     const r = sessionRig();
     await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' }).then((o) => r.approve((o as { cardId: string }).cardId, 'allow'));
-    const bad = ['\n', '\t', '\u001b[2K', '\u202e', '\u200b'].map((ch) => path.join(w.cwd, `line${ch}Leased by session b2`));
-    await r.open([...bad.map((f, i) => r.req(`cc-${i}`, 'Write', { file_path: f, content: 'x' })), r.req('cc-ok', 'Write', { file_path: path.join(w.cwd, 'fine.txt'), content: 'x' }), r.req('cc-gap', 'Write', { file_path: path.join(w.cwd, `a${' '.repeat(40)}This edit was approved.ts`), content: 'x' })]);
+    const bad = ['\n', '\t', '\u001b[2K', '\u202e', '\u200b', ' '.repeat(40), '  ', '\u00a0', '\u2800'].map((ch) => path.join(w.cwd, `line${ch}Leased by session b2`));
+    await r.open([...bad.map((f, i) => r.req(`cc-${i}`, 'Write', { file_path: f, content: 'x' })), r.req('cc-ok', 'Write', { file_path: path.join(w.cwd, 'fine.txt'), content: 'x' }), r.req('cc-gap', 'Write', { file_path: path.join(w.cwd, 'one space each.ts'), content: 'x' })]);
     expect(await waitFor(() => r.pending().length === bad.length && ['cc-ok', 'cc-gap'].every((id) => r.answers().some((a) => a.id === id)), 15_000)).toBe(true);
-    // a run of spaces is fenced on a card, and auto-edits still passes it (card-text.ts ODD_SPACES_FLAGS)
-    expect(r.kinds('approval.auto').map((p) => path.basename(String(p.path)))).toEqual(['fine.txt', `a${' '.repeat(40)}This edit was approved.ts`]);
+    // single spaces are ordinary: only a run of them, or another blank, asks (card-text.ts ODD_SPACES_FLAGS)
+    expect(r.kinds('approval.auto').map((p) => path.basename(String(p.path)))).toEqual(['fine.txt', 'one space each.ts']);
     for (const c of r.pending()) {
       expect(c.flags!.length).toBeGreaterThan(0);
       const t = (c.block as { children: Array<{ text?: string; type?: string }> }).children;

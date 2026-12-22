@@ -1,0 +1,27 @@
+id: TD-2026-12-22-963
+timestamp: '2026-12-22T18:53:23.862Z'
+title: A file name with repeated or unusual spaces always asks under auto-edits
+decision: >-
+  A name with two or more spaces in a row, or a space character other than an ordinary space, is flagged hidden-chars
+  like a hidden character. It is shown escaped in a fence, never passes auto-edits, and its card takes no voice
+  decision. Single ordinary spaces are unaffected.
+rationale: >-
+  A wide gap can push words onto the start of a painted row, so such a name can be used to disguise text on a card.
+  These names are rare. The founder ruled it on 2026-12-22, on the recommendation given after ship gate E defect C.
+participants:
+  - id: ascend
+    role: human
+    stance: supported
+alternatives_considered:
+  - option: Fence the name on a card but let auto-edits pass it (the behaviour until now)
+    rejected_because: the human is never asked about a name that may be built to mislead
+symbols_affected:
+  - '#card-text'
+  - '#approval-broker'
+  - '#supervisor'
+status: active
+tags:
+  - gnomon
+  - linked-sessions
+  - approval-card
+  - founder-ruling

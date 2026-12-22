@@ -61,10 +61,10 @@ export function cardString(text: string): string {
 }
 
 /**
- * What a name whose ONLY fault is its spaces raises: nothing, so it is fenced on a card but auto-edits still passes it.
- * The one place that decides this: with `['hidden-chars']` here such a name is flagged and auto-edits asks.
+ * What a name whose ONLY fault is its spaces raises: the flag a hidden character raises, so auto-edits asks for it too
+ * (founder ruling, 2026-12-22). The one place that decides this.
  */
-const ODD_SPACES_FLAGS: readonly CardFlag[] = [];
+const ODD_SPACES_FLAGS: readonly CardFlag[] = ['hidden-chars'];
 /** The flags a card carries for a text it shows escaped: the sanitizer's own, and `hidden-chars` for what it keeps or drops silently (LF, CR, tab). */
 export function textFlags(text: string): CardFlag[] {
   if (isPlainCardText(text)) return hasOddSpaces(text) ? [...ODD_SPACES_FLAGS] : [];
