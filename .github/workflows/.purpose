@@ -43,8 +43,8 @@ components:
       steps (swift build + swift test of gnomon-helper, gnomon-voice-io, the
       gnomon-wrapper cargo test against the kernel dist it built); 30 min
       timeout. Job `board-browser` (if browser): two macos-15 jobs, each a
-      GNOMON_BROWSER_SHARD half of board-app.test.ts plus one whole file
-      (board-dims-list, board-grant-key), GNOMON_BROWSER_TESTS=1 (a missing
+      GNOMON_BROWSER_SHARD half of board-app.test.ts plus whole files
+      (board-dims-list and board-c8, board-grant-key), GNOMON_BROWSER_TESTS=1 (a missing
       Chrome fails), contracts build only. Job `probes-ci` (if browser):
       macos-15 / windows-latest, p-harness, P09, P12 (3 runs), artifacts,
       45 min timeout. Job `native` (if native): windows-latest only, the Rust

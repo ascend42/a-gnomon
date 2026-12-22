@@ -15,7 +15,7 @@ import { fixtureUrl, startPreview } from '../scripts/preview.mjs';
 import { FIXTURE_DIM } from '../src/preview/board-fixture.js';
 // @ts-expect-error plain .mjs dev script (no types)
 import { decodePng } from '../scripts/board-colours.mjs';
-import { differingShare, TOLERANCE, type Png } from './board-golden.js';
+import { differingShare, type Png } from './board-golden.js';
 
 const A = 'globalThis.gnomonPreviewApp';
 const CUR = `${A}.board.dock.current()`;
@@ -23,6 +23,19 @@ const L = 'globalThis.gnomonPreviewLive';
 const B = 'globalThis.gnomonPreviewBoard';
 const SHOTS = path.resolve('../../.e3fix-logs/shots/r3');
 const CAND = path.resolve('test/goldens/candidates/e3');
+/**
+ * The another-hand-is-signed pictures are of the BOARD alone (`clip`: the box of #preview-board), so a change to the
+ * session list, the stack or the composer cannot fail them. Where the board stands in the window is held here instead,
+ * because a clip follows a board that moves. It ends above the pinned cards and the composer, 2px taller at night.
+ */
+type Box = { x: number; y: number; w: number; h: number };
+const BOARD: Record<'day' | 'night', Box> = { day: { x: 260, y: 44, w: 1099, h: 848 }, night: { x: 260, y: 44, w: 1099, h: 846 } };
+/**
+ * Tighter than TOLERANCE.share, which on these sparse pictures lets a whole mark move: at 0.002 a mark shifted by 6
+ * passed in 20 of 40 agent pictures. This is 4 to 9 pixels. Chrome 148, 153 and 159 each draw 0 pixels apart.
+ */
+const SHARE = 0.00001;
+const rounded = (b: Box | null): Box | null => b && { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) };
 const type = (s: string): unknown[] => [...s].map((k) => ({ key: k, settle: 25 }));
 const BOARD_UP = `(() => { const c = ${CUR}; if (!c) return false; const hd = c.leaf.handle(); return c.leaf.state() !== 'loading' && !!hd && hd.isAlive() && c.session.status().phase !== 'opening'; })()`;
 const openBoard = [{ press: '#composer-text' }, ...type('/board'), { key: 'Enter' }, { until: BOARD_UP, as: 'up', timeoutMs: 30_000 }, { wait: 300 }];
@@ -138,7 +151,7 @@ describe.skipIf(!process.env.GNOMON_E3_SHOTS || !chrome)('S1.4 E3 shots for Mika
   for (const theme of ['day', 'night'] as const)
     for (const zoom of [0.25, 0.49, 0.5])
       it(`another-hand-is-signed ${theme} ${zoom * 100}%`, async () => {
-        const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'live', theme, 'sample'), width: 1700, height: 1200, timeoutMs: 90_000, actions: signed(zoom) })) as { png: Buffer; acted: Record<string, unknown> };
+        const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'live', theme, 'sample'), width: 1700, height: 1200, clip: true, timeoutMs: 90_000, actions: signed(zoom) })) as { png: Buffer; acted: Record<string, unknown> };
         // E3 review E1: every case is drawn, or the shot fails loudly
         const drawn = JSON.parse(String(r.acted.drawn)) as { need: Record<string, boolean> };
         expect(drawn.need).toEqual({ rect: true, arrow: true, sticky: true, box: true, putBack: true, forged: true });
@@ -160,8 +173,9 @@ describe.skipIf(!!process.env.CI || !process.env.GNOMON_BROWSER_TESTS || !!proce
   beforeAll(async () => void (p = await startPreview({ port: 0 })), 60_000);
   afterAll(() => p.close());
   it.each(E3_PROMOTED.flatMap((z) => (['day', 'night'] as const).map((t) => [z, t] as const)))('another-hand-is-signed at %s× %s matches its golden', async (zoom, theme) => {
-    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'live', theme, 'sample'), width: 1700, height: 1200, timeoutMs: 90_000, actions: signed(zoom) })) as { png: Buffer };
+    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'live', theme, 'sample'), width: 1700, height: 1200, clip: true, timeoutMs: 90_000, actions: signed(zoom) })) as { png: Buffer; facts: { leaf: Box | null } };
     const name = `another-hand-is-signed-${theme}-${Math.round(zoom * 100)}.png`;
-    expect(differingShare(decodePng(readFileSync(path.join(E3_GOLDEN, name))) as Png, decodePng(r.png) as Png), name).toBeLessThanOrEqual(TOLERANCE.share);
+    expect(rounded(r.facts.leaf), `${name}: the board's place and size in the window`).toEqual(BOARD[theme]);
+    expect(differingShare(decodePng(readFileSync(path.join(E3_GOLDEN, name))) as Png, decodePng(r.png) as Png), name).toBeLessThanOrEqual(SHARE);
   }, 120_000);
 });

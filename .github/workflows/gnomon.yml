@@ -277,9 +277,10 @@ jobs:
   # macos-15, whose image carries Google Chrome where the suites look. GNOMON_BROWSER_TESTS=1 is the ask: with it a
   # missing Chrome FAILS, it never skips. No retry, no longer timeouts, and no assertion differs from a local run.
   # Two macOS jobs. board-app.test.ts is split into two halves by GNOMON_BROWSER_SHARD (test/browser-shard.ts: every
-  # 2nd test, in source order; the two together run each test once), and each half also runs one whole file, which
-  # does not read the variable. Sized on run 46471687375: half 1 (~430 s) + board-dims-list (~125 s), half 2 (~320 s)
-  # + board-grant-key (~295 s), so each job is ~10-11 min, under the ~14 min probes job. Only the gnomon-contracts
+  # 2nd test, in source order; the two together run each test once), and each half also runs whole
+  # files, which do not read the variable. Sized on run 46471687375: half 1 (~430 s) + board-dims-list (~125 s), half 2
+  # (~320 s) + board-grant-key (~295 s). On run 51150295676 half 1 was the shorter job (~8 min against ~10), so
+  # board-c8 (paste, copy, cut and drop stopped before the engine; ~100 s on an M4) runs there. Only the gnomon-contracts
   # build is needed (the GUI's one workspace import); the board is built in memory by the tests.
   # Local: `npm run test:browser` runs these and every other real-Chrome file (goldens, CSP engines).
   board-browser:
@@ -292,9 +293,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: board-app 1 of 2, Dimensions list
+          - part: board-app 1 of 2, Dimensions list, paste and drop
             shard: '1/2'
-            files: test/board-app.test.ts test/board-dims-list.test.ts
+            files: test/board-app.test.ts test/board-dims-list.test.ts test/board-c8.test.ts
           - part: board-app 2 of 2, draw keys and sessions
             shard: '2/2'
             files: test/board-app.test.ts test/board-grant-key.test.ts

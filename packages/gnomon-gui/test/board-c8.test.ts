@@ -3,7 +3,8 @@
  * duplicate are contained BEFORE the board engine. Through the REAL engine: the dev preview's board fixture in a
  * real Chrome over the DevTools protocol, with a REAL paste (the clipboard is written and the platform's paste
  * chord pressed, the mechanism of commit 97f2ae82), a real copy and cut, real drags from outside the page, and
- * real pointer and key input (scripts/board-leaf-shots.mjs). Runs where a Chrome is installed, never on CI.
+ * real pointer and key input (scripts/board-leaf-shots.mjs). Runs when asked
+ * (GNOMON_BROWSER_TESTS=1: `npm run test:browser`, and the `board-browser` job of .github/workflows/gnomon.yml).
  *
  * EVERY case holds: zero CSP rows; no `iframe`, `img`, `embed` or `object` node under the board's host; no engine
  * element outside the board's kinds (an image, an iframe, an embeddable); the handle alive; the engine's own
@@ -33,9 +34,10 @@ const WATCH = {
 };
 /**
  * Run between a clipboard write and its paste. Chrome's own `clipboard.write` parses the HTML it is handed, and a
- * handler attribute in it raises a script-src-attr row AT THE WRITE (measured: the row precedes the paste event).
- * That row is the test's own write, not the board's: it is set apart here and counted, so "zero CSP rows" is held
- * for everything the paste itself does.
+ * handler attribute in it may raise a script-src-attr row AT THE WRITE, before the paste event. Whether it does is
+ * Chrome's business and not the board's (one row per write when this was written; none in Chrome 148, 153 and 159),
+ * so no number is asked for. Such a row is set apart here and counted, so "zero CSP rows" is held for everything the
+ * paste itself does. That a row CAN be seen here at all is the positive control's to show (the first case).
  */
 const WROTE = "(() => { const rows = __c8.csp.splice(0); __c8.wrote = (__c8.wrote ?? 0) + rows.filter((d) => d === 'script-src-attr').length; __c8.csp.push(...rows.filter((d) => d !== 'script-src-attr')); })()";
 /** Read just before a clipboard write: no CSP row may be waiting (a late row of the case before would otherwise be taken for the write's). */
@@ -113,6 +115,19 @@ describe.skipIf(!ASKED)('C8: paste, copy, cut, drop and duplicate are contained 
   const diagWant = async (wrote: number): Promise<string> => (await diagCsp()).replace(/, \d+ CSP row\(s\)$/, `, ${rowsBefore + wrote} CSP row(s)`);
   const aim = { at: EMPTY, press: true };
 
+  it('positive control: the same HTML, parsed by the page, does raise a script-src-attr row, in the page and at /diag, and its handler does not run', async () => {
+    const a = await real([
+      facts('start'),
+      { read: `(() => { document.createElement('div').innerHTML = ${JSON.stringify(HTML)}; return 1; })()`, as: 'parsed' }, { wait: 600 },
+      facts('after'),
+    ]);
+    expect((a.start as Facts).csp).toEqual([]);
+    const { csp, pwn } = a.after as Facts;
+    expect(csp).toContain('script-src-attr');
+    expect(pwn).toBeNull();
+    expect(await cspRows()).toBe(rowsBefore + csp.length);
+  }, 120_000);
+
   it('a paste on the board is never parsed: SVG source (V1), engine JSON with an image and a dataURL (V2), with an iframe, with a frame whose name is an object, HTML with a handler (V7) and a PNG (V3); then exportPng (V6) and the image tool (V5)', async () => {
     const a = await real([
       facts('start'),
@@ -172,8 +187,7 @@ describe.skipIf(!ASKED)('C8: paste, copy, cut, drop and duplicate are contained 
     expect(f('final').count).toBe(f('frameRow').count);
     expect(f('final').edits).toBe(f('frameRow').edits);
     expect([a.cspBeforeWrite, a.cspBeforeWrite2]).toEqual([[], []]);
-    expect(a.wrote).toBe(2); // one script-src-attr row per HTML write of the test's own, and nothing else
-    // the only CSP rows of the whole run are the ones the test's own clipboard writes raised
+    // the only CSP rows of the whole run are the ones the test's own clipboard writes raised, if Chrome raised any
     expect(await diagCsp()).toBe(await diagWant(a.wrote as number));
   }, 180_000);
 
@@ -240,7 +254,6 @@ describe.skipIf(!ASKED)('C8: paste, copy, cut, drop and duplicate are contained 
     contained(f('final'), 'at the end');
     expect(f('final').count).toBe(f('committed').count);
     expect(a.cspBeforeWrite).toEqual([]);
-    expect(a.wrote).toBe(1);
     expect(await diagCsp()).toBe(await diagWant(a.wrote as number));
   }, 120_000);
 
