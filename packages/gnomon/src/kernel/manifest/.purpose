@@ -348,6 +348,15 @@ components:
       /.nofollow, /.resolve/<n>, one prefix at a time, at most ALIAS_MAX),
       placeUnknown (a file by inode, or over the bound: a failed check). The
       one helper for the policy's write deny and the room's leases.
+      policy.ts resolvers (T-2026-12-22-002): realpathLoose finds the longest
+      existing prefix in ONE forward walk, then asks realpath for it;
+      realpathFollow is the same walk, dangling links followed. Both spend
+      from a ResolveSteps (RESOLVE_STEPS_MAX, 4096, one per request) and
+      throw UnresolvablePath when it is spent: the default, for a path an
+      agent chose. realpathHost has no budget and never throws: policy and
+      profile building, and other paths the host chose. test/old-resolvers.ts
+      keeps the resolvers they replaced as the reference of the differential
+      tests.
     path: src/kernel/manifest/
     type: module
     tags: [gnomon, kernel, manifest, policy, paradigm-8, m1.5]
@@ -356,6 +365,8 @@ components:
       - test/manifest-loader.test.ts
       - test/path-spelling.test.ts
       - test/deny-spellings-darwin.test.ts
+      - test/resolve-steps.test.ts
+      - test/resolve-steps-win32.test.ts
       - test/retired-pins.test.ts
       - test/pin-tables.test.ts
       - test/seams-fence.test.ts

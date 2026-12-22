@@ -28,8 +28,8 @@
  *
  * The caller (service.ts `gate`) holds the failure rule: a throw here denies only when the asker's lane has a foreign
  * human-enforced path lease, and otherwise lets the request go on as if there were no room. `roomGate` itself throws
- * when a file tool names a path and no absolute form of it was given. An input that names no usable path (none, an
- * empty one, one with a NUL) can write no file, and gets null.
+ * when a file tool names a path and no absolute form of it was given. An input that names no usable path (none, an empty one, one with
+ * a NUL) can write no file, and gets null.
  */
 import * as path from 'node:path';
 import type { RoomLane } from '@a-company/gnomon-contracts';
@@ -39,12 +39,20 @@ import type { GatePlace } from './footprint.js';
 import type { LeaseHit, WriteCheck } from './leases.js';
 import { enforcedLaneCardLine, leasedDenyLine, overlapCardLine, resourceCardLine, type NameOf } from './lines.js';
 
+/**
+ * Stands in a list of forms for those the kernel gave up looking for (permission.ts `writeForms`, its step budget
+ * spent); a NUL is in no path. The gate judges the forms that are there and passes over this one. Whoever asked the gate
+ * then denies the write itself, lease or no lease, room or no room (`formsUnresolved`): a form nobody found is never
+ * "under no root".
+ */
+export const UNRESOLVED_FORM = '\u0000unresolved';
+
 /** One permission request as the supervisor hands it over. */
 export interface GateQuery {
   hsid: string;
   tool: string;
   input: unknown;
-  /** the absolute forms of the file the tool writes (lexical, and where the write lands); absent: the tool's own absolute path */
+  /** the absolute forms of the file the tool writes (lexical, and where the write lands), UNRESOLVED_FORM among them when some are not known; absent: the tool's own absolute path */
   paths?: readonly string[] | null;
 }
 /**

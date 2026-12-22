@@ -33,10 +33,12 @@ import { GitVerbs } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { claudeMemoryDirs } from '../src/kernel/supervisor/mark-watch.js';
-import { PATH_TOO_LONG_LINE } from '../src/kernel/supervisor/permission.js';
+import { RESOLVE_STEPS_MAX, ResolveSteps } from '../src/kernel/manifest/policy.js';
+import { deniedWrite, PATH_TOO_LONG_LINE, PATH_UNRESOLVED_LINE } from '../src/kernel/supervisor/permission.js';
 import { planResume, resumeAfterUpgrade } from '../src/kernel/supervisor/resume.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
+import { chainWorld } from './link-chain.js';
 import { git, parseFence } from './room-service-rig.js';
 import { sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
@@ -67,7 +69,7 @@ function repoAt(dir: string): void {
 }
 
 /** One kernel: supervisor, broker, fuse, children and the room, writing into `rows`. */
-function kernel(rows: Row[]) {
+function kernel(rows: Row[], withRoom = true) {
   let service!: RoomService;
   const log = async (kind: string, payload: Record<string, unknown>, ids: { session?: string } = {}): Promise<void> => {
     // as the real log (kernel-log.ts): a file.written row its closed check refuses is not appended
@@ -109,7 +111,7 @@ function kernel(rows: Row[]) {
       rule.asked += 1;
       return rule.on ? { ruleId: 'rule:01HZZZZZZZZZZZZZZZZZZZZZZZ' } : null;
     },
-    room: service, roomVerbs: verbs,
+    ...(withRoom ? { room: service, roomVerbs: verbs } : {}),
     // the kernel git verbs, asking the room as the daemon wires them
     gitVerbs: new GitVerbs({ log, broker, gnomonHome: w.home, userHome: () => w.userHome, leased: (h) => service.gitGate(h) }),
   } as never);
@@ -474,12 +476,15 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     const wrote = k.service.wrote.bind(k.service);
     const told: string[] = [];
     (k.service as { wrote: unknown }).wrote = (h: string, p: string): void => (told.push(p), wrote(h, p));
-    await turn(k, rows, b.hsid, [writeStep('un-mem', path.join(memory, 'm\tn.md')), writeStep('un-out', outside)], decideCards(k, b.hsid, 'allow', 1));
+    // the data volume has folders of its own under a name the root has too: another folder, so the alias stays on it
+    const twin = '/System/Volumes/Data/System/Library';
+    expect(fs.statSync(twin, { bigint: true }).ino).not.toBe(fs.statSync('/System/Library', { bigint: true }).ino);
+    await turn(k, rows, b.hsid, [writeStep('un-mem', path.join(memory, 'm\tn.md')), writeStep('un-out', outside), writeStep('un-twin', twin)], decideCards(k, b.hsid, 'allow', 2));
     expect(perm('un-mem')).toMatchObject({ behavior: 'deny' });
     expect(perm('un-out')).toMatchObject({ behavior: 'allow' });
-    expect(await waitFor(() => told.length > 0)).toBe(true);
+    expect(await waitFor(() => told.length > 1)).toBe(true);
     await k.service.idle();
-    expect(told).toEqual([outside]);
+    expect(told).toEqual([outside, twin]);
     expect(count().n).toBe(5);
     expect(overlaps()).toHaveLength(5);
 
@@ -545,6 +550,59 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(k.raised).toEqual([]);
     expect(fs.readdirSync(path.join(main, 'shared'))).toEqual([]);
   }, 120_000);
+
+  it('T-2026-12-22-002: a path whose links spend the step budget is denied with its own line and no card, also when only the room\'s forms spend it: with the enforced lease in another lane, with a known lease (which keeps its line) and with no room', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const main = fs.realpathSync(w.cwd);
+    const side = path.join(main, 'wt', 'side');
+    git(main, 'worktree', 'add', '-q', '-b', 'side', side);
+    fs.mkdirSync(path.join(side, 'shared'));
+    const cost = (p: string): number => {
+      const steps = new ResolveSteps(1e9);
+      deniedWrite(p, [], 'darwin', steps);
+      return steps.used;
+    };
+    // `half`: one check of it fits the budget and two do not; `whole`: not even one. Both lead into the leased folder
+    let half = '';
+    for (let n = 2; n < 6 && half === ''; n++) {
+      const at = path.join(main, `h${n}`);
+      fs.mkdirSync(at);
+      const { short } = chainWorld(at, n, path.join(side, 'shared'));
+      if (cost(`${short}/f`) > RESOLVE_STEPS_MAX * 0.55) half = short;
+    }
+    fs.mkdirSync(path.join(main, 'w'));
+    const { short: whole } = chainWorld(path.join(main, 'w'), 25, path.join(side, 'shared'));
+    fs.symlinkSync(half, path.join(side, 'shared', 'in'));
+    expect([cost(`${half}/f`) > RESOLVE_STEPS_MAX / 2, cost(`${half}/f`) < RESOLVE_STEPS_MAX, cost(`${side}/shared/in/f`) < RESOLVE_STEPS_MAX, cost(`${whole}/f`) > RESOLVE_STEPS_MAX]).toEqual([true, true, true, true]);
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: side });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: main });
+    await turn(k, rows, a.hsid, callSteps('st-lease', 'gnomon_lease', { targets: [{ path: 'shared/' }], ttlMin: 60 }));
+    await k.enforce((mcpJson('st-lease').granted as Array<{ leaseId: string }>)[0]!.leaseId);
+    // a rule that would allow every one of them
+    k.rule.on = true;
+    await turn(k, rows, b.hsid, [writeStep('st-whole', `${whole}/f`), writeStep('st-half', `${half}/f`), writeStep('st-known', `${side}/shared/in/f`), writeStep('st-free', path.join(main, 'free.txt'))]);
+    expect(perm('st-whole')).toMatchObject({ behavior: 'deny', message: PATH_UNRESOLVED_LINE });
+    expect(perm('st-half')).toMatchObject({ behavior: 'deny', message: PATH_UNRESOLVED_LINE });
+    expect(perm('st-known')).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/^Leased by session /) });
+    expect(perm('st-free')).toMatchObject({ behavior: 'allow' });
+    expect(of(rows, 'session.inject', b.hsid).map((x) => x.payload.why).filter((x) => /^(path|room)-/.test(String(x)))).toEqual(['path-unresolved', 'path-unresolved', 'room-lease']);
+
+    // no room attached
+    const rows2: Row[] = [];
+    const k2 = kernel(rows2, false);
+    k2.rule.on = true;
+    const c = await k2.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: main });
+    await turn(k2, rows2, c.hsid, [writeStep('st-alone', `${half}/f`), writeStep('st-alone-free', path.join(main, 'free2.txt'))]);
+    expect(perm('st-alone')).toMatchObject({ behavior: 'deny', message: PATH_UNRESOLVED_LINE });
+    expect(perm('st-alone-free')).toMatchObject({ behavior: 'allow' });
+    expect([...k.raised, ...k2.raised]).toEqual([]);
+    expect(fs.readdirSync(path.join(side, 'shared'))).toEqual(['in']);
+  }, 90_000);
 
   it('F7, G-ROOM-02: an accepted write whose file is gone or unreadable when the kernel hashes it, or whose folder became a link, is counted where it landed', async () => {
     w = sessionWorld();

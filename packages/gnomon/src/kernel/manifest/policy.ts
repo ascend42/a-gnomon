@@ -373,7 +373,7 @@ export const WRITE_TEMP_PATHS: readonly string[] = Object.freeze(['/private/tmp'
 
 /** Aegis round 2 M1: the TMPDIR a session may write is exactly its realpath (never the per-user /private/var/folders parent). */
 export function userTempRoot(tmpdir: string): string {
-  return realpathLoose(tmpdir).replace(/\/+$/, '') || '/';
+  return realpathHost(tmpdir).replace(/\/+$/, '') || '/';
 }
 
 /** The one write carve-back (TD-2026-10-19-814): Claude Code's transcript dir, relative to the user Claude dir. */
@@ -424,7 +424,7 @@ export const KERNEL_LOG_PATHS: ReadonlyArray<{ rel: string; match: PathMatch }> 
 
 /** The write denies for the local runner's node install and source dir (realpath'd; a prefix that is /, the user home or above it narrows to node's own dir). */
 export function localRunnerDenies(r: { node: string; dir: string }, userHome?: string): PolicyPath[] {
-  const node = realpathLoose(r.node);
+  const node = realpathHost(r.node);
   // POSIX: <prefix>/bin/node, so the prefix (bin/ + lib/) is two up. Windows: node.exe sits at the top of its install
   // dir (Program Files/nodejs/node.exe) beside its DLLs: the prefix is that dir, never Program Files itself (keyed on the
   // layout, a node.exe outside a bin/ dir, not on the platform: a POSIX-layout node under a drive path stays two up)
@@ -436,13 +436,13 @@ export function localRunnerDenies(r: { node: string; dir: string }, userHome?: s
   const parts = node.split(path.sep);
   const cellar = parts.lastIndexOf('Cellar');
   if (cellar > 0) prefix = parts.slice(0, cellar).join(path.sep) || path.sep;
-  const uh = userHome ? realpathLoose(userHome) : null;
+  const uh = userHome ? realpathHost(userHome) : null;
   const above = (a: string, b: string): boolean => a === b || b.startsWith(a.endsWith(path.sep) ? a : a + path.sep);
   if (prefix === path.parse(prefix).root || (uh && above(prefix, uh))) prefix = path.dirname(node);
   return [
     { path: node, match: 'literal', class: 'binary' },
     { path: prefix, match: 'subpath', class: 'binary' },
-    { path: realpathLoose(r.dir), match: 'subpath', class: 'binary' },
+    { path: realpathHost(r.dir), match: 'subpath', class: 'binary' },
   ];
 }
 
@@ -483,81 +483,159 @@ export const PERSISTENCE_PATHS: ReadonlyArray<{ rel: string; match: PathMatch }>
   { rel: '.config/direnv', match: 'subpath' },
 ]);
 
-/** Realpath the longest existing prefix of `p` and append the rest. */
-export function realpathLoose(p: string): string {
-  const abs = path.resolve(p);
-  const rest: string[] = [];
-  let cur = abs;
-  for (;;) {
-    try {
-      const real = fs.realpathSync.native(cur);
-      return rest.length ? path.join(real, ...rest.reverse()) : real;
-    } catch {
-      const parent = path.dirname(cur);
-      if (parent === cur) return abs;
-      rest.push(path.basename(cur));
-      cur = parent;
-    }
-  }
-}
-
-/** A path whose symlinks cannot be followed to an answer (a loop, too many hops, a component that cannot be lstat'd). */
+/** A path whose symlinks cannot be followed to an answer (a loop, too many hops, a component that cannot be lstat'd, or a spent ResolveSteps). */
 export class UnresolvablePath extends Error {}
 
 /**
- * Aegis H1 (run modes): the path a WRITE to `p` actually lands on. Unlike realpathLoose, a DANGLING symlink is
- * followed (readlink, textually, as the OS does when it creates the target), so `scripts/x -> ../.git/hooks/pre-commit`
- * resolves to the hook, not to `scripts/x`. Components past the first missing one are appended as text. Throws
- * UnresolvablePath on a loop (more than 40 hops) or on an lstat/readlink failure other than ENOENT/ENOTDIR — the
- * caller treats that as denied/carded, never as a plain name.
+ * The most file-system steps the kernel spends on finding where ONE request's paths lead, over every form of them and
+ * both resolvers. Why this number (T-2026-12-22-002, measured on an M-series Mac): a request walks each path about six
+ * times, so a plain path as deep as macOS can open (1024 bytes, about 475 one-letter folders) takes under 3000 steps
+ * and a file in a real repo takes tens to a few hundred; a chain of long links would take 15,000 for each walk.
  */
-export function realpathFollow(p: string): string {
-  const abs = path.resolve(p);
+export const RESOLVE_STEPS_MAX = 4096;
+
+/** What is left of one request's budget. Once spent it stays spent: every later `take` throws UnresolvablePath. */
+export class ResolveSteps {
+  readonly #max: number;
+  #used = 0;
+  constructor(max: number = RESOLVE_STEPS_MAX) {
+    this.#max = max;
+  }
+  /** steps taken so far; never more than the budget */
+  get used(): number {
+    return Math.min(this.#used, this.#max);
+  }
+  get spent(): boolean {
+    return this.#used > this.#max;
+  }
+  take(n = 1): void {
+    this.#used += n;
+    if (this.#used > this.#max) throw new UnresolvablePath('too many file-system steps to resolve the path');
+  }
+}
+
+/** The lstat failures after which no realpath call on this path, or on a longer one, can succeed. */
+const NOTHING_THERE = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP', 'ENAMETOOLONG']);
+
+interface LinkWalk {
+  /** how many leading components of the path exist, each link among them followed to something that exists */
+  existing: number;
+  /** can realpath succeed on no prefix longer than `existing`? False where it may see more than lstat and readlink show */
+  sure: boolean;
+  /** where a write to the path lands; past the first missing component, text */
+  lands: string;
+  /** why the walk could not go on (`lands` is then no answer) */
+  stop?: UnresolvablePath;
+}
+
+/** ONE forward walk of an absolute, normalised path: an lstat for each component, a readlink for each link. Throws only when `steps` is spent. */
+function walkLinks(abs: string, steps: ResolveSteps): LinkWalk {
   const { root } = path.parse(abs);
-  const queue = abs.slice(root.length).split(path.sep).filter((x) => x !== '' && x !== '.');
+  const names = abs.slice(root.length).split(path.sep).filter((x) => x !== '' && x !== '.');
+  const queue = [...names].reverse(); // the next one last; a link's target goes on top of what is left of the path
   let cur = root;
   let hops = 0;
   let missing = false;
+  let taken = 0; // components of the path itself taken off the queue
+  let existing = 0;
+  let sure = true;
+  const below = (seg: string): string => (cur.endsWith(path.sep) ? cur + seg : cur + path.sep + seg);
   while (queue.length) {
-    const seg = queue.shift()!;
+    if (queue.length === names.length - taken) {
+      if (!missing) existing = taken;
+      taken++;
+    }
+    const seg = queue.pop()!;
     if (seg === '..') {
       cur = path.dirname(cur);
       continue;
     }
-    const next = path.join(cur, seg);
+    const next = below(seg);
     if (missing) {
       cur = next;
       continue;
     }
     let st: fs.Stats;
+    steps.take();
     try {
       st = fs.lstatSync(next);
     } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
+      const code = (e as NodeJS.ErrnoException).code ?? 'error';
+      // Not sure: win32, where a link may lead where its text does not say (a volume mount point); and right below a
+      // dot name in the root, for macOS, where realpath sees through `/.NOFOLLOW` in any letters and lstat only in its own
+      sure &&= NOTHING_THERE.has(code) && (path.sep === '/' || (hops === 0 && code === 'ENOENT')) && !/^(?:\/\.[^/]+)+$/.test(cur);
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         missing = true;
         cur = next;
         continue;
       }
-      throw new UnresolvablePath(`cannot lstat ${next}: ${code ?? 'error'}`);
+      return { existing, sure, lands: next, stop: new UnresolvablePath(`cannot lstat ${next}: ${code}`) };
     }
     if (!st.isSymbolicLink()) {
       cur = next;
       continue;
     }
-    if (++hops > 40) throw new UnresolvablePath(`too many symlinks at ${next}`);
+    if (++hops > 40) return { existing, sure: sure && path.sep === '/', lands: next, stop: new UnresolvablePath(`too many symlinks at ${next}`) };
     let target: string;
+    steps.take();
     try {
       target = fs.readlinkSync(next);
     } catch (e) {
-      throw new UnresolvablePath(`cannot readlink ${next}: ${(e as NodeJS.ErrnoException).code ?? 'error'}`);
+      return { existing, sure: false, lands: next, stop: new UnresolvablePath(`cannot readlink ${next}: ${(e as NodeJS.ErrnoException).code ?? 'error'}`) };
     }
+    if (target.includes('\ufffd')) sure = false; // bytes that are no text: the OS follows them, this walk cannot
     const t = path.parse(target);
     if (t.root) cur = path.resolve(t.root);
     // a backslash is a separator on win32 only: elsewhere it is a character of a name
-    queue.unshift(...target.slice(t.root.length).split(path.sep === '/' ? '/' : /[\\/]+/).filter((x) => x !== '' && x !== '.'));
+    queue.push(...target.slice(t.root.length).split(path.sep === '/' ? '/' : /[\\/]+/).filter((x) => x !== '' && x !== '.').reverse());
   }
-  return cur;
+  return { existing: missing ? existing : names.length, sure, lands: cur };
+}
+
+/**
+ * Realpath the longest existing prefix of `p` and append the rest. One forward walk finds that prefix, then realpath
+ * is asked for it (it alone gives the names as they are on the disk). Where realpath refuses what the walk found (more
+ * links than it follows, a path too long for it), or the walk was not sure, the prefixes are tried one by one, longest
+ * first. Each realpath call is charged as the walk it repeats. Throws UnresolvablePath when `steps` is spent, and for
+ * no other reason: a caller that says nothing gets the bound of a path an AGENT chose. For a path the host or the
+ * policy chose, `realpathHost`.
+ */
+export function realpathLoose(p: string, steps: ResolveSteps = new ResolveSteps()): string {
+  const abs = path.resolve(p);
+  const { root } = path.parse(abs);
+  const names = abs.slice(root.length).split(path.sep).filter((x) => x !== '');
+  const before = steps.used;
+  const walk = walkLinks(abs, steps);
+  const walked = steps.used - before;
+  for (let n = walk.sure ? walk.existing : names.length; n >= 0; n--) {
+    steps.take(Math.max(walked, n, 1));
+    try {
+      const real = fs.realpathSync.native(root + names.slice(0, n).join(path.sep));
+      return n < names.length ? path.join(real, ...names.slice(n)) : real;
+    } catch {
+      /* one folder up */
+    }
+  }
+  return abs;
+}
+
+/** `realpathLoose` with no budget, so it never throws: for building a policy or a profile, which must not fail. Most of those paths are the
+ * host's or the human's own; an import target of a repo's memory files (repo-context.ts) is the repo's, and has no bound here. Never for a path a tool call names. */
+export function realpathHost(p: string): string {
+  return realpathLoose(p, new ResolveSteps(Infinity));
+}
+
+/**
+ * Aegis H1 (run modes): the path a WRITE to `p` actually lands on. Unlike realpathLoose, a DANGLING symlink is
+ * followed (readlink, textually, as the OS does when it creates the target), so `scripts/x -> ../.git/hooks/pre-commit`
+ * resolves to the hook, not to `scripts/x`. Components past the first missing one are appended as text. Throws
+ * UnresolvablePath on a loop (more than 40 hops), on an lstat/readlink failure other than ENOENT/ENOTDIR, or when
+ * `steps` is spent — the caller treats that as denied/carded, never as a plain name.
+ */
+export function realpathFollow(p: string, steps: ResolveSteps = new ResolveSteps()): string {
+  const walk = walkLinks(path.resolve(p), steps);
+  if (walk.stop) throw walk.stop;
+  return walk.lands;
 }
 
 function uniq(list: PolicyPath[]): PolicyPath[] {
@@ -567,7 +645,7 @@ function uniq(list: PolicyPath[]): PolicyPath[] {
 }
 
 export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
-  const P = (p: string, match: PathMatch, cls: PolicyPath['class']): PolicyPath => ({ path: realpathLoose(p), match, class: cls });
+  const P = (p: string, match: PathMatch, cls: PolicyPath['class']): PolicyPath => ({ path: realpathHost(p), match, class: cls });
   const home = inp.home;
   const roots = [inp.cwd, ...(inp.worktree ? [inp.worktree] : [])];
   const keys: PolicyPath[] = [
@@ -595,13 +673,13 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   ];
   // T-2026-10-18-010: the WHOLE Gnomon home is read-denied (keys, the kernel log, other sessions, the device key,
   // the pin, generated plugins…); the session's own reads are carved back explicitly and checked here
-  const homeReal = realpathLoose(home);
+  const homeReal = realpathHost(home);
   const kernelLog = KERNEL_LOG_PATHS.map((x) => P(path.join(home, x.rel), x.match, 'kernel-log'));
   const allowRead: PolicyPath[] = [];
   const meta = new Set<string>();
   for (const a of inp.homeReadable ?? []) {
     if (a.match !== 'literal' && a.match !== 'subpath') throw new TypeError(`#manifest-loader: homeReadable match must be literal|subpath, got ${String(a.match)}`);
-    const real = realpathLoose(a.path);
+    const real = realpathHost(a.path);
     const rel = path.relative(homeReal, real);
     const parts = rel.split(path.sep);
     // Aegis (staged Paradigm, low): `mcp/` is readable ONLY as mcp/first-party/paradigm/<version>-<treeSha12>[/…]
@@ -623,7 +701,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   // remote definitions git reads beside the config), and every root's own `.git` entry as a literal, existing or not
   // (never renamed, replaced or created by the session: `mv .git .git2`, a planted gitfile)
   // #mod-mcp-relay: each write root gets exactly the session roots' git deny set, plus its own literal
-  const modRoots = (inp.modWriteRoots ?? []).map((r) => realpathLoose(r));
+  const modRoots = (inp.modWriteRoots ?? []).map((r) => realpathHost(r));
   const modGitDirs = modRoots.flatMap((r) => {
     const d = resolveGitDirs(r);
     return [...new Set([path.join(r, '.git'), ...(d ? [d.gitDir, d.commonDir] : [])])];
@@ -666,11 +744,11 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   // elsewhere, or any write deny other than the user Claude dir's own subpath (and the steering regexes, which match
   // `.claude` dirs anywhere) covers it — the allow must reopen exactly ~/.claude/projects and nothing else.
   const allowWrite: PolicyPath[] = [];
-  const claudeReal = realpathLoose(inp.userClaudeDir);
+  const claudeReal = realpathHost(inp.userClaudeDir);
   /** One `~/.claude/<rel>` carve-back: the allowed path, or why it is withheld (fail closed). */
   const carve = (rel: string, cls: PolicyPath['class'], what: string): string | undefined => {
     const want = path.join(claudeReal, rel);
-    const real = realpathLoose(path.join(inp.userClaudeDir, rel));
+    const real = realpathHost(path.join(inp.userClaudeDir, rel));
     const other = denyWrite.filter((d) => d.match !== 'steering' && d.match !== 'dep-steering' && !(d.match === 'subpath' && d.path === claudeReal) && covers(d, real));
     if (real !== want) return `${what} dir resolves outside the user Claude dir (${real})`;
     if (other.length) return `${what} dir is covered by another write deny (${other.map((d) => `${d.class}:${d.match}:${d.path}`).join(', ')})`;
@@ -686,7 +764,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
     const long = encs.find((e) => e.length > CLAUDE_PROJECT_ENC_MAX);
     if (long) return `the cwd encodes to a projects dir name over ${CLAUDE_PROJECT_ENC_MAX} characters (${long.length})`;
     const projectsWant = path.join(claudeReal, CLAUDE_TRANSCRIPTS_REL);
-    if (realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL)) !== projectsWant) return `transcript dir resolves outside the user Claude dir (${realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL))})`;
+    if (realpathHost(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL)) !== projectsWant) return `transcript dir resolves outside the user Claude dir (${realpathHost(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL))})`;
     const allows: PolicyPath[] = [];
     const guards: PolicyPath[] = [{ path: projectsWant, match: 'entry', class: 'transcripts' }];
     for (const enc of encs) {
@@ -698,7 +776,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
       ];
       for (const x of parts) {
         const want = path.join(projectsWant, ...x.rel);
-        const real = realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL, ...x.rel));
+        const real = realpathHost(path.join(inp.userClaudeDir, CLAUDE_TRANSCRIPTS_REL, ...x.rel));
         if (real !== want) return `transcript path ${x.rel.join('/')} resolves outside its place under the user Claude dir (${real})`;
         const other = denyWrite.filter((d) => d.match !== 'steering' && d.match !== 'dep-steering' && !(d.match === 'subpath' && d.path === claudeReal) && covers(d, real));
         if (other.length) return `transcript path ${x.rel.join('/')} is covered by another write deny (${other.map((d) => `${d.class}:${d.match}:${d.path}`).join(', ')})`;
@@ -715,7 +793,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   let mcpStateRefused: string | undefined;
   if (inp.mcpStateDir !== undefined) {
     const want = path.join(homeReal, 'sessions', path.basename(inp.mcpStateDir));
-    const real = realpathLoose(inp.mcpStateDir);
+    const real = realpathHost(inp.mcpStateDir);
     if (!MCP_STATE_DIR_RE.test(path.basename(inp.mcpStateDir))) mcpStateRefused = 'the MCP state dir name is not <x>-pg';
     else if (real !== want) mcpStateRefused = `the MCP state dir resolves outside <home>/sessions (${real})`;
     else allowWrite.push({ path: real, match: 'subpath', class: 'cache' });
@@ -724,7 +802,7 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   let modTmpRefused: string | undefined;
   if (inp.modTmpDir !== undefined) {
     const want = path.join(homeReal, 'sessions', path.basename(inp.modTmpDir));
-    const real = realpathLoose(inp.modTmpDir);
+    const real = realpathHost(inp.modTmpDir);
     if (!MOD_TMP_DIR_RE.test(path.basename(inp.modTmpDir))) modTmpRefused = 'the mod-mcp temp dir name is not <x>-mt<n>';
     else if (real !== want) modTmpRefused = `the mod-mcp temp dir resolves outside <home>/sessions (${real})`;
     else allowWrite.push({ path: real, match: 'subpath', class: 'temp' });
@@ -739,14 +817,14 @@ export function buildSessionPolicy(inp: SessionPolicyInput): SessionPolicy {
   const sessionEnvRefused =
     sessionEnvUuid === undefined ? undefined
     : !SESSION_UUID_RE.test(sessionEnvUuid) ? `session-env uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(sessionEnvUuid).slice(0, 60)})`
-    : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_SESSION_ENV_REL)) !== path.join(claudeReal, CLAUDE_SESSION_ENV_REL) ? 'session-env dir resolves outside the user Claude dir'
+    : realpathHost(path.join(inp.userClaudeDir, CLAUDE_SESSION_ENV_REL)) !== path.join(claudeReal, CLAUDE_SESSION_ENV_REL) ? 'session-env dir resolves outside the user Claude dir'
     : carve(path.join(CLAUDE_SESSION_ENV_REL, sessionEnvUuid), 'session-env', 'session-env');
   // v14: the task-list carve-back, the session-env rules (this session's tasks/<uuid> only; tasks itself re-denied below)
   const tasksUuid = inp.claudeTasks;
   const tasksRefused =
     tasksUuid === undefined ? undefined
     : !SESSION_UUID_RE.test(tasksUuid) ? `tasks uuid is not a lowercase RFC 4122 uuid (${JSON.stringify(tasksUuid).slice(0, 60)})`
-    : realpathLoose(path.join(inp.userClaudeDir, CLAUDE_TASKS_REL)) !== path.join(claudeReal, CLAUDE_TASKS_REL) ? 'tasks dir resolves outside the user Claude dir'
+    : realpathHost(path.join(inp.userClaudeDir, CLAUDE_TASKS_REL)) !== path.join(claudeReal, CLAUDE_TASKS_REL) ? 'tasks dir resolves outside the user Claude dir'
     : carve(path.join(CLAUDE_TASKS_REL, tasksUuid), 'tasks', 'tasks');
   // Aegis M1: the carve-back root itself is re-denied (literal): its children match on their own paths, so transcripts
   // are still written, but `projects` cannot be removed, renamed or swapped for a link (a link there would redirect
@@ -815,8 +893,8 @@ export function sessionGitDirs(roots: readonly string[]): string[] {
   const out = new Set<string>();
   for (const r of roots) {
     const d = resolveGitDirs(r);
-    if (d) for (const g of [d.gitDir, d.commonDir]) out.add(realpathLoose(g));
-    if (looksLikeGitDir(r)) out.add(realpathLoose(r));
+    if (d) for (const g of [d.gitDir, d.commonDir]) out.add(realpathHost(g));
+    if (looksLikeGitDir(r)) out.add(realpathHost(r));
   }
   return [...out];
 }

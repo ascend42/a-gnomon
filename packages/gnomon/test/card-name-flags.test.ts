@@ -61,9 +61,9 @@ const folder = (ch: string): { root: string; sub: string } => {
 describe.skipIf(process.platform === 'win32').each(CASES)('#card-text flags: %s', (_name, ch, flag) => {
   it('Run with network: the folder, a refused host and a marked operand', async () => {
     const { root, sub } = folder(ch);
-    const run = async (cwd: string, refused: string[], marked: string[]): Promise<Raised | undefined> => {
+    const run = async (cwd: string, refused: string[], marked: string[], unchecked = false): Promise<Raised | undefined> => {
       const b = fakeBroker();
-      const v = new NetRunVerb({ log: async () => undefined, broker: b.broker, marksFor: () => marked });
+      const v = new NetRunVerb({ log: async () => undefined, broker: b.broker, marksFor: () => ({ marked, unchecked }) });
       await v.call(NET_RUN_TOOL, { command: 'npm install', cwd }, { hsid: HSID, principalId: 'p:abcdefgh/s', cwd: root, repoKey: 'k', mode: 'ask', loop: false, taint: null, run: { hitOf: async () => null, refusedHosts: () => refused, launch: () => ({ command: 'x', args: [] }) } } as never);
       return b.raised[0];
     };
@@ -71,6 +71,7 @@ describe.skipIf(process.platform === 'win32').each(CASES)('#card-text flags: %s'
     flagged(await run(sub, [], []), flag);
     flagged(await run(root, [`a${ch}b`], []), flag);
     flagged(await run(root, [], [`a${ch}b`]), flag);
+    flagged(await run(root, [], [`a${ch}b`], true), flag); // the others unchecked: the name found still flags
   });
 
   it('contained check and Resume: the folder, and the file that paused auto-work', async () => {

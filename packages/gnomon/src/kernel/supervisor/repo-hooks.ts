@@ -40,7 +40,7 @@ import { canonicalJson, type CardFlag } from '@a-company/gnomon-contracts';
 import { COMMAND_UNSAFE } from '../manifest/manifest.js';
 import { agentText, cardLine, nameFlags } from '../broker/card-text.js';
 import { wrappedBlock } from '../manifest/install.js';
-import { realpathLoose } from '../manifest/policy.js';
+import { realpathHost } from '../manifest/policy.js';
 
 export const REPO_HOOK_FILES = Object.freeze([
   { source: 'project', rel: ['.claude', 'settings.json'] },
@@ -71,7 +71,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof
 
 /** The session roots realpath'd and deduped (a worktree equal to cwd counts once). */
 export function uniqueRoots(roots: readonly string[]): string[] {
-  return [...new Set(roots.map((r) => realpathLoose(r)))];
+  return [...new Set(roots.map((r) => realpathHost(r)))];
 }
 
 /** One key per repo root (realpath'd, deduped cwd + worktree). */

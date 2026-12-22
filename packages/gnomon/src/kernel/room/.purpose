@@ -79,7 +79,10 @@ context:
     (supervisor/permission.ts writeForms: relative against the cwd, the
     lexical form, realpathLoose, realpathFollow, and on darwin the same
     with each alias prefix taken off in turn, manifest/path-spelling.ts) and the gate denies when
-    ANY form is covered. Each form is placed under the deepest root that
+    ANY form is covered. When the request's step budget is spent first
+    (ResolveSteps), the list holds UNRESOLVED_FORM: the gate judges the
+    rest, then the caller denies the write itself (path-unresolved), so a
+    lease in another lane, or no room at all, changes nothing. Each form is placed under the deepest root that
     holds it and judged in the lane of THAT root: every footprint root
     carries the lane of its own checkout top, and the service remembers
     the top of each lane of a room, so a write into another lane meets

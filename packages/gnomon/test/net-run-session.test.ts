@@ -18,6 +18,7 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { chainWorld } from './link-chain.js';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
@@ -188,6 +189,34 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
     await r.approve(card.cardId, 'deny');
     expect(await waitFor(() => r.of('net.run', s.hsid).length === 2)).toBe(true);
   }, 90_000);
+
+  it('G-TNT-71, T-2026-12-22-002: operands that spend the step budget never take a marked name off the card: the names found and that the others were not checked; none found, that it was not checked', async () => {
+    const r = await rig({
+      markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: 'hsid:v1:01J0000000000000000000000A', path: 'evil.sh', tool: 'Write', postHash: `sha256:${createHash('sha256').update('evil').digest('hex')}`, tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) } }],
+      markAnchorBlob: () => null,
+    });
+    fs.writeFileSync(path.join(w.cwd, 'evil.sh'), 'evil');
+    const { deep } = chainWorld(fs.realpathSync(w.cwd));
+    for (let i = 0; i < 4; i++) fs.symlinkSync(`${deep}/k1`, path.join(w.cwd, `way${i}`));
+    const NAMED = 'this command may run code written after outside text came in, not yet reviewed: evil.sh';
+    const OTHERS = 'Gnomon could not check the other files this command names';
+    const NONE = 'Gnomon could not check whether this command runs code written after outside text came in';
+    const cases: Array<[string, string[]]> = [
+      ['sh evil.sh way0/f way1/f way2/f way3/f', [NAMED, OTHERS]],
+      ['sh way0/f evil.sh way1/f way2/f way3/f', [NAMED, OTHERS]],
+      ['sh way0/f way1/f way2/f way3/f evil.sh', [NONE]], // spent before it was reached
+      ['sh evil.sh way0/f', [NAMED]], // within the budget: nothing was left unchecked
+    ];
+    for (const [i, [command, want]] of cases.entries()) {
+      await r.guarded([call(`mcp-run${i}`, { command })]);
+      const find = () => r.pending('permission').find((c) => JSON.stringify(c).includes(`"text":"${command}"`));
+      expect(await waitFor(() => find() !== undefined, 20_000), command).toBe(true);
+      const card = find()!;
+      const texts = [...JSON.stringify(card.block).matchAll(/"text":"([^"]*)"/g)].map((m) => m[1]);
+      expect(texts.filter((t) => [NAMED, OTHERS, NONE].includes(t!)), command).toEqual(want);
+      await r.approve(card.cardId, 'deny');
+    }
+  }, 120_000);
 
   it('G-TNT-49: a deny runs nothing; a loop session is refused with no card', async () => {
     const r = await rig();

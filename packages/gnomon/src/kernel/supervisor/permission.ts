@@ -52,8 +52,8 @@
 import * as path from 'node:path';
 import { canonicalJson, sanitizeDisplayText, type CardFlag } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
-import { realpathFollow, realpathLoose, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
-import { gateWritePathOf } from '../room/gate.js';
+import { realpathFollow, realpathLoose, ResolveSteps, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
+import { gateWritePathOf, UNRESOLVED_FORM } from '../room/gate.js';
 import { aliasForms, foldName, placeUnknown } from '../manifest/path-spelling.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { agentText, cardLine, FIELD_BODY_PREFIX, fieldLines, nameFlags } from '../broker/card-text.js';
@@ -120,6 +120,8 @@ export interface PermissionContext {
   /** the folder the tool call runs in (the claude child's cwd): a relative path resolves against it, and a command runs there */
   cwd: string;
   denyWrite: readonly PolicyPath[];
+  /** the request's step budget, when the caller spends from it elsewhere too (writeForms); absent: a fresh one */
+  steps?: ResolveSteps;
   /**
    * ExitPlanMode with no `plan` in the request (claude 2.1.302 sends `input:{}`, p01b planMode): the plan text the
    * session's own assistant message carried — the ExitPlanMode tool_use input.plan, else the latest plan-file Write
@@ -146,7 +148,12 @@ export const tooLongToOpen = (abs: string): boolean => abs.length > resolveMax()
 /** The whole deny line for such a path (no part of the path is in it). */
 export const PATH_TOO_LONG_LINE = 'Denied: the path is longer than this system can open, so nothing can be written there. Use a shorter path.';
 
-export type AutoDenyWhy = 'deny-write' | 'path-too-long' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
+/** The whole deny line for a path whose links spend the request's step budget (no part of the path is in it, and it claims no lease). */
+export const PATH_UNRESOLVED_LINE = 'Denied: the path goes through more links than Gnomon can follow, so it could not tell which file would be written. Nothing was written. Use a more direct path.';
+/** Did the budget run out before `writeForms` had every form? Then the write is denied with PATH_UNRESOLVED_LINE, unless the room already denied it. */
+export const formsUnresolved = (forms: readonly string[] | null): boolean => forms !== null && forms.includes(UNRESOLVED_FORM);
+
+export type AutoDenyWhy = 'deny-write' | 'path-unresolved' | 'path-too-long' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
 
 export type PermissionPlan =
   | { kind: 'auto-deny'; why: AutoDenyWhy; message: string; inputHash: string; denyClass?: string }
@@ -213,9 +220,10 @@ function isSteering(rel: string): boolean {
  * auto-edits pass resolved when it gave one. A path through a macOS alias (manifest/path-spelling.ts), which realpath
  * does not collapse and may not even open, is resolved with each of its prefixes taken off in turn too. Null: not a
  * file tool, or it names no path. The path AS WRITTEN has no length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
- * left out.
+ * left out. All of them spend from `steps`, one request's budget; once it is spent the list ends with UNRESOLVED_FORM,
+ * and the caller denies the write (`formsUnresolved`).
  */
-export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null): string[] | null {
+export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null, steps: ResolveSteps = new ResolveSteps()): string[] | null {
   const raw = gateWritePathOf(tool, input);
   if (raw === null) return null;
   const lexical = path.resolve(cwd, raw);
@@ -229,12 +237,13 @@ export function writeForms(tool: string, input: unknown, cwd: string, landing?: 
     const cut = tooLongToOpen(p) ? Math.max(p.lastIndexOf(path.sep, max), path.parse(p).root.length) : p.length;
     for (const f of [realpathLoose, realpathFollow]) {
       try {
-        out.add(path.join(f(p.slice(0, cut)), p.slice(cut)));
+        out.add(path.join(f(p.slice(0, cut), steps), p.slice(cut)));
       } catch {
         /* an unresolvable form adds nothing; the lexical form is still judged */
       }
     }
   }
+  if (steps.spent) out.add(UNRESOLVED_FORM);
   return [...out];
 }
 
@@ -265,22 +274,28 @@ function assertJudged(m: PathMatch): void {
  * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
  * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal. On darwin each of the
  * three is tested in every alias form, and so is each entry (`/System/Volumes/Data/…` opens the same file), and a path
- * whose place no text tells (a file by inode, too many alias prefixes) is denied outright too. The work grows with the length of `p`: a caller with a path an agent chose bounds it first (tooLongToOpen).
+ * whose place no text tells (a file by inode, too many alias prefixes) is denied outright too, before any file-system call when `p` itself says so.
+ * So is one that spends `steps`, the request's budget (policy.ts ResolveSteps): links make a short path cost as much as
+ * a long one. A caller with a path an agent chose bounds its length first (tooLongToOpen).
  */
-export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
+export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform, steps: ResolveSteps = new ResolveSteps()): PolicyPath | null {
   const fold = denyFold(platform);
   const outright = (): PolicyPath => deny.find((d) => d.match === 'steering') ?? deny[0] ?? { path: path.resolve(p), match: 'literal', class: 'settings' };
+  const abs = path.resolve(p);
+  if (placeUnknown(abs, platform)) return outright();
   const forms = new Set<string>();
-  for (const f of aliasForms(path.resolve(p), platform).forms) {
+  for (const f of aliasForms(abs, platform).forms) {
     let lands: string;
+    let real: string;
     try {
-      lands = realpathFollow(f);
+      lands = realpathFollow(f, steps);
+      real = realpathLoose(f, steps);
     } catch (e) {
       if (e instanceof UnresolvablePath) return outright();
       throw e;
     }
-    for (const x of [f, realpathLoose(f), lands]) {
-      if (placeUnknown(x, platform)) return outright(); // named, or linked to, by inode
+    for (const x of [f, real, lands]) {
+      if (placeUnknown(x, platform)) return outright(); // linked to by inode
       for (const y of aliasForms(x, platform).forms) forms.add(y);
     }
   }
@@ -360,7 +375,9 @@ function compose(req: PermissionRequestIn, ctx: PermissionContext, platform: str
     const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ctx.cwd, raw);
     // before deniedWrite, which resolves the whole path; it also comes before the room's gate, so it wins over a lease line
     if (tooLongToOpen(abs)) return deny('path-too-long', PATH_TOO_LONG_LINE);
-    const d = deniedWrite(abs, ctx.denyWrite, platform);
+    const steps = ctx.steps ?? new ResolveSteps();
+    const d = deniedWrite(abs, ctx.denyWrite, platform, steps);
+    if (steps.spent) return deny('path-unresolved', PATH_UNRESOLVED_LINE);
     if (d) return deny('deny-write', `Gnomon's session policy denies writes there (${d.class})`, { denyClass: d.class });
     pathLine = cardLine`path: ${agentText('path', abs)}`;
     shownPath = pathLine.length === 1 ? abs : 'the path above';

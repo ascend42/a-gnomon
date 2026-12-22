@@ -17,6 +17,7 @@ import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { SessionSupervisor, TOOL_ID_CAP } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
+import { chainWorld } from './link-chain.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
@@ -210,15 +211,82 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     }
   }, 60_000);
 
-  it('Aegis 824 L3: a read id evicted unresolved (past TOOL_ID_CAP) fails closed while the repo has a live mark', async () => {
-    const r = rig(marked('a.ts', 'evil()'));
-    put('a.ts', 'evil()');
-    const n = TOOL_ID_CAP + 1;
-    const content = Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `toolu_e${i}`, name: 'Read', input: { file_path: path.join(w.cwd, `f${i}.ts`) } }));
-    const many = { line: { type: 'assistant', message: { id: 'msg_many', role: 'assistant', model: 'claude-haiku', content }, parent_tool_use_id: null } };
-    const s = await r.open([many, { waitFile: 'never' }]);
-    expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1, 10_000)).toBe(true);
-    expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool: 'Read', toolUseId: 'toolu_e0', src: { kind: 'file', path: 'a.ts', via: 'Read' } });
+  it('T-2026-12-22-002: a Grep, a Bash command or a git command whose paths spend the step budget is a failed check: it taints when any repo has a live mark, this one or another; with none it does not', async () => {
+    const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-spent-')));
+    const ways = (): void => {
+      const { deep } = chainWorld(fs.realpathSync(w.cwd));
+      for (let i = 0; i < 4; i++) fs.symlinkSync(`${deep}/k1`, path.join(w.cwd, `way${i}`));
+    };
+    const names = [0, 1, 2, 3].map((i) => `way${i}/f`);
+    const there: Opts = { markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W0, path: 'b.ts', tool: 'Write', postHash: sha('x'), tainted: true, repo: ruleRepoKeyOf([elsewhere]), root: elsewhere } }] };
+    fs.writeFileSync(path.join(elsewhere, 'b.ts'), 'x');
+    const uses: Array<[string, Record<string, unknown>, string]> = [
+      ['Grep', { pattern: 'x', output_mode: 'content' }, names.map((n) => `${n}:1:x`).join('\n')],
+      ['Bash', { command: `cat ${names.join(' ')}` }, 'x'],
+      ['Bash', { command: `git diff ${names.join(' ')}` }, 'x'],
+    ];
+    try {
+      for (const [n, [tool, input, out]] of uses.entries()) {
+        for (const [where, opts, name] of [['here', marked('a.ts', 'evil()'), 'a.ts'], ['there', there, 'b.ts']] as const) {
+          const r = rig(opts);
+          put('a.ts', 'evil()');
+          ways();
+          const s = await r.open([toolUse(`toolu_s${n}`, tool, input), res(`toolu_s${n}`, out)]);
+          expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1), `${tool} ${where}`).toBe(true);
+          expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool, src: { kind: 'file', path: name, via: tool } });
+        }
+      }
+      // one such path alone is within the budget, and is not a marked file; and no mark anywhere, nothing to bring back
+      const one = rig(marked('a.ts', 'evil()'));
+      put('a.ts', 'evil()');
+      ways();
+      const so = await one.open([toolUse('toolu_one', 'Read', { file_path: path.join(w.cwd, 'way0', 'f') }), res('toolu_one', 'x'), { waitFile: 'never' }]);
+      await new Promise((f) => setTimeout(f, 800));
+      expect(one.sup.taintOf(so.hsid)).toBeNull();
+      const none = rig();
+      ways();
+      const sn = await none.open([toolUse('toolu_none', 'Grep', uses[0]![1]), res('toolu_none', uses[0]![2]), { waitFile: 'never' }]);
+      await new Promise((f) => setTimeout(f, 800));
+      expect(none.sup.taintOf(sn.hsid)).toBeNull();
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('T-2026-12-22-002 F1: a spent check taints when the only mark is of a deleted file (a copy may still hold its text): this repo, another repo, and one retired as deleted during the call', async () => {
+    const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-gone-')));
+    const row = (root: string, repo: string, rel: string) => ({ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: W0, path: rel, tool: 'Write', postHash: sha('evil()'), tainted: true, repo, root } });
+    const gone = (root: string, repo: string, rel: string) => ({ kind: 'file.mark.retired', at: '2026-12-01T00:00:01.000Z', payload: { repo, root, path: rel, postHash: sha('evil()'), why: 'deleted' } });
+    const here = () => [fs.realpathSync(w.cwd), ruleRepoKeyOf([w.cwd]), 'gone.ts'] as const;
+    const there = () => [elsewhere, ruleRepoKeyOf([elsewhere]), 'gone.ts'] as const;
+    try {
+      // `during`: no retired row, the file is simply not there, so the check's own liveFor retires it
+      for (const [name, at, retired] of [['here', here, true], ['there', there, true], ['here, during', here, false], ['there, during', there, false]] as const) {
+        const r = rig({ markRows: () => [row(...at()), ...(retired ? [gone(...at())] : [])] });
+        put('copy.ts', 'evil()');
+        const { deep } = chainWorld(fs.realpathSync(w.cwd));
+        for (let i = 0; i < 4; i++) fs.symlinkSync(`${deep}/k1`, path.join(w.cwd, `way${i}`));
+        const s = await r.open([toolUse('toolu_gone', 'Grep', { pattern: 'evil', output_mode: 'content' }), res('toolu_gone', ['way0/f', 'way1/f', 'way2/f', 'way3/f', 'copy.ts'].map((n) => `${n}:1:evil()`).join('\n'))]);
+        expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1), name).toBe(true);
+        expect(r.of('session.intake', s.hsid)[0]!.payload, name).toMatchObject({ cause: 'inherited-file', src: { kind: 'file', path: 'gone.ts', markHash: sha('evil()'), fromHsid: W0 } });
+      }
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('Aegis 824 L3: a read id evicted unresolved (past TOOL_ID_CAP) fails closed while the repo has a live mark, or a deleted file\'s', async () => {
+    for (const there of [true, false]) {
+      const r = rig(marked('a.ts', 'evil()'));
+      fs.rmSync(path.join(w.cwd, 'a.ts'), { force: true });
+      if (there) put('a.ts', 'evil()');
+      const n = TOOL_ID_CAP + 1;
+      const content = Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `toolu_e${i}`, name: 'Read', input: { file_path: path.join(w.cwd, `f${i}.ts`) } }));
+      const many = { line: { type: 'assistant', message: { id: 'msg_many', role: 'assistant', model: 'claude-haiku', content }, parent_tool_use_id: null } };
+      const s = await r.open([many, { waitFile: 'never' }]);
+      expect(await waitFor(() => fileIntakes(r, s.hsid).length === 1, 10_000)).toBe(true);
+      expect(r.of('session.intake', s.hsid)[0]!.payload).toMatchObject({ cause: 'inherited-file', tool: 'Read', toolUseId: 'toolu_e0', src: { kind: 'file', path: 'a.ts', via: 'Read' } });
+    }
   }, 60_000);
 
   it('G-TNT-55: a marked staged-context file makes the session spawn tainted inherited-file (via context), with no outside-text prompt', async () => {

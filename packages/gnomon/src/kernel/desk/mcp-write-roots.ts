@@ -27,7 +27,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildSessionPolicy, CREDENTIAL_READ_DENY, exactMatch, PERSISTENCE_PATHS, realpathLoose, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
+import { buildSessionPolicy, CREDENTIAL_READ_DENY, exactMatch, PERSISTENCE_PATHS, realpathHost, userTempRoot, WRITE_TEMP_PATHS, type PolicyPath } from '../manifest/policy.js';
 
 export interface WriteRootPin {
   env: string;
@@ -97,17 +97,17 @@ export function checkWriteRootPlace(value: string, i: PlaceInput): PlaceResult {
   const stat = i.stat ?? ((p: string) => fs.statSync(p));
   if (real.startsWith('/System/Volumes/') || real === '/System/Volumes') return { ok: false, why: 'a /System/Volumes spelling is refused (it would get around the home rules)' };
   if (real.split(path.sep).some((x) => x.toLowerCase() === '.git')) return { ok: false, why: 'a write root never lies inside a .git entry' };
-  const temps = [...WRITE_TEMP_PATHS.map(realpathLoose), ...(i.tmpdir ? [userTempRoot(i.tmpdir)] : [])];
+  const temps = [...WRITE_TEMP_PATHS.map(realpathHost), ...(i.tmpdir ? [userTempRoot(i.tmpdir)] : [])];
   if (temps.some((t) => within(real, t) || within(t, real))) return { ok: false, why: 'a write root is never a temp dir' };
-  const home = realpathLoose(i.userHome);
-  const gnomon = realpathLoose(i.gnomonHome);
+  const home = realpathHost(i.userHome);
+  const gnomon = realpathHost(i.gnomonHome);
   const protectedPaths = [
     gnomon,
     path.join(home, 'Library'),
     path.join(home, '.claude'),
     path.join(home, '.claude.json'),
-    ...CREDENTIAL_READ_DENY.map((c) => realpathLoose(path.join(home, ...c.rel.split('/')))),
-    ...PERSISTENCE_PATHS.map((c) => realpathLoose(path.join(home, ...c.rel.split('/')))),
+    ...CREDENTIAL_READ_DENY.map((c) => realpathHost(path.join(home, ...c.rel.split('/')))),
+    ...PERSISTENCE_PATHS.map((c) => realpathHost(path.join(home, ...c.rel.split('/')))),
   ];
   for (const p of protectedPaths) {
     if (real === p || within(p, real)) return { ok: false, why: `a write root is never ${p} or a folder that holds it` };

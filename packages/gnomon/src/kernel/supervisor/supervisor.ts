@@ -106,10 +106,10 @@ import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUA
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { ALWAYS_ASK_TOOLS, MIRROR_DROPPED_LIST_MAX, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, dropDirectoryRules, sessionGitDirs, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, MIRROR_DROPPED_LIST_MAX, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, dropDirectoryRules, sessionGitDirs, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathHost, realpathLoose, ResolveSteps, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
-import { aliasForms } from '../manifest/path-spelling.js';
+import { unaliasedReal } from '../manifest/path-spelling.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
@@ -132,7 +132,7 @@ import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
-import { answerFor, deniedWrite, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
+import { answerFor, deniedWrite, formsUnresolved, PATH_UNRESOLVED_LINE, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
@@ -140,7 +140,7 @@ import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
 import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_REFUSED_LOGGED, repoHookCard, repoKeyOf, type RepoHook } from './repo-hooks.js';
-import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
+import { MarkWatch, PathLookup, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
 import type { MarkLogRow } from './file-marks.js';
 import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
 import { gitSweepPaths, hashPaths, memoryDirFiles, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
@@ -176,7 +176,7 @@ import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
 import type { RoomLive, RoomService } from '../room/service.js';
 import { AUTO_WORK_PATH_MAX, ROOM_TOOLS } from '@a-company/gnomon-contracts';
-import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
+import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunMarks, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
@@ -1160,14 +1160,14 @@ function ensureClaudeDir(userClaudeDir: string, rel: string): void {
 /** Aegis H1: every path a session could use to swap the binary the kernel runs next — write-denied. */
 export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourceReal: string, explicit?: string): PolicyPath[] {
   const expand = (p: string): string => (p.startsWith('~/') ? path.join(userHome, p.slice(2)) : p);
-  const linkLiteral = (p: string): string => path.join(realpathLoose(path.dirname(p)), path.basename(p)); // the link itself, parent resolved
+  const linkLiteral = (p: string): string => path.join(realpathHost(path.dirname(p)), path.basename(p)); // the link itself, parent resolved
   const out: PolicyPath[] = [
-    { path: realpathLoose(sourceReal), match: 'literal', class: 'binary' },
-    { path: realpathLoose(path.dirname(sourceReal)), match: 'subpath', class: 'binary' },
+    { path: realpathHost(sourceReal), match: 'literal', class: 'binary' },
+    { path: realpathHost(path.dirname(sourceReal)), match: 'subpath', class: 'binary' },
   ];
   for (const c of [...row.knownBinaries.map(expand), ...(explicit ? [explicit] : [])]) {
     if (!path.isAbsolute(c)) continue;
-    out.push({ path: linkLiteral(c), match: 'literal', class: 'binary' }, { path: realpathLoose(c), match: 'literal', class: 'binary' });
+    out.push({ path: linkLiteral(c), match: 'literal', class: 'binary' }, { path: realpathHost(c), match: 'literal', class: 'binary' });
   }
   return out;
 }
@@ -1278,7 +1278,7 @@ export class SessionSupervisor {
     } else {
       const plan = planSessionPath(joined.split(':'), { home: this.#userHome() });
       this.#sessionPath = plan.dirs.join(':');
-      this.#pathDenies = plan.denies.map((p) => ({ path: realpathLoose(p), match: 'subpath', class: 'persistence' }));
+      this.#pathDenies = plan.denies.map((p) => ({ path: realpathHost(p), match: 'subpath', class: 'persistence' }));
     }
     // Aegis ruling 3: one row at daemon start when the OS identity is incomplete (names only, no error text)
     const missing = missingIdentity(this.#identity);
@@ -1832,7 +1832,7 @@ export class SessionSupervisor {
       try {
         s.gitDirs = sessionGitDirs(spawnRoots);
       } catch {
-        s.gitDirs = spawnRoots.map((r) => realpathLoose(r));
+        s.gitDirs = spawnRoots.map((r) => realpathHost(r));
       }
       if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
@@ -2287,7 +2287,7 @@ export class SessionSupervisor {
           s.readUses?.delete(r.toolUseId);
           if (readUse) {
             const hit = this.#readHit(s, readUse.tool, readUse.input, r);
-            if (hit === 'failed') await this.#readFailClosed(s, readUse.tool, r.toolUseId, 'check-failed');
+            if (hit === 'failed' || hit === 'spent') await this.#readFailClosed(s, readUse.tool, r.toolUseId, hit === 'spent' ? 'check-spent' : 'check-failed');
             else if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
           }
           if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
@@ -2455,7 +2455,8 @@ export class SessionSupervisor {
    * over the session's denyWrite. The kernel would deny it too ⇒ an expected mirror refusal: no row, no count. The
    * kernel would NOT deny it ⇒ the mirror is wider than the kernel deny: approval.suspect{why:'unasked-tool-refusal',
    * hsid, tool, toolUseId, decision, kernelDeny:'no'} and a count for status (unaskedOf). Bash names no path, and a
-   * path tool whose input was not kept is not known either: the row is written with kernelDeny:'unknown'. At most
+   * path tool whose input was not kept, or whose path spends the step budget, is not known either: the row is written
+   * with kernelDeny:'unknown'. At most
    * UNASKED_ROW_CAP rows a session. Not judged: a call the kernel answered in any way (auto-pass, card or deny: its
    * request is in Session.requested); a tool_use this stream never showed (a call from before a restart); a tool the
    * policy removes by bare name (Bash on win32); Claude Code's own input errors. Never throws.
@@ -2465,8 +2466,12 @@ export class SessionSupervisor {
       if (!(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || (this.#platform === 'win32' && tool === 'Bash') || !claudeRefusedAlone(r)) return;
       let kernelDeny: 'no' | 'unknown' = 'unknown';
       if (UNASKED_PATH_TOOLS.includes(tool) && target !== null && target !== '' && !target.includes('\u0000')) {
-        if (deniedWrite(target, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job (another spelling of a denied file included: the kernel denies it as well)
-        kernelDeny = 'no';
+        const steps = new ResolveSteps();
+        const denied = deniedWrite(target, s.policy.denyWrite, this.#platform, steps) !== null;
+        if (!steps.spent) {
+          if (denied) return; // the mirror did its job (another spelling of a denied file included: the kernel denies it as well)
+          kernelDeny = 'no';
+        }
       }
       const u = this.#noteUnasked(s, 'refused');
       if (u.rows >= UNASKED_ROW_CAP) return;
@@ -2676,22 +2681,20 @@ export class SessionSupervisor {
 
   /**
    * #repo-room: an accepted edit that left no file.written row, by the realpath of its file; for one gone by now, of the
-   * folder it was in. A macOS alias is taken off first where a file is there without it (no realpath call collapses
-   * one). The room places it under the roots it tracks and drops anything outside them, and a file named by inode with
-   * it. Never throws into the result path.
+   * folder it was in. A macOS alias is taken off first where the SAME file is there without it (`unaliasedReal`: no
+   * realpath call collapses one). The agent chose the path: one that spends the step budget goes as written. The room
+   * places it under the roots it tracks and drops anything outside them, and a file named by inode with it. Never
+   * throws into the result path.
    */
   #roomWrote(s: Session, file: string): void {
     try {
-      let at: string | null = null;
-      for (const f of aliasForms(file, this.#platform).forms.reverse()) {
-        try {
-          at = fs.realpathSync.native(f);
-          break;
-        } catch {
-          /* not there under this form */
-        }
+      let at = unaliasedReal(file, this.#platform);
+      try {
+        at = realpathLoose(at);
+      } catch {
+        /* UnresolvablePath: as written */
       }
-      this.#o.room?.wrote?.(s.hsid, at ?? realpathLoose(file));
+      this.#o.room?.wrote?.(s.hsid, at);
     } catch {
       /* the room could not take it */
     }
@@ -2742,31 +2745,41 @@ export class SessionSupervisor {
 
   /**
    * Aegis 824 H7: the gnomon_run argv operands (flags skipped; `--opt=value` checks the value) that carry a live mark:
-   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. Throws
-   * through to NetRunVerb, which logs and names none.
+   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. One
+   * PathLookup for the command. `unchecked`: at least one operand's check threw (its steps were spent, or a lookup
+   * failed). The names found stay, so an operand that spends the budget cannot take a marked file's name off the card.
    */
-  #markedOperands(cwd: string, argv: readonly string[]): string[] {
-    if (!this.#marks.any()) return [];
+  #markedOperands(cwd: string, argv: readonly string[]): NetRunMarks {
+    if (!this.#marks.any()) return { marked: [], unchecked: false };
+    const look = new PathLookup();
     const out: string[] = [];
+    let unchecked = false;
     for (const a of argv) {
       const op = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a;
       if (!op) continue;
       // resolved first (string work only), then measured: an operand padded with `./` is a plain path once resolved
       const abs = path.resolve(cwd, op);
       if (tooLongToOpen(abs)) continue;
-      let dir = false;
+      let hit: unknown;
       try {
-        dir = fs.statSync(abs).isDirectory();
+        const real = look.real(abs);
+        let dir = false;
+        try {
+          dir = fs.statSync(real).isDirectory();
+        } catch {
+          dir = false;
+        }
+        hit = dir ? this.#marks.scopeHit(abs, look) : this.#marks.readHit(abs, null, look);
       } catch {
-        dir = false;
+        unchecked = true;
+        continue;
       }
-      const hit = dir ? this.#marks.scopeHit(abs) : this.#marks.readHit(abs, null);
       if (!hit) continue;
       const rel = path.relative(cwd, abs) || '.';
       if (!out.includes(rel)) out.push(rel);
       if (out.length >= 16) break;
     }
-    return out;
+    return { marked: out, unchecked };
   }
 
   /** #file-marks (F8): the repo's live marks on non-doc files (never throws) */
@@ -2787,13 +2800,14 @@ export class SessionSupervisor {
   /**
    * Aegis 824 L3: the read check fails closed. A read whose check threw, or whose id was evicted unresolved, taints a
    * clean session (inherited-file) when its repo has a live mark; that mark is the named source. No live mark in the
-   * repo: nothing the read could have brought back, nothing to do.
+   * repo: nothing the read could have brought back, nothing to do. A check that spent its steps on a path the session
+   * chose may have been led into another repo, so there any live file mark at all taints.
    */
-  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'evicted'): Promise<void> {
+  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'check-spent' | 'evicted'): Promise<void> {
     if (s.taint !== null) return;
     let hit: MarkHit | ParadigmIdHit | null;
     try {
-      hit = this.#marks.liveHit(this.#repoKey(s));
+      hit = this.#marks.liveHit(this.#repoKey(s)) ?? (why === 'check-spent' ? this.#marks.anyFileHit() : null);
     } catch (err) {
       this.#o.logger?.component('#file-marks').warn('read fail-closed lookup failed', { tool, why, err: String(err).slice(0, 200) });
       return;
@@ -2807,10 +2821,12 @@ export class SessionSupervisor {
   /**
    * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
    * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
-   * A check that throws returns 'failed' (Aegis 824 L3: the caller fails closed, #readFailClosed).
+   * A check that throws returns 'failed', or 'spent' when its paths took more steps than one result gets (PathLookup;
+   * Aegis 824 L3: the caller fails closed, #readFailClosed).
    */
-  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | null {
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | 'spent' | null {
     if (s.taint !== null) return null;
+    const look = new PathLookup(); // one for the whole result, however many paths it names
     try {
       if (!this.#marks.any()) return null;
       const inp = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
@@ -2818,16 +2834,18 @@ export class SessionSupervisor {
       const repo = this.#repoKey(s);
       const abs = (p: string, base = cwd): string => path.resolve(base, p);
       const fileOrScope = (p: string): MarkHit | null => {
+        const real = look.real(p);
         try {
-          if (fs.statSync(p).isDirectory()) return this.#marks.scopeHit(p);
-        } catch {
-          return this.#marks.scopeHit(p);
+          if (fs.statSync(real).isDirectory()) return this.#marks.scopeHit(p, look);
+        } catch (err) {
+          if (look.steps.spent) throw err;
+          return this.#marks.scopeHit(p, look);
         }
-        return this.#marks.readHit(p, repo);
+        return this.#marks.readHit(p, repo, look);
       };
       if (tool === 'Read') {
         if (r.isError || typeof inp.file_path !== 'string') return null;
-        const h = this.#marks.readHit(abs(inp.file_path), repo);
+        const h = this.#marks.readHit(abs(inp.file_path), repo, look);
         return h ? { ...h, via: 'Read' } : null;
       }
       if (tool === 'Grep') {
@@ -2835,11 +2853,11 @@ export class SessionSupervisor {
         const g = grepContentPaths(r.text ?? '', input);
         if (g.kind === 'none') return null;
         for (const c of g.candidates) {
-          const h = this.#marks.readHit(abs(c), repo);
+          const h = this.#marks.readHit(abs(c), repo, look);
           if (h) return { ...h, via: 'Grep' };
         }
         if (g.scope !== null) {
-          const h = this.#marks.scopeHit(abs(g.scope || '.'));
+          const h = this.#marks.scopeHit(abs(g.scope || '.'), look);
           if (h) return { ...h, via: 'Grep' };
         }
         return null;
@@ -2855,8 +2873,9 @@ export class SessionSupervisor {
         const gc = gitContentScope(command, {
           home,
           isPath: (c, a) => {
+            const real = look.real(path.resolve(cwd, c ?? '', a));
             try {
-              fs.statSync(path.resolve(cwd, c ?? '', a));
+              fs.statSync(real);
               return true;
             } catch {
               return false;
@@ -2867,12 +2886,12 @@ export class SessionSupervisor {
         for (const hit of gc.hits) {
           const scopes = hit.cwd === null || hit.repoWide ? roots : [...hit.paths.map((p) => abs(p, abs(hit.cwd!))), ...hit.topPaths.map((p) => abs(p, s.worktree ?? s.cwd))];
           for (const sc of scopes) {
-            const h = this.#marks.scopeHit(sc);
+            const h = this.#marks.scopeHit(sc, look);
             if (h) return { ...h, via: 'Bash' };
           }
         }
         if (rd.opaque || gc.opaque) {
-          const h = this.#marks.scopeHit(cwd);
+          const h = this.#marks.scopeHit(cwd, look);
           if (h) return { ...h, via: 'Bash' };
         }
         return null;
@@ -2888,7 +2907,7 @@ export class SessionSupervisor {
       return h ? { ...h, via: 'paradigm' } : null;
     } catch (err) {
       this.#o.logger?.component('#file-marks').warn('read check failed', { tool, err: String(err).slice(0, 200) });
-      return 'failed';
+      return look.steps.spent ? 'spent' : 'failed';
     }
   }
 
@@ -3712,7 +3731,8 @@ export class SessionSupervisor {
     const repo = s.worktree ?? s.cwd;
     const fromUse = ev.toolName === 'ExitPlanMode' && ev.toolUseId !== null ? s.planUses.get(ev.toolUseId) : undefined;
     const planText = ev.toolName !== 'ExitPlanMode' ? undefined : fromUse !== undefined ? { text: fromUse, source: 'tool_use' as const } : s.lastPlanFile !== null ? { text: s.lastPlanFile, source: 'plan-file' as const } : undefined;
-    const plan = composePermission(ev, { repo, cwd: s.cwd, denyWrite: s.policy.denyWrite, ...(planText ? { planText } : {}) });
+    const steps = new ResolveSteps(); // one budget for all this request's path work: the policy deny here, the room's forms below
+    const plan = composePermission(ev, { repo, cwd: s.cwd, denyWrite: s.policy.denyWrite, steps, ...(planText ? { planText } : {}) });
     if (plan.kind === 'auto-deny') {
       if (ev.toolName === 'AskUserQuestion') await this.#o.log('turn.ask-user', { hsid: s.hsid, toolUseId: ev.toolUseId, inputHash: plan.inputHash, cardId: null, requestId, answer: 'deny', why: plan.why }, { session: s.hsid });
       await this.#write(s, drv.denyLine(requestId, plan.message), { answer: 'deny', requestId, why: plan.why, ...(plan.denyClass ? { denyClass: plan.denyClass } : {}) });
@@ -3807,10 +3827,16 @@ export class SessionSupervisor {
     // below (auto-edits, a standing rule, a card). Synchronous; it never throws. A path lease of another session that
     // the HUMAN enforced denies the edit with the kernel line and no card; anything else changes no pass
     // the paths are resolved HERE, in every mode (a relative path against the cwd; the lexical and the real form)
-    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, paths: writeForms(ev.toolName, ev.input, s.cwd, editPass0?.ok ? editPass0.path : null) }) ?? null;
+    const forms = writeForms(ev.toolName, ev.input, s.cwd, editPass0?.ok ? editPass0.path : null, steps);
+    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, paths: forms }) ?? null;
     if (roomSays?.deny !== undefined) {
       // a deny given because the check itself failed is told apart from a lease that covers the file
       await this.#write(s, drv.denyLine(requestId, roomSays.deny), { answer: 'deny', requestId, why: roomSays.failed ? 'room-lease-check-failed' : 'room-lease' });
+      return;
+    }
+    // the step budget ran out before every form was known: a deny with or without a room, ahead of every allow route
+    if (formsUnresolved(forms)) {
+      await this.#write(s, drv.denyLine(requestId, PATH_UNRESOLVED_LINE), { answer: 'deny', requestId, why: 'path-unresolved' });
       return;
     }
     // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)

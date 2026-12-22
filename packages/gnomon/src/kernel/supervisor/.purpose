@@ -53,7 +53,7 @@ context:
     call to room.gate with the child's forms and writeForms' own. A deny
     writes session.inject {hsid, origin kernel, hash, bytes, why,
     toolUseId} (why room-lease, room-lease-check-failed or
-    write-check-refused; never a path) and the write_check line is a
+    path-unresolved | write-check-refused; never a path) and the write_check line is a
     hash-only turn.event. An allow is remembered by the tool call's label
     until its end event: a successful write_file/edit end with no allow
     stops the session (write-without-check; only a SUCCESSFUL end uses
@@ -427,7 +427,10 @@ components:
       APFS does on darwin and lower-cases on win32, judges every macOS alias
       form of the path and of each entry, and denies outright a path whose
       place no text tells (by inode, or over the prefix bound;
-      manifest/path-spelling.ts); policy.json permissions.ask for ALWAYS_ASK_TOOLS;
+      manifest/path-spelling.ts; before any file-system call) and one that
+      spends the request's step budget (ResolveSteps, manifest/policy.ts:
+      one for this check and the room's writeForms, T-2026-12-22-002) gets
+      path-unresolved with PATH_UNRESOLVED_LINE, room or no room; policy.json permissions.ask for ALWAYS_ASK_TOOLS;
       control_request turn.event rows hash-only; a malformed body under a
       valid id is denied, a bad id logs approval.suspect
       malformed-permission-request; the ungated-tool-use detector
@@ -443,7 +446,7 @@ components:
       the session's denyWrite: the kernel denies it too ⇒ the mirror did its job, no row and no count; the kernel
       would not deny it ⇒ approval.suspect{why:'unasked-tool-refusal', hsid,
       tool, toolUseId, decision, kernelDeny:'no'}. Bash names no path: its row
-      carries kernelDeny:'unknown'. Each half writes at most UNASKED_ROW_CAP
+      carries kernelDeny:'unknown', as does a path that spends the step budget. Each half writes at most UNASKED_ROW_CAP
       (8) rows a session, the rest as one {coalesced, count} row per half at
       exit; decision is cut at UNASKED_DECISION_MAX. Not judged: a call the
       kernel answered in any way (auto-pass, card or deny; its id is in
@@ -1095,9 +1098,13 @@ components:
       Aegis 824 L3: the read check fails closed. A read-class result whose
       check throws (#readHit returns 'failed'), or a read id evicted
       unresolved from readUses past TOOL_ID_CAP, taints a clean session
-      inherited-file when its repo has a live mark (#readFailClosed;
-      MarkWatch.liveHit names the mark); a repo with no live mark is left
-      clean (test/file-marks-session.test.ts).
+      inherited-file when its repo has a live mark, or a deleted file's
+      hash-only mark (#readFailClosed; MarkWatch.liveHit names the mark); a
+      repo with neither is left clean (test/file-marks-session.test.ts). T-2026-12-22-002: the paths of
+      one result or gnomon_run command share one PathLookup
+      (LOOKUP_STEPS_MAX file-system steps); spent, it throws ('spent'), and
+      then a live or hash-only file mark in any repo taints
+      (MarkWatch.anyFileHit: live marks first).
     path: src/kernel/supervisor/file-marks.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -1107,6 +1114,7 @@ components:
       - test/file-marks.test.ts
       - test/file-review.test.ts
       - test/file-marks-session.test.ts
+      - test/mark-lookup.test.ts
   file-review:
     description: >
       request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or
@@ -1465,9 +1473,10 @@ components:
       NetRunExtra.markerDir = <session dir>/net-run; launch(argv, marker) renders it as
       spawnMarker); at exit sweepSpawn kills attributed processes, orphans per
       ORPHAN_KILLS_ENABLED (session.anomaly sweep-kill rows); net.run{orphans} counts them.
-      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) names the argv
-      operands that carry live unreviewed marks; netRunMarksLine puts them on the card (a lookup failure logs and names
-      none). REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
+      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) returns {marked, unchecked}:
+      the argv operands that carry live unreviewed marks, and whether any operand's check failed or ran out of steps.
+      netRunMarksLine puts the names on the card and, when unchecked (logged), a second line saying the other files were
+      not checked; with no names, one line saying the command was not checked. REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
       a group that answered ESRCH is never signalled again (#kill, and execContained in #work-check). M6 open: a
       per-run marker and exit sweepSpawn need NetRunExtra.launch to carry a spawn marker (supervisor wiring).
       #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec

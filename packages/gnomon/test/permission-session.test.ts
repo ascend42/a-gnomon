@@ -22,6 +22,7 @@ import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { answerDigest, decisionMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer, usesDecisionV2 } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { askAnswerCap, askNoteCap, ASK_MAX_ANSWER_CHARS, ASK_USER_NO_ANSWER, composePermission, deniedWrite, FIELD_BODY_PREFIX, inputHash, parseAskAnswer, PLAN_FILE } from '../src/kernel/supervisor/permission.js';
+import { chainWorld } from './link-chain.js';
 import { buildSessionPolicy, realpathLoose, sessionGitDirs } from '../src/kernel/manifest/policy.js';
 import { autoEditPass } from '../src/kernel/supervisor/auto-edits.js';
 import { claudeRefusedAlone, SessionSupervisor, UNASKED_COUNT_MAX, UNASKED_DECISION_MAX, UNASKED_REFUSAL_WHY, UNASKED_ROW_CAP } from '../src/kernel/supervisor/supervisor.js';
@@ -906,6 +907,14 @@ describe.skipIf(!SANDBOX_OK)('P8-D96 falsifiers end to end (fake claude, real pr
     expect(by).toMatchObject({ 'auto-1': 'allow', 'deny-1': 'deny', 'sub-1': 'deny' });
     expect(r.kinds('approval.auto').map((x) => x.payload.tool)).toEqual(['Write']);
     expect(r.pending()).toEqual([]);
+  }, 30_000);
+
+  it('G-MIR-02, T-2026-12-22-002: a refused path that spends the step budget is not known to be denied: the row says kernelDeny unknown', async () => {
+    const r = rig();
+    const { short } = chainWorld(fs.realpathSync(w.cwd));
+    const s = await r.open([{ ungated: { tool: 'Write', toolUseId: 'toolu_ref_spent', input: { file_path: `${short}/f`, content: 'x' }, refused: CLAUDE_OWN_DENY } }]);
+    expect(await waitFor(() => unasked(r).length === 1)).toBe(true);
+    expect(unasked(r)).toEqual([{ why: UNASKED_REFUSAL_WHY, hsid: s.hsid, tool: 'Write', toolUseId: 'toolu_ref_spent', decision: null, kernelDeny: 'unknown' }]);
   }, 30_000);
 
   it('G-MIR-02 both halves are capped: UNASKED_ROW_CAP rows a session each, the rest as one count per half at exit; status keeps counting; a long decision is cut', async () => {

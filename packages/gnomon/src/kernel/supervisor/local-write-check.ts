@@ -19,7 +19,8 @@
  *   - `id` and `toolCallId` match WRITE_CHECK_ID_RE; `tool` is write_file or edit;
  *   - `paths` has 1 to 3 strings, each absolute, normalised, at most WRITE_CHECK_PATH_MAX bytes, with no NUL, and
  *     lexically under one of the session's roots (no file is read to decide that);
- *   - an id is answered once per turn, and a turn gets at most WRITE_CHECKS_PER_TURN answers from the gate.
+ *   - an id is answered once per turn, and a turn gets at most WRITE_CHECKS_PER_TURN answers from the gate, and none
+ *     once its checks have taken WRITE_CHECK_TURN_STEPS file-system steps together.
  * A line that fails a bound gets a deny verdict with WRITE_CHECK_REFUSED_LINE; a line with no usable id gets no
  * answer (the child refuses the write when its own wait ends). `toolCallId` is a label: it is never looked up.
  */
@@ -27,13 +28,19 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import type { GateAnswer, GateQuery } from '../room/gate.js';
 import { ROOM_GATE_FAILED_LINE } from '../room/lines.js';
-import { writeForms } from './permission.js';
+import { RESOLVE_STEPS_MAX, ResolveSteps } from '../manifest/policy.js';
+import { formsUnresolved, PATH_UNRESOLVED_LINE, writeForms } from './permission.js';
 
 export const WRITE_CHECK_PREFIX = '{"type":"write_check"';
 export const WRITE_CHECK_LINE_MAX = 32 * 1024;
 export const WRITE_CHECK_PATH_MAX = 4096;
 export const WRITE_CHECK_PATHS_MAX = 3;
 export const WRITE_CHECKS_PER_TURN = 256;
+/**
+ * The file-system steps all the checks of one turn may take (one check: RESOLVE_STEPS_MAX). 32 checks at that bound, about
+ * 1.4 s of kernel time; 256 honest checks of three deep paths each take under 50,000.
+ */
+export const WRITE_CHECK_TURN_STEPS = 32 * RESOLVE_STEPS_MAX;
 export const WRITE_CHECK_ID_RE = /^[A-Za-z0-9_:-]{1,64}$/;
 export const WRITE_CHECK_TOOLS: readonly string[] = Object.freeze(['write_file', 'edit']);
 /** The deny line of a write check that failed a bound (it names no lease: none was looked at). */
@@ -41,7 +48,7 @@ export const WRITE_CHECK_REFUSED_LINE = 'Denied: Gnomon did not accept this writ
 /** The longest `line` a verdict carries (gnomon-local WRITE_VERDICT_LINE_MAX). */
 export const WRITE_VERDICT_LINE_MAX = 512;
 
-export type WriteCheckWhy = 'room-lease' | 'room-lease-check-failed' | 'write-check-refused';
+export type WriteCheckWhy = 'room-lease' | 'room-lease-check-failed' | 'path-unresolved' | 'write-check-refused';
 
 /** The label a tool call id travels under in a write check: as is when it fits, else `h:` and 32 hex chars of its sha256 (the child computes the same). */
 export function writeCheckLabel(toolCallId: string): string {
@@ -92,8 +99,10 @@ export function parseWriteCheck(line: string, roots: readonly string[]): WriteCh
 export interface WriteCheckTurn {
   ids: Set<string>;
   count: number;
+  /** the file-system steps its checks took */
+  steps: number;
 }
-export const newWriteCheckTurn = (): WriteCheckTurn => ({ ids: new Set(), count: 0 });
+export const newWriteCheckTurn = (): WriteCheckTurn => ({ ids: new Set(), count: 0, steps: 0 });
 
 export interface WriteCheckAnswer {
   id: string;
@@ -115,12 +124,14 @@ export function answerWriteCheck(line: string, o: { hsid: string; cwd: string; r
   if (id === null) return null;
   const refused: WriteCheckAnswer = { id, allow: false, line: WRITE_CHECK_REFUSED_LINE, why: 'write-check-refused', ...(q.ok ? { toolCallId: q.check.toolCallId } : {}) };
   if (!q.ok || !o.gate) return refused;
-  if (o.turn.ids.has(id) || o.turn.count >= WRITE_CHECKS_PER_TURN) return refused;
+  if (o.turn.ids.has(id) || o.turn.count >= WRITE_CHECKS_PER_TURN || o.turn.steps >= WRITE_CHECK_TURN_STEPS) return refused;
   o.turn.ids.add(id);
   o.turn.count += 1;
   const c = q.check;
   const forms = new Set<string>(c.paths);
-  for (const p of c.paths) for (const f of writeForms('Write', { file_path: p }, o.cwd) ?? []) forms.add(f);
+  const steps = new ResolveSteps(); // one budget for the whole check, however many paths it names
+  for (const p of c.paths) for (const f of writeForms('Write', { file_path: p }, o.cwd, null, steps) ?? []) forms.add(f);
+  o.turn.steps += steps.used;
   let says: GateAnswer | null;
   try {
     says = o.gate({ hsid: o.hsid, tool: 'Write', input: { file_path: c.paths[0] }, paths: [...forms] });
@@ -128,6 +139,8 @@ export function answerWriteCheck(line: string, o: { hsid: string; cwd: string; r
     // the room's gate does not throw; a caller-supplied one that does is a failed check, and a failed check here writes nothing
     says = { deny: ROOM_GATE_FAILED_LINE, failed: true };
   }
+  // a lease the room could name keeps its own line; otherwise a form nobody found is a deny, lease or no lease
+  if (says?.deny === undefined && formsUnresolved([...forms])) return { id, allow: false, line: PATH_UNRESOLVED_LINE, why: 'path-unresolved', toolCallId: c.toolCallId };
   if (says?.deny === undefined) return { id, allow: true, toolCallId: c.toolCallId };
   return { id, allow: false, line: says.deny.slice(0, WRITE_VERDICT_LINE_MAX), why: says.failed ? 'room-lease-check-failed' : 'room-lease', toolCallId: c.toolCallId };
 }

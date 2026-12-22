@@ -42,14 +42,14 @@ export function placeUnknown(abs: string, platform: string = process.platform): 
   return over || (platform === 'darwin' && /^\/\.vol\//iu.test(forms.at(-1)!));
 }
 
-/** The plainest alias form of a folder that exists, taken only when both paths are one folder on the disk. Never throws. */
-export function unaliasedReal(real: string): string {
-  for (const p of aliasForms(real).forms.slice(1).reverse()) {
+/** The plainest alias form of a file or folder that exists, taken only when both paths are one file on the disk. Never throws. */
+export function unaliasedReal(real: string, platform: string = process.platform): string {
+  for (const p of aliasForms(real, platform).forms.slice(1).reverse()) {
     try {
       const [a, b] = [fs.statSync(real, { bigint: true }), fs.statSync(p, { bigint: true })];
       if (a.dev === b.dev && a.ino === b.ino) return p;
     } catch {
-      /* no such folder without the prefix */
+      /* nothing there without the prefix */
     }
   }
   return real;
