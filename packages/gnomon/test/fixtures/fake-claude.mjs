@@ -141,7 +141,7 @@ const finishPerm = () => {
 };
 const runAllowed = (req, updatedInput) => {
   try {
-    if (req.tool === 'Write') { writeFileSync(updatedInput.file_path, String(updatedInput.content)); trace({ t: 'tool-ran', tool: 'Write', path: updatedInput.file_path }); }
+    if (req.tool === 'Write') { writeFileSync(path.resolve(updatedInput.file_path), String(updatedInput.content)); trace({ t: 'tool-ran', tool: 'Write', path: updatedInput.file_path }); }
     else if (req.tool === 'Bash') { const r = spawnSync('/bin/sh', ['-c', String(updatedInput.command)], { stdio: 'ignore', timeout: 5000 }); trace({ t: 'tool-ran', tool: 'Bash', status: r.status }); }
     else trace({ t: 'tool-ran', tool: req.tool });
   } catch (e) { trace({ t: 'tool-failed', tool: req.tool, error: String(e?.message ?? e) }); }

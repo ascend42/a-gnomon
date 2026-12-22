@@ -131,7 +131,7 @@ import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
-import { answerFor, deniedWrite, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
+import { answerFor, deniedWrite, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
@@ -159,7 +159,7 @@ import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type Sin
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass, recoveryReadOf } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
-import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
+import { bashSrcOf, causeOfSrc, editPathOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
 import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
@@ -174,7 +174,7 @@ import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, 
 import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
 import type { RoomLive, RoomService } from '../room/service.js';
-import { ROOM_TOOLS } from '@a-company/gnomon-contracts';
+import { AUTO_WORK_PATH_MAX, ROOM_TOOLS } from '@a-company/gnomon-contracts';
 import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
@@ -2449,8 +2449,8 @@ export class SessionSupervisor {
    * tool_use id had NO can_use_tool request in this session, and which Claude Code refused by its own permission rules
    * (claudeRefusedAlone): Claude decided alone. That is RIGHT where the mirror is exact (a subpath, a file literal, a
    * steering glob: `<root>/.claude/**`, `~/.claude/**`): the rules exist so that Claude refuses those itself. So for
-   * the four path tools the call's own path (`target`, from its tool_use input; resolved as the permission gate
-   * resolves it: a relative path against the worktree root, else the cwd) is judged by the kernel gate, deniedWrite
+   * the four path tools the call's own path (`target`, from its tool_use input, as #noteWrite kept it: resolved
+   * against the cwd the claude child runs in, and short enough to open) is judged by the kernel gate, deniedWrite
    * over the session's denyWrite. The kernel would deny it too ⇒ an expected mirror refusal: no row, no count. The
    * kernel would NOT deny it ⇒ the mirror is wider than the kernel deny: approval.suspect{why:'unasked-tool-refusal',
    * hsid, tool, toolUseId, decision, kernelDeny:'no'} and a count for status (unaskedOf). Bash names no path, and a
@@ -2464,8 +2464,7 @@ export class SessionSupervisor {
       if (!(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || (this.#platform === 'win32' && tool === 'Bash') || !claudeRefusedAlone(r)) return;
       let kernelDeny: 'no' | 'unknown' = 'unknown';
       if (UNASKED_PATH_TOOLS.includes(tool) && target !== null && target !== '' && !target.includes('\u0000')) {
-        const abs = path.isAbsolute(target) ? path.resolve(target) : path.resolve(s.worktree ?? s.cwd, target);
-        if (deniedWrite(abs, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job
+        if (deniedWrite(target, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job
         kernelDeny = 'no';
       }
       const u = this.#noteUnasked(s, 'refused');
@@ -2612,9 +2611,15 @@ export class SessionSupervisor {
     return s.netCtx;
   }
 
-  /** #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded) */
+  /**
+   * #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded).
+   * The target is resolved against the session's cwd (where the claude child runs), then capped: a relative path and one
+   * padded with `./` are recorded as the file they name; a path too long to open names no file.
+   */
   #noteWrite(s: Session, toolUseId: string, tool: string, input: unknown): void {
-    const target = editTargetOf(tool, input);
+    const raw = editPathOf(tool, input);
+    const abs = raw !== null ? path.resolve(s.cwd, raw) : null;
+    const target = abs !== null && !tooLongToOpen(abs) ? abs : null;
     const pw = target === null && this.#o.firstPartyMcp?.(s.hsid) === true ? paradigmWriteOf(tool, input) : null;
     if (target === null && pw === null) return;
     const m = (s.writeUses ??= new Map());
@@ -2636,7 +2641,7 @@ export class SessionSupervisor {
       // #file-marks (D5): the row names its repo (repoKeyOf) and root (the realpath it was written under); a write into
       // the cwd's Claude memory dir (outside the roots) is its own repo, memory:<dir>
       const rel = this.#repoRel(s, w.path);
-      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(path.isAbsolute(w.path) ? memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())) : null);
+      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())));
       if (place === null) return;
       let postHash: string;
       try {
@@ -2928,7 +2933,7 @@ export class SessionSupervisor {
       const rel = path.relative(root, abs);
       if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const out = rel.split(path.sep).join('/');
-      if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+      if (out.length > AUTO_WORK_PATH_MAX || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
       return { rel: out, abs, root };
     }
     return null;

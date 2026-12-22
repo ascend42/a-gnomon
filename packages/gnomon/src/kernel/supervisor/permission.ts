@@ -122,7 +122,20 @@ export const MAX_ATTACHED_PLAN_CHARS = 256 * 1024;
 /** A Write to Claude Code's plan file (plan mode writes the plan there, then calls ExitPlanMode with input:{}). */
 export const PLAN_FILE = /(^|[\\/])\.claude[\\/]plans[\\/][^\\/]+\.md$/;
 
-export type AutoDenyWhy = 'deny-write' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
+/** The longest path the kernel looks for links in: at least the OS's own limit (PATH_MAX is 1024 or 4096 bytes; win32 32767 characters). */
+const RESOLVE_MAX_POSIX = 4096;
+const RESOLVE_MAX_WIN32 = 32_767;
+const resolveMax = (): number => (path.sep === '/' ? RESOLVE_MAX_POSIX : RESOLVE_MAX_WIN32);
+/**
+ * Is this RESOLVED path longer than the OS can open? No file can be written there, and the resolvers behind
+ * deniedWrite make system calls per folder, so an endless path would hold the kernel up. Ask it of the resolved path,
+ * never of the path as written: one padded with `./` is a plain path once resolved.
+ */
+export const tooLongToOpen = (abs: string): boolean => abs.length > resolveMax();
+/** The whole deny line for such a path (no part of the path is in it). */
+export const PATH_TOO_LONG_LINE = 'Denied: the path is longer than this system can open, so nothing can be written there. Use a shorter path.';
+
+export type AutoDenyWhy = 'deny-write' | 'path-too-long' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
 
 export type PermissionPlan =
   | { kind: 'auto-deny'; why: AutoDenyWhy; message: string; inputHash: string; denyClass?: string }
@@ -192,9 +205,6 @@ function isSteering(rel: string): boolean {
   return parts.slice(0, -1).some((x) => x.toLowerCase() === '.claude') || parts.at(-1)?.toLowerCase() === '.claude' || /^claude[^/\\]*\.md$/i.test(parts.at(-1) ?? '');
 }
 
-/** The longest path `writeForms` looks for links in: at least the OS's own limit (PATH_MAX is 1024 or 4096 bytes; win32 32767 characters). */
-const RESOLVE_MAX_POSIX = 4096;
-const RESOLVE_MAX_WIN32 = 32_767;
 /**
  * #repo-room (spec §3.10 "The permission gate"): every absolute form of the file a file tool is about to write, for
  * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
@@ -210,8 +220,8 @@ export function writeForms(tool: string, input: unknown, cwd: string, landing?: 
   const lexical = path.resolve(cwd, raw);
   // links are looked for in the part the OS can open; what is past it exists nowhere and is appended as text. The
   // resolvers make one system call per folder, so an endless path would otherwise hold the kernel up
-  const max = path.sep === '/' ? RESOLVE_MAX_POSIX : RESOLVE_MAX_WIN32;
-  const cut = lexical.length > max ? Math.max(lexical.lastIndexOf(path.sep, max), path.parse(lexical).root.length) : lexical.length;
+  const max = resolveMax();
+  const cut = tooLongToOpen(lexical) ? Math.max(lexical.lastIndexOf(path.sep, max), path.parse(lexical).root.length) : lexical.length;
   const out = new Set<string>([lexical]);
   if (typeof landing === 'string' && landing !== '') out.add(landing);
   for (const f of [realpathLoose, realpathFollow]) {
@@ -249,7 +259,8 @@ function assertJudged(m: PathMatch): void {
  * Is `p` under one of the deny entries? Returns the matching entry. Tested at the lexical path, at realpathLoose and
  * (Aegis H1) at realpathFollow — where the write LANDS, a dangling symlink followed — so `x -> .claude/settings.json`
  * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
- * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal.
+ * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal. The work grows with
+ * the length of `p`: a caller with a path an agent chose bounds it first (tooLongToOpen).
  */
 export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
   const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
@@ -274,7 +285,7 @@ export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: st
       if (d.match === 'dotgit-any' && cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep) && path.basename(cand).toLowerCase() === '.git') return d;
       // #git-verbs: a kernel worktree's entry, .git pointer and .mcp.json; a worktree git dir's entry and config pointers
       if ((d.match === 'worktree-guard' || d.match === 'worktree-gitdir') && cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep)) {
-        const parts = cand.slice(dp.length).split(/[\\/]/).filter(Boolean).map((x) => x.toLowerCase());
+        const parts = cand.slice(dp.length).split(path.sep === '/' ? '/' : /[\\/]/).filter(Boolean).map((x) => x.toLowerCase()); // a backslash is a character of a name on POSIX
         if (parts.length === 1) return d;
         if (parts.length === 2 && (d.match === 'worktree-guard' ? ['.git', '.mcp.json'] : ['commondir', 'gitdir', 'config.worktree']).includes(parts[1]!)) return d;
       }
@@ -326,6 +337,8 @@ export function composePermission(req: PermissionRequestIn, ctx: PermissionConte
     const raw = s(inp[pathKey]);
     if (raw === null || raw === '' || raw.includes('\0')) return deny('no-path', `${tool} needs a ${pathKey}`);
     const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ctx.repo, raw);
+    // before deniedWrite, which resolves the whole path; it also comes before the room's gate, so it wins over a lease line
+    if (tooLongToOpen(abs)) return deny('path-too-long', PATH_TOO_LONG_LINE);
     const d = deniedWrite(abs, ctx.denyWrite, platform);
     if (d) return deny('deny-write', `Gnomon's session policy denies writes there (${d.class})`, { denyClass: d.class });
     shownPath = abs;

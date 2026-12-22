@@ -126,6 +126,19 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
     }
   });
 
+  // skipped on win32: a backslash is a separator there, so no name can hold one
+  it.skipIf(path.sep !== '/')('the worktree guards read a backslash as a character of a name: a direct entry with one is denied, a file inside a worktree is not taken for its .git', () => {
+    const at = (match: 'worktree-guard' | 'worktree-gitdir', rel: string) => deniedWrite(`/nowhere/w/${rel}`, [{ path: '/nowhere/w', match, class: 'worktrees' }], 'linux')?.match ?? null;
+    for (const rel of ['foo\\bar', 'x\\.git', 'foo']) {
+      expect(at('worktree-guard', rel), rel).toBe('worktree-guard');
+      expect(at('worktree-gitdir', rel), rel).toBe('worktree-gitdir');
+    }
+    for (const rel of ['w1/x\\.git', 'w1/\\.git', 'w1/\\.mcp.json', 'w1/a.txt']) expect(at('worktree-guard', rel), rel).toBeNull();
+    for (const rel of ['w1/\\gitdir', 'w1/HEAD']) expect(at('worktree-gitdir', rel), rel).toBeNull();
+    expect(at('worktree-guard', 'w1/.git')).toBe('worktree-guard');
+    expect(at('worktree-gitdir', 'w1/gitdir')).toBe('worktree-gitdir');
+  });
+
   // skipped on win32: a backslash is a separator there, so no folder can have one in its name
   it.skipIf(path.sep !== '/')('a link target with a backslash in a folder name is followed as the OS follows it, in realpathFollow and in the kernel deny check', () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-bs-')));

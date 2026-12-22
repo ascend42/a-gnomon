@@ -416,7 +416,10 @@ components:
       means allow (P8-D92). ROUND 2 (Aegis): the card block is wrappedBlock
       (never cut); every input field shown (key=value); MultiEdit per edit,
       NotebookEdit source in full, Write the only excerpt; auto-deny
-      sandbox-escape / bad-input / too-large; deniedWrite case-folds on
+      sandbox-escape / bad-input / too-large / path-too-long (tooLongToOpen
+      on the RESOLVED path of a file tool, before deniedWrite resolves it on
+      disk and before the room's gate, so it wins over a lease line;
+      PATH_TOO_LONG_LINE holds no path text); deniedWrite case-folds on
       darwin+win32; policy.json permissions.ask for ALWAYS_ASK_TOOLS;
       control_request turn.event rows hash-only; a malformed body under a
       valid id is denied, a bad id logs approval.suspect
@@ -428,9 +431,9 @@ components:
       permission rules (claudeRefusedAlone: it reports the call rejected, or
       the error's first line is Claude Code's permission denial). For Edit,
       Write, MultiEdit and NotebookEdit the call's own path (from its
-      tool_use input, a relative one resolved as the permission gate resolves
-      it) is judged by deniedWrite over the session's denyWrite: the kernel
-      denies it too ⇒ the mirror did its job, no row and no count; the kernel
+      tool_use input, resolved against the session's cwd; one too long to
+      open is not kept: kernelDeny 'unknown') is judged by deniedWrite over
+      the session's denyWrite: the kernel denies it too ⇒ the mirror did its job, no row and no count; the kernel
       would not deny it ⇒ approval.suspect{why:'unasked-tool-refusal', hsid,
       tool, toolUseId, decision, kernelDeny:'no'}. Bash names no path: its row
       carries kernelDeny:'unknown'. Each half writes at most UNASKED_ROW_CAP
@@ -1027,7 +1030,8 @@ components:
       body, probe p-taint-sources a), or on whatever line comes first;
       Session.skillTainted is retired. C4 (recorded only): accepted Edit,
       Write, MultiEdit and NotebookEdit results write !file.written{hsid,
-      path (repo-relative), tool, postHash (hashed after the result),
+      path (the tool's path resolved against the cwd, then repo-relative, at
+      most AUTO_WORK_PATH_MAX), tool, postHash (hashed after the result),
       tainted}; accepted first-party Paradigm write ops write
       !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
       steers count those after the first intake. Aegis 3g: on a tainted

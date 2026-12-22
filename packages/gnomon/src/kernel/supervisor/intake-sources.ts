@@ -98,11 +98,6 @@ export function editPathOf(tool: string, input: unknown): string | null {
   const p = tool === 'NotebookEdit' ? (o.notebook_path ?? o.file_path) : o.file_path;
   return typeof p === 'string' && p.length > 0 ? p : null;
 }
-/** `editPathOf` for a record of the write: null too when the path is over 4096 characters. Never for a check that must hold (a padded path is still a path). */
-export function editTargetOf(tool: string, input: unknown): string | null {
-  const p = editPathOf(tool, input);
-  return p !== null && p.length <= 4096 ? p : null;
-}
 
 /**
  * A first-party Paradigm write: a `mcp__paradigm__*` call that is not on the read allowlist. `op` is the tool (family

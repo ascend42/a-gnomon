@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { AUTO_WORK_PATH_MAX } from '@a-company/gnomon-contracts';
 import { FILE_MARK_FOLD_KINDS, FileMarks, normRel, type LiveMark, type MarkLogRow, type RetireWhy, type Retirement } from './file-marks.js';
 import { foldParadigmMarks, PARADIGM_MARK_FOLD_KINDS, paradigmConsumedPath, recoveryMarkLive, type ParadigmMarks } from './paradigm-id-scan.js';
 import { kernelGitEnv } from './git-sweep.js';
@@ -97,7 +98,7 @@ export function memoryPlace(abs: string, memDirs: readonly string[]): { repo: st
       const rel = path.relative(root, p);
       if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const out = rel.split(path.sep).join('/');
-      if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+      if (out.length > AUTO_WORK_PATH_MAX || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
       return { repo: `memory:${root}`, root, rel: out };
     }
   }

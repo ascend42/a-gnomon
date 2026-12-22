@@ -269,6 +269,24 @@ describe.skipIf(!SANDBOX_OK)('#file-marks: detection in the stream reader (G-TNT
     expect(swept).toEqual([{ hsid: s.hsid, path: 'new.txt', tool: 'sweep', postHash: sha('written by the tainted session'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) }]);
   }, 60_000);
 
+  it('a Write into the cwd\'s Claude memory dir leaves its memory:<dir> row whether the path is absolute or relative to the cwd', async () => {
+    const r = rig();
+    const mem = path.join(w.userHome, '.claude', 'projects', fs.realpathSync(w.cwd).replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+    fs.mkdirSync(mem, { recursive: true });
+    fs.writeFileSync(path.join(mem, 'abs.md'), 'a');
+    fs.writeFileSync(path.join(mem, 'rel.md'), 'r');
+    const deep = ['d', 'e', 'f'].map((c) => c.repeat(180)).join('/'); // over 512 characters below the memory dir
+    fs.mkdirSync(path.dirname(path.join(mem, deep)), { recursive: true });
+    fs.writeFileSync(path.join(mem, deep), 'd');
+    const s = await r.open([
+      toolUse('toolu_m1', 'Write', { file_path: path.join(mem, 'abs.md'), content: 'a' }), res('toolu_m1', 'ok'),
+      toolUse('toolu_m2', 'Write', { file_path: path.relative(w.cwd, path.join(mem, 'rel.md')), content: 'r' }), res('toolu_m2', 'ok'),
+      toolUse('toolu_m3', 'Write', { file_path: path.join(mem, deep), content: 'd' }), res('toolu_m3', 'ok'),
+    ]);
+    await waitFor(() => r.of('file.written', s.hsid).length >= 3);
+    expect(r.of('file.written', s.hsid).map((x) => [x.payload.path, x.payload.repo])).toEqual(['abs.md', 'rel.md', deep].map((p) => [p, `memory:${fs.realpathSync(mem)}`]));
+  }, 30_000);
+
   it('G-TNT-63 (Aegis 8.2.4 H1): a Bash write into the cwd\'s Claude memory dir after the taint is swept as file.written{repo: memory:<dir>}; a memory file there before the taint is not', async () => {
     const r = rig();
     fs.rmSync(path.join(w.cwd, '.git'), { recursive: true, force: true });

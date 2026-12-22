@@ -25,6 +25,7 @@ import { GitVerbs, type VerbSession } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_PATH_MAX, mintHsid } from '@a-company/gnomon-contracts';
 import { Footprints, ROOM_GATE_FAILED_LINE, bashResourceOf, hsidTail, pathHashOf, pathKey, roomGate } from '../src/kernel/room/index.js';
 import { writeForms } from '../src/kernel/supervisor/permission.js';
+import { countResolves } from './fs-count.js';
 import { PKG_ROOT } from './helpers.js';
 import { HAVE_GIT, MIN, git, gitWorld, serviceRig, stringsIn, type GitWorld, type ServiceRig } from './room-service-rig.js';
 
@@ -496,7 +497,7 @@ describe.skipIf(!HAVE_GIT)('the lane a file is in, and every form of its path', 
 
 describe.skipIf(!HAVE_GIT)('G-ROOM-06: a path however it is spelled', () => {
   const pad = './'.repeat(2100);
-  it('a path padded past 4096 characters, and a notebook named by file_path only, meet the lease; an endless path is answered quickly', async () => {
+  it('a path padded past 4096 characters, and a notebook named by file_path only, meet the lease; an endless path is answered with bounded work', async () => {
     const r = rig();
     const a = await r.session(g.main);
     const b = await r.session(g.main);
@@ -513,11 +514,17 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-06: a path however it is spelled', () => {
     expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { file_path: path.join(g.main, 'shared', 'n.ipynb') } })).toEqual(plain);
     expect(ask('Write', { file_path: `${pad}src/b.ts` })).toBeNull();
     expect(ask('NotebookEdit', { file_path: 'src/n.ipynb' })).toBeNull();
-    // a million characters that stay a million once resolved: still judged, by its lexical form, in bounded time
-    const t0 = performance.now();
-    expect(ask('Write', { file_path: `shared/${'a/'.repeat(500_000)}x` })).toEqual(plain);
-    expect(ask('Write', { file_path: `src/${'a/'.repeat(500_000)}x` })).toBeNull();
-    expect(performance.now() - t0).toBeLessThan(5_000);
+    // a path that stays endless once resolved: still judged, by its lexical form, and links are looked for only in the
+    // part the OS can open (at most one call per folder of it, not one per folder of the whole path)
+    const folders = 50_000;
+    const most = (path.sep === '/' ? 4096 : 32_767) / 2 + 16;
+    const inside = countResolves(() => ask('Write', { file_path: `shared/${'a/'.repeat(folders)}x` }));
+    expect(inside.value).toEqual(plain);
+    expect(inside.calls).toBeGreaterThan(0);
+    expect(inside.calls).toBeLessThan(most);
+    const outside = countResolves(() => ask('Write', { file_path: `src/${'a/'.repeat(folders)}x` }));
+    expect(outside.value).toBeNull();
+    expect(outside.calls).toBeLessThan(most);
   });
 
   // skipped on win32: a backslash is a separator there, and a link needs a right the runner may not have

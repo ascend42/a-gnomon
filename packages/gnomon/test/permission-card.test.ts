@@ -8,8 +8,9 @@
  * Platform-independent (paths are POSIX strings; the platform is passed).
  */
 import { describe, expect, it } from 'vitest';
-import { composePermission, deniedWrite, FIELD_BODY_PREFIX, fieldLines, MAX_CARD_CHARS, type PermissionPlan } from '../src/kernel/supervisor/permission.js';
+import { composePermission, deniedWrite, FIELD_BODY_PREFIX, fieldLines, MAX_CARD_CHARS, PATH_TOO_LONG_LINE, type PermissionPlan } from '../src/kernel/supervisor/permission.js';
 import type { PolicyPath } from '../src/kernel/manifest/policy.js';
+import { countResolves } from './fs-count.js';
 
 const ctx = { repo: '/r', denyWrite: [] as PolicyPath[] };
 const req = (toolName: string, input: Record<string, unknown>) => ({ requestId: 'q', toolName, toolUseId: 't', input });
@@ -109,6 +110,42 @@ describe('Aegis A2: writing tools are shown in full (Write: an explicit excerpt 
   it('plan text is shown in full, wrapped', () => {
     const plan = `1. ${'step '.repeat(400)}\n2. final`;
     expect(shown(composePermission(req('ExitPlanMode', { plan }), ctx))).toContain(plan.split('\n')[0]);
+  });
+});
+
+describe('a path longer than the OS can open', () => {
+  const deny: PolicyPath[] = [{ path: '/r/.claude', match: 'subpath', class: 'settings' }];
+  const at = { repo: '/r', denyWrite: deny };
+  const inputs = (p: string): Array<[string, Record<string, unknown>]> => [
+    ['Write', { file_path: p, content: 'x' }],
+    ['Edit', { file_path: p, old_string: 'a', new_string: 'b' }],
+    ['MultiEdit', { file_path: p, edits: [{ old_string: 'a', new_string: 'b' }] }],
+    ['NotebookEdit', { notebook_path: p, new_source: 'x' }],
+  ];
+  it('is denied with the fixed line, no card and no path text, before anything is resolved', () => {
+    const endless = 'zq/'.repeat(50_000);
+    for (const p of [`/r/${endless}f`, `${endless}f`, `/r/.claude/${endless}f`]) {
+      for (const [tool, input] of inputs(p)) {
+        const { value, calls } = countResolves(() => composePermission(req(tool, input), at));
+        expect(value, tool).toMatchObject({ kind: 'auto-deny', why: 'path-too-long', message: PATH_TOO_LONG_LINE });
+        expect(calls, tool).toBe(0);
+      }
+    }
+    expect(PATH_TOO_LONG_LINE).not.toContain('zq');
+  });
+  it('the RESOLVED path is measured: one padded past the limit is the plain path it names', () => {
+    const pad = './'.repeat(3000);
+    const dots = 'zq/../'.repeat(1000);
+    for (const p of [`${pad}a.txt`, `/r/${pad}a.txt`, `/r/${dots}a.txt`]) {
+      const plan = composePermission(req('Write', { file_path: p, content: 'x' }), at);
+      expect(why(plan)).toBe('card');
+      expect((plan as { detail: Record<string, unknown> }).detail.path).toBe('/r/a.txt');
+    }
+    for (const [tool, input] of inputs(`${pad}.claude/settings.json`)) expect(why(composePermission(req(tool, input), at)), tool).toBe('deny-write');
+    // the limit itself is judged as before; one character more is not
+    const long = (n: number): string => `/r/${'a/'.repeat(n)}`.slice(0, n - 1) + 'f';
+    expect(why(composePermission(req('Write', { file_path: long(4096), content: 'x' }), at))).toBe('card');
+    expect(why(composePermission(req('Write', { file_path: long(4097), content: 'x' }), at))).toBe('path-too-long');
   });
 });
 

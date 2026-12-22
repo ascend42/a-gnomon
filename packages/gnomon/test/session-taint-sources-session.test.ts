@@ -16,6 +16,7 @@ import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { PATH_TOO_LONG_LINE } from '../src/kernel/supervisor/permission.js';
 import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
@@ -191,6 +192,32 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
       { hsid: s.hsid, path: 'README.md', tool: 'Write', postHash: sha, tainted: true, ...place },
     ]);
     expect(r.sup.outsideOf(s.hsid)).toMatchObject({ written: 1, steers: 1 });
+  }, 30_000);
+
+  it('file.written: a relative path, one padded past 4096 characters and one over 512 characters in the repo leave one row each, with the taint mark; a path too long to open is denied and leaves none', async () => {
+    const pad = './'.repeat(2100);
+    const deep = `${'d'.repeat(200)}/${'e'.repeat(200)}/${'f'.repeat(200)}.txt`;
+    const by = (id: string, file: string) => req(id, 'Write', { file_path: file, content: 'x' }, `toolu_${id.replace('-', '')}`);
+    const r = rig({ alwaysRule: ruleFor(['Write']) });
+    fs.mkdirSync(path.dirname(path.join(w.cwd, deep)), { recursive: true });
+    const s = await r.open([
+      by('p-rel', 'rel.txt'), by('p-pad', `${pad}pad.txt`), by('p-abs', `${w.cwd}/${pad}abs.txt`), by('p-endless', `${'a/'.repeat(20_000)}x`),
+      { waitFile: 'go' }, toolUse('toolu_wf', 'WebFetch', { url: 'https://example.com/x' }), toolResult('toolu_wf'),
+      by('t-rel', 'README.md'), by('t-pad', `${pad}tpad.txt`), by('t-deep', path.join(w.cwd, deep)),
+      req('p-end', 'Read', { file_path: '/etc/hosts' }),
+    ]);
+    const paths = () => r.of('file.written', s.hsid).map((x) => [x.payload.path, x.payload.tool, x.payload.tainted]);
+    await waitFor(() => paths().length >= 3);
+    fs.writeFileSync(path.join(w.stubDir, 'go'), '');
+    await waitFor(() => r.answers().some((t) => t.id === 't-deep') && paths().length >= 6);
+    expect(paths()).toEqual([
+      ['rel.txt', 'Write', false], ['pad.txt', 'Write', false], ['abs.txt', 'Write', false],
+      ['README.md', 'Write', true], ['tpad.txt', 'Write', true], [deep, 'Write', true],
+    ]);
+    expect(r.sup.outsideOf(s.hsid)).toMatchObject({ written: 3, steers: 1 });
+    expect(r.answers().find((t) => t.id === 'p-endless')).toMatchObject({ behavior: 'deny', message: PATH_TOO_LONG_LINE });
+    expect(r.of('session.inject', s.hsid).filter((x) => x.payload.why === 'path-too-long')).toHaveLength(1);
+    expect(r.rows.filter((x) => x.kind === 'approval.request' && JSON.stringify(x.payload).includes('a/a/a/a'))).toEqual([]);
   }, 30_000);
 
   it('G-TNT-25 (Aegis 3g): in auto-edits, a tainted session\'s edit to README / .purpose / docs/**.md becomes a card; a plain file still passes', async () => {

@@ -30,6 +30,7 @@ import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } fro
 import { GitVerbs } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { PATH_TOO_LONG_LINE } from '../src/kernel/supervisor/permission.js';
 import { planResume, resumeAfterUpgrade } from '../src/kernel/supervisor/resume.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
@@ -298,6 +299,42 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     expect(perm('a-own')).toMatchObject({ behavior: 'allow' });
     await turn(k, rows, b.hsid, [writeStep('b-7', f('src', 'b', 'seven.ts'))]);
     expect(perm('b-7')).toMatchObject({ behavior: 'allow' });
+  }, 120_000);
+
+  it('G-ROOM-06: a relative and a padded write a card allowed reach the footprint and leave one room.overlap each; under an enforced lease a padded one gets the lease line and a path too long to open its own', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const pad = './'.repeat(2100);
+    await turn(k, rows, a.hsid, callSteps('pad-lease', 'gnomon_lease', { targets: [{ path: 'src/a/' }], ttlMin: 60 }));
+    const lease = (mcpJson('pad-lease').granted as Array<{ leaseId: string }>)[0]!;
+    // ask mode: a card allows them, so the file.written row is the only one that names the file
+    k.modes.set(b.hsid, 'ask');
+    await turn(k, rows, b.hsid, [writeStep('pad-1', 'src/a/rel.ts'), writeStep('pad-2', `${pad}src/a/pad.ts`)], decideCards(k, b.hsid, 'allow', 2));
+    await waitFor(() => roomKind(rows, 'room.overlap').length >= 2);
+    await k.service.idle();
+    expect(of(rows, 'file.written', b.hsid).map((x) => x.payload.path)).toEqual(['src/a/rel.ts', 'src/a/pad.ts']);
+    expect(roomKind(rows, 'room.overlap').map((x) => [x.payload.hsid, x.payload.path])).toEqual([[b.hsid, 'src/a/rel.ts'], [b.hsid, 'src/a/pad.ts']]);
+    await turn(k, rows, a.hsid, callSteps('pad-room', 'gnomon_room', {}));
+    expect((mcpJson('pad-room').participants as Array<{ hsid: string; footprint: { n: number } }>).find((x) => x.hsid === b.hsid)!.footprint.n).toBe(2);
+
+    // the human enforces the lease: the padded path is the plain file; an endless one inside it is refused first
+    await k.enforce(lease.leaseId);
+    const cards = k.raised.length;
+    for (const mode of ['ask', 'auto-edits']) {
+      k.modes.set(b.hsid, mode);
+      await turn(k, rows, b.hsid, [writeStep(`pad-3-${mode}`, `${pad}src/a/no.ts`), writeStep(`pad-4-${mode}`, `src/a/${'zq/'.repeat(20_000)}x`)]);
+      expect(String(perm(`pad-3-${mode}`)!.message)).toMatch(/^Leased by session /);
+      expect(perm(`pad-4-${mode}`)).toMatchObject({ behavior: 'deny', message: PATH_TOO_LONG_LINE });
+    }
+    expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.answer === 'deny').map((x) => x.payload.why)).toEqual(['room-lease', 'path-too-long', 'room-lease', 'path-too-long']);
+    expect(k.raised).toHaveLength(cards);
+    expect(fs.readdirSync(path.join(w.cwd, 'src', 'a')).sort()).toEqual(['pad.ts', 'rel.ts', 'x.ts']);
   }, 120_000);
 
   it('G-ROOM-06: a file name no room row can carry is denied with no card in auto-edits, ask and manual, and after a kernel restart and resume', async () => {
