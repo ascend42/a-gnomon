@@ -69,7 +69,7 @@ async function shootOneWithChrome(bin, job) {
   // (its profile and temp folder are the launch's own, removed with it: T-2026-11-27-007)
   const dirs = chromeLaunchDirs('preview-');
   const profile = dirs.profile;
-  const chrome = spawn(bin, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${W},${H}`, '--hide-scrollbars', '--remote-debugging-port=0', job.url], { stdio: 'ignore', env: dirs.env });
+  const chrome = spawn(bin, ['--headless=new', '--use-mock-keychain', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${W},${H}`, '--hide-scrollbars', '--remote-debugging-port=0', job.url], { stdio: 'ignore', env: dirs.env });
   chrome.on('error', () => undefined);
   let ws = null;
   try {

@@ -64,7 +64,7 @@ async function chrome(): Promise<Cdp> {
       /* a lingering Chrome helper: the OS tmp reaper takes it */
     }
   });
-  const p: ChildProcess = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], {
+  const p: ChildProcess = spawn(CHROME, ['--headless=new', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], {
     stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, TMPDIR: `${chromeTmp}/`, MAC_CHROMIUM_TMPDIR: chromeTmp },
   });

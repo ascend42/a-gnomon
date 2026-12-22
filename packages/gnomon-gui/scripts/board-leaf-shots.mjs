@@ -62,7 +62,7 @@ async function launch(chrome, width, height, portWaitMs) {
   // T-2026-11-27-007, the scoped_dir* folders a killed Chrome left in the system temp folder)
   const dirs = chromeLaunchDirs('leaf-');
   const profile = dirs.profile;
-  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env: dirs.env });
+  const proc = spawn(chrome, ['--headless=new', '--use-mock-keychain', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env: dirs.env });
   proc.on('error', () => undefined); // a chrome that cannot be spawned shows as "did not open its DevTools port"
   const close = async (ws) => {
     try {
