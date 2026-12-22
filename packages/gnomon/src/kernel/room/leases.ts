@@ -59,7 +59,7 @@ import {
   type RoomParticipantState,
   type RoomView,
 } from '@a-company/gnomon-contracts';
-import { RoomFold, leaseById, leasesOf, roomOfSession, type FoldLease, type FoldRoom, type RoomRow, type RoomsState } from './fold.js';
+import { RoomFold, leaseById, leasesOf, roomOfSession, type FoldLease, type FoldOverlap, type FoldRoom, type RoomRow, type RoomsState } from './fold.js';
 import { pathKey } from './footprint.js';
 import { sameLane, type RoomRowDraft } from './lanes.js';
 
@@ -682,7 +682,7 @@ function placeOf(s: RoomsState, q: { hsid?: string; repoId?: string; lane?: Room
  * A file tool of `hsid` is about to write `path` (repo-relative, as written) in its lane. The ONLY deny is a foreign
  * path lease the human enforced; an agent's take, renew or release can never produce one (G-ROOM-13). The path is
  * compared by its key (`pathKey`) whatever its name: one that no row can carry is covered like a sibling with a plain
- * name, and `overlapRows` writes no row for it.
+ * name, and the row `overlapRows` writes for it has no `path`.
  */
 export function checkWrite(s: RoomsState, q: { hsid: string; path: string; repoId?: string; lane?: RoomLane }, ctx: LeaseCtx): WriteCheck {
   const at = placeOf(s, q);
@@ -775,13 +775,16 @@ export function resourceLeases(s: RoomsState, q: { hsid: string; resource: strin
 }
 
 /**
- * The `room.overlap` rows of one write that `checkWrite` found overlaps for (none for a path a row cannot carry): at most one per (hsid, other, path) per
- * 10 minutes and 60 per room per hour (both read from the fold, so they hold across a restart).
+ * The `room.overlap` rows of one write that `checkWrite` found overlaps for: at most one per (hsid, other, path) per 10
+ * minutes and 60 per room per hour (both read from the fold, so they hold across a restart). A path a row cannot carry
+ * gives a row with no `path`, at most one per (hsid, other, lease; or the footprint) per 10 minutes: a write into one
+ * lease never hides one into another, and a row with a path and one without never hold each other back.
  */
 export function overlapRows(s: RoomsState, q: { hsid: string; path: string; overlaps: readonly OverlapNote[] }, ctx: Pick<LeaseCtx, 'now' | 'platform'>): RoomRowDraft[] {
   const at = roomOfSession(s, q.hsid);
   const p = q.path.normalize('NFC');
-  if (!at || !isRoomFilePath(p)) return [];
+  if (!at) return [];
+  const nameable = isRoomFilePath(p);
   const { room } = at;
   const platform = platformOf(ctx);
   const k = pathKey(p, platform);
@@ -791,9 +794,11 @@ export function overlapRows(s: RoomsState, q: { hsid: string; path: string; over
   for (const n of q.overlaps) {
     if (hour + rows.length >= OVERLAPS_PER_HOUR) break;
     if (n.other === q.hsid || others.has(n.other)) continue;
-    if (room.overlaps.some((o) => o.hsid === q.hsid && o.other === n.other && ctx.now - ms(o.at) < OVERLAP_GAP_MS && pathKey(o.path, platform) === k)) continue;
+    const leaseId = n.via === 'lease' ? n.leaseId : undefined;
+    const same = (o: FoldOverlap): boolean => (nameable ? o.path !== undefined && pathKey(o.path, platform) === k : o.path === undefined && o.leaseId === leaseId);
+    if (room.overlaps.some((o) => o.hsid === q.hsid && o.other === n.other && ctx.now - ms(o.at) < OVERLAP_GAP_MS && same(o))) continue;
     others.add(n.other);
-    rows.push({ kind: 'room.overlap', payload: { repoId: room.repoId, hsid: q.hsid, other: n.other, path: p, via: n.via, ...(n.via === 'lease' && n.leaseId !== undefined ? { leaseId: n.leaseId } : {}) }, session: q.hsid });
+    rows.push({ kind: 'room.overlap', payload: { repoId: room.repoId, hsid: q.hsid, other: n.other, ...(nameable ? { path: p } : {}), via: n.via, ...(leaseId !== undefined ? { leaseId } : {}) }, session: q.hsid });
   }
   return rows;
 }

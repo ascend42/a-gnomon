@@ -53,6 +53,7 @@ import { canonicalJson, sanitizeDisplayText, type CardFlag } from '@a-company/gn
 import { createHash } from 'node:crypto';
 import { realpathFollow, realpathLoose, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
 import { gateWritePathOf } from '../room/gate.js';
+import { unaliased } from '../room/path-alias.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { agentText, cardLine, FIELD_BODY_PREFIX, fieldLines, nameFlags } from '../broker/card-text.js';
 import { simpleArgv } from './shell-readonly.js';
@@ -206,7 +207,8 @@ function isSteering(rel: string): boolean {
  * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
  * claude child runs). The forms: the lexical path, the realpath of its longest existing prefix with the rest appended
  * (realpathLoose), where a write lands with a dangling link followed (realpathFollow), and the landing path the
- * auto-edits pass resolved when it gave one. Null: not a file tool, or it names no path. The path AS WRITTEN has no
+ * auto-edits pass resolved when it gave one. A path through a macOS alias (room/path-alias.ts), which realpath does not
+ * collapse and may not even open, is resolved without it too. Null: not a file tool, or it names no path. The path AS WRITTEN has no
  * length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
  * left out.
  */
@@ -217,14 +219,17 @@ export function writeForms(tool: string, input: unknown, cwd: string, landing?: 
   // links are looked for in the part the OS can open; what is past it exists nowhere and is appended as text. The
   // resolvers make one system call per folder, so an endless path would otherwise hold the kernel up
   const max = resolveMax();
-  const cut = tooLongToOpen(lexical) ? Math.max(lexical.lastIndexOf(path.sep, max), path.parse(lexical).root.length) : lexical.length;
   const out = new Set<string>([lexical]);
   if (typeof landing === 'string' && landing !== '') out.add(landing);
-  for (const f of [realpathLoose, realpathFollow]) {
-    try {
-      out.add(path.join(f(lexical.slice(0, cut)), lexical.slice(cut)));
-    } catch {
-      /* an unresolvable form adds nothing; the lexical form is still judged */
+  for (const p of new Set([lexical, unaliased(lexical)])) {
+    out.add(p);
+    const cut = tooLongToOpen(p) ? Math.max(p.lastIndexOf(path.sep, max), path.parse(p).root.length) : p.length;
+    for (const f of [realpathLoose, realpathFollow]) {
+      try {
+        out.add(path.join(f(p.slice(0, cut)), p.slice(cut)));
+      } catch {
+        /* an unresolvable form adds nothing; the lexical form is still judged */
+      }
     }
   }
   return [...out];

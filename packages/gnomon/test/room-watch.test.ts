@@ -14,7 +14,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RoomWatchDir } from '../src/kernel/room/index.js';
+import { LANE_ROW_MIN_GAP_MS, type RoomWatchDir } from '../src/kernel/room/index.js';
 import { HAVE_GIT, MIN, git, gitWorld, serviceRig, type GitWorld, type ServiceRig } from './room-service-rig.js';
 
 const worlds: GitWorld[] = [];
@@ -111,6 +111,47 @@ describe.skipIf(!HAVE_GIT)('#repo-room HEAD watchers', () => {
     await pause(300);
     await r.service.idle();
     expect(lanes(r)).toHaveLength(1);
+  });
+
+  it('a real checkout of a branch the room cannot name, and back: a row each way, the old branch gone from the status and the tool, none of its text anywhere', async () => {
+    const g = world();
+    const f = fakeWatch();
+    const r = rig({ watchDir: f.watchDir });
+    const a = await r.session(g.main);
+    const branches = async (): Promise<unknown[]> => [
+      r.service.humanRooms()[0]!.participants.map((p) => p.branch),
+      ((await r.call(a, 'gnomon_room', {})).fence!.json.participants as Array<Record<string, unknown>>).map((p) => 'branchRef' in p),
+    ];
+    const move = async (...args: string[]): Promise<void> => {
+      git(g.main, 'checkout', '-q', ...args);
+      r.advance(LANE_ROW_MIN_GAP_MS);
+      f.open[0]!.fire('HEAD');
+      await r.service.idle();
+    };
+    expect(await branches()).toEqual([['trunk'], [true]]);
+    await move('-b', 'feature/#1-secret');
+    expect(lanes(r)).toEqual([{ repoId: expect.any(String), lane: { kind: 'main' }, from: 'refs/heads/trunk', to: 'unnamed' }]);
+    expect(await branches()).toEqual([[undefined], [false]]);
+    // from one such branch to another: what the room says is still true
+    await move('-b', 'feature/#2-secret');
+    expect(lanes(r)).toHaveLength(1);
+    // a session that joins there has no branch, and leaving it is a row
+    const b = await r.session(g.main);
+    expect('branch' in r.roomRows().find((x) => x.kind === 'room.joined' && x.payload.hsid === b)!.payload).toBe(false);
+    await move('trunk');
+    expect(lanes(r).slice(1)).toEqual([{ repoId: expect.any(String), lane: { kind: 'main' }, from: 'unnamed', to: 'refs/heads/trunk', branch: 'trunk' }]);
+    expect(await branches()).toEqual([['trunk', 'trunk'], [true, true]]);
+    expect(JSON.stringify([r.roomRows(), r.service.humanRooms(), (await r.call(a, 'gnomon_room', {})).text])).not.toContain('secret');
+    // a lane that starts there: the join is the baseline
+    const g2 = world();
+    git(g2.main, 'checkout', '-q', '-b', 'feature/#3');
+    const f2 = fakeWatch();
+    const r2 = rig({ watchDir: f2.watchDir });
+    await r2.session(g2.main);
+    git(g2.main, 'checkout', '-q', 'trunk');
+    f2.open[0]!.fire('HEAD');
+    await r2.service.idle();
+    expect(lanes(r2).map((x) => [x.from, x.to])).toEqual([['unnamed', 'refs/heads/trunk']]);
   });
 
   it('1,000 rapid rewrites of HEAD hold the rate: one row, then the newest head after 10 s', async () => {

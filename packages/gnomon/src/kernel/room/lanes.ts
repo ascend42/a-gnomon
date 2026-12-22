@@ -8,10 +8,13 @@
  *   - it is read through manifest/layers.ts `readGitPointer` (the kernel's one bounded pointer read): opened
  *     O_RDONLY | O_NOFOLLOW | O_NONBLOCK, the DESCRIPTOR is fstat'd, only a regular file of at most 4096 bytes is
  *     accepted, and the bytes come from that descriptor. A FIFO never blocks and is not read; a symlink is refused;
- *   - the content is accepted only as `ref: refs/heads/<plain name>` or a 40 or 64 hex commit id, with at most one
- *     trailing newline. Anything else is refused (`bad-content`);
- *   - a branch is a plain ref name (contracts ROOM_BRANCH_PATTERN, at most 80 characters) that the §4.5 display
- *     sanitizer leaves unchanged and unflagged. A branch that is not one is LEFT OUT: `readHead` refuses the HEAD.
+ *   - the content is accepted only as `ref: refs/heads/<name>`, with a name git itself would accept
+ *     (`gitWouldAcceptBranch`), or a 40 or 64 hex commit id, with at most one trailing newline. Anything else is
+ *     refused (`bad-content`);
+ *   - a branch the room can name is a plain ref name (contracts ROOM_BRANCH_PATTERN, at most 80 characters) that the
+ *     §4.5 display sanitizer leaves unchanged and unflagged. Any other name git accepts (`feature/#1`, a long or a
+ *     non-ASCII name) reads as the fixed head ROOM_HEAD_UNNAMED with no branch: the lane is no longer said to be on
+ *     the branch it left, and no text of the name is kept. A move between two such branches is no move.
  * `readHead` never throws.
  *
  * THE RATE RULE. `fs.watch` is a trigger only and belongs to the wiring (slice 11): the wiring calls `laneMoved`
@@ -31,6 +34,7 @@
 import {
   ROOM_HEAD_COMMIT_PATTERN,
   ROOM_HEAD_REF_PREFIX,
+  ROOM_HEAD_UNNAMED,
   ROOM_TEXT_MAX,
   isRoomBranch,
   isRoomHead,
@@ -74,17 +78,30 @@ export function isCleanRoomText(v: unknown, max: number): v is string {
 
 export type HeadRefusal = 'unreadable' | 'bad-content';
 export type HeadRead =
-  /** `head` is `refs/heads/<branch>` (then `branch` is set) or a commit id (detached: no branch) */
+  /** `head` is `refs/heads/<branch>` (then `branch` is set), a commit id (detached: no branch) or ROOM_HEAD_UNNAMED (no branch) */
   { ok: true; head: string; branch?: string } | { ok: false; why: HeadRefusal };
 
-/** The content rule alone (pure): `ref: refs/heads/<plain name>` or a 40 or 64 hex id, at most one trailing newline. */
+/**
+ * Would git take `name` as a branch (`git check-ref-format --branch`, without the `@{-N}` forms)? Pure. No component
+ * starts with `.`, ends with `.lock` or is empty; no `..`, `@{`, control character, DEL, space or any of `~^:?*[\`; no
+ * trailing `.`; not `@`; no leading `-`. A text with a lone surrogate or U+FFFD (bytes that are no UTF-8) is passed on:
+ * git takes any bytes.
+ */
+export function gitWouldAcceptBranch(name: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (name === '' || name === '@' || name.startsWith('-') || name.endsWith('.') || /[\u0000-\u0020\u007f~^:?*[\\]|\.\.|@\{/.test(name)) return false;
+  return name.split('/').every((c) => c !== '' && !c.startsWith('.') && !c.endsWith('.lock'));
+}
+
+/** The content rule alone (pure): `ref: refs/heads/<name git accepts>` or a 40 or 64 hex id, at most one trailing newline. */
 export function parseHead(text: string): HeadRead {
   const body = text.endsWith('\n') ? text.slice(0, -1) : text;
   if (ROOM_HEAD_COMMIT_PATTERN.test(body)) return { ok: true, head: body };
   const prefix = `ref: ${ROOM_HEAD_REF_PREFIX}`;
   if (!body.startsWith(prefix)) return { ok: false, why: 'bad-content' };
   const branch = body.slice(prefix.length);
-  if (!isRoomBranch(branch) || !isCleanRoomText(branch, ROOM_TEXT_MAX.branch)) return { ok: false, why: 'bad-content' };
+  if (!gitWouldAcceptBranch(branch)) return { ok: false, why: 'bad-content' };
+  if (!isRoomBranch(branch) || !isCleanRoomText(branch, ROOM_TEXT_MAX.branch)) return { ok: true, head: ROOM_HEAD_UNNAMED };
   return { ok: true, head: `${ROOM_HEAD_REF_PREFIX}${branch}`, branch };
 }
 

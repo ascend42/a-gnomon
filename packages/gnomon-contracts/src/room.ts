@@ -96,9 +96,14 @@ export const ROOM_TEXT_MAX = Object.freeze({ branch: 80, name: 80, status: 200, 
 export const ROOM_PATH_MAX = 1024;
 /** A lease id (kernel-minted). */
 export const LEASE_ID_PATTERN = /^lease:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
-/** room.lane{from, to}: what the lane's HEAD held: a branch ref, or a detached commit id (40 or 64 hex). */
+/** room.lane{from, to}: what the lane's HEAD held: a branch ref, a detached commit id (40 or 64 hex), or ROOM_HEAD_UNNAMED. */
 export const ROOM_HEAD_COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const ROOM_HEAD_REF_PREFIX = 'refs/heads/' as const;
+/**
+ * room.lane{from, to}: the lane is on a branch git accepts and a row cannot carry (ROOM_BRANCH_PATTERN). A fixed kernel
+ * word, never text of the branch; it is neither a ref nor hex, so a branch called `unnamed` is another value.
+ */
+export const ROOM_HEAD_UNNAMED = 'unnamed' as const;
 
 const TEXT_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
 /** Single-line display text of 1..max code points: no control, format, line or paragraph separator, no lone surrogate. */
@@ -115,10 +120,10 @@ export const ROOM_BRANCH_PATTERN = /^(?![-/])(?!.*\.\.)(?!.*\/$)(?!.*\.lock$)[A-
 export function isRoomBranch(v: unknown): v is string {
   return typeof v === 'string' && ROOM_BRANCH_PATTERN.test(v);
 }
-/** room.lane{from, to}: `refs/heads/<plain branch>` or a commit id. */
+/** room.lane{from, to}: `refs/heads/<plain branch>`, a commit id, or ROOM_HEAD_UNNAMED. */
 export function isRoomHead(v: unknown): v is string {
   if (typeof v !== 'string') return false;
-  if (ROOM_HEAD_COMMIT_PATTERN.test(v)) return true;
+  if (v === ROOM_HEAD_UNNAMED || ROOM_HEAD_COMMIT_PATTERN.test(v)) return true;
   return v.startsWith(ROOM_HEAD_REF_PREFIX) && isRoomBranch(v.slice(ROOM_HEAD_REF_PREFIX.length));
 }
 
@@ -192,7 +197,8 @@ export const ROOM_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = O
 export const ROOM_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'room.joined': Object.freeze(['branch', 'resumed']),
   'room.lane': Object.freeze(['branch']),
-  'room.overlap': Object.freeze(['leaseId']),
+  // no path: the write landed on a file whose path a row cannot carry (isRoomFilePath)
+  'room.overlap': Object.freeze(['leaseId', 'path']),
   'lease.taken': Object.freeze(['noteHash']),
 });
 
@@ -225,8 +231,9 @@ export function checkRoomKindPayload(c: Checker, kind: string, v: Record<string,
     case 'room.lane':
       if ('repoId' in v) repoId(c, 'repoId', v.repoId);
       if ('lane' in v) checkRoomLane(c, 'lane', v.lane);
-      for (const k of ['from', 'to'] as const) if (k in v && !isRoomHead(v[k])) c.fail(k, 'must be refs/heads/<plain branch> or a 40 or 64 hex commit id');
+      for (const k of ['from', 'to'] as const) if (k in v && !isRoomHead(v[k])) c.fail(k, `must be refs/heads/<plain branch>, a 40 or 64 hex commit id, or ${ROOM_HEAD_UNNAMED}`);
       if ('branch' in v) branch(c, 'branch', v.branch);
+      if ('branch' in v && v.to === ROOM_HEAD_UNNAMED) c.fail('branch', `is absent when to is ${ROOM_HEAD_UNNAMED}`);
       return true;
     case 'room.overlap':
       if ('repoId' in v) repoId(c, 'repoId', v.repoId);
@@ -337,6 +344,7 @@ export interface StatusRoomParticipant {
   lastActiveAt: string;
   /** the kernel's own taint fact for the session now, at every view (a session the kernel does not know reads as tainted) */
   tainted: boolean;
+  /** `n` counts every distinct path written, one a row cannot carry too; `paths` lists only those a row can carry */
   footprint: { n: number; paths: string[] };
   status?: { text: string; at: string; tainted: boolean };
   leases: string[];
@@ -467,7 +475,7 @@ export const ROOMS_DESCRIPTOR = Object.freeze({
   textMax: { ...ROOM_TEXT_MAX, label: ROOM_LABEL_MAX },
   pathMax: ROOM_PATH_MAX,
   branchPattern: ROOM_BRANCH_PATTERN.source,
-  head: { refPrefix: ROOM_HEAD_REF_PREFIX, commitPattern: ROOM_HEAD_COMMIT_PATTERN.source },
+  head: { refPrefix: ROOM_HEAD_REF_PREFIX, commitPattern: ROOM_HEAD_COMMIT_PATTERN.source, unnamed: ROOM_HEAD_UNNAMED },
   status: {
     field: 'status.rooms',
     keys: [...STATUS_ROOM_KEYS],

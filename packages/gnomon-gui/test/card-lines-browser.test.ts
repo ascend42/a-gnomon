@@ -176,7 +176,7 @@ describe.skipIf(!ASKED)('#gui-card-lines in a real Chrome', () => {
   };
 
   it('a pinned card’s keys are in the zone when it arrives, before anyone scrolls', async () => {
-    const names = ['names hostile tainted', 'names long', 'names gap', 'names net run', 'names net run tainted', 'names net run plain', 'names net run plain tainted', 'names net run long', 'names check', 'names resume', 'names runs in unclean'];
+    const names = ['names hostile tainted', 'names long', 'names gap', 'names net run', 'names net run tainted', 'names net run plain', 'names net run plain tainted', 'names net run long', 'names check', 'names check paused', 'names resume', 'names runs in unclean'];
     for (const size of WINDOWS) {
       inZone((await pinnedOf('card-paths', [[FENCED], [PLAIN]], size))[0]![0]!, [size, 'hostile']);
       const seen = await pinnedOf('card-names', names.map((x) => [id(x)]), size);
@@ -194,13 +194,17 @@ describe.skipIf(!ASKED)('#gui-card-lines in a real Chrome', () => {
   }, 300_000);
 
   it('Resume, a contained check and Run with network: the fence of a name the face says is below is on the face, details closed', async () => {
-    for (const name of ['names resume', 'names check', 'names net run']) for (const theme of ['day', 'night'] as const) for (const size of SIZES) {
+    for (const name of ['names resume', 'names check', 'names check paused', 'names net run']) for (const theme of ['day', 'night'] as const) for (const size of SIZES) {
       const a = await see('card-names', id(name), { ...size, theme, shot: `${name.slice(6).replace(/ /g, '-')}-closed-${size.width}` });
       for (const zone of [a.stack, a.pinned]) {
         hangs(zone);
         const at = (re: RegExp): number => zone.findIndex((l) => re.test(l.text.trimStart()));
         const says = zone.map((l) => l.text).join('').replace(/\s+/g, '');
         expect(says).toMatch(/\((?:filename|folder),shownbelow\)/);
+        // every line that says so stands above the fence it points at (the words may wrap: the row that ends them counts)
+        const pointers = zone.flatMap((l, i) => (/below\)/.test(l.text) ? [i] : []));
+        expect(pointers.length, JSON.stringify(zone)).toBeGreaterThan(0);
+        for (const i of pointers) expect(i, JSON.stringify(zone)).toBeLessThan(at(/^│ "line/));
         expect(at(/^│ "line/), JSON.stringify(zone)).toBeGreaterThan(at(/^(?:paused|contained:|runs outside)/));
         expect(says.split('"line').length - 1).toBe(1);
       }

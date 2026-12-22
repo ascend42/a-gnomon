@@ -7,6 +7,7 @@
  * are the four tools of the kernel's `gnomon` MCP server. status and requests are the human's surface (slice 12): the
  * dispatcher serves `status.rooms` and the two lease requests from them.
  */
+export * from './path-alias.js';
 export * from './identity.js';
 export * from './lanes.js';
 export * from './fold.js';

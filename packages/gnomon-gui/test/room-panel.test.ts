@@ -248,7 +248,8 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
       ['fact', 'billing-docs joined, in the main checkout beside billing-ui'],
       ['fact', 'billing-ui took src/totals/ for 45m'],
       ['you', 'You enforced billing-ui’s lease on src/totals/ until 14:45'],
-      ['warn', 'billing-docs’s edit to src/totals/round.ts was denied: billing-ui’s lease there is enforced. No card was raised.'],
+      // its lease is enforced now; the edit was made before that, or it would have left no row
+      ['warn', 'billing-docs edited src/totals/round.ts, inside billing-ui’s lease. The edit went ahead.'],
       ['warn', 'billing-ui edited src/routes/a.ts, inside billing-api’s advisory lease. The edit went ahead.'],
       ['fact', 'the main checkout changed branch: main to fix/rounding-once'],
       ['fact', 'a hidden session’s lease on git expired'],
@@ -259,6 +260,35 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
     expect(lines[3]!.parts).toContainEqual({ q: 'src/totals/round.ts' });
     expect(lines[5]!.parts).toEqual([ 'the main checkout', ' changed branch: ', { q: 'main' }, ' to ', { q: 'fix/rounding-once' }]);
     expect(lines[0]!.time).toBe('14:02');
+  });
+
+  it('a file or a branch the kernel could not name: said in plain words, never quoted, never undefined', () => {
+    const rs = billing();
+    const n = (seq: number, kind: string, payload: Record<string, unknown>): RoomNotice => ({ seq, kind, at: '2026-12-15T14:02:00.000Z', payload });
+    const lines = noticeLines({
+      room: rs.rooms.get(REPO)!,
+      facts,
+      now: NOW,
+      notices: [
+        n(1, 'room.overlap', { repoId: REPO, hsid: UI, other: API, via: 'lease', leaseId: leaseId('api routes') }),
+        n(2, 'room.overlap', { repoId: REPO, hsid: DOCS, other: UI, via: 'lease', leaseId: leaseId('ui totals') }), // enforced now
+        n(3, 'room.overlap', { repoId: REPO, hsid: UI, other: API, via: 'lease', leaseId: leaseId('long gone') }),
+        n(4, 'room.overlap', { repoId: REPO, hsid: UI, other: API, via: 'footprint' }),
+        n(5, 'room.lane', { repoId: REPO, lane: MAIN, from: 'refs/heads/main', to: 'unnamed' }),
+        n(6, 'room.lane', { repoId: REPO, lane: MAIN, from: 'unnamed', to: 'refs/heads/unnamed', branch: 'unnamed' }),
+      ],
+    });
+    expect(lines.map((l) => [l.mark, words(l.parts)])).toEqual([
+      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease on src/routes/. The edit went ahead.'],
+      ['warn', 'billing-docs edited a file whose name can’t be shown, inside billing-ui’s lease on src/totals/. The edit went ahead.'],
+      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease. The edit went ahead.'],
+      ['warn', 'billing-ui edited a file whose name can’t be shown, and billing-api edited it too.'],
+      ['fact', 'the main checkout changed branch: main to a branch whose name can’t be shown'],
+      ['fact', 'the main checkout changed branch: a branch whose name can’t be shown to unnamed'],
+    ]);
+    expect(lines[4]!.parts).toEqual(['the main checkout', ' changed branch: ', { q: 'main' }, ' to ', 'a branch whose name can’t be shown']);
+    expect(lines[5]!.parts.at(-1)).toEqual({ q: 'unnamed' }); // a real branch of that name is quoted
+    expect(JSON.stringify(lines)).not.toContain('undefined');
   });
 
   describe('the lease-ending notice: derived from status and the clock, never a stored row', () => {

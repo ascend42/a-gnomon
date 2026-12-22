@@ -155,8 +155,10 @@ export type RoomNotice =
   | { kind: 'released'; at: string; hsid: string; target: LeaseTarget; reason: 'released' | 'expired' | 'holder-exited' | 'idle' | 'human' }
   | { kind: 'enforced'; at: string; hsid: string; target: LeaseTarget }
   | { kind: 'refused'; at: string; hsid: string; target: LeaseTarget; why: 'conflict' | 'cap' | 'cooldown' | 'bad-target' }
-  | { kind: 'lane'; at: string; lane: RoomLane; branch?: string }
-  | { kind: 'overlap'; at: string; hsid: string; other: string; path: string };
+  /** `head` says why there is no branch: a detached commit, or a branch the room cannot name; neither: the branch is withheld */
+  | { kind: 'lane'; at: string; lane: RoomLane; branch?: string; head?: 'commit' | 'unnamed' }
+  /** no `path`: a file whose path no row can carry */
+  | { kind: 'overlap'; at: string; hsid: string; other: string; path?: string };
 
 /** The words of the agent-influenced parts of a notice (in a tool result: refs into fence blocks). */
 export interface NoticeWords {
@@ -197,9 +199,9 @@ export function noticeLine(n: RoomNotice, w: NoticeWords): string {
       return `${when}: ${who(n.hsid)} was refused a lease on ${w.target(n.target, n.hsid)}: ${REFUSED[n.why] ?? 'it was refused'}.`;
     case 'lane': {
       const lane = laneWords(n.lane);
-      return `${when}: ${lane.charAt(0).toUpperCase()}${lane.slice(1)} moved${n.branch !== undefined ? ` to branch ${w.branch(n.branch)}` : ' to a detached commit'}.`;
+      return `${when}: ${lane.charAt(0).toUpperCase()}${lane.slice(1)} moved${n.branch !== undefined ? ` to branch ${w.branch(n.branch)}` : n.head === 'unnamed' ? ' to a branch whose name Gnomon cannot show' : n.head === 'commit' ? ' to a detached commit' : ''}.`;
     }
     default:
-      return `${when}: ${who(n.hsid)} wrote ${w.path(n.path, n.hsid)}, which ${who(n.other)} also changed or leased.`;
+      return `${when}: ${who(n.hsid)} wrote ${n.path !== undefined ? w.path(n.path, n.hsid) : 'a file whose name Gnomon cannot show'}, which ${who(n.other)} also changed or leased.`;
   }
 }

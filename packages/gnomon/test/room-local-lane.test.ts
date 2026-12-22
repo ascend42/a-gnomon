@@ -337,6 +337,19 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-14: a path lease the human enforced binds a l
     expect(w.rig.service.gate({ hsid: peer, tool: 'Write', input: { file_path: f }, paths: [f] })?.deny).toMatch(new RegExp(`^Leased by session ${hsidTail(hsid)} until`));
   }, 60_000);
 
+  it.skipIf(path.sep !== '/')('G-ROOM-02: a write to a name no row can carry is counted and leaves one room.overlap with no path', async () => {
+    // a backslash (win32: a separator there); the child itself refuses a name with a control character
+    const w = await world([call('write_file', { path: 'src/a/odd\\name.txt', content: 'odd\n' }), { content: 'Written.' }]);
+    const peer = await w.rig.session(w.main);
+    const leaseId = grantedOf(await w.rig.call(peer, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!.leaseId;
+    const hsid = await w.open();
+    await w.turn(hsid, 'write it');
+    expect(fs.readFileSync(path.join(w.main, 'src', 'a', 'odd\\name.txt'), 'utf8')).toBe('odd\n');
+    await w.rig.service.idle();
+    expect(w.rig.service.footprints.of(hsid)).toEqual({ n: 1, paths: [] });
+    expect(w.rig.roomRows().filter((x) => x.kind === 'room.overlap').map((x) => x.payload)).toEqual([{ repoId: expect.any(String), hsid, other: peer, via: 'lease', leaseId }]);
+  }, 60_000);
+
   it('two parallel writes with EMPTY call ids, one refused and one allowed: the allowed one lands and the session is not stopped', async () => {
     // both calls travel under one label; the refused one ends first or last, and must not use the other's allow
     const w = await world([

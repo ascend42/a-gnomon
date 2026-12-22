@@ -214,6 +214,21 @@ describe.skipIf(!ASKED)('#gui-room in a real Chrome', () => {
     expect(a.folded).toMatchObject({ hidden: true, focus: BILLING });
   }, 120_000);
 
+  it('edits and a branch the kernel could not name: the notices say so in plain words, and the lane shows no branch', async () => {
+    for (const theme of ['day', 'night'] as const) {
+      const a = await real([
+        { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },
+        { press: ROOMKEY }, { until: leafOpen, as: 'the leaf' }, { until: `document.querySelector('.rp-leaf').innerText.includes('edited it too')`, as: 'the last notice' },
+        { read: `document.querySelector('.rp-leaf').innerText.replace(/\\s+/g, ' ')`, as: 'text' },
+      ], { theme, fixture: 'rooms-unnamed', shot: `unnamed-${theme === 'day' ? 'light' : 'dark'}` });
+      expect(a.text).toContain('billing-docs edited a file whose name can’t be shown, inside billing-ui’s lease on “src/totals/”. The edit went ahead.');
+      expect(a.text).toContain('billing-ui edited a file whose name can’t be shown, inside billing-docs’s lease on “docs/”. The edit went ahead.');
+      expect(a.text).toContain('billing-docs edited a file whose name can’t be shown, and billing-ui edited it too.');
+      expect(a.text).toContain('the main checkout changed branch: “main” to a branch whose name can’t be shown');
+      expect(a.text).not.toMatch(/undefined|null|unnamed|was denied/);
+    }
+  }, 120_000);
+
   it('release is one press: the lease id sent is the status’s, the row leaves with the next status', async () => {
     const a = await real([
       { until: `!!document.querySelector('${ROOMKEY}')`, as: 'the room key' },

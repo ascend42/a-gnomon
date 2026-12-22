@@ -17,6 +17,7 @@ import {
   canonLeasePath,
   canonTarget,
   foldRoomRows,
+  overlapRows,
   pathCovers,
   pathsOverlap,
   roomsDigest,
@@ -480,7 +481,7 @@ describe('G-ROOM-08 (the engine half): the git lease, holding back, and ttl boun
     expect(r.engine.checkGit({ hsid: b })).toBeNull();
   });
 
-  it('a landed path, or a written one, that no room row can carry is covered like any other; no overlap row is drafted for it', () => {
+  it('a landed path, or a written one, that no room row can carry is covered like any other; its overlap row has no path', () => {
     for (const platform of ['linux', 'darwin']) {
       const r = makeRig({ platform });
       const [a, b] = [r.join(), r.join()];
@@ -491,7 +492,7 @@ describe('G-ROOM-08 (the engine half): the git lease, holding back, and ttl boun
         expect(land(`shared/${n}`).waits, JSON.stringify(n)).toBe(false);
         const c = r.engine.checkWrite({ hsid: b, path: `shared/${n}` });
         expect(c, JSON.stringify(n)).toEqual({ deny: null, overlaps: [{ other: a, via: 'lease', leaseId: id }] });
-        expect(r.engine.overlapRows({ hsid: b, path: `shared/${n}`, overlaps: c.overlaps })).toEqual([]);
+        expect(r.engine.overlapRows({ hsid: b, path: `shared/${n}`, overlaps: c.overlaps })).toEqual([{ kind: 'room.overlap', session: b, payload: { repoId: REPO, hsid: b, other: a, via: 'lease', leaseId: id } }]);
       }
       r.run(r.engine.enforce(id, CONN));
       for (const n of names) {
@@ -664,6 +665,38 @@ describe('G-ROOM-10 (the caps half): caps refuse and nothing is evicted', () => 
     expect(many).toBe(OVERLAPS_PER_HOUR - 2);
     r.advance(60 * MIN);
     expect(write('src/gen/f499.ts')).toBe(1);
+  });
+
+  it('room.overlap with no path: one per (hsid, other, lease or footprint) per 10 minutes, inside the same 60 an hour; it and a named row never hold each other back', () => {
+    const r = makeRig();
+    const [a, b, c] = [r.join(), r.join(), r.join()];
+    r.run(r.engine.take({ hsid: a, targets: [{ path: 'one/' }, { path: 'two/' }], ttlMin: 240 }));
+    r.footprints.set(a, new Set(['x\ty', 'x\tz']));
+    const write = (p: string, hsid = b): Array<Record<string, unknown>> => r.commit(r.engine.overlapRows({ hsid, path: p, overlaps: r.engine.checkWrite({ hsid, path: p }).overlaps })).map((x) => x.payload as Record<string, unknown>);
+    const first = write('one/a\tb');
+    expect(first).toEqual([{ repoId: REPO, hsid: b, other: a, via: 'lease', leaseId: expect.any(String) }]);
+    // another odd name in the same lease: nothing; in the other lease, by footprint, and by another session: a row each
+    expect(write('one/c\td')).toEqual([]);
+    const second = write('two/a\tb');
+    expect(second).toHaveLength(1);
+    expect(second[0]!.leaseId).not.toBe(first[0]!.leaseId);
+    expect(write('x\ty')).toEqual([{ repoId: REPO, hsid: b, other: a, via: 'footprint' }]);
+    expect(write('x\tz')).toEqual([]);
+    expect(write('one/a\tb', c)).toHaveLength(1);
+    // a named row of the same lease is written after a pathless one, and a pathless one after a named one
+    expect(write('one/plain.ts').map((x) => x.path)).toEqual(['one/plain.ts']);
+    expect(write('two/plain.ts', c).map((x) => x.path)).toEqual(['two/plain.ts']);
+    expect(write('two/a\tb', c)).toHaveLength(1);
+    // the replay holds the same rate state, and the same bytes
+    const again = foldRoomRows(r.log, K);
+    expect(roomsDigest(again)).toBe(r.engine.fold.digest());
+    expect(overlapRows(again, { hsid: b, path: 'one/e\tf', overlaps: r.engine.checkWrite({ hsid: b, path: 'one/e\tf' }).overlaps }, { now: r.now(), platform: 'linux' })).toEqual([]);
+    r.advance(OVERLAP_GAP_MS);
+    expect(write('one/c\td')).toHaveLength(1);
+    // the hour is shared: once plain names fill it, an odd one writes nothing
+    for (let i = 0; r.log.filter((x) => x.kind === 'room.overlap').length < OVERLAPS_PER_HOUR; i++) expect(write(`one/f${i}.ts`)).toHaveLength(1);
+    r.advance(OVERLAP_GAP_MS);
+    expect(write('two/a\tb')).toEqual([]);
   });
 });
 

@@ -16,7 +16,7 @@
  *
  * The leaseId of a press (condition 3) is read from the CURRENT status at the moment of the press: `leaseForPress`.
  */
-import { isKnownLeaseResource, type RoomLane, type StatusRoom, type StatusRoomLease, type StatusRoomParticipant } from '@a-company/gnomon-contracts';
+import { ROOM_HEAD_UNNAMED, isKnownLeaseResource, type RoomLane, type StatusRoom, type StatusRoomLease, type StatusRoomParticipant } from '@a-company/gnomon-contracts';
 import { railStateWord, sessionSaidName, stapleOf, type RoomNotice, type RoomState, type StapleForm } from './room.js';
 
 /** Lease rows past which the leases group by holder (design 3). */
@@ -339,7 +339,8 @@ export interface NoticeLine {
 }
 const NOTICE_GLYPH: Readonly<Record<NoticeMark, string>> = Object.freeze({ fact: '⊙', you: '●', warn: '◆' });
 export const noticeGlyph = (m: NoticeMark): string => NOTICE_GLYPH[m];
-const branchOf = (head: unknown): Part => (typeof head === 'string' && head.startsWith('refs/heads/') ? { q: head.slice('refs/heads/'.length) } : typeof head === 'string' ? { q: head.slice(0, 12) } : 'nothing');
+/** A lane's head in a notice: a branch or a commit quoted; a branch the kernel could not name in fixed words, never quoted as one. */
+const branchOf = (head: unknown): Part => (head === ROOM_HEAD_UNNAMED ? 'a branch whose name can’t be shown' : typeof head === 'string' && head.startsWith('refs/heads/') ? { q: head.slice('refs/heads/'.length) } : typeof head === 'string' ? { q: head.slice(0, 12) } : 'nothing');
 const mins = (from: string | null, to: unknown): string => {
   const ms = typeof to === 'string' && from ? Date.parse(to) - Date.parse(from) : NaN;
   if (!Number.isFinite(ms) || ms <= 0) return '';
@@ -423,10 +424,13 @@ export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' 
         line('fact', ...laneWords(p.lane as RoomLane), ' changed branch: ', branchOf(p.from), ' to ', branchOf(p.to));
         break;
       case 'room.overlap': {
-        const via = p.leaseId ? known.get(p.leaseId as string) : undefined;
-        if (via?.enforced) line('warn', `${possessive(name(p.hsid))} edit to `, { q: p.path as string }, ` was denied: ${possessive(name(p.other))} lease there is enforced. No card was raised.`);
-        else if (p.via === 'lease') line('warn', `${name(p.hsid)} edited `, { q: p.path as string }, `, inside ${possessive(name(p.other))} advisory lease. The edit went ahead.`);
-        else line('warn', `${name(p.hsid)} edited `, { q: p.path as string }, `, a file ${name(p.other)} edited too. The edit went ahead.`);
+        // the kernel writes this row for an edit that went ahead only: a lease enforced now did not stop it
+        if (typeof p.path !== 'string') {
+          const what = `${name(p.hsid)} edited a file whose name can’t be shown, `;
+          if (p.via === 'lease') line('warn', `${what}inside ${possessive(name(p.other))} lease`, ...(lease ? [' on ', targetPart(lease.target)] : []), '. The edit went ahead.');
+          else line('warn', `${what}and ${name(p.other)} edited it too.`);
+        } else if (p.via === 'lease') line('warn', `${name(p.hsid)} edited `, { q: p.path }, `, inside ${possessive(name(p.other))} ${lease?.enforced ? '' : 'advisory '}lease. The edit went ahead.`);
+        else line('warn', `${name(p.hsid)} edited `, { q: p.path }, `, a file ${name(p.other)} edited too. The edit went ahead.`);
         break;
       }
       case 'lease.taken':

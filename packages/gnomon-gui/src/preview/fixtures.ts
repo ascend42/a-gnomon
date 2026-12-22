@@ -50,6 +50,8 @@ export interface Fixture {
   rulesState?: string;
   /** #gui-prefs: the auth result's `prefs{rev, values}` (this device's kernel-held preferences); absent: an older kernel */
   prefs?: { rev: number; values: Record<string, unknown> };
+  /** #gui-room: rows the kernel writes once the page has its first status (a room notice older than the status is not shown) */
+  after?: ReadonlyArray<{ at: string; kind: string; payload: Record<string, unknown> }>;
 }
 
 /* ── the chain builder ───────────────────────────────────────────── */
@@ -291,6 +293,7 @@ const nameBash = (name: string, cwd: string, cwdLines: string[], flags: string[]
 const RESUME_DETAIL = { op: 'auto-work.resume', hsid: BILLING, paths: [...NAME_RESUME] };
 const REPIN_DETAIL = { action: 'mcp.repin', id: 'user::browser', name: 'browser', server: 'browser', textHash: `sha256:${'c'.repeat(64)}`, rootRows: [], rootDecisions: ['allow'] };
 const CHECK_DETAIL = { op: 'work.check', family: 'js', argv: ['/usr/local/bin/npm', 'test'], cwd: NAME_CWDS[1], inputHash: `sha256:${'e'.repeat(64)}` };
+const CHECK_PAUSED_DETAIL = { ...CHECK_DETAIL, cwd: NAME_CWDS[0] };
 const netDetail = (cwd: string, command: string) => ({ op: 'net.run', command, cwd, hosts: ['registry.npmjs.org'], netClass: 'pkg-registry', refused: [], inputHash: `sha256:${'d'.repeat(64)}`, timeoutMs: 120000 });
 const NET_BELOW = ['(folder, shown below)', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'];
 const nameNet = (name: string, cwd: string, folder: string[], taint?: string, command = NAME_NET): Record<string, unknown> =>
@@ -309,6 +312,7 @@ const NAME_CARDS: Array<{ card: Record<string, unknown>; tool?: string; tool_inp
   { card: nameNet('names net run plain tainted', NAME_CWDS[0], ['packages/totals'], NAME_TAINT_NET) },
   { card: nameNet('names net run long', NAME_CWDS[0], ['packages/totals'], NAME_TAINT_NET, NAME_NET_LONG) },
   { card: cardOf({ name: 'names check', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in (folder, shown below)", 'asks because run mode is ask', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'], extra: [{ type: 'work-check', detail: CHECK_DETAIL }], detail: CHECK_DETAIL, decisions: ['allow', 'deny'] }) },
+  { card: cardOf({ name: 'names check paused', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in packages/totals", 'asks because auto-work is paused: (file name, shown below) changed', 'file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'], extra: [{ type: 'work-check', detail: CHECK_PAUSED_DETAIL }], detail: CHECK_PAUSED_DETAIL, decisions: ['allow', 'deny'] }) },
 ];
 
 /** #gui-ask-card: an ask-user card's detail as the kernel composes it (permission.ts composePermission), so the GUI verifies it. */
@@ -672,6 +676,22 @@ function roomsChain(many = false): Chain {
   }
   return c;
 }
+/** What the kernel cannot name, in billing: the main checkout on an unnamed branch and three edits of files with no path. */
+function roomsUnnamedRows(): NonNullable<Fixture['after']> {
+  const repoId = roomIdOf('billing');
+  return [
+    { at: T('14:03'), kind: 'room.lane', payload: { repoId, lane: { kind: 'main' }, from: 'refs/heads/main', to: 'unnamed' } },
+    { at: T('14:04'), kind: 'room.overlap', payload: { repoId, hsid: R.docs, other: R.ui, via: 'lease', leaseId: leaseIdOf('ui totals') } },
+    { at: T('14:05'), kind: 'room.overlap', payload: { repoId, hsid: R.ui, other: R.docs, via: 'lease', leaseId: leaseIdOf('docs docs') } },
+    { at: T('14:06'), kind: 'room.overlap', payload: { repoId, hsid: R.docs, other: R.ui, via: 'footprint' } },
+  ];
+}
+/** The room status beside it: the sessions in the main checkout show no branch. */
+function roomsUnnamedStatus(): Record<string, unknown> {
+  const s = roomsStatus() as { rooms: Array<{ label: string; participants: Array<Record<string, unknown>> }> };
+  for (const p of s.rooms.find((r) => r.label === 'billing')!.participants) if ((p.lane as { kind: string }).kind === 'main') delete p.branch;
+  return s as unknown as Record<string, unknown>;
+}
 function roomsStatus(many = false): Record<string, unknown> {
   const main = { kind: 'main' };
   const part = (hsid: string, o: Record<string, unknown> = {}): Record<string, unknown> => ({ hsid, lane: main, view: 'full', state: 'idle', lastActiveAt: T('14:06'), tainted: false, footprint: { n: 0, paths: [] }, leases: [], ...o });
@@ -719,7 +739,7 @@ const ROOMS_PREFS = { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')
 /** S5: the Workshop's declared view as #mod-host status reports a running mod's views. */
 const WORKSHOP_VIEW = { name: 'gnomon.workshop', viewId: 'workshop.strip', slot: 'sidebar', placement: 'append', dev: false };
 
-function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState' | 'prefs'> = {}): Fixture {
+function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState' | 'prefs' | 'after'> = {}): Fixture {
   return { name, title, rows: c.rows(), status, focus, workshop, ...extra };
 }
 
@@ -1118,6 +1138,7 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'mods-relay-refused': fixture('mods-relay-refused', "Mods: neurons' server was not started (its drive isn't connected)", deskChain(), { ...statusOf(VOICE_RUNNING), ...modSetupStatus({ refused: "drive Vault isn't connected: connect it, and the next new session starts it" }) }, BILLING, false, { open: 'mods' }),
   'mods-relay-card': fixture('mods-relay-card', 'The setup card of a mod server behind the relay: its folder on a drive, the Obsidian line and the git sign-in', deskChain({ relayCard: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
   rooms: fixture('rooms', 'Location groups: atelier, billing on two lanes with a hidden session, gnomon-web folded with a card, ledgerette failed, warpline pinned and empty, a plain folder', roomsChain(), roomsStatus(), R.ui, false, { prefs: ROOMS_PREFS }),
+  'rooms-unnamed': fixture('rooms-unnamed', 'The billing room with edits of files whose names cannot be shown, and the main checkout on a branch whose name cannot be shown', roomsChain(), roomsUnnamedStatus(), R.ui, false, { prefs: ROOMS_PREFS, after: roomsUnnamedRows() }),
   'rooms-many': fixture('rooms-many', 'Location groups: twelve sessions in one location (the quiet ones fold), a long plain folder', roomsChain(true), roomsStatus(true), R.ui, false, { prefs: { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')] } } }),
   desk: fixture('desk', 'Desk: 5 active, 12 past, the billing chat, 4 cards', deskChain(), statusOf(VOICE_RUNNING), BILLING),
   // #gui-board (boards S1.0, DEV ONLY): the stock engine mounted over the transcript through the real lazy loader,

@@ -1,10 +1,10 @@
 /**
  * #repo-room lanes (spec §3.10 "Reading HEAD", the HEAD and rate halves of G-ROOM-10): a FIFO or symlink at HEAD
- * neither blocks nor is read; oversize, non-regular and garbage content is refused; a branch with a control or bidi
- * character is left out; `room.lane` holds its rate under a HEAD rewritten 1,000 times, coalescing and `churning`.
+ * neither blocks nor is read; oversize, non-regular and garbage content, and a branch git itself refuses, is refused; a
+ * branch git accepts and the room cannot name is the fixed head `unnamed`, with none of its text; `room.lane` holds its rate under a HEAD rewritten 1,000 times, coalescing and `churning`.
  * The clock is injected; no watcher and no timer runs.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -16,6 +16,7 @@ import {
   LANE_ROWS_PER_HOUR,
   LANE_ROW_MIN_GAP_MS,
   createLaneRate,
+  gitWouldAcceptBranch,
   isCleanRoomText,
   laneBaseline,
   laneChurning,
@@ -41,6 +42,7 @@ const headWith = (content: string | Buffer): string => {
 };
 // FIFOs and symlinks are POSIX facts; on win32 those cases do not apply (the bound and the content rule still do)
 const POSIX = path.sep === '/';
+const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
 
 describe('reading HEAD', () => {
   it('accepts a plain branch ref and a 40 or 64 hex commit id, with at most one trailing newline', () => {
@@ -69,7 +71,18 @@ describe('reading HEAD', () => {
       'ref: refs/heads/trail/\n',
       'ref: refs/heads/-rf\n',
       'ref: refs/heads/main.lock\n',
-      `ref: refs/heads/${'b'.repeat(81)}\n`,
+      // names git refuses: they never become `unnamed`
+      'ref: refs/heads/\n',
+      'ref: refs/heads/.invalid\n', // the stub HEAD of a reftable repository
+      'ref: refs/heads/a/.b\n',
+      'ref: refs/heads/a.lock/b\n',
+      'ref: refs/heads/a//b\n',
+      'ref: refs/heads/a.\n',
+      'ref: refs/heads/@\n',
+      'ref: refs/heads/a@{1}\n',
+      ...[...'~^:?*[\\'].map((c) => `ref: refs/heads/a${c}b\n`),
+      'ref: refs/heads/#1..2\n',
+      'unnamed\n',
       `${'a'.repeat(39)}\n`,
       `${'a'.repeat(41)}\n`,
       `${'A'.repeat(40)}\n`,
@@ -79,8 +92,24 @@ describe('reading HEAD', () => {
     for (const b of bad) expect(readHead(headWith(b)), JSON.stringify(b)).toEqual({ ok: false, why: 'bad-content' });
   });
 
-  it('a branch with a control, format or bidi character, or a lone surrogate, is left out', () => {
-    for (const ch of ['\u0007', '\u001b[31m', '\u0000', '\u007f', '​', '‮', '⁦', ' ', '﻿', '\ud800', 'é', ' ']) {
+  it('a branch git accepts and the room cannot name is the fixed head `unnamed`, with no branch and none of its text', () => {
+    const names = ['feature/#123', 'a@b', '@/x', 'a=b', 'wow!', '100%', 'a&b', "it's", '(x)', 'a,b', 'a;b', '<x>', '{x}', 'a|b', '"q"', '$HOME', '`x`', 'é', '日本', 'b'.repeat(81), 'x'.repeat(2000), '\u200b', '\u202eabc', '\u2066', '\u00a0', '\ufeff', '\ud800'];
+    for (const b of names) {
+      expect(gitWouldAcceptBranch(b), JSON.stringify(b)).toBe(true);
+      expect(readHead(headWith(`ref: refs/heads/${b}\n`)), JSON.stringify(b)).toEqual({ ok: true, head: 'unnamed' });
+    }
+    // a real branch of that name is a branch like any other
+    expect(parseHead('ref: refs/heads/unnamed\n')).toEqual({ ok: true, head: 'refs/heads/unnamed', branch: 'unnamed' });
+  });
+
+  it.skipIf(!HAVE_GIT)('gitWouldAcceptBranch agrees with git itself', () => {
+    const names = ['main', 'feature/#1', 'a b', 'a..b', 'a.', '.a', 'a/.b', 'a.lock', 'a.lock/b', 'a.lockx', 'a//b', '/a', 'a/', '-a', 'a/-b', '@a', 'a@', 'a@{', 'a@{1}b', 'a{', '{@', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a]b', 'a\\b', 'a\tb', 'a\u007fb', 'a.b', 'a/b.', 'é', '日本', '\u200b', "'", '"', '`', '$x', '(', ')', '<', '>', '|', '&', ';', ',', '%', '!', '=', '+', '_'];
+    // ('@' alone is refused above; to git's own check it is short for HEAD)
+    for (const b of names) expect([b, gitWouldAcceptBranch(b)]).toEqual([b, spawnSync('git', ['check-ref-format', '--branch', b], { cwd: base }).status === 0]);
+  });
+
+  it('a branch with a control character or a space is refused: git takes none', () => {
+    for (const ch of ['\u0007', '\u001b[31m', '\u0000', '\u007f', ' ']) {
       const r = readHead(headWith(`ref: refs/heads/ma${ch}in\n`));
       expect(r, JSON.stringify(ch)).toEqual({ ok: false, why: 'bad-content' });
       expect(parseHead(`ref: refs/heads/ma${ch}in\n`).ok).toBe(false);
@@ -206,6 +235,23 @@ describe('the room.lane rate rule (clock injected)', () => {
     // lanes are counted apart for the gap, together for the hour
     expect(laneMoved(s, { repoId: REPO, lane, read: { ok: true, head: ref(1), branch: 'b1' }, now: 4 }).why).toBe('baseline');
     expect(laneMoved(s, { repoId: REPO, lane, read: { ok: true, head: ref(2), branch: 'b2' }, now: 5 }).why).toBe('written');
+  });
+
+  it('onto a branch the room cannot name and back: a row each way, from the join\'s baseline too; between two such branches nothing', () => {
+    const s = createLaneRate();
+    const at = (name: string, now: number) => laneMoved(s, { repoId: REPO, lane, read: parseHead(`ref: refs/heads/${name}`), now });
+    laneBaseline(s, REPO, lane, 'refs/heads/main');
+    const out = at('feature/#1', 1_000_000);
+    expect(out.row?.payload).toEqual({ repoId: REPO, lane: { kind: 'main' }, from: 'refs/heads/main', to: 'unnamed' });
+    expect(at('feature/#2', 1_020_000)).toEqual({ row: null, why: 'same', churning: false, dueAt: null });
+    const back = at('main', 1_040_000);
+    expect(back.row?.payload).toEqual({ repoId: REPO, lane: { kind: 'main' }, from: 'unnamed', to: 'refs/heads/main', branch: 'main' });
+    check([out.row!, back.row!]);
+    // a lane whose first known head has no name: leaving it is a row
+    const j = createLaneRate();
+    const read = parseHead('ref: refs/heads/feature/#1');
+    laneBaseline(j, REPO, lane, read.ok ? read.head : null);
+    expect(laneMoved(j, { repoId: REPO, lane, read: parseHead('ref: refs/heads/main'), now: 5 }).row?.payload).toMatchObject({ from: 'unnamed', to: 'refs/heads/main' });
   });
 
   it('the caps hold across a restart: a state seeded from the log rows is churning at once', () => {

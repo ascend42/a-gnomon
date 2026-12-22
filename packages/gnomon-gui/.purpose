@@ -232,7 +232,9 @@ components:
       first. The more-below cue stands right after the body that scrolls, Run with
       network's included; permissionTitleOf leaves a path that is not clean
       text (isCleanCardText) out of the title (`pathBelow`) and the kernel's
-      fenced line shows on the face. Tests: test/card-lines.test.ts,
+      fenced line shows on the face. A contained check's why-it-asks joins the
+      raised line, unless it says a name is shown below: then it is a k-line
+      above the body with that name's fence. Tests: test/card-lines.test.ts,
       test/card-lines-browser.test.ts (fixtures card-paths, card-names).
     path: src/core/card-lines.ts
     type: module
@@ -1380,7 +1382,7 @@ components:
       {cwd, model, attended}. ui/room-leaf.ts is the seam for the room leaf:
       ROOM_LEAF_READY is true, so the rail draws the room key, and
       openRoomLeaf opens the one leaf app.ts mounted (setRoomPanel). Preview
-      fixtures: rooms, rooms-many.
+      fixtures: rooms, rooms-many, rooms-unnamed.
       Part two, THE ROOM LEAF (8.3:linked-sessions slice 15; design
       luna-room-ui.md revision 3, sections 2d to 2j, 3 and 5;
       src/core/room-panel.ts and src/ui/room-panel.ts). A leaf over the
@@ -1397,7 +1399,9 @@ components:
       always in words; the path, an unknown resource's name and the note
       quoted behind "it asked for" / "its note"; grouped by holder past
       eight). Right: Notices, at most ROOM_NOTICES_MAX, oldest first, ⊙ a
-      fact, ● your action, ◆ a collision, composed from RoomState.notices,
+      fact, ● your action, ◆ a collision, composed from RoomState.notices (a
+      collision is an edit that went ahead, whatever its lease is now; a file
+      or branch the kernel could not name is said so in plain words),
       plus one derived ⊙ line per enforced path lease in its last five
       minutes (LEASE_ENDING_LEAD_MS; leasesEnding, from status.rooms leases
       and the clock, never stored, left out when the page holds that lease's

@@ -46,6 +46,7 @@ import {
   RESERVATION_TAGS,
   RESERVED_HELLO_FEATURES,
   ROOM_CAPS,
+  ROOM_HEAD_UNNAMED,
   ROOM_RESERVED_KINDS,
   ROOM_RESERVED_TOOLS,
   ROOM_ROW_KINDS,
@@ -102,9 +103,9 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.3:linked-sessions: the one contract move', () => {
-  it('pins: clientApiId is sha256:83af06c9…; kitId and modAbiId did not move; the ids file agrees', () => {
+  it('pins: clientApiId is sha256:ce3c510f…; kitId and modAbiId did not move; the ids file agrees', () => {
     expect(RESERVATION_TAGS).toContain('8.3:linked-sessions');
-    expect(CLIENT_API_ID).toBe('sha256:83af06c9643eb5c84a5c3fcaa5debaa192ab7ce2511d6e0851e67c34c8146e12');
+    expect(CLIENT_API_ID).toBe('sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -305,6 +306,14 @@ describe('8.3:linked-sessions: #repo-room rows', () => {
   it('room.lane carries what HEAD held: a branch ref or a commit id', () => {
     const l = GOOD['room.lane']!;
     ok('room.lane', { ...l, from: 'd'.repeat(64), to: 'refs/heads/feat/x' });
+    // `unnamed`: a branch git accepts and a row cannot carry; it is never beside a branch name
+    const { branch: _b, ...noBranch } = l;
+    expect(ROOM_HEAD_UNNAMED).toBe('unnamed');
+    ok('room.lane', { ...noBranch, to: ROOM_HEAD_UNNAMED });
+    ok('room.lane', { ...l, from: ROOM_HEAD_UNNAMED, to: 'refs/heads/main' });
+    ok('room.lane', { ...l, to: 'refs/heads/unnamed', branch: 'unnamed' }); // a real branch of that name is another value
+    bad('room.lane', { ...l, to: ROOM_HEAD_UNNAMED });
+    for (const head of ['Unnamed', 'unnamed ', 'refs/heads/feature/#1']) bad('room.lane', { ...noBranch, to: head });
     for (const head of ['main', 'ref: refs/heads/main', 'refs/tags/v1', 'refs/heads/', 'refs/heads/a..b', 'c'.repeat(39), 'C'.repeat(40), '']) bad('room.lane', { ...l, to: head });
   });
   it('room.overlap names a file path, and a lease exactly when via is lease', () => {
@@ -315,7 +324,13 @@ describe('8.3:linked-sessions: #repo-room rows', () => {
     bad('room.overlap', noLease);
     bad('room.overlap', { ...o, via: 'notice' });
     bad('room.overlap', { ...o, other: HSID });
-    for (const p of ['/abs/path', '../up', 'a//b', 'src/', 'a\\b', 'C:/x', '']) bad('room.overlap', { ...o, path: p });
+    for (const p of ['/abs/path', '../up', 'a//b', 'src/', 'a\\b', 'C:/x', '', 'a\nb', null, undefined]) bad('room.overlap', { ...o, path: p });
+    // no path at all: a file whose path a row cannot carry; the lease rules hold all the same
+    const { path: _p, ...noPath } = o;
+    ok('room.overlap', noPath);
+    const { leaseId: _i, ...bare } = noPath;
+    ok('room.overlap', { ...bare, via: 'footprint' });
+    bad('room.overlap', bare);
   });
   it('a lease target is one path (a file, or a subtree with one trailing slash) or one resource name', () => {
     const t = GOOD['lease.taken']!;

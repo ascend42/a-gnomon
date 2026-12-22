@@ -37,8 +37,8 @@ context:
     room.overlap, the late-taint downgrade and the HEAD watchers reach it
     through committed rows. The supervisor resolves the write's path for
     the gate in every run mode (permission.ts writeForms: relative against
-    the cwd, lexical and real forms, with no limit on the length of the
-    path as written); a deny whose check failed is logged
+    the cwd, lexical and real forms, on darwin also without an alias
+    prefix, with no limit on the length of the path as written); a deny whose check failed is logged
     why room-lease-check-failed.
   - >-
     #repo-room, the local lane's write check (G-ROOM-14): a local child's
@@ -1040,7 +1040,8 @@ components:
       Write, MultiEdit and NotebookEdit results write !file.written{hsid,
       path (the tool's path resolved against the cwd, then repo-relative, at
       most AUTO_WORK_PATH_MAX), tool, postHash (hashed after the result),
-      tainted}; accepted first-party Paradigm write ops write
+      tainted}; when that row does not land (a path its closed check
+      refuses) room.wrote is told instead; accepted first-party Paradigm write ops write
       !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
       steers count those after the first intake. Aegis 3g: on a tainted
       session an edit to a steering path (.purpose, README*, docs/**/*.md,

@@ -74,9 +74,10 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { HSID_PATTERN, ROOM_CAPS, isPlainObject, validateStatusRooms, type StatusRoom, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
+import { HSID_PATTERN, ROOM_CAPS, ROOM_HEAD_COMMIT_PATTERN, ROOM_HEAD_UNNAMED, isPlainObject, validateStatusRooms, type StatusRoom, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
 import { ROOM_FOLD_KINDS, leaseById, leasesOf, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
 import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot, type PlacedPath } from './footprint.js';
+import { unaliasedReal } from './path-alias.js';
 import { laneOfRoot, roomPlaceOf, type RoomPlace } from './identity.js';
 import { isGateWriteTool, roomGate, type GateAnswer, type GateQuery, type GateReads } from './gate.js';
 import { createLaneRate, laneBaseline, laneFlush, laneForget, laneKey, laneMoved, laneNextDeadline, laneRateObserve, readHead, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';
@@ -215,6 +216,8 @@ const realOr = (p: string): string | null => {
     return null;
   }
 };
+/** Why a lane row names no branch: a detached commit, or a branch the room cannot name (lines.ts `RoomNotice`). */
+const headKind = (to: unknown): { head?: 'commit' | 'unnamed' } => (to === ROOM_HEAD_UNNAMED ? { head: 'unnamed' } : typeof to === 'string' && ROOM_HEAD_COMMIT_PATTERN.test(to) ? { head: 'commit' } : {});
 /** Session texts kept (statuses and notes); a session holds one status and at most 32 notes. */
 const TEXT_SESSIONS_MAX = 1024;
 /** How long the timer waits before trying again after an expiry whose append failed. */
@@ -472,9 +475,10 @@ export class RoomService {
   }
 
   /**
-   * A write of `hsid` that the kernel allowed and that left no `approval.auto` or `file.written` row: a local-model
-   * session's write_file or edit, after its write check was allowed (supervisor/local-session.ts). `abs` is the
-   * kernel's own form of the path. It feeds the same in-memory footprint and the same `room.overlap` notice as a row
+   * A write of `hsid` that the kernel allowed and that left no `file.written` row: a local-model session's write_file
+   * or edit, after its write check was allowed (supervisor/local-session.ts), or an accepted edit whose path that row
+   * cannot carry or name (supervisor.ts `#recordWrite`). `abs` is the kernel's own form of the path. A write that also
+   * left an `approval.auto` row has the same key, so it counts once. It feeds the same in-memory footprint and the same `room.overlap` notice as a row
    * of the commit listener, under the same caps. It never throws, writes no footprint row, and is not rebuilt by a
    * replay: after a restart the footprint starts empty.
    */
@@ -570,10 +574,10 @@ export class RoomService {
         note({ kind: 'refused', at: e.at, hsid: p.holder as string, target: p.target as LeaseTarget, why: p.why as 'conflict' });
         break;
       case 'room.lane':
-        note({ kind: 'lane', at: e.at, lane: p.lane as RoomLane, ...(typeof p.branch === 'string' ? { branch: p.branch } : {}) });
+        note({ kind: 'lane', at: e.at, lane: p.lane as RoomLane, ...(typeof p.branch === 'string' ? { branch: p.branch } : headKind(p.to)) });
         break;
       case 'room.overlap':
-        note({ kind: 'overlap', at: e.at, hsid: p.hsid as string, other: p.other as string, path: p.path as string });
+        note({ kind: 'overlap', at: e.at, hsid: p.hsid as string, other: p.other as string, ...(typeof p.path === 'string' ? { path: p.path } : {}) });
         break;
       default:
         break;
@@ -883,8 +887,9 @@ export class RoomService {
   #footRoots(place: RoomPlace, editRoots: readonly string[], roots: readonly string[] = []): FootprintRoot[] {
     const out: FootprintRoot[] = [];
     for (const r of editRoots) {
-      const real = realOr(r);
-      if (real === null) continue;
+      const asIs = realOr(r);
+      if (asIs === null) continue;
+      const real = unaliasedReal(asIs);
       // the root's OWN checkout: a kernel worktree under the session's folder is another lane of the same repository
       let own: { top: string; lane: RoomLane } | null = null;
       try {
@@ -897,7 +902,7 @@ export class RoomService {
       const rel = path.relative(own.top, real);
       if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const prefix = rel.split(path.sep).join('/');
-      for (const root of new Set([real, path.resolve(r)])) if (!out.some((x) => x.root === root)) out.push({ root, prefix, lane: { ...own.lane } });
+      for (const root of new Set([real, asIs, path.resolve(r)])) if (!out.some((x) => x.root === root)) out.push({ root, prefix, lane: { ...own.lane } });
       this.#keepTop(place.repoId, own.top, own.lane);
     }
     this.#keepTop(place.repoId, place.top, place.lane);
@@ -1041,8 +1046,8 @@ export class RoomService {
     const shownLane = (lane: RoomLane): boolean => [...room.participants.values()].some((x) => x.view !== 'lane-state' && sameLane(x.lane, lane));
     return [...refusals, ...rest]
       .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))
-      // a lane only loop sessions are on shows that it moved, never to which branch
-      .map((n) => (n.kind === 'lane' && n.branch !== undefined && !shownLane(n.lane) ? { kind: 'lane', at: n.at, lane: n.lane } : n));
+      // a lane only loop sessions are on shows that it moved, never to what
+      .map((n) => (n.kind === 'lane' && !shownLane(n.lane) ? { kind: 'lane', at: n.at, lane: n.lane } : n));
   }
 
   /** gnomon_lease: all or nothing. The `lease.refused` rows of a refusal are appended before the answer. */

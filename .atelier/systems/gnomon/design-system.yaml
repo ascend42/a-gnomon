@@ -569,7 +569,6 @@ components:
       flags: "A card with a fenced name on its face carries its flag chips on their own row in the stack (.card-flags); in the pinned zone, wide and short, they stand beside the keys (.beside)."
       pinned: "The pinned zone may grow from 30vh to 55vh while a card in it shows its body, a taint line or an unreviewed-files line. There --card-body-max is max(92px, 30vh - 165px), and max(92px, 55vh - 290px) for Run with network; what does not fit scrolls inside the card under the body_scroll cue. With the zone at its top, as when a card arrives, the first card's keys are in view; a second card is reached by scrolling the zone, or in the stack."
       not_for: "mod blocks and the workshop, a requester's quoted words, the Run with network command box, the re-pin data box, and the presence and requester lines"
-      open: "On a contained check, 'asks because auto-work is paused: (file name, shown below) changed' is drawn in the raised line, under its fence (T-2026-12-22-005)."
       status: proposed
       from: { date: 2026-12-22, decided_by: none, open_to: creator, what: "ship gate E defect C: a file name with a line break read as a line the kernel wrote (built in 162f2f14; atelier-mika reviewed it rendered at 1024, 1280 and 1440, day and night)" }
       source: "packages/gnomon-gui/static/styles.css (.card-fence and the numbered rules around it, .pinned:has); packages/gnomon-gui/src/core/card-lines.ts; packages/gnomon-gui/src/core/render.ts renderCard; packages/gnomon/src/kernel/broker/card-text.ts"

@@ -14,7 +14,10 @@
  *           is a FILE that `gitCommonDirOf` verified, where <name> is the basename of the worktree's git dir
  *           (`<common>/worktrees/<name>`, git's own name for it). The name is agent-influenced: it must be clean
  *           display text of at most 80 code points, else the root has no lane and so no room.
- *   branch  from the lane's own HEAD (lanes.ts `readHead`); left out when HEAD is detached or refused.
+ *   branch  from the lane's own HEAD (lanes.ts `readHead`); left out when HEAD is detached, refused, or on a branch the
+ *           room cannot name.
+ *
+ * A repository opened through a macOS alias (path-alias.ts) has the room, the lane and the top of its plain path.
  *
  * Everything here reads the file system through bounded pointer reads and lstat; nothing spawns git, and no call
  * throws. The supervisor calls `roomPlaceOf` once at open and once at resume (slice 10).
@@ -25,12 +28,13 @@ import { ROOM_TEXT_MAX, type RoomLane } from '@a-company/gnomon-contracts';
 import { readGitPointer } from '../manifest/layers.js';
 import { gitCommonDirOf, repoKeyOfCommonDir } from '../supervisor/repo-identity.js';
 import { isCleanRoomText, readHead } from './lanes.js';
+import { unaliasedReal } from './path-alias.js';
 
 const MAX_WALK = 64;
 
 const real = (p: string): string | null => {
   try {
-    return fs.realpathSync.native(p);
+    return unaliasedReal(fs.realpathSync.native(p));
   } catch {
     return null;
   }
@@ -47,6 +51,7 @@ export function commonDirOfRoots(roots: readonly string[]): string | null {
     } catch {
       c = null;
     }
+    if (c !== null) c = unaliasedReal(c);
     if (c === null || (common !== null && c !== common)) return null;
     common = c;
   }
@@ -78,6 +83,7 @@ export function laneOfRoot(root: string, sessionRoots: readonly string[] = [root
     commonDir = null;
   }
   if (commonDir === null) return null;
+  commonDir = unaliasedReal(commonDir);
   let dir = real(root);
   for (let i = 0; dir && i < MAX_WALK; i++) {
     const dotGit = path.join(dir, '.git');
@@ -117,9 +123,9 @@ export function laneOfRoot(root: string, sessionRoots: readonly string[] = [root
 
 export interface RoomPlace extends LanePlace {
   repoId: string;
-  /** the lane's HEAD as a room row carries it (`refs/heads/<branch>` or a commit id); null when refused */
+  /** the lane's HEAD as a room row carries it (`refs/heads/<branch>`, a commit id or `unnamed`); null when refused */
   head: string | null;
-  /** the lane's branch; absent when HEAD is detached or refused */
+  /** the lane's branch; absent when HEAD is detached, refused or `unnamed` */
   branch?: string;
 }
 

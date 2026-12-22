@@ -127,7 +127,7 @@ describe('#gui-card-lines', () => {
   });
 
   it('the card-names fixture is the kernel’s own composition', () => {
-    const cards = FIXTURES['card-names']!.rows.map((r) => r.event).filter((e) => e.kind === 'approval.request').map((e) => (e.payload as { card: { block: unknown; flags?: string[] } }).card).filter((c) => /^(?:The session asks to run (?:Write|Bash)|Resume|browser|Run with|Allow contained)/.test(cardTextLines(c.block)[0]!)).slice(-13);
+    const cards = FIXTURES['card-names']!.rows.map((r) => r.event).filter((e) => e.kind === 'approval.request').map((e) => (e.payload as { card: { block: unknown; flags?: string[] } }).card).filter((c) => /^(?:The session asks to run (?:Write|Bash)|Resume|browser|Run with|Allow contained)/.test(cardTextLines(c.block)[0]!)).slice(-14);
     const at = (i: number): string[] => cardTextLines(cards[i]!.block);
     const repo = '/Users/matt/code/billing';
     const compose = (toolName: string, input: Record<string, unknown>, cwd = repo) => {
@@ -157,6 +157,7 @@ describe('#gui-card-lines', () => {
     expect(at(8).at(-1)).toBe(NAME_TAINT_NET);
     expect(at(11).map(shape)).toEqual(net(NAME_CWDS[0], source, NAME_NET_LONG));
     expect(at(12)).toEqual(checkCardLines({ mode: 'ask', loop: false, taint: null, unreviewed: 0 } as never, 'npm test', NAME_CWDS[1].slice(repo.length + 1), null));
+    expect(at(13)).toEqual(checkCardLines({ mode: 'auto-work', loop: false, taint: null, unreviewed: 0 } as never, 'npm test', NAME_CWDS[0].slice(repo.length + 1), [NAME_RESUME[2]]));
   });
 
   it('a Bash card says on its face which other folder it runs in; an unclean one is fenced there', () => {
@@ -201,6 +202,21 @@ describe('#gui-card-lines', () => {
     face(check);
     once(check, lines[1]!);
     once(check, 'asks because run mode is ask');
+    // paused by a file whose name is fenced: the why is a line above the body that holds the fence, not the raised line
+    const pausedLines = checkCardLines({ mode: 'auto-work', loop: false, taint: null, unreviewed: 0 } as never, 'npm test', 'packages/a', [bad]);
+    const why = 'asks because auto-work is paused: (file name, shown below) changed';
+    expect(pausedLines).toContain(why);
+    for (const held of [null, { seconds: 5, undo: 'stop' }]) {
+      const el = draw(view({ flags, workCheck: { op: 'work.check', shown: 'npm test' }, ...(held ? { held } : {}) } as never), box(...pausedLines));
+      face(el);
+      once(el, why);
+      expect(withClass(el, 'k-line').map((e) => e.text)).toEqual([pausedLines[1], why]);
+      expect(el.text.indexOf(why)).toBeLessThan(el.text.indexOf(fence));
+      expect(withClass(el, 'card-raised').some((e) => e.text.includes('asks because'))).toBe(false);
+    }
+    // a clean name stays in the raised line, as before
+    const clean = draw(view({ workCheck: { op: 'work.check', shown: 'npm test' } }), box(...checkCardLines({ mode: 'auto-work', loop: false, taint: null, unreviewed: 0 } as never, 'npm test', 'packages/a', ['src/a.ts'])));
+    expect(withClass(clean, 'card-raised')[0]!.text).toContain('asks because auto-work is paused: src/a.ts changed');
     // a run mode card: the scope line
     const scope = 'scope: this session only · in (folder, shown below)';
     const loosen = draw(view({ kind: 'strictness', flags }), box('Loosen this folder to auto-work', scope, 'folder:', fence, '  └ end of folder'));

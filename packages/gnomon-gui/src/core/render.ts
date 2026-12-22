@@ -1439,7 +1439,8 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   // C5'b (Mika): a brokered card's k-line is the kernel's server trust line ("server: trusted · …"): whether the
   // server's labels are believed is the context of both Allow and Always, so it shows on the face
   // Mika M3: a contained-check card's k-line is its 'contained: …' line, a Resume card's its 'paused …' line (keyed off
-  // the verified detail.op, never folded: the context of Allow); the check's why-it-asks joins the raised meta
+  // the verified detail.op, never folded: the context of Allow); the check's why-it-asks joins the raised meta,
+  // unless it points at a fence in the body (whyBelow)
   const wc = loud ? null : (v.workCheck ?? null);
   const wcLine = wc ? (kernelTextLines(block).find((l) => l.startsWith(wc.op === 'work.check' ? 'contained: ' : 'paused ')) ?? null) : null;
   const wcWhy = wc?.op === 'work.check' ? (kernelTextLines(block).find((l) => l.startsWith('asks because ')) ?? null) : null;
@@ -1461,7 +1462,9 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   const hl = loud ? null : (v.refusedLine ?? null);
   const alwaysCost = taint?.taint === 'always';
   const raised0 = v.held ? `Allowing in ${Math.max(0, Math.ceil(v.held.seconds))} · say “${v.held.undo}”` : raisedLine(v.raisedAt, v.now ?? Date.now());
-  const raised = wcWhy && !v.held ? `${raised0 ? `${raised0} · ` : ''}${wcWhy}` : raised0;
+  // a why that says a name is shown below stands above the body that holds its fence, never in the raised line under it
+  const whyBelow = !!wcWhy?.includes(', shown below)');
+  const raised = wcWhy && !whyBelow && !v.held ? `${raised0 ? `${raised0} · ` : ''}${wcWhy}` : raised0;
   const failed = v.kind === 'incident' || v.flags.includes('failed');
   const who = `requested by ${v.requestedBy}${v.hsid ? ` · ${v.hsid}` : ''}${v.repo ? ` · ${v.repo}` : ''}`;
   // Mika S4: the check card's title is composed as Bash's is: the verb, then the command in <code>
@@ -1533,6 +1536,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
     // Mika 824 S1 (D§11): on Run with network the refused line itself carries the highlight; no second line
     hl && !nr?.refused ? h(doc, 'span', { class: 'k-line kernel-owned hl-line', title: hl.title }, h(doc, 'span', { class: 'hl-mark' }, hl.text)) : null,
     nr ? h(doc, 'span', { class: 'k-line kernel-owned' }, nr.kLine) : kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
+    whyBelow ? h(doc, 'span', { class: 'k-line kernel-owned' }, wcWhy) : null,
     runsLine ? h(doc, 'span', { class: 'k-line kernel-owned runs-in' }, runsLine) : null,
     nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, nr.folder ? renderBlock({ ...ctx, cardLines: true }, { type: 'Box', children: nr.folder.map((text) => ({ type: 'Text', text })) }) : null, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null) : null,
     nr ? moreEl : null,

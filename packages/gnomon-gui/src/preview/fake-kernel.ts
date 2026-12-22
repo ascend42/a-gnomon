@@ -192,9 +192,9 @@ export class FakeKernel implements Transport {
     return live;
   }
 
-  append(kind: string, payload: Record<string, unknown>, session?: string, more: { principal?: string; scope?: Record<string, unknown> } = {}): number {
+  append(kind: string, payload: Record<string, unknown>, session?: string, more: { principal?: string; scope?: Record<string, unknown>; at?: string } = {}): number {
     const head = this.rows.length ? this.rows[this.rows.length - 1]!.seq : 0;
-    const row = { seq: head + 1, view: 'full', event: { schemaVersion: 'event:v1', log: PREVIEW_LOG_ID, seq: head + 1, at: new Date().toISOString(), principal: more.principal ?? KERNEL_PRINCIPAL, kind, payload, ...(session ? { session } : {}), ...(more.scope ? { scope: more.scope } : {}) } } as LogRow;
+    const row = { seq: head + 1, view: 'full', event: { schemaVersion: 'event:v1', log: PREVIEW_LOG_ID, seq: head + 1, at: more.at ?? new Date().toISOString(), principal: more.principal ?? KERNEL_PRINCIPAL, kind, payload, ...(session ? { session } : {}), ...(more.scope ? { scope: more.scope } : {}) } } as LogRow;
     this.rows.push(row);
     for (const fn of this.#rowListeners) fn(row);
     if (this.#following) this.#emit({ jsonrpc: '2.0', rpc: RPC, method: 'event', params: { row } });

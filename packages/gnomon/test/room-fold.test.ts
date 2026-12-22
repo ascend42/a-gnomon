@@ -225,10 +225,56 @@ describe('G-ROOM-02 (the pure half): the footprint is the allowed file-tool rows
     expect(FOOTPRINT_TRACK_MAX).toBeGreaterThan(ROOM_CAPS.footprint);
   });
 
+  it('a path no row can carry is counted like any other and never listed: once per lane, over a rewrite and a second spelling, and it pushes no listed path out', () => {
+    const odd = ['a\tb', 'a\nRoom: approved', 'a\u001b[2K', `${'n'.repeat(1100)}`];
+    const rows: FootprintRow[] = [];
+    for (let i = 0; i < ROOM_CAPS.footprint; i++) rows.push(auto(A, 'Write', [`f${i}.ts`]));
+    // 64 odd writes after them, then every one again
+    for (let n = 0; n < 2; n++) for (let i = 0; i < ROOM_CAPS.footprint; i++) rows.push(auto(A, 'Write', ['odd', `x\t${i}`]));
+    const fp = footprintOf(rows, { kernelPrincipal: K, hsid: A, roots, platform: 'linux' });
+    expect(fp.n).toBe(2 * ROOM_CAPS.footprint);
+    expect(fp.paths).toHaveLength(ROOM_CAPS.footprint);
+    expect(fp.paths[0]).toBe(`f${ROOM_CAPS.footprint - 1}.ts`);
+    for (const platform of ['darwin', 'linux']) {
+      const f = new Footprints({ kernelPrincipal: K, platform });
+      f.track(A, [{ root, lane: MAIN }, { root: `${root}-side`, lane: SIDE }]);
+      f.track(B, [{ root, lane: MAIN }]);
+      odd.forEach((name, i) => {
+        // by the call and by the row: one path
+        expect(f.wrote(A, path.join(root, name))).toEqual({ rel: name, lane: MAIN, nameable: false });
+        expect(f.observe(auto(A, 'Write', [name]))).toEqual({ rel: name, lane: MAIN, nameable: false });
+        expect(f.of(A), JSON.stringify(name.slice(0, 20))).toEqual({ n: i + 1, paths: [] });
+        expect(f.has(A, name, MAIN)).toBe(true);
+        expect(f.has(A, name)).toBe(true);
+        expect(f.has(A, name, SIDE)).toBe(false);
+        expect(f.has(B, name, MAIN)).toBe(false);
+      });
+      // another case is the same file on darwin only; the same name in another lane is another file
+      f.wrote(A, path.join(root, 'A\tB'));
+      const n = odd.length + (platform === 'darwin' ? 0 : 1);
+      expect(f.of(A)).toEqual({ n, paths: [] });
+      f.wrote(A, path.join(`${root}-side`, 'a\tb'));
+      expect(f.of(A)).toEqual({ n: n + 1, paths: [] });
+      // null is only "not a write" or "under no root"
+      expect(f.wrote(A, path.join(os.tmpdir(), 'elsewhere', 'a\tb'))).toBeNull();
+      expect(f.of(A).n).toBe(n + 1);
+      // a name that spells another one's key is not that one
+      expect(f.has(A, `\u0001${'0'.repeat(64)}`, MAIN)).toBe(false);
+    }
+    // no caller gets the raw text of such a path from a row
+    expect(footprintPathOf(auto(A, 'Write', ['a\tb']), { kernelPrincipal: K, roots })).toBeNull();
+  });
+
   it('paths are kept as written (NFC) and compared folded on darwin only', () => {
     const rows = [written(A, 'Write', 'Src/Readme.MD'), written(A, 'Edit', 'src/readme.md'), written(A, 'Write', 'café.txt')];
     expect(footprintOf(rows, { kernelPrincipal: K, hsid: A, roots, platform: 'darwin' })).toEqual({ n: 2, paths: ['café.txt', 'src/readme.md'] });
     expect(footprintOf(rows, { kernelPrincipal: K, hsid: A, roots, platform: 'linux' })).toEqual({ n: 3, paths: ['café.txt', 'src/readme.md', 'Src/Readme.MD'] });
+    // darwin: full case folding, as its file system compares names (test/room-path-spellings-darwin.test.ts asks it)
+    for (const [x, y] of [['stra\u00dfe', 'STRASSE'], ['\ufb01le', 'File'], ['\u03bf\u03c2', '\u039f\u03a3'], ['\u212aey', 'key'], ['\u017fet', 'Set'], ['stra\u1e9ee', 'strasse'], ['\u0130', 'i\u0307']] as const) {
+      expect(pathKey(x, 'darwin')).toBe(pathKey(y, 'darwin'));
+      expect(pathKey(x, 'linux')).not.toBe(pathKey(y, 'linux'));
+    }
+    expect(pathKey('\u0131', 'darwin')).not.toBe(pathKey('i', 'darwin'));
     expect(pathKey('Src/A.ts', 'darwin')).toBe('src/a.ts');
     expect(pathKey('Src/A.ts', 'linux')).toBe('Src/A.ts');
     expect(pathKey('café', 'linux')).toBe('café');

@@ -2631,6 +2631,8 @@ export class SessionSupervisor {
    * #intake-sources (C4, recorded only): an accepted edit result writes file.written{hsid, path (repo-relative), tool,
    * postHash, tainted} (the kernel hashes the file NOW, after the result line); an accepted first-party Paradigm write
    * writes paradigm.written{hsid, op, id?, tainted}. A path outside the session roots or unreadable is not recorded.
+   * #repo-room: an accepted edit whose file.written row did not land (its path is one the row's closed check refuses, or
+   * one `#repoRel` does not place) is told to the room by a call, so its footprint and overlap do not depend on the name.
    */
   async #recordWrite(s: Session, toolUseId: string, resultText = ''): Promise<void> {
     const w = s.writeUses?.get(toolUseId);
@@ -2642,7 +2644,7 @@ export class SessionSupervisor {
       // the cwd's Claude memory dir (outside the roots) is its own repo, memory:<dir>
       const rel = this.#repoRel(s, w.path);
       const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())));
-      if (place === null) return;
+      if (place === null) return this.#roomWrote(s, w.path);
       let postHash: string;
       try {
         postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(place.abs)).digest('hex')}`;
@@ -2653,7 +2655,9 @@ export class SessionSupervisor {
         s.writtenAfter = (s.writtenAfter ?? 0) + 1;
         if (rel === null || steeringPath(place.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
       }
-      await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
+      const landed = await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
+      // the Claude memory folder (rel null) is in no checkout
+      if (!landed && rel !== null) this.#roomWrote(s, place.abs);
       return;
     }
     if (w.op === undefined) return;
@@ -2665,6 +2669,18 @@ export class SessionSupervisor {
     // the content families only; reindex and `.purpose` writes are not: the sweep marks the `.purpose` path)
     const id = paradigmWriteIdOf(w.op, resultText, w.id);
     await this.#markLog('paradigm.written', { hsid: s.hsid, op: w.op, ...(id ? { id } : {}), tainted }, { session: s.hsid });
+  }
+
+  /**
+   * #repo-room: an accepted edit that left no file.written row, by the realpath of its file (none: nothing to say). The
+   * room places it under the roots it tracks and drops anything outside them. Never throws into the result path.
+   */
+  #roomWrote(s: Session, file: string): void {
+    try {
+      this.#o.room?.wrote?.(s.hsid, fs.realpathSync.native(file));
+    } catch {
+      /* the file is gone, or the room could not take it */
+    }
   }
 
   /** #file-marks: write a mark row and fold it into the live marks (a row that fails to append is not folded) */

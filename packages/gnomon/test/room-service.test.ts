@@ -737,7 +737,15 @@ describe.skipIf(!HAVE_GIT)('caps and taint through the tools', () => {
     await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'wt', name: 'side' }, from: 'refs/heads/feat/room', to: 'refs/heads/secret-plan', branch: 'secret-plan' } });
     await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'main' }, from: 'refs/heads/trunk', to: 'refs/heads/next', branch: 'next' } });
     const seen = await r.call(a, 'gnomon_room', {});
-    expect((seen.fence!.json as { notices: string[] }).notices.map((n) => n.replace(/^\S+ UTC: /, ''))).toEqual(['A worktree moved to a detached commit.', 'The main checkout moved to branch b2.']);
+    expect((seen.fence!.json as { notices: string[] }).notices.map((n) => n.replace(/^\S+ UTC: /, ''))).toEqual(['A worktree moved.', 'The main checkout moved to branch b2.']);
     expect(seen.text).not.toContain('secret-plan');
+    // nor that the branch has no name the room can show, nor that it is a commit
+    for (const to of ['unnamed', 'c'.repeat(40)]) await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'wt', name: 'side' }, from: 'refs/heads/feat/room', to } });
+    const later = await r.call(a, 'gnomon_room', {});
+    expect((later.fence!.json as { notices: string[] }).notices.slice(-2).map((n) => n.replace(/^\S+ UTC: /, ''))).toEqual(['A worktree moved.', 'A worktree moved.']);
+    // the lane everyone sees says which of the two it is
+    for (const to of ['unnamed', 'c'.repeat(40)]) await r.log.append({ kind: 'room.lane', principal: KERNEL, payload: { repoId, lane: { kind: 'main' }, from: 'refs/heads/next', to } });
+    const own = await r.call(a, 'gnomon_room', {});
+    expect((own.fence!.json as { notices: string[] }).notices.slice(-2).map((n) => n.replace(/^\S+ UTC: /, ''))).toEqual(['The main checkout moved to a branch whose name Gnomon cannot show.', 'The main checkout moved to a detached commit.']);
   });
 });

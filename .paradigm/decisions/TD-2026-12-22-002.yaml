@@ -1,0 +1,39 @@
+id: TD-2026-12-22-002
+timestamp: '2026-12-22T17:12:27.818Z'
+title: 'Repo room: a write or a branch the room cannot name is counted and announced without its name'
+decision: >-
+  Footprint n counts a write whose path no row can carry, and paths never lists it (no new field). Such a write into
+  another session's advisory lease or footprint writes room.overlap with no path, at most once per 10 minutes per (hsid,
+  other, lease). A branch git accepts but the room cannot name is recorded as the fixed head value `unnamed`, so the
+  room never keeps stating the old branch. GUI and kernel notice wording change; the CLI does not. clientApiId moves
+  once, for both contract changes.
+rationale: >-
+  n already means distinct paths written, so counting them makes the existing contract true, and a separate count would
+  have no reader. A closed row with no path carries no agent text and is still tied to the lease. An ordinary branch
+  such as feature/#123 is unnameable today, and the room goes on saying the session is on its old branch, which is
+  false. The arc is unreleased, so the contract can still move cheaply. Full brief:
+  .paradigm/research/gnomon-coworking/arky-unnamed-2026-12-22.md
+participants:
+  - id: architect
+    role: agent
+    stance: proposed
+alternatives_considered:
+  - option: 'An additive unnamed: n field in status.rooms and gnomon_room (Aegis''s recommendation)'
+    rejected_because: no reader would act on it; the overlap row is what makes a trespass noticed
+  - option: room.overlap carries the nearest nameable parent folder
+    rejected_because: the parent may be unnameable too, a folder in a file field misreads, and the agent would choose the rate key
+  - option: Record the commit id for an unnameable branch
+    rejected_because: it falsely says detached, and means resolving a ref an agent named
+  - option: Widen the branch pattern
+    rejected_because: it does not close the class; possible later as a comfort change
+symbols_affected:
+  - '#repo-room'
+  - $cowork-lease
+  - '#gui-room'
+  - '#supervisor'
+status: proposed
+tags:
+  - gnomon
+  - linked-sessions
+  - contract
+  - ship-gate

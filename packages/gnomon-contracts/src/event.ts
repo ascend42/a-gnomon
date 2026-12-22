@@ -451,7 +451,8 @@ const TABLE: Row[] = [
   // room.joined{hsid, repoId, lane:{kind, name?}, branch?, view, resumed?} / room.left{hsid, repoId, reason} — a live
   // session entered or left the fold of its repo; room.status{hsid, repoId, textHash, bytes, tainted} — one agent-set
   // line (the body a blob; a sensitive kind); room.lane{repoId, lane, from, to, branch?} — a lane's HEAD moved;
-  // room.overlap{repoId, hsid, other, path, via, leaseId?} — an edit landed in another session's footprint or advisory lease.
+  // room.overlap{repoId, hsid, other, path?, via, leaseId?} — an edit landed in another session's footprint or advisory
+  // lease (no path: a file whose path a row cannot carry).
   ['room', 'kernel', 'joined left status lane overlap', LINKED],
   // lease.taken{leaseId, gen, holder, repoId, lane, target, scope, mode, state, expiresAt, noteHash?} (the note a
   // sensitive blob), lease.renewed{leaseId, gen, expiresAt}, lease.enforced{leaseId, gen, connId} (the human's

@@ -119,7 +119,10 @@ export interface FoldRefusal {
 export interface FoldOverlap {
   hsid: string;
   other: string;
-  path: string;
+  /** absent: the write landed on a path no row can carry */
+  path?: string;
+  /** the lease the write landed in; absent: another session's footprint */
+  leaseId?: string;
   at: string;
 }
 export interface FoldRoom {
@@ -243,12 +246,12 @@ function apply(s: RoomsState, kind: string, p: Record<string, unknown>, at: stri
       return true;
     }
     case 'room.overlap': {
-      const { repoId, hsid, other, path } = p as { repoId: string; hsid: string; other: string; path: string };
+      const { repoId, hsid, other, path, leaseId } = p as { repoId: string; hsid: string; other: string; path?: string; leaseId?: string };
       const r = s.rooms.get(repoId);
       if (!r) return false;
       const now = ms(at);
       r.overlaps = r.overlaps.filter((o) => now - ms(o.at) < OVERLAP_MEMORY_MS);
-      r.overlaps.push({ hsid, other, path, at });
+      r.overlaps.push({ hsid, other, ...(path !== undefined ? { path } : {}), ...(leaseId !== undefined ? { leaseId } : {}), at });
       while (r.overlaps.length > OVERLAP_MEMORY_MAX) r.overlaps.shift();
       return true;
     }

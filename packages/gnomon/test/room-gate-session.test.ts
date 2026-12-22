@@ -9,7 +9,9 @@
  *     card of `ask` mode (which is never raised); the holder itself is not denied; a card that exists anyway
  *     carries the room's one line;
  *   - G-ROOM-06, odd names: a file whose name no room row can carry is denied the same way in auto-edits, ask and
- *     manual, with no card, and again by the next kernel once the session is resumed;
+ *     manual, with no card, and again by the next kernel once the session is resumed; under an ADVISORY lease its write,
+ *     allowed by a card, an Always rule or auto-edits, is counted in the footprint and leaves one `room.overlap` with no
+ *     `path` (G-ROOM-02), though no `file.written` row carries it;
  *   - G-ROOM-13: session B runs a fixed series of edits, Bash commands and one kernel git verb; session A runs every
  *     lease tool call it can. B's raised cards and the outcome of every one of its file-tool and Bash permission
  *     requests are IDENTICAL to the run where A does nothing. The one boundary: B's kernel git verb is refused
@@ -21,7 +23,7 @@ import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mintId } from '@a-company/gnomon-contracts';
+import { mintId, validateKindPayload } from '@a-company/gnomon-contracts';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { BudgetFuse } from '../src/kernel/budget/fuse.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
@@ -30,6 +32,7 @@ import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } fro
 import { GitVerbs } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { claudeMemoryDirs } from '../src/kernel/supervisor/mark-watch.js';
 import { PATH_TOO_LONG_LINE } from '../src/kernel/supervisor/permission.js';
 import { planResume, resumeAfterUpgrade } from '../src/kernel/supervisor/resume.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
@@ -67,6 +70,8 @@ function repoAt(dir: string): void {
 function kernel(rows: Row[]) {
   let service!: RoomService;
   const log = async (kind: string, payload: Record<string, unknown>, ids: { session?: string } = {}): Promise<void> => {
+    // as the real log (kernel-log.ts): a file.written row its closed check refuses is not appended
+    if (kind === 'file.written' && validateKindPayload(kind, payload).length) throw new Error(`refused: ${kind}`);
     const row: Row = { id: mintId('ev'), seq: rows.length, kind, principal: KERNEL, keyId: 'key:kernel', at: new Date().toISOString(), payload, ...(ids.session ? { session: ids.session } : {}) };
     rows.push(row);
     service?.observe(row as never);
@@ -395,6 +400,95 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     await turn(fresh, rows, b.hsid, [writeStep('odd-resumed-out', f('shared2', 'plain.txt'))]);
     expect(perm('odd-resumed-out')).toMatchObject({ behavior: 'allow' });
     expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'room-lease-check-failed')).toEqual([]);
+  }, 120_000);
+
+  it('G-ROOM-02, G-ROOM-06: a write whose path no row can carry, or that starts with two dots, is counted and leaves its overlap whichever way it was allowed; one outside the roots is not the room\'s', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const f = (...p: string[]): string => path.join(w.cwd, ...p);
+    for (const d of ['one', 'two', 'three']) fs.mkdirSync(f(d));
+    await turn(k, rows, a.hsid, callSteps('un-lease', 'gnomon_lease', { targets: ['one/', 'two/', 'three/', '..env'].map((p) => ({ path: p })), ttlMin: 60 }));
+    const overlaps = (): Array<Record<string, unknown>> => roomKind(rows, 'room.overlap').map((x) => x.payload);
+    const count = (): { n: number; paths: string[] } => k.service.footprints.of(b.hsid);
+    const files = (): number => of(rows, 'file.written', b.hsid).length;
+    const settle = async (n: number, o: number): Promise<void> => {
+      await waitFor(() => count().n >= n && overlaps().length >= o);
+      await k.service.idle();
+    };
+
+    // ask mode: a card the human allowed. No approval.auto row, and a file.written row its closed check refuses
+    k.modes.set(b.hsid, 'ask');
+    await turn(k, rows, b.hsid, [writeStep('un-card', f('one', 'a\tcarded.txt'))], decideCards(k, b.hsid, 'allow', 1));
+    expect(perm('un-card')).toMatchObject({ behavior: 'allow' });
+    expect(fs.existsSync(f('one', 'a\tcarded.txt'))).toBe(true);
+    await settle(1, 1);
+    expect([count(), files()]).toEqual([{ n: 1, paths: [] }, 0]);
+    expect(overlaps()).toEqual([{ repoId: expect.any(String), hsid: b.hsid, other: a.hsid, via: 'lease', leaseId: expect.any(String) }]);
+
+    // a standing Always rule: a pass whose row names no path for such a name
+    k.rule.on = true;
+    const cards = k.raised.length;
+    await turn(k, rows, b.hsid, [writeStep('un-rule', f('two', 'a\nruled.txt'))]);
+    expect(perm('un-rule')).toMatchObject({ behavior: 'allow' });
+    expect(k.raised).toHaveLength(cards);
+    k.rule.on = false;
+    await settle(2, 2);
+    expect([count(), files()]).toEqual([{ n: 2, paths: [] }, 0]);
+    expect(overlaps()[1]).toEqual({ repoId: expect.any(String), hsid: b.hsid, other: a.hsid, via: 'lease', leaseId: expect.any(String) });
+    expect(overlaps()[1]!.leaseId).not.toBe(overlaps()[0]!.leaseId);
+
+    // auto-edits: a backslash name leaves an approval.auto path AND the kernel's own call: one file, one row
+    k.modes.set(b.hsid, 'auto-edits');
+    await turn(k, rows, b.hsid, [writeStep('un-auto', f('three', 'back\\slash.txt'))]);
+    expect(perm('un-auto')).toMatchObject({ behavior: 'allow' });
+    expect(of(rows, 'approval.auto', b.hsid).at(-1)!.payload.path).toMatch(/back\\slash\.txt$/);
+    await settle(3, 3);
+    expect([count(), files()]).toEqual([{ n: 3, paths: [] }, 0]);
+    expect(overlaps()).toHaveLength(3);
+    expect('path' in overlaps()[2]!).toBe(false);
+
+    // a top-level name that starts with two dots: no file.written row, and a name the room can carry
+    k.modes.set(b.hsid, 'ask');
+    await turn(k, rows, b.hsid, [writeStep('un-dots', f('..env'))], decideCards(k, b.hsid, 'allow', 1));
+    expect(perm('un-dots')).toMatchObject({ behavior: 'allow' });
+    await settle(4, 4);
+    expect([count(), files()]).toEqual([{ n: 4, paths: ['..env'] }, 0]);
+    expect(overlaps()[3]).toMatchObject({ hsid: b.hsid, other: a.hsid, path: '..env', via: 'lease' });
+
+    // a plain name still comes from its row alone
+    await turn(k, rows, b.hsid, [writeStep('un-plain', f('one', 'plain.txt'))], decideCards(k, b.hsid, 'allow', 1));
+    await settle(5, 5);
+    expect([count(), files()]).toEqual([{ n: 5, paths: ['one/plain.txt', '..env'] }, 1]);
+
+    // a file outside every root: the card allows it and the fake claude reports it written, the room is told and drops it. The Claude memory folder: the
+    // session policy denies the write, so nothing reaches the room
+    const memory = claudeMemoryDirs(w.cwd, w.userHome)[0]!;
+    const outside = path.join(fs.realpathSync(w.userHome), 'outside\tx.txt');
+    fs.writeFileSync(outside, 'there');
+    const wrote = k.service.wrote.bind(k.service);
+    const told: string[] = [];
+    (k.service as { wrote: unknown }).wrote = (h: string, p: string): void => (told.push(p), wrote(h, p));
+    await turn(k, rows, b.hsid, [writeStep('un-mem', path.join(memory, 'm\tn.md')), writeStep('un-out', outside)], decideCards(k, b.hsid, 'allow', 1));
+    expect(perm('un-mem')).toMatchObject({ behavior: 'deny' });
+    expect(perm('un-out')).toMatchObject({ behavior: 'allow' });
+    expect(await waitFor(() => told.length > 0)).toBe(true);
+    await k.service.idle();
+    expect(told).toEqual([outside]);
+    expect(count().n).toBe(5);
+    expect(overlaps()).toHaveLength(5);
+
+    // none of the names is in a room row, a status or a tool result
+    await turn(k, rows, a.hsid, callSteps('un-room', 'gnomon_room', {}));
+    const json = mcpJson('un-room');
+    expect((json.participants as Array<{ hsid: string; footprint: { n: number } }>).find((x) => x.hsid === b.hsid)!.footprint.n).toBe(5);
+    const said = JSON.stringify([rows.filter((x) => (ROOM_FOLD_KINDS as readonly string[]).includes(x.kind)), k.service.humanRooms(), trace(w).filter((x) => x.t === 'mcp-answer' && x.id === 'un-room')]);
+    for (const t of ['carded', 'ruled', 'back\\', 'slash.txt']) expect(said, t).not.toContain(t);
   }, 120_000);
 
   it('G-ROOM-06: a path padded past 4096 characters is denied with no card, relative or through a link; a notebook named by file_path only never writes', async () => {

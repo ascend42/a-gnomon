@@ -6,8 +6,8 @@
  *     one `room.overlap`; into a lease the HUMAN enforced it is denied with the kernel line; the holder itself and a
  *     session in another lane are not denied;
  *   - a file name no room row can carry (a backslash, a control character, over the path cap) is judged like a plain
- *     one: denied with the same line under a human-enforced lease, the card line and no `room.overlap` under an advisory
- *     one, nothing outside; a resumed session is tracked again, and one with no tracked roots is a failed check;
+ *     one: denied with the same line under a human-enforced lease, the card line and one `room.overlap` with no
+ *     `path` under an advisory one, nothing outside; its text is in no row, status, notice or tool result; a resumed session is tracked again, and one with no tracked roots is a failed check;
  *   - the gate's failure rule: a throw inside the gate denies a file tool only when the asker's lane holds a foreign
  *     human-enforced path lease, and otherwise answers null; the gate is synchronous and reads no file;
  *   - G-ROOM-08 (the git verb half; loop land is test/room-git-gate.test.ts): a git verb under a foreign enforced
@@ -23,11 +23,11 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GitVerbs, type VerbSession } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_PATH_MAX, mintHsid } from '@a-company/gnomon-contracts';
-import { Footprints, ROOM_GATE_FAILED_LINE, bashResourceOf, hsidTail, pathHashOf, pathKey, roomGate } from '../src/kernel/room/index.js';
+import { Footprints, ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, bashResourceOf, foldRoomRows, hsidTail, pathHashOf, pathKey, roomGate, roomsDigest } from '../src/kernel/room/index.js';
 import { writeForms } from '../src/kernel/supervisor/permission.js';
 import { countResolves } from './fs-count.js';
 import { PKG_ROOT } from './helpers.js';
-import { HAVE_GIT, MIN, git, gitWorld, serviceRig, stringsIn, type GitWorld, type ServiceRig } from './room-service-rig.js';
+import { HAVE_GIT, KERNEL, MIN, git, gitWorld, serviceRig, stringsIn, type GitWorld, type ServiceRig } from './room-service-rig.js';
 
 let g: GitWorld;
 const rigs: ServiceRig[] = [];
@@ -191,26 +191,50 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-06: a file whose name no room row can carry',
     expect(of(r, 'room.overlap')).toEqual([]);
   });
 
-  it('under an advisory lease gets the card line, and its allowed write leaves no room.overlap', async () => {
+  it('under an advisory lease gets the card line; its allowed write is counted and leaves one room.overlap with no path; its text is nowhere', async () => {
     const r = rig();
     const a = await r.session(g.main);
     const b = await r.session(g.main);
-    await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] });
+    const leaseId = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!.leaseId;
     const line = { cardLine: `Room: session ${hsidTail(a)} holds an advisory lease on this file in the main checkout.` };
     for (const { what, name, rowless } of ODD_NAMES) {
       const file = path.join(g.main, 'shared', name);
       expect(r.service.gate(write(b, file)), what).toEqual(line);
       expect(r.service.gate(write(b, path.join(g.main, 'shared2', name))), what).toBeNull();
       if (!rowless) continue;
+      // by the row of a pass and by the kernel's own call: one path
       await wrote(r, b, file);
       r.service.wrote(b, file);
     }
+    const odd = ODD_NAMES.filter((x) => x.rowless);
     await r.service.idle();
-    expect(of(r, 'room.overlap')).toEqual([]);
-    // the plain sibling does leave one, so the rows above were really looked at
+    // one row for the lease inside the 10 minutes, and every file in the count
+    expect(of(r, 'room.overlap')).toEqual([{ repoId: expect.any(String), hsid: b, other: a, via: 'lease', leaseId }]);
+    expect(r.service.footprints.of(b)).toEqual({ n: odd.length, paths: [] });
+    // the plain sibling has its own row, with its path
     await wrote(r, b, path.join(g.main, 'shared', 'plain.txt'));
     await r.service.idle();
-    expect(of(r, 'room.overlap').map((x) => x.path)).toEqual(['shared/plain.txt']);
+    expect(of(r, 'room.overlap').map((x) => x.path)).toEqual([undefined, 'shared/plain.txt']);
+    // by footprint: A writes a file B wrote, neither named; another odd name is another file
+    r.service.wrote(b, path.join(g.main, 'free', 'a\tb'));
+    expect(r.service.gate(write(a, path.join(g.main, 'free', 'a\tb')))).toEqual({ cardLine: `Room: session ${hsidTail(b)} also changed this file in the main checkout.` });
+    expect(r.service.gate(write(a, path.join(g.main, 'free', 'a\tc')))).toBeNull();
+    r.service.wrote(a, path.join(g.main, 'free', 'a\tb'));
+    await r.service.idle();
+    expect(of(r, 'room.overlap').at(-1)).toEqual({ repoId: expect.any(String), hsid: a, other: b, via: 'footprint' });
+    // no text of a name in a room row, the human's status, or an agent's room result; the notice says it in fixed words
+    const seen = await r.call(a, 'gnomon_room', {});
+    const notices = (seen.fence!.json as { notices: string[] }).notices.map((n) => n.replace(/^\S+ UTC: /, ''));
+    expect(notices).toContain(`session ${hsidTail(b)} wrote a file whose name Gnomon cannot show, which session ${hsidTail(a)} also changed or leased.`);
+    expect(notices.join(' ')).not.toContain('undefined');
+    const said = JSON.stringify([r.roomRows(), r.service.humanRooms(), seen.text]);
+    for (const { what, name } of odd) for (const t of [name, JSON.stringify(name).slice(1, -1), JSON.stringify(JSON.stringify(name)).slice(3, -3)]) expect(said.includes(t), what).toBe(false);
+    expect(said).not.toContain('Room: approved');
+    // the replay of the rows is the same room, and a restart starts the count again
+    expect(roomsDigest(foldRoomRows(r.rows(ROOM_FOLD_KINDS).map((e) => ({ kind: e.kind, principal: e.principal, at: e.at, seq: e.seq, payload: e.payload })), KERNEL))).toBe(r.service.engine.fold.digest());
+    const again = await r.reboot();
+    rigs.push(again);
+    expect(again.service.footprints.of(b)).toEqual({ n: 0, paths: [] });
   });
 
   it('relOf: every path under a root is placed and says whether a row can carry it; null is only "under no root"; no roots throws', () => {
