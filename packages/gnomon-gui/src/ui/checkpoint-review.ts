@@ -32,8 +32,6 @@ export interface ReviewDeps {
   backByCard: (hsid: string) => Promise<boolean>;
   /** the new session started: focus it */
   started: (hsid: string, fromHsid: string) => void;
-  /** one-click approving is armed (Restart costs no Touch ID) */
-  armed: () => boolean;
   say: (text: string) => void;
   now: () => number;
 }
@@ -158,7 +156,7 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
       return { ck: a.dataset.ck ?? null, k: a.dataset.k ?? null };
     })();
     const over = overCap(cur.notes);
-    const f = foot(cur.foot.kind === 'ready' && m.phase === 'writing' ? { kind: 'writing' } : cur.foot, { armed: d.armed(), over });
+    const f = foot(cur.foot.kind === 'ready' && m.phase === 'writing' ? { kind: 'writing' } : cur.foot, { over });
     const writing = m.phase === 'writing';
     const ordered = orderedFiles(m.files);
     const t = reviewTitle(cur.title);
@@ -277,7 +275,7 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
     const btn = wrap.querySelector('[data-ck="restart"]');
     if (btn?.getAttribute('aria-disabled') === 'true') return;
     const at = cur;
-    at.foot = d.armed() ? { kind: 'starting' } : { kind: 'presence' };
+    at.foot = { kind: 'presence' };
     paint(false);
     const r = req(at.m.seedHash);
     try {

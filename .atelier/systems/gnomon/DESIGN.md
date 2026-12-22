@@ -153,6 +153,8 @@ An approval card is trusted because the kernel wrote it, so position says who is
 
 In the pinned zone a card like this may use more height, and its body scrolls inside it, so the first card's keys are in view when it arrives.
 
+On Run with network, the kernel's lines about files nobody has reviewed stand directly under the title, in ink and weight only, and never scroll, so nothing long can push them down. "Found" and "could not check" look the same, because both mean you should look before you allow. The body starts with the command. A long folder and long names go in fences at its end, and the cue under it says so while they are out of view. A card that doesn't pass the page's check says that in the same place, and shows everything the kernel wrote. The entry is `net_run_marks`, also proposed.
+
 ## What's next
 
 The `migration:` list in `design-system.yaml` (now including the pending batches settings-form, folder-field and key-height) is the work that brings the shipped UI onto this system, batched by zone and component (notices and toasts, chips and small keys, the card voice tag, status colour, field edges, type, spacing, radius, copy). Each batch goes through the UI review on its own. Offer slips and the one-offer-per-reply rule stay open until session `2026-10-20-gnomon-mod-invitations` closes.

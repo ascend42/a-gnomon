@@ -294,7 +294,7 @@ const RESUME_DETAIL = { op: 'auto-work.resume', hsid: BILLING, paths: [...NAME_R
 const REPIN_DETAIL = { action: 'mcp.repin', id: 'user::browser', name: 'browser', server: 'browser', textHash: `sha256:${'c'.repeat(64)}`, rootRows: [], rootDecisions: ['allow'] };
 const CHECK_DETAIL = { op: 'work.check', family: 'js', argv: ['/usr/local/bin/npm', 'test'], cwd: NAME_CWDS[1], inputHash: `sha256:${'e'.repeat(64)}` };
 const CHECK_PAUSED_DETAIL = { ...CHECK_DETAIL, cwd: NAME_CWDS[0] };
-const netDetail = (cwd: string, command: string) => ({ op: 'net.run', command, cwd, hosts: ['registry.npmjs.org'], netClass: 'pkg-registry', refused: [], inputHash: `sha256:${'d'.repeat(64)}`, timeoutMs: 120000 });
+const netDetail = (cwd: string, command: string) => ({ op: 'net.run', command, cwd, hosts: ['registry.npmjs.org'], netClass: 'pkg-registry', refused: [] as string[], fileMarks: { found: [] as string[], unchecked: false }, inputHash: `sha256:${'d'.repeat(64)}`, timeoutMs: 120000 });
 const NET_BELOW = ['(folder, shown below)', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'];
 const nameNet = (name: string, cwd: string, folder: string[], taint?: string, command = NAME_NET): Record<string, unknown> =>
   cardOf({ name, kind: 'permission', hsid: BILLING, ...(folder.length > 1 ? { flags: ['hidden-chars'] } : {}), lines: ['Run with network', `runs outside this session's no-network sandbox · in ${folder[0]}`, ...folder.slice(1), command, 'reaches registry.npmjs.org'], extra: [...(taint ? [{ type: 'Text', text: taint, taint: 'line' }] : []), { type: 'net-run', detail: netDetail(cwd, command) }], detail: netDetail(cwd, command), decisions: ['allow', 'deny'] });
@@ -314,6 +314,84 @@ const NAME_CARDS: Array<{ card: Record<string, unknown>; tool?: string; tool_inp
   { card: cardOf({ name: 'names check', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in (folder, shown below)", 'asks because run mode is ask', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'], extra: [{ type: 'work-check', detail: CHECK_DETAIL }], detail: CHECK_DETAIL, decisions: ['allow', 'deny'] }) },
   { card: cardOf({ name: 'names check paused', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in packages/totals", 'asks because auto-work is paused: (file name, shown below) changed', 'file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'], extra: [{ type: 'work-check', detail: CHECK_PAUSED_DETAIL }], detail: CHECK_PAUSED_DETAIL, decisions: ['allow', 'deny'] }) },
 ];
+
+/**
+ * Run with network and the files nobody has reviewed: each card's kernel lines about them and the fence of their names,
+ * written out as the kernel composes them (card-lines.test.ts composes them again and compares).
+ */
+export const MARKS_SAY = 'this command may run code written after outside text came in, not yet reviewed: ';
+const MARKS_REST = 'Gnomon could not check the other files this command names';
+const MARKS_8 = ['build.sh', 'lint.sh', 'gen.js', 'pack.js', 'sign.sh', 'push.sh', 'tag.sh', 'notes.js'];
+const MARKS_8_LONG = MARKS_8.map((n) => `packages/totals/scripts/release/${n}`);
+const MARKS_EDGE = `${'packages/totals/scripts/release-steps/'.repeat(2)}packages/totals/scripzed`; // the line is 180 characters
+const MARKS_SHORT = 'packages/totals/scripts/release-all.sh'; // with the second line the two are 175 characters
+const MARKS_FOLDER = `${'packages/totals/fixtures/invoices/'.repeat(12)}2026`; // clean, and longer than the line takes
+const MARKS_8_LINES = [`${MARKS_SAY}(8 file names, shown below) and 4 more`, MARKS_REST];
+const MARKS_8_NAMES = ['file names:', ...MARKS_8_LONG.map((n) => `  │ ${n}`), '  └ end of file names'];
+const MARKS_UNCLEAN = `line\n${HOSTILE_LINE}`;
+export interface MarksSpec {
+  name: string;
+  command: string;
+  marked: string[];
+  unchecked: boolean;
+  refused?: string[];
+  cwd?: string;
+  taint?: boolean;
+  /** what the kernel puts on the card for `marked` and `unchecked` */
+  lines: string[];
+  names?: string[];
+  /** a card whose marked nodes were lost: the hashed detail still says they were there */
+  lost?: boolean;
+}
+const MARKS_BASE: MarksSpec[] = [
+  { name: 'one', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: false, lines: [`${MARKS_SAY}evil.sh`] },
+  { name: 'unchecked', command: 'sh evil.sh', marked: [], unchecked: true, lines: ['Gnomon could not check whether this command runs code written after outside text came in'] },
+  { name: 'both', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'eight', command: `cat ${MARKS_8.join(' ')} | sh`, marked: MARKS_8, unchecked: false, lines: [`${MARKS_SAY}${MARKS_8.slice(0, 7).join(', ')} and ${MARKS_8[7]}`] },
+  { name: 'eight long', command: `cat ${MARKS_8_LONG.join(' ')} a b c d | sh`, marked: [...MARKS_8_LONG, 'a', 'b', 'c', 'd'], unchecked: true, lines: MARKS_8_LINES, names: MARKS_8_NAMES },
+  { name: 'unclean', command: `sh '${MARKS_UNCLEAN}'`, marked: [MARKS_UNCLEAN], unchecked: true, lines: [`${MARKS_SAY}(file name, shown below)`, MARKS_REST], names: ['file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'] },
+  { name: 'long', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'edge', command: `sh ${MARKS_EDGE}; ${NAME_NET_LONG}`, marked: [MARKS_EDGE], unchecked: true, lines: [`${MARKS_SAY}${MARKS_EDGE}`, MARKS_REST] },
+  { name: 'edge flagged', command: `sh ${MARKS_EDGE}; ${NAME_NET_LONG}`, marked: [MARKS_EDGE], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}${MARKS_EDGE}`, MARKS_REST] },
+  { name: 'edge flagged short', command: `sh ${MARKS_SHORT}; ${NAME_NET_LONG}`, marked: [MARKS_SHORT], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}${MARKS_SHORT}`, MARKS_REST] },
+  { name: 'long folder', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, cwd: `${REPO}/${MARKS_FOLDER}`, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'all below', command: NAME_NET_LONG, marked: [...MARKS_8_LONG, 'a', 'b', 'c', 'd'], unchecked: true, cwd: NAME_CWDS[1], lines: MARKS_8_LINES, names: MARKS_8_NAMES },
+  { name: 'folder below', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'refused', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, refused: ['github.com', 'registry.npmjs.org'], lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+];
+/** A command line as the kernel wraps it on a card: 512 characters to a line, each further one marked. */
+function wrap512(line: string, more: boolean): string[] {
+  const out: string[] = [];
+  for (let i = 0; i === 0 || i < line.length; ) {
+    const lead = more || out.length ? '  ↳ ' : '';
+    out.push(`${lead}${line.slice(i, (i += 512 - lead.length))}`);
+  }
+  return out;
+}
+export const MARKS_SPECS: MarksSpec[] = [
+  ...MARKS_BASE.flatMap((m) => [m, { ...m, name: `${m.name} tainted`, taint: true }]),
+  // the kernel's sentence where an agent can write it: the command, the folder, a file's name
+  { name: 'said by command', command: `${MARKS_SAY}evil.sh`, marked: [], unchecked: false, lines: [] },
+  { name: 'said by folder', command: 'ls', cwd: `${REPO}/${MARKS_SAY}evil.sh`, marked: [], unchecked: false, lines: [] },
+  { name: 'said by file', command: `sh '${MARKS_REST}'`, marked: [MARKS_REST], unchecked: false, lines: [`${MARKS_SAY}${MARKS_REST}`] },
+  { name: 'none', command: 'npm install', marked: [], unchecked: false, lines: [] },
+  { name: 'lost', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, lines: [], lost: true },
+  { name: 'lost long', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, lines: [], lost: true },
+];
+const MARKS_CARDS: Record<string, unknown>[] = MARKS_SPECS.map((m) => {
+  const refused = m.refused ?? [];
+  const { inputHash, timeoutMs, ...net } = netDetail(m.cwd ?? NAME_CWDS[0], m.command);
+  const detail = { ...net, refused, fileMarks: { found: m.marked, unchecked: m.unchecked }, inputHash, timeoutMs };
+  const rel = (m.cwd ?? NAME_CWDS[0]).slice(REPO.length + 1);
+  const folder = m.cwd === NAME_CWDS[1] ? NET_BELOW : rel.length > 120 ? [NET_BELOW[0]!, 'folder:', `  │ ${rel}`, '  └ end of folder'] : [rel];
+  const node = (fileMarks: string) => (text: string) => ({ type: 'Text', text, fileMarks });
+  return cardOf({
+    name: `marks ${m.name}`, kind: 'permission', hsid: BILLING, ...(m.marked.includes(MARKS_UNCLEAN) || m.cwd === NAME_CWDS[1] ? { flags: ['hidden-chars'] } : {}),
+    lines: ['Run with network', `runs outside this session's no-network sandbox · in ${folder[0]}`, ...folder.slice(1), ...m.command.split('\n').flatMap((l, i) => wrap512(l, i > 0)), 'reaches registry.npmjs.org', ...(refused.length ? [`this session tried ${refused.join(' and ')} without network and was refused`] : [])],
+    extra: [...m.lines.map(node('line')), ...(m.names ?? []).map(node('name')), ...(m.taint ? [{ type: 'Text', text: NAME_TAINT_NET, taint: 'line' }] : []), { type: 'net-run', detail }],
+    detail, decisions: ['allow', 'deny'],
+  });
+});
 
 /** #gui-ask-card: an ask-user card's detail as the kernel composes it (permission.ts composePermission), so the GUI verifies it. */
 function askDetail(hsid: string, repo: string, questions: Array<{ question: string; header: string | null; multiSelect: boolean; options: Array<{ label: string; description: string | null; preview?: string }> }>): Record<string, unknown> {
@@ -422,7 +500,7 @@ const RELAY_CARD = cardOf({ name: 'mod setup relay', kind: 'grant', hsid: null, 
   "Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; a server that changes before you allow is skipped and named; deny changes nothing"
 ], extra: [{ type: 'root-rows', rootDecisions: ['allow'], detail: RELAY_DETAIL }], detail: RELAY_DETAIL, decisions: ['allow', 'deny'] }) as Record<string, unknown> & { cardId: string };
 
-function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; paths?: boolean; names?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
+function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; paths?: boolean; names?: boolean; marks?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
   const c = new Chain();
   // the previous boot: twelve past sessions
   c.add(T('08:00', '2026-10-06'), 'daemon.start', { version: '8.0.0', pid: 3110 });
@@ -513,6 +591,7 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; path
     ALWAYS_CARDS.forEach((card, i) => c.add(T(`14:07:3${i}`), 'approval.request', { card, flags: [], ...(i === 0 ? { tool: 'Edit', tool_input: ALWAYS_EDIT_INPUT } : { tool: 'Bash', tool_input: ALWAYS_BASH_INPUT }) }, { session: BILLING, repo: 'billing' }));
   if (o.paths) PATH_CARDS.forEach((card, i) => c.add(T(`14:07:3${i}`), 'approval.request', { card, flags: card.flags ?? [], tool: 'Write', tool_input: PATH_INPUTS[i] }, { session: BILLING, repo: 'billing' }));
   if (o.names) NAME_CARDS.forEach((x, i) => c.add(T(`14:07:${30 + i}`), 'approval.request', { ...x, flags: x.card.flags ?? [] }, x.card.hsid ? { session: BILLING, repo: 'billing' } : {}));
+  if (o.marks) MARKS_CARDS.forEach((card, i) => c.add(T(`14:07:${30 + i}`), 'approval.request', { card, flags: card.flags ?? [] }, { session: BILLING, repo: 'billing' }));
   // #gui-mcp-servers: the root card Settings › MCP servers raised (⊙ gnomon family), waiting in the stack (Mika's shots)
   if (o.mcpCard) c.add(T('14:07:40'), 'approval.request', { card: MCP_CARD, flags: [] }, {});
   // #batch-card: one root card for four servers, its body scrolls inside the card (Mika's shots)
@@ -1159,6 +1238,7 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   ...MIC_FIXTURES,
   'card-paths': fixture('card-paths', 'Billing: a Write whose file name holds a line break (as the kernel fences it, and raw in one Text node), and an ordinary Write', deskChain({ paths: true }), statusOf(VOICE_RUNNING), BILLING),
   'card-names': fixture('card-names', 'Billing: names that try a card’s layout (a long path, a run of spaces, a line break, Resume, a Bash folder, an MCP re-pin, Run with network, a contained check)', deskChain({ names: true }), statusOf(VOICE_RUNNING), BILLING),
+  'card-marks': fixture('card-marks', 'Billing: Run with network over files nobody has reviewed (named, not checked, both, many, long, unclean, tainted, a refused host, the kernel’s sentence said by others, a lost mark)', deskChain({ marks: true }), statusOf(VOICE_RUNNING), BILLING),
   'always-scopes': fixture('always-scopes', 'Billing: an Edit card offering Always for the file or the repo, and a Bash card offering 2- and 3-word prefixes', deskChain({ always: true }), statusOf(VOICE_RUNNING), BILLING),
   'edits-by-rule': fixture('edits-by-rule', 'Billing in ask with an "edits in this repo" rule standing: the run mode chip and its revoke entry', deskChain(), statusOf(VOICE_RUNNING, { editsByRule: 'card:01JPREVIEWEDITSRULE00000001' }), BILLING),
   'stack-heavy': fixture('stack-heavy', 'Twelve cards waiting', deskChain({ extraCards: true }), statusOf(VOICE_RUNNING), BILLING),

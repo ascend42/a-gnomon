@@ -2582,6 +2582,15 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .pinned .card.net-run .nr-body { max-height: max(92px, calc(55vh - 290px)); }
 .card.net-run .nr-cmd { margin: 4px 0 6px; white-space: pre-wrap; user-select: text; }
 .card.net-run .nr-hosts { margin: 0 0 2px; color: var(--ink2); }
+/* the files this command may run that nobody has reviewed: the kernel's words, in ink and weight, outside the scroll */
+.card .k-line.nr-mark { margin: 4px 0 0; font-size: var(--fs-control); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.card .k-line.nr-mark + .nr-mark { margin-top: 2px; }
+.card .k-line.nr-mark + .k-line:not(.nr-mark) { margin-top: 4px; }
+/* these lines stand outside the scroll, so the body gives their rows back and the keys stay in view */
+.card.net-run:has(> .nr-mark) .nr-body { max-height: 32vh; }
+.card.net-run.nr-long .nr-body { max-height: max(76px, 23vh); }
+.pinned:has(> .card > .nr-mark) { max-height: 60vh; }
+.pinned .card.net-run:has(> .nr-mark) .nr-body { max-height: max(76px, calc(60vh - 380px)); }
 /* N9 the F8 line: plain ink, its Review an in-text key that decides nothing */
 .card .k-line.f8-line { color: var(--ink); }
 /* N4 the failed-restart card: the outside-text card's always-choices rows; Leave it stopped quiet, at the right */

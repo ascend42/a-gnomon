@@ -46,3 +46,13 @@ export function isCleanCardText(text: string): boolean {
   const s = sanitizeDisplayText(text);
   return s.text === text && s.flags.length === 0;
 }
+
+/** Is this the kernel's escaped form of the text (broker/card-text.ts cardString)? It is one clean line, and reads back as the text. */
+export function isEscapedFormOf(row: string, text: string): boolean {
+  if (!row.startsWith('"') || !isCleanCardText(row)) return false;
+  try {
+    return JSON.parse(row) === text;
+  } catch {
+    return false;
+  }
+}

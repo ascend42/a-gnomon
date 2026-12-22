@@ -202,13 +202,14 @@ describe('§6 the review model (N7)', () => {
     expect(overCap({ goal: 'x'.repeat(601), done: '', state: '', next: '', open_questions: '' })).toEqual({ key: 'goal', label: 'goal' });
   });
   it('foot states', () => {
-    expect(foot({ kind: 'ready' }, { armed: true, over: null })).toMatchObject({ key: 'Restart from this', disabled: false, note: null, presence: 'Restart is one click while one-click approving is on · never by voice or by another agent' });
-    expect(foot({ kind: 'ready' }, { armed: false, over: null })).toMatchObject({ key: 'Restart from this · Touch ID', presence: 'Restart takes Touch ID or your password · never by voice or by another agent' });
-    expect(foot({ kind: 'writing' }, { armed: true, over: null })).toMatchObject({ disabled: true, note: 'waiting for Claude’s notes' });
-    expect(foot({ kind: 'ready' }, { armed: true, over: { label: 'done' } })).toMatchObject({ disabled: true, note: 'Restart waits: done is over its length.' });
-    expect(foot(refusalState('CAS_LOST', { seedHash: 'x' }, 'Not restarted'), { armed: true, over: null }).note).toBe('Not restarted: what you see changed before Gnomon sent it. Look it over again, then restart.');
-    expect(foot(refusalState('BAD_REQUEST', { why: 'spawn' }, 'claude exited.'), { armed: true, over: null }).note).toBe('The new session didn’t start: claude exited. This session is still here.');
-    expect(foot({ kind: 'starting' }, { armed: true, over: null })).toMatchObject({ busy: true, note: 'starting the new session…' });
+    // the kernel never takes a click for its card (hand-only): Touch ID is named with one-click approving on too
+    for (const o of [{ over: null }, { over: null, armed: true }]) expect(foot({ kind: 'ready' }, o)).toMatchObject({ key: 'Restart from this · Touch ID', disabled: false, note: null, presence: 'Restart takes Touch ID or your password · never by voice or by another agent' });
+    expect(REVIEW_UI).toContain("at.foot = { kind: 'presence' };"); // and the foot waits for it
+    expect(foot({ kind: 'writing' }, { over: null })).toMatchObject({ disabled: true, note: 'waiting for Claude’s notes' });
+    expect(foot({ kind: 'ready' }, { over: { label: 'done' } })).toMatchObject({ disabled: true, note: 'Restart waits: done is over its length.' });
+    expect(foot(refusalState('CAS_LOST', { seedHash: 'x' }, 'Not restarted'), { over: null }).note).toBe('Not restarted: what you see changed before Gnomon sent it. Look it over again, then restart.');
+    expect(foot(refusalState('BAD_REQUEST', { why: 'spawn' }, 'claude exited.'), { over: null }).note).toBe('The new session didn’t start: claude exited. This session is still here.');
+    expect(foot({ kind: 'starting' }, { over: null })).toMatchObject({ busy: true, note: 'starting the new session…' });
   });
   it('requests: preview carries no shownHash; Restart does; notes and include only when changed', () => {
     expect(resetRequest('h', { notes: null, include: null })).toEqual({ kind: 'request.session.reset', payload: { hsid: 'h', via: 'checkpoint' } });

@@ -29,7 +29,7 @@ import { clearRestarting, markRestarting, noteResume, peekResumeKey, restarting,
 import { applyPreset, BLOCK_SAFE_COMMANDS, filterCommands, paletteEntries, placeWorkshop, resolveMotion, resolveTheme, togglePane, type Command, type Layout, type ThemeChoice, type WorkshopPlace } from '../core/commands.js';
 import { parseStaleMsg, STALE_CHANNEL, staleView, watchStale, type StaleState } from '../core/stale.js';
 import { applyCwdHint, clearCwdHint, cwdHintOf, decidePin, displayPath, type CwdHint, type CwdHintTarget, hostSurface, type LaunchLook, parseLaunchFragment, PIN_KEY } from '../core/launch.js';
-import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
+import { rootRowsOf, approveParamsOf, editScopesOf, isBrokeredCard, askDetailOf, askNote, displayText, localNsOf, markCardBody, NR_FENCE, permissionTitleOf, prefixOptionsOf, cardFlags, cardVoiceOf, h, mdBlocks, mdInline, renderCard, stampWord, type MiniDoc, type MiniEl, type ScrollBodyEl, gitVerbOf, toolScopesOf, workCheckOf } from '../core/render.js';
 import { base64UrlToBytes, keyIdOfSpki, verifiedDecisions } from '../core/server-sig.js';
 import { Follow, INTENT_MS, ScrollIntent, scrollEvent } from '../core/follow.js';
 import { choiceForKey, liveChoiceKey, pickChoice, pickChoices, renderChoices, replyChoices, replyHash, toggleChoice } from '../core/choices.js';
@@ -1753,7 +1753,14 @@ const drooped = new Set<string>();
  */
 const markBodyOf = (b: HTMLElement): void => {
   const cue = b.nextElementSibling;
-  markCardBody(b as unknown as ScrollBodyEl, cue && cue.classList.contains('card-more') ? (cue as HTMLElement) : null);
+  // a fence of a Run with network body whose end is under what is in view (offsets, so a card's tilt changes nothing)
+  const below = (cls: string): boolean => {
+    const f = b.querySelector<HTMLElement>(`:scope > .${cls}`);
+    if (!f) return false;
+    const top = f.offsetParent === b ? 0 : b.offsetTop + b.clientTop;
+    return f.offsetTop + f.offsetHeight - top > b.scrollTop + b.clientHeight + 2;
+  };
+  markCardBody(b as unknown as ScrollBodyEl, cue && cue.classList.contains('card-more') ? (cue as HTMLElement) : null, { names: below(NR_FENCE.names), folder: below(NR_FENCE.folder) });
 };
 const bodyWatch = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => es.forEach((e) => markBodyOf(e.target as HTMLElement))) : null;
 function watchCardBody(card: HTMLElement): void {
@@ -1813,7 +1820,6 @@ async function paintStack(arrived: Set<string> = new Set()): Promise<void> {
         netGuardResume: c.kind === 'netguard-resume' && c.hsid ? netGuardResumeView(c.hsid, c.cardId, c.card) : null, // #gui-net-guard (Luna D9 §5)
         netRun: c.kind === 'permission' ? netRunFaceOf(c.card, (cwd) => relCwdOf(c.hsid, cwd)) : null, // Luna D9 §3; Mika S16: contentHash-verified
         refusedLine: c.hsid ? refusedLineFor(c.hsid, c.raisedAt ?? null) : null, // Luna D9 §11
-        armed: clickApprovalsOf(status).armed,
         localNs: localNsOf(session?.principal),
         // #gui-loops: the kernel's authorship basis (status.loops authoredBy agent-key-claim), never guessed from a name
         loopClaimedBy: c.kind.startsWith('loop-') ? loopClaimOf(c.card) : null,
@@ -5839,7 +5845,6 @@ function wire(): void {
       return true;
     },
     started: (hsid) => focus(hsid),
-    armed: () => clickApprovalsOf(status).armed,
     say: (t) => put($('toast-say'), t),
     now: () => Date.now(),
   });
@@ -5855,7 +5860,6 @@ function wire(): void {
         throw err instanceof RpcError ? { code: err.refusal.code, message: err.refusal.message, data: err.refusal.data } : { code: 'FAILED', message: 'the kernel did not answer' };
       }
     },
-    armed: () => clickApprovalsOf(status).armed,
     nameOf: nameOfHsid,
     known: (h0: string) => store.sessions.has(h0),
     openSession: (hsid) => focus(hsid),

@@ -1,13 +1,13 @@
 /** #gui-card-lines (ship gate E defect C): text an agent chose starts no card line on the page, and is never read as a line the kernel wrote. */
 import { describe, expect, it } from 'vitest';
-import { cardTextLines, isCleanCardText, oneLinePerText, textNodeLines } from '../src/core/card-lines.js';
+import { cardTextLines, isCleanCardText, oneLinePerText, textNodeLines, isEscapedFormOf } from '../src/core/card-lines.js';
 import { blockTextLines, cardLoopOf } from '../src/core/loops.js';
 import { cardContentHash, kernelTextLines, permissionTitleOf, renderCard, splitCardBlock, type MiniDoc, type MiniEl } from '../src/core/render.js';
-import { netRunFaceOf } from '../src/core/net-guard.js';
-import { FIXTURES, NAME_BASH, NAME_CWDS, NAME_GAP, NAME_HOSTILE, NAME_LONG, NAME_NET, NAME_NET_LONG, NAME_RESUME, NAME_TAINT, NAME_TAINT_HOSTILE, NAME_TAINT_NET, NAME_TOOLS } from '../src/preview/fixtures.js';
+import { NET_RUN_KEYS, NET_RUN_LOST, netRunFaceOf, netRunMarksOf } from '../src/core/net-guard.js';
+import { cardIdOf, FIXTURES, MARKS_SPECS, NAME_BASH, NAME_CWDS, NAME_GAP, NAME_HOSTILE, NAME_LONG, NAME_NET, NAME_NET_LONG, NAME_RESUME, NAME_TAINT, NAME_TAINT_HOSTILE, NAME_TAINT_NET, NAME_TOOLS } from '../src/preview/fixtures.js';
 import { cardString, isCleanCardText as kernelClean } from '../../gnomon/src/kernel/broker/card-text.js';
 import { repinCardLines } from '../../gnomon/src/kernel/desk/mcp-server-cards.js';
-import { netRunCardLines } from '../../gnomon/src/kernel/supervisor/net-run-verb.js';
+import { fileMarksDetail, FOLDER_IN_LINE_MAX, netRunBlock, netRunCardLines } from '../../gnomon/src/kernel/supervisor/net-run-verb.js';
 import { checkCardLines } from '../../gnomon/src/kernel/supervisor/work-check-verb.js';
 import { taintCardLine } from '../../gnomon/src/kernel/supervisor/taint.js';
 import { composePermission } from '../../gnomon/src/kernel/supervisor/permission.js';
@@ -124,6 +124,133 @@ describe('#gui-card-lines', () => {
 
   it('the page and the kernel agree on what is clean text', () => {
     for (const t of ['', '/r/a b.md', '/r/é/日本', 'a\nb', 'a\tb', 'a\rb', 'a\u0085b', 'a\u2028b', 'a\u200bb', 'a\u202eb', 'a\u3164b', '\ud800', '\u{1f44d}', 'a\u00adb', 'a\ufe0fb', 'e\u0301', 'a  b', '  a', ' a', 'a\u00a0b', 'a\u2003b', 'a\u3000b', 'a\u2800b', 'a\u1680b', `a${' '.repeat(200)}This edit was approved.ts`]) expect(isCleanCardText(t), JSON.stringify(t)).toBe(kernelClean(t));
+  });
+
+  const marksCard = (name: string): Record<string, unknown> & { block: { children: Array<Record<string, unknown>> } } => FIXTURES['card-marks']!.rows.map((r) => (r.event.payload as { card?: { cardId: string } }).card).find((c) => c?.cardId === cardIdOf(`marks ${name}`)) as never;
+  const relTo = (c: string): string => c.replace('/Users/matt/code/billing/', '');
+
+  it('the card-marks fixture is the kernel’s own composition, node for node', () => {
+    for (const m of MARKS_SPECS.filter((x) => !x.lost)) {
+      const c = marksCard(m.name);
+      const detail = c.block.children.at(-1)!.detail as Record<string, unknown>;
+      const taint = m.taint ? ({ cause: 'web-fetch', host: 'docs.example.com', at: '2026-12-01T14:02:00.000Z', count: 1 } as never) : null;
+      const kernel = netRunBlock({ command: m.command, relCwd: relTo(detail.cwd as string), hit: { class: 'pkg-registry', host: 'registry.npmjs.org' } as never, refused: m.refused ?? [], taint, marked: m.marked, unchecked: m.unchecked }, detail);
+      const clock = (b: unknown): string => JSON.stringify(b).replace(/at \d\d:\d\d\./, 'at hh:mm.');
+      expect(clock(c.block), m.name).toBe(clock(kernel));
+      expect(detail.fileMarks, m.name).toEqual(fileMarksDetail({ marked: m.marked, unchecked: m.unchecked }).fileMarks);
+    }
+    expect(Array.from(MARKS_SPECS.find((m) => m.name === 'edge')!.lines[0]!)).toHaveLength(180);
+  });
+
+  it('Run with network: the lines about files not yet reviewed stand right under the title, by their mark only; the command comes first in the body and the names last', () => {
+    for (const m of MARKS_SPECS.filter((x) => !x.lost)) {
+      const c = marksCard(m.name);
+      const face = netRunFaceOf(c, relTo)!;
+      const el = draw(view({ netRun: face, flags: (c.flags as string[] | undefined) ?? [] }), c.block);
+      const kids = el.children as FEl[];
+      const marks = withClass(el, 'nr-mark');
+      expect(marks.map((e) => e.text), m.name).toEqual(m.lines);
+      const at = kids.findIndex((e) => e.className.split(' ').includes('card-title') || e.all().some((x) => x.className.split(' ').includes('card-title')));
+      expect(at, m.name).toBeGreaterThanOrEqual(0);
+      expect(marks.map((e) => kids.indexOf(e)), m.name).toEqual(m.lines.map((_, i) => at + 1 + i));
+      expect(kids[at + 1 + m.lines.length]!.text, m.name).toBe(face.kLine);
+      const body = withClass(el, 'nr-body')[0]!;
+      expect(kids.indexOf(body), m.name).toBeGreaterThan(at + 1 + m.lines.length);
+      expect(body.text.startsWith(`${m.command}${face.hosts}`), m.name).toBe(true);
+      expect(body.text, m.name).toBe([m.command, face.hosts, face.refused ?? '', ...(face.folder ?? []), ...(m.names ?? [])].join(''));
+      // the names are the last thing in the scroll body, and the details hold the kernel's whole body still
+      if (m.names) expect(body.text.endsWith(m.names.join('')), m.name).toBe(true);
+      const details = withClass(el, 'card-details')[0]!.text;
+      for (const l of [...m.lines, ...(m.names ?? [])]) expect(details, m.name).toContain(l);
+      const allow = el.all().find((e) => e.attrs.get('data-decision') === 'allow')!;
+      expect(allow.attrs.get('aria-description'), m.name).toBe(m.lines.length ? `${m.lines.join('. ')}${m.names ? `. File names: ${m.names.slice(1, -1).map((l) => l.slice(4)).join(', ')}` : ''}` : undefined);
+      expect(el.all().find((e) => e.attrs.get('data-decision') === 'deny')!.attrs.has('aria-description')).toBe(false);
+      expect(withClass(el, 'card-flags'), m.name).toHaveLength(c.flags ? 1 : 0);
+    }
+  });
+
+  it('the page writes an unclean name and the lines about files not yet reviewed as the kernel does, whatever was found', () => {
+    const odd = ['a\nb', 'a\tb', 'a"b\\c\u202e', '\u{1d173}x', '\u{e0041}', '\ud800', 'a<b>&c', 'a  b', ' a', 'a\u00a0b', 'a\u3164', 'a\ufe0f', 'a\u200bb', '\u0378', '\ue000', '\u2028', 'e\u0301', '\u{1f44d}\u200d\u{1f44d}', 'a\u00adb', 'a\u2800b'];
+    for (const t of odd) {
+      expect(isEscapedFormOf(cardString(t), t), JSON.stringify(t)).toBe(true);
+      // not its raw form, another name's, one with a raw character left in it, or one with more after it
+      if (!kernelClean(t)) for (const no of [t, `"${t}"`, cardString(`${t}x`), `${cardString(t)} x`]) expect(isEscapedFormOf(no, t), JSON.stringify([no, t])).toBe(false);
+    }
+    const long = (n: number): string => `d/${'x'.repeat(n)}.sh`;
+    const lists = [[], ['a'], ['a', 'b'], odd, odd.slice(0, 3), ['a', 'a\nb', 'c'], ['a\nb', 'a\nb'], Array.from({ length: 16 }, (_, i) => `f${i}`), Array.from({ length: 9 }, (_, i) => `f${i}`), [long(150)], [long(90), long(91)], ...Array.from({ length: 12 }, (_, i) => ['x'.repeat(90 + i)])];
+    for (const marked of lists) for (const unchecked of [false, true]) {
+      const block = netRunBlock({ command: 'ls', relCwd: 'a', hit: null, refused: [], taint: null, marked, unchecked }, {}) as { children: Array<{ text: string; fileMarks?: string }> };
+      const of = (mark: string): string[] => block.children.filter((k) => k.fileMarks === mark).map((k) => k.text);
+      expect(netRunMarksOf(marked, unchecked, of('name')), JSON.stringify([marked, unchecked])).toEqual({ marks: of('line'), markNames: of('name') });
+    }
+  });
+
+  it('Run with network: a clean folder over 120 characters is fenced by the kernel and the page alike; one of 120 stays in the line', () => {
+    for (const [n, fenced] of [[FOLDER_IN_LINE_MAX, false], [FOLDER_IN_LINE_MAX + 1, true], [900, true]] as const) {
+      const rel = 'd'.repeat(n);
+      const lines = netRunCardLines({ command: 'ls', relCwd: rel, hit: null, refused: [], taint: null });
+      expect(lines[1]!.endsWith(' · in (folder, shown below)'), String(n)).toBe(fenced);
+      const detail = { op: 'net.run', command: 'ls', cwd: `/r/${rel}`, hosts: [], refused: [], fileMarks: { found: [], unchecked: false }, inputHash: 'x', timeoutMs: 1 };
+      const base = { kind: 'permission', requestedBy: 'p:x/s-1', hsid: null, flags: [] };
+      const block = box(...lines);
+      const face = netRunFaceOf({ ...base, block: { ...block, children: [...block.children, { type: 'net-run', detail }] }, contentHash: cardContentHash(base, detail) }, (c) => c.slice(3))!;
+      expect(face.kLine, String(n)).toBe(`runs outside this session’s no-network sandbox · in ${fenced ? '(folder, shown below)' : rel}`);
+      expect((face.folder ?? []).join('').replace(/\n?  (?:│|↳) /g, '').includes(rel.slice(0, 400)), String(n)).toBe(fenced);
+    }
+  });
+
+  it('Run with network whose face does not check out shows the kernel’s whole body on its face, never a title over Allow', () => {
+    const base0 = marksCard('both');
+    const kids = base0.block.children;
+    const withKids = (children: unknown[]) => ({ ...base0, block: { ...base0.block, children } });
+    const said = (fileMarks: unknown): Record<string, unknown> => {
+      const detail = { ...(kids.at(-1)!.detail as object), fileMarks };
+      const c = withKids([...kids.slice(0, -1), { type: 'net-run', detail }]);
+      return { ...c, contentHash: cardContentHash(c as never, detail) };
+    };
+    const line = (k: Record<string, unknown>): boolean => k.fileMarks === 'line';
+    const bad: Array<[string, Record<string, unknown>]> = [
+      ['lost', marksCard('lost')],
+      ['one of two lost', withKids(kids.filter((k) => k !== kids.find(line)))],
+      ['a mark the kernel does not write', withKids(kids.map((k) => (line(k) ? { ...k, fileMarks: 'other' } : k)))],
+      ['a mark on another node', withKids(kids.map((k) => (line(k) ? { ...k, type: 'Markdown' } : k)))],
+      ['a name with no line that points at it', withKids([...kids.slice(0, -1), { type: 'Text', text: 'x', fileMarks: 'name' }, kids.at(-1)!])],
+      ['a line that points at no name', withKids(marksCard('unclean').block.children.filter((k) => k.fileMarks !== 'name'))],
+      ['marks the detail does not know', said(undefined)],
+      ['a card that says nothing of marks', (({ fileMarks: _, ...detail }) => { const c = withKids([...kids.filter((k) => !('fileMarks' in k)).slice(0, -1), { type: 'net-run', detail }]); return { ...c, contentHash: cardContentHash(c as never, detail) }; })(kids.at(-1)!.detail as Record<string, unknown>)],
+      ['a fenced name that is not the one found', withKids(marksCard('unclean').block.children.map((k) => (k.fileMarks === 'name' && String(k.text).includes('"line') ? { ...k, text: '  │ "other"' } : k)))],
+      ['another name found', said({ found: ['other.sh'], unchecked: true })],
+      ['one name more found', said({ found: ['evil.sh', 'b.sh'], unchecked: true })],
+      ['all was checked', said({ found: ['evil.sh'], unchecked: false })],
+      ['only one said', said({ found: [], unchecked: true })],
+      ['malformed', said({ found: 1, unchecked: true })],
+      ['no node', withKids(kids.slice(0, -1))],
+      ['a detail that is not the hashed one', { ...base0, contentHash: `sha256:${'0'.repeat(64)}` }],
+    ];
+    expect(netRunFaceOf(said({ found: ['evil.sh'], unchecked: true }), relTo)).not.toBeNull();
+    for (const [what, c] of bad) {
+      expect(netRunFaceOf(c, relTo), what).toBeNull();
+      const el = draw(view({ netRun: null }), c.block);
+      const lost = withClass(el, 'nr-mark');
+      expect(lost.map((e) => [e.text, e.className]), what).toEqual([[NET_RUN_LOST, 'k-line nr-mark']]);
+      const allowKey = el.all().find((e) => e.attrs.get('data-decision') === 'allow')!;
+      expect([allowKey.text, allowKey.attrs.get('aria-description')], what).toEqual([NET_RUN_KEYS.allowTouch, NET_RUN_LOST]);
+      expect(withClass(el, 'lt-presence').map((e) => e.text), what).toEqual([NET_RUN_KEYS.presenceTouch]);
+      expect(withClass(withClass(el, 'card-details')[0]!, 'card-body'), what).toHaveLength(0);
+      const body = withClass(el, 'card-body');
+      expect(body, what).toHaveLength(1);
+      for (const l of cardTextLines(c.block).slice(1)) expect(body[0]!.text, what).toContain(l);
+      expect(body[0]!.text, what).not.toContain('[block');
+      expect(el.all().some((e) => e.attrs.get('data-decision') === 'allow'), what).toBe(true);
+    }
+    // the kernel never takes a click for it (hand-only), so its keys name Touch ID while one-click approving is on too
+    for (const netRun of [null, netRunFaceOf(base0, relTo)]) for (const on of [true, false]) {
+      const el = draw(view({ netRun, armed: on }), base0.block);
+      expect(el.all().find((e) => e.attrs.get('data-decision') === 'allow')!.text).toBe('Allow · Touch ID');
+      expect(withClass(el, 'lt-presence').map((e) => e.text)).toEqual(['Allow takes Touch ID or your password · never by voice or by another agent']);
+    }
+    // the command is a line of its own there too: one that reads like the unreviewed-files line is not read as it
+    expect(withClass(draw(view({ netRun: null }), box('Run with network', 'runs outside', F8)), 'f8-line')).toHaveLength(0);
   });
 
   it('the card-names fixture is the kernel’s own composition', () => {
@@ -247,7 +374,7 @@ describe('#gui-card-lines', () => {
 
   it('Run with network never draws an unclean folder raw: the kernel’s fence is on the face', () => {
     const net = (cwd: string, relCwd: string, rel: (c: string) => string) => {
-      const detail = { op: 'net.run', command: 'ls', cwd, hosts: [], refused: [], inputHash: 'x', timeoutMs: 1 };
+      const detail = { op: 'net.run', command: 'ls', cwd, hosts: [], refused: [], fileMarks: { found: [], unchecked: false }, inputHash: 'x', timeoutMs: 1 };
       const base = { kind: 'permission', requestedBy: 'p:x/s-1', hsid: null, flags: [] };
       const block = { ...box(...netRunCardLines({ command: 'ls', relCwd, hit: null, refused: [], taint: null })) };
       const card = { ...base, block: { ...block, children: [...block.children, { type: 'net-run', detail }] }, contentHash: cardContentHash(base, detail) };

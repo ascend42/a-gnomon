@@ -158,11 +158,9 @@ export const REVIEW = Object.freeze({
   badInput: 'Claude’s notes didn’t arrive in a form Gnomon could use. Write your own here, or go back.',
   previewHead: 'preview · the new session’s first message, exactly',
   previewBusy: 'preview · updating…',
-  restart: 'Restart from this',
   restartTouch: 'Restart from this · Touch ID',
   back: 'Back',
   backDesc: 'Back to Continue, Rewind or Restart. Your edits are kept.',
-  presence: 'Restart is one click while one-click approving is on · never by voice or by another agent',
   presenceTouch: 'Restart takes Touch ID or your password · never by voice or by another agent',
   stops: 'This session stops once the new one starts.',
   waitNotes: 'waiting for Claude’s notes',
@@ -268,10 +266,10 @@ export type FootState =
   | { kind: 'too-long'; label: string }
   | { kind: 'failed'; reason: string };
 
-/** Luna §6 foot: the Restart key (its words, disabled, busy) and the line under it. */
-export function foot(st: FootState, o: { armed: boolean; over: { label: string } | null }): { key: string; disabled: boolean; busy: boolean; note: string | null; presence: string } {
-  const key = o.armed ? REVIEW.restart : REVIEW.restartTouch;
-  const presence = o.armed ? REVIEW.presence : REVIEW.presenceTouch;
+/** Luna §6 foot: the Restart key (its words, disabled, busy) and the line under it. Its card is hand-only, so the kernel never takes a click for it, one-click approving on or off. */
+export function foot(st: FootState, o: { over: { label: string } | null }): { key: string; disabled: boolean; busy: boolean; note: string | null; presence: string } {
+  const key = REVIEW.restartTouch;
+  const presence = REVIEW.presenceTouch;
   if (o.over && st.kind !== 'starting') return { key, disabled: true, busy: false, note: `Restart waits: ${o.over.label} is over its length.`, presence };
   switch (st.kind) {
     case 'writing':

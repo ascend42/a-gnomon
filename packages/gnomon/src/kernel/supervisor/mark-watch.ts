@@ -307,6 +307,11 @@ export class MarkWatch {
     return this.hashFile(abs) === blob ? 'reverted' : null;
   }
 
+  /** Any file mark at all, live or of a deleted file, in any repo? */
+  anyFile(): boolean {
+    return this.#load().all().length > 0;
+  }
+
   /** Any live mark at all (the fast path: no marks, no checks)? */
   any(): boolean {
     const fm = this.#load();

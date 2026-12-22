@@ -31,7 +31,7 @@ import { localHm, sheetClock } from './clock.js';
 import { OUTSIDE_CARD, outsideCardKeys, outsideRaised, rewindRefusedLines, type OutsideCardKey } from './outside.js';
 import { askComplete, askSubmitLabel, renderAskPicker } from './ask-card.js';
 import { repinFace, repinPresence } from './mcp-outside.js';
-import { F8_KEY, F8_LINE, F8_TITLE, NET_RUN_KEYS, REFUSED_NAME_TAIL, REPIN_KEYS, RESUME_CARD, resumeKeys, resumeKLine, resumeTitle, type NetRunFace, type ResumeKey } from './net-guard.js';
+import { F8_KEY, F8_LINE, F8_TITLE, isNetRunCard, NET_RUN_KEYS, NET_RUN_LOST, REFUSED_NAME_TAIL, REPIN_KEYS, RESUME_CARD, resumeKeys, resumeKLine, resumeTitle, type NetRunFace, type ResumeKey } from './net-guard.js';
 import { kernelPrincipalOf } from './standing.js';
 
 /** Legend for the `bidi` card flag chip: the glyphs the contracts sanitizer shows in place of bidi controls. */
@@ -428,8 +428,6 @@ export interface CardView {
   netRun?: NetRunFace | null;
   /** #gui-net-guard (Luna D9 §11): the highlight line when the session tried network and was refused */
   refusedLine?: { text: string; title: string } | null;
-  /** one-click approving is armed (the Run with network card's presence line and key) */
-  armed?: boolean;
 }
 
 /** #gui-net-guard: what the failed-restart card's face needs beyond the kernel's lines (display only). */
@@ -583,7 +581,15 @@ export const LOOSEN_AUTO_WORK_TITLE = `${LOOSEN_AUTO_WORK_VERB}: `;
 /** design-system card.body-scroll: the accessible name of a card's body when it scrolls (then it is a tab stop). */
 export const CARD_BODY_LABEL = 'what the card says (scrolls)';
 /** The cue under a body that scrolls (macOS hides scrollbars at rest, so the cut alone does not say "more"). */
-export const CARD_MORE = Object.freeze({ more: '↓ more below: scroll the card text', end: 'end of the card text' });
+export const CARD_MORE = Object.freeze({
+  more: '↓ more below: scroll the card text',
+  names: '↓ more below, with the file names',
+  folder: '↓ more below, with the folder',
+  both: '↓ more below, with folder and file names',
+  end: 'end of the card text',
+});
+/** A Run with network body's fences, by the class the page gave each when it drew it (never found by its words). */
+export const NR_FENCE = Object.freeze({ names: 'nr-names', folder: 'nr-folder' });
 /** What markCardBody touches (an HTMLElement in the page; a fake in tests). */
 export interface ScrollBodyEl {
   scrollHeight: number;
@@ -596,9 +602,10 @@ export interface ScrollBodyEl {
 /**
  * design-system card.body-scroll (Mika 2026-10-23): a card body is a tab stop ONLY when it overflows its cap, so a
  * short card adds no stop to Tab through the pile. Called on mount and whenever the body's box changes (app.ts, a
- * ResizeObserver) and on scroll (the cue's words). Returns whether it scrolls.
+ * ResizeObserver) and on scroll (the cue's words). `below`: which of a Run with network card's fences end under what is
+ * in view, for the cue to name. Returns whether it scrolls.
  */
-export function markCardBody(b: ScrollBodyEl, cue?: { textContent: string | null; classList: { toggle(c: string, on: boolean): unknown } } | null): boolean {
+export function markCardBody(b: ScrollBodyEl, cue?: { textContent: string | null; classList: { toggle(c: string, on: boolean): unknown } } | null, below: { names?: boolean; folder?: boolean } = {}): boolean {
   const over = b.scrollHeight > b.clientHeight + 1;
   b.classList.toggle('scrolls', over);
   if (over) {
@@ -612,7 +619,7 @@ export function markCardBody(b: ScrollBodyEl, cue?: { textContent: string | null
   }
   if (cue) {
     cue.classList.toggle('is-off', !over);
-    cue.textContent = over && b.scrollTop + b.clientHeight >= b.scrollHeight - 2 ? CARD_MORE.end : CARD_MORE.more;
+    cue.textContent = over && b.scrollTop + b.clientHeight >= b.scrollHeight - 2 ? CARD_MORE.end : below.names && below.folder ? CARD_MORE.both : below.names ? CARD_MORE.names : below.folder ? CARD_MORE.folder : CARD_MORE.more;
   }
   return over;
 }
@@ -1458,6 +1465,16 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   const f8Line = facts.find((l) => F8_LINE.test(l)) ?? null;
   // Luna D9 §3 (N3): the Run with network card's face from its verified net-run node
   const nr = loud ? null : (v.netRun ?? null);
+  // one whose face did not check out shows the kernel's whole body on its face: Allow never stands over a title alone
+  const nrBody = !loud && !nr && isNetRunCard(v.kind, block);
+  const marks = nr?.marks ?? [];
+  const markNames = (nr?.markNames ?? []).filter((l) => l.startsWith(FIELD_BODY_PREFIX)).slice(0, 8).map((l) => l.slice(FIELD_BODY_PREFIX.length));
+  const allowSays = nrBody ? NET_RUN_LOST : marks.length ? `${marks.join('. ')}${markNames.length ? `. File names: ${markNames.join(', ')}` : ''}` : null;
+  const fenceBox = (lines: readonly string[], cls: string): MiniEl => {
+    const el = renderBlock({ ...ctx, cardLines: true }, { type: 'Box', children: lines.map((text) => ({ type: 'Text', text })) });
+    el.className += ` ${cls}`;
+    return el;
+  };
   // Luna D9 §11 (N8): the refused-network highlight, directly under the title
   const hl = loud ? null : (v.refusedLine ?? null);
   const alwaysCost = taint?.taint === 'always';
@@ -1488,7 +1505,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   // Luna 824 §8b: the re-pin card shows the server's new words on its face, in a `data · written by <name>` box
   const repin = !loud && v.rootRows?.action === 'mcp.repin';
   const faceBody = mcpFace || repin || v.rootRows?.action === 'kernel-custody' || v.rootRows?.action === 'log.quarantine';
-  const bodyShown = loud || capped || faceBody || below;
+  const bodyShown = loud || capped || faceBody || below || nrBody;
   // C5'b: the trust card's "launch … · tools …" hash line goes to details and title= (never the face)
   const hashLine = v.rootRows?.action === 'mcp.trust' ? (kernelTextLines(block).find((l) => TRUST_HASH_LINE.test(l)) ?? null) : null;
   // Mika: a brokered card with no scoped key drops the kernel's "Always: any call of …" line too
@@ -1497,7 +1514,8 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
   const shownBody1 = withoutLines(brokered && kLine ? withoutLines(shownBody0, (l) => l === kLine) : shownBody0, (l) => (!!runsLine && l === runsLine) || (!!wcLine && l === wcLine) || (!!scopeLine && l === scopeLine) || (!!wcWhy && l === wcWhy) || (!!f8Line && l === f8Line));
   // C6'b2-2: a destructive tool's key shows the kernel's Always line as its visible note: not twice
   const alwaysOnFace = scoped === 'tool' && keys.includes('always') && !!toolScope?.destructive && !!toolScope.alwaysLine;
-  const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody1, (l) => l.startsWith('Always: any call of ')) : shownBody1;
+  const shownBody2 = nrBody ? withoutKind(shownBody1, 'net-run') : shownBody1;
+  const shownBody = noAlwaysLine || alwaysOnFace ? withoutLines(shownBody2, (l) => l.startsWith('Always: any call of ')) : shownBody2;
   // C6'b2-2 (Mika): a brokered card that can't be undone asks fresh presence on Allow: its key says so
   const allowWord = brokered && v.flags.includes('irreversible') ? TOOL_SCOPE_KEY.touchId : 'allow';
   // a kind whose lines the kernel does not compose: its words are labelled as the requester's (never the kernel's)
@@ -1510,12 +1528,12 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
     ? repinBody(doc, kernelTextLines(block).slice(1), typeof v.rootRows?.detail?.name === 'string' ? v.rootRows.detail.name : 'the server')
     : h(doc, 'div', { class: `card-body kernel-owned${quoted ? ' quoted' : ''}` }, quoted ? h(doc, 'span', { class: 'meta card-quote-label' }, `the requester's words (${v.requestedBy}):`) : null, renderBlock(quoted ? ctx : { ...ctx, cardLines: true }, shownBody));
   // Mika: a card whose name is fenced on its face carries its flags on their own row too, so its keys stay on one
-  const flagRow = brokered || below || !!nr?.folder;
+  const flagRow = brokered || below || !!nr?.folder || !!nr?.markNames;
   const moreEl = h(doc, 'p', { class: 'meta card-more is-off', 'aria-hidden': 'true' }, CARD_MORE.more);
   return h(
     doc,
     'section',
-    { class: `card kind-${v.kind.replace(/[^a-z0-9-]/g, '')}${nr ? ' net-run' : ''}${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}${loud ? ' claim-mismatch' : ''}${failed ? ' failed' : ''}${v.held ? ' held' : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': `${nr ? 'Run with network' : v.kind} card${hl ? REFUSED_NAME_TAIL : ''}` },
+    { class: `card kind-${v.kind.replace(/[^a-z0-9-]/g, '')}${nr ? ' net-run' : ''}${marks.join(' ').length > MARKS_LONG ? ' nr-long' : ''}${v.project ? ` pe-h${Math.max(0, Math.min(5, Math.trunc(v.project.hue)))}` : ''}${loud ? ' claim-mismatch' : ''}${failed ? ' failed' : ''}${v.held ? ' held' : ''}`, role: 'group', 'data-card-id': v.cardId, 'aria-label': `${nr ? 'Run with network' : v.kind} card${hl ? REFUSED_NAME_TAIL : ''}` },
     h(
       doc,
       'header',
@@ -1533,12 +1551,15 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
       tag ? h(doc, 'span', { class: 'chip card-voice kernel-owned' }, tag.text, tag.handle ? ' ' : null, tag.handle ? h(doc, 'span', { class: 'handle' }, tag.handle) : null) : null,
     ),
     h(doc, 'p', { class: `card-title${ct ? ' composed' : ''}${faceBody ? ' wraps' : ''}`, title: titleText }, ...(nr ? ['Run with network'] : ct ? [ct.verb, ct.arg ? ' ' : null, ct.arg ? argEl(doc, ct.arg) : null] : loosenArg !== null ? [LOOSEN_AUTO_WORK_VERB, ' ', h(doc, 'code', { class: 'card-arg' }, loosenArg)] : [title])),
+    // the files nobody has reviewed, or that the card did not check out: right under the title, so nothing pushes them down
+    ...marks.map((l) => h(doc, 'span', { class: 'k-line kernel-owned nr-mark' }, l)),
+    nrBody ? h(doc, 'span', { class: 'k-line nr-mark' }, NET_RUN_LOST) : null,
     // Mika 824 S1 (D§11): on Run with network the refused line itself carries the highlight; no second line
     hl && !nr?.refused ? h(doc, 'span', { class: 'k-line kernel-owned hl-line', title: hl.title }, h(doc, 'span', { class: 'hl-mark' }, hl.text)) : null,
     nr ? h(doc, 'span', { class: 'k-line kernel-owned' }, nr.kLine) : kLine ? h(doc, 'span', { class: 'k-line kernel-owned', ...(hashLine ? { title: hashLine } : {}) }, kLine) : null,
     whyBelow ? h(doc, 'span', { class: 'k-line kernel-owned' }, wcWhy) : null,
     runsLine ? h(doc, 'span', { class: 'k-line kernel-owned runs-in' }, runsLine) : null,
-    nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, nr.folder ? renderBlock({ ...ctx, cardLines: true }, { type: 'Box', children: nr.folder.map((text) => ({ type: 'Text', text })) }) : null, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null) : null,
+    nr ? h(doc, 'div', { class: 'card-body kernel-owned nr-body' }, h(doc, 'code', { class: 'host-cmd nr-cmd' }, nr.command), h(doc, 'p', { class: 'nr-hosts' }, nr.hosts), nr.refused ? h(doc, 'p', { class: `nr-hosts${hl ? ' hl-mark' : ''}` }, nr.refused) : null, nr.folder ? fenceBox(nr.folder, NR_FENCE.folder) : null, nr.markNames ? fenceBox(nr.markNames, NR_FENCE.names) : null) : null,
     nr ? moreEl : null,
     taintLine ? h(doc, 'span', { class: 'k-line kernel-owned taint-line' }, taintLine) : null,
     f8Line ? h(doc, 'span', { class: 'k-line kernel-owned f8-line', title: F8_TITLE }, f8Line, ' · ', h(doc, 'button', { class: 'key quiet in-text', type: 'button', 'data-file-review': v.hsid ?? '' }, F8_KEY)) : null,
@@ -1571,9 +1592,9 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
           : (() => {
               // Mika S2: a Resume card's keys say Resume · Keep paused; Mika S3: a plain Always on a card taint changed names its cost
               // Luna D9 §10: the re-pin card's keys by op; §3: Run with network's Allow names what it does
-              const words = wc?.op === 'auto-work.resume' && RESUME_KEYS[d] ? RESUME_KEYS[d]! : repin && REPIN_KEYS[d] ? REPIN_KEYS[d]! : nr && d === 'allow' ? (v.armed ? NET_RUN_KEYS.allow : NET_RUN_KEYS.allowTouch) : nr && d === 'deny' ? NET_RUN_KEYS.deny : d === 'always' && alwaysCost ? ALWAYS_TOUCH_ID : null;
-              const name = nr && d === 'allow' ? NET_RUN_KEYS.allowName : words;
-              return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(name ? { 'aria-label': name } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
+              const words = wc?.op === 'auto-work.resume' && RESUME_KEYS[d] ? RESUME_KEYS[d]! : repin && REPIN_KEYS[d] ? REPIN_KEYS[d]! : (nr || nrBody) && d === 'allow' ? NET_RUN_KEYS.allowTouch : (nr || nrBody) && d === 'deny' ? NET_RUN_KEYS.deny : d === 'always' && alwaysCost ? ALWAYS_TOUCH_ID : null;
+              const name = (nr || nrBody) && d === 'allow' ? NET_RUN_KEYS.allowName : words;
+              return h(doc, 'button', { class: `${d === pri ? 'key pri' : 'key'}${words ? ' key-words' : ''}`, type: 'button', 'data-decision': d, 'data-card-id': v.cardId, ...(name ? { 'aria-label': name } : {}), ...(d === 'allow' && allowSays ? { 'aria-description': allowSays } : {}), ...(loud && d === 'deny' ? { 'data-default': 'true' } : {}), ...(ask && d === 'answer' && !askComplete(ask, v.askPicks ?? new Map()) ? { 'aria-disabled': 'true', title: 'answer every question first' } : {}) }, words ?? (ask && d === 'answer' ? askSubmitLabel(ask) : d === 'allow' ? allowWord : d));
             })(),
       ),
       keys.length ? null : h(doc, 'small', { class: 'meta' }, v.decidable ? 'no verified decision keys' : `not decidable here (state ${v.state})`),
@@ -1581,7 +1602,7 @@ export function renderCard(ctx: RenderCtx, v: CardView, block0: unknown): MiniEl
     scoped && keys.includes('always') ? alwaysChoices(doc, v, scoped, alwaysCost) : null,
     // Mika 824 M4: the re-pin card's presence is the kernel's own line (it names Use the new words, not Allow)
     gnomonFam && keys.length ? h(doc, 'div', { class: 'lt-presence' }, (repin ? repinPresence(kernelTextLines(block)) : null) ?? LOCAL_PRESENCE_LINE) : null,
-    nr && keys.length ? h(doc, 'div', { class: 'lt-presence' }, v.armed ? NET_RUN_KEYS.presence : NET_RUN_KEYS.presenceTouch) : null,
+    (nr || nrBody) && keys.length ? h(doc, 'div', { class: 'lt-presence' }, NET_RUN_KEYS.presenceTouch) : null,
     // the contentHash line stays on every card: quiet, one line, the full hash in title=
     h(doc, 'small', { class: 'meta content-hash', title: `contentHash ${v.contentHash}` }, `contentHash ${v.contentHash.slice(0, 23)}…`),
     h(doc, 'details', { class: 'card-details' }, h(doc, 'summary', { class: 'meta' }, 'details'), h(doc, 'p', { class: 'meta card-who' }, who), hashLine ? h(doc, 'p', { class: 'meta card-hashes' }, hashLine) : null, bodyShown ? null : bodyEl, bodyShown || nr ? null : moreEl),
@@ -1610,9 +1631,11 @@ function repinBody(doc: MiniDoc, lines: readonly string[], name: string): MiniEl
 const SESSION_FACT_KINDS: ReadonlySet<string> = new Set(['permission', 'plan', 'ask-user']);
 /** Where the unreviewed-files line can stand: never on Run with network, whose command is a card line of its own, nor on Resume. */
 function sessionFactLines(v: CardView, block: unknown): string[] {
-  return !SESSION_FACT_KINDS.has(v.kind) || v.netRun || v.workCheck?.op === 'auto-work.resume' ? [] : kernelTextLines(block).slice(1);
+  return !SESSION_FACT_KINDS.has(v.kind) || v.netRun || isNetRunCard(v.kind, block) || v.workCheck?.op === 'auto-work.resume' ? [] : kernelTextLines(block).slice(1);
 }
 
+/** Marks lines longer than this take so many rows that the body under them gives some back (.nr-long). */
+const MARKS_LONG = 165;
 const BASH_TITLE = 'The session asks to run Bash';
 const RUNS_IN_BELOW = 'runs in: (folder, shown below)';
 /** The kernel's `runs in:` line: the one right after the repo line (and its fence), before the command; null when the command runs in the repo. */
@@ -1633,6 +1656,7 @@ export function taintNodeOf(block: unknown): TaintNode | null {
   return kids.find((k): k is TaintNode => !!k && typeof k === 'object' && (k as TaintNode).type === 'Text' && typeof (k as TaintNode).text === 'string' && ((k as TaintNode).taint === 'line' || (k as TaintNode).taint === 'always')) ?? null;
 }
 const withoutNode = (block: unknown, node: unknown): unknown => ({ ...(block as object), children: ((block as { children?: unknown[] }).children ?? []).filter((k) => k !== node) });
+const withoutKind = (block: unknown, type: string): unknown => ({ ...(block as object), children: ((block as { children?: unknown[] }).children ?? []).filter((k) => (k as { type?: unknown } | null)?.type !== type) });
 export const TOUCH_ID_COST = ' · Touch ID';
 
 /** Mika C6'b2-2 #1: a card flag in words (a flag code never shows raw: irreversible reads "can't be undone"). */

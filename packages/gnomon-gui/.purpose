@@ -161,7 +161,14 @@ components:
       leaf src/core/card-hash.ts, re-exported by render.ts). Mika S8: guardNotesOf says "Restarted
       without network" only for an on row an arming row precedes (a session that started guarded gets
       no on note; the spawn banner says it).
-      Spec: G-GNG-01, G-GNG-02. Tests: test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
+      T-2026-12-22-010: the face carries the kernel's lines about files not yet reviewed (marks, right under the
+      title, outside the scroll) and the fence of their names (markNames, last in the body, after the command, the hosts
+      and the folder's fence), found by the node mark fileMarks and checked word for word against what the hashed
+      detail.fileMarks says (netRunMarksOf); the cue names a fence that is out of view. When they disagree, or the detail
+      has no fileMarks, there is no face, and a net-run card with no face (isNetRunCard) shows the kernel's whole body on
+      its face under NET_RUN_LOST, never a title alone.
+      Spec: G-GNG-01, G-GNG-02. Tests: test/card-lines.test.ts, test/card-lines-browser.test.ts (fixture card-marks),
+      test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
       test/outside-surfaces.test.ts.
     path: src/core/net-guard.ts
     type: module
@@ -2813,6 +2820,8 @@ components:
       - test/chat-head-fit.test.ts
   gui-chrome-temp:
     description: >-
+      Every Chrome a test or a dev script starts, in this repo, has --use-mock-keychain, so macOS never asks for the
+      user's keychain (test/chrome-temp.test.ts reads each launch's arguments).
       #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -
       scripts/chrome-temp.mjs gives every real Chrome the GUI harness starts
       (scripts/board-leaf-shots.mjs shootLeaf, scripts/preview-shots.mjs) its

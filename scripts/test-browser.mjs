@@ -6,7 +6,7 @@
  *
  * A plain `npm test` / `npm run test:gnomon` skips real Chrome. Run this before a GUI, board or CSP PR. It sets
  * GNOMON_BROWSER_TESTS=1 (the ask: a missing Chrome FAILS, it never skips), builds the Gnomon packages, then runs the
- * whole gnomon-gui suite and the three kernel files that drive Chrome. Zero deps, cmd.exe-safe (no `VAR=1 cmd`).
+ * whole gnomon-gui suite and the four kernel files that drive Chrome. Zero deps, cmd.exe-safe (no `VAR=1 cmd`).
  *
  *   npm run test:browser                 build, then all of it
  *   npm run test:browser -- --no-build   skip the build (dist is current)
@@ -39,5 +39,5 @@ function run(cmd, args, cwd) {
 if (!noBuild) run(npm, ['run', 'build:gnomon'], ROOT);
 run(npm, ['exec', '--workspace=@a-company/gnomon-gui', '--', 'vitest', 'run', `--maxWorkers=${workers}`, ...files], ROOT);
 if (files.length === 0) {
-  run(npm, ['exec', '--workspace=@a-company/gnomon', '--', 'vitest', 'run', 'test/gui-browser-darwin.test.ts', 'test/gui-prefs-browser-darwin.test.ts', 'test/dimension-board-browser.test.ts', '--passWithNoTests'], ROOT);
+  run(npm, ['exec', '--workspace=@a-company/gnomon', '--', 'vitest', 'run', 'test/gui-browser-darwin.test.ts', 'test/gui-prefs-browser-darwin.test.ts', 'test/dimension-board-browser.test.ts', 'test/net-run-card-browser.test.ts', '--passWithNoTests'], ROOT);
 }

@@ -43,6 +43,7 @@ import type { DaemonChildren } from '../lifecycle/children.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { inputHash, tooLongToOpen } from './permission.js';
 import { AUTO_WORK_COMMANDS, bashCheckOf, cargoHomesOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
+import { shellPieces } from './command-words.js';
 import { blockWithTaint, taintCardLine, type SessionTaint, type TaintCardChange } from './taint.js';
 
 export const WORK_CHECK_TOOL = 'gnomon_check';
@@ -622,7 +623,7 @@ function frame(r: WorkCheckResult, head: string): string {
 /** Gate-class paths named by an edit request's path or a Bash command's words (absolute, inside a root). */
 export function gateClassTargets(tool: string, input: Record<string, unknown>, roots: readonly string[]): string[] {
   const words: string[] = [];
-  if (tool === 'Bash' && typeof input.command === 'string') words.push(...input.command.split(/[\s;|&<>()'"`]+/).filter(Boolean));
+  if (tool === 'Bash' && typeof input.command === 'string') words.push(...shellPieces(input.command));
   else for (const k of ['file_path', 'notebook_path']) if (typeof input[k] === 'string') words.push(input[k] as string);
   const out: string[] = [];
   for (const w of words) {

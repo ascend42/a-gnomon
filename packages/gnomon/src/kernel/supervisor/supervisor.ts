@@ -176,6 +176,7 @@ import { sessionSystemPrompt } from './host-guidance.js';
 import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
 import type { RoomLive, RoomService } from '../room/service.js';
 import { AUTO_WORK_PATH_MAX, ROOM_TOOLS } from '@a-company/gnomon-contracts';
+import { climbsOut, commandWords } from './command-words.js';
 import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunMarks, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
@@ -1263,7 +1264,7 @@ export class SessionSupervisor {
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
     this.#roomVerbs = this.#platform === 'win32' ? undefined : o.roomVerbs;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
-    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, command) => this.#markedOperands(cwd, command), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
     this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
@@ -2744,22 +2745,32 @@ export class SessionSupervisor {
   }
 
   /**
-   * Aegis 824 H7: the gnomon_run argv operands (flags skipped; `--opt=value` checks the value) that carry a live mark:
-   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. One
-   * PathLookup for the command. `unchecked`: at least one operand's check threw (its steps were spent, or a lookup
-   * failed). The names found stay, so an operand that spends the budget cannot take a marked file's name off the card.
+   * Aegis 824 H7: the files a gnomon_run command names (#command-words) that carry a mark: a marked file (by path or by
+   * content), or a directory holding one. Returned relative to `cwd`, at most 16. One PathLookup for the command.
+   * `unchecked` (Aegis S1): the words do not settle every file the shell would open, a
+   * `../` path is not there from this folder, a check threw (its steps were spent,
+   * or a lookup failed), or names were left when 16 were found. The names found stay, so an operand that spends the
+   * budget cannot take a marked file's name off the card. With no file mark anywhere there is nothing to say.
    */
-  #markedOperands(cwd: string, argv: readonly string[]): NetRunMarks {
-    if (!this.#marks.any()) return { marked: [], unchecked: false };
+  #markedOperands(cwd: string, command: string): NetRunMarks {
+    if (!this.#marks.anyFile()) return { marked: [], unchecked: false };
     const look = new PathLookup();
     const out: string[] = [];
-    let unchecked = false;
-    for (const a of argv) {
-      const op = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a;
-      if (!op) continue;
+    const words = commandWords(command);
+    let unchecked = words.unsettled;
+    for (const op of words.names) {
       // resolved first (string work only), then measured: an operand padded with `./` is a plain path once resolved
       const abs = path.resolve(cwd, op);
-      if (tooLongToOpen(abs)) continue;
+      if (tooLongToOpen(abs)) {
+        unchecked ||= climbsOut(op);
+        continue;
+      }
+      const rel = path.relative(cwd, abs) || '.';
+      if (out.includes(rel)) continue;
+      if (out.length >= 16) {
+        unchecked = true;
+        break;
+      }
       let hit: unknown;
       try {
         const real = look.real(abs);
@@ -2767,17 +2778,14 @@ export class SessionSupervisor {
         try {
           dir = fs.statSync(real).isDirectory();
         } catch {
-          dir = false;
+          unchecked ||= climbsOut(op); // not there from this folder: the command may read it from another
         }
         hit = dir ? this.#marks.scopeHit(abs, look) : this.#marks.readHit(abs, null, look);
       } catch {
         unchecked = true;
         continue;
       }
-      if (!hit) continue;
-      const rel = path.relative(cwd, abs) || '.';
-      if (!out.includes(rel)) out.push(rel);
-      if (out.length >= 16) break;
+      if (hit) out.push(rel);
     }
     return { marked: out, unchecked };
   }
@@ -2799,9 +2807,10 @@ export class SessionSupervisor {
 
   /**
    * Aegis 824 L3: the read check fails closed. A read whose check threw, or whose id was evicted unresolved, taints a
-   * clean session (inherited-file) when its repo has a live mark; that mark is the named source. No live mark in the
-   * repo: nothing the read could have brought back, nothing to do. A check that spent its steps on a path the session
-   * chose may have been led into another repo, so there any live file mark at all taints.
+   * clean session (inherited-file) when its repo has a live mark, or the mark of a deleted file (a copy may still hold
+   * its text); that mark is the named source. Neither in the repo: nothing the read could have brought back, nothing to
+   * do. A check that spent its steps on a path the session chose may have been led into another repo, so there any live
+   * or deleted file's mark at all taints.
    */
   async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'check-spent' | 'evicted'): Promise<void> {
     if (s.taint !== null) return;

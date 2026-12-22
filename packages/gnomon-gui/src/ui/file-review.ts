@@ -19,7 +19,6 @@ export interface FileReviewDeps {
   doc: Document;
   host: HTMLElement;
   call: (kind: string, payload: Record<string, unknown>) => Promise<unknown>;
-  armed: () => boolean;
   nameOf: (hsid: string) => string;
   /** whether the page has this session loaded (its name can show and open it) */
   known?: (hsid: string) => boolean;
@@ -99,10 +98,10 @@ export function mountFileReview(d: FileReviewDeps): FileReview {
       m && m.paradigm.length ? h(doc, 'div', { class: 'lt-sec ck-sec' }, h(doc, 'h3', null, entriesHead(m.paradigm.length)), h(doc, 'ul', { class: 'fr-list' }, ...m.paradigm.map(entryRow))) : null,
       h(doc, 'div', { class: 'lt-foot' },
         h(doc, 'div', { class: 'card-keys' },
-          m && !empty ? h(doc, 'button', { class: 'key pri', type: 'button', 'data-fr': 'all', ...keyAttrs('all') }, cur.busy === 'all' ? FR.reviewing : reviewAllKey(m, d.armed())) : null,
+          m && !empty ? h(doc, 'button', { class: 'key pri', type: 'button', 'data-fr': 'all', ...keyAttrs('all') }, cur.busy === 'all' ? FR.reviewing : reviewAllKey(m)) : null,
           h(doc, 'button', { class: 'key', type: 'button', 'data-fr': 'back', title: `${empty ? FR.close : FR.back} (Esc)` }, empty ? FR.close : FR.back),
           cur.note ? h(doc, 'span', { class: 'ck-foot-note fr-note', role: 'status' }, cur.note) : null),
-        m && !empty ? h(doc, 'div', { class: 'lt-presence' }, d.armed() ? FR.presence : FR.presenceTouch) : null,
+        m && !empty ? h(doc, 'div', { class: 'lt-presence' }, FR.presenceTouch) : null,
         m && !empty ? h(doc, 'div', { class: 'lt-presence' }, FR.confirm) : null),
     );
     wrap.replaceChildren(card as unknown as Node);

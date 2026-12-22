@@ -1473,10 +1473,15 @@ components:
       NetRunExtra.markerDir = <session dir>/net-run; launch(argv, marker) renders it as
       spawnMarker); at exit sweepSpawn kills attributed processes, orphans per
       ORPHAN_KILLS_ENABLED (session.anomaly sweep-kill rows); net.run{orphans} counts them.
-      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) returns {marked, unchecked}:
-      the argv operands that carry live unreviewed marks, and whether any operand's check failed or ran out of steps.
-      netRunMarksLine puts the names on the card and, when unchecked (logged), a second line saying the other files were
-      not checked; with no names, one line saying the command was not checked. REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
+      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, command) (wired by the supervisor to #file-marks) returns {marked, unchecked}:
+      the files the command names (#command-words) that carry live unreviewed marks, and whether its words leave a file
+      unsettled (Aegis S1), or a check failed, ran out of steps
+      or was left when 16 were found. netRunMarkNodes puts the names on the card and, when unchecked (logged), a second
+      line saying the other files were not checked; with no names, one line saying the command was not checked. Each is
+      its own node with fileMarks 'line', set by position and never by words; a line over MARKS_LINE_MAX (180) points at
+      one fence of the names (rows fileMarks 'name'). The hashed detail.fileMarks {found, unchecked}
+      says they are there, and is written with nothing found too, so a card without it can be told apart. A folder over
+      FOLDER_IN_LINE_MAX (120) characters is fenced as an unclean one is. REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
       a group that answered ESRCH is never signalled again (#kill, and execContained in #work-check). M6 open: a
       per-run marker and exit sweepSpawn need NetRunExtra.launch to carry a spawn marker (supervisor wiring).
       #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec
@@ -1488,7 +1493,7 @@ components:
       s.env minus the proxy vars, detached, DaemonChildren kind net-run, group killed at exit, timeout and session
       close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
       session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
-      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): argv operands and --opt=value values
+      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): the names #command-words gives, those
       carrying a live #file-marks mark (a file by path or content, or a dir holding one; each operand is resolved,
       then measured by tooLongToOpen), relative to the cwd, are named on the card (G-TNT-71). The folder, hosts and
       operands go through #card-text cardLine; the command is one logical line, so its further lines are marked.
@@ -1500,6 +1505,26 @@ components:
     signals: ['!net.run', '!session.intake']
     tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
     tests:
+      - test/net-run-session.test.ts
+      - test/net-run-marks-line.test.ts
+      - test/net-run-card-browser.test.ts
+  command-words:
+    description: >-
+      #command-words (Aegis S1; spec §3.4.6, G-TNT-71) in src/kernel/supervisor/command-words.ts. Pure, linear in the
+      command's length. shellPieces splits a command at blanks, operators and quotes (the gate-class paths of
+      #work-check-verb). commandWords gives every text that may be a file's name (the words with quotes dropped, split at
+      blanks and at operators too, and the values in NAME=value, --flag=value, -fvalue, @value, a:b and a,b), and
+      `unsettled` when the command holds what splitting can't settle: quotes round a blank or an operator, a glob, a brace
+      list, an expansion, a backslash, a home folder, a here-document, a folder change, eval, xargs or a shell's -c. It is
+      no parser: a caller says it could not check rather than guess. A word with `..` after a name (a/../b) is unsettled;
+      climbsOut tells one that starts with ../, which #markedOperands could not check when it is not there from the
+      command's folder. Not seen: a file a program finds by itself (node ./evil for evil.js, python -m), npm scripts and
+      make targets, a name behind bundled short flags (tar -xzfevil.tgz), a built or encoded name.
+    path: src/kernel/supervisor/command-words.ts
+    type: module
+    tags: [gnomon, kernel, security, taint, 8.3]
+    tests:
+      - test/command-words.test.ts
       - test/net-run-session.test.ts
   prefix-policy:
     description: >-
