@@ -343,12 +343,19 @@ components:
       (G-MOD-20), so a tree that drops the field only narrows and raises no
       card (the cmd:<id>:*default key of P1 is removed). The install card's effects line counts a command's
       declared effects with the tools'. Tests: test/manifest-loader.test.ts.
+      path-spelling.ts: the other ways macOS lets a path be written for one
+      file: foldName (APFS name folding), aliasForms (/System/Volumes/Data,
+      /.nofollow, /.resolve/<n>, one prefix at a time, at most ALIAS_MAX),
+      placeUnknown (a file by inode, or over the bound: a failed check). The
+      one helper for the policy's write deny and the room's leases.
     path: src/kernel/manifest/
     type: module
     tags: [gnomon, kernel, manifest, policy, paradigm-8, m1.5]
     tests:
       - test/manifest-offers.test.ts
       - test/manifest-loader.test.ts
+      - test/path-spelling.test.ts
+      - test/deny-spellings-darwin.test.ts
       - test/retired-pins.test.ts
       - test/pin-tables.test.ts
       - test/seams-fence.test.ts

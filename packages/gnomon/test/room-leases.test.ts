@@ -62,6 +62,38 @@ describe('targets: repo-relative, NFC, folded on darwin, a file or a subtree; ov
   });
 });
 
+describe('F4: a lease row written under a narrower folding (darwin)', () => {
+  it('still covers, waits, conflicts and holds back what it did, live and replayed; its row is left as it is', () => {
+    const r = makeRig({ platform: 'darwin' });
+    const [a, b] = [r.join(), r.join()];
+    const g = r.engine.take({ hsid: a, targets: [{ path: 'strasse/' }] });
+    // the row as the kernel before this one keyed it
+    const old = g.rows.map((x) => ({ ...x, payload: { ...(x.payload as object), target: { path: 'stra\u00dfe/' } } }));
+    const id = g.answer.granted[0]!.leaseId;
+    r.commit(old as never);
+    r.commit(r.engine.enforce(id, CONN).rows);
+    const replayed = makeRig({ platform: 'darwin' });
+    replayed.engine.seed(r.log);
+    for (const e of [r.engine, replayed.engine]) {
+      for (const p of ['strasse/x', 'stra\u00dfe/x', 'STRASSE/deep/x']) {
+        expect(e.checkWrite({ hsid: b, path: p }).deny, p).toMatchObject({ leaseId: id });
+        expect(e.checkLand({ hsid: b, repoId: REPO, lane: MAIN, paths: [p] }).paths, p).toMatchObject([{ path: p, lease: { leaseId: id } }]);
+      }
+      expect(e.checkWrite({ hsid: b, path: 'strass/x' }).deny).toBeNull();
+      expect(e.take({ hsid: b, targets: [{ path: 'strasse/x' }] }).answer).toMatchObject({ ok: false, refused: 'lease-conflict', conflicts: [{ leaseId: id }] });
+    }
+    expect(lease(r, id).target).toEqual({ path: 'stra\u00dfe/' });
+    // the hold-back mark carries the old key too
+    expect(r.engine.noteBlocked(id)).toBe(true);
+    r.run(r.engine.release({ hsid: a, leaseIds: [id] }));
+    expect(r.engine.take({ hsid: a, targets: [{ path: 'strasse/x' }] }).answer.refused).toBe('lease-cooldown');
+    // and another participant's lease on it ends the hold
+    const theirs = r.run(r.engine.take({ hsid: b, targets: [{ path: 'strasse/' }] }));
+    r.run(r.engine.release({ hsid: b, leaseIds: [theirs.answer.granted[0]!.leaseId] }));
+    expect(r.engine.take({ hsid: a, targets: [{ path: 'strasse/x' }] }).answer.ok).toBe(true);
+  });
+});
+
 describe('G-ROOM-03: the overlap matrix, all or nothing', () => {
   it('a same-lane exclusive overlap writes lease.refused before the answer and grants nothing', () => {
     const r = makeRig();

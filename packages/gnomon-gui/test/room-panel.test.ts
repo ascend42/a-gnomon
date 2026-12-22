@@ -249,8 +249,8 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
       ['fact', 'billing-ui took src/totals/ for 45m'],
       ['you', 'You enforced billing-ui’s lease on src/totals/ until 14:45'],
       // its lease is enforced now; the edit was made before that, or it would have left no row
-      ['warn', 'billing-docs edited src/totals/round.ts, inside billing-ui’s lease. The edit went ahead.'],
-      ['warn', 'billing-ui edited src/routes/a.ts, inside billing-api’s advisory lease. The edit went ahead.'],
+      ['warn', 'billing-docs edited src/totals/round.ts, inside billing-ui’s lease. The edit went ahead: the lease was not blocking it.'],
+      ['warn', 'billing-ui edited src/routes/a.ts, inside billing-api’s lease. The edit went ahead: the lease was not blocking it.'],
       ['fact', 'the main checkout changed branch: main to fix/rounding-once'],
       ['fact', 'a hidden session’s lease on git expired'],
       ['you', 'You released billing-docs’s lease on docs/'],
@@ -279,10 +279,10 @@ describe('#gui-room leaf: notices (design 2j), oldest first, ⊙ fact, ● your 
       ],
     });
     expect(lines.map((l) => [l.mark, words(l.parts)])).toEqual([
-      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease on src/routes/. The edit went ahead.'],
-      ['warn', 'billing-docs edited a file whose name can’t be shown, inside billing-ui’s lease on src/totals/. The edit went ahead.'],
-      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease. The edit went ahead.'],
-      ['warn', 'billing-ui edited a file whose name can’t be shown, and billing-api edited it too.'],
+      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease on src/routes/. The edit went ahead: the lease was not blocking it.'],
+      ['warn', 'billing-docs edited a file whose name can’t be shown, inside billing-ui’s lease on src/totals/. The edit went ahead: the lease was not blocking it.'],
+      ['warn', 'billing-ui edited a file whose name can’t be shown, inside billing-api’s lease. The edit went ahead: the lease was not blocking it.'],
+      ['warn', 'billing-ui edited a file whose name can’t be shown, which billing-api edited too. The edit went ahead.'],
       ['fact', 'the main checkout changed branch: main to a branch whose name can’t be shown'],
       ['fact', 'the main checkout changed branch: a branch whose name can’t be shown to unnamed'],
     ]);

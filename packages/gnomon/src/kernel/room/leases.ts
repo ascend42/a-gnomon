@@ -165,10 +165,15 @@ export function ttlMsOf(t: LeaseTarget, ttlMin: number | undefined): number | nu
   const m = ttlMin ?? b.default;
   return Number.isSafeInteger(m) && m >= b.min && m <= b.max ? m * 60_000 : null;
 }
+/**
+ * A STORED target against a target asked about, both by today's key. A lease row carries the key of the kernel that wrote
+ * it, and one written under a narrower folding must cover what it covered then; the row itself is left as it is.
+ */
+const keyed = (t: LeaseTarget, platform: string): LeaseTarget => ('path' in t ? { path: pathKey(t.path, platform) } : t);
 const covers = (a: LeaseTarget, b: LeaseTarget): boolean => ('path' in a && 'path' in b ? pathCovers(a.path, b.path) : 'resource' in a && 'resource' in b && a.resource === b.resource);
 /** Do the lease and a target asked for on `lane` compete (same lane and overlapping paths, or the same resource in its scope)? */
-function competes(l: FoldLease, lane: RoomLane, t: LeaseTarget): boolean {
-  if ('path' in l.target && 'path' in t) return sameLane(l.lane, lane) && pathsOverlap(l.target.path, t.path);
+function competes(l: FoldLease, lane: RoomLane, t: LeaseTarget, platform: string): boolean {
+  if ('path' in l.target && 'path' in t) return sameLane(l.lane, lane) && pathsOverlap(pathKey(l.target.path, platform), pathKey(t.path, platform));
   if ('resource' in l.target && 'resource' in t) return l.target.resource === t.resource && (l.scope === 'repo' || sameLane(l.lane, lane));
   return false;
 }
@@ -271,14 +276,14 @@ export function noteBlocked(s: RoomsState, c: CooldownState, leaseId: string): b
   }
   return true;
 }
-function markCompetes(m: CooldownMark, repoId: string, lane: RoomLane, t: LeaseTarget): boolean {
+function markCompetes(m: CooldownMark, repoId: string, lane: RoomLane, t: LeaseTarget, platform: string): boolean {
   if (m.repoId !== repoId) return false;
-  if ('path' in m.target && 'path' in t) return sameLane(m.lane, lane) && pathsOverlap(m.target.path, t.path);
+  if ('path' in m.target && 'path' in t) return sameLane(m.lane, lane) && pathsOverlap(pathKey(m.target.path, platform), pathKey(t.path, platform));
   if ('resource' in m.target && 'resource' in t) return m.target.resource === t.resource && (m.scope === 'repo' || sameLane(m.lane, lane));
   return false;
 }
 /** A committed row: a marked lease that ended starts its 5 minutes; another participant's lease on the target ends the hold. */
-export function cooldownObserve(c: CooldownState, row: RoomRow, kernelPrincipal: string): void {
+export function cooldownObserve(c: CooldownState, row: RoomRow, kernelPrincipal: string, platform: string = process.platform): void {
   if (row.principal !== kernelPrincipal || !isPlainObject(row.payload) || c.marks.size === 0) return;
   const at = ms(row.at);
   if (!Number.isFinite(at)) return;
@@ -287,11 +292,11 @@ export function cooldownObserve(c: CooldownState, row: RoomRow, kernelPrincipal:
     const m = c.marks.get(p.leaseId);
     if (m && m.endedAt === null) m.endedAt = at;
   } else if (row.kind === 'lease.taken' && typeof p.holder === 'string' && typeof p.repoId === 'string' && isPlainObject(p.lane) && isPlainObject(p.target)) {
-    for (const [id, m] of c.marks) if (m.holder !== p.holder && markCompetes(m, p.repoId, p.lane as unknown as RoomLane, p.target as LeaseTarget)) c.marks.delete(id);
+    for (const [id, m] of c.marks) if (m.holder !== p.holder && markCompetes(m, p.repoId, p.lane as unknown as RoomLane, p.target as LeaseTarget, platform)) c.marks.delete(id);
   }
 }
 /** The mark that holds `hsid` back on this target now, or null. Marks whose 5 minutes passed are dropped. */
-export function cooldownOn(c: CooldownState | undefined, q: { hsid: string; repoId: string; lane: RoomLane; target: LeaseTarget }, now: number): CooldownMark | null {
+export function cooldownOn(c: CooldownState | undefined, q: { hsid: string; repoId: string; lane: RoomLane; target: LeaseTarget }, now: number, platform: string = process.platform): CooldownMark | null {
   if (!c) return null;
   let hit: CooldownMark | null = null;
   for (const [id, m] of c.marks) {
@@ -299,7 +304,7 @@ export function cooldownOn(c: CooldownState | undefined, q: { hsid: string; repo
       c.marks.delete(id);
       continue;
     }
-    if (hit === null && m.holder === q.hsid && markCompetes(m, q.repoId, q.lane, q.target)) hit = m;
+    if (hit === null && m.holder === q.hsid && markCompetes(m, q.repoId, q.lane, q.target, platform)) hit = m;
   }
   return hit;
 }
@@ -393,7 +398,7 @@ export function takeLeases(s: RoomsState, req: TakeRequest, ctx: LeaseCtx): Outc
   const cooled: LeaseTarget[] = [];
   const mergeRisk: MergeRisk[] = [];
   for (const w of wanted) {
-    const comp = work.filter((l) => competes(l, participant.lane, w.target));
+    const comp = work.filter((l) => competes(l, participant.lane, w.target, platformOf(ctx)));
     w.own = comp.filter((l) => l.holder === req.hsid);
     const blockers = comp.filter((l) => l.holder !== req.hsid && (mode === 'exclusive' || l.mode === 'exclusive'));
     const fresh = blockers.filter((l) => !leaseStale(room, l, ctx));
@@ -402,11 +407,11 @@ export function takeLeases(s: RoomsState, req: TakeRequest, ctx: LeaseCtx): Outc
       conflicted.push({ target: w.target, against: fresh.map((l) => l.leaseId) });
       for (const l of fresh) conflicts.push({ target: { ...w.target }, leaseId: l.leaseId, heldBy: l.holder, expiresAt: l.expiresAt });
     }
-    if (cooldownOn(ctx.cooldowns, { hsid: req.hsid, repoId: room.repoId, lane: participant.lane, target: w.target }, ctx.now)) cooled.push(w.target);
+    if (cooldownOn(ctx.cooldowns, { hsid: req.hsid, repoId: room.repoId, lane: participant.lane, target: w.target }, ctx.now, platformOf(ctx))) cooled.push(w.target);
     if ('path' in w.target) {
       const p = w.target.path;
       for (const l of work) {
-        if (l.holder !== req.hsid && 'path' in l.target && !sameLane(l.lane, participant.lane) && pathsOverlap(l.target.path, p)) mergeRisk.push({ target: { ...w.target }, leaseId: l.leaseId, heldBy: l.holder, lane: cloneLane(l.lane) });
+        if (l.holder !== req.hsid && 'path' in l.target && !sameLane(l.lane, participant.lane) && pathsOverlap(pathKey(l.target.path, platformOf(ctx)), p)) mergeRisk.push({ target: { ...w.target }, leaseId: l.leaseId, heldBy: l.holder, lane: cloneLane(l.lane) });
       }
     }
   }
@@ -427,7 +432,7 @@ export function takeLeases(s: RoomsState, req: TakeRequest, ctx: LeaseCtx): Outc
   const grants: Array<{ renew: FoldLease } | { take: number }> = [];
   for (const w of wanted) {
     for (const l of w.takeover) gone.set(l.leaseId, { lease: l, reason: 'idle' });
-    const cover = w.own.find((l) => !gone.has(l.leaseId) && covers(l.target, w.target) && (l.mode === 'exclusive' || mode === 'shared'));
+    const cover = w.own.find((l) => !gone.has(l.leaseId) && covers(keyed(l.target, platformOf(ctx)), w.target) && (l.mode === 'exclusive' || mode === 'shared'));
     // RM3: a tainted holder keeps no kernel-enforced lease alive by renewing it; it is released and taken again, advisory
     const downgrade = cover !== undefined && req.tainted && cover.state === 'enforced' && cover.enforcedBy === undefined;
     if (cover && !downgrade) {
@@ -441,7 +446,7 @@ export function takeLeases(s: RoomsState, req: TakeRequest, ctx: LeaseCtx): Outc
     if (cover && downgrade) gone.set(cover.leaseId, { lease: cover, reason: 'released' });
     // the holder's own narrower leases the new one covers merge into it (never one the human enforced)
     for (const l of w.own) {
-      if (!gone.has(l.leaseId) && covers(w.target, l.target) && (mode === 'exclusive' || l.mode === 'shared') && l.enforcedBy === undefined) gone.set(l.leaseId, { lease: l, reason: 'released' });
+      if (!gone.has(l.leaseId) && covers(w.target, keyed(l.target, platformOf(ctx))) && (mode === 'exclusive' || l.mode === 'shared') && l.enforcedBy === undefined) gone.set(l.leaseId, { lease: l, reason: 'released' });
     }
     takes.push({ w, leaseId: mint(), state: stateAtGrant(w.target, req.tainted), expiresAt: iso(ctx.now + w.ttlMs) });
     grants.push({ take: takes.length - 1 });
@@ -503,7 +508,7 @@ export function renewLeases(s: RoomsState, req: { hsid: string; leaseIds?: reado
   const ttls = mine.map((l) => ttlMsOf(l.target, req.ttlMin));
   if (ttls.some((t) => t === null)) return refuse('bad-params');
   const seen = new Set<string>();
-  const cooled = mine.filter((l) => cooldownOn(ctx.cooldowns, { hsid: req.hsid, repoId: room.repoId, lane: l.lane, target: l.target }, ctx.now) !== null);
+  const cooled = mine.filter((l) => cooldownOn(ctx.cooldowns, { hsid: req.hsid, repoId: room.repoId, lane: l.lane, target: l.target }, ctx.now, platformOf(ctx)) !== null);
   if (cooled.length) {
     for (const l of cooled) rows.push(...refusedRows(room, req.hsid, l.target, 'cooldown', [], ctx.now, seen));
     return refuse('lease-cooldown', rows);
@@ -663,11 +668,11 @@ const hitOf = (r: FoldRoom, l: FoldLease, ctx: Pick<LeaseCtx, 'now' | 'live'>): 
  * a shared lease the KERNEL enforced at grant. A lease the human enforced has no such exemption: it stops every
  * session but its holder, whatever its mode (RM4: an agent's own lease never undoes a human act).
  */
-function inForce(r: FoldRoom, l: FoldLease, asker: string | undefined, thing: LeaseTarget, ctx: Pick<LeaseCtx, 'now' | 'live'>): boolean {
+function inForce(r: FoldRoom, l: FoldLease, asker: string | undefined, thing: LeaseTarget, ctx: Pick<LeaseCtx, 'now' | 'live' | 'platform'>): boolean {
   if (l.holder === asker || l.state !== 'enforced' || expired(l, ctx.now) || holderGone(r, l) || leaseStale(r, l, ctx)) return false;
   // a lease the human enforced stops every session but its holder, whatever its mode
   if (l.mode === 'shared' && l.enforcedBy === undefined && asker !== undefined) {
-    for (const o of r.leases.values()) if (o.holder === asker && o.mode === 'shared' && !expired(o, ctx.now) && competes(o, l.lane, thing) && covers(o.target, thing)) return false;
+    for (const o of r.leases.values()) if (o.holder === asker && o.mode === 'shared' && !expired(o, ctx.now) && competes(o, l.lane, thing, platformOf(ctx)) && covers(keyed(o.target, platformOf(ctx)), thing)) return false;
   }
   return true;
 }
@@ -692,7 +697,7 @@ export function checkWrite(s: RoomsState, q: { hsid: string; path: string; repoI
   let deny: LeaseHit | null = null;
   const notes = new Map<string, OverlapNote>();
   for (const l of room.leases.values()) {
-    if (l.holder === q.hsid || !('path' in l.target) || !sameLane(l.lane, lane) || !pathCovers(l.target.path, p)) continue;
+    if (l.holder === q.hsid || !('path' in l.target) || !sameLane(l.lane, lane) || !pathCovers(pathKey(l.target.path, platformOf(ctx)), p)) continue;
     if (expired(l, ctx.now) || holderGone(room, l)) continue;
     if (l.enforcedBy !== undefined && inForce(room, l, q.hsid, { path: p }, ctx)) deny ??= hitOf(room, l, ctx);
     else if (!notes.has(l.holder)) notes.set(l.holder, { other: l.holder, via: 'lease', leaseId: l.leaseId });
@@ -721,7 +726,7 @@ export function checkResource(s: RoomsState, q: { hsid?: string; resource: strin
   const at = placeOf(s, q);
   if (!at) return null;
   for (const l of at.room.leases.values()) {
-    if (competes(l, at.lane, { resource: q.resource }) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) return hitOf(at.room, l, ctx);
+    if (competes(l, at.lane, { resource: q.resource }, platformOf(ctx)) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) return hitOf(at.room, l, ctx);
   }
   return null;
 }
@@ -731,7 +736,7 @@ export function checkResourceAll(s: RoomsState, q: { hsid?: string; resource: st
   if (!at) return [];
   const out: LeaseHit[] = [];
   for (const l of at.room.leases.values()) {
-    if (competes(l, at.lane, { resource: q.resource }) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) out.push(hitOf(at.room, l, ctx));
+    if (competes(l, at.lane, { resource: q.resource }, platformOf(ctx)) && inForce(at.room, l, q.hsid, { resource: q.resource }, ctx)) out.push(hitOf(at.room, l, ctx));
   }
   return out;
 }
@@ -757,7 +762,7 @@ export function checkLand(s: RoomsState, q: { hsid?: string; repoId: string; lan
       const p = pathKey(raw, platformOf(ctx)); // whatever its name, as checkWrite
       if (p.endsWith('/')) continue;
       for (const l of room.leases.values()) {
-        if ('path' in l.target && l.enforcedBy !== undefined && sameLane(l.lane, q.lane) && pathCovers(l.target.path, p) && inForce(room, l, q.hsid, { path: p }, ctx)) {
+        if ('path' in l.target && l.enforcedBy !== undefined && sameLane(l.lane, q.lane) && pathCovers(pathKey(l.target.path, platformOf(ctx)), p) && inForce(room, l, q.hsid, { path: p }, ctx)) {
           hits.push({ path: raw, lease: hitOf(room, l, ctx) });
           break;
         }
@@ -771,7 +776,7 @@ export function checkLand(s: RoomsState, q: { hsid?: string; repoId: string; lan
 export function resourceLeases(s: RoomsState, q: { hsid: string; resource: string }, ctx: LeaseCtx): LeaseHit[] {
   const at = placeOf(s, q);
   if (!at) return [];
-  return [...at.room.leases.values()].filter((l) => l.holder !== q.hsid && !expired(l, ctx.now) && competes(l, at.lane, { resource: q.resource })).map((l) => hitOf(at.room, l, ctx));
+  return [...at.room.leases.values()].filter((l) => l.holder !== q.hsid && !expired(l, ctx.now) && competes(l, at.lane, { resource: q.resource }, platformOf(ctx))).map((l) => hitOf(at.room, l, ctx));
 }
 
 /**
@@ -868,7 +873,7 @@ export class RoomEngine {
   /** One committed row: the fold, and the hold-back marks. */
   observe(row: RoomRow): boolean {
     const counted = this.fold.observe(row);
-    if (counted) cooldownObserve(this.cooldowns, row, this.#o.kernelPrincipal);
+    if (counted) cooldownObserve(this.cooldowns, row, this.#o.kernelPrincipal, this.#o.platform);
     return counted;
   }
 

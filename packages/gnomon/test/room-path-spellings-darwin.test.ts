@@ -4,7 +4,7 @@
  * is denied. Real files in a temp folder: a spelling is a case here only when a write through it is read back from the
  * plainly named file, so the file system says what "the same file" is and the gate has to agree.
  *   - LETTERS. APFS compares names by full Unicode case folding (sharp s is ss, a ligature is its letters, final and
- *     medial sigma are one), which is wider than a JS lower-casing. footprint.ts `pathKey` folds the same way;
+ *     medial sigma are one), which is wider than a JS lower-casing. footprint.ts `pathKey` (manifest/path-spelling.ts `foldName`) folds the same way;
  *   - ALIASES. `/System/Volumes/Data/…`, `/.nofollow/…` and `/.resolve/<n>/…` open the same file and no realpath call
  *     collapses them; `/.vol/<device>/<inode>` names a file by number, so its place cannot be told and the check fails
  *     closed. `/tmp`, `/var` and `/Volumes/<startup disk>` are links that realpath follows.
@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ROOM_GATE_FAILED_LINE, hsidTail, pathKey } from '../src/kernel/room/index.js';
 import { writeForms } from '../src/kernel/supervisor/permission.js';
-import { HAVE_GIT, gitWorld, serviceRig, type GitWorld, type ServiceRig } from './room-service-rig.js';
+import { HAVE_GIT, git, gitWorld, serviceRig, type GitWorld, type ServiceRig } from './room-service-rig.js';
 
 let g: GitWorld;
 /** the volume the temp folder is on folds case (the macOS default); a case-sensitive one has no second spellings */
@@ -226,5 +226,44 @@ describe.skipIf(!HAVE_GIT)('the repository reached by another path', () => {
     await r.service.idle();
     expect(r.service.footprints.of(b)).toEqual({ n: 1, paths: ['shared/x.ts'] });
     expect(r.roomRows().filter((x) => x.kind === 'room.overlap').map((x) => x.payload.path)).toEqual(['shared/x.ts']);
+  });
+
+  it('the repository\'s own folder in other letters, alone and behind an alias', async ({ skip }) => {
+    if (!folds) skip('the temp folder is on a case-sensitive volume: there are no second spellings');
+    const root = path.join(g.base, 'stra\u00dfe-\u017fide');
+    fs.mkdirSync(path.join(root, 'shared'), { recursive: true });
+    git(root, 'init', '-q');
+    const r = serviceRig();
+    rigs.push(r);
+    const [a, b] = [await r.session(root), await r.session(root)];
+    const id = leaseIdOf(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }));
+    for (const row of r.service.engine.enforce(id, CONN).rows) await r.kernelRow(row.kind, row.payload, row.session);
+    for (const name of ['stra\u00dfe-\u017fide', 'strasse-side', 'STRASSE-SIDE']) for (const pre of ['', '/System/Volumes/Data', '/.nofollow', '/.resolve/1']) {
+      const at = `${pre}${path.join(g.base, name)}`;
+      expect(sameFile(path.join(root, 'shared', 'x.ts'), path.join(at, 'shared', 'x.ts')), at).toBe(true);
+      const gate = (rel: string) => r.service.gate({ hsid: b, tool: 'Write', input: { file_path: path.join(at, rel) }, paths: writeForms('Write', { file_path: path.join(at, rel) }, root) });
+      expect(gate('shared/x.ts')?.deny, at).toMatch(/^Leased by session /);
+      expect(gate('free.ts'), at).toBeNull();
+    }
+    fs.rmSync(root, { recursive: true });
+  });
+
+  it('F5: macOS follows no link into /.resolve or /.nofollow, and one into the data volume is resolved to its end', async () => {
+    const { says } = await leased('shared/');
+    fs.mkdirSync(path.join(g.main, 'free'), { recursive: true });
+    const plain = path.join(g.main, 'shared', 'x.ts');
+    fs.mkdirSync(path.dirname(plain), { recursive: true });
+    fs.symlinkSync(path.join(g.main, 'shared'), path.join(g.main, 'alias2'));
+    const seen = ['/.resolve/0', '/.resolve/1', '/.nofollow', '/System/Volumes/Data'].map((pre) => {
+      const link = path.join(g.main, 'free', 'l');
+      fs.symlinkSync(`${pre}${g.main}/alias2`, link);
+      const row = [pre, sameFile(plain, path.join(link, 'x.ts')), says(path.join(link, 'x.ts')).startsWith('denied')];
+      fs.rmSync(link);
+      return row;
+    });
+    // a link that opens nothing may be judged either way; one that opens the leased file is denied
+    expect(seen.map((x) => x[1])).toEqual([false, false, false, true]);
+    expect(seen.filter((x) => x[1] === true && x[2] !== true)).toEqual([]);
+    for (const d of ['free', 'shared', 'alias2']) fs.rmSync(path.join(g.main, d), { recursive: true });
   });
 });

@@ -78,7 +78,7 @@ context:
     After Aegis's review of slice 11. The caller resolves the path
     (supervisor/permission.ts writeForms: relative against the cwd, the
     lexical form, realpathLoose, realpathFollow, and on darwin the same
-    without an alias prefix, path-alias.ts) and the gate denies when
+    with each alias prefix taken off in turn, manifest/path-spelling.ts) and the gate denies when
     ANY form is covered. Each form is placed under the deepest root that
     holds it and judged in the lane of THAT root: every footprint root
     carries the lane of its own checkout top, and the service remembers
@@ -170,9 +170,13 @@ components:
       notice: each write the kernel allowed in the local lane, and an
       accepted edit whose path no file.written row can carry. Those start
       empty after a restart.
-      path-alias.ts (G-ROOM-06): the macOS prefixes that open the same file
-      and that realpath does not collapse are taken off as text; a path by
-      inode has no place, so the gate's check of it fails.
+      Another spelling of a path (G-ROOM-06; manifest/path-spelling.ts, one
+      helper with the session policy's deny): the macOS prefixes that open
+      the same file and that realpath does not collapse are taken off as
+      text, every step judged; a path by inode or over the prefix bound has
+      no place, so the gate's check of it fails (deniedWrite denies it
+      first). A stored lease target is compared by today's pathKey, so a row
+      keyed under a narrower folding covers what it did.
       service.ts: RoomService owns the RoomEngine, the Footprints and the
       lane rate state; one queue; one unref'd timer armed from the earlier of
       the next lease deadline and the next lane flush; joined, left,

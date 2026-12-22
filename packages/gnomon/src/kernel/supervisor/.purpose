@@ -37,8 +37,8 @@ context:
     room.overlap, the late-taint downgrade and the HEAD watchers reach it
     through committed rows. The supervisor resolves the write's path for
     the gate in every run mode (permission.ts writeForms: relative against
-    the cwd, lexical and real forms, on darwin also without an alias
-    prefix, with no limit on the length of the path as written); a deny whose check failed is logged
+    the cwd, lexical and real forms, on darwin also with each alias
+    prefix taken off, with no limit on the length of the path as written); a deny whose check failed is logged
     why room-lease-check-failed.
   - >-
     #repo-room, the local lane's write check (G-ROOM-14): a local child's
@@ -423,8 +423,11 @@ components:
       sandbox-escape / bad-input / too-large / path-too-long (tooLongToOpen
       on the RESOLVED path of a file tool, before deniedWrite resolves it on
       disk and before the room's gate, so it wins over a lease line;
-      PATH_TOO_LONG_LINE holds no path text); deniedWrite case-folds on
-      darwin+win32; policy.json permissions.ask for ALWAYS_ASK_TOOLS;
+      PATH_TOO_LONG_LINE holds no path text); deniedWrite folds names as
+      APFS does on darwin and lower-cases on win32, judges every macOS alias
+      form of the path and of each entry, and denies outright a path whose
+      place no text tells (by inode, or over the prefix bound;
+      manifest/path-spelling.ts); policy.json permissions.ask for ALWAYS_ASK_TOOLS;
       control_request turn.event rows hash-only; a malformed body under a
       valid id is denied, a bad id logs approval.suspect
       malformed-permission-request; the ungated-tool-use detector
@@ -1041,7 +1044,8 @@ components:
       path (the tool's path resolved against the cwd, then repo-relative, at
       most AUTO_WORK_PATH_MAX), tool, postHash (hashed after the result),
       tainted}; when that row does not land (a path its closed check
-      refuses) room.wrote is told instead; accepted first-party Paradigm write ops write
+      refuses, or a file that cannot be read for the hash) room.wrote is
+      told instead; accepted first-party Paradigm write ops write
       !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
       steers count those after the first intake. Aegis 3g: on a tainted
       session an edit to a steering path (.purpose, README*, docs/**/*.md,

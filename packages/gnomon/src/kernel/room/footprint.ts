@@ -36,7 +36,7 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { HSID_PATTERN, ROOM_CAPS, isRoomFilePath, validateKindPayload, type RoomLane } from '@a-company/gnomon-contracts';
 import { FILE_WRITE_TOOL_SET } from '../supervisor/intake-sources.js';
-import { isByInode, unaliased } from './path-alias.js';
+import { aliasForms, foldName, placeUnknown } from '../manifest/path-spelling.js';
 
 /** The rows a footprint is derived from (log.read kinds). */
 export const FOOTPRINT_KINDS: readonly string[] = Object.freeze(['approval.auto', 'file.written']);
@@ -78,22 +78,9 @@ export interface Footprint {
   paths: string[];
 }
 
-/**
- * Unicode full case folding, as APFS compares names: `\u00df` is `ss`, a ligature is its letters, final and medial sigma
- * are one. Lower-casing alone is narrower, so a second spelling of a leased name would open the leased file under
- * another key. The way up and down again reaches every such letter; the first way down is for the capital sharp s, and
- * dotless i, which goes up to a plain I and which the file system keeps apart, is left out of it.
- */
-const foldCase = (s: string): string =>
-  s
-    .split('\u0131')
-    .map((x) => x.toLowerCase().toUpperCase().toLowerCase())
-    .join('\u0131')
-    .replaceAll('\u03c2', '\u03c3');
-
-/** The comparison key of a repo-relative path: NFC, and case-folded where the file system folds case (darwin). */
+/** The comparison key of a repo-relative path: NFC, and folded as the file system compares names on darwin (manifest/path-spelling.ts `foldName`). */
 export function pathKey(p: string, platform: string = process.platform): string {
-  return platform === 'darwin' ? foldCase(p.normalize('NFD')).normalize('NFC') : p.normalize('NFC');
+  return platform === 'darwin' ? foldName(p).normalize('NFC') : p.normalize('NFC');
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -139,25 +126,20 @@ export function footprintPlaceOf(row: FootprintRow, o: { kernelPrincipal: string
 /**
  * An absolute path placed under the DEEPEST root that holds it (a worktree under a session's folder wins over the
  * folder), '/'-separated from that root's checkout top; null: under none. Lexical: no file is read. A macOS alias of
- * the path (path-alias.ts) is the path.
+ * the path (path-spelling.ts) is the path: each of its forms is tried, and the deepest root over all of them wins.
  */
 export function relUnderRoots(given: string, roots: readonly FootprintRoot[], platform?: string): PlacedPath | null {
-  const at = placeUnder(given, roots, platform);
-  const plain = unaliased(given, platform);
-  return at !== null || plain === given ? at : placeUnder(plain, roots, platform);
-}
-function placeUnder(abs: string, roots: readonly FootprintRoot[], platform?: string): PlacedPath | null {
   const darwin = (platform ?? process.platform) === 'darwin';
   // darwin: the landing path and the root may differ in case only. Only the part as long as the root is compared, so a
   // name below the root cannot change the answer (lower-casing some letters, U+0130 for one, changes the length)
   const fold = (x: string): string => (darwin ? x.toLowerCase() : x);
-  let best: { r: FootprintRoot; base: string } | null = null;
-  for (const r of roots) {
+  let best: { r: FootprintRoot; base: string; abs: string } | null = null;
+  for (const abs of aliasForms(given, platform).forms) for (const r of roots) {
     const base = r.root.endsWith(path.sep) ? r.root : r.root + path.sep;
     if (!path.isAbsolute(abs) || fold(abs.slice(0, base.length)) !== fold(base)) continue;
-    if (best === null || base.length > best.base.length) best = { r, base };
+    if (best === null || base.length > best.base.length) best = { r, base, abs };
   }
-  return best === null ? null : { rel: join(best.r.prefix, abs.slice(best.base.length).split(path.sep).join('/')), ...(best.r.lane ? { lane: best.r.lane } : {}) };
+  return best === null ? null : { rel: join(best.r.prefix, best.abs.slice(best.base.length).split(path.sep).join('/')), ...(best.r.lane ? { lane: best.r.lane } : {}) };
 }
 
 /**
@@ -278,13 +260,13 @@ export class Footprints {
   /**
    * Where an absolute path sits in the session's checkout (repo-relative, NFC), whatever its name: `nameable` says
    * whether a row can carry it. Null means one thing: it is under no root of this room. THROWS when there is no root to
-   * place it under (a session that is not tracked), and for a path that names its file by inode, whose place no text
-   * tells: the check could not be made, and service.ts `gate` holds the rule for that. Lexical over the roots named at join: no file is read (the permission gate calls this).
+   * place it under (a session that is not tracked), and for a path whose place no text tells (path-spelling.ts
+   * `placeUnknown`: a file by inode, or too many alias prefixes): the check could not be made, and service.ts `gate` holds the rule for that. Lexical over the roots named at join: no file is read (the permission gate calls this).
    */
   relOf(hsid: string, abs: string, more: readonly FootprintRoot[] = []): GatePlace | null {
     const s = this.#sessions.get(hsid);
     if (!s || s.roots.length + more.length === 0) throw new Error('#repo-room: the session has no tracked roots');
-    if (isByInode(abs, this.#platform)) throw new Error('#repo-room: the path names its file by inode');
+    if (placeUnknown(abs, this.#platform)) throw new Error('#repo-room: no text says which file the path names');
     // `more`: the tops of the room's other lanes, so a path in a checkout the session did not join with is placed there
     const placed = relUnderRoots(abs, [...s.roots, ...more], this.#platform);
     return placed === null ? null : gatePlace(placed);

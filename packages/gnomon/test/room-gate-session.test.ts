@@ -491,6 +491,91 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     for (const t of ['carded', 'ruled', 'back\\', 'slash.txt']) expect(said, t).not.toContain(t);
   }, 120_000);
 
+  it('T-2026-12-22-007, F1: another spelling of a file the session policy never lets it write is denied with no card in every mode and past an exact Always rule; a file by inode in another lane\'s lease too; the same spelling of an ordinary file is not', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const main = fs.realpathSync(w.cwd);
+    const side = path.join(path.dirname(main), 'side');
+    git(main, 'worktree', 'add', '-q', '-b', 'side', side);
+    for (const d of [path.join(main, '.claude'), path.join(main, 'shared')]) fs.mkdirSync(d, { recursive: true });
+    const st = fs.statSync(main, { bigint: true });
+    const vol = `/.vol/${st.dev}/${st.ino}`;
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: main });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: main });
+    const s = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: side });
+    await turn(k, rows, a.hsid, callSteps('al-lease', 'gnomon_lease', { targets: [{ path: 'shared/' }], ttlMin: 60 }));
+    await k.enforce((mcpJson('al-lease').granted as Array<{ leaseId: string }>)[0]!.leaseId);
+    const denied: Array<[string, string]> = [
+      ['data', `/System/Volumes/Data${main}/.claude/settings.json`],
+      ['nofollow', `/.nofollow${main}/.claude/settings.json`],
+      ['vol', `${vol}/.claude/settings.json`],
+      ['letters', path.join(fs.realpathSync(w.userHome), '.z\u017fhrc')],
+    ];
+    const had = fs.readdirSync(path.join(main, '.claude'));
+    let n = 0;
+    for (const [mode, rule] of [['ask', false], ['auto-edits', false], ['ask', true], ['auto-edits', true]] as const) {
+      k.modes.set(b.hsid, mode);
+      k.rule.on = rule;
+      const asked = k.rule.asked;
+      n += 1;
+      await turn(k, rows, b.hsid, denied.map(([what, p]) => writeStep(`al-${n}-${what}`, p)));
+      for (const [what, p] of denied) expect(perm(`al-${n}-${what}`), `${mode} ${rule} ${p}`).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/^Gnomon's session policy denies writes there/) });
+      expect(k.rule.asked, 'no rule is asked about a denied file').toBe(asked);
+    }
+    expect(k.raised).toEqual([]);
+    expect(fs.readdirSync(path.join(main, '.claude'))).toEqual(had);
+    expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'deny-write')).toHaveLength(16);
+
+    // the control: the rule is live, and lets the same spelling of an ordinary file through with no card
+    k.modes.set(b.hsid, 'ask');
+    await turn(k, rows, b.hsid, [writeStep('al-ok', `/System/Volumes/Data${main}/notes.md`), writeStep('al-leased', `/System/Volumes/Data${main}/shared/x.ts`)]);
+    expect(perm('al-ok')).toMatchObject({ behavior: 'allow' });
+    expect(fs.readFileSync(path.join(main, 'notes.md'), 'utf8')).toBe('al-ok');
+    expect(perm('al-leased')).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/^Leased by session /) });
+
+    // F1: the lease is in the main lane and the asker stands in a worktree: by inode, and through the data volume
+    k.modes.set(s.hsid, 'ask');
+    await turn(k, rows, s.hsid, [writeStep('al-side-vol', `${vol}/shared/x.ts`), writeStep('al-side-data', `/System/Volumes/Data${main}/shared/x.ts`)]);
+    expect(perm('al-side-vol')).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/^Gnomon's session policy denies writes there/) });
+    expect(perm('al-side-data')).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/^Leased by session /) });
+    expect(k.raised).toEqual([]);
+    expect(fs.readdirSync(path.join(main, 'shared'))).toEqual([]);
+  }, 120_000);
+
+  it('F7, G-ROOM-02: an accepted write whose file is gone or unreadable when the kernel hashes it, or whose folder became a link, is counted where it landed', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    // a card the human allowed leaves no row that names the file
+    k.modes.set(b.hsid, 'ask');
+    const f = (...p: string[]): string => path.join(w.cwd, ...p);
+    fs.mkdirSync(f('two'));
+    fs.writeFileSync(f('locked.txt'), 'x');
+    fs.chmodSync(f('locked.txt'), 0o000);
+    // the fake claude makes no folder and says ok all the same: no file is there when its result comes
+    const steps: Array<[string, string]> = [['nowhere/gone.txt', 'nowhere/gone.txt'], ['locked.txt', 'locked.txt'], ['one/sub/late.txt', 'two/sub/late.txt']];
+    fs.symlinkSync(f('two'), f('one'));
+    let n = 0;
+    for (const [file, lands] of steps) {
+      await turn(k, rows, b.hsid, [writeStep(`gone-${++n}`, file.startsWith('one/') ? `/System/Volumes/Data${fs.realpathSync(w.cwd)}/${file}` : f(file))], decideCards(k, b.hsid, 'allow', 1));
+      expect(perm(`gone-${n}`), file).toMatchObject({ behavior: 'allow' });
+      await waitFor(() => k.service.footprints.of(b.hsid).n >= n);
+      await k.service.idle();
+      expect(k.service.footprints.of(b.hsid), file).toMatchObject({ n });
+      expect(k.service.footprints.of(b.hsid).paths[0], file).toBe(lands);
+    }
+    expect(of(rows, 'file.written', b.hsid)).toEqual([]);
+    fs.chmodSync(f('locked.txt'), 0o600);
+  }, 120_000);
+
   it('G-ROOM-06: a path padded past 4096 characters is denied with no card, relative or through a link; a notebook named by file_path only never writes', async () => {
     w = sessionWorld();
     worlds.push(w);

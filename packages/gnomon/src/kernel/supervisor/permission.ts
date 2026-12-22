@@ -35,7 +35,8 @@
  *     display and scope. A command that runs elsewhere than ctx.repo has a
  *     `runs in:` line.
  *     A card over MAX_CARD_CHARS is denied (`too-large`), never cut. Deny
- *     paths case-fold on darwin/win32 (case-insensitive default filesystems).
+ *     paths fold on darwin/win32 (case-insensitive default filesystems) and
+ *     are judged in every macOS alias form (manifest/path-spelling.ts).
  *     detail = {tool, toolUseId, requestId, inputHash, repo, path?} — so the
  *     card's contentHash covers the input through inputHash.
  *   answerFor — the card's outcome ⇒ allow | deny. Only `allow` on a
@@ -53,7 +54,7 @@ import { canonicalJson, sanitizeDisplayText, type CardFlag } from '@a-company/gn
 import { createHash } from 'node:crypto';
 import { realpathFollow, realpathLoose, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
 import { gateWritePathOf } from '../room/gate.js';
-import { unaliased } from '../room/path-alias.js';
+import { aliasForms, foldName, placeUnknown } from '../manifest/path-spelling.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { agentText, cardLine, FIELD_BODY_PREFIX, fieldLines, nameFlags } from '../broker/card-text.js';
 import { simpleArgv } from './shell-readonly.js';
@@ -195,8 +196,10 @@ const rest = (input: Record<string, unknown>, shown: readonly string[]): string[
 export function foldsCase(platform: string = process.platform): boolean {
   return platform === 'darwin' || platform === 'win32';
 }
+/** How a deny compares names: as APFS does on darwin (wider than a lower-casing), lower-cased on win32, as written elsewhere. */
+const denyFold = (platform: string): ((x: string) => string) => (platform === 'darwin' ? foldName : foldsCase(platform) ? (x) => x.toLowerCase() : (x) => x);
 
-/** P8-D97 F3: a path below a steering root that Claude may load as memory or settings (case-insensitive, like the SBPL regex). */
+/** P8-D97 F3: a path below a steering root that Claude may load as memory or settings (case-insensitive, like the SBPL regex; on darwin `rel` comes folded). */
 function isSteering(rel: string): boolean {
   const parts = rel.split(/[\\/]/).filter(Boolean);
   return parts.slice(0, -1).some((x) => x.toLowerCase() === '.claude') || parts.at(-1)?.toLowerCase() === '.claude' || /^claude[^/\\]*\.md$/i.test(parts.at(-1) ?? '');
@@ -207,9 +210,9 @@ function isSteering(rel: string): boolean {
  * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
  * claude child runs). The forms: the lexical path, the realpath of its longest existing prefix with the rest appended
  * (realpathLoose), where a write lands with a dangling link followed (realpathFollow), and the landing path the
- * auto-edits pass resolved when it gave one. A path through a macOS alias (room/path-alias.ts), which realpath does not
- * collapse and may not even open, is resolved without it too. Null: not a file tool, or it names no path. The path AS WRITTEN has no
- * length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
+ * auto-edits pass resolved when it gave one. A path through a macOS alias (manifest/path-spelling.ts), which realpath
+ * does not collapse and may not even open, is resolved with each of its prefixes taken off in turn too. Null: not a
+ * file tool, or it names no path. The path AS WRITTEN has no length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
  * left out.
  */
 export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null): string[] | null {
@@ -221,7 +224,7 @@ export function writeForms(tool: string, input: unknown, cwd: string, landing?: 
   const max = resolveMax();
   const out = new Set<string>([lexical]);
   if (typeof landing === 'string' && landing !== '') out.add(landing);
-  for (const p of new Set([lexical, unaliased(lexical)])) {
+  for (const p of aliasForms(lexical).forms) {
     out.add(p);
     const cut = tooLongToOpen(p) ? Math.max(p.lastIndexOf(path.sep, max), path.parse(p).root.length) : p.length;
     for (const f of [realpathLoose, realpathFollow]) {
@@ -260,23 +263,31 @@ function assertJudged(m: PathMatch): void {
  * Is `p` under one of the deny entries? Returns the matching entry. Tested at the lexical path, at realpathLoose and
  * (Aegis H1) at realpathFollow — where the write LANDS, a dangling symlink followed — so `x -> .claude/settings.json`
  * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
- * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal. The work grows with
- * the length of `p`: a caller with a path an agent chose bounds it first (tooLongToOpen).
+ * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal. On darwin each of the
+ * three is tested in every alias form, and so is each entry (`/System/Volumes/Data/…` opens the same file), and a path
+ * whose place no text tells (a file by inode, too many alias prefixes) is denied outright too. The work grows with the length of `p`: a caller with a path an agent chose bounds it first (tooLongToOpen).
  */
 export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
-  const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
-  const real = realpathLoose(p);
-  let lands: string;
-  try {
-    lands = realpathFollow(p);
-  } catch (e) {
-    if (e instanceof UnresolvablePath) return deny.find((d) => d.match === 'steering') ?? deny[0] ?? { path: path.resolve(p), match: 'literal', class: 'settings' };
-    throw e;
+  const fold = denyFold(platform);
+  const outright = (): PolicyPath => deny.find((d) => d.match === 'steering') ?? deny[0] ?? { path: path.resolve(p), match: 'literal', class: 'settings' };
+  const forms = new Set<string>();
+  for (const f of aliasForms(path.resolve(p), platform).forms) {
+    let lands: string;
+    try {
+      lands = realpathFollow(f);
+    } catch (e) {
+      if (e instanceof UnresolvablePath) return outright();
+      throw e;
+    }
+    for (const x of [f, realpathLoose(f), lands]) {
+      if (placeUnknown(x, platform)) return outright(); // named, or linked to, by inode
+      for (const y of aliasForms(x, platform).forms) forms.add(y);
+    }
   }
-  for (const raw of new Set([path.resolve(p), real, lands])) {
+  const entries = deny.flatMap((d) => aliasForms(d.path, platform).forms.map((x) => ({ d, dp: fold(x) })));
+  for (const raw of forms) {
     const cand = fold(raw);
-    for (const d of deny) {
-      const dp = fold(d.path);
+    for (const { d, dp } of entries) {
       if ((d.match === 'literal' || d.match === 'entry') && cand === dp) return d; // an entry is judged as a literal (policy.ts PathMatch)
       if (d.match === 'subpath' && (cand === dp || cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep))) return d;
       if (d.match === 'prefix' && cand.startsWith(dp)) return d;

@@ -77,7 +77,7 @@ import * as path from 'node:path';
 import { HSID_PATTERN, ROOM_CAPS, ROOM_HEAD_COMMIT_PATTERN, ROOM_HEAD_UNNAMED, isPlainObject, validateStatusRooms, type StatusRoom, type LeaseMode, type LeaseScope, type LeaseState, type LeaseTarget, type RoomLane, type RoomParticipantState, type RoomView } from '@a-company/gnomon-contracts';
 import { ROOM_FOLD_KINDS, leaseById, leasesOf, roomOfSession, type FoldRoom, type RoomRow } from './fold.js';
 import { FOOTPRINT_KINDS, Footprints, type Footprint, type FootprintRoot, type PlacedPath } from './footprint.js';
-import { unaliasedReal } from './path-alias.js';
+import { unaliasedReal } from '../manifest/path-spelling.js';
 import { laneOfRoot, roomPlaceOf, type RoomPlace } from './identity.js';
 import { isGateWriteTool, roomGate, type GateAnswer, type GateQuery, type GateReads } from './gate.js';
 import { createLaneRate, laneBaseline, laneFlush, laneForget, laneKey, laneMoved, laneNextDeadline, laneRateObserve, readHead, sameLane, type LaneRateState, type RoomRowDraft } from './lanes.js';

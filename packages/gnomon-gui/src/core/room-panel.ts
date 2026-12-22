@@ -424,12 +424,13 @@ export function noticeLines(input: Pick<LeafInput, 'room' | 'notices' | 'facts' 
         line('fact', ...laneWords(p.lane as RoomLane), ' changed branch: ', branchOf(p.from), ' to ', branchOf(p.to));
         break;
       case 'room.overlap': {
-        // the kernel writes this row for an edit that went ahead only: a lease enforced now did not stop it
+        // the kernel writes this row for an edit that went ahead only: whatever the lease is now, it did not stop it
+        const passed = '. The edit went ahead: the lease was not blocking it.';
         if (typeof p.path !== 'string') {
           const what = `${name(p.hsid)} edited a file whose name can’t be shown, `;
-          if (p.via === 'lease') line('warn', `${what}inside ${possessive(name(p.other))} lease`, ...(lease ? [' on ', targetPart(lease.target)] : []), '. The edit went ahead.');
-          else line('warn', `${what}and ${name(p.other)} edited it too.`);
-        } else if (p.via === 'lease') line('warn', `${name(p.hsid)} edited `, { q: p.path }, `, inside ${possessive(name(p.other))} ${lease?.enforced ? '' : 'advisory '}lease. The edit went ahead.`);
+          if (p.via === 'lease') line('warn', `${what}inside ${possessive(name(p.other))} lease`, ...(lease ? [' on ', targetPart(lease.target)] : []), passed);
+          else line('warn', `${what}which ${name(p.other)} edited too. The edit went ahead.`);
+        } else if (p.via === 'lease') line('warn', `${name(p.hsid)} edited `, { q: p.path }, `, inside ${possessive(name(p.other))} lease${passed}`);
         else line('warn', `${name(p.hsid)} edited `, { q: p.path }, `, a file ${name(p.other)} edited too. The edit went ahead.`);
         break;
       }

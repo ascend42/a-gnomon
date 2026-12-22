@@ -109,6 +109,7 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import { ALWAYS_ASK_TOOLS, MIRROR_DROPPED_LIST_MAX, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, dropDirectoryRules, sessionGitDirs, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
+import { aliasForms } from '../manifest/path-spelling.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
@@ -2464,7 +2465,7 @@ export class SessionSupervisor {
       if (!(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || (this.#platform === 'win32' && tool === 'Bash') || !claudeRefusedAlone(r)) return;
       let kernelDeny: 'no' | 'unknown' = 'unknown';
       if (UNASKED_PATH_TOOLS.includes(tool) && target !== null && target !== '' && !target.includes('\u0000')) {
-        if (deniedWrite(target, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job
+        if (deniedWrite(target, s.policy.denyWrite, this.#platform) !== null) return; // the mirror did its job (another spelling of a denied file included: the kernel denies it as well)
         kernelDeny = 'no';
       }
       const u = this.#noteUnasked(s, 'refused');
@@ -2649,6 +2650,8 @@ export class SessionSupervisor {
       try {
         postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(place.abs)).digest('hex')}`;
       } catch {
+        // gone or unreadable by now: there is no hash to record, and the write still happened
+        if (rel !== null) this.#roomWrote(s, place.abs);
         return;
       }
       if (tainted) {
@@ -2672,14 +2675,25 @@ export class SessionSupervisor {
   }
 
   /**
-   * #repo-room: an accepted edit that left no file.written row, by the realpath of its file (none: nothing to say). The
-   * room places it under the roots it tracks and drops anything outside them. Never throws into the result path.
+   * #repo-room: an accepted edit that left no file.written row, by the realpath of its file; for one gone by now, of the
+   * folder it was in. A macOS alias is taken off first where a file is there without it (no realpath call collapses
+   * one). The room places it under the roots it tracks and drops anything outside them, and a file named by inode with
+   * it. Never throws into the result path.
    */
   #roomWrote(s: Session, file: string): void {
     try {
-      this.#o.room?.wrote?.(s.hsid, fs.realpathSync.native(file));
+      let at: string | null = null;
+      for (const f of aliasForms(file, this.#platform).forms.reverse()) {
+        try {
+          at = fs.realpathSync.native(f);
+          break;
+        } catch {
+          /* not there under this form */
+        }
+      }
+      this.#o.room?.wrote?.(s.hsid, at ?? realpathLoose(file));
     } catch {
-      /* the file is gone, or the room could not take it */
+      /* the room could not take it */
     }
   }
 

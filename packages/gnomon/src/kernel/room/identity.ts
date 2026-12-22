@@ -17,7 +17,7 @@
  *   branch  from the lane's own HEAD (lanes.ts `readHead`); left out when HEAD is detached, refused, or on a branch the
  *           room cannot name.
  *
- * A repository opened through a macOS alias (path-alias.ts) has the room, the lane and the top of its plain path.
+ * A repository opened through a macOS alias (manifest/path-spelling.ts) has the room, the lane and the top of its plain path.
  *
  * Everything here reads the file system through bounded pointer reads and lstat; nothing spawns git, and no call
  * throws. The supervisor calls `roomPlaceOf` once at open and once at resume (slice 10).
@@ -28,7 +28,7 @@ import { ROOM_TEXT_MAX, type RoomLane } from '@a-company/gnomon-contracts';
 import { readGitPointer } from '../manifest/layers.js';
 import { gitCommonDirOf, repoKeyOfCommonDir } from '../supervisor/repo-identity.js';
 import { isCleanRoomText, readHead } from './lanes.js';
-import { unaliasedReal } from './path-alias.js';
+import { unaliasedReal } from '../manifest/path-spelling.js';
 
 const MAX_WALK = 64;
 
