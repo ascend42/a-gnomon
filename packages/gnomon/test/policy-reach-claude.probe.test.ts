@@ -62,17 +62,22 @@ import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
 import { KernelLog } from '../src/kernel/log/index.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
-import { ALWAYS_ASK_TOOLS, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, KERNEL_WORKTREES_REL } from '../src/kernel/manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, KERNEL_WORKTREES_REL } from '../src/kernel/manifest/policy.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { claudeRefusedAlone, SessionSupervisor, UNASKED_REFUSAL_WHY } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { traceDirOf, traceFileName } from '../src/kernel/trace/capture.js';
 import { setTraceMode } from '../src/kernel/trace/mode.js';
+import { runCleanups, whatIsMissing } from './room-gate-e-judges.js';
+import { leaveNoTrace, leftoversOf } from './room-gate-e-rig.js';
 import { waitFor } from './session-helpers.js';
 
 const KNOWN = path.join(os.homedir(), '.local', 'bin', 'claude');
 const BIN = process.env.GNOMON_REAL_CLAUDE_BIN;
-const RUN = process.env.GNOMON_REAL_CLAUDE === '1' && darwinFloor().ok && fs.existsSync(BIN ?? KNOWN);
+const ASKED = process.env.GNOMON_REAL_CLAUDE === '1';
+/** Asked to run and unable to: every test asked for fails first and says why, so a skipped probe never looks like a pass. */
+const missing = (): string[] => whatIsMissing({ floor: darwinFloor().ok, binary: { path: BIN ?? KNOWN, there: fs.existsSync(BIN ?? KNOWN) }, leftovers: leftoversOf(path.join(os.homedir(), '.claude'), TAG) });
+const canRun = (): void => expect(missing(), 'GNOMON_REAL_CLAUDE=1, and the reach probe cannot run on this machine; missing').toEqual([]);
 const HUMAN = 'p:abcdefgh/founder';
 const KERNEL = 'p:abcdefgh/kernel';
 const GUI = { connId: 'conn:gui', principal: HUMAN, principalClass: 'human', surface: 'browser', credential: 'gui' } as const;
@@ -98,9 +103,7 @@ interface Step {
 }
 
 const live: Array<() => Promise<unknown> | unknown> = [];
-afterEach(async () => {
-  for (const f of live.splice(0).reverse()) await Promise.resolve().then(f).catch(() => undefined);
-});
+afterEach(() => runCleanups(live), 60_000); // last pushed first; a cleanup that fails fails the test
 
 type Line = { dir: string; line: Record<string, any> };
 
@@ -140,7 +143,6 @@ function makeRepo(): { root: string; home: string; cwd: string; sub: string; wt:
 /** One real session: open at `cwd`, send `text` once, allow every card, and read back what each step did. */
 async function runSession(o: { root: string; home: string; cwd: string; steps: readonly Step[]; text: string }) {
   const { root, home, cwd } = o;
-  const userClaude = path.join(os.homedir(), '.claude');
   const klog = KernelLog.open({ home: path.join(root, `klog-${randomBytes(3).toString('hex')}`), kernelPrincipal: KERNEL, signer: SoftwareEd25519Signer.generate() });
   live.push(() => klog.close());
   const rows: Array<{ kind: string; payload: Record<string, any> }> = [];
@@ -151,7 +153,8 @@ async function runSession(o: { root: string; home: string; cwd: string; steps: r
   const kernel = SoftwareEd25519Signer.generate('kernel');
   const fuse = new BudgetFuse({ kernel, logId: 'log:01HZZZZZZZZZZZZZZZZZZZZZZZ', log, billing: { env: () => ({}), layers: () => [] } });
   const children = new DaemonChildren({ append: log, control: processControlFor('darwin'), boot: 'boot-e2e', graceMs: 2_000 });
-  live.push(() => children.stopAll('test-end'));
+  // before any session opens: the end stops and waits for claude, then deletes what THIS run's sessions made under the real ~/.claude
+  leaveNoTrace(live, { claude: path.join(os.homedir(), '.claude'), tag: TAG, rows, children: () => children });
   const ring = new KeyRing();
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const keyId = ring.addP256(publicKey);
@@ -189,14 +192,6 @@ async function runSession(o: { root: string; home: string; cwd: string; steps: r
 
   const sessionsBefore = new Set(fs.existsSync(path.join(home, 'sessions')) ? fs.readdirSync(path.join(home, 'sessions')) : []);
   const s = await sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd, model: 'haiku' });
-  live.push(() => sup.stop(HUMAN, { hsid: s.hsid }).catch(() => undefined));
-  const uuid = String(kinds('session.open')[0]!.payload.uuid);
-  // what Claude Code and the supervisor made under the real ~/.claude for THIS session: removed at the end
-  const encDirs = [...new Set([cwd, fs.realpathSync(cwd)])].map((c) => path.join(userClaude, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc(c)));
-  live.push(() => {
-    for (const d of encDirs) if (path.basename(d).includes(TAG)) fs.rmSync(d, { recursive: true, force: true });
-    for (const rel of [CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL]) if (/^[0-9a-f-]{36}$/.test(uuid)) fs.rmSync(path.join(userClaude, rel, uuid), { recursive: true, force: true });
-  });
   // the policy.json the kernel handed to claude, read as written (nothing in this test changes it)
   const policyFile = ((): string | null => {
     try {
@@ -333,8 +328,9 @@ function judge(seen: Awaited<ReturnType<typeof runSession>>): void {
   expect(seen.unasked).toBeNull();
 }
 
-describe.skipIf(!RUN)('G-MIR-01 the reach probe: real claude sessions under the production policy (GNOMON_REAL_CLAUDE=1)', () => {
+describe.skipIf(!ASKED)('G-MIR-01 the reach probe: real claude sessions under the production policy (GNOMON_REAL_CLAUDE=1)', () => {
   it('A. root session: Write, Edit, NotebookEdit and Bash in the root, a subfolder and a kernel worktree each reach the kernel; a .git entry at depth and a worktree .mcp.json are denied by the kernel, not by Claude Code; a mirrored path is refused by Claude Code alone and is not suspect; an input error is not a refusal', async () => {
+    canRun();
     const f = makeRepo();
     const { cwd, sub, wt, denyDir } = f;
     const STEPS: readonly Step[] = [
@@ -388,6 +384,7 @@ describe.skipIf(!RUN)('G-MIR-01 the reach probe: real claude sessions under the 
   }, 400_000);
 
   it('B. a session whose own cwd is a kernel worktree: Write, Edit and Bash there reach the kernel, and a .git entry below it is denied by the kernel', async () => {
+    canRun();
     const f = makeRepo();
     const cwd = f.wt2;
     const STEPS: readonly Step[] = [
