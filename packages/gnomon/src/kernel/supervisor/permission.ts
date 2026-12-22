@@ -46,7 +46,7 @@ import * as path from 'node:path';
 import { canonicalJson, sanitizeDisplayText } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
 import { realpathFollow, realpathLoose, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
-import { editTargetOf } from './intake-sources.js';
+import { gateWritePathOf } from '../room/gate.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { simpleArgv } from './shell-readonly.js';
 import { prefixRefusal } from './prefix-policy.js';
@@ -192,29 +192,31 @@ function isSteering(rel: string): boolean {
   return parts.slice(0, -1).some((x) => x.toLowerCase() === '.claude') || parts.at(-1)?.toLowerCase() === '.claude' || /^claude[^/\\]*\.md$/i.test(parts.at(-1) ?? '');
 }
 
-/**
- * Is `p` under one of the deny entries? Returns the matching entry. Tested at the lexical path, at realpathLoose and
- * (Aegis H1) at realpathFollow — where the write LANDS, a dangling symlink followed — so `x -> .claude/settings.json`
- * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
- * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal.
- */
+/** The longest path `writeForms` looks for links in: at least the OS's own limit (PATH_MAX is 1024 or 4096 bytes; win32 32767 characters). */
+const RESOLVE_MAX_POSIX = 4096;
+const RESOLVE_MAX_WIN32 = 32_767;
 /**
  * #repo-room (spec §3.10 "The permission gate"): every absolute form of the file a file tool is about to write, for
  * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
  * claude child runs). The forms: the lexical path, the realpath of its longest existing prefix with the rest appended
  * (realpathLoose), where a write lands with a dangling link followed (realpathFollow), and the landing path the
- * auto-edits pass resolved when it gave one. Null: not a file tool, or it names no path. Never throws: a form that
- * cannot be resolved is left out.
+ * auto-edits pass resolved when it gave one. Null: not a file tool, or it names no path. The path AS WRITTEN has no
+ * length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
+ * left out.
  */
 export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null): string[] | null {
-  const raw = editTargetOf(tool, input);
-  if (raw === null || raw.includes('\u0000')) return null;
+  const raw = gateWritePathOf(tool, input);
+  if (raw === null) return null;
   const lexical = path.resolve(cwd, raw);
+  // links are looked for in the part the OS can open; what is past it exists nowhere and is appended as text. The
+  // resolvers make one system call per folder, so an endless path would otherwise hold the kernel up
+  const max = path.sep === '/' ? RESOLVE_MAX_POSIX : RESOLVE_MAX_WIN32;
+  const cut = lexical.length > max ? Math.max(lexical.lastIndexOf(path.sep, max), path.parse(lexical).root.length) : lexical.length;
   const out = new Set<string>([lexical]);
   if (typeof landing === 'string' && landing !== '') out.add(landing);
   for (const f of [realpathLoose, realpathFollow]) {
     try {
-      out.add(f(lexical));
+      out.add(path.join(f(lexical.slice(0, cut)), lexical.slice(cut)));
     } catch {
       /* an unresolvable form adds nothing; the lexical form is still judged */
     }
@@ -243,6 +245,12 @@ function assertJudged(m: PathMatch): void {
   throw new TypeError(`#supervisor: deniedWrite has no test for match ${String(unhandled)}`);
 }
 
+/**
+ * Is `p` under one of the deny entries? Returns the matching entry. Tested at the lexical path, at realpathLoose and
+ * (Aegis H1) at realpathFollow — where the write LANDS, a dangling symlink followed — so `x -> .claude/settings.json`
+ * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
+ * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal.
+ */
 export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
   const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
   const real = realpathLoose(p);

@@ -126,6 +126,27 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
     }
   });
 
+  // skipped on win32: a backslash is a separator there, so no folder can have one in its name
+  it.skipIf(path.sep !== '/')('a link target with a backslash in a folder name is followed as the OS follows it, in realpathFollow and in the kernel deny check', () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-bs-')));
+    try {
+      fs.mkdirSync(path.join(root, 'a\\b'));
+      fs.mkdirSync(path.join(root, 'shared'));
+      fs.symlinkSync('a\\b/../shared/new.ts', path.join(root, 'link'));
+      const lands = path.join(root, 'shared', 'new.ts');
+      expect(realpathFollow(path.join(root, 'link'))).toBe(lands);
+      expect(deniedWrite(path.join(root, 'link'), [{ path: path.join(root, 'shared'), match: 'subpath', class: 'git' }], 'linux')).toMatchObject({ class: 'git' });
+      // the OS agrees: the write through the link lands there
+      fs.writeFileSync(path.join(root, 'link'), 'x');
+      expect(fs.readFileSync(lands, 'utf8')).toBe('x');
+      // a backslash in the last name stays part of the name
+      fs.symlinkSync('shared/c\\d.ts', path.join(root, 'link2'));
+      expect(realpathFollow(path.join(root, 'link2'))).toBe(path.join(root, 'shared', 'c\\d.ts'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('autoEditPass: only Edit/Write/MultiEdit/NotebookEdit, inside the roots, not gate-class, no hidden characters', () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-ae-')));
     try {

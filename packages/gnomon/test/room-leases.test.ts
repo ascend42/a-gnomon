@@ -480,6 +480,33 @@ describe('G-ROOM-08 (the engine half): the git lease, holding back, and ttl boun
     expect(r.engine.checkGit({ hsid: b })).toBeNull();
   });
 
+  it('a landed path, or a written one, that no room row can carry is covered like any other; no overlap row is drafted for it', () => {
+    for (const platform of ['linux', 'darwin']) {
+      const r = makeRig({ platform });
+      const [a, b] = [r.join(), r.join()];
+      const id = r.run(r.engine.take({ hsid: a, targets: [{ path: 'shared/' }] })).answer.granted[0]!.leaseId;
+      const land = (...paths: string[]) => r.engine.checkLand({ hsid: b, repoId: REPO, lane: MAIN, paths });
+      const names = ['back\\slash.txt', 'a\tb', 'a\nb', 'a\u001bb', 'a\u007fb', 'n'.repeat(1100)];
+      for (const n of names) {
+        expect(land(`shared/${n}`).waits, JSON.stringify(n)).toBe(false);
+        const c = r.engine.checkWrite({ hsid: b, path: `shared/${n}` });
+        expect(c, JSON.stringify(n)).toEqual({ deny: null, overlaps: [{ other: a, via: 'lease', leaseId: id }] });
+        expect(r.engine.overlapRows({ hsid: b, path: `shared/${n}`, overlaps: c.overlaps })).toEqual([]);
+      }
+      r.run(r.engine.enforce(id, CONN));
+      for (const n of names) {
+        expect(land('lib/z.ts', `shared/${n}`), JSON.stringify(n)).toMatchObject({ waits: true, git: null, paths: [{ path: `shared/${n}`, lease: { leaseId: id } }] });
+        expect(r.engine.checkWrite({ hsid: b, path: `shared/${n}` }).deny?.leaseId, JSON.stringify(n)).toBe(id);
+        for (const out of [`shared2/${n}`, `shared${n}`, `lib/shared/${n}`, n]) {
+          expect(land(out).waits, JSON.stringify(out)).toBe(false);
+          expect(r.engine.checkWrite({ hsid: b, path: out }).deny, JSON.stringify(out)).toBeNull();
+        }
+        // the case is folded as a plain path's is: on darwin only
+        expect(land(`Shared/${n}`).waits, JSON.stringify(n)).toBe(platform === 'darwin');
+      }
+    }
+  });
+
   it('a holder whose lease caused a refusal cannot renew or retake past expiresAt until another held it or 5 minutes passed', () => {
     for (const end of ['another-held', 'five-minutes', 'released-early'] as const) {
       const r = makeRig();

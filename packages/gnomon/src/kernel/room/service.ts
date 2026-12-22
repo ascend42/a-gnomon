@@ -264,8 +264,8 @@ export class RoomService {
   #closed = false;
   /** hsid → why it has no room (a session that asked to join and could not) */
   readonly #noRoom = new Map<string, NoRoomWhy>();
-  /** hsid → the footprint roots its next `room.joined` row starts tracking under */
-  readonly #joining = new Map<string, FootprintRoot[]>();
+  /** hsid → the repository it is joining and the footprint roots the `room.joined` row OF THAT REPOSITORY starts tracking under (kept for a row that commits late, until the session leaves) */
+  readonly #joining = new Map<string, { repoId: string; roots: FootprintRoot[] }>();
   /** repoId → the checkout top of each lane a session joined from or holds a root in (the gate places a path of another lane under it) */
   readonly #tops = new Map<string, FootprintRoot[]>();
   /** repoId → its newest notices that are not refusals, oldest first */
@@ -542,9 +542,12 @@ export class RoomService {
     switch (e.kind) {
       case 'room.joined':
         if (hsid !== undefined) {
-          const roots = this.#joining.get(hsid);
-          this.#joining.delete(hsid);
-          if (roots) this.footprints.track(hsid, roots);
+          const j = this.#joining.get(hsid);
+          // a row of another repository (a view change, after a move that failed) leaves the tracking as it is
+          if (j && j.repoId === repoId) {
+            this.#joining.delete(hsid);
+            this.footprints.track(hsid, j.roots);
+          }
           this.#noRoom.delete(hsid);
         }
         break;
@@ -913,6 +916,7 @@ export class RoomService {
   joined(m: RoomJoin): Promise<void> {
     return this.#enqueue(async () => {
       if (this.#closed || !HSID_PATTERN.test(m.hsid)) return;
+      this.#joining.delete(m.hsid);
       const place = this.#place(m.roots, m.laneRoot);
       if (place === null) {
         this.#noRoom.set(m.hsid, 'no-repo');
@@ -926,7 +930,7 @@ export class RoomService {
         this.#noRoom.set(m.hsid, out.answer.refused === 'room-full' ? 'room-full' : 'no-repo');
         return;
       }
-      this.#joining.set(m.hsid, this.#footRoots(place, m.editRoots, m.roots));
+      this.#joining.set(m.hsid, { repoId: place.repoId, roots: this.#footRoots(place, m.editRoots, m.roots) });
       this.#labels.delete(place.repoId);
       this.#labels.set(place.repoId, roomLabelOf(place.commonDir, place.repoId));
       while (this.#labels.size > LABELS_MAX) this.#labels.delete(this.#labels.keys().next().value as string);
@@ -934,9 +938,16 @@ export class RoomService {
       try {
         await this.#commit(out.rows);
       } finally {
-        this.#joining.delete(m.hsid);
+        // when no row was folded (its append failed, or has not settled in time), a session that is a participant from
+        // before (seeded at boot, now resumed) is tracked and watched all the same; for any other the roots wait for the
+        // late row
+        if (roomOfSession(this.engine.state, m.hsid)?.room.repoId === place.repoId) {
+          const j = this.#joining.get(m.hsid);
+          this.#joining.delete(m.hsid);
+          if (j) this.footprints.track(m.hsid, j.roots);
+          this.#holdWatch(m.hsid, place);
+        }
       }
-      if (roomOfSession(this.engine.state, m.hsid)) this.#holdWatch(m.hsid, place);
     }).catch(() => undefined);
   }
 
@@ -944,6 +955,7 @@ export class RoomService {
   left(hsid: string, reason: 'exited' | 'drained'): Promise<void> {
     return this.#enqueue(async () => {
       this.#noRoom.delete(hsid);
+      this.#joining.delete(hsid);
       await this.#commit(this.engine.leave(hsid, reason).rows);
     }).catch(() => undefined);
   }

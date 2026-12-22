@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
-import { bashSrcOf, causeOfSrc, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc, UNNAMED } from '../src/kernel/supervisor/intake-sources.js';
+import { bashSrcOf, causeOfSrc, editPathOf, editTargetOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc, UNNAMED } from '../src/kernel/supervisor/intake-sources.js';
 
 const none = () => false;
 
@@ -41,6 +41,10 @@ describe('#intake-sources', () => {
     expect(editTargetOf('Write', { file_path: '/r/a.txt' })).toBe('/r/a.txt');
     expect(editTargetOf('NotebookEdit', { notebook_path: '/r/n.ipynb' })).toBe('/r/n.ipynb');
     expect(editTargetOf('Read', { file_path: '/r/a.txt' })).toBeNull();
+    // the record of a write is capped; the path itself is not
+    expect(editTargetOf('Write', { file_path: `/${'a'.repeat(4096)}` })).toBeNull();
+    expect(editPathOf('Write', { file_path: `/${'a'.repeat(4096)}` })).toHaveLength(4097);
+    expect(editPathOf('NotebookEdit', { file_path: '/r/n.ipynb' })).toBe('/r/n.ipynb');
     expect(paradigmWriteOf('mcp__paradigm__paradigm_lore', { op: 'record' })).toEqual({ op: 'paradigm_lore.record' });
     expect(paradigmWriteOf('mcp__paradigm__paradigm_task', { op: 'update', id: 'T-2026-12-01-002' })).toEqual({ op: 'paradigm_task.update', id: 'T-2026-12-01-002' });
     expect(paradigmWriteOf('mcp__paradigm__paradigm_lore', { op: 'search' })).toBeNull();

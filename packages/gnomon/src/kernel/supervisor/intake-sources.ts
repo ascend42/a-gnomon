@@ -91,12 +91,17 @@ export function skillSrcOf(input: unknown, staged: (plugin: string, skill: strin
 /** file.written{tool} (contracts FILE_WRITE_TOOLS): the editing tools whose results the kernel hashes. */
 export const FILE_WRITE_TOOL_SET: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
-/** The absolute path an editing tool_use names (file_path; NotebookEdit's notebook_path), else null. */
-export function editTargetOf(tool: string, input: unknown): string | null {
+/** The path an editing tool_use names, as written and of any length (file_path; NotebookEdit's notebook_path, else its file_path), or null. */
+export function editPathOf(tool: string, input: unknown): string | null {
   if (!FILE_WRITE_TOOL_SET.has(tool) || input === null || typeof input !== 'object' || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>;
   const p = tool === 'NotebookEdit' ? (o.notebook_path ?? o.file_path) : o.file_path;
-  return typeof p === 'string' && p.length > 0 && p.length <= 4096 ? p : null;
+  return typeof p === 'string' && p.length > 0 ? p : null;
+}
+/** `editPathOf` for a record of the write: null too when the path is over 4096 characters. Never for a check that must hold (a padded path is still a path). */
+export function editTargetOf(tool: string, input: unknown): string | null {
+  const p = editPathOf(tool, input);
+  return p !== null && p.length <= 4096 ? p : null;
 }
 
 /**

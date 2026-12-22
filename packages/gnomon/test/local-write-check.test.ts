@@ -5,7 +5,7 @@
  *   - each bound on a `write_check` line, checked before the gate is asked;
  *   - the verdict comes from the room's gate: a path lease the human enforced denies with the Claude lane's line,
  *     through the kernel's own forms too (a symlinked parent the child did not resolve); the holder and a path
- *     outside the lease are allowed;
+ *     outside the lease are allowed; a name no room row can carry is denied like any other;
  *   - a failing gate, with and without a foreign human-enforced lease;
  *   - the deny row: a hash, a size, the reason and the label, and no path;
  *   - `RoomService.wrote`: the footprint entry and the `room.overlap` row of a local write; empty after a restart.
@@ -136,6 +136,11 @@ describe.skipIf(!HAVE_GIT)('the verdict comes from the room\'s gate', () => {
     expect(ask(b, { paths: [path.join(g.main, 'src', 'a', 'new', 'deep.ts')] })).toMatchObject({ allow: false, why: 'room-lease' });
     expect(ask(a, {})).toMatchObject({ allow: true });
     expect(ask(b, { paths: [path.join(g.main, 'src', 'b.ts')] })).toMatchObject({ allow: true });
+    // a name no room row can carry: the same deny (on win32 the backslash is a separator, and the file is still inside)
+    for (const name of ['back\\slash.ts', 'a\tb.ts', 'a\nb.ts', 'a\u001bb.ts', 'a\u007fb.ts', `${'n'.repeat(1100)}.ts`]) {
+      expect(ask(b, { paths: [path.join(g.main, 'src', 'a', name)] }), JSON.stringify(name)).toEqual({ ...denied });
+      expect(ask(b, { paths: [path.join(g.main, 'src', 'a2', name)] }), JSON.stringify(name)).toMatchObject({ allow: true });
+    }
     // a symlinked parent the child sent only lexically: the kernel's own form lands in the lease
     fs.symlinkSync(path.join(g.main, 'src', 'a'), path.join(g.main, 'alias'));
     try {

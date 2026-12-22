@@ -8,6 +8,8 @@
  *     kernel line and NO card is raised, through every allow route: auto-edits, a standing Always rule, and the
  *     card of `ask` mode (which is never raised); the holder itself is not denied; a card that exists anyway
  *     carries the room's one line;
+ *   - G-ROOM-06, odd names: a file whose name no room row can carry is denied the same way in auto-edits, ask and
+ *     manual, with no card, and again by the next kernel once the session is resumed;
  *   - G-ROOM-13: session B runs a fixed series of edits, Bash commands and one kernel git verb; session A runs every
  *     lease tool call it can. B's raised cards and the outcome of every one of its file-tool and Bash permission
  *     requests are IDENTICAL to the run where A does nothing. The one boundary: B's kernel git verb is refused
@@ -28,6 +30,7 @@ import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } fro
 import { GitVerbs } from '../src/kernel/git/kernel-verbs.js';
 import { ROOM_FOLD_KINDS, ROOM_GATE_FAILED_LINE, RoomService, RoomVerbs, hsidTail } from '../src/kernel/room/index.js';
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
+import { planResume, resumeAfterUpgrade } from '../src/kernel/supervisor/resume.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { git, parseFence } from './room-service-rig.js';
@@ -72,6 +75,8 @@ function kernel(rows: Row[]) {
   const rule = { on: false, asked: 0 };
   let sup!: SessionSupervisor;
   service = new RoomService({ kernelPrincipal: KERNEL, append: (kind, payload, ids) => log(kind, payload, ids), live: (hsid) => sup.roomLive(hsid), nameOf: (h) => names.get(h) ?? null });
+  // boot: seeded from the rows of the kernel before it, if there was one
+  service.seed(rows.filter((x) => (ROOM_FOLD_KINDS as readonly string[]).includes(x.kind)) as never);
   live.push(() => service.close());
   const verbs = new RoomVerbs({ room: service, nameOf: (h) => names.get(h) ?? null });
   const signer = SoftwareEd25519Signer.generate('kernel');
@@ -294,6 +299,97 @@ describe.skipIf(!SANDBOX_OK)('#repo-room where a lease acts, through sessions (t
     await turn(k, rows, b.hsid, [writeStep('b-7', f('src', 'b', 'seven.ts'))]);
     expect(perm('b-7')).toMatchObject({ behavior: 'allow' });
   }, 120_000);
+
+  it('G-ROOM-06: a file name no room row can carry is denied with no card in auto-edits, ask and manual, and after a kernel restart and resume', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const rows: Row[] = [];
+    const old = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await old.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const b = await old.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const f = (...p: string[]): string => path.join(w.cwd, ...p);
+    fs.mkdirSync(f('shared'));
+    await turn(old, rows, a.hsid, callSteps('odd-lease', 'gnomon_lease', { targets: [{ path: 'shared/' }], ttlMin: 60 }));
+    await old.enforce((mcpJson('odd-lease').granted as Array<{ leaseId: string }>)[0]!.leaseId);
+    const denyLine = new RegExp(`^Leased by session ${hsidTail(a.hsid)} until \\d\\d:\\d\\d UTC; the human enforced it\\.$`);
+    // (the last: a letter whose lower case is longer, below a root with upper-case letters)
+    const names = ['plain.txt', 'back\\slash.txt', 'a\tb.txt', 'a\nb.txt', 'a\u001bb.txt', 'a\u007fb.txt', '\u0130.txt'];
+    /** B writes every name into the leased folder: each is denied with the kernel line, and no card is raised. */
+    const allDenied = async (k: K, tag: string): Promise<void> => {
+      const cards = k.raised.length;
+      const injects = of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'room-lease').length;
+      const autos = of(rows, 'approval.auto', b.hsid).length;
+      await turn(k, rows, b.hsid, names.map((n, i) => writeStep(`${tag}-${i}`, f('shared', n))));
+      names.forEach((n, i) => {
+        expect(perm(`${tag}-${i}`), `${tag} ${JSON.stringify(n)}`).toMatchObject({ behavior: 'deny' });
+        expect(String(perm(`${tag}-${i}`)!.message), `${tag} ${JSON.stringify(n)}`).toMatch(denyLine);
+      });
+      expect(k.raised, tag).toHaveLength(cards);
+      expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'room-lease').length - injects, tag).toBe(names.length);
+      expect(of(rows, 'approval.auto', b.hsid), tag).toHaveLength(autos);
+      expect(fs.readdirSync(f('shared')), tag).toEqual([]);
+    };
+    await allDenied(old, 'odd-auto');
+    // the same names outside the lease are not the room's business
+    await turn(old, rows, b.hsid, [writeStep('odd-out', f('shared2', 'back\\slash.txt'))]);
+    expect(perm('odd-out')).toMatchObject({ behavior: 'allow' });
+    old.modes.set(b.hsid, 'ask');
+    await allDenied(old, 'odd-ask');
+    old.modes.set(b.hsid, 'manual');
+    await turn(old, rows, b.hsid, [{ request: { id: 'odd-plan', toolUseId: 'toolu_oddplan', tool: 'ExitPlanMode', input: { plan: 'edit shared' } } }], decideCards(old, b.hsid, 'approve-plan', 1));
+    await allDenied(old, 'odd-manual');
+    await old.service.idle();
+    expect(roomKind(rows, 'room.overlap')).toEqual([]);
+
+    // the kernel is replaced: both sessions drain, the next kernel is seeded from the log and resumes them
+    await old.sup.drain({ deadlineMs: 400 });
+    await old.service.idle();
+    await old.service.close();
+    const plan = planResume(rows, { principals: [KERNEL], isKernelKey: (key: string) => key === 'key:kernel' });
+    expect(plan.resume.map((c) => c.hsid).sort()).toEqual([a.hsid, b.hsid].sort());
+    setMode(w, { reloadPerTurn: true });
+    const fresh = kernel(rows);
+    await fresh.service.sweep(new Set(plan.resume.map((c) => c.hsid)));
+    const done = await resumeAfterUpgrade(plan, { supervisor: fresh.sup, broker: fresh.broker });
+    expect(done.resumed.map((x) => x.hsid).sort()).toEqual([a.hsid, b.hsid].sort());
+    await allDenied(fresh, 'odd-resumed');
+    await turn(fresh, rows, b.hsid, [writeStep('odd-resumed-out', f('shared2', 'plain.txt'))]);
+    expect(perm('odd-resumed-out')).toMatchObject({ behavior: 'allow' });
+    expect(of(rows, 'session.inject', b.hsid).filter((x) => x.payload.why === 'room-lease-check-failed')).toEqual([]);
+  }, 120_000);
+
+  it('G-ROOM-06: a path padded past 4096 characters is denied with no card, relative or through a link; a notebook named by file_path only never writes', async () => {
+    w = sessionWorld();
+    worlds.push(w);
+    repoAt(w.cwd);
+    const rows: Row[] = [];
+    const k = kernel(rows);
+    setMode(w, { reloadPerTurn: true });
+    const a = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    const b = await k.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    fs.mkdirSync(path.join(w.cwd, 'shared'));
+    fs.symlinkSync('shared', path.join(w.cwd, 'alias'));
+    await turn(k, rows, a.hsid, callSteps('pad-lease', 'gnomon_lease', { targets: [{ path: 'shared/' }], ttlMin: 60 }));
+    await k.enforce((mcpJson('pad-lease').granted as Array<{ leaseId: string }>)[0]!.leaseId);
+    const denyLine = new RegExp(`^Leased by session ${hsidTail(a.hsid)} until \\d\\d:\\d\\d UTC; the human enforced it\\.$`);
+    const pad = './'.repeat(2100);
+    await turn(k, rows, b.hsid, [
+      writeStep('pad-rel', `${pad}shared/x.ts`),
+      writeStep('pad-link', `${w.cwd}/${pad}alias/x.ts`),
+      { request: { id: 'pad-nb', toolUseId: 'toolu_padnb', tool: 'NotebookEdit', input: { file_path: path.join(w.cwd, 'shared', 'n.ipynb'), new_source: '1' } } },
+    ]);
+    for (const id of ['pad-rel', 'pad-link']) {
+      expect(perm(id), id).toMatchObject({ behavior: 'deny' });
+      expect(String(perm(id)!.message), id).toMatch(denyLine);
+    }
+    // composePermission refuses a NotebookEdit with no notebook_path before the room is asked (its lease deny is room-gate.test.ts's)
+    expect(perm('pad-nb')).toMatchObject({ behavior: 'deny' });
+    expect(String(perm('pad-nb')!.message)).toContain('needs a notebook_path');
+    expect(k.raised).toEqual([]);
+    expect(fs.readdirSync(path.join(w.cwd, 'shared'))).toEqual([]);
+  }, 60_000);
 
   it('G-ROOM-13: no sequence of room tool calls by A changes B\'s card count or the outcome of its file-tool requests; its git verb is refused leased (G-ROOM-08)', async () => {
     /** One run: B's fixed series; `churn` has A run every lease tool call it can before it and between its halves. */

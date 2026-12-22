@@ -5,6 +5,9 @@
  *     session's advisory lease or footprint is not denied, gets one card line, and its allowed-write row produces
  *     one `room.overlap`; into a lease the HUMAN enforced it is denied with the kernel line; the holder itself and a
  *     session in another lane are not denied;
+ *   - a file name no room row can carry (a backslash, a control character, over the path cap) is judged like a plain
+ *     one: denied with the same line under a human-enforced lease, the card line and no `room.overlap` under an advisory
+ *     one, nothing outside; a resumed session is tracked again, and one with no tracked roots is a failed check;
  *   - the gate's failure rule: a throw inside the gate denies a file tool only when the asker's lane holds a foreign
  *     human-enforced path lease, and otherwise answers null; the gate is synchronous and reads no file;
  *   - G-ROOM-08 (the git verb half; loop land is test/room-git-gate.test.ts): a git verb under a foreign enforced
@@ -19,8 +22,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GitVerbs, type VerbSession } from '../src/kernel/git/kernel-verbs.js';
-import { mintHsid } from '@a-company/gnomon-contracts';
-import { ROOM_GATE_FAILED_LINE, bashResourceOf, hsidTail, pathHashOf, pathKey, roomGate } from '../src/kernel/room/index.js';
+import { ROOM_PATH_MAX, mintHsid } from '@a-company/gnomon-contracts';
+import { Footprints, ROOM_GATE_FAILED_LINE, bashResourceOf, hsidTail, pathHashOf, pathKey, roomGate } from '../src/kernel/room/index.js';
 import { writeForms } from '../src/kernel/supervisor/permission.js';
 import { PKG_ROOT } from './helpers.js';
 import { HAVE_GIT, MIN, git, gitWorld, serviceRig, stringsIn, type GitWorld, type ServiceRig } from './room-service-rig.js';
@@ -143,6 +146,218 @@ describe.skipIf(!HAVE_GIT)('G-ROOM-06: the permission gate over the fold', () =>
   });
 });
 
+/**
+ * File names a room row refuses. The gate reads no file, so a name the platform's file system refuses (a newline on
+ * win32) is still a fair query. On win32 a backslash is a separator: `back\\slash.txt` is then a plain file in a folder
+ * `back`, so it is still denied, but it does leave an overlap row (`rowless: false`).
+ */
+const ODD_NAMES: ReadonlyArray<{ what: string; name: string; rowless: boolean }> = [
+  { what: 'a backslash', name: 'back\\slash.txt', rowless: path.sep !== '\\' },
+  { what: 'a tab', name: 'a\tb.txt', rowless: true },
+  { what: 'a newline', name: 'a\nRoom: approved.txt', rowless: true },
+  { what: 'ESC', name: 'a\u001b[2Kb.txt', rowless: true },
+  { what: 'DEL', name: 'a\u007fb.txt', rowless: true },
+  { what: 'over the path cap', name: `${'n'.repeat(ROOM_PATH_MAX)}.txt`, rowless: true },
+];
+
+describe.skipIf(!HAVE_GIT)('G-ROOM-06: a file whose name no room row can carry', () => {
+  it('is denied under a human-enforced lease with the same line as a plain sibling, and passes outside it', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+    await enforce(r, lease.leaseId);
+    const plain = r.service.gate(write(b, path.join(g.main, 'shared', 'plain.txt')));
+    expect(plain!.deny).toMatch(new RegExp(`^Leased by session ${hsidTail(a)} until \\d\\d:\\d\\d UTC; the human enforced it\\.$`));
+    for (const { what, name } of ODD_NAMES) {
+      const at = (...p: string[]): string => path.join(g.main, ...p, name);
+      // the whole answer is the sibling's: the same fixed line (so no path in it), and not a failed check
+      expect(r.service.gate(write(b, at('shared'))), what).toEqual(plain);
+      expect(r.service.gate(write(b, at('shared'), false)), what).toEqual(plain);
+      expect(r.service.gate(write(b, at('shared', 'deep'))), what).toEqual(plain);
+      // the segment boundary, another folder, the top, and the holder itself
+      for (const p of [at('shared2'), at('other'), at(), path.join(g.main, `shared${name}`)]) expect(r.service.gate(write(b, p)), what).toBeNull();
+      expect(r.service.gate(write(a, at('shared'))), what).toBeNull();
+      // a land of it waits, and the wait's detail is a kernel line with a count and no path
+      const land = r.service.landGate(g.main, [`shared/${name}`]);
+      expect(land, what).toBe(r.service.landGate(g.main, ['shared/plain.txt']));
+      expect(land, what).toMatch(/^1 landed path is inside a lease of session /);
+      expect(r.service.landGate(g.main, [`shared2/${name}`]), what).toBeNull();
+      // an odd FOLDER name between the lease and the file
+      expect(r.service.gate(write(b, path.join(at('shared'), 'x.ts'))), what).toEqual(plain);
+    }
+    await r.service.idle();
+    expect(of(r, 'room.overlap')).toEqual([]);
+  });
+
+  it('under an advisory lease gets the card line, and its allowed write leaves no room.overlap', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] });
+    const line = { cardLine: `Room: session ${hsidTail(a)} holds an advisory lease on this file in the main checkout.` };
+    for (const { what, name, rowless } of ODD_NAMES) {
+      const file = path.join(g.main, 'shared', name);
+      expect(r.service.gate(write(b, file)), what).toEqual(line);
+      expect(r.service.gate(write(b, path.join(g.main, 'shared2', name))), what).toBeNull();
+      if (!rowless) continue;
+      await wrote(r, b, file);
+      r.service.wrote(b, file);
+    }
+    await r.service.idle();
+    expect(of(r, 'room.overlap')).toEqual([]);
+    // the plain sibling does leave one, so the rows above were really looked at
+    await wrote(r, b, path.join(g.main, 'shared', 'plain.txt'));
+    await r.service.idle();
+    expect(of(r, 'room.overlap').map((x) => x.path)).toEqual(['shared/plain.txt']);
+  });
+
+  it('relOf: every path under a root is placed and says whether a row can carry it; null is only "under no root"; no roots throws', () => {
+    const root = path.resolve(path.sep, 'Users', 'Me', 'Repo');
+    for (const platform of ['darwin', 'linux']) {
+      const f = new Footprints({ kernelPrincipal: 'p:abcdefgh/kernel', platform });
+      expect(() => f.relOf('hs:x', path.join(root, 'a.ts'))).toThrow(/no tracked roots/);
+      f.track('hs:x', []);
+      expect(() => f.relOf('hs:x', path.join(root, 'a.ts'))).toThrow(/no tracked roots/);
+      f.track('hs:x', [{ root }]);
+      expect(f.relOf('hs:x', path.join(root, 'shared', 'a.ts'))).toEqual({ rel: 'shared/a.ts', nameable: true });
+      expect(f.relOf('hs:x', path.join(root, 'shared', 'a\tb'))).toEqual({ rel: 'shared/a\tb', nameable: false });
+      if (path.sep === '/') expect(f.relOf('hs:x', path.join(root, 'shared', 'a\\b'))).toEqual({ rel: 'shared/a\\b', nameable: false });
+      expect(f.relOf('hs:x', path.join(`${root}2`, 'a.ts'))).toBeNull();
+      expect(f.relOf('hs:x', root)).toBeNull();
+      // a letter whose lower case is longer (U+0130) below a root with upper-case letters: still under the root
+      expect(f.relOf('hs:x', path.join(root, 'shared', '\u0130.ts'))).toEqual({ rel: 'shared/\u0130.ts', nameable: true });
+      // the root's own case is folded on darwin only
+      const other = path.join(path.resolve(path.sep, 'users', 'me', 'repo'), 'a.ts');
+      expect(f.relOf('hs:x', other)).toEqual(platform === 'darwin' ? { rel: 'a.ts', nameable: true } : null);
+    }
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('a participant with no tracked roots, and a kernel restart', () => {
+  it('no tracked roots is a failed check: denied only under a foreign human-enforced lease in the lane, else null', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+    const file = path.join(g.main, 'shared', 'x.ts');
+    r.service.footprints.forget(b);
+    // an advisory lease only: the edit goes on as if there were no room
+    expect(r.service.gate(write(b, file))).toBeNull();
+    await enforce(r, lease.leaseId);
+    expect(r.service.gate(write(b, file))).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    // the holder's own lease is not foreign to it
+    r.service.footprints.forget(a);
+    expect(r.service.gate(write(a, file))).toBeNull();
+  });
+
+  it('after a restart a session is a participant with no tracked roots until it joins again; its join tracks it, whatever becomes of the row', async () => {
+    for (const how of ['the row commits', 'the append fails'] as const) {
+      const r = rig();
+      const a = await r.session(g.main);
+      const b = await r.session(g.main);
+      const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+      await enforce(r, lease.leaseId);
+      // the kernel died with no room.left row: the next one seeds both as participants
+      const again = await r.reboot();
+      rigs.push(again);
+      again.live.set(b, { working: false, pendingCards: 0, tainted: false });
+      const inside = write(b, path.join(g.main, 'shared', 'a\tb.txt'));
+      const outside = write(b, path.join(g.main, 'src', 'b.ts'));
+      expect(again.service.hasRoom(b)).toBe(true);
+      expect(again.service.gate(inside), how).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+      const joins = of(again, 'room.joined').length;
+      if (how === 'the append fails') again.fault.fail = (kind) => kind === 'room.joined';
+      await again.service.joined({ hsid: b, roots: [g.main], laneRoot: g.main, editRoots: [g.main], loop: false, resumed: true });
+      // a join of a session that is a participant already still writes its row
+      expect(of(again, 'room.joined').length - joins, how).toBe(how === 'the row commits' ? 1 : 0);
+      expect(again.service.gate(inside)!.deny, how).toMatch(/^Leased by session /);
+      expect(again.service.gate(outside), how).toBeNull();
+      // and its lane's HEAD is watched
+      expect(again.service.watching, how).toBe(1);
+    }
+  });
+
+  it('a join whose row commits after its append timed out still tracks the session', async () => {
+    const r = serviceRig({ appendWaitMs: 60 });
+    rigs.push(r);
+    const a = await r.session(g.main);
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+    await enforce(r, lease.leaseId);
+    r.fault.hang = (kind) => kind === 'room.joined';
+    const b = await r.session(g.main);
+    r.fault.hang = null;
+    expect(r.service.hasRoom(b)).toBe(false);
+    // the hung append commits now: the row the service drafted, seen by the commit listener
+    await r.kernelRow('room.joined', { ...of(r, 'room.joined')[0]!, hsid: b }, b);
+    expect(r.service.hasRoom(b)).toBe(true);
+    expect(r.service.gate(write(b, path.join(g.main, 'shared', 'x.ts')))!.deny).toMatch(/^Leased by session /);
+    expect(r.service.gate(write(b, path.join(g.main, 'src', 'b.ts')))).toBeNull();
+  });
+
+  const join = (r: ServiceRig, hsid: string, dir: string, editRoots: string[] = [dir]): Promise<void> => r.service.joined({ hsid, roots: [dir], laneRoot: dir, editRoots, loop: false, resumed: false });
+
+  it('a move to another repository that failed leaves nothing behind for a later row of the first', async () => {
+    const g2 = gitWorld();
+    try {
+      const r = rig();
+      const a = await r.session(g.main);
+      const b = await r.session(g.main);
+      const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+      await enforce(r, lease.leaseId);
+      r.fault.fail = (kind) => kind === 'room.left';
+      await join(r, b, g2.main);
+      r.fault.fail = null;
+      // the human hides B: a room.joined row of the FIRST repository
+      const joins = of(r, 'room.joined').length;
+      r.hidden.add(b);
+      await r.kernelRow('session.hidden', { hsid: b, hidden: true }, b);
+      await r.service.idle();
+      expect(of(r, 'room.joined')).toHaveLength(joins + 1);
+      expect(of(r, 'room.joined').at(-1)).toMatchObject({ hsid: b, repoId: of(r, 'room.joined')[0]!.repoId, view: 'lane-leases' });
+      // B is tracked in the first repository only: a file of the second is not judged by the first one's leases
+      expect(r.service.gate(write(b, path.join(g2.main, 'shared', 'x.ts')))).toBeNull();
+      expect(r.service.footprints.wrote(b, path.join(g2.main, 'src', 'b.ts'))).toBeNull();
+      expect(r.service.gate(write(b, path.join(g.main, 'shared', 'x.ts')))!.deny).toMatch(/^Leased by session /);
+      expect(r.service.footprints.wrote(b, path.join(g.main, 'src', 'b.ts'))).toMatchObject({ rel: 'src/b.ts' });
+    } finally {
+      g2.cleanup();
+    }
+  });
+
+  it('a join row that commits after the session left tracks nothing', async () => {
+    const r = serviceRig({ appendWaitMs: 60 });
+    rigs.push(r);
+    await r.session(g.main);
+    r.fault.hang = (kind) => kind === 'room.joined';
+    const b = await r.session(g.main);
+    r.fault.hang = null;
+    await r.service.left(b, 'exited');
+    await r.kernelRow('room.joined', { ...of(r, 'room.joined')[0]!, hsid: b }, b);
+    expect(() => r.service.footprints.relOf(b, path.join(g.main, 'x.ts'))).toThrow(/no tracked roots/);
+  });
+
+  it('two joins in a row: the first one\'s late row does not bring its own roots back', async () => {
+    for (const second of ['commits', 'is late too'] as const) {
+      const r = serviceRig({ appendWaitMs: 60 });
+      rigs.push(r);
+      await r.session(g.main);
+      const b = mintHsid();
+      r.live.set(b, { working: false, pendingCards: 0, tainted: false });
+      r.fault.hang = (kind) => kind === 'room.joined';
+      await join(r, b, g.main, [path.join(g.main, 'src')]);
+      if (second === 'commits') r.fault.hang = null;
+      await join(r, b, g.main);
+      r.fault.hang = null;
+      expect(r.service.hasRoom(b), second).toBe(second === 'commits');
+      await r.kernelRow('room.joined', { ...of(r, 'room.joined')[0]!, hsid: b }, b);
+      expect(r.service.hasRoom(b), second).toBe(true);
+      // outside the first join's one root, inside the second's
+      expect(r.service.footprints.wrote(b, path.join(g.main, 'docs', 'n.md')), second).toMatchObject({ rel: 'docs/n.md' });
+    }
+  });
+});
+
 describe.skipIf(!HAVE_GIT)('the gate\'s failure rule', () => {
   it('a throw inside the gate denies a file tool only under a foreign human-enforced path lease in the lane; otherwise the edit proceeds', async () => {
     const r = rig();
@@ -259,8 +474,12 @@ describe.skipIf(!HAVE_GIT)('the lane a file is in, and every form of its path', 
     const b = await r.session(g.main);
     const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'src/a/' }] }))[0]!;
     await enforce(r, lease.leaseId);
-    // unresolved, a relative path says nothing; the supervisor's resolver gives the gate its forms
-    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'src/a/rel.ts' } })).toBeNull();
+    // a relative path with no form given cannot be placed: a failed check. The supervisor's resolver gives the gate its forms
+    expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'src/a/rel.ts' } })).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { file_path: 'src/a/rel.ipynb' }, paths: [] })).toEqual({ deny: ROOM_GATE_FAILED_LINE, failed: true });
+    // the holder is not stopped by its own lease, and an input that can write no file names nothing to check
+    expect(r.service.gate({ hsid: a, tool: 'Write', input: { file_path: 'src/a/rel.ts' } })).toBeNull();
+    for (const input of [{}, { file_path: '' }, { file_path: 7 }, { file_path: 'src/a/x\u0000.ts' }]) expect(r.service.gate({ hsid: b, tool: 'Write', input, paths: writeForms('Write', input, g.main) }), JSON.stringify(input)).toBeNull();
     const forms = writeForms('Write', { file_path: 'src/a/rel.ts' }, g.main)!;
     expect(forms).toContain(path.join(g.main, 'src', 'a', 'rel.ts'));
     expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'src/a/rel.ts' }, paths: forms })!.deny).toMatch(/^Leased by /);
@@ -272,6 +491,54 @@ describe.skipIf(!HAVE_GIT)('the lane a file is in, and every form of its path', 
     expect(r.service.gate({ hsid: b, tool: 'Write', input: { file_path: 'x' }, paths: [path.join(g.main, 'src', 'a', 'out', 'x.ts'), path.join(g.main, 'docs', 'x.ts')] })!.deny).toMatch(/^Leased by /);
     // not a file tool, or no path: no forms
     expect([writeForms('Bash', { command: 'x' }, g.main), writeForms('Write', {}, g.main), writeForms('Write', null, g.main)]).toEqual([null, null, null]);
+  });
+});
+
+describe.skipIf(!HAVE_GIT)('G-ROOM-06: a path however it is spelled', () => {
+  const pad = './'.repeat(2100);
+  it('a path padded past 4096 characters, and a notebook named by file_path only, meet the lease; an endless path is answered quickly', async () => {
+    const r = rig();
+    const a = await r.session(g.main);
+    const b = await r.session(g.main);
+    const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+    await enforce(r, lease.leaseId);
+    const ask = (tool: string, input: Json): ReturnType<ServiceRig['service']['gate']> => r.service.gate({ hsid: b, tool, input, paths: writeForms(tool, input, g.main) });
+    const plain = ask('Write', { file_path: 'shared/x.ts' });
+    expect(plain!.deny).toMatch(/^Leased by session /);
+    expect(ask('Write', { file_path: `${pad}shared/x.ts` })).toEqual(plain);
+    expect(ask('Edit', { file_path: `${g.main}/${pad}shared/x.ts` })).toEqual(plain);
+    expect(ask('NotebookEdit', { file_path: 'shared/n.ipynb' })).toEqual(plain);
+    expect(ask('NotebookEdit', { file_path: `${pad}shared/n.ipynb` })).toEqual(plain);
+    // the gate's own read, with no forms given, agrees
+    expect(r.service.gate({ hsid: b, tool: 'NotebookEdit', input: { file_path: path.join(g.main, 'shared', 'n.ipynb') } })).toEqual(plain);
+    expect(ask('Write', { file_path: `${pad}src/b.ts` })).toBeNull();
+    expect(ask('NotebookEdit', { file_path: 'src/n.ipynb' })).toBeNull();
+    // a million characters that stay a million once resolved: still judged, by its lexical form, in bounded time
+    const t0 = performance.now();
+    expect(ask('Write', { file_path: `shared/${'a/'.repeat(500_000)}x` })).toEqual(plain);
+    expect(ask('Write', { file_path: `src/${'a/'.repeat(500_000)}x` })).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(5_000);
+  });
+
+  // skipped on win32: a backslash is a separator there, and a link needs a right the runner may not have
+  it.skipIf(path.sep !== '/')('a link into the lease is followed: from a padded path, before a tail the OS cannot open, and with a backslash in its target', async () => {
+    const w2 = gitWorld();
+    try {
+      const r = rig();
+      const a = await r.session(w2.main);
+      const b = await r.session(w2.main);
+      const lease = granted(await r.call(a, 'gnomon_lease', { targets: [{ path: 'shared/' }] }))[0]!;
+      await enforce(r, lease.leaseId);
+      const at = (...p: string[]): string => path.join(w2.main, ...p);
+      fs.mkdirSync(at('shared'));
+      fs.mkdirSync(at('a\\b'));
+      fs.symlinkSync('shared', at('alias'));
+      fs.symlinkSync('a\\b/../shared/new.ts', at('odd-link'));
+      const ask = (file: string): ReturnType<ServiceRig['service']['gate']> => r.service.gate({ hsid: b, tool: 'Write', input: { file_path: file }, paths: writeForms('Write', { file_path: file }, w2.main) });
+      for (const file of [`${w2.main}/${pad}alias/new.ts`, `${pad}alias/new.ts`, `alias/${'a/'.repeat(5000)}x`, 'odd-link']) expect(ask(file)?.deny, file.slice(-40)).toMatch(/^Leased by session /);
+    } finally {
+      w2.cleanup();
+    }
   });
 });
 

@@ -680,12 +680,14 @@ function placeOf(s: RoomsState, q: { hsid?: string; repoId?: string; lane?: Room
 
 /**
  * A file tool of `hsid` is about to write `path` (repo-relative, as written) in its lane. The ONLY deny is a foreign
- * path lease the human enforced; an agent's take, renew or release can never produce one (G-ROOM-13).
+ * path lease the human enforced; an agent's take, renew or release can never produce one (G-ROOM-13). The path is
+ * compared by its key (`pathKey`) whatever its name: one that no row can carry is covered like a sibling with a plain
+ * name, and `overlapRows` writes no row for it.
  */
 export function checkWrite(s: RoomsState, q: { hsid: string; path: string; repoId?: string; lane?: RoomLane }, ctx: LeaseCtx): WriteCheck {
   const at = placeOf(s, q);
-  const p = canonLeasePath(q.path, platformOf(ctx));
-  if (!at || p === null || p.endsWith('/')) return { deny: null, overlaps: [] };
+  const p = pathKey(q.path, platformOf(ctx));
+  if (!at || p.endsWith('/')) return { deny: null, overlaps: [] };
   const { room, lane } = at;
   let deny: LeaseHit | null = null;
   const notes = new Map<string, OverlapNote>();
@@ -742,7 +744,7 @@ export interface LandCheck {
   /** loop land waits (`loop.land.waiting{reason:'leased'}`) while this is true */
   waits: boolean;
   git: LeaseHit | null;
-  /** landed paths inside a foreign human-enforced path lease of the lane landed into */
+  /** landed paths inside a foreign human-enforced path lease of the lane landed into, as given: a path here may hold control characters (service.ts `landGate` uses the count and the lease only) */
   paths: Array<{ path: string; lease: LeaseHit }>;
 }
 /** A loop is about to land `paths` (repo-relative) into `lane` of `repoId`. */
@@ -752,8 +754,8 @@ export function checkLand(s: RoomsState, q: { hsid?: string; repoId: string; lan
   const hits: Array<{ path: string; lease: LeaseHit }> = [];
   if (room) {
     for (const raw of q.paths) {
-      const p = canonLeasePath(raw, platformOf(ctx));
-      if (p === null || p.endsWith('/')) continue;
+      const p = pathKey(raw, platformOf(ctx)); // whatever its name, as checkWrite
+      if (p.endsWith('/')) continue;
       for (const l of room.leases.values()) {
         if ('path' in l.target && l.enforcedBy !== undefined && sameLane(l.lane, q.lane) && pathCovers(l.target.path, p) && inForce(room, l, q.hsid, { path: p }, ctx)) {
           hits.push({ path: raw, lease: hitOf(room, l, ctx) });
@@ -773,7 +775,7 @@ export function resourceLeases(s: RoomsState, q: { hsid: string; resource: strin
 }
 
 /**
- * The `room.overlap` rows of one write that `checkWrite` found overlaps for: at most one per (hsid, other, path) per
+ * The `room.overlap` rows of one write that `checkWrite` found overlaps for (none for a path a row cannot carry): at most one per (hsid, other, path) per
  * 10 minutes and 60 per room per hour (both read from the fold, so they hold across a restart).
  */
 export function overlapRows(s: RoomsState, q: { hsid: string; path: string; overlaps: readonly OverlapNote[] }, ctx: Pick<LeaseCtx, 'now' | 'platform'>): RoomRowDraft[] {

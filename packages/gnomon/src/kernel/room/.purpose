@@ -52,16 +52,21 @@ context:
     supervisor's one call per permission request, ahead of every allow
     route: one synchronous read of the fold, no await, no queue, no file.
     A path lease of another participant that the HUMAN enforced denies a
-    file tool with the kernel line and no card; an advisory lease or a
-    footprint gives one line for a card that exists anyway; a Bash command
+    file tool with the kernel line and no card, whatever the file is named
+    (a path no row can carry is compared by its key like any other); an
+    advisory lease or a footprint gives one line for a card that exists
+    anyway; a Bash command
     whose first word is git, npm, pnpm, yarn or bun gets a line when the
-    matching resource is leased (display only). If the gate throws: with a
-    foreign human-enforced path lease in the asker's lane (a flag rebuilt
-    at each folded row) the file tool is denied with a fixed line and no
-    card; otherwise null, and the edit goes on. A throw writes no row: no
+    matching resource is leased (display only). If the gate throws (a
+    session with no tracked roots makes it throw, and so does a file tool
+    that names a path with no absolute form): with a foreign
+    human-enforced path lease in the asker's lane (a flag rebuilt at each
+    folded row) the file tool is denied with a fixed line and no card;
+    otherwise null, and the edit goes on. A throw writes no row: no
     existing kind or session.anomaly reason fits one. room.overlap is
     queued by the commit listener from the footprint row of an allowed
-    write, so the permission path never waits for it. gitGate and landGate
+    write, so the permission path never waits for it; a path no row can
+    carry gets none. gitGate and landGate
     are synchronous reads too and call noteBlocked. A tainted holder and a
     manual-mode holder (RoomLive.manual) get a known resource as advisory;
     a session.tainted row of a holder queues the release and advisory
@@ -83,10 +88,9 @@ context:
     lock); approved skips the git lease and keeps the human-enforced path
     leases. HEAD of a lane is read at most once per second
     (HEAD_READ_MIN_GAP_MS); a trigger inside the gap is one read on the
-    timer's tick. NOT GATED: a local-model session's built-in write_file
-    and edit run inside the gnomon-local child with no kernel permission
-    request, so no kernel call site exists for them (spec §3.10 "What a
-    human-enforced lease does not stop").
+    timer's tick. A local-model session's built-in write_file and edit
+    raise no permission request; they ask this same gate over the child's
+    wire (supervisor/local-write-check.ts, G-ROOM-14).
   - >-
     service.ts runs every operation on ONE kernel-wide promise chain: refresh
     the live inputs, call the engine, await the append of each row in order,
@@ -152,7 +156,8 @@ components:
       in five (slices 10 and 11).
       gate.ts (^lease-holder; G-ROOM-06, the line half of G-ROOM-09, the
       wiring half of G-ROOM-13): roomGate, the pure synchronous permission
-      gate over the fold: deny under a foreign human-enforced path lease,
+      gate over the fold: deny under a foreign human-enforced path lease
+      (whatever the file is named),
       one card line for an advisory lease, a footprint or a leased resource
       of a Bash command, else null.
       The local lane (G-ROOM-14): a local-model session's write_file and
@@ -210,6 +215,13 @@ components:
       kernel already writes for an allowed file-tool write (approval.auto
       with a file tool and a landing path, file.written of an editing tool),
       the newest 64 repo-relative paths and a count; no agent call feeds it.
+      G-ROOM-02 does not yet hold for a path no room row can carry (a
+      backslash, a control character, over the path cap): the footprint
+      leaves it out. relOf places any path for the gate, says whether a row
+      can carry it, and throws for a session with no tracked roots; a join
+      tracks the session's roots even when its room.joined row is late, or
+      failed for a session that was already a participant; the roots count
+      only for a row of the repository they were read in.
       leases.ts ($cowork-lease, ^lease-holder; G-ROOM-03, 04, 05, the state
       half of 07, the engine halves of 08 and 13, the caps half of 10):
       takeLeases (all or nothing over 1..16 targets), renewLeases,

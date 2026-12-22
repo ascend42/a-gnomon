@@ -554,7 +554,8 @@ export function realpathFollow(p: string): string {
     }
     const t = path.parse(target);
     if (t.root) cur = path.resolve(t.root);
-    queue.unshift(...target.slice(t.root.length).split(/[\\/]+/).filter((x) => x !== '' && x !== '.'));
+    // a backslash is a separator on win32 only: elsewhere it is a character of a name
+    queue.unshift(...target.slice(t.root.length).split(path.sep === '/' ? '/' : /[\\/]+/).filter((x) => x !== '' && x !== '.'));
   }
   return cur;
 }

@@ -59,6 +59,11 @@ export interface PlacedPath {
   rel: string;
   lane?: RoomLane;
 }
+/** `Footprints.relOf`: where a path sits, and whether a room row can carry it. */
+export interface GatePlace extends PlacedPath {
+  /** false: `rel` is not a room file path (a backslash, a control character, over ROOM_PATH_MAX). It is compared, and never written to a row or a line. Nothing in the source reads this yet: it is for the footprint's count of such writes. */
+  nameable: boolean;
+}
 const laneTag = (lane: RoomLane | undefined): string => (lane === undefined ? '' : lane.kind === 'main' ? 'main' : `wt:${lane.name ?? ''}`);
 export interface Footprint {
   /** distinct paths written */
@@ -113,12 +118,13 @@ export function footprintPlaceOf(row: FootprintRow, o: { kernelPrincipal: string
  */
 export function relUnderRoots(abs: string, roots: readonly FootprintRoot[], platform?: string): PlacedPath | null {
   const darwin = (platform ?? process.platform) === 'darwin';
-  // darwin: the landing path and the root may differ in case only (folded only when folding keeps the lengths)
-  const fold = (x: string): string => (darwin && x.toLowerCase().length === x.length ? x.toLowerCase() : x);
+  // darwin: the landing path and the root may differ in case only. Only the part as long as the root is compared, so a
+  // name below the root cannot change the answer (lower-casing some letters, U+0130 for one, changes the length)
+  const fold = (x: string): string => (darwin ? x.toLowerCase() : x);
   let best: { r: FootprintRoot; base: string } | null = null;
   for (const r of roots) {
     const base = r.root.endsWith(path.sep) ? r.root : r.root + path.sep;
-    if (!path.isAbsolute(abs) || !fold(abs).startsWith(fold(base))) continue;
+    if (!path.isAbsolute(abs) || fold(abs.slice(0, base.length)) !== fold(base)) continue;
     if (best === null || base.length > best.base.length) best = { r, base };
   }
   return best === null ? null : { rel: join(best.r.prefix, abs.slice(best.base.length).split(path.sep).join('/')), ...(best.r.lane ? { lane: best.r.lane } : {}) };
@@ -231,17 +237,19 @@ export class Footprints {
   }
 
   /**
-   * Where an absolute path sits in the session's checkout (repo-relative, NFC), or null: not under one of its roots,
-   * or not a room file path. Lexical over the roots named at join: no file is read (the permission gate calls this).
+   * Where an absolute path sits in the session's checkout (repo-relative, NFC), whatever its name: `nameable` says
+   * whether a row can carry it. Null means one thing: it is under no root of this room. THROWS when there is no root to
+   * place it under (a session that is not tracked): that is the gate's own fault, and service.ts `gate` holds the rule
+   * for it. Lexical over the roots named at join: no file is read (the permission gate calls this).
    */
-  relOf(hsid: string, abs: string, more: readonly FootprintRoot[] = []): PlacedPath | null {
+  relOf(hsid: string, abs: string, more: readonly FootprintRoot[] = []): GatePlace | null {
     const s = this.#sessions.get(hsid);
-    if (!s || typeof abs !== 'string') return null;
+    if (!s || s.roots.length + more.length === 0) throw new Error('#repo-room: the session has no tracked roots');
     // `more`: the tops of the room's other lanes, so a path in a checkout the session did not join with is placed there
     const placed = relUnderRoots(abs, [...s.roots, ...more], this.#platform);
     if (placed === null) return null;
-    const nfc = placed.rel.normalize('NFC');
-    return isRoomFilePath(nfc) ? { ...placed, rel: nfc } : null;
+    const rel = placed.rel.normalize('NFC');
+    return { ...placed, rel, nameable: isRoomFilePath(rel) };
   }
 
   of(hsid: string): Footprint {
