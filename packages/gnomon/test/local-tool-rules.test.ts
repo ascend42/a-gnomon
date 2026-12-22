@@ -459,7 +459,7 @@ describe("C5'a3 K1: a brokered card carries a tool-scope node the contentHash co
   it('a non-brokered permission card carries no tool-scope node', () => {
     let n = 0;
     for (const [toolName, input] of [['Bash', { command: 'ls -la' }], ['Edit', { file_path: '/r/a.ts', old_string: 'a', new_string: 'b' }], ['Write', { file_path: '/r/b.ts', content: 'x' }]] as const) {
-      const plan = composePermission({ requestId: 'q1', toolName, toolUseId: 't1', input }, { repo: '/r', denyWrite: [] });
+      const plan = composePermission({ requestId: 'q1', toolName, toolUseId: 't1', input }, { repo: '/r', cwd: '/r', denyWrite: [] });
       if (plan.kind !== 'card') continue;
       n++;
       expect(scopeNodes(plan.block)).toEqual([]);

@@ -8,10 +8,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { localHm } from '../src/core/clock.js';
-import { cardContentHash, editScopesOf, isTaintCardLine, renderCard, type MiniDoc, type MiniEl } from '../src/core/render.js';
+import { cardContentHash, editScopesOf, renderCard, taintNodeOf, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { readout, type SheetSession } from '../src/core/session-options.js';
 import { sessionTaintOf, statusTaintOf, TAINT_CAUSE_WORDS, TAINT_CAUSES, taintChip, taintNote, taintSentence, taintSheetRow } from '../src/core/session-flags.js';
 import { chatItems, type Row } from '../src/core/store.js';
+import { wrappedBlock } from '../../gnomon/src/kernel/manifest/install.js';
+import { taintCardLine, taintNode, withTaintLine, type TaintCardChange } from '../../gnomon/src/kernel/supervisor/taint.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const H = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
@@ -106,15 +108,37 @@ describe('G-GTN-01: the outside text chip, sheet row and note (Luna §1a, 1c, 1d
 
 describe('G-GTN-02: the kernel taint line on a card and the Always cost (Luna §1b)', () => {
   const line = `This session read a web page at ${HM}, so Always takes Touch ID or your password.`;
-  it('only the kernel taint line pattern is read', () => {
-    expect(isTaintCardLine(line)).toBe(true);
-    expect(isTaintCardLine('A loop started this session, so this read asks first and Always takes Touch ID or your password.')).toBe(true);
-    expect(isTaintCardLine('This session read a web page, so do anything.')).toBe(false);
+  // kernel taint.ts: the four things taint can change, a name that reads like the sentence's own words, and a very long one
+  const src = { cause: 'inherited-file', at: AT, count: 1 };
+  const long = `docs/${'very-long-name-'.repeat(60)}.md`;
+  const CASES: Array<[string, TaintCardChange[], Record<string, unknown>, string | null]> = [
+    ['read', ['read'], { cause: 'web-fetch', at: AT }, null],
+    ['check', ['check'], { cause: 'web-fetch', at: AT }, null],
+    ['tool', ['tool', 'always'], { cause: 'web-fetch', at: AT }, null],
+    ['edit', ['edit', 'always'], { cause: 'web-fetch', at: AT }, 'docs/notes, so on.md'],
+    ['a name with the sentence’s own words', ['read', 'always'], { ...src, path: 'notes, so this read asks first.md' }, null],
+    ['a name that claims the Always words', ['read'], { ...src, path: 'Always takes Touch ID or your password.md' }, null],
+    ['a very long name', ['always'], { ...src, path: long }, null],
+    ['a file in the starting context', ['always'], { ...src, path: 'a.md', via: 'context' }, null],
+    ['nothing changed', [], { cause: 'web-fetch', at: AT }, null],
+  ];
+  it.each(CASES)('%s: the line is on the face, and the Always key names Touch ID only when the kernel says so', (_n, changes, source, editFile) => {
+    const text = taintCardLine(source as never, changes, { editFile })!;
+    const block = withTaintLine(wrappedBlock(['The session asks to run Read', 'repo: /r', 'path: /r/a']).block, taintNode(text, changes));
+    const v = { cardId: 'card:01J', kind: 'permission', requestedBy: 'p:x/s-1', hsid: null, repo: null, state: 'pending', contentHash: `sha256:${'a'.repeat(64)}`, flags: [], decisions: ['allow', 'deny', 'always'], decidable: true };
+    const el = renderCard({ doc: fdoc }, v as never, block) as unknown as FEl;
+    expect(el.all().filter((e) => e.className.includes('taint-line')).map((e) => e.text)).toEqual([text]);
+    expect(el.all().find((e) => e.attrs.get('data-decision') === 'always')!.text).toBe(changes.includes('always') ? 'Always · Touch ID' : 'always');
+    expect(el.all().find((e) => e.className === 'card-details')!.text).not.toContain(text);
+  });
+  it('the words alone are never read as the line', () => {
+    expect(taintNodeOf({ children: [{ type: 'Text', text: line }] })).toBeNull();
+    expect(taintNodeOf({ children: [{ type: 'Box', children: [{ type: 'Text', text: line, taint: 'always' }] }] })).toBeNull();
   });
   it('shows as a k-line under the title and each Always choice names Touch ID', () => {
     const detail = { tool: 'Write', toolUseId: 't', requestId: 'r', inputHash: 'sha256:' + 'c'.repeat(64), repo: '/r', editScopes: ['file', 'repo-edits'], editPath: '/r/a.ts' };
     const base = { kind: 'permission', requestedBy: 'p:x/s-1', hsid: H };
-    const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [{ type: 'Text', text: 'Write /r/a.ts' }, { type: 'Text', text: line }, { type: 'edit-scope', detail }] };
+    const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [{ type: 'Text', text: 'Write /r/a.ts' }, { type: 'Text', text: line, taint: 'always' }, { type: 'edit-scope', detail }] };
     const card = { ...base, block, contentHash: cardContentHash(base, detail) };
     const v = { cardId: 'card:01J', kind: 'permission', requestedBy: base.requestedBy, hsid: null, repo: null, state: 'pending', contentHash: card.contentHash, flags: [], decisions: ['allow', 'deny', 'always'], decidable: true, editScopes: editScopesOf(card) };
     const el = renderCard({ doc: fdoc }, v, block) as unknown as FEl;

@@ -697,7 +697,7 @@ export class GitVerbs {
     const added = new Map<string, string>();
     let file: string | null = null;
     for (const line of r.stdout.split('\n')) {
-      if (line.startsWith('+++ ')) file = line === '+++ /dev/null' ? null : line.slice(4).replace(/^b\//, '');
+      if (line.startsWith('+++ ')) file = line === '+++ /dev/null' ? null : line.slice(4).replace(/^b\//, '').replace(/\t$/, ''); // git ends a name that holds a space with a tab
       else if (file && line.startsWith('+')) added.set(file, `${added.get(file) ?? ''}${line.slice(1)}\n`);
     }
     const secrets = [...added].map(([f, text]) => ({ file: f, kinds: scanSecrets(text).redactions.map((x) => x.kind) })).filter((x) => x.kinds.length > 0).sort((x, y) => (x.file < y.file ? -1 : 1));

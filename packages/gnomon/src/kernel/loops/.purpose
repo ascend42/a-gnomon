@@ -374,7 +374,8 @@ components:
       toast, text} (kernel-field template: loop.id, run.id, round,
       failed.node, last.node, last.outcome; unknown fields render ?) and
       hands the toast to the optional GUI port; notify `as: card` raises a
-      loop-choice card (continue/stop are the edge keys; no answer by the TTL
+      loop-choice card (the text fenced under `loop's words:`; continue/stop
+      are the edge keys; no answer by the TTL
       takes `timeout`); call nodes check registry.resolveCall (trusted pin,
       depth ≤ 3) and run the callee as a child run whose meter is chained to
       the caller's (goal → pass, budget → unsure, else fail); model nodes

@@ -76,6 +76,7 @@ import { failSafeRunMode, HSID_PATTERN, RUN_MODES, type AutoWorkOffReason, type 
 import type { KernelLog } from '../log/index.js';
 import type { RuleRow, RuleSource } from '../supervisor/rules.js';
 import { fail, type ApprovalBroker } from './broker.js';
+import { agentText, cardLine, isCleanCardText, nameFlags } from './card-text.js';
 
 /** Stricter first: a lower rank takes more away from the agents. */
 /** 8.2.4:approvals: auto-work ranks above auto-edits (L0 ceiling only, opt-in per repo or session; never the config default). */
@@ -110,12 +111,13 @@ export function ceilingOf(level: StrictnessLevel | null): RunMode {
 /** Luna 8.2.4 §2: the strictness card's line for entering auto-work. */
 /** Mika M6 (card.approvals_824 loosen_auto_work): the loosen-to-auto-work card's lines. */
 export function autoWorkLoosenLines(folder: string | null, session: boolean, from: RunMode): string[] {
-  const name = folder ? path.basename(folder) || folder : null;
+  // a folder name that is not clean single-line text is left out of the title and fenced under the scope line (#card-text)
+  const name = folder && isCleanCardText(folder) ? path.basename(folder) || folder : null;
   return [
     // Mika M6 (re-check): the verb first, the folder last, so a long folder name never cuts "to auto-work"
     name ? `Loosen to auto-work: ${name}` : 'Loosen this folder to auto-work',
     AUTO_WORK_LOOSEN_LINE,
-    `scope: ${session ? 'this session only' : 'every new session in this folder'}${folder ? ` · in ${folder}` : ''}`,
+    ...(folder ? cardLine`scope: ${session ? 'this session only' : 'every new session in this folder'} · in ${agentText('folder', folder)}` : [`scope: ${session ? 'this session only' : 'every new session in this folder'}`]),
     `Allow needs Touch ID; deny or no answer keeps ${from}`,
   ];
 }
@@ -566,7 +568,7 @@ export class RunModeControl {
 
   async #raiseLoosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode, folder: string | null = null): Promise<CardV1> {
     const sc = scope.hsid ? this.#d.sessions.scope(scope.hsid) : null;
-    const where = scope.hsid ? `session ${SHORT(scope.hsid)}${sc ? ` (${sc.cwd})` : ''}` : `repo ${SHORT(scope.repo)}`;
+    const [title, ...folderFence] = scope.hsid && sc ? cardLine`Loosen run mode: session ${SHORT(scope.hsid)} (${agentText('folder', sc.cwd)}) ${from} → ${to}` : [`Loosen run mode: ${scope.hsid ? `session ${SHORT(scope.hsid)}` : `repo ${SHORT(scope.repo)}`} ${from} → ${to}`];
     const what =
       to === 'auto-work'
         ? AUTO_WORK_LOOSEN_LINE
@@ -581,7 +583,8 @@ export class RunModeControl {
       detail: { op: 'mode.loosen', scope: { repo: scope.repo, hsid: scope.hsid }, from, to, connId: asker.connId },
       // Luna 8.2.4 §2, Mika M6: entering auto-work is titled by its folder's NAME (a title ellipsizes at its end, so a
       // full path lost "to auto-work"); the full path is on the scope line, which stays: the two scopes ask different consent
-      lines: to === 'auto-work' ? autoWorkLoosenLines(folder, !!scope.hsid, from) : [`Loosen run mode: ${where} ${from} → ${to}`, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, `Allow needs Touch ID; deny or no answer keeps ${from}`],
+      lines: to === 'auto-work' ? autoWorkLoosenLines(folder, !!scope.hsid, from) : [title!, what, `scope: ${scope.hsid ? `this session only (repo ${SHORT(scope.repo)})` : 'every session of this repo that has no mode of its own'}`, ...folderFence, `Allow needs Touch ID; deny or no answer keeps ${from}`],
+      flags: nameFlags(...(to === 'auto-work' ? [folder ?? ''] : sc ? [sc.cwd] : [])),
       decisions: ['allow', 'deny'],
       timeoutMs: this.#d.timeoutMs ?? LOOSEN_TIMEOUT_MS,
       effect: async (decision, ctx) => {

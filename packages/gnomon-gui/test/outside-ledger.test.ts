@@ -288,7 +288,7 @@ describe('8.2.4 GUI follow-ups: held tails, link notes, re-pin box, asks', () =>
   });
   it('the re-pin face: lead, data rows, the held line outside, the hash in title', async () => {
     const { repinFace } = await import('../src/core/mcp-outside.js');
-    const f = repinFace(['Gnomon left browser out of new sessions.', 'instructions: Use me.', 'navigate: Go to a page.', '… 6 more tools not shown', 'text sha256:ab', 'Allow takes the root key and your presence'], 'browser');
+    const f = repinFace(['Gnomon left browser out of new sessions.', 'instructions: Use me.', 'tool "navigate": Go to a page.', '… 6 more tools not shown', 'text sha256:ab', 'Allow takes the root key and your presence'], 'browser');
     expect(f).toEqual({ lead: ['Gnomon left browser out of new sessions.'], label: 'data · written by browser', rows: [{ k: 'instructions', v: 'Use me.' }, { k: 'navigate', v: 'Go to a page.' }, { k: null, v: '… 6 more tools not shown' }], outside: [], textHash: 'sha256:ab' });
   });
   it('asks covers Paradigm reads and tool-scope Always rules', async () => {

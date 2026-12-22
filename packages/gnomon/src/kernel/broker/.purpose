@@ -115,6 +115,30 @@ components:
     tags: [gnomon, kernel, broker, approvals, presence, td-2026-10-20-086]
     tests:
       - test/standing-grant.test.ts
+  card-text:
+    description: >-
+      #card-text (spec §3.4 "Agent text on a card line") - src/kernel/broker/
+      card-text.ts, pure: how text the kernel did not write goes on a kernel
+      card. cardLine`…${agentText(label, text)}…` is one line when the text is
+      clean single-line text (isCleanCardText); otherwise the line keeps the
+      kernel's words and the text follows as an escaped string (cardString)
+      in a fence (fieldLines). A run of spaces or a space other than U+0020
+      is not clean. nameFlags gives a card the flags of the names it shows
+      (textFlags of each), since the escaped form flags nothing: every caller
+      of agentText that raises a card passes them (test/card-name-flags.test.ts
+      fails a file that does not). ODD_SPACES_FLAGS is the one place that
+      decides what a name whose only fault is its spaces raises: nothing, so
+      auto-edits still passes it. displayLines is the backstop under
+      card.ts blockOf and manifest/install.ts wrappedBlock: split at every
+      line break, each further line marked CARD_CONTINUATION, so no Text node
+      of a kernel card holds a line break. Used by permission.ts, taint.ts (a
+      name that is not clean is left out: that line stays one line, and
+      isPlainCardText tells a file name's hidden characters from odd spaces),
+      repo-hooks.ts, net-run-verb.ts, work-check-verb.ts, run-mode.ts,
+      git/verbs.ts and desk/mcp-server-cards.ts.
+    path: src/kernel/broker/card-text.ts
+    type: module
+    tags: [gnomon, kernel, security, cards]
   approval-broker:
     taint-824-card-kinds: >-
       8.2.4 taint arc (contract move only, TD-2026-12-01-726): classes.ts KIND_DECISIONS

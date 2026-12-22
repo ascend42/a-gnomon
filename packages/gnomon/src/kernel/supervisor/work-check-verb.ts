@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson, type WorkCheckFamily, type WorkCheckReason, type WorkCheckRowFamily } from '@a-company/gnomon-contracts';
 import type { ApprovalBroker } from '../broker/broker.js';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
-import { wrappedBlock } from '../manifest/install.js';
+import { agentText, cardLine, isCleanCardText, nameFlags } from '../broker/card-text.js';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { closureChanges, closureOfRoots, createFileHashCache, type RootsClosure } from '../loops/hash.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
@@ -41,9 +41,9 @@ import { runWorkCheck, workCheckAvailability, workCheckCachePath, WORK_CHECK_PRO
 import type { ChildProcess } from 'node:child_process';
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { PolicyPath } from '../manifest/policy.js';
-import { inputHash } from './permission.js';
+import { inputHash, tooLongToOpen } from './permission.js';
 import { AUTO_WORK_COMMANDS, bashCheckOf, cargoHomesOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
-import { taintCardLine, type SessionTaint } from './taint.js';
+import { blockWithTaint, taintCardLine, type SessionTaint, type TaintCardChange } from './taint.js';
 
 export const WORK_CHECK_TOOL = 'gnomon_check';
 export const AUTO_WORK_CHECK_MODE_REF = 'mode:auto-work:check';
@@ -101,9 +101,9 @@ const hm = (d: Date): string => `${String(d.getHours()).padStart(2, '0')}:${Stri
 /** Luna 4: the Resume card: title, k-line, body (the paths one per line, cut as cutPaths: 3, then `and N more`). */
 const RESUME_LINES = (session: string, paths: readonly string[], at: Date): string[] => [
   `Resume auto-work in ${session}`,
-  `paused ${hm(at)}${paths.length ? ` · ${cutPaths(paths)} changed` : ''}`,
+  `paused ${hm(at)}${paths.length ? ` · ${cutPaths(paths.map((p) => (isCleanCardText(p) ? p : '(file name, shown below)')))} changed` : ''}`,
   'Checks pass with no card again, against these files as they are now:',
-  ...paths.slice(0, 3),
+  ...paths.slice(0, 3).flatMap((p) => cardLine`  file: ${agentText('file name', p)}`),
   ...(paths.length > 3 ? [`and ${paths.length - 3} more`] : []),
 ];
 
@@ -322,7 +322,7 @@ export class WorkCheckVerb {
     const detail = { op: 'auto-work.resume', hsid: s.hsid, paths: [...paths] };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: workCheckBlock(lines, detail), tool: WORK_CHECK_TOOL, toolInput: { op: 'resume' }, decisions: ['allow', 'deny'] as never });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, flags: nameFlags(...paths), block: workCheckBlock(lines, detail), tool: WORK_CHECK_TOOL, toolInput: { op: 'resume' }, decisions: ['allow', 'deny'] as never });
       cardId = c.cardId;
     } catch {
       return;
@@ -531,11 +531,13 @@ export class WorkCheckVerb {
     const b = this.#o.broker;
     if (!b || typeof b.decisionOf !== 'function') return { decision: 'none', cardId: null };
     const shown = v.argv.map((w, i) => (i === 0 ? path.basename(w) : w)).join(' ');
-    const lines = checkCardLines(s, shown, this.#relCwd(s, v.cwd), this.suspended(s.hsid) ? (this.#sessions.get(s.hsid)?.pausedPaths ?? []) : null);
+    const relCwd = this.#relCwd(s, v.cwd);
+    const paused = this.suspended(s.hsid) ? (this.#sessions.get(s.hsid)?.pausedPaths ?? []) : null;
+    const lines = checkCardLines(s, shown, relCwd, paused);
     const detail = { op: 'work.check', family: v.family, argv: [...v.argv], cwd: v.cwd, inputHash: hash };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, block: workCheckBlock(lines, detail), tool: WORK_CHECK_TOOL, toolInput: { argv: [...v.argv], cwd: v.cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, detail, lines, flags: nameFlags(relCwd, ...(paused ?? []).slice(0, 1)), block: workCheckBlock(lines, detail, checkTaint(s)), tool: WORK_CHECK_TOOL, toolInput: { argv: [...v.argv], cwd: v.cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
       cardId = c.cardId;
     } catch {
       return { decision: 'none', cardId: null };
@@ -583,14 +585,20 @@ export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 
   return lines;
 }
 
+/** The check card's taint line and what taint changed on it. D7 (§5.2): under the guard taint no longer changes a check card, so the line drops `check`. */
+function checkTaint(s: Pick<VerbSession, 'mode' | 'taint' | 'netGuard'>): { line: string | null; changes: readonly TaintCardChange[] } {
+  const changes: readonly TaintCardChange[] = s.mode === 'auto-work' && s.netGuard !== 'on' ? ['check'] : [];
+  return { line: s.taint ? taintCardLine(s.taint as SessionTaint, changes) : null, changes };
+}
+
 function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
   const title = `Allow contained check ${shown.slice(0, 400)}`;
-  const kLine = `contained: no network, can't change protected files · in ${relCwd}`;
-  // D7 (§5.2): under the guard taint no longer changes a check card, so the line drops `check`
-  const taint = s.taint ? taintCardLine(s.taint as SessionTaint, s.mode === 'auto-work' && s.netGuard !== 'on' ? ['check'] : []) : null;
-  if (s.taint) return taint ? [title, taint, kLine] : [title, kLine];
-  const why = s.loop ? 'asks because a loop started this session' : paused !== null ? `asks because auto-work is paused${paused[0] ? `: ${paused[0]} changed` : ''}` : s.mode !== 'auto-work' ? `asks because run mode is ${s.mode}` : null;
-  return why ? [title, kLine, why] : [title, kLine];
+  // a name that is not clean text is fenced under all the kernel's lines (#card-text)
+  const [kLine, ...fence] = cardLine`contained: no network, can't change protected files · in ${agentText('folder', relCwd)}` as [string, ...string[]];
+  const taint = checkTaint(s).line;
+  if (s.taint) return taint ? [title, taint, kLine, ...fence] : [title, kLine, ...fence];
+  const why = s.loop ? ['asks because a loop started this session'] : paused !== null ? (paused[0] ? cardLine`asks because auto-work is paused: ${agentText('file name', paused[0])} changed` : ['asks because auto-work is paused']) : s.mode !== 'auto-work' ? [`asks because run mode is ${s.mode}`] : [];
+  return [title, kLine, ...why, ...fence];
 }
 
 /**
@@ -598,8 +606,8 @@ function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGu
  * do), so the GUI keys the face (the k-line, the why in the raised meta, the composed title, the Resume keys) off a
  * contentHash-verified detail.op, never off the words.
  */
-export function workCheckBlock(lines: readonly string[], detail: Record<string, unknown>): Record<string, unknown> {
-  const wb = wrappedBlock(lines).block as { children?: unknown[] };
+export function workCheckBlock(lines: readonly string[], detail: Record<string, unknown>, taint: { line: string | null; changes: readonly TaintCardChange[] } = { line: null, changes: [] }): Record<string, unknown> {
+  const wb = blockWithTaint(lines, taint.line, taint.changes) as { children?: unknown[] };
   return { ...wb, children: [...(wb.children ?? []), { type: 'work-check', detail: structuredClone(detail) }] };
 }
 
@@ -618,10 +626,12 @@ export function gateClassTargets(tool: string, input: Record<string, unknown>, r
   else for (const k of ['file_path', 'notebook_path']) if (typeof input[k] === 'string') words.push(input[k] as string);
   const out: string[] = [];
   for (const w of words) {
-    if (w.length > 4096) continue;
     for (const r of roots) {
-      const abs = path.isAbsolute(w) ? w : path.resolve(r, w);
-      const rel = toPosixRel(real(r), real(abs)) ?? toPosixRel(r, path.resolve(abs));
+      // resolved first (string work only), then measured: a path padded with `./` is a plain path once resolved
+      const abs = path.resolve(r, w);
+      if (tooLongToOpen(abs)) continue;
+      // links are followed from the path as written (a `..` after a link), unless only its padding makes it too long to open
+      const rel = toPosixRel(real(r), real(path.isAbsolute(w) && !tooLongToOpen(w) ? w : abs)) ?? toPosixRel(r, abs);
       if (rel && gateClassPathRule(rel)) {
         out.push(path.join(real(r), ...rel.split('/')));
         break;

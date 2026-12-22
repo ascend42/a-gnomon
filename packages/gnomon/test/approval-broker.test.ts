@@ -126,7 +126,7 @@ describe('#approval-broker cards (§3.4 card:v1)', () => {
     // tag characters stripped; C1 controls (incl. CSI U+009B and its sequence) removed and flagged
     const t = await permission(r.broker, [`ok${String.fromCodePoint(0xe0041, 0xe0042)} ${String.fromCharCode(0x9b)}31m ${String.fromCharCode(0x85)}x`]);
     expect(t.flags).toEqual(['hidden-chars']);
-    expect((t.block as { children: Array<{ text: string }> }).children[0]!.text).toBe('ok  x');
+    expect((t.block as { children: Array<{ text: string }> }).children.map((k) => k.text)).toEqual(['ok  ', '  ↳ x']); // NEL is a line break: what follows is a marked continuation
     expect(JSON.stringify(t.block)).not.toMatch(/[\u{E0000}-\u{E007F}\u0080-\u009F]/u);
     // terminal escapes (OSC 52 clipboard) are removed whole and flagged
     const o = await permission(r.broker, ['\u001b]52;c;ZWNobyBwd25lZA==\u0007safe']);

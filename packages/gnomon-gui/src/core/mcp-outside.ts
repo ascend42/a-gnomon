@@ -7,6 +7,7 @@
  * fresh presence; clearing tightens, so it takes no card. http and sse servers can never be marked; Paradigm is
  * first-party. "local-only" stays raw-only: the GUI says "only reads my machine".
  */
+import { isCleanCardText } from './card-lines.js';
 import { localHm } from './clock.js';
 
 export const MCP_OUTSIDE = Object.freeze({
@@ -83,12 +84,23 @@ export interface RepinRow {
 export const REPIN_PRESENCE = /^(?:Use the new words|Allow) takes the root key\b/;
 /** Mika 824 M4: the re-pin card's presence line, the kernel's own (so it names the key it sits under), or null. */
 export function repinPresence(lines: readonly string[]): string | null {
-  return lines.find((l) => /^Use the new words takes the root key\b/.test(l)) ?? null;
+  const last = lines.at(-1); // the kernel writes it last: no other line is asked
+  return last !== undefined && /^Use the new words takes the root key\b/.test(last) ? last : null;
+}
+
+/** A tool's name from its row's quoted string: as it is when it is clean text, else the escaped string the kernel wrote. */
+function toolName(quoted: string): string {
+  try {
+    const name: unknown = JSON.parse(quoted);
+    return typeof name === 'string' && name !== '' && isCleanCardText(name) ? name : quoted;
+  } catch {
+    return quoted;
+  }
 }
 
 /**
  * Luna §8b: the re-pin card's face from the kernel's lines (kernel #mcp-instructions-pin repinCardLines, title already
- * taken off). The kernel's own words lead; `instructions: …`, each `<tool>: …` and `… N more tools not shown` go in
+ * taken off). The kernel's own words lead; `instructions: …`, each `tool "<name>": …` and `… N more tools not shown` go in
  * the data box (repinBox's label); the "no longer held" line stays outside it, as built; the `text <hash>` line goes
  * to the box's title=; the presence line is the card's own (lt-presence), so it is left out here.
  */
@@ -116,8 +128,8 @@ export function repinFace(lines: readonly string[], name: string): { lead: strin
       continue;
     }
     if (inBox) {
-      const t = /^… \d+ more tools not shown$/.test(l) ? null : /^([^:\s]{1,128}): ([\s\S]*)$/.exec(l);
-      rows.push(t ? { k: t[1]!, v: t[2]! } : { k: null, v: l });
+      const t = /^tool ("(?:[^"\\]|\\.)*"): ([\s\S]*)$/.exec(l);
+      rows.push(t ? { k: toolName(t[1]!), v: t[2]! } : { k: null, v: l });
       continue;
     }
     lead.push(l);

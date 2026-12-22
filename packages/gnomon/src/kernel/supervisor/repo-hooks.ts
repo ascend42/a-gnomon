@@ -36,8 +36,9 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { canonicalJson } from '@a-company/gnomon-contracts';
+import { canonicalJson, type CardFlag } from '@a-company/gnomon-contracts';
 import { COMMAND_UNSAFE } from '../manifest/manifest.js';
+import { agentText, cardLine, nameFlags } from '../broker/card-text.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { realpathLoose } from '../manifest/policy.js';
 
@@ -207,12 +208,12 @@ export const REPO_HOOK_WARNING = 'approving trusts the command and every file it
 export const TOOL_APPROVING_EVENTS: readonly string[] = Object.freeze(['PreToolUse', 'PermissionRequest']);
 export const TOOL_APPROVAL_WARNING = 'This hook can approve tool uses with no card: a PreToolUse or PermissionRequest hook that answers allow runs the tool without asking you (P8-D96).';
 
-export function repoHookCard(set: Extract<RepoHookSet, { status: 'ok' }>, h: RepoHook, root: string, info: readonly string[] = []): { detail: Record<string, unknown>; lines: string[]; block: Record<string, unknown> } {
+export function repoHookCard(set: Extract<RepoHookSet, { status: 'ok' }>, h: RepoHook, root: string, info: readonly string[] = []): { detail: Record<string, unknown>; lines: string[]; block: Record<string, unknown>; flags: CardFlag[] } {
   const i = set.hooks.indexOf(h) + 1;
   const lines = [
     // kernel-composed, before any repo-controlled text: the count cannot be pushed off-screen
     `runs commands: repo hook ${i} of ${set.hooks.length}${set.refused.length ? ` (${set.refused.length} more refused: unsafe or unsupported, never run)` : ''}`,
-    `repo: ${root}`,
+    ...cardLine`repo: ${agentText('repo', root)}`,
     `hooks: ${h.source}: ${h.event}${h.matcher !== null ? ` [${h.matcher}]` : ''}${h.timeout !== null ? ` (timeout ${h.timeout}s)` : ''}: ${h.command}`,
     // Aegis C2 (kernel-written, every card): the pin is the command string, not the code it runs (spec §A.9, T-2026-10-18-027)
     REPO_HOOK_WARNING,
@@ -226,6 +227,7 @@ export function repoHookCard(set: Extract<RepoHookSet, { status: 'ok' }>, h: Rep
     detail: { event: 'repo-hook', repoKey: set.repoKey, setHash: set.setHash, hookId: h.hookId, source: h.source, hookEvent: h.event, matcher: h.matcher, command: h.command, timeout: h.timeout },
     lines,
     block: wrappedBlock(lines).block,
+    flags: nameFlags(root),
   };
 }
 

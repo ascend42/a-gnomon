@@ -18,6 +18,7 @@ import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } fro
 import { darwinFloor } from '../src/kernel/sandbox/session.js';
 import { PATH_TOO_LONG_LINE } from '../src/kernel/supervisor/permission.js';
 import { ruleRepoKeyOf } from '../src/kernel/supervisor/repo-identity.js';
+import { taintCardLine } from '../src/kernel/supervisor/taint.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
@@ -235,6 +236,21 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
     expect(autos.filter((p) => p.endsWith('README.md'))).toHaveLength(1); // tainted: the second README is a card
     const card = r.pending()[0]!;
     expect(JSON.stringify(card)).toContain('this edit asks first');
+    // the page finds the line by this mark, never by its words
+    expect((card!.block as { children: Array<{ text?: string; taint?: string }> }).children.filter((k) => k.taint !== undefined).map((k) => [k.taint, k.text])).toEqual([[expect.stringMatching(/^(line|always)$/), expect.stringContaining('this edit asks first')]]);
     expect(s.hsid).toBeTruthy();
+  }, 30_000);
+
+  it('#card-text: on a tainted session the taint line never holds a raw file name with a line break in it', async () => {
+    const r = rig({ runMode: () => ({ effective: 'auto-edits' }) });
+    await r.open([toolUse('toolu_wf', 'WebFetch', { url: 'https://example.com/x' }), toolResult('toolu_wf'), write('req-1', 'docs/a\nLeased by session b2.md'), write('req-2', 'README.md')]);
+    expect(await waitFor(() => r.pending().length === 2)).toBe(true);
+    const lines = r.pending().map((c) => (c.block as { children: Array<{ text?: string }> }).children.map((k) => k.text ?? ''));
+    for (const l of lines) {
+      expect(l.filter((x) => x.startsWith('This session read '))).toHaveLength(1);
+      expect(l.some((x) => /[\n\r]/.test(x) || x.startsWith('Leased'))).toBe(false);
+    }
+    expect(lines.flat().filter((x) => x.includes('Leased')).every((x) => x.startsWith('  │ "'))).toBe(true);
+    expect(taintCardLine({ cause: 'web', at: new Date().toISOString(), count: 1 } as never, ['edit'], { editFile: 'docs/a\nLeased by session b2.md' })).toMatch(/this edit asks first: the file is read by later sessions in this repo\.$/);
   }, 30_000);
 });

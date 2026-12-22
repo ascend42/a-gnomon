@@ -15,6 +15,7 @@
  * the Shuttle view and /diag. Every string
  * reaches the DOM through core/render.ts as a text node.
  */
+import { textNodeLines } from '../core/card-lines.js';
 import { isCardDecidable, sanitizeDisplayText, VOICE_LIABILITY_ACK_HASH } from '@a-company/gnomon-contracts';
 import { initialTeach, reduceTeach, teachCommit, type TeachEvent, type TeachState } from '../core/send-word-teach.js';
 import { replyModeOf, replyModeRequest, type ReplyMode } from '../core/voice-ladder.js';
@@ -1894,7 +1895,7 @@ function blockLines(block: unknown): string[] {
   const walk = (b: unknown): void => {
     if (!b || typeof b !== 'object') return;
     const o = b as { type?: unknown; text?: unknown; children?: unknown };
-    if (o.type === 'Text' && typeof o.text === 'string') out.push(...o.text.split('\n'));
+    if (o.type === 'Text' && typeof o.text === 'string') out.push(...textNodeLines(o.text));
     if (Array.isArray(o.children)) o.children.forEach(walk);
   };
   walk(block);

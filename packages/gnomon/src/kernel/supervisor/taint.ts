@@ -24,7 +24,9 @@
  * one-off cards, auto-edits and learned-rule matches are unchanged (F6).
  */
 import { taintConsequence, type RunMode, type TaintCause } from '@a-company/gnomon-contracts';
+import { isCleanCardText, isPlainCardText } from '../broker/card-text.js';
 import type { KernelLog } from '../log/kernel-log.js';
+import { wrappedBlock } from '../manifest/install.js';
 
 /** F5: the built-in tools whose results taint a Claude Code session. */
 export const TAINT_TOOLS = Object.freeze(['WebFetch', 'WebSearch'] as const);
@@ -113,8 +115,13 @@ export interface TaintLineSource extends SessionTaint {
   firstAt?: string;
 }
 
+/**
+ * Every name in these sentences (a host, a server, a file's path …) shares a line with the kernel's words, and the taint
+ * line is ONE line: a name that is not clean single-line text (#card-text) is left out and the words for "no name" stand.
+ */
+const named = (t: string | undefined): string | null => (t && isCleanCardText(t) ? t : null);
 /** Luna §0: a host the contract reserves for "no host" reads as none. */
-const realHost = (h: string | undefined): string | null => (h && h !== 'unknown.invalid' ? h : null);
+const realHost = (h: string | undefined): string | null => (h !== 'unknown.invalid' ? named(h) : null);
 
 /**
  * Luna §0 (the one source table, shared with the GUI's TAINT_CAUSE_WORDS): the PHRASE for what came in, used in the
@@ -135,11 +142,11 @@ export function intakePhrase(t: TaintLineSource): string | null {
         case 'pkg-registry': return `package details${from}`;
         default: return `a download${from}`;
       }
-    case 'mcp-outside': return t.server ? `output from the ${t.server} MCP server` : 'output from an MCP server';
-    case 'plugin-skill': return t.skill && t.plugin ? `the ${t.skill} skill from the ${t.plugin} plugin` : 'a skill from a plugin';
+    case 'mcp-outside': return named(t.server) ? `output from the ${t.server} MCP server` : 'output from an MCP server';
+    case 'plugin-skill': return named(t.skill) && named(t.plugin) ? `the ${t.skill} skill from the ${t.plugin} plugin` : 'a skill from a plugin';
     case 'inherited-file':
-      if (t.id) return `an entry written after outside text (${t.id})`;
-      return t.path ? `a file written after outside text (${t.path})` : 'a file written after outside text';
+      if (named(t.id)) return `an entry written after outside text (${t.id})`;
+      return named(t.path) ? `a file written after outside text (${t.path})` : t.path ? `a file written after outside text (its name holds ${isPlainCardText(t.path) ? 'repeated or unusual spaces' : 'control or hidden characters'})` : 'a file written after outside text';
     case 'local-tool-result': return "a tool's output";
     case 'skill-template': return "a skill's text";
     case 'peer-handoff':
@@ -154,7 +161,7 @@ export function intakePhrase(t: TaintLineSource): string | null {
 function keptSentence(t: TaintLineSource): string | null {
   if (t.cause === 'loop-origin') return 'A loop started this session';
   if (t.cause === 'inherited') return 'This session continues one that read outside text';
-  if (t.cause === 'peer-handoff') return `This session took a message from ${t.from ?? 'another agent'}`;
+  if (t.cause === 'peer-handoff') return `This session took a message from ${named(t.from) ?? 'another agent'}`;
   // Luna D9 §9: a marked file in the starting context (via context) was never read by a tool
   if (t.cause === 'inherited-file' && t.via === 'context') return `This session started with ${intakePhrase(t) ?? 'a file written after outside text'}`;
   return null;
@@ -169,7 +176,7 @@ export function taintCauseSentence(t: TaintLineSource): string {
   if (kept) return kept;
   const at = localHmOf(t.at);
   const when = at ? ` at ${at}` : '';
-  const who = t.subagentType ? `This session's ${t.subagentType} subagent` : 'This session';
+  const who = named(t.subagentType) ? `This session's ${t.subagentType} subagent` : 'This session';
   return `${who} read ${intakePhrase(t) ?? 'outside text'}${when}`;
 }
 
@@ -185,7 +192,7 @@ export function taintLineLead(t: TaintLineSource): string {
   const at = localHmOf(t.at);
   const since = first ? ` since ${first}` : '';
   const when = at ? ` at ${at}` : '';
-  const via = t.subagentType ? ` through its ${t.subagentType} subagent` : '';
+  const via = named(t.subagentType) ? ` through its ${t.subagentType} subagent` : '';
   return `This session has read outside text ${t.count} times${since}, most recently ${intakePhrase(t) ?? 'outside text'}${when}${via}`;
 }
 
@@ -196,7 +203,7 @@ const CHANGE_WORDS: Readonly<Record<Exclude<TaintCardChange, 'edit'>, string>> =
 
 /** Aegis 3g: the steering edit's clause (`this edit asks first: <file> is read by later sessions in this repo`). */
 export function steeringEditWords(file: string | null | undefined): string {
-  return file ? `this edit asks first: ${file} is read by later sessions in this repo` : 'this edit asks first: the file is read by later sessions in this repo';
+  return named(file ?? undefined) ? `this edit asks first: ${file} is read by later sessions in this repo` : 'this edit asks first: the file is read by later sessions in this repo';
 }
 
 /**
@@ -230,12 +237,28 @@ export { taintConsequence };
  */
 export function upfrontIntakeLine(t: TaintLineSource, mode: RunMode): string {
   const lead = `Allowing this brings ${intakePhrase(t) ?? 'outside text'} into this session.`;
-  const why = t.cause === 'mcp-outside' && t.server ? ` ${t.server} isn't marked as only reading your machine, so its output counts as outside text.` : '';
+  const why = t.cause === 'mcp-outside' && named(t.server) ? ` ${t.server} isn't marked as only reading your machine, so its output counts as outside text.` : '';
   return `${lead}${why} After that, for the rest of the session, ${taintConsequence(mode)}.`;
 }
 
-/** The card's display block with the taint line as the node right after its title (Luna 1b: under the title). */
-export function withTaintLine<B extends Record<string, unknown>>(block: B, line: string): B {
+/** The card's display block with one kernel line about the session as the node right after its title (Luna 1b: under the title). */
+export function withTaintLine<B extends Record<string, unknown>>(block: B, line: string | TaintNode): B {
   const kids = Array.isArray(block.children) ? (block.children as unknown[]) : [];
-  return { ...block, children: [...kids.slice(0, 1), { type: 'Text', text: line }, ...kids.slice(1)] };
+  return { ...block, children: [...kids.slice(0, 1), typeof line === 'string' ? { type: 'Text', text: line } : line, ...kids.slice(1)] };
+}
+
+/**
+ * The taint line's own node. `taint` is what tells it from any other line (never its words: it can hold a file's name):
+ * 'always' when the line says an Always takes presence, else 'line'.
+ */
+export type TaintNode = { type: 'Text'; text: string; taint: 'line' | 'always' };
+export function taintNode(line: string, changes: readonly TaintCardChange[]): TaintNode {
+  return { type: 'Text', text: line, taint: changes.includes('always') ? 'always' : 'line' };
+}
+/** A wrapped card block whose taint line, the last logical line that is it, is its own marked node. */
+export function blockWithTaint(lines: readonly string[], line: string | null, changes: readonly TaintCardChange[]): Record<string, unknown> {
+  const at = line === null ? -1 : lines.lastIndexOf(line);
+  if (at < 0) return wrappedBlock(lines).block;
+  const kids = (part: readonly string[]): unknown[] => (part.length ? (wrappedBlock(part).block.children as unknown[]) : []);
+  return { ...wrappedBlock([]).block, children: [...kids(lines.slice(0, at)), taintNode(line!, changes), ...kids(lines.slice(at + 1))] };
 }

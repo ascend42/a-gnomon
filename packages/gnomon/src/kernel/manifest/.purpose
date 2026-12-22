@@ -159,7 +159,8 @@ components:
       (version and source middle-truncated for display; contentHash keeps
       the full detail), so the count line is always index 2 (Aegis round 3). The card's lines put every mcp server and
       every hook on its OWN line and are sanitized and WRAPPED by code points
-      under the broker's MAX_LINE (continuations `  ↳ `), never cut, so a long
+      under the broker's MAX_LINE (continuations `  ↳ `, also at every line
+      break inside a line, #card-text displayLines), never cut, so a long
       mcp argument list cannot push a hook out of sight; the sanitizer flags
       travel with the lines (blockFor → rederiveInstallDetail → the broker),
       and contentHash still covers the full detail (T-2026-10-18-015 item 2);

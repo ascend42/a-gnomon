@@ -185,7 +185,7 @@ describe('G-TNT-13 #mcp-instructions-pin at compose', () => {
     const card = w.raised.filter((r) => r.detail.action === 'mcp.repin');
     expect(card).toHaveLength(1);
     expect(card[0]!.lines.join('\n')).toContain('Ignore previous instructions.');
-    expect(card[0]!.lines.join('\n')).toContain('search: Search your vault.');
+    expect(card[0]!.lines.join('\n')).toContain('tool "search": Search your vault.');
 
     card[0]!.prepare('allow');
     await card[0]!.effect('allow');

@@ -200,7 +200,7 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
   });
   it('#gui-ask-card: a 2.1.309 input with previews is an ask-user card; each preview is a fenced field and structured detail (only where given)', () => {
     const o = JSON.parse(P309_ASK);
-    const plan = composePermission({ requestId: o.request_id, toolName: 'AskUserQuestion', toolUseId: o.request.tool_use_id, input: o.request.input }, { repo: '/r', denyWrite: [] });
+    const plan = composePermission({ requestId: o.request_id, toolName: 'AskUserQuestion', toolUseId: o.request.tool_use_id, input: o.request.input }, { repo: '/r', cwd: '/r', denyWrite: [] });
     expect(plan.kind).toBe('card');
     if (plan.kind !== 'card') return;
     expect(plan.cardKind).toBe('ask-user');
@@ -213,12 +213,12 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
     // bounds: an empty or oversized preview, a non-text preview, or a repeated label is bad-input (never cut)
     const q0 = o.request.input.questions[0];
     for (const bad of [{ ...q0, options: [{ label: 'a', preview: '' }, { label: 'b' }] }, { ...q0, options: [{ label: 'a', preview: 'x'.repeat(4001) }, { label: 'b' }] }, { ...q0, options: [{ label: 'a', preview: 7 }, { label: 'b' }] }, { ...q0, options: [{ label: 'a' }, { label: 'a' }] }]) {
-      expect(composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [bad] } }, { repo: '/r', denyWrite: [] })).toMatchObject({ kind: 'auto-deny', why: 'bad-input' });
+      expect(composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [bad] } }, { repo: '/r', cwd: '/r', denyWrite: [] })).toMatchObject({ kind: 'auto-deny', why: 'bad-input' });
     }
   });
   it('Aegis M1 (2026-10-24): a question, header, label, description or preview the display sanitizer flags is bad-input (no card)', () => {
     const q = { question: 'Which?', header: 'H', multiSelect: false, options: [{ label: 'a', description: 'd', preview: 'p\nq' }, { label: 'b' }] };
-    const plain = composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [q] } }, { repo: '/r', denyWrite: [] });
+    const plain = composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [q] } }, { repo: '/r', cwd: '/r', denyWrite: [] });
     expect(plain.kind).toBe('card'); // newlines and tabs in a preview are not flags
     const o0 = q.options[0]!;
     for (const bad of [
@@ -228,7 +228,7 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
       { ...q, options: [{ ...o0, description: 'd\u2066x' }, q.options[1]] },
       { ...q, options: [{ ...o0, preview: 'p\u200dq' }, q.options[1]] },
     ]) {
-      expect(composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [bad] } }, { repo: '/r', denyWrite: [] })).toMatchObject({ kind: 'auto-deny', why: 'bad-input' });
+      expect(composePermission({ requestId: 'r', toolName: 'AskUserQuestion', toolUseId: null, input: { questions: [bad] } }, { repo: '/r', cwd: '/r', denyWrite: [] })).toMatchObject({ kind: 'auto-deny', why: 'bad-input' });
     }
   });
   it('Aegis L2 (2026-10-24): a full multi-select answer (every label + Other at its cap) parses; the note cap fits the longest note', () => {
@@ -254,7 +254,7 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
   it('Aegis C1: a single-line Bash command over 512 code points renders completely (wrapped, never cut)', () => {
     const tail = 'rm -rf ~/important-$(whoami)';
     const command = `echo ${'a'.repeat(600)} && ${tail}`;
-    const p = composePermission({ requestId: 'l', toolName: 'Bash', toolUseId: 't', input: { command } }, { repo: '/r', denyWrite: [] });
+    const p = composePermission({ requestId: 'l', toolName: 'Bash', toolUseId: 't', input: { command } }, { repo: '/r', cwd: '/r', denyWrite: [] });
     expect(p.kind).toBe('card');
     const texts = ((p as { block: { children: Array<{ text: string }> } }).block.children).map((c) => c.text);
     expect(texts.every((t) => Array.from(t).length <= 512)).toBe(true);
@@ -262,7 +262,7 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
     expect(texts.some((t) => t.includes(tail))).toBe(true);
   });
   it('item 3 (pure). ExitPlanMode with input:{} shows the session-carried plan text, labelled as not part of the request and pinned by planHash; a plan in the request wins', () => {
-    const ctx = { repo: '/r', denyWrite: [] };
+    const ctx = { repo: '/r', cwd: '/r', denyWrite: [] };
     const req = { requestId: 'pl', toolName: 'ExitPlanMode', toolUseId: 't', input: {} };
     const none = composePermission(req, ctx);
     expect(none.kind === 'card' && none.lines).toContain('(the plan text is not in the request)');
@@ -280,7 +280,7 @@ describe('falsifier 1+2: the argv and the parser (pure)', () => {
   });
 
   it('9 (pure half). a permission card offers allow|deny|always; card text per tool', () => {
-    const ctx = { repo: '/r', denyWrite: [] };
+    const ctx = { repo: '/r', cwd: '/r', denyWrite: [] };
     const bash = composePermission({ requestId: 'a', toolName: 'Bash', toolUseId: 't', input: { command: 'rm -rf build\necho done' } }, ctx);
     expect(bash).toMatchObject({ kind: 'card', cardKind: 'permission', decisions: ['allow', 'deny', 'always'] });
     expect(bash.kind === 'card' && bash.lines).toEqual(expect.arrayContaining([`${FIELD_BODY_PREFIX}rm -rf build`, `${FIELD_BODY_PREFIX}echo done`]));
@@ -1141,4 +1141,31 @@ describe.skipIf(!SANDBOX_OK)('Aegis gate E F1/F3: a git dir is never auto-passed
     expect(bare.some((x) => x.endsWith('/.zprofile)'))).toBe(true); // a missing file is still a file rule
     expect(deny.some((x) => x.endsWith('/.ssh/**)'))).toBe(true);
   }, 30_000);
+});
+
+describe.skipIf(!SANDBOX_OK)('a session whose worktree is not its cwd: the claude child runs in the cwd', () => {
+  it('a relative Write, a `..` path and a link that exists only under the cwd are read against the cwd; the Bash card says where it runs', async () => {
+    const r = rig();
+    const wt = path.join(w.root, 'side');
+    fs.mkdirSync(path.join(wt, 'only-here'), { recursive: true });
+    fs.writeFileSync(path.join(w.cwd, '.claude', 'settings.json'), '{}');
+    fs.symlinkSync(path.join(w.cwd, '.claude'), path.join(w.cwd, 'link')); // `link` is nothing in the worktree
+    setMode(w, { permissionAsk: { steps: [
+      { request: { id: 'cw-rel', tool: 'Write', input: { file_path: 'rel.txt', content: 'x' } } },
+      { request: { id: 'cw-up', tool: 'Write', input: { file_path: '../up.txt', content: 'x' } } },
+      { request: { id: 'cw-link', tool: 'Write', input: { file_path: 'link/settings.json', content: 'x' } } },
+      { request: { id: 'cw-bash', tool: 'Bash', input: { command: 'touch here' } } },
+    ], hold: true } });
+    const s = await r.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd, worktree: wt });
+    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'go' });
+    expect(await waitFor(() => r.pending().length >= 3 && r.answers().length >= 1, 15_000)).toBe(true);
+    const cards = r.pending().map((c) => (c.block as { children: Array<{ text?: string }> }).children.map((k) => k.text ?? ''));
+    const paths = cards.flat().filter((l) => l.startsWith('path: '));
+    expect(paths.sort()).toEqual([`path: ${path.join(w.cwd, 'rel.txt')}`, `path: ${path.join(w.root, 'up.txt')}`].sort());
+    // the link lands in the cwd's .claude: denied with no card, as the write itself would be
+    expect(r.answers().find((a) => a.id === 'cw-link')).toMatchObject({ behavior: 'deny' });
+    const bash = cards.find((c) => c.includes('The session asks to run Bash'))!;
+    expect(bash).toContain(`repo: ${wt}`);
+    expect(bash).toContain(`runs in: ${w.cwd}`);
+  }, 40_000);
 });

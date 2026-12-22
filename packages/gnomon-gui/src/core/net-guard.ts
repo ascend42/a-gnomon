@@ -19,6 +19,7 @@
  * mark (§0). Never amber. Every time is LOCAL.
  */
 import { cardContentHash } from './card-hash.js';
+import { CARD_CONTINUATION, cardTextLines, isCleanCardText } from './card-lines.js';
 import { localHm } from './clock.js';
 import { rewindLong, rewindNote, type LedgerLine } from './outside.js';
 
@@ -232,10 +233,28 @@ export function networkLines(state: NetGuardState | null, f: GuardFacts, resumed
 export interface NetRunFace {
   command: string;
   kLine: string;
+  /** a folder whose name is not clean text, fenced as the kernel fences it, under the k-line */
+  folder?: string[];
   hosts: string;
   refused: string | null;
 }
 const CLASS_NOUN: Readonly<Record<string, string>> = Object.freeze({ 'gh-read': 'gh read', 'http-client': 'download', 'git-remote': 'git fetch', 'pkg-registry': 'registry' });
+
+/**
+ * The folder as the face names it. One whose name is not clean text is never drawn raw: the kernel fenced it right under
+ * its own line (net-run-verb.ts netRunCardLines), and that fence is shown; when the kernel's shorter form was clean (the
+ * session's own folder is the unclean part), the kernel's form stands.
+ */
+function netRunFolder(cwd: string, lines: readonly string[]): { words: string; fence: string[] } {
+  if (isCleanCardText(cwd)) return { words: cwd, fence: [] };
+  const end = lines.findIndex((l, i) => i > 2 && l === '  └ end of folder');
+  if (lines[2] === 'folder:' && end > 0) return { words: '(folder, shown below)', fence: lines.slice(2, end + 1) };
+  const more = lines.slice(2);
+  const wraps = more.findIndex((l) => !l.startsWith(CARD_CONTINUATION));
+  const line = [lines[1] ?? '', ...more.slice(0, wraps < 0 ? more.length : wraps).map((l) => l.slice(CARD_CONTINUATION.length))].join('');
+  const said = / · in (.+)$/.exec(line)?.[1] ?? '';
+  return { words: said && isCleanCardText(said) ? said : 'a folder whose name can’t be shown here', fence: [] };
+}
 
 /** A card's verified `{type:'net-run', detail}` node as the face (null when the node is missing or malformed). */
 export function netRunFaceOf(card: Record<string, unknown>, relCwd: (cwd: string) => string): NetRunFace | null {
@@ -253,9 +272,11 @@ export function netRunFaceOf(card: Record<string, unknown>, relCwd: (cwd: string
   const hosts = Array.isArray(d.hosts) ? d.hosts.filter((x): x is string => typeof x === 'string' && HOST.test(x)) : [];
   const cls = typeof d.netClass === 'string' ? (CLASS_NOUN[d.netClass] ?? null) : null;
   const refused = Array.isArray(d.refused) ? [...new Set(d.refused.filter((x): x is string => typeof x === 'string' && HOST.test(x)))] : [];
+  const folder = netRunFolder(typeof d.cwd === 'string' ? relCwd(d.cwd) : '.', cardTextLines(block));
   return {
     command: d.command,
-    kLine: `runs outside this session’s no-network sandbox · in ${typeof d.cwd === 'string' ? relCwd(d.cwd) : '.'}`,
+    kLine: `runs outside this session’s no-network sandbox · in ${folder.words}`,
+    ...(folder.fence.length ? { folder: folder.fence } : {}),
     hosts: hosts.length ? `reaches ${hostsCut(hosts, 3)}` : cls ? `reaches the network: ${cls}` : 'Gnomon can’t tell which hosts this reaches',
     refused: refused.length ? `this session tried ${hostsCut(refused, 3)} without network and was refused` : null,
   };

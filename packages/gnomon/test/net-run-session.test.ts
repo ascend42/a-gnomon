@@ -170,17 +170,19 @@ describe.skipIf(!SANDBOX_OK)('#net-run-verb: gnomon_run (G-TNT-49)', () => {
   it('G-TNT-71: operands carrying live marks are named on the card (relative to the cwd); unmarked ones are not', async () => {
     const sha = (t: string): string => `sha256:${createHash('sha256').update(t).digest('hex')}`;
     const r = await rig({
-      markRows: () => [{ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: 'hsid:v1:01J0000000000000000000000A', path: 'tools/build.sh', tool: 'Write', postHash: sha('evil'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) } }] as never,
+      markRows: () => ['tools/build.sh', 'tools/two.sh'].map((file) => ({ kind: 'file.written', at: '2026-12-01T00:00:00.000Z', payload: { hsid: 'hsid:v1:01J0000000000000000000000A', path: file, tool: 'Write', postHash: sha(file === 'tools/two.sh' ? 'evil two' : 'evil'), tainted: true, repo: ruleRepoKeyOf([w.cwd]), root: fs.realpathSync(w.cwd) } })) as never,
       markAnchorBlob: () => null,
     });
     fs.mkdirSync(path.join(w.cwd, 'tools'), { recursive: true });
     fs.writeFileSync(path.join(w.cwd, 'tools', 'build.sh'), 'evil');
+    fs.writeFileSync(path.join(w.cwd, 'tools', 'two.sh'), 'evil two');
     fs.writeFileSync(path.join(w.cwd, 'clean.txt'), 'fine');
-    const s = await r.guarded([call('mcp-run', { command: 'sh tools/build.sh clean.txt --in=tools/build.sh' })]);
+    // the second one is padded past 4096 characters as written: it is measured once resolved
+    const s = await r.guarded([call('mcp-run', { command: `sh tools/build.sh clean.txt --in=tools/build.sh ${'./'.repeat(3000)}tools/two.sh` })]);
     expect(await waitFor(() => r.pending('permission').some((c) => JSON.stringify(c).includes('Run with network')), 10_000)).toBe(true);
     const card = r.pending('permission').find((c) => JSON.stringify(c).includes('Run with network'))!;
     const shown = JSON.stringify(card);
-    expect(shown).toContain('not yet reviewed: tools/build.sh');
+    expect(shown).toContain('not yet reviewed: tools/build.sh and tools/two.sh');
     expect(shown).not.toContain('reviewed: tools/build.sh and clean.txt');
     expect(shown).not.toMatch(/not yet reviewed:[^"]*clean\.txt/);
     await r.approve(card.cardId, 'deny');

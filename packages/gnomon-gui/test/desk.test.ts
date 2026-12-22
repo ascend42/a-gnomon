@@ -303,7 +303,7 @@ describe('S3 the card sheet and the stack pile', () => {
       const t = el.children.filter((c): c is FEl => c instanceof FEl)[1]!;
       const arg = t.children.find((c): c is FEl => c instanceof FEl && c.className === 'card-arg')!;
       const lines = arg.children.filter((c): c is FEl => c instanceof FEl && c.className === 'card-arg-line');
-      expect(lines.map((l) => l.text)).toEqual(['git status ⏎', 'rm -rf ~']);
+      expect(lines.map((l) => l.text)).toEqual(['git status ⏎\n', 'rm -rf ~']) // the break is inside the line's own span: the next line is a block;
       expect(arg.attrs.get('data-lines')).toBe('2');
       expect(arg.text).not.toContain('git status rm');
       expect(arg.text).toContain('\n'); // a real break between the lines (pre-wrap)
@@ -396,7 +396,7 @@ describe('S4 motion', () => {
     expect(el.children.find((c): c is FEl => c instanceof FEl && c.className === 'stamp')!.text).toBe('');
     // ask-user line 1 is the kernel's template; the question text is later lines (supervisor/permission.ts)
     const perm = readFileSync(path.join(ROOT, '../gnomon/src/kernel/supervisor/permission.ts'), 'utf8');
-    expect(perm).toMatch(/const lines = \[`The session asks you \$\{qs\.length === 1 \? 'a question' : `\$\{qs\.length\} questions`\}`, `repo: \$\{ctx\.repo\}`, \.\.\.askLines\(qs\)/);
+    expect(perm).toMatch(/const lines = \[`The session asks you \$\{qs\.length === 1 \? 'a question' : `\$\{qs\.length\} questions`\}`, \.\.\.repoLine, \.\.\.askLines\(qs\)/);
     expect(KERNEL_TITLED_KINDS.has('ask-user')).toBe(true);
   });
   it('a held voice decision: amber edge, a 3 s bar, the seconds and the undo phrase in text (kernel-owned)', () => {

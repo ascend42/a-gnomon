@@ -62,6 +62,7 @@
 import { randomBytes } from 'node:crypto';
 import { mintId, sanitizeDisplayText, type CardV1 } from '@a-company/gnomon-contracts';
 import { LOOP_BUDGET_DEFAULTS, LOOP_CALL_DEPTH_MAX, type CompiledLoop, type CompiledNode, type LoopBudgets } from '../../loops/index.js';
+import { fieldLines } from '../broker/card-text.js';
 import type { RaiseInput } from '../broker/broker.js';
 import { LOOP_CHECK_BACKENDS } from '../sandbox/loop-check.js';
 import { RpcRefusal } from '../socket/rpc.js';
@@ -1118,8 +1119,9 @@ export class LoopRunner {
       await this.#o.broker.raise({
         kind: 'loop-choice', cardId, requestedBy: this.#o.kernelPrincipal, attended: false,
         detail: { loopId: ctx.entry.loopId, scope: ctx.entry.scope, repoKey: ctx.entry.repoKey, repo: ctx.entry.repoRoot, runId: ctx.runId, nodeId: node.id, origin: 'loop', authoredBy: authorLabel(this.#o.registry.authoredBy(ctx.entry)) },
-        // ^loop-origin-clamp: the kernel line names the loop and who authored it (§3.4; step 12: from the request rows)
-        lines: [loopClampLine(ctx.entry.loopId, authorLabel(this.#o.registry.authoredBy(ctx.entry))), `Run ${ctx.runId}`, text, 'Continue lets the loop go on (Touch ID); stop ends this run'],
+        // ^loop-origin-clamp: the kernel line names the loop and who authored it (§3.4; step 12: from the request rows);
+        // the loop file's own text is fenced, so it never starts a card line
+        lines: [loopClampLine(ctx.entry.loopId, authorLabel(this.#o.registry.authoredBy(ctx.entry))), `Run ${ctx.runId}`, ...fieldLines("loop's words", text), 'Continue lets the loop go on (Touch ID); stop ends this run'],
         decisions: choices as RaiseInput['decisions'], timeoutMs: ttl,
         effect: async (decision) => settle(decision),
       });

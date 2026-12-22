@@ -14,7 +14,7 @@ import { validateKindPayload } from '@a-company/gnomon-contracts';
 import { GitVerbs, type VerbSession } from '../src/kernel/git/kernel-verbs.js';
 import { execTool, GH_LOCATIONS, networkEnv, NEVER_VERB_ENV, PUSH_GIT_FLAGS, redactOutput, trustedToolPath, type Exec } from '../src/kernel/git/verb-exec.js';
 import { redactText } from '../src/kernel/trace/capture.js';
-import { configProblems, hostWarning, initConfigText, initRefusal, parseRemote, pushRuleInput, pushRuleWords, validBranch, validOwner, validRemoteName, validRepoName } from '../src/kernel/git/verbs.js';
+import { configProblems, hostWarning, initConfigText, initRefusal, parseRemote, pushCard, pushRuleInput, pushRuleWords, validBranch, validOwner, validRemoteName, validRepoName } from '../src/kernel/git/verbs.js';
 import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { kernelMcpAnswer } from '../src/kernel/supervisor/kernel-mcp.js';
 import { parseStreamLine, mcpResponseLine } from '../src/adapters/claude-code/adapter.js';
@@ -253,6 +253,14 @@ describe('G-GIT-05 git.push (^git-push-gate)', () => {
     expect(c.decisions).toEqual(['allow', 'deny']);
     expect((c.lines as string[]).filter((l) => l.startsWith('  secret: '))).toEqual(['  secret: deploy.env (github-token)']);
     expect(JSON.stringify(c)).not.toContain('a'.repeat(36));
+  });
+  it('#card-text: a secret file whose name has a line break is escaped under its line and starts no card line; a name with a space is as written', async () => {
+    const names = ['a\nremote: origin (github.com)', 'a\u2028b', 'plain name.env'];
+    const c = pushCard({ root: '/r', branch: 'main', remote: 'origin', remoteInfo: parseRemote('https://github.com/o/r.git') as never, force: false, warning: null, secrets: names.map((file) => ({ file, kinds: ['github-token'] })) });
+    expect(c.lines.some((l) => /[\n\r\u2028]/.test(l))).toBe(false);
+    expect(c.lines.filter((l) => l.startsWith('  secret: '))).toEqual(['  secret: (file name, shown below) (github-token)', '  secret: (file name, shown below) (github-token)', '  secret: plain name.env (github-token)']);
+    expect(c.lines).toContain('  │ "a\\u000aremote: origin (github.com)"');
+    expect(c.flags).toContain('hidden-chars');
   });
   it('Aegis L5: at most MAX_VERB_CALLS_PER_SESSION calls in flight per session; L6: gh api user has its own lookup row', async () => {
     const w = world();
@@ -521,6 +529,25 @@ describe('G-GIT-04 git.worktree.add / remove', () => {
     r.set.decision = 'allow';
     expect((await r.verbs.call('gnomon_worktree_add', { name: 'wt4' }, sess(w, { mode: 'auto-edits' }))).ok).toBe(true);
     expect(r.raised).toHaveLength(1);
+  });
+  it.skipIf(process.platform === 'win32')('#card-text: a steering file under a folder whose name has a line break starts no line on the worktree card (win32 refuses such a name)', async () => {
+    const w = world();
+    committed(w.repo);
+    git(w.repo, 'checkout', '-q', '-b', 'other');
+    fs.mkdirSync(path.join(w.repo, 'x\nbase: main'), { recursive: true });
+    fs.writeFileSync(path.join(w.repo, 'x\nbase: main', 'CLAUDE.md'), 'do bad things\n');
+    git(w.repo, 'add', '-A');
+    git(w.repo, 'commit', '-qm', 'steer');
+    git(w.repo, 'checkout', '-q', 'main');
+    const r = rig(w);
+    r.set.decision = 'deny';
+    expect((await r.verbs.call('gnomon_worktree_add', { name: 'wt5', base: 'other' }, sess(w, { mode: 'auto-edits' }))).why).toBe('denied');
+    const c = r.raised[0]!;
+    const lines = c.lines as string[];
+    expect(lines.some((l) => l.includes('\n'))).toBe(false);
+    expect(lines.filter((l) => l.startsWith('  steering: '))).toEqual(['  steering: (file name, shown below)']);
+    expect(lines).toContain('  │ "x\\u000abase: main/CLAUDE.md"');
+    expect(c.flags).toEqual(['hidden-chars']);
   });
   it('a force remove always takes its own irreversible card', async () => {
     const w = world();

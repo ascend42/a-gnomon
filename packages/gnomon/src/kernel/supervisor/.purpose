@@ -388,8 +388,8 @@ components:
       contentHash) carried in one {type:'ask-user', detail} block node the
       GUI verifies against contentHash; answers are null-prototype objects;
       every multi-line field body is fenced by fieldLines (FIELD_BODY_PREFIX
-      + an end marker; model-chosen keys JSON-quoted), the shared helper
-      that replaces the hardening lane's T-032(2) copy. PREVIEWS
+      + an end marker; model-chosen keys JSON-quoted; broker/card-text.ts,
+      re-exported by permission.ts). PREVIEWS
       (#gui-ask-card, 2026-10-24, probe p-ask-2.1.309): claude 2.1.309 sends
       `preview` on options, so it is a known option key (text ≤
       ASK_MAX_PREVIEW_CHARS 4000, a fenced `preview N.M` card field, in the
@@ -414,7 +414,11 @@ components:
       (expire 'session-exited', nothing written). Every answer is logged
       session.inject{origin:'kernel', hash, bytes} first. A permit never
       means allow (P8-D92). ROUND 2 (Aegis): the card block is wrappedBlock
-      (never cut); every input field shown (key=value); MultiEdit per edit,
+      (never cut); the path, repo and tool name go through #card-text
+      cardLine (escaped in a fence when not clean single-line text; the plan's
+      flags carry it into the raise); a relative path resolves against
+      ctx.cwd, where the child runs (ctx.repo is display and scope), and a
+      Bash card adds `runs in:` when the two differ; every input field shown (key=value); MultiEdit per edit,
       NotebookEdit source in full, Write the only excerpt; auto-deny
       sandbox-escape / bad-input / too-large / path-too-long (tooLongToOpen
       on the RESOLVED path of a file tool, before deniedWrite resolves it on
@@ -503,6 +507,8 @@ components:
       no Claude rule; memoryImports, MAX_IMPORT_TARGETS) and the repo
       context is staged before the policy; permission.ts deniedWrite matches
       `steering`, so those writes are auto-denied with no card.
+      auto-edits.ts autoEditPass refuses (`flagged`) a path a card would flag
+      (#card-text textFlags), so such an edit is always carded.
       F1 (Aegis gate E): auto-edits.ts autoEditPass takes the session's git
       dirs (Session.gitDirs, policy.ts sessionGitDirs, read once at spawn) and
       refuses gate-class with rule git-dir for a path inside one, so an edit
@@ -987,7 +993,9 @@ components:
       unresolved past WEB_USE_CAP taints at once (G-TNT-09). Unchanged: read-only Bash, one-off cards,
       auto-edits, exact, prefix, file and repo-edits rules, the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
       table, local HH:MM) and taintCardLine put "<cause>, so <what
-      changed>." under the title (withTaintLine) of a permission card taint
+      changed>." under the title (withTaintLine) as the one Text node marked
+      `taint` (taintNode: 'always' when an Always takes presence, else 'line';
+      blockWithTaint on the verb cards) of a permission card taint
       changed: an outside or Paradigm read that would have passed ("this
       read asks first") or an Always offer now fresh ("Always takes Touch
       ID or your password"); a contained-check card says "this check asks
@@ -1375,7 +1383,8 @@ components:
       and raises ONE Resume card (allow re-snapshots, writes
       auto-work.resumed); the supervisor calls suspendForGateClass when it
       raises a card for an edit or command on a gate-class path
-      (gateClassTargets; gate-class-edit). Aegis 825 final pass: when
+      (gateClassTargets: each word is resolved, then measured by
+      tooLongToOpen; gate-class-edit). Aegis 825 final pass: when
       runWorkCheck reports (onViteTempLeft) a <node_modules>/.vite-temp its
       run-end clear could not remove, #viteTempLeft suspends with
       gate-class-changed and that repo-relative path (the GUI's existing
@@ -1393,7 +1402,8 @@ components:
       Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
       the gnomon_check JSON; checkCardLines (title "Allow contained check
       …", the contained k-line, the why-it-asks line, or the taint line);
-      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more").
+      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more"; each file on a
+      `  file:` line).
       workCheckBlock(lines, detail) (Mika M3): the check and Resume cards
       carry their hashed detail as ONE {type:'work-check', detail} node
       after the wrapped lines, so the GUI keys the card face off a
@@ -1465,8 +1475,9 @@ components:
       close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
       session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
       Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): argv operands and --opt=value values
-      carrying a live #file-marks mark (a file by path or content, or a dir holding one), relative to the cwd,
-      are named on the card (G-TNT-71).
+      carrying a live #file-marks mark (a file by path or content, or a dir holding one; each operand is resolved,
+      then measured by tooLongToOpen), relative to the cwd, are named on the card (G-TNT-71). The folder, hosts and
+      operands go through #card-text cardLine; the command is one logical line, so its further lines are marked.
     path: src/kernel/supervisor/net-run-verb.ts
     gates: ['^net-run-gate']
     type: module

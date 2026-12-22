@@ -52,10 +52,11 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { RpcRefusal } from '../socket/rpc.js';
 import { randomBytes } from 'node:crypto';
-import { MCP_SERVER_ID_PATTERN, TOOL_BROKER_SERVER_PATTERN, TOOL_TRUST_ID_PATTERN } from '@a-company/gnomon-contracts';
+import { type CardFlag, MCP_SERVER_ID_PATTERN, TOOL_BROKER_SERVER_PATTERN, TOOL_TRUST_ID_PATTERN } from '@a-company/gnomon-contracts';
 import { narrow } from '../local/capability-index.js';
 import { serverLabel, type ListedIndex } from '../local/mcp-client.js';
 import { bindingOf, type TrustEntry } from '../local/trust-book.js';
+import { agentText, cardLine, cardString, isCleanCardText, nameFlags } from '../broker/card-text.js';
 import { fieldLines, MAX_CARD_CHARS } from '../supervisor/permission.js';
 import type { LocalMcpServer } from '../local/mcp-client.js';
 import { autoStage, builtAtOf, gitStatusOf, headCommitTimeOf, readParadigmPin, sourceKindOf, stageParadigm, StageRefused, verifyStaged, type ParadigmPin, type VerifyResult } from '../local/paradigm-stage.js';
@@ -149,7 +150,11 @@ export function trustNotice(name: string, reads: readonly string[]): string {
 
 /** #mcp-instructions-pin: at most this many characters of the new text are shown on the re-pin card. */
 export const REPIN_TEXT_SHOWN = 1500;
-/** #mcp-instructions-pin: the re-pin card's words (the new instructions and tool descriptions, cut and said so). */
+/**
+ * #mcp-instructions-pin: the re-pin card's words (the new instructions and tool descriptions, cut and said so). A tool's
+ * row starts `tool "<its name>": `, the name a quoted string (#card-text cardString): the server chose the name, so it
+ * never starts a line, and no row can read as `tool descriptions: …` or as the presence line.
+ */
 export function repinCardLines(name: string, now: string, instructions: string | null, tools: ReadonlyArray<Record<string, unknown>> | null): string[] {
   const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n)}… (${t.length - n} more characters not shown)` : t);
   const lines = [
@@ -169,7 +174,7 @@ export function repinCardLines(name: string, now: string, instructions: string |
       }
       const shown = cut(d, Math.min(300, budget));
       budget -= shown.length;
-      lines.push(`${String(t.name)}: ${shown}`);
+      lines.push(`tool ${cardString(String(t.name))}: ${shown}`);
     }
   }
   lines.push(`text ${now}`, 'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing');
@@ -345,7 +350,11 @@ export interface McpCardFacts {
   autoAllowed?: readonly string[];
 }
 
-const whereWords = (scope: McpScope): string => (scope === 'all' ? 'for all your repos' : `in ${path.basename(scope.repo)}`);
+const whereWords = (scope: McpScope): string => {
+  if (scope === 'all') return 'for all your repos';
+  // a folder whose name is not clean text is fenced on its own line (mcpServerFactLines), never in the title
+  return isCleanCardText(scope.repo) ? `in ${path.basename(scope.repo)}` : 'in the folder below';
+};
 const askedLine = (via: 'settings' | 'terminal', at: number): string => `asked from ${via === 'settings' ? 'Settings' : 'the terminal'} · ${hhmm(at)} · applies to new sessions`;
 
 /** What turns on with one server: where it comes from, what it runs or where it connects, env names, auto-allow rules. Names only, never a value. */
@@ -360,13 +369,19 @@ export function remoteProxyOf(args: readonly string[]): string | null {
   return null;
 }
 
+/** The command as the fact lines name it. */
+const commandOf = (r: McpServerRow): string => `${r.command ?? '?'}${r.args.length ? ` ${r.args.join(' ')}` : ''}`;
+/** The flags of a card that shows mcpServerFactLines: its folder and its command. */
+export function mcpServerFactFlags(r: McpServerRow, scope: McpScope): CardFlag[] {
+  return nameFlags(...(scope !== 'all' ? [scope.repo] : []), ...(r.transport === 'stdio' ? [commandOf(r)] : []));
+}
 export function mcpServerFactLines(r: McpServerRow, f: McpCardFacts): string[] {
   const anyValue = r.envNames.length + r.headerNames.length + r.needs.length > 0;
   return [
     `from ${SOURCE_TEXT[r.source]}${r.plugin ? ` · ${r.plugin.id}${r.plugin.version ? ` ${r.plugin.version}` : ''}${f.pluginRoot ? ` at ${f.pluginRoot}` : ''}` : ''}`,
-    ...(f.scope !== 'all' ? [`folder ${f.scope.repo}`] : []),
+    ...(f.scope !== 'all' ? cardLine`folder ${agentText('folder', f.scope.repo)}` : []),
     ...(r.transport === 'stdio'
-      ? [`runs ${r.command ?? '?'}${r.args.length ? ` ${r.args.join(' ')}` : ''}`, RUNS_IN_TEXT[f.runsIn ?? 'session'].sandbox]
+      ? [...cardLine`runs ${agentText('command', commandOf(r))}`, RUNS_IN_TEXT[f.runsIn ?? 'session'].sandbox]
       : [`connects to ${r.host ?? '?'} (${r.url ?? r.transport}) from the session: tool calls send data there`]),
     ...(r.shell ? [`runs a shell (${r.shell}): Gnomon cannot see what that command line starts`] : []),
     ...(r.fetches ? [`downloads what it runs at every launch (${r.fetches}): what runs can change without a new card`] : []),
@@ -616,6 +631,7 @@ export class McpServers {
     }
     const l = this.#o.listedOf?.(d.id);
     const lines = repinCardLines(d.name, now, l?.instructions ?? null, l?.tools ?? null);
+    const flags = nameFlags(...(l?.tools ?? []).map((t) => t.name).filter((n): n is string => typeof n === 'string'));
     const cardId = mintId('card');
     this.#repinCards.set(d.id, { cardId, now });
     const sameText = (): boolean => this.#o.listedOf?.(d.id)?.textHash === now;
@@ -626,6 +642,7 @@ export class McpServers {
       attended: true,
       detail: { action: 'mcp.repin', id: d.id, name: d.name, server: d.sessionName, textHash: now, rootRows: [] },
       lines,
+      flags,
       block: batchCardBlock(lines).block,
       decisions: ['allow', 'deny'],
       handOnly: true,
@@ -1329,6 +1346,7 @@ export class McpServers {
         attended: true,
         detail,
         lines,
+        flags: [...new Set(want.flatMap((c) => mcpServerFactFlags(c.row, c.scope)))],
         // a batch card's field blocks are wrapped, never cut (one server keeps the card it always had)
         // Aegis L3: the wrapped block on every enable card (one server too), so no line is ever cut
         block: shown.block,

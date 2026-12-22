@@ -564,7 +564,7 @@ export interface LocalToolBrokerOptions {
   hsid: string;
   /** the session principal (the card's requestedBy) */
   principalId: string;
-  /** the session root composePermission shows (worktree, else cwd) */
+  /** the folder composePermission shows, which is where the session's child runs (local-session.ts spawns it in the worktree, else the cwd) */
   repo: string;
   /** a loop session: offered nothing, every call refused */
   loop: boolean;
@@ -959,7 +959,7 @@ export class LocalToolBroker {
     // slice C2': a narrow tool's card names the server's own tool (mcp:<server>/<tool>) and shows the REASSEMBLED call
     // (the op the kernel fixed included): exactly what will run
     const name = brokeredToolName(target, tool.entry ? tool.entry.tool : tool.name);
-    const plan = composePermission({ requestId: req.id, toolName: name, toolUseId: req.toolCallId, input: callArgs }, { repo: o.repo, denyWrite: [] });
+    const plan = composePermission({ requestId: req.id, toolName: name, toolUseId: req.toolCallId, input: callArgs }, { repo: o.repo, cwd: o.repo, denyWrite: [] });
     if (plan.kind !== 'card') return { decision: 'too-large', cardId: null };
     const destructive = cls === 'destructive';
     // Aegis L3 (founder: fresh Touch ID): a server with no live trust has its labels ignored (every tool reads mutate),
@@ -980,7 +980,7 @@ export class LocalToolBroker {
       // the broker's own timeout falls after the deadline, so the kernel's deadline (expired) always wins the race
       // slice C6'a2-1 (TD-2026-10-28-969): EVERY destructive brokered card is irreversible (allow takes fresh presence,
       // never a cached unlock or a standing grant), and its Always is root class (rootRows [], the `permission` table)
-      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass ? { flags: ['irreversible'] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), ...(always && o.tainted?.() === true ? { alwaysFresh: true } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
+      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass || plan.flags.length ? { flags: [...(destructive || unknownClass ? (['irreversible'] as const) : []), ...plan.flags] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), ...(always && o.tainted?.() === true ? { alwaysFresh: true } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
       cardId = c.cardId;
       try {
         ctx.onRaised?.(cardId);

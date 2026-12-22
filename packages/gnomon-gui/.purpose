@@ -55,7 +55,8 @@ components:
       mode key `auto-work · paused ▾`, narrow `‖`, the menu's Resume row that
       approves the kernel's Resume card, pause and resume notes, cutPaths). Only
       kernel-principal rows are read. render.ts reads the kernel taint card line
-      as a second k-line and adds `· Touch ID` to each Always choice. modes.ts:
+      (taintNodeOf: the one Text node the kernel marks, never its words) as a
+      second k-line and adds `· Touch ID` to each Always choice when marked 'always'. modes.ts:
       auto-work in the menu (never in Shift-Tab), T3 in ONE branch
       (Aegis 8.2.4 M5: core/standing.ts grantRequest leaves mode.loosen:auto-work
       out of the default today's-grant bundle; only grantRequest(repo,
@@ -156,7 +157,7 @@ components:
       Display only; the kernel decides. Mika 824: net.refused / session.netguard are never chat rows (M5);
       the long head faces wrap to their own row (M3); the re-pin presence line is the kernel's (M4).
       Mika S16: netRunFaceOf(card) reads the face ONLY from the card's one net-run node whose detail
-      hashes to the card's contentHash (as workCheckOf / gitVerbOf; cardContentHash now lives in the
+      hashes to the card's contentHash; a folder that is not clean text is shown as the kernel's own fence (as workCheckOf / gitVerbOf; cardContentHash now lives in the
       leaf src/core/card-hash.ts, re-exported by render.ts). Mika S8: guardNotesOf says "Restarted
       without network" only for an on row an arming row precedes (a session that started guarded gets
       no on note; the spawn banner says it).
@@ -212,6 +213,30 @@ components:
     type: module
     signals: ['!session.intake', '!taint.choice', '!session.reset', '!rewind.since']
     tags: [gnomon, gui, taint, '8.2.4']
+  gui-card-lines:
+    description: >-
+      #gui-card-lines (spec §3.4 "Agent text on a card line") - src/core/
+      card-lines.ts, pure: the lines of a kernel card's Text nodes for every
+      reader (render.ts kernelTextLines, loops.ts blockTextLines, app.ts
+      blockLines) and, through oneLinePerText, for what is drawn. A line break
+      inside a node starts no card line: the later pieces carry `  ↳ `.
+      render.ts sessionFactLines names where the unreviewed-files line can
+      stand, so a gnomon_run command or a Resume card's file name is never read
+      as one; runsInLine puts a Bash card's `runs in:` line on the face; a kernel
+      line on the face that says a name is below brings the body, with that name's
+      fence, onto the face (renderCard `below`), no line drawn twice; a fenced
+      line carries `card-fence`, and styles.css hangs every wrapped row at column
+      4 with the fence's bar down each of its rows. A pinned card with its body or a
+      session line on its face gets a taller pinned zone and its body scrolls, so
+      its keys are in view when it arrives; of several cards that holds for the
+      first. The more-below cue stands right after the body that scrolls, Run with
+      network's included; permissionTitleOf leaves a path that is not clean
+      text (isCleanCardText) out of the title (`pathBelow`) and the kernel's
+      fenced line shows on the face. Tests: test/card-lines.test.ts,
+      test/card-lines-browser.test.ts (fixtures card-paths, card-names).
+    path: src/core/card-lines.ts
+    type: module
+    tags: [gnomon, gui, security, cards]
   gui-checkpoint-review:
     description: >-
       #gui-checkpoint-review (8.2.4 taint arc C8; Luna 824 §6, A1, A4). src/core/checkpoint-review.ts

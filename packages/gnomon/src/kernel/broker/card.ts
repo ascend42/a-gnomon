@@ -26,6 +26,7 @@
  */
 import { canonicalJson, hex, sanitizeDisplayText, sha256, type CardFlag, type CardV1 } from '@a-company/gnomon-contracts';
 import type { KeyRing, Signer } from '../log/signer.js';
+import { CARD_CONTINUATION, displayLines } from './card-text.js';
 import { validDecisions } from './classes.js';
 
 /** The display cap of one card line, in code points (install.ts wraps security lines under it, so they are never cut). */
@@ -35,21 +36,35 @@ export function sha256Hex(s: string): string {
   return `sha256:${hex(sha256(s))}`;
 }
 
-/** Sanitize one display line (§4.5) with the published contracts sanitizer, then cap its length by code points (never splitting a pair). */
+const capLine = (text: string, max: number): string => {
+  const cps = Array.from(text);
+  return cps.length > max ? `${cps.slice(0, max - 1).join('')}…` : text;
+};
+
+/** Sanitize one text (§4.5) with the published contracts sanitizer, then cap its length by code points (never splitting a pair). A line break stays: a mod block's text may hold one, a kernel card's never does (blockOf). */
 export function sanitizeLine(text: string): { text: string; flags: CardFlag[] } {
   const s = sanitizeDisplayText(String(text));
-  const cps = Array.from(s.text);
-  const out = cps.length > MAX_LINE ? `${cps.slice(0, MAX_LINE - 1).join('')}…` : s.text;
-  return { text: out, flags: s.flags };
+  return { text: capLine(s.text, MAX_LINE), flags: s.flags };
 }
 
-/** A display-block:v1 Box of Text lines, plus the sanitizer's flags. */
+/**
+ * Sanitize one logical card line (§4.5) with the published contracts sanitizer and cap its length by code points (never
+ * splitting a pair). A line break inside it starts a further display line, marked CARD_CONTINUATION: no line of the
+ * result holds a break. The cap is on the whole logical line, so its breaks never add more text to a card.
+ */
+function sanitizeLines(text: string): { lines: string[]; flags: CardFlag[] } {
+  const s = displayLines(text);
+  const [first, ...more] = capLine(s.lines.join('\n'), MAX_LINE).split('\n');
+  return { lines: [first!, ...more.map((l) => `${CARD_CONTINUATION}${capLine(l, MAX_LINE - Array.from(CARD_CONTINUATION).length)}`)], flags: s.flags };
+}
+
+/** A display-block:v1 Box of Text lines (none holds a line break), plus the sanitizer's flags. */
 export function blockOf(lines: readonly string[]): { block: Record<string, unknown>; flags: CardFlag[] } {
   const flags = new Set<CardFlag>();
-  const children = lines.map((l) => {
-    const s = sanitizeLine(l);
+  const children = lines.flatMap((l) => {
+    const s = sanitizeLines(l);
     for (const f of s.flags) flags.add(f);
-    return { type: 'Text', text: s.text };
+    return s.lines.map((text) => ({ type: 'Text', text }));
   });
   return { block: { schemaVersion: 'display-block:v1', type: 'Box', children }, flags: [...flags] };
 }

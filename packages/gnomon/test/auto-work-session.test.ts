@@ -245,6 +245,11 @@ describe('G-AWK-08: suspension on gate-class changes', () => {
     expect(targets).toHaveLength(1);
     expect(gateClassTargets('Bash', { command: 'sed -i s/a/b/ package.json' }, [root])).toHaveLength(1);
     expect(gateClassTargets('Edit', { file_path: path.join(root, 'src', 'a.ts') }, [root])).toHaveLength(0);
+    // measured once resolved: a word padded past the limit still names package.json; one too long to open names nothing
+    const pad = './'.repeat(3000);
+    expect(gateClassTargets('Bash', { command: `sed -i s/a/b/ ${pad}package.json` }, [root])).toEqual([path.join(root, 'package.json')]);
+    expect(gateClassTargets('Edit', { file_path: `${root}/${pad}package.json` }, [root])).toEqual([path.join(root, 'package.json')]);
+    expect(gateClassTargets('Bash', { command: `rm ${'a/'.repeat(3000)}package.json` }, [root])).toEqual([]);
     await r.verb.suspendForGateClass(r.session(root, { mode: 'auto-edits' }), targets);
     expect(r.kinds('auto-work.suspended')).toHaveLength(0);
     await r.verb.suspendForGateClass(r.session(root), targets);

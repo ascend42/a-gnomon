@@ -32,7 +32,8 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { GitVerb } from '@a-company/gnomon-contracts';
+import type { CardFlag, GitVerb } from '@a-company/gnomon-contracts';
+import { agentText, cardLine, isCleanCardText, nameFlags } from '../broker/card-text.js';
 
 /** The kernel's own MCP server name (an SDK server served over the session's stdio control channel). */
 export const KERNEL_MCP_SERVER = 'gnomon';
@@ -399,8 +400,10 @@ export interface VerbCard {
   detail: Record<string, unknown>;
   /** the decisions the card offers */
   decisions: readonly ('allow' | 'deny' | 'always')[];
-  flags: ('claim-mismatch' | 'irreversible')[];
+  /** `hidden-chars` / `bidi`: a name on the card is shown escaped (#card-text textFlags) */
+  flags: CardFlag[];
 }
+
 
 export function pushCard(p: PushPlan): VerbCard {
   const r = p.remoteInfo;
@@ -411,15 +414,15 @@ export function pushCard(p: PushPlan): VerbCard {
     `host: ${r.host}${r.port ? ` port ${r.port}` : ''}`,
     `remote: ${p.remote} → ${r.url} (the push URL git resolves for it: this repo's .git/config under Gnomon's own credential-only global config)`,
     `branch: ${p.branch}${p.sha ? ` at ${p.sha.slice(0, 12)} (this exact commit is pushed to refs/heads/${p.branch})` : ` (refs/heads/${p.branch} → refs/heads/${p.branch})`}`,
-    `repo: ${p.root}`,
-    ...(p.secrets?.length ? [`Warning: the pushed commits add text that looks like a secret (${p.secrets.length} file${p.secrets.length === 1 ? '' : 's'}):`, ...p.secrets.slice(0, 12).map((x) => `  secret: ${x.file} (${x.kinds.join(', ')})`)] : []),
+    ...cardLine`repo: ${agentText('repo', p.root)}`,
+    ...(p.secrets?.length ? [`Warning: the pushed commits add text that looks like a secret (${p.secrets.length} file${p.secrets.length === 1 ? '' : 's'}):`, ...p.secrets.slice(0, 12).flatMap((x) => cardLine`  secret: ${agentText('file name', x.file)} (${x.kinds.join(', ')})`)] : []),
     ...(p.scanIncomplete ? ['Warning: the pushed diff is larger than Gnomon scans for secrets; only its start was scanned.'] : []),
     ...(p.force ? ['Warning: FORCE push: it can overwrite commits on the remote that your branch does not have.', p.lease ? `lease: only if the remote ${p.branch} is still at ${p.lease.slice(0, 12)} (your last fetch); else nothing is pushed` : `lease: only if the remote has no ${p.branch} yet (nothing fetched); else nothing is pushed`] : []),
     `Runs with your own git credentials, outside the session sandbox. Never tags, never a mirror${p.force ? '' : ', never a force push'}.`,
     ...(!p.force && !p.warning && !p.secrets?.length ? [`always: pushes to ${r.slug} from this repo with no card next time (any branch, never a force push).`] : []),
   ];
   const detail = { verb: 'git.push', tool: 'gnomon_git_push', host: r.host, owner: r.owner, repo: r.repo, slug: r.slug, url: r.url, remote: p.remote, branch: p.branch, ...(p.sha ? { sha: p.sha } : {}), force: p.force, root: p.root, ...(p.warning ? { hostWarning: p.warning } : {}), ...(p.force ? { lease: p.lease ?? null } : {}), ...(p.secrets?.length ? { secrets: p.secrets.map((x) => ({ file: x.file, kinds: [...x.kinds] })) } : {}) };
-  const flags: VerbCard['flags'] = [...(p.warning ? (['claim-mismatch'] as const) : []), ...(p.force ? (['irreversible'] as const) : [])];
+  const flags: VerbCard['flags'] = [...(p.warning ? (['claim-mismatch'] as const) : []), ...(p.force ? (['irreversible'] as const) : []), ...nameFlags(p.root, ...(p.secrets ?? []).map((x) => x.file))];
   return { lines, detail, decisions: p.force || p.warning || p.secrets?.length || p.scanIncomplete ? ['allow', 'deny'] : ['allow', 'deny', 'always'], flags };
 }
 
@@ -442,10 +445,10 @@ export function createCard(p: CreatePlan): VerbCard {
     `visibility: ${p.visibility} (${p.visibility === 'public' ? 'anyone can see this repo and its history' : 'only you and people you add can see it'})`,
     `remote: ${p.remote} → ${p.url} (added by Gnomon)`,
     `branch: ${p.branch} (refs/heads/${p.branch} → refs/heads/${p.branch}, tracked)`,
-    `repo: ${p.root}`,
+    ...cardLine`repo: ${agentText('repo', p.root)}`,
     'Runs gh with your own GitHub sign-in and git with your own credentials, outside the session sandbox. Never tags, never a mirror, never a force push.',
   ];
-  return { lines, detail: { verb: 'repo.create', tool: 'gnomon_repo_create', host: p.host, owner: p.owner, repo: p.name, slug, url: p.url, remote: p.remote, branch: p.branch, visibility: p.visibility, root: p.root }, decisions: ['allow', 'deny'], flags: p.visibility === 'public' ? ['irreversible'] : [] };
+  return { lines, detail: { verb: 'repo.create', tool: 'gnomon_repo_create', host: p.host, owner: p.owner, repo: p.name, slug, url: p.url, remote: p.remote, branch: p.branch, visibility: p.visibility, root: p.root }, decisions: ['allow', 'deny'], flags: [...(p.visibility === 'public' ? (['irreversible'] as const) : []), ...nameFlags(p.root)] };
 }
 
 /** Aegis M1: a path that steers Claude Code in a checkout (any case): any `.claude` component, a CLAUDE*.md file, `.mcp.json`. */
@@ -459,29 +462,30 @@ export function worktreeCard(p: { root: string; name: string; dir: string; branc
   const lines = p.remove
     ? [
         `Remove the worktree ${p.name}`,
-        `worktree: ${p.dir}`,
-        `repo: ${p.root}`,
+        ...cardLine`worktree: ${agentText('worktree', p.dir)}`,
+        ...cardLine`repo: ${agentText('repo', p.root)}`,
         ...(p.force ? ['Warning: FORCE remove: uncommitted changes in this worktree are lost.'] : ['Refused by git if the worktree has uncommitted changes. Its branch stays.']),
         'Runs git worktree remove outside the session sandbox.',
       ]
     : [
         `Make a worktree ${p.name} on a new branch ${p.branch}`,
-        `worktree: ${p.dir}`,
+        ...cardLine`worktree: ${agentText('worktree', p.dir)}`,
         `branch: ${p.branch} from ${p.base}`,
-        `repo: ${p.root}`,
-        ...(p.steeringDiff?.length ? [`Warning: ${p.base} checks out ${p.steeringDiff.length} steering file(s) that differ from this checkout (Claude reads them in the worktree):`, ...p.steeringDiff.slice(0, 12).map((f) => `  steering: ${f}`), ...(p.steeringDiff.length > 12 ? [`  … and ${p.steeringDiff.length - 12} more`] : [])] : []),
+        ...cardLine`repo: ${agentText('repo', p.root)}`,
+        ...(p.steeringDiff?.length ? [`Warning: ${p.base} checks out ${p.steeringDiff.length} steering file(s) that differ from this checkout (Claude reads them in the worktree):`, ...p.steeringDiff.slice(0, 12).flatMap((f) => cardLine`  steering: ${agentText('file name', f)}`), ...(p.steeringDiff.length > 12 ? [`  … and ${p.steeringDiff.length - 12} more`] : [])] : []),
         'Runs git worktree add outside the session sandbox (no hooks). The session can edit its files; its CLAUDE.md, .claude, .mcp.json and .git pointer stay as checked out.',
       ];
-  return { lines, detail: { verb: p.remove ? 'git.worktree.remove' : 'git.worktree.add', tool: p.remove ? 'gnomon_worktree_remove' : 'gnomon_worktree_add', root: p.root, name: p.name, dir: p.dir, branch: p.branch, base: p.base, force: p.force, ...(p.steeringDiff?.length ? { steeringDiff: [...p.steeringDiff] } : {}) }, decisions: ['allow', 'deny'], flags: p.force ? ['irreversible'] : [] };
+  return { lines, detail: { verb: p.remove ? 'git.worktree.remove' : 'git.worktree.add', tool: p.remove ? 'gnomon_worktree_remove' : 'gnomon_worktree_add', root: p.root, name: p.name, dir: p.dir, branch: p.branch, base: p.base, force: p.force, ...(p.steeringDiff?.length ? { steeringDiff: [...p.steeringDiff] } : {}) }, decisions: ['allow', 'deny'], flags: [...(p.force ? (['irreversible'] as const) : []), ...nameFlags(p.root, p.dir, ...(p.steeringDiff ?? []))] };
 }
 
 export function initCard(root: string, remnant: boolean): VerbCard {
   const lines = [
-    `Make a git repo in ${root}`,
-    `repo: ${root}`,
+    // the folder is on the repo line, whole: the title names it only when it is clean text
+    isCleanCardText(root) ? `Make a git repo in ${root}` : 'Make a git repo in the folder below',
+    ...cardLine`repo: ${agentText('repo', root)}`,
     `branch: ${INIT_BRANCH}; a minimal config (no hooks, no helpers, no includes) and an empty hooks folder`,
     ...(remnant ? ['An incomplete .git left by a failed git init is removed first (no config, no commits in it).'] : []),
     'Runs git init outside the session sandbox.',
   ];
-  return { lines, detail: { verb: 'git.init', tool: 'gnomon_git_init', root, branch: INIT_BRANCH, remnant }, decisions: ['allow', 'deny'], flags: [] };
+  return { lines, detail: { verb: 'git.init', tool: 'gnomon_git_init', root, branch: INIT_BRANCH, remnant }, decisions: ['allow', 'deny'], flags: nameFlags(root) };
 }

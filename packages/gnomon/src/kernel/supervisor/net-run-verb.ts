@@ -47,13 +47,13 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
 import { redactOutput, type ExecResult } from '../git/verb-exec.js';
 import type { DaemonChildren } from '../lifecycle/children.js';
-import { wrappedBlock } from '../manifest/install.js';
+import { agentList, agentText, cardLine, nameFlags } from '../broker/card-text.js';
 import { execContained, WORK_CHECK_OUTPUT_MAX } from '../sandbox/work-check.js';
 import { GUARD_PROXY_ENV_NAMES } from '../sandbox/session-egress.js';
 import type { ProcSource, SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
 import { makeSpawnMarker, sweepSpawn } from './net-guard.js';
 import { inputHash } from './permission.js';
-import { taintCardLine, type SessionTaint } from './taint.js';
+import { blockWithTaint, taintCardLine, type SessionTaint } from './taint.js';
 import type { NetHit } from './net-class.js';
 
 export const NET_RUN_TOOL = 'gnomon_run';
@@ -134,11 +134,11 @@ export interface NetRunVerbOptions {
 export const REFUSE_RUN_ON_MARKED_OPERANDS = false;
 
 /** Aegis 824 H7: the card line naming operands written after outside text came in (exported for the test). */
-export function netRunMarksLine(marked: readonly string[]): string | null {
-  if (!marked.length) return null;
+export function netRunMarksLine(marked: readonly string[]): string[] {
+  if (!marked.length) return [];
   const shown = marked.slice(0, 8);
   const more = marked.length > shown.length ? ` and ${marked.length - shown.length} more` : '';
-  return `this command may run code written after outside text came in, not yet reviewed: ${andList(shown)}${more}`;
+  return cardLine`this command may run code written after outside text came in, not yet reviewed: ${agentList('file name', shown)}${more}`;
 }
 
 const real = (p: string): string => {
@@ -169,27 +169,26 @@ export function unguardedEnv(env: Readonly<Record<string, string | undefined>>):
 export function netRunCardLines(o: { command: string; relCwd: string; hit: NetHit | null; refused: readonly string[]; taint: SessionTaint | null; marked?: readonly string[] }): string[] {
   const marks = netRunMarksLine(o.marked ?? []);
   const noun = o.hit ? (NET_CLASS_NOUN[o.hit.class] ?? o.hit.class) : null;
-  const reach = o.hit ? (o.hit.host ? `reaches ${o.hit.host}` : `reaches the network: ${noun}`) : "Gnomon can't tell which hosts this reaches";
-  const refused = o.refused.length ? [`this session tried ${andList(o.refused)} without network and was refused`] : [];
+  const reach = o.hit ? (o.hit.host ? cardLine`reaches ${agentText('host', o.hit.host)}` : [`reaches the network: ${noun}`]) : ["Gnomon can't tell which hosts this reaches"];
+  const refused = o.refused.length ? cardLine`this session tried ${agentList('host', o.refused)} without network and was refused` : [];
   const taint = o.taint ? taintCardLine(o.taint, []) : null;
   return [
     'Run with network',
-    `runs outside this session's no-network sandbox · in ${o.relCwd}`,
-    ...o.command.split('\n'),
-    reach,
+    ...cardLine`runs outside this session's no-network sandbox · in ${agentText('folder', o.relCwd)}`,
+    o.command, // one logical line: the block marks each further line of it as a continuation, so none starts a card line
+    ...reach,
     ...refused,
-    ...(marks ? [marks] : []),
+    ...marks,
     ...(taint ? [taint] : []),
   ];
 }
 
 /** Luna W§0: a net class's noun on the card's hosts line. */
 const NET_CLASS_NOUN: Readonly<Record<string, string>> = Object.freeze({ 'gh-read': 'gh read', 'http-client': 'download', 'git-remote': 'git fetch', 'pkg-registry': 'registry' });
-const andList = (xs: readonly string[]): string => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /** The card's display block: the wrapped lines (never cut) plus ONE `{type:'net-run', detail}` node (as gnomon_check). */
-export function netRunBlock(lines: readonly string[], detail: Record<string, unknown>): Record<string, unknown> {
-  const wb = wrappedBlock(lines).block as { children?: unknown[] };
+export function netRunBlock(lines: readonly string[], detail: Record<string, unknown>, taint: string | null = null): Record<string, unknown> {
+  const wb = blockWithTaint(lines, taint, []) as { children?: unknown[] };
   return { ...wb, children: [...(wb.children ?? []), { type: 'net-run', detail: structuredClone(detail) }] };
 }
 
@@ -308,11 +307,12 @@ export class NetRunVerb {
     } catch (err) {
       this.#o.logger?.component('#net-run-verb').warn('marks lookup failed: the card names no marked operands', { err: (err as Error).message.slice(0, 200) });
     }
-    const lines = netRunCardLines({ command, relCwd, hit, refused, taint: (s.taint as SessionTaint | null | undefined) ?? null, marked });
+    const taint = (s.taint as SessionTaint | null | undefined) ?? null;
+    const lines = netRunCardLines({ command, relCwd, hit, refused, taint, marked });
     const detail = { op: 'net.run', command, cwd, hosts: hit?.host ? [hit.host] : [], ...(hit ? { netClass: hit.class } : {}), refused: [...refused], inputHash: h, timeoutMs };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail, lines, block: netRunBlock(lines, detail), tool: NET_RUN_TOOL, toolInput: { command, cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail, lines, flags: nameFlags(relCwd, ...(hit?.host ? [hit.host] : []), ...refused, ...marked), block: netRunBlock(lines, detail, taintCardLine(taint, [])), tool: NET_RUN_TOOL, toolInput: { command, cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
       cardId = c.cardId;
     } catch {
       return this.#refuse(s, h, "Not run: Gnomon couldn't show the human a card.");

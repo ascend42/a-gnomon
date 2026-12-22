@@ -29,8 +29,9 @@
  *     edit of its HEAD or refs would otherwise pass. Such a path is
  *     `gate-class` with rule `git-dir` (a card, never an auto-pass);
  *   - the card the request would raise carries no hidden or bidi characters
- *     (card.ts blockOf flags): such an edit is shown to the human, never
- *     passed unseen.
+ *     (card.ts blockOf flags), and the path holds no control or format
+ *     character (#card-text textFlags; a line break or a tab counts):
+ *     such an edit is shown to the human, never passed unseen.
  * Anything else ⇒ `{ok:false, why}` and the caller raises the card as in `ask`.
  * `path` on a pass is where the write LANDS (the root's realpath + the
  * symlink-free rest), the path `approval.auto` logs.
@@ -61,6 +62,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { blockOf } from '../broker/card.js';
+import { textFlags } from '../broker/card-text.js';
 import { AUTO_EDIT_TOOLS, isHomeOrAbove } from '../broker/run-mode.js';
 import { anchorCommand, classifyReadOnly, shellFlavour } from './shell-readonly.js';
 
@@ -122,7 +124,8 @@ export function autoEditPass(tool: string, input: Record<string, unknown>, roots
       // F1: a git dir of the session roots under any name (the request's own form and where it lands)
       const inGitDir = (p: string): boolean => gitDirs.some((g) => fold(p) === fold(g) || fold(p).startsWith(fold(g.endsWith(path.sep) ? g : g + path.sep)));
       if (inGitDir(abs) || inGitDir(path.join(realRoot, rel))) return { ok: false, why: 'gate-class', rule: 'git-dir' };
-      if (blockOf(cardLines).flags.length > 0) return { ok: false, why: 'flagged' };
+      // the path is asked itself: the card shows an unclean one escaped, and the escaped form flags nothing
+      if (textFlags(raw).length > 0 || blockOf(cardLines).flags.length > 0) return { ok: false, why: 'flagged' };
       return { ok: true, path: path.join(realRoot, rel), root: realRoot };
     }
   }

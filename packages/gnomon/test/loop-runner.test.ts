@@ -287,6 +287,8 @@ describe('#loop-runner: the walk (§2)', () => {
     const p1 = r.runner.start(r.key('ask'), { type: 'manual' }) as { runId: string; done: Promise<any> };
     await new Promise((res) => setTimeout(res, 50));
     const card = r.cards[0]!;
+    // the loop file's own words are fenced: they never start a card line, right above the kernel's
+    expect(card.lines.slice(2)).toEqual(["loop's words:", '  │ go on?', "  └ end of loop's words", 'Continue lets the loop go on (Touch ID); stop ends this run']);
     expect(card).toMatchObject({ kind: 'loop-choice', decisions: ['continue', 'stop'], attended: false, detail: { loopId: 'ask', runId: p1.runId, nodeId: 'q', origin: 'loop' } });
     expect(card.lines.slice(0, 2)).toEqual([`Raised by loop ask (from the loop file)`, `Run ${p1.runId}`]);
     expect(card.detail).toMatchObject({ origin: 'loop', authoredBy: 'file' });
