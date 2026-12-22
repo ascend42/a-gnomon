@@ -251,3 +251,15 @@ file name); one browser test (a card with a hostile path draws no line that star
 5. The darwin tests for case-folding edge characters and the `/System/Volumes/Data` alias; the lane row for an
    unnameable branch.
 6. Gate E to the bar above, then run.
+
+## Added after the defect B reviews (Aegis, 2026-12-22, later)
+
+Defect B and the path hardening found beside it are fixed and approved. Gate E must also cover, with real Claude:
+
+- How Claude Code spells `file_path`: a relative path, `~/<repo>/shared/x`, a path with spaces around it, and one
+  padded with `./` past 4096 characters. For each: the path in the permission request, and the file really written. If
+  Claude expands or trims a path after it asked, the kernel judges a different file from the one written.
+- The same relative path in a session whose worktree is not its cwd. It decides whether the open "card names the
+  wrong file" bug is reachable (`supervisor.ts` passes the worktree to `composePermission`; the child runs in the cwd).
+
+Until then the padded-path tests rest on the fake claude resolving the path as the real one is assumed to.

@@ -1,0 +1,66 @@
+id: L-2026-12-21-ascend-164607-001
+type: agent-session
+timestamp: '2026-12-21T16:46:07.094Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Linked sessions: PR #8 green again, Luna''s revision 4 built, the lease-ending notice and the release hold'
+summary: 'Resumed the linked-sessions arc on feat/linked-sessions (PR #8, draft). The PR''s test job was red on two things left by slice 15: the M1.10 GUI pin literal in web-units.test.ts had not been moved after the bundle was re-embedded, and G-HON-07 read "500ms" in the #gui-room .purpose entry as an unmeasured latency (it is the design constant ENFORCE_ARM_MS; the wording was fixed, the scanner unchanged). Fixed with the alone line''s double space (88b79f59); the test job passed on that push. Luna answered Mika''s D1 to D6 and designed the lease-ending notice as proposed revision 4 of luna-room-ui.md (67ac16c8), then two follow-ups (the pause mark, the narrow sub-line as one paragraph). A builder built Mika''s five findings on the paused voice preset and alone line and Luna''s nine items (62df4311): the derived lease-ending notice (page-composed, no kernel row), the release keys 16px apart with a half-second hold after the lease list changes, the rail-title quote on an unnamed session''s roster row, the hidden row''s reason line, the foot key to the leases, subNarrow under 600px, and the paused face and rung. Mika reviewed both rounds rendered in a real Chrome; her second pass found a held Enter on release released a second lease (R4-1) and a default focus ring on the Leases heading (R4-2), both fixed before the commit, R4-1 proved by one case added to the real-Chrome room test. Mika codified the hung-sheet rule, the paused rung state and a room-leaf component entry in the gnomon design system, all status proposed (94ed6710).'
+symbols_touched:
+  - '#gui-room'
+  - '#gui'
+  - '#voice-ladder'
+  - '#gui-prefs'
+files_modified:
+  - packages/gnomon-gui/src/core/room-panel.ts
+  - packages/gnomon-gui/src/ui/room-panel.ts
+  - packages/gnomon-gui/src/core/voice-ladder.ts
+  - packages/gnomon-gui/src/ui/voice-settings.ts
+  - packages/gnomon-gui/src/ui/app.ts
+  - packages/gnomon-gui/src/preview/fixtures.ts
+  - packages/gnomon-gui/static/styles.css
+  - packages/gnomon-gui/.purpose
+  - packages/gnomon-gui/test/room-panel.test.ts
+  - packages/gnomon-gui/test/room-browser.test.ts
+  - packages/gnomon-gui/test/prefs.test.ts
+  - packages/gnomon/src/kernel/web/gui-bundle.ts
+  - packages/gnomon/test/web-units.test.ts
+  - .paradigm/research/gnomon-coworking/luna-room-ui.md
+  - .atelier/systems/gnomon/DESIGN.md
+  - .atelier/systems/gnomon/design-system.yaml
+learnings:
+  - After a re-embed, the M1.10 pin literal in packages/gnomon/test/web-units.test.ts:243 is the only hand-kept copy of GUI_BUNDLE_HASH; slice 15 moved the bundle and left it, which failed CI. Put 'move the pin literal last' in every GUI builder brief.
+  - G-HON-07 (packages/gnomon/test/honesty.ts) flags any number in ms in a package .purpose or README unless the sentence names a machine and a method or has a bound/config word. Write design constants as words plus the constant's name.
+  - 'A path lease in state enforced was enforced by the human: stateAtGrant grants enforced only to a known shared resource, and request.lease.enforce is served only to a human on a gui or device credential. status.rooms has no enforcedBy field and does not say which device.'
+  - A human-enforced lease cannot be renewed or enforced a second time, so there is no 'enforce again' before it ends; the lease-ending notice says it cannot be extended.
+  - 'A hold on a destructive key after a list change does not stop a held Enter: key repeat outlasts the hold when focus lands on the next row''s same key. Ignore repeated keydowns on those keys.'
+  - Mika's rendered second pass found a real defect (held Enter) that the builder's own renders and all unit tests missed; the builder had listed 'a held Enter on release' as not rendered.
+verification:
+  status: pass
+  details:
+    gnomon_gui_unit: 2488 passed
+    room_browser_real_chrome: 26 passed
+    gnomon_web_units_honesty: 94 passed
+    typecheck: clean
+    atelier_check: 0 fail
+    ci: 'PR #8 test job passed on 67ac16c8; the run on 94ed6710 not yet seen'
+    not_run: the whole gnomon kernel suite locally; ship gate E
+tags:
+  - gnomon
+  - linked-sessions
+  - gui
+  - room
+  - voice
+  - ci
+linked_tasks:
+  - T-2026-12-17-001
+linked_commits:
+  - 88b79f59
+  - 67ac16c8
+  - 62df4311
+  - 94ed6710
+git_context:
+  ref: 94ed6710aeb1f42d69ff78b6ebf09dcee207ed16
+  branch: feat/linked-sessions
+  dirty: true
