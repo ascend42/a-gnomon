@@ -145,6 +145,14 @@ The draw key now reads **may edit** or **may not edit**, because a grant now let
 
 What the founder should look at first: the countermark at the foot and the dashed rule under another hand's words; the dashed edge on your own mark when an agent put it back; "may edit" on the draw key; the undo and dismiss pair in the turn strip, and a notice that stays until you answer it; the cut-out for a removed mark; the strip growing by a row on a short board while a notice stands; the dashed outline when you point at a notice or a hand; and agent-on-agent notices standing until answered.
 
+## Whose words are on a card (proposed, 2026-12-22)
+
+Proposed after ship gate E, where a file name with a line break in it read as a line the kernel wrote. The build is in, and the founder may overrule any part. The entry is `card_lines` under component `card` in `design-system.yaml`.
+
+An approval card is trusted because the kernel wrote it, so position says who is speaking. Only a kernel line starts at the card's edge, or two columns in. Every wrapped row hangs at the fourth column, so a long name can't wrap into something that looks like a new line. A name that isn't clean single-line text is escaped and set in a fence, and the fence's bar runs down every row it takes. If a line on the card's face says a name is shown below, the fence is on the face too, not under closed details.
+
+In the pinned zone a card like this may use more height, and its body scrolls inside it, so the first card's keys are in view when it arrives.
+
 ## What's next
 
 The `migration:` list in `design-system.yaml` (now including the pending batches settings-form, folder-field and key-height) is the work that brings the shipped UI onto this system, batched by zone and component (notices and toasts, chips and small keys, the card voice tag, status colour, field edges, type, spacing, radius, copy). Each batch goes through the UI review on its own. Offer slips and the one-offer-per-reply rule stay open until session `2026-10-20-gnomon-mod-invitations` closes.
