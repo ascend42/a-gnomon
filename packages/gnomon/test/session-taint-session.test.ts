@@ -196,6 +196,7 @@ describe.skipIf(!SANDBOX_OK)('#session-taint: the Claude lane (G-TNT-01..09)', (
     expect(seen.filter((x) => x.tool === 'mcp__paradigm__paradigm_lore').map((x) => x.tainted)).toEqual([false, true, false]);
     const card = r.pending()[0]!;
     expect(JSON.stringify(card.block)).toContain('this tool asks first');
+    expect((card.block as { children: Array<{ text?: string; taint?: string }> }).children.filter((k) => k.taint !== undefined).map((k) => [k.taint, k.text])).toEqual([['always', expect.stringContaining('this tool asks first and Always takes')]]);
   }, 30_000);
 
   it('G-AWK-12 (Aegis 8.2.4 M4): gnomon_check is "permitted" only for a call whose own permission the kernel allowed; a WebFetch result and an unasked call in one chunk reach the verb tainted and unpermitted', async () => {

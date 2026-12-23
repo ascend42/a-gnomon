@@ -80,8 +80,11 @@ components:
       `gnomon dev up --wrapper`. The app spawns `node --disable-sigusr1
       <gnomon.js> up --wrapper` with a clean env; the child writes NDJSON on
       its stdout pipe (up, launch{port, launchToken, kernelPublicKey,
-      bundleHash, expiresAt}, launch-failed, refused{code, reason, message,
-      next}, down) and reads `launch` | `quit` on stdin (EOF = quit). The
+      bundleHash, expiresAt, look?}, launch-failed, refused{code, reason,
+      message, next}, down; look is the optional launch look hint, 'day' |
+      'night', spec §11.2 rule 2, G-PRF-05: written from the two literals
+      only, absent when the device has no day or night theme stored, and an
+      older wrapper ignores it) and reads `launch` | `quit` on stdin (EOF = quit). The
       token is on that pipe only. Child side: src/cli/launch-tty.ts
       (serveWrapperChannel, wrapperChannelProblem, channelRefused,
       WRAPPER_LAUNCH_CAP 8/min with one mint in flight, stopping re-checked
@@ -312,6 +315,32 @@ components:
     tests:
       - test/always-rules.test.ts
     oracles: [G-BRK-05]
+  room-cli:
+    description: >-
+      #room-cli `gnomon room ls [--json] [--home <abs>]`
+      (src/cli/room-cli.ts; spec §3.10 "CLI", 8.3:linked-sessions slice 12).
+      Read-only. Finds the room from the working directory's repository id
+      (kernel/room/identity.ts), connects to the RUNNING daemon as the
+      home's human device the way `gnomon rules revoke` does (the hello's
+      key id pinned from the home), offers the hello feature rooms and reads
+      status.rooms. Kernel lines (room, lanes, participants with state,
+      leases with holder, target, advisory or enforced, stale, time left)
+      name agent-influenced text by a ref; the text is printed below the
+      fixed sentence ROOM_CLI_SENTENCE, escaped by displayPath (the
+      folder-hint rule). A tainted participant's line says tainted; a
+      tainted writer's status and a tainted holder's lease note print as
+      sha256 and a byte count. --json prints the entry after
+      validateStatusRooms, or null, with DEL, C1, format and line-separator
+      characters written as \uXXXX (terminalJson). Exit 0 printed or no room (one plain line), 1 refused (no
+      daemon, no human device, unpinned server, no rooms feature, an entry
+      that fails the check), 64 usage. Registered in gnomon.ts as the verb
+      `room`; listed in GNOMON_HELP.
+    path: src/cli/room-cli.ts
+    type: module
+    tags: [gnomon, cli, linked-sessions, repo-room, paradigm-8]
+    tests:
+      - test/room-cli.test.ts
+    oracles: [G-ROOM-09]
   mode-cli:
     description: >-
       #mode-cli `gnomon mode [manual|ask|auto-edits] [--session <hsid>]

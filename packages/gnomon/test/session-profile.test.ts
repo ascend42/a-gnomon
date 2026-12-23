@@ -10,8 +10,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sessionProfileSbpl, extraGitDenies, DARWIN_LAUNCHERS, SbplError } from '../src/platform/darwin/session-sbpl.js';
+import { sessionProfileSbpl, extraGitDenies, policyPathSbpl, DARWIN_LAUNCHERS, SbplError } from '../src/platform/darwin/session-sbpl.js';
 import { sessionLaunchPlan, sessionSandboxFidelity } from '../src/kernel/sandbox/session.js';
+import { win32SessionAcls } from '../src/platform/win32/session-sandbox.js';
 import { binaryDenies, ensureTranscriptDir } from '../src/kernel/supervisor/supervisor.js';
 import { ensureTranscriptScope } from '../src/kernel/supervisor/transcript-dir.js';
 import { PERSISTENCE_PATHS, realpathLoose, buildSessionPolicy, claudePermissions, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
@@ -107,6 +108,70 @@ describe('G-SBX-08 (text) the generated session profile', () => {
   });
 });
 
+describe('G-MIR-01 (Aegis gate E, defect A): the `entry` match kind is the profile\'s literal; the profile did not move', () => {
+  const lastWriteRule = (sb: string, needle: string): { i: number; verb: string } => {
+    const lines = sb.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) if (/^\((allow|deny) file-write\* /.test(lines[i]!) && lines[i]!.includes(needle)) return { i, verb: lines[i]!.slice(1, lines[i]!.indexOf(' ')) };
+    return { i: -1, verb: '' };
+  };
+  it('an entry renders as (literal "<path>"), byte for byte what a literal on the same path renders', () => {
+    const p = '/private/tmp/gnomon-entry/some dir';
+    expect(policyPathSbpl({ path: p, match: 'entry', class: 'git' })).toBe(`(literal "${p}")`);
+    expect(policyPathSbpl({ path: p, match: 'entry', class: 'git' })).toBe(policyPathSbpl({ path: p, match: 'literal', class: 'git' }));
+    expect(() => policyPathSbpl({ path: '/tmp/a"b', match: 'entry', class: 'git' })).toThrow(SbplError);
+  });
+  it('F4: the win32 plan says what it leaves open for dotgit-any, worktree-guard and worktree-gitdir (never "existing .claude dirs only"), and an unknown kind is refused, not rendered as a literal', () => {
+    w = sessionWorld();
+    const policy = buildSessionPolicy({ home: w.home, cwd: w.cwd, userClaudeDir: path.join(w.userHome, '.claude'), userHome: w.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, kernelWorktrees: true, memorySubtree: w.cwd });
+    const { partial } = win32SessionAcls({ policy, roots: [w.cwd], tempDir: path.join(w.root, 't', 's'), sessionSid: 'S-1-9-4174-2026-1022-7' });
+    for (const kind of ['dotgit-any', 'worktree-guard', 'worktree-gitdir']) {
+      const lines = partial.filter((x) => x.startsWith(`write deny ${kind} `));
+      expect(lines.length, kind).toBeGreaterThan(0);
+      for (const l of lines) {
+        expect(l).toContain('NOT enforced on win32');
+        expect(l).not.toContain('existing .claude dirs only');
+      }
+    }
+    expect(partial.some((x) => x.startsWith('write deny steering ') && x.endsWith('existing .claude dirs only'))).toBe(true);
+    expect(() => policyPathSbpl({ path: '/private/tmp/x', match: 'whole-tree' as never, class: 'git' })).toThrow(SbplError);
+  });
+  it('the whole profile of a policy with kernel worktrees, a second root, the scoped carves and a mod write root is the text the same policy gives with every entry written as the literal it was', () => {
+    w = sessionWorld();
+    const wt = path.join(w.root, 'second-root');
+    const vault = path.join(w.root, 'vault');
+    for (const d of [path.join(wt, '.git'), path.join(vault, '.git'), path.join(w.cwd, 'docs')]) fs.mkdirSync(d, { recursive: true });
+    const claudeDir = path.join(w.userHome, '.claude');
+    const uuid = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
+    ensureTranscriptScope(claudeDir, uuid, [w.cwd]);
+    const inp: SessionPolicyInput = {
+      home: w.home, cwd: w.cwd, worktree: wt, userClaudeDir: claudeDir, userHome: w.userHome, managedSettingsPaths: [], linkedFolders: [w.linked], endpointPort: 4321, kernelWorktrees: true,
+      claudeTranscripts: true, claudeTranscriptScope: { uuid, cwds: [w.cwd] }, claudeSessionEnv: uuid, claudeTasks: uuid, memoryDirs: [w.cwd], memorySubtree: w.cwd, memoryImports: [path.join(w.cwd, 'docs')],
+      homeReadable: [{ path: path.join(w.home, 'sessions', 'abc'), match: 'subpath' }], modWriteRoots: [vault],
+    };
+    const policy = buildSessionPolicy(inp);
+    const x = { uid: 501, tmpdir: w.root, home: w.userHome, roots: [w.cwd, wt] };
+    const lists = ['denyRead', 'allowRead', 'allowReadMetadata', 'denyReadAlways', 'denyWrite', 'allowWrite', 'denyWriteAlways', 'writeAllow'] as const;
+    const asLiterals = { ...policy };
+    let entries = 0;
+    for (const k of lists) {
+      (asLiterals as Record<string, unknown>)[k] = (policy[k] ?? []).map((d) => {
+        if (d.match !== 'entry') return d;
+        entries++;
+        return { ...d, match: 'literal' as const };
+      });
+    }
+    expect(entries).toBeGreaterThan(12);
+    const sb = sessionProfileSbpl(policy, x);
+    expect(sb).toBe(sessionProfileSbpl(asLiterals, x));
+    // the directory entries are in the text as literals, after the write allow (last match wins)
+    for (const d of [path.join(w.cwd, '.git'), path.join(w.cwd, '.gnomon'), path.join(w.cwd, '.gnomon', 'worktrees'), path.join(w.cwd, '.git', 'worktrees'), path.join(wt, '.git'), vault, path.join(vault, '.git'), path.join(w.cwd, 'docs')]) {
+      expect(lastWriteRule(sb, `(literal "${d}")`).verb, d).toBe('deny');
+    }
+    // and no directory entry became a subpath deny of its content
+    for (const d of [path.join(w.cwd, '.gnomon'), path.join(w.cwd, '.gnomon', 'worktrees'), vault]) expect(lastWriteRule(sb, `(subpath "${d}")`).verb, d).not.toBe('deny');
+  });
+});
+
 describe('TD-2026-10-19-814 item 1: ~/.claude/projects (Claude Code transcripts) is carved back out of the ~/.claude write deny (probe p-resume, darwin)', () => {
   const claudeDir = (x: SessionWorld) => path.join(x.userHome, '.claude');
   const projects = (x: SessionWorld) => path.join(x.userHome, '.claude', 'projects');
@@ -174,7 +239,7 @@ describe('TD-2026-10-19-814 item 1: ~/.claude/projects (Claude Code transcripts)
     w = sessionWorld();
     const inner = path.join(projects(w), 'enc', 'pinned');
     const p = worldPolicy(w, null, [{ path: inner, match: 'literal', class: 'binary' }], [], { claudeTranscripts: true });
-    expect(p.denyWriteAlways).toEqual([{ path: projects(w), match: 'literal', class: 'transcripts' }, { path: inner, match: 'literal', class: 'binary' }]);
+    expect(p.denyWriteAlways).toEqual([{ path: projects(w), match: 'entry', class: 'transcripts' }, { path: inner, match: 'literal', class: 'binary' }]);
     const sb = sessionProfileSbpl(p, extras(w));
     expect(lastWriteRule(sb, `(literal "${inner}")`).verb).toBe('deny');
     expect(lastWriteRule(sb, `(literal "${inner}")`).i).toBeGreaterThan(lastWriteRule(sb, `(subpath "${projects(w)}")`).i);
@@ -182,13 +247,13 @@ describe('TD-2026-10-19-814 item 1: ~/.claude/projects (Claude Code transcripts)
   it('Aegis M1: the projects dir itself is literal-denied AFTER the allow (no remove, rename or swap); its children still fall to the allow', () => {
     w = sessionWorld();
     const p = worldPolicy(w, null, [], [], { claudeTranscripts: true });
-    expect(p.denyWriteAlways).toContainEqual({ path: projects(w), match: 'literal', class: 'transcripts' });
+    expect(p.denyWriteAlways).toContainEqual({ path: projects(w), match: 'entry', class: 'transcripts' });
     const sb = sessionProfileSbpl(p, extras(w));
     const lit = lastWriteRule(sb, `(literal "${projects(w)}")`);
     expect(lit.verb).toBe('deny');
     expect(lit.i).toBeGreaterThan(lastWriteRule(sb, `(subpath "${projects(w)}")`).i);
     // never a subpath or prefix re-deny of the carve-back: that would close the transcripts again
-    expect(p.denyWriteAlways.filter((d) => d.path === projects(w) && d.match !== 'literal')).toEqual([]);
+    expect(p.denyWriteAlways.filter((d) => d.path === projects(w) && d.match !== 'entry')).toEqual([]);
   });
   it('Aegis L3: a steering regex whose root holds the carve-back is re-denied AFTER the allow, re-rooted at projects (the original would re-close ~/.claude itself)', () => {
     w = sessionWorld();
@@ -267,7 +332,7 @@ describe('T-2026-10-21-013 (data) the transcript carve is scoped to the session\
       { path: path.join(e, OWN), match: 'subpath', class: 'transcripts' },
       { path: path.join(e, 'memory'), match: 'subpath', class: 'transcripts' },
     ]);
-    for (const d of [projects(w), e, path.join(e, OWN), path.join(e, 'memory')]) expect(p.denyWriteAlways).toContainEqual({ path: d, match: 'literal', class: 'transcripts' });
+    for (const d of [projects(w), e, path.join(e, OWN), path.join(e, 'memory')]) expect(p.denyWriteAlways).toContainEqual({ path: d, match: 'entry', class: 'transcripts' });
     expect(p.denyWriteAlways.some((d) => d.path === path.join(e, `${OWN}.jsonl`))).toBe(false);
     const sb = sessionProfileSbpl(p, extras(w));
     expect(sb).toContain(`(allow file-write* (literal "${path.join(e, `${OWN}.jsonl`)}") (subpath "${path.join(e, OWN)}") (subpath "${path.join(e, 'memory')}"))`);
@@ -342,7 +407,7 @@ describe('T-2026-10-18-010 the Gnomon home is read-denied; only the session\'s o
     expect(p.allowRead.map((a) => `${a.match}:${a.path}`).sort()).toEqual([`literal:${path.join(w.home, 'bin', 'claude-abc')}`, `subpath:${own(w)}`].sort());
     // metadata (realpath's lstat) on the literal ancestors only: never a subpath, never data
     expect(p.allowReadMetadata.map((a) => a.path).sort()).toEqual([w.home, path.join(w.home, 'bin'), path.join(w.home, 'sessions')].sort());
-    expect(p.allowReadMetadata.every((a) => a.match === 'literal')).toBe(true);
+    expect(p.allowReadMetadata.every((a) => a.match === 'entry')).toBe(true);
   });
   it('profile text: deny home → allow own → metadata → re-deny keys + kernel log, in that order (SBPL: last match wins)', () => {
     w = sessionWorld();

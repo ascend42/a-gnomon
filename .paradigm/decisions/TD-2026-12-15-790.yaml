@@ -1,0 +1,42 @@
+id: TD-2026-12-15-790
+timestamp: '2026-12-15T02:34:53.725Z'
+title: 'Linked sessions (#repo-room): the ten phase 1 rulings'
+decision: >-
+  N1: turn Claude Code's built-in cross-session messaging off in every kernel-spawned session (after a probe). N2: the
+  room is the only channel between sessions inside Gnomon. R2: rooms and leases are kernel-owned. R1: the word is lease.
+  R4: clientApiId moves once per phase. R6: a second session starts in the SAME checkout; whether a worktree is spawned
+  is settled by speaking with the agent (no preselected worktree offer at launch). R7: sessions see each other's
+  footprints; loop sessions show lane and state only; hidden or sensitive sessions show lane and leases only. R8: a root
+  or depth-1 lease is advisory until the founder confirms it in the room panel; no new card. Q5: an edit into another
+  session's footprint gets a card line and a room notice only, never stops auto-pass. R12: all room logic in
+  kernel/room/, one supervisor call site each for open, exit, drain, resume, with an impact check before the build.
+rationale: >-
+  Founder rulings by decision dialog on 2026-12-15 after Arky's re-check and Aegis's design review
+  (.paradigm/research/gnomon-coworking/rulings-2026-12-15.md). Nine follow the recommendation; R6 differs: the founder
+  wants the shared checkout as the default and the worktree decision made in conversation with the agent, which moves
+  collision avoidance onto leases and footprints rather than lanes by default.
+participants:
+  - id: ascend
+    role: human
+    stance: supported
+  - id: arky
+    role: agent
+    stance: proposed
+  - id: aegis
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: 'R6: preselect a worktree for the second session'
+    rejected_because: 'Founder ruling: same checkout by default; the agent settles a worktree in conversation.'
+  - option: 'N1: hold built-in messages for approval'
+    rejected_because: A held queue is not in the kernel log (Aegis).
+symbols_affected:
+  - '#gnomon'
+  - '#supervisor'
+  - '#kernel-mcp'
+status: active
+tags:
+  - repo-room
+  - linked-sessions
+  - cross-session
+  - security

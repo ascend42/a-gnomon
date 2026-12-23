@@ -172,6 +172,25 @@ describe.skipIf(!floor.ok)('verdicts, evidence and cleanup through a real check 
     expect(r.evidence.redactions.map((x) => x.kind).sort()).toEqual(['aws-access-key', 'generic-secret']);
   }, 30_000);
 
+  it('a check that prints text the rule regexes backtrack on: the evidence is scanned and the event loop keeps answering (T-2026-12-23-006)', async () => {
+    const p = script('hostile.mjs', "process.stdout.write('token.'.repeat(50000)); process.stderr.write('-eyJ'.repeat(70000) + ' ghp_' + 'a1B2'.repeat(9));");
+    let gap = 0;
+    let last = performance.now();
+    let on = true;
+    const tick = (): void => {
+      gap = Math.max(gap, performance.now() - last);
+      last = performance.now();
+      if (on) setImmediate(tick);
+    };
+    tick();
+    const r = await runCheck(base({ runId: 'hostile', node: { id: 't', run: ['./hostile.mjs'], pass: { exit: 0 }, timeoutSec: 30 }, argv0: pinFile(p) }));
+    on = false;
+    expect(r).toMatchObject({ verdict: 'pass' });
+    expect(r.evidence.stdoutTail.length).toBeGreaterThan(60_000);
+    expect(r.evidence.redactions).toEqual([{ kind: 'github-token', count: 1 }]);
+    expect(gap).toBeLessThan(2000); // with the regexes: minutes. The rest of a check (git, the copy) is synchronous
+  }, 60_000);
+
   it('a timeout is error; the whole process group (a spawned grandchild included) is gone; the copy is kept for debugging', async () => {
     const p = script('hang.mjs', "import { spawn } from 'node:child_process'; const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' }); console.log('pgid', process.pid, c.pid); setInterval(() => {}, 1000);");
     const r = await runCheck(base({ runId: 'hang', node: { id: 'h', run: ['./hang.mjs'], pass: { exit: 0 }, timeoutSec: 6 }, argv0: pinFile(p) }));

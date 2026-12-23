@@ -119,7 +119,7 @@ describe('voice: a voice connection is never offered attach controls', () => {
   it('voice attaches from the header pill menu only (fidelity 2: no rail row), and setVoice refuses without canAttach', () => {
     const app = readFileSync(path.join(ROOT, 'src', 'ui', 'app.ts'), 'utf8');
     expect(app).not.toMatch(/voiceRowEl|data-voice-row/);
-    expect(app).toMatch(/ladderEntries\(\{ \.\.\.readiness\(\), rung: rungOf\(v, voicePreset\), hotkey: v\.hotkey, attachable: canAttach\(status\)/);
+    expect(app).toMatch(/ladderEntries\(\{ \.\.\.readiness\(\), rung: shown\.rung, paused: shown\.paused, hotkey: v\.hotkey, attachable: canAttach\(status\)/);
     expect(app).toMatch(/if \(!canAttach\(status\)\) return notice\('only a human connection attaches voice', 'fail', \{ source: 'voice' \}\);/);
   });
 });
@@ -263,7 +263,7 @@ describe('voice: palette, blocks and page wiring', () => {
     expect(html).toContain('id="voice-meter"');
   });
   it('a choice is sent only on a trusted gesture; an ambient presence card is approved allow in the same gesture', () => {
-    expect(app).toMatch(/async function setVoice\(to: VoiceState, hsid: string \| null, trusted: boolean, send: 'word' \| 'pieces' \| null = attachSend\(voicePreset\)\): Promise<void> \{\s*if \(!trusted\) return;/);
+    expect(app).toMatch(/async function setVoice\(to: VoiceState, hsid: string \| null, trusted: boolean, send: 'word' \| 'pieces' \| null = attachSend\(actingVoicePreset\(\)\)\): Promise<void> \{\s*if \(!trusted\) return;/);
     expect(app).toMatch(/client\.call<Record<string, unknown>>\('log\.append', req\);\s*if \(r\.pending === true && typeof r\.cardId === 'string'\) \{[\s\S]{0,200}if \(!isVoiceWidenCard\(store\.cards\.get\(r\.cardId\), hsid\)\) \{\s*focusCard\(r\.cardId, 'voice card'\);[\s\S]{0,260}return;[\s\S]{0,400}client\.call\('approve', \{ cardId: r\.cardId, decision: 'allow' \}\)/);
     expect(app).toContain('voicePresenceDone = false; // ambient\'s Touch ID is once per GUI login');
     // an undecided widen card (strictness, detail.op voice.widen) is focused in the stack

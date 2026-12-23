@@ -1,0 +1,66 @@
+version: "2.0"
+name: gnomon-kernel-config
+description: >-
+  Kernel-held configuration that belongs to a device, not to a session:
+  prefs.ts holds the per-device presentation preferences (#config-prefs).
+context:
+  - >-
+    New folder (8.3:linked-sessions slice 5). No kernel folder owned
+    configuration before it; path: values stay relative to packages/gnomon,
+    the package root.
+  - >-
+    Preferences are display state, never a capability. The kernel never reads
+    this fold to decide anything; test/config-prefs-fence.test.ts holds that.
+    A consent record (the voice liability acknowledgement) is not a
+    preference and lives in src/kernel/voice/liability-ack.ts.
+components:
+  config-prefs:
+    description: >-
+      #config-prefs (spec §11.3 "Preferences", T-2026-12-15-003; reservation
+      8.3:linked-sessions; G-PRF-02, G-PRF-03), the kernel side. The page's
+      origin changes at every kernel start (a new web port), so localStorage
+      does not survive one; the kernel log does. src/kernel/config/prefs.ts
+      is a fold over the kernel-signed config.prefs{principal, deviceId,
+      connId, rev, prefs} rows: the latest row per device wins, each row
+      carries the whole closed object (at most 8 KiB of canonical JSON), the
+      daemon seeds it from the log at boot and follows every commit, and a
+      replay rebuilds it byte for byte. Rows that are not the kernel's or not
+      the closed shape are ignored. request(asker, payload) serves the
+      dispatcher-only request.config.prefs{base, set} (never a row) from the
+      human on a gui or device connection, for the CONNECTION's own device
+      only (the deviceId is stamped by the dispatcher, never a parameter; a
+      gui connection carries the device that asked for its launch). set maps
+      a key to a value or null (back to the default); the contract's
+      validators and applyPrefsSet decide. Refusals, none of which writes a
+      row: FORBIDDEN{matrix} (not the human on gui or device),
+      FORBIDDEN{no-device}, BAD_REQUEST{bad-params} (shape, unknown key,
+      out-of-set value, a modelByFolder path that is not absolute or that the
+      §4.5 display sanitizer would change: refused, never stripped),
+      BAD_REQUEST{stale-base} (data.rev), BAD_REQUEST{too-large},
+      BAD_REQUEST{rate-limited} (more than 30 writes a minute or 300 an hour
+      for one DEVICE, retryAfterMs; reconnecting does not reset it). The fold
+      ignores a row whose envelope and payload disagree on the device and a
+      row whose rev is not higher than the held one. A success appends ONE config.prefs row with
+      rev = previous + 1; a request that changes nothing writes none
+      (changed:false); writes are serialised so two requests on one base
+      cannot both pass. The fold has TWO readers and no other way out.
+      forDevice(deviceId): the dispatcher calls it once, in authPrefs, to put
+      prefs{rev, values} in the auth result of a first-party human connection
+      (gui or device) that negotiated the hello feature prefs
+      (SERVER_FEATURES advertises it).
+      lookHint(deviceId) (the launch look hint, spec §11.2 rule 2, G-PRF-05):
+      returns only 'day' | 'night' | null and cannot throw; null for auto,
+      for nothing stored and for a device that fell out of the fold. The
+      daemon hands it to the web endpoint as the option launchLook, which
+      #web-endpoint calls once per mint, for the asking connection's own
+      device, so the launch URL can carry &look=day|night and the page's
+      first frame has the chosen ground. It decides nothing. Other tabs of the device follow the row with the
+      existing log.read{follow, kinds:['config.prefs']} of a gui connection.
+    path: src/kernel/config/prefs.ts
+    type: module
+    tags: [gnomon, kernel, gui, linked-sessions, paradigm-8, t-2026-12-15-003]
+    tests:
+      - test/config-prefs.test.ts
+      - test/config-prefs-fence.test.ts
+      - test/socket-abi.test.ts
+    oracles: [G-PRF-02, G-PRF-03, G-PRF-05]

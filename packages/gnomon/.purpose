@@ -22,7 +22,7 @@ context:
     src/kernel/sandbox/, src/kernel/refs/, src/kernel/manifest/,
     src/kernel/log/, src/kernel/budget/, src/kernel/scheduler/,
     src/kernel/runner/, src/kernel/trace/, src/kernel/folders/,
-    src/kernel/modhost/, src/cli/, src/adapters/, src/loops/, src/clients/,
+    src/kernel/config/, src/kernel/room/, src/kernel/modhost/, src/cli/, src/adapters/, src/loops/, src/clients/,
     probes/, scripts/, launcher/); path: values in those files stay relative
     to packages/gnomon.
   - >-
@@ -635,8 +635,10 @@ gates:
       a public repo is irreversible-flagged. git.push honours Always rules
       from the same RuleBook, keyed (repoKey, gnomon_git_push,
       inputHash{verb, host, owner, repo, url}): that exact remote from that
-      repo, any branch, never a force push. The remote and branch are re-read
-      after the decision (remote-changed refuses). Runs with the human's own
+      repo, any branch, never a force push, and never a push whose secret scan
+      had a hit or could not read everything (push-scan.ts; repo.create is
+      scanned too). The remote, branch and commit are re-read after the
+      decision (remote-changed refuses). Runs with the human's own
       credentials in a scrubbed env; never tags, never a mirror.
     prizes: []
     tags: [gnomon, git, security]

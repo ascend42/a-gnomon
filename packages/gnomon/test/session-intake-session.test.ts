@@ -116,6 +116,31 @@ describe.skipIf(!SANDBOX_OK)('#intake: the Claude lane (G-TNT-14, the anchor, th
     expect((full.intakes as unknown[]).length).toBe(3);
   }, 30_000);
 
+  it('a very long WebSearch query never holds the kernel up: its row is written and the event loop keeps turning', async () => {
+    // 3,000 letters first: the old pattern took seconds on them, so a regression fails here and never reaches 1 MB
+    for (const length of [3_000, 1024 * 1024]) {
+      const r = rig();
+      const query = 'a'.repeat(length);
+      let longest = 0;
+      let last = performance.now();
+      const watch = setInterval(() => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+      }, 5);
+      try {
+        const s = await r.open([toolUse('toolu_s1', 'WebSearch', { query }), toolResult('toolu_s1'), req('req-1', 'Write', { file_path: path.join(w.cwd, 'x.txt'), content: 'x' })]);
+        expect(await waitFor(() => r.pending().length === 1)).toBe(true);
+        expect(r.of('session.intake', s.hsid).map((x) => x.payload.src)).toEqual([{ kind: 'search', query: `${'a'.repeat(511)}…`, queryHash: sha(query) }]);
+      } finally {
+        clearInterval(watch);
+      }
+      expect(longest, `the longest event-loop gap at ${length} letters`).toBeLessThan(2_000);
+      for (const f of live.splice(0)) await f().catch(() => undefined);
+      w.cleanup();
+    }
+  }, 60_000);
+
   it('a subagent\'s intake names via subagent and the subagent_type of the Agent call that ran it; a main-chain one names main', async () => {
     const r = rig();
     const s = await r.open([

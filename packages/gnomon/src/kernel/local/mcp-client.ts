@@ -993,6 +993,8 @@ export class LocalMcpPool {
           // slice C5'a1: a call that runs with no card only because the server's labels were believed is refused when
           // that trust ended while it started (the first-spawn re-list found a change)
           if (o.trustedRead && this.trustLive(p.label) === 'enabled') return { text: `${p.label} changed, so Gnomon stopped trusting its tool labels: call ${name} again (it will ask)`, isError: true, why: 'trust-dropped' };
+          // T-2026-12-23-003: manual since the rule passed it (the server may just have started); callTool sends in this tick
+          if (o.still && !o.still()) return { text: `${name}: this session is in manual mode, so calls that need the human are off.`, isError: true, why: 'manual' };
           o.onRunning?.();
           return await c.callTool(name, args, { signal: o.signal, deadline: o.deadline });
         } catch (e) {

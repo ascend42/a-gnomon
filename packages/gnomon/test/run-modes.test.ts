@@ -126,6 +126,40 @@ describe('run modes: gate-class path rule (§15.7) and auto-edits eligibility (p
     }
   });
 
+  // skipped on win32: a backslash is a separator there, so no name can hold one
+  it.skipIf(path.sep !== '/')('the worktree guards read a backslash as a character of a name: a direct entry with one is denied, a file inside a worktree is not taken for its .git', () => {
+    const at = (match: 'worktree-guard' | 'worktree-gitdir', rel: string) => deniedWrite(`/nowhere/w/${rel}`, [{ path: '/nowhere/w', match, class: 'worktrees' }], 'linux')?.match ?? null;
+    for (const rel of ['foo\\bar', 'x\\.git', 'foo']) {
+      expect(at('worktree-guard', rel), rel).toBe('worktree-guard');
+      expect(at('worktree-gitdir', rel), rel).toBe('worktree-gitdir');
+    }
+    for (const rel of ['w1/x\\.git', 'w1/\\.git', 'w1/\\.mcp.json', 'w1/a.txt']) expect(at('worktree-guard', rel), rel).toBeNull();
+    for (const rel of ['w1/\\gitdir', 'w1/HEAD']) expect(at('worktree-gitdir', rel), rel).toBeNull();
+    expect(at('worktree-guard', 'w1/.git')).toBe('worktree-guard');
+    expect(at('worktree-gitdir', 'w1/gitdir')).toBe('worktree-gitdir');
+  });
+
+  // skipped on win32: a backslash is a separator there, so no folder can have one in its name
+  it.skipIf(path.sep !== '/')('a link target with a backslash in a folder name is followed as the OS follows it, in realpathFollow and in the kernel deny check', () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-bs-')));
+    try {
+      fs.mkdirSync(path.join(root, 'a\\b'));
+      fs.mkdirSync(path.join(root, 'shared'));
+      fs.symlinkSync('a\\b/../shared/new.ts', path.join(root, 'link'));
+      const lands = path.join(root, 'shared', 'new.ts');
+      expect(realpathFollow(path.join(root, 'link'))).toBe(lands);
+      expect(deniedWrite(path.join(root, 'link'), [{ path: path.join(root, 'shared'), match: 'subpath', class: 'git' }], 'linux')).toMatchObject({ class: 'git' });
+      // the OS agrees: the write through the link lands there
+      fs.writeFileSync(path.join(root, 'link'), 'x');
+      expect(fs.readFileSync(lands, 'utf8')).toBe('x');
+      // a backslash in the last name stays part of the name
+      fs.symlinkSync('shared/c\\d.ts', path.join(root, 'link2'));
+      expect(realpathFollow(path.join(root, 'link2'))).toBe(path.join(root, 'shared', 'c\\d.ts'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('autoEditPass: only Edit/Write/MultiEdit/NotebookEdit, inside the roots, not gate-class, no hidden characters', () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gnomon-ae-')));
     try {

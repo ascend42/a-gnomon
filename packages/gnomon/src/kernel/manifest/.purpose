@@ -5,14 +5,54 @@ description: >-
   egress policy, layers, install snapshots, and the user MCP server manifest.
 context:
   - >-
+    glob-match.ts (T-2026-12-23-013) is the one glob matcher of the kernel's own
+    file walks: matchGlob over parsed parts, two pointers, back to the last `*`
+    only. #shell-readonly and #loop-registry parse their own syntax into it.
+  - >-
     T-2026-10-21-013 (session profile v13): policy.ts buildSessionPolicy takes
     claudeTranscriptScope{uuid, cwds}; with claudeTranscripts it carves ONLY,
     per projects/<enc> (claudeProjectEnc: non-alphanumerics -> '-',
     CLAUDE_PROJECT_ENC_MAX 200), <enc>/<uuid>.jsonl (literal),
     <enc>/<uuid> and <enc>/memory (subpath), all or nothing (allowWriteRefused
     on a bad uuid or cwd, a linked path or another covering deny), and
-    literal re-denies projects, <enc>, <uuid> and memory (denyWriteAlways
+    re-denies projects, <enc>, <uuid> and memory as `entry` (denyWriteAlways
     re-denies only SUBPATH allows, so the transcript file stays writable).
+  - >-
+    The Claude mirror is never wider than the kernel deny it mirrors (spec
+    §6.1 step 6, G-MIR-01; Aegis gate E, defect A). Claude Code decides a
+    permissions.deny rule alone (no permission request reaches the kernel) and
+    reads a bare path that is a directory as everything inside it. policy.ts
+    PathMatch: `literal` is exactly one path that is a FILE; `entry` is exactly
+    one path as a directory entry, whatever it is (a session or mod root's
+    .git, <root>/.gnomon and its worktrees dir, a git dir's worktrees dir, a
+    mod write root, every carve-back root and its re-denied parents, the
+    allowReadMetadata ancestors, and each memory import target, which may be a
+    file or a directory). exactMatch(m) is true for both: the kernel gate
+    (deniedWrite), the darwin profile (an SBPL literal), the win32 plan and
+    the write-root check treat an entry exactly as a literal. claudeRules(tool,
+    path) is the one place a policy path becomes Claude rules, an exhaustive
+    switch with no default: subpath gives <path>/**, prefix <path>*, literal
+    the bare path, steering and dep-steering their four globs each; entry,
+    dotgit-any, worktree-guard and worktree-gitdir give NO rule, because
+    Claude Code has no exact form for them. claudePermissions is the union of
+    claudeRules over denyRead (Read) and denyWrite (Edit), plus the bare tool
+    names. dropDirectoryRules(deny) is the spawn-time guard behind the kinds
+    (F3): a rule with no glob whose path is a directory on disk now is left
+    out of policy.json (stat, so a link to a directory too; a missing path
+    keeps its rule) and the supervisor records it as
+    session.sandbox{mirrorDropped{count, first}} (first: at most
+    MIRROR_DROPPED_LIST_MAX paths). sessionGitDirs(roots) lists the session
+    roots' git dirs under any name (each root's gitDir and commonDir, a .git
+    file followed; a root that is itself a git dir: HEAD, objects/, refs/),
+    read once per spawn for the auto-edits pass's git-dir refusal (F1).
+    SESSION_POLICY_SCHEMA labels a document nothing parses back.
+    test/policy-reach-claude.probe.test.ts (real Claude, run by hand with
+    GNOMON_REAL_CLAUDE=1; required on every Claude Code pin change and in the
+    release checklist) shows Write, Edit, NotebookEdit and Bash reaching the
+    kernel in the root, a subfolder and a kernel worktree, and from a session
+    whose cwd is a kernel worktree; two deny kinds with no Claude rule denied
+    by the kernel's line; a mirrored path refused by Claude Code alone and
+    not suspect; and an input error not read as a refusal.
     Without the scope (win32) the whole-projects carve is unchanged.
   - >-
     Session profile v14 (probe p-tasks-writes; spec §16 "Session denies
@@ -20,7 +60,7 @@ context:
     SESSION_UUID_RE) and carves ONLY <userClaudeDir>/tasks/<uuid> (subpath,
     class tasks; CLAUDE_TASKS_REL), the per-session task list Claude Code
     2.1.333's TaskCreate/TaskUpdate/TaskList keep; tasks and tasks/<uuid>
-    are literal re-denied; withheld (tasksRefused) on a bad uuid, a linked
+    are re-denied as `entry`; withheld (tasksRefused) on a bad uuid, a linked
     path or another covering deny. mod-mcp.ts strips claudeTasks with the
     other Claude carves.
   - >-
@@ -123,7 +163,8 @@ components:
       (version and source middle-truncated for display; contentHash keeps
       the full detail), so the count line is always index 2 (Aegis round 3). The card's lines put every mcp server and
       every hook on its OWN line and are sanitized and WRAPPED by code points
-      under the broker's MAX_LINE (continuations `  ↳ `), never cut, so a long
+      under the broker's MAX_LINE (continuations `  ↳ `, also at every line
+      break inside a line, #card-text displayLines), never cut, so a long
       mcp argument list cannot push a hook out of sight; the sanitizer flags
       travel with the lines (blockFor → rederiveInstallDetail → the broker),
       and contentHash still covers the full detail (T-2026-10-18-015 item 2);
@@ -147,8 +188,14 @@ components:
       profile (keys/Warpline-token/browser read denies, ~/.gnomon + settings
       layers + linked folders write denies, endpoint-port loopback deny,
       process-info deny-others, launchers deny; realpath'd; policyHash) and the
-      matching policy.json permissions block — the platform profile is
-      generated by M1.7. generate.ts — plugin.json, .mcp.json, hooks.json and
+      policy.json permissions block, a mirror that is never wider than the
+      kernel deny (claudeRules; a kind with no exact Claude form gives no rule)
+      — the platform profile is generated by M1.7. #messaging-closure (T-2026-12-15-002, policy half;
+      the rule is supervisor/messaging-closure.ts): claudePermissions denies
+      the bare name ListAgents on every platform (MESSAGING_DENY_TOOLS), asks
+      SendMessage (in ALWAYS_ASK_TOOLS, so every send reaches the kernel's
+      rule) and returns crossSessionInbound 'refuse', which the supervisor
+      writes at policy.json's top level. generate.ts — plugin.json, .mcp.json, hooks.json and
       .gnomon/.gitignore from a kind: distro manifest into the repo's
       .gnomon/, each with a marker and a ledger; a fixed point; never
       overwrites a file that is not ours; uninstallRepo removes exactly the
@@ -300,12 +347,30 @@ components:
       (G-MOD-20), so a tree that drops the field only narrows and raises no
       card (the cmd:<id>:*default key of P1 is removed). The install card's effects line counts a command's
       declared effects with the tools'. Tests: test/manifest-loader.test.ts.
+      path-spelling.ts: the other ways macOS lets a path be written for one
+      file: foldName (APFS name folding), aliasForms (/System/Volumes/Data,
+      /.nofollow, /.resolve/<n>, one prefix at a time, at most ALIAS_MAX),
+      placeUnknown (a file by inode, or over the bound: a failed check). The
+      one helper for the policy's write deny and the room's leases.
+      policy.ts resolvers (T-2026-12-22-002): realpathLoose finds the longest
+      existing prefix in ONE forward walk, then asks realpath for it;
+      realpathFollow is the same walk, dangling links followed. Both spend
+      from a ResolveSteps (RESOLVE_STEPS_MAX, 4096, one per request) and
+      throw UnresolvablePath when it is spent: the default, for a path an
+      agent chose. realpathHost has no budget and never throws: policy and
+      profile building, and other paths the host chose. test/old-resolvers.ts
+      keeps the resolvers they replaced as the reference of the differential
+      tests.
     path: src/kernel/manifest/
     type: module
     tags: [gnomon, kernel, manifest, policy, paradigm-8, m1.5]
     tests:
       - test/manifest-offers.test.ts
       - test/manifest-loader.test.ts
+      - test/path-spelling.test.ts
+      - test/deny-spellings-darwin.test.ts
+      - test/resolve-steps.test.ts
+      - test/resolve-steps-win32.test.ts
       - test/retired-pins.test.ts
       - test/pin-tables.test.ts
       - test/seams-fence.test.ts

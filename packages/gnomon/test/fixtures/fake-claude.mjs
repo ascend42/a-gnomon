@@ -117,7 +117,7 @@ out({ type: 'system', subtype: 'hook_started', hook: 'x', futureField: { a: 1 } 
 // 8.0:model-switch: the model that runs (init + every assistant message.model); --model / set_model move it
 const modelId = (m) => (m === undefined || m === 'default' ? 'fake-model' : m.startsWith('claude-') ? m.replace('[1m]', '') : `claude-${m.replace('[1m]', '')}-9`);
 let currentModel = modelId(args.indexOf('--model') >= 0 ? args[args.indexOf('--model') + 1] : undefined);
-out({ type: 'system', subtype: 'init', session_id: session, model: currentModel, apiKeySource: 'apiKeySource' in mode ? mode.apiKeySource : 'none', tools: ['Bash'], brandNewField: true });
+out({ type: 'system', subtype: 'init', session_id: session, model: currentModel, apiKeySource: 'apiKeySource' in mode ? mode.apiKeySource : 'none', ...(mode.initTools === null ? {} : { tools: mode.initTools ?? ['Bash'] }), brandNewField: true });
 for (const l of mode.extraLines ?? []) out(l);
 if (mode.bigLine) out({ type: 'assistant', message: { id: 'big', content: [{ type: 'text', text: 'x'.repeat(mode.bigLine) }] } });
 let n = 0;
@@ -141,7 +141,7 @@ const finishPerm = () => {
 };
 const runAllowed = (req, updatedInput) => {
   try {
-    if (req.tool === 'Write') { writeFileSync(updatedInput.file_path, String(updatedInput.content)); trace({ t: 'tool-ran', tool: 'Write', path: updatedInput.file_path }); }
+    if (req.tool === 'Write') { writeFileSync(path.resolve(updatedInput.file_path), String(updatedInput.content)); trace({ t: 'tool-ran', tool: 'Write', path: updatedInput.file_path }); }
     else if (req.tool === 'Bash') { const r = spawnSync('/bin/sh', ['-c', String(updatedInput.command)], { stdio: 'ignore', timeout: 5000 }); trace({ t: 'tool-ran', tool: 'Bash', status: r.status }); }
     else trace({ t: 'tool-ran', tool: req.tool });
   } catch (e) { trace({ t: 'tool-failed', tool: req.tool, error: String(e?.message ?? e) }); }
@@ -243,7 +243,14 @@ process.stdin.on('data', (c) => {
             // a gated tool that runs with NO can_use_tool request (an allow rule / hook would do this in real claude)
             const u = st.ungated;
             const tu = u.toolUseId ?? `toolu_ungated_${turnN}_${++k}`;
-            out({ type: 'assistant', message: { id: `${id}_u${k}`, content: [{ type: 'tool_use', id: tu, name: u.tool, input: u.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+            // `parent`: a subagent's lines; `noUse`: the result of a tool_use this stream never showed
+            const parent = u.parent ? { parent_tool_use_id: u.parent } : {};
+            if (!u.noUse) out({ type: 'assistant', ...parent, message: { id: `${id}_u${k}`, content: [{ type: 'tool_use', id: tu, name: u.tool, input: u.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+            if (u.refused !== undefined) {
+              // Claude Code answers the call itself with an error result (its own deny rule, or an input check): the tool never runs
+              out({ type: 'user', ...parent, ...(u.replay ? { isReplay: true } : {}), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, is_error: true, content: u.refused }] } });
+              continue;
+            }
             runAllowed({ tool: u.tool }, u.input);
             out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: 'ok' }] }, tool_result_meta: [{ id: tu, permission_decision: { decision: 'accept', source: 'config', reason_type: 'rule' } }] });
             continue;
@@ -251,7 +258,7 @@ process.stdin.on('data', (c) => {
           const r = st.request;
           const reqId = r.id ?? `req-${turnN}-${++k}`;
           const toolUseId = r.toolUseId ?? `toolu_${turnN}_${k}`;
-          out({ type: 'assistant', message: { id: `${id}_t${k}`, content: [{ type: 'tool_use', id: toolUseId, name: r.tool, input: r.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
+          out({ type: 'assistant', ...(r.parent ? { parent_tool_use_id: r.parent } : {}), message: { id: `${id}_t${k}`, content: [{ type: 'tool_use', id: toolUseId, name: r.tool, input: r.input }], usage: { input_tokens: 1, output_tokens: 1 } } });
           if (!perm.open.has(reqId)) perm.open.set(reqId, { tool: r.tool, input: r.input, toolUseId });
           out({ type: 'control_request', request_id: reqId, request: { subtype: 'can_use_tool', tool_name: r.tool, display_name: r.tool, input: r.input, permission_suggestions: [{ type: 'addRules', rules: [{ toolName: r.tool }], behavior: 'allow', destination: 'localSettings' }], tool_use_id: toolUseId } });
         }

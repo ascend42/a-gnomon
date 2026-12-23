@@ -340,7 +340,12 @@
             "live",
             "changed-since-shown",
             "seed-changed",
-            "unavailable"
+            "unavailable",
+            "leased",
+            "lease-conflict",
+            "lease-cap",
+            "lease-cooldown",
+            "bad-target"
           ],
           "x-gnomon-additive": true
         },

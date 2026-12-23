@@ -71,6 +71,7 @@
 <div id="new-session-dialog" class="overlay" hidden>
 <form id="new-session-form" class="sheet-card ns-card" role="dialog" aria-modal="true" aria-labelledby="ns-title" novalidate autocomplete="off">
 <h2 id="ns-title" class="title">New session</h2>
+<p id="ns-fact" class="ns-fact" hidden></p>
 <div id="ns-folder"></div>
 <label class="meta">model <select id="ns-model" class="field"><option value="claude">claude</option><option value="local">local model</option><option value="any">any</option></select></label>
 <div class="ns-foot"><button id="ns-cancel" class="key" type="button">cancel</button><span><span id="ns-why" class="ff-why"></span><button id="ns-open" class="key pri" type="submit">Open</button></span></div>
@@ -78,7 +79,7 @@
 </div>
 <div id="settings" class="overlay" hidden>
 <div class="sheet-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-<div class="settings-head"><h2 id="settings-title" class="title">Settings</h2><span class="meta">kept in this browser unless it says the kernel owns it</span><button id="settings-close" class="key quiet" type="button" title="Close (Esc)">close</button></div>
+<div class="settings-head"><h2 id="settings-title" class="title">Settings</h2><span class="meta">kept by Gnomon for this Mac unless it says the kernel owns it</span><button id="settings-close" class="key quiet" type="button" title="Close (Esc)">close</button></div>
 <div id="settings-body" class="settings-body"></div>
 </div>
 </div>

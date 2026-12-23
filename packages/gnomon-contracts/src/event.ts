@@ -19,6 +19,9 @@ import { validateRefV1 } from './ref.js';
 import { CLICK_ARMED_VIAS, CLICK_REVOKE_CAUSES, PRESENCE_MODE_CAUSES, PRESENCE_MODE_OPS } from './card.js';
 import { isClaudeModel } from './claude-model.js';
 import { GIT_COMMIT_PATTERN, isModId } from './mod-id.js';
+import { ROOM_KIND_PAYLOADS, ROOM_KIND_PAYLOAD_OPTIONAL, checkRoomKindPayload } from './room.js';
+// prefs.ts imports isInstallPath from this file: only its function declaration is used here, and only when called
+import { checkConfigPrefsPayload } from './prefs.js';
 import { OFFER_DECISIONS, OFFER_MOD_PATTERN, OFFER_SUPPRESS_REASONS, OFFER_SUPPRESS_UNNAMED, OFFER_PHASES, OFFER_QUESTION_MAX, OFFER_TOKEN_PATTERN, OFFER_TOOL_PATTERN, OFFER_LIMITS, contextInProblems, isOfferQuestion, isOfferTitle } from './offer.js';
 
 export const EVENT_V1 = 'event:v1' as const;
@@ -71,7 +74,7 @@ export const APPROVAL_SUSPECT_REASONS = [
 ] as const;
 
 /** Release tags for values reserved one release ahead (§4.9, A26-11). */
-export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals', '8.2.5:auto-work'] as const;
+export const RESERVATION_TAGS = ['M1.1:P8-D58', 'M1.1:P8-R9', 'M1.1:P8-D86-D88', 'M1.4:P8-D89', '8.0:P8-D98', '8.0:TD-2026-10-20-294', '8.0:TD-2026-10-20-086', '8.0:model-switch', '8.0:TD-2026-10-20-812', '8.0:T-2026-10-21-006', '8.0:T-2026-10-21-008', '8.0:session-rename', '8.0:loops', '8.0:TD-2026-10-23-939', '8.0:rules-view', '8.0:git-verbs', '8.0:local-lane', '8.2:session-hide', '8.2:click', '8.2:session-panel', '8.2:rule-rekey', '8.2.4:approvals', '8.2.5:auto-work', '8.3:linked-sessions'] as const;
 export type ReservationTag = (typeof RESERVATION_TAGS)[number];
 
 export type KindOwner = 'kernel' | 'userland';
@@ -147,6 +150,14 @@ const LOOPS = '8.0:loops' as const;
 const GIT_VERB_TAG = '8.0:git-verbs' as const;
 /** The local lane (TD-2026-10-27-833, T-2026-10-26-003): the kernel-brokered tools of a local session (slice C1): one clientApiId move. */
 const LOCAL_LANE = '8.0:local-lane' as const;
+/**
+ * Linked sessions (TD-2026-12-15-790; the arc's ONE clientApiId move, contracts first): Claude Code's built-in
+ * messaging closed (session.anomaly{why: messaging-open | messaging-refused | init-tool-unknown}), #repo-room (the
+ * room.* and lease.* rows, request.lease.release / request.lease.enforce, status.rooms), #config-prefs (config.prefs's
+ * closed payload) and the voice liability acknowledgement (voice.liability.ack, request.voice.liability.ack).
+ * Names only, unserved: room.post, room.read, request.room.post.
+ */
+const LINKED = '8.3:linked-sessions' as const;
 
 type Row = [ns: string, owner: KindOwner, kinds: string, reserved?: ReservationTag];
 
@@ -434,6 +445,31 @@ const TABLE: Row[] = [
   // D4: request.file.marks{repo?} (list live marks), request.file.review{items, shownHash}, request.paradigm.review{items}.
   // C7: request.session.back{hsid} — Back from the reset review: the choice returns to pending (narrows only; no presence).
   ['request', 'kernel', 'session.outside session.reset mcp.outside file.marks file.review paradigm.review session.back', APPROVALS_824],
+  // ── 8.3:linked-sessions (TD-2026-12-15-790; spec §3.10 #repo-room) ───────────────────────────────────────────────
+  // Kernel-owned, kernel-signed, closed and checked at append (room.ts checkRoomKindPayload). No principal appends one
+  // (socket/log-append.ts refuses every kernel-owned kind) and none is in the mod feed's kind list.
+  // room.joined{hsid, repoId, lane:{kind, name?}, branch?, view, resumed?} / room.left{hsid, repoId, reason} — a live
+  // session entered or left the fold of its repo; room.status{hsid, repoId, textHash, bytes, tainted} — one agent-set
+  // line (the body a blob; a sensitive kind); room.lane{repoId, lane, from, to, branch?} — a lane's HEAD moved;
+  // room.overlap{repoId, hsid, other, path?, via, leaseId?} — an edit landed in another session's footprint or advisory
+  // lease (no path: a file whose path a row cannot carry).
+  ['room', 'kernel', 'joined left status lane overlap', LINKED],
+  // lease.taken{leaseId, gen, holder, repoId, lane, target, scope, mode, state, expiresAt, noteHash?} (the note a
+  // sensitive blob), lease.renewed{leaseId, gen, expiresAt}, lease.enforced{leaseId, gen, connId} (the human's
+  // request.lease.enforce), lease.released{leaseId, gen, reason}, lease.refused{holder, repoId, target, why, against[]}.
+  ['lease', 'kernel', 'taken renewed enforced released refused', LINKED],
+  // request.lease.release{leaseId} / request.lease.enforce{leaseId} — the human's asks in the room panel (a gui or
+  // device credential; no presence). Unserved until the room's client surface is built: until then socket/log-append.ts
+  // refuses them FORBIDDEN{kernel-owned} like every other kernel kind.
+  // request.voice.liability.ack{textHash} — the human's acknowledgement of the send-word liability text; the kernel
+  // answers it with voice.liability.ack{principal, textHash, at} (below). Unserved until #config-prefs' kernel slice.
+  ['request', 'kernel', 'lease.release lease.enforce voice.liability.ack', LINKED],
+  // voice.liability.ack{principal, textHash, at} — a CONSENT RECORD, kernel-signed: the `voice` namespace is userland,
+  // this one kind is kernel-owned (the voice principal's own append list does not name it, and no principal appends it).
+  ['voice', 'kernel', 'liability.ack', LINKED],
+  // Phase 2 names, RESERVED ONLY: no payload check exists, so the kernel cannot append one, and nothing serves them.
+  ['room', 'kernel', 'post read', LINKED],
+  ['request', 'kernel', 'room.post', LINKED],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */
@@ -464,6 +500,8 @@ const SENSITIVE_KINDS: Record<string, Sensitivity> = {
   'rewind.since': 'sensitive',
   // 8.2.4 D4: the gnomon_run argv digest is of model-chosen arguments (work.check precedent)
   'net.run': 'sensitive',
+  // 8.3:linked-sessions: a status line is agent-written text (the row carries its digest and byte count; the body is a blob)
+  'room.status': 'sensitive',
 };
 
 /** Field-level labels stricter than the event's (§9.1 / §9.3 redaction matrix). */
@@ -512,6 +550,16 @@ const FIELD_LABELS: Record<string, Record<string, Sensitivity>> = {
   'file.reviewed': { path: 'sensitive', root: 'sensitive' },
   'file.mark.retired': { path: 'sensitive' },
   'request.file.review': { items: 'sensitive' },
+  // 8.3:linked-sessions (spec §3.10 rows table): a worktree name, a branch, a HEAD value and a path are project detail and
+  // agent-influenced. Field labels redact top-level fields, so `lane` is labelled whole for its name (session.intake's
+  // src precedent). A note's digest confirms a guess of short agent text, so it is labelled like turn.sent's contentHash.
+  'room.joined': { lane: 'sensitive', branch: 'sensitive' },
+  'room.lane': { lane: 'sensitive', from: 'sensitive', to: 'sensitive', branch: 'sensitive' },
+  'room.overlap': { path: 'sensitive' },
+  'lease.taken': { target: 'sensitive', lane: 'sensitive', noteHash: 'sensitive' },
+  'lease.refused': { target: 'sensitive' },
+  // #config-prefs: modelByFolder's keys are folder paths under the human's home; the label covers the whole object
+  'config.prefs': { prefs: 'sensitive' },
 };
 
 function build(): Readonly<Record<string, EventKindSpec>> {
@@ -588,7 +636,10 @@ export const RESERVED_PAYLOAD_FIELDS: Readonly<Record<string, Readonly<Record<st
   // T-2026-10-20-007: the digest of the ANCHORED command the kernel actually ran (the rewritten updatedInput)
   'approval.auto': Object.freeze({ anchoredInputHash: STANDING, guarded: APPROVALS_824 }),
   // Aegis 8.2.4 Q1 (6), H2 (8.2.4 gaps): a sweep kill names the process; the exit link scrub counts what it found
-  'session.anomaly': Object.freeze({ pid: APPROVALS_824, startUs: APPROVALS_824, killKind: APPROVALS_824, removed: APPROVALS_824, multiLinked: APPROVALS_824 }),
+  // 8.3:linked-sessions (#messaging-closure): a refused send names a digest of `to` and a closed kind; an unknown init tool its name
+  'session.anomaly': Object.freeze({ pid: APPROVALS_824, startUs: APPROVALS_824, killKind: APPROVALS_824, removed: APPROVALS_824, multiLinked: APPROVALS_824, toHash: LINKED, recipientKind: LINKED, tool: LINKED }),
+  // 8.3:linked-sessions (#config-prefs): the row gains its closed payload (the kind is as old as the registry)
+  'config.prefs': Object.freeze({ principal: LINKED, deviceId: LINKED, connId: LINKED, rev: LINKED, prefs: LINKED }),
   // P8-D98 (TD-2026-10-19-528 F4, §2.4 rule 11): approval.expire{why:'session-drained'} (CARD_EXPIRY_WHYS).
   'approval.expire': Object.freeze({ why: D98 }),
   // P8-D89 (M1.4 slice 3): the read-token file's untrusted diagnostic names the file and why (§9.1 `{line}` stays for the registry).
@@ -725,7 +776,8 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   // T-2026-10-21-008: ids and closed reasons only
   'offer.retired': Object.freeze(['offerId', 'hsid', 'why']),
   // Aegis 8.2.4 Q1 (6), H2: pid, startUs and killKind ride why 'sweep-kill'; removed and multiLinked ride why 'carve-link'
-  'session.anomaly': Object.freeze(['hsid', 'why', 'pid', 'startUs', 'killKind', 'removed', 'multiLinked']),
+  // 8.3:linked-sessions: toHash and recipientKind ride why 'messaging-refused'; tool rides why 'init-tool-unknown'
+  'session.anomaly': Object.freeze(['hsid', 'why', 'pid', 'startUs', 'killKind', 'removed', 'multiLinked', 'toHash', 'recipientKind', 'tool']),
   // source 'git' carries url (https only) and optionally commit (40 hex), 'folder' carries path (absolute); the other keys are refused
   'request.mod.install': Object.freeze(['source', 'url', 'path', 'commit']),
   'request.session.restart': Object.freeze(['hsid', 'checkpointRef']),
@@ -800,6 +852,14 @@ export const KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object
   'request.session.reset': Object.freeze(['hsid', 'via', 'notes', 'include', 'shownHash', 'reviewed']),
   'request.session.back': Object.freeze(['hsid']),
   'request.mcp.outside': Object.freeze(['id', 'op']),
+  // 8.3:linked-sessions (#repo-room, room.ts): the ten room rows and the human's two lease asks
+  ...ROOM_KIND_PAYLOADS,
+  // 8.3:linked-sessions (#config-prefs, prefs.ts): the whole per-device object, stamped with who and where
+  // (the same list as prefs.ts CONFIG_PREFS_KEYS; written out so neither file needs the other to load first)
+  'config.prefs': Object.freeze(['principal', 'deviceId', 'connId', 'rev', 'prefs']),
+  // 8.3:linked-sessions: the voice liability acknowledgement (a consent record; the hash is of the text the human read)
+  'request.voice.liability.ack': Object.freeze(['textHash']),
+  'voice.liability.ack': Object.freeze(['principal', 'textHash', 'at']),
 });
 
 /** Keys of a KIND_PAYLOADS entry that may be absent (every other key is required). */
@@ -839,7 +899,9 @@ export const KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> 
   'net.run': Object.freeze(['cardId', 'exitCode', 'ms', 'orphans']),
   'request.file.marks': Object.freeze(['repo']),
   // Aegis 8.2.4 Q1 (6), H2: present only with their reason (SESSION_ANOMALY_FIELDS)
-  'session.anomaly': Object.freeze(['pid', 'startUs', 'killKind', 'removed', 'multiLinked']),
+  'session.anomaly': Object.freeze(['pid', 'startUs', 'killKind', 'removed', 'multiLinked', 'toHash', 'recipientKind', 'tool']),
+  // 8.3:linked-sessions (#repo-room)
+  ...ROOM_KIND_PAYLOAD_OPTIONAL,
 });
 
 /** auto-work.suspended{why} (CLOSED, 8.2.4:approvals): a gate-class file in the closure changed, or a card for an edit or command on a gate-class path was raised. */
@@ -1329,6 +1391,7 @@ export type GitVerbPhase = (typeof GIT_VERB_PHASES)[number];
  *   busy                the session already has the most verb calls in flight (Aegis L5)
  *   unguarded           worktree verbs: this session's profile has no kernel-worktree denies (win32/linux)
  *   secret-in-push      push: the kernel's secret scan hit in the pushed commits and the human denied the card
+ *   leased              8.3:linked-sessions (#repo-room): another session holds the lane's enforced `git` lease
  */
 export const GIT_VERB_REASONS = [
   'not-a-root',
@@ -1357,6 +1420,7 @@ export const GIT_VERB_REASONS = [
   'unguarded',
   'secret-in-push',
   'cancelled',
+  'leased',
 ] as const;
 export type GitVerbReason = (typeof GIT_VERB_REASONS)[number];
 /** git.verb{host}: a lowercase DNS name (LDH labels; punycode stays visible as xn--), at most 253 characters. */
@@ -1520,7 +1584,7 @@ export type OfferRetireReason = (typeof OFFER_RETIRE_REASONS)[number];
  * 'sweep-timeout' (8.2.4 gaps, #git-sweep) = the kernel's git call of a tainted session's sweep ran past its bound and
  * was killed (no file.written rows from that sweep).
  */
-export const SESSION_ANOMALY_REASONS = ['result-without-turn', 'sweep-timeout', 'sweep-kill', 'carve-link'] as const;
+export const SESSION_ANOMALY_REASONS = ['result-without-turn', 'sweep-timeout', 'sweep-kill', 'carve-link', 'messaging-open', 'messaging-refused', 'init-tool-unknown'] as const;
 export type SessionAnomalyReason = (typeof SESSION_ANOMALY_REASONS)[number];
 /**
  * Aegis 8.2.4 Q1 (6) and H2 (folded into the gaps move): two more session.anomaly reasons, each with its own closed fields.
@@ -1532,7 +1596,25 @@ export type SessionAnomalyReason = (typeof SESSION_ANOMALY_REASONS)[number];
  */
 export const SWEEP_KILL_KINDS = ['attributed', 'orphan'] as const;
 export type SweepKillKind = (typeof SWEEP_KILL_KINDS)[number];
-export const SESSION_ANOMALY_FIELDS = Object.freeze({ 'sweep-kill': Object.freeze(['pid', 'startUs', 'killKind']), 'carve-link': Object.freeze(['removed', 'multiLinked']) } as const);
+/**
+ * 8.3:linked-sessions (#messaging-closure, spec §3.3): three more reasons.
+ *   'messaging-open' = a system.init tool list named ListAgents (or carried no list): the deny did not hold and the
+ *     session is stopped. No field.
+ *   'messaging-refused' = a SendMessage or ListAgents request was denied: {toHash, recipientKind}. toHash is the tagged
+ *     sha256 of the `to` text (of '' when the request had none), never the text; recipientKind is closed.
+ *   'init-tool-unknown' = a built-in tool outside the pinned list: {tool}, a plain tool name of 1..64 characters.
+ */
+export const MESSAGING_RECIPIENT_KINDS = ['agent', 'name', 'other'] as const;
+export type MessagingRecipientKind = (typeof MESSAGING_RECIPIENT_KINDS)[number];
+export const INIT_TOOL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+export const SESSION_ANOMALY_FIELDS = Object.freeze({
+  'sweep-kill': Object.freeze(['pid', 'startUs', 'killKind']),
+  'carve-link': Object.freeze(['removed', 'multiLinked']),
+  'messaging-refused': Object.freeze(['toHash', 'recipientKind']),
+  'init-tool-unknown': Object.freeze(['tool']),
+} as const);
+/** Every field some reason owns: each is required for its reason and refused for every other. */
+export const SESSION_ANOMALY_FIELD_NAMES: readonly string[] = Object.freeze(Object.values(SESSION_ANOMALY_FIELDS).flat());
 
 export const TURN_RESULT_PAIRING = Object.freeze({ key: 'turn', pattern: TURN_ID_PATTERN.source, closesThrough: true, absent: 'fifo' } as const);
 
@@ -1769,6 +1851,8 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
   const optional = KIND_PAYLOAD_OPTIONAL[kind] ?? [];
   c.required('', value, keys.filter((k) => !optional.includes(k)));
   const v = value as Record<string, unknown>;
+  // 8.3:linked-sessions (#repo-room): the room rows and the two lease asks are checked in room.ts
+  if (checkRoomKindPayload(c, kind, v)) return c.errors;
   switch (kind) {
     case 'session.drained':
       if ('uuid' in v) c.str('uuid', v.uuid, UUID_PATTERN, 'a lowercase uuid');
@@ -1862,7 +1946,7 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('why' in v) c.closedEnum('why', v.why, SESSION_ANOMALY_REASONS);
       const own: readonly string[] = (SESSION_ANOMALY_FIELDS as Record<string, readonly string[]>)[v.why as string] ?? [];
-      for (const k of ['pid', 'startUs', 'killKind', 'removed', 'multiLinked']) {
+      for (const k of SESSION_ANOMALY_FIELD_NAMES) {
         if (own.includes(k) && !(k in v)) c.fail(k, `session.anomaly{why:${String(v.why)}} needs it`);
         if (!own.includes(k) && k in v) c.fail(k, `session.anomaly{why:${String(v.why)}} never carries it`);
       }
@@ -1870,8 +1954,22 @@ export function validateKindPayload(kind: string, value: unknown): string[] {
       if ('startUs' in v && !(Number.isSafeInteger(v.startUs) && (v.startUs as number) >= 0)) c.fail('startUs', 'must be a non-negative integer');
       if ('killKind' in v) c.closedEnum('killKind', v.killKind, SWEEP_KILL_KINDS);
       for (const k of ['removed', 'multiLinked'] as const) if (k in v && !(Number.isSafeInteger(v[k]) && (v[k] as number) >= 0)) c.fail(k, 'must be a non-negative integer');
+      if ('toHash' in v) c.str('toHash', v.toHash, SHA256_TAGGED, 'sha256:<hex> (never the `to` text)');
+      if ('recipientKind' in v) c.closedEnum('recipientKind', v.recipientKind, MESSAGING_RECIPIENT_KINDS);
+      if ('tool' in v) c.str('tool', v.tool, INIT_TOOL_NAME_PATTERN, 'a plain tool name of 1..64 characters');
       break;
     }
+    case 'config.prefs':
+      checkConfigPrefsPayload(c, v);
+      break;
+    case 'request.voice.liability.ack':
+      if ('textHash' in v) c.str('textHash', v.textHash, SHA256_TAGGED, 'sha256:<hex> (the acknowledgement text the human read)');
+      break;
+    case 'voice.liability.ack':
+      if ('principal' in v) c.str('principal', v.principal, ANY_PRINCIPAL_PATTERN, 'a principal id (the human who acknowledged)');
+      if ('textHash' in v) c.str('textHash', v.textHash, SHA256_TAGGED, 'sha256:<hex> (the acknowledgement text the human read)');
+      if ('at' in v) c.str('at', v.at, ISO_DATE_TIME, 'an ISO date-time');
+      break;
     case 'tool.brokered':
       if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
       if ('server' in v) c.str('server', v.server, TOOL_BROKER_SERVER_PATTERN, 'an MCP server name');
@@ -2438,8 +2536,9 @@ export const LOOP_RUN_END_REASONS = ['goal', 'stop', 'budget', 'node-exit', 'pau
 export type LoopRunEndReason = (typeof LOOP_RUN_END_REASONS)[number];
 /** loop.closure.changed{by} / who landed a config-closure change (§3.1): only `human` keeps the loop running. */
 export const LOOP_CLOSURE_BY = ['human', 'loop', 'agent'] as const;
-/** loop.land.waiting{reason} / loop.parked{reason} (§3.2 refusals). */
-export const LOOP_LAND_WAIT_REASONS = ['dirty', 'held', 'rename', 'untracked', 'ignored', 'gitlink', 'attributes', 'case-fold', 'in-progress', 'index-lock', 'human-turn', 'branch-moved', 'bytes-changed', 'gate-class', 'max-wait'] as const;
+/** loop.land.waiting{reason} / loop.parked{reason} (§3.2 refusals). 8.3:linked-sessions: `leased` (waiting only) = another
+ * session holds the lane's enforced `git` lease, or a human-enforced path lease covers a landed path (gnomon.md §3.10). */
+export const LOOP_LAND_WAIT_REASONS = ['dirty', 'held', 'rename', 'untracked', 'ignored', 'gitlink', 'attributes', 'case-fold', 'in-progress', 'index-lock', 'human-turn', 'branch-moved', 'bytes-changed', 'gate-class', 'max-wait', 'leased'] as const;
 export type LoopLandWaitReason = (typeof LOOP_LAND_WAIT_REASONS)[number];
 /** session.open{origin} of a loop session (§3.4, the origin clamp). */
 export const LOOP_SESSION_ORIGIN = 'loop' as const;

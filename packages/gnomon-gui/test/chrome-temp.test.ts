@@ -4,7 +4,7 @@
  * test/board-tray-contrast.test.ts left four `com.google.Chrome.*` folders in the system temp folder (2,300 such
  * folders, about 1.2 GB, once failed a full run with ENOSPC); after it, none.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -81,6 +81,24 @@ describe('one launch\'s folders', () => {
     b.dispose();
     b.dispose(); // twice is once
     expect(existsSync(root), 'the run folder goes with its last launch').toBe(false);
+  });
+});
+
+describe('no Chrome a test or a script starts touches the keychain', () => {
+  it('every argument list that starts one has --use-mock-keychain (without it macOS asks the person at the Mac for their keychain)', () => {
+    const root = path.join(__dirname, '..', '..', '..');
+    const files: string[] = [];
+    const walk = (d: string): void => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory() && !/^(?:node_modules|dist|\.git)$/.test(e.name)) walk(path.join(d, e.name));
+        else if (e.isFile() && /\.(?:[cm]?[jt]s)$/.test(e.name)) files.push(path.join(d, e.name));
+      }
+    };
+    for (const d of ['packages', 'scripts', '.atelier']) walk(path.join(root, d));
+    const launches = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/\[[^\]]*['"`]--(?:headless|remote-debugging|user-data-dir)[^\]]*\]/g)].map((m) => ({ f: path.relative(root, f), args: m[0] })));
+    const chromes = launches.filter((l) => !l.args.includes('--no-remote')); // Firefox keeps its own store
+    expect(chromes.length).toBeGreaterThanOrEqual(6);
+    expect(chromes.filter((l) => !l.args.includes("'--use-mock-keychain'")).map((l) => l.f)).toEqual([]);
   });
 });
 

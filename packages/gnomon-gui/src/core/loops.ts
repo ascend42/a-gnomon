@@ -10,6 +10,7 @@
  * Vocabulary (design-system content.vocabulary): "loop run" and "run mode" always both words; loops say "autonomy";
  * "waiting for trust".
  */
+import { cardTextLines } from './card-lines.js';
 
 export interface LoopNodeShape {
   id: string;
@@ -797,12 +798,7 @@ const RESUME_RE = new RegExp(`^Resume loop (${LOOP_ID})\\?$`);
 const TRUST_RE = new RegExp(`^Trust loop (${LOOP_ID}) \\(`);
 
 /** The kernel's Text lines of a card block, in order. */
-export function blockTextLines(block: unknown): string[] {
-  const out: string[] = [];
-  const kids = isObj(block) && Array.isArray(block.children) ? block.children : [];
-  for (const k of kids) if (isObj(k) && k.type === 'Text' && typeof k.text === 'string') out.push(...k.text.split('\n'));
-  return out;
-}
+export const blockTextLines = cardTextLines;
 
 /**
  * Which loop a card:v1 loop card is about. card:v1 carries no top-level detail (broker.ts raise): a loop-trust card's

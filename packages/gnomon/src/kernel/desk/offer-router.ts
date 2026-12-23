@@ -245,8 +245,8 @@ function chainLine(line: string): ChainLine | null {
 }
 
 /** A model reply holding an ```offer fence line that offerBlockOf refused (vs no block at all). */
-function hasOfferFence(reply: string): boolean {
-  return reply.split('\n').some((l) => l.replace(/[ \t\r]+$/, '') === '```offer');
+export function hasOfferFence(reply: string): boolean {
+  return reply.split('\n').some((l) => l.startsWith('```offer') && l.trimEnd() === '```offer');
 }
 
 const MAX_TURN_TEXT = 262_144;

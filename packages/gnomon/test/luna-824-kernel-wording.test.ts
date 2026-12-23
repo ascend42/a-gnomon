@@ -8,6 +8,7 @@ import { HELD_RESET_LINE, OUTSIDE_TEXT_VOICE_REFUSED, REWIND_WHY_WORDS, outsideT
 import { checkCardLines, cutPaths, STEER_LINE } from '../src/kernel/supervisor/work-check-verb.js';
 import { AUTO_WORK_LOOSEN_LINE, autoWorkLoosenLines } from '../src/kernel/broker/run-mode.js';
 import { controlRig } from './run-mode-helpers.js';
+import { checkStatusNumbers } from '../src/kernel/socket/status-numbers.js';
 
 const at = '2026-11-30T14:06:00.000Z';
 const hm = localHmOf(at)!;
@@ -113,5 +114,17 @@ describe('Mika S6: status.runModes.sessions[] carries a live session\'s taint', 
     expect('tainted' in ss.find((s) => s.hsid === B)!).toBe(false);
     const t = controlRig({ sessions, taintOf: () => { throw new Error('x'); } });
     expect((t.control.status().sessions as Array<Record<string, unknown>>).some((s) => 'tainted' in s)).toBe(false);
+  });
+  it('G-MIR-02 the unasked-tool tripwire: unasked{ran, refused} only on a session that has any; a throwing source reports none; the numbers are declared (G-HON-03)', () => {
+    const A = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
+    const B = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZB';
+    const sessions = [{ hsid: A, repoKey: 'sha256:' + 'a'.repeat(64), cwd: '/w/a' }, { hsid: B, repoKey: 'sha256:' + 'a'.repeat(64), cwd: '/w/a' }];
+    const r = controlRig({ sessions, unaskedOf: (h) => (h === A ? { ran: 1, refused: 12 } : null) });
+    const ss = r.control.status().sessions as Array<Record<string, unknown>>;
+    expect(ss.find((s) => s.hsid === A)!.unasked).toEqual({ ran: 1, refused: 12 });
+    expect('unasked' in ss.find((s) => s.hsid === B)!).toBe(false);
+    expect(checkStatusNumbers({ runModes: { sessions: [{ unasked: { ran: 1, refused: 12 } }] } })).toEqual([]);
+    const t = controlRig({ sessions, unaskedOf: () => { throw new Error('x'); } });
+    expect((t.control.status().sessions as Array<Record<string, unknown>>).some((s) => 'unasked' in s)).toBe(false);
   });
 });

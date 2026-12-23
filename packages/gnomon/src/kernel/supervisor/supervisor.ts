@@ -106,9 +106,10 @@ import { claudeModelProblem, hsidShort, mintHsid, ulid, MODEL_SWITCH_CONTEXT_GUA
 import type { DaemonChildren } from '../lifecycle/children.js';
 import type { BudgetFuse, PermitV1 } from '../budget/fuse.js';
 import type { ApprovalBroker } from '../broker/broker.js';
-import { ALWAYS_ASK_TOOLS, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathLoose, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
+import { ALWAYS_ASK_TOOLS, MIRROR_DROPPED_LIST_MAX, SESSION_CACHE_ENV, WRITE_TEMP_PATHS, buildSessionPolicy, dropDirectoryRules, sessionGitDirs, CLAUDE_MEMORY_REL, CLAUDE_SESSION_ENV_REL, CLAUDE_TASKS_REL, CLAUDE_TRANSCRIPTS_REL, claudeProjectEnc, SESSION_UUID_RE, claudePermissions, policyHash, realpathHost, realpathLoose, ResolveSteps, type PolicyPath, type SessionPolicy } from '../manifest/policy.js';
 import { releaseSession, releaseSessionGrants, sessionSidFor } from '../../platform/win32/session-sandbox.js';
 import { privateToUser } from '../../platform/owner-only.js';
+import { unaliasedReal } from '../manifest/path-spelling.js';
 import { layersHash, gitHash, gitBranch, branchFolder, defaultClaudeJson } from '../manifest/layers.js';
 import { verifiedGenerated } from '../manifest/generate.js';
 import { ManifestRefusal } from '../manifest/refusal.js';
@@ -131,7 +132,7 @@ import type { UsageMeter } from '../../adapters/backend-adapter.js';
 import { LineSplitter } from '../../adapters/line-splitter.js';
 import { EDIT_RULE_TOOLS as EDIT_SCOPE_TOOLS } from './rules.js';
 import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
-import { answerFor, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
+import { answerFor, deniedWrite, formsUnresolved, PATH_UNRESOLVED_LINE, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
 import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
@@ -139,7 +140,7 @@ import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
 import { extractRepoHooks, hooksBlock, mergeHooks, MAX_PENDING_HOOK_CARDS, MAX_REFUSED_LOGGED, repoHookCard, repoKeyOf, type RepoHook } from './repo-hooks.js';
-import { MarkWatch, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
+import { MarkWatch, PathLookup, claudeMemoryDirs, memoryPlace, type MarkHit, type ParadigmIdHit } from './mark-watch.js';
 import type { MarkLogRow } from './file-marks.js';
 import { bashReaderOperands, gitContentScope, grepContentPaths } from './read-detect.js';
 import { gitSweepPaths, hashPaths, memoryDirFiles, sweepDiff, SWEEP_GIT_TIMEOUT_MS } from './git-sweep.js';
@@ -150,7 +151,7 @@ import { openTraceStream, redactArgv, redactText, TRACE_DRAIN_FLUSH_MS, TraceRef
 import { traceModeOf } from '../trace/mode.js';
 import { autoBashReadOnly, autoEditPass, READ_ONLY_ASK_MODE_REF, READ_ONLY_MODE_REF } from './auto-edits.js';
 import { ruleRepoKeyOf, ruleRepoKeysOf } from './repo-identity.js';
-import { intakePhrase, markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
+import { intakePhrase, markTaint, resultTaints, taintCardLine, taintCauseOf, taintCauseSentence, taintConsequence, taintNode, upfrontIntakeLine, withTaintLine, type SessionTaint, type TaintCardChange } from './taint.js';
 import { HELD_RESET_LINE, HELD_RESET_WHY, OUTSIDE_TEXT_TITLE, REWIND_WHY_WORDS, outsideTextBody, type RewindWhy } from './outside-choice.js';
 import { CHECKPOINT_DENY_LINE, CHECKPOINT_PROMPT, CHECKPOINT_WAIT_MS, validateCheckpointNotes, type CheckpointNotes, type TodoInput } from './checkpoint.js';
 import { CHECKPOINT_BAD_LINE, CHECKPOINT_NOT_ASKED_LINE, CHECKPOINT_SAVED_LINE, CHECKPOINT_TOOL, CHECKPOINT_TOOL_SPEC, nextTodos, tasksOfToolUse, todosOfInput, withAutoRecoveryOff, writeDraft, type CheckpointPhase, type LiveResetState, type ResetFold, type ResetLogRow, type TaskItem } from './reset-checkpoint.js';
@@ -159,20 +160,24 @@ import { buildSince, findTranscript, rewindGit, verifyTranscriptPrefix, type Sin
 import { ChainTracker, fullOutside, latestView, ledgerAdd, newLedger, smallOutside, viewOfRow, webToolSrcOf, type FoldedOutside, type IntakeRow, type IntakeSrc, type OutsideExtras, type OutsideLedgerState, type RewindAnchor, type TaintView } from './intake.js';
 import { ccToolAlwaysOffer, FIRST_PARTY_TOOL_PREFIX, FIRST_PARTY_READ_MODE_REF, firstPartyReadPass, OUTSIDE_READ_MODE_REF, outsideReadPass, recoveryReadOf } from './first-party-reads.js';
 import { netClassOf, type NetClassContext } from './net-class.js';
-import { bashSrcOf, causeOfSrc, editTargetOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
+import { bashSrcOf, causeOfSrc, editPathOf, fileSrcOf, mcpSrcOf, mcpToolParts, paradigmSteers, paradigmWriteOf, skillSrcOf, steeringPath, toolOfSrc } from './intake-sources.js';
 import { REPO_CONTEXT_PLUGIN } from './repo-context.js';
-import { manualHolds, MODE_RANK } from '../broker/run-mode.js';
+import { manualHolds, MODE_RANK, passStillAllowed, type PassMode, type StillAllowed } from '../broker/run-mode.js';
 import { voiceTag, type VoiceAttribution, type VoiceTurnLink } from '../voice/voice-control.js';
 import type { PrincipalKind, RunMode, SessionAnomalyReason, TaintCause, VoiceSentBy } from '@a-company/gnomon-contracts';
 import { pieceGuidance, VoicePieceCounter } from './voice-origin.js';
 import type { LoopRunRef } from '../loops/registry.js';
 import { loopClampAllows, withLoopOrigin } from './loop-clamp.js';
+import { answerMessagingRequest, isMessagingTool, messagingOpenAtInit, MESSAGING_OPEN_WHY, newMessagingState, noteAgentResult, noteInitTools, ungatedDetectorCovers, writeMessagingAnomaly, type MessagingState } from './messaging-closure.js';
 import { guidanceHashOf } from '../voice/table-talk.js';
 import type { GitVerbs } from '../git/kernel-verbs.js';
 import { GIT_VERB_TOOLS, GIT_VERBS_GUIDANCE, KERNEL_MCP_SERVER, kernelToolName, kernelWorktreeDirs } from '../git/verbs.js';
 import { sessionSystemPrompt } from './host-guidance.js';
-import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs } from './kernel-mcp.js';
-import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunSession } from './net-run-verb.js';
+import { KERNEL_MCP_ENTRY, kernelMcpAnswer, kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
+import type { RoomLive, RoomService } from '../room/service.js';
+import { AUTO_WORK_PATH_MAX, ROOM_TOOLS } from '@a-company/gnomon-contracts';
+import { climbsOut, commandWords } from './command-words.js';
+import { NetRunVerb, NET_RUN_STEER_LINE, NET_RUN_STEER_WHY, NET_RUN_TOOL, type NetRunExec, type NetRunMarks, type NetRunSession } from './net-run-verb.js';
 import { AUTO_WORK_STEER_WHY, gateClassTargets, WORK_CHECK_TOOL, type WorkCheckVerb, type WorkSession } from './work-check-verb.js';
 import { ModMcpRelay } from '../modhost/mcp-relay.js';
 import { liveSessionRoots, prepareRelaySpawn, removeRelayDirs } from '../modhost/mcp-relay-spawn.js';
@@ -192,6 +197,45 @@ export const QUEUE_LOW = 32;
 export const HISTORY_CAP = 32;
 /** the detector's per-session memory of tool_use ids (oldest forgotten first) */
 export const TOOL_ID_CAP = 1024;
+/**
+ * The unasked-tool tripwire (Aegis gate E, defect A): `approval.suspect{why}` of an always-asked tool that Claude Code
+ * refused by its own permission rules, with no can_use_tool request, in a place the kernel itself would NOT deny (the
+ * kernel's Claude mirror is wider than the kernel deny it mirrors, policy.ts claudeRules). Its sibling
+ * `ungated-tool-use` is the same detector's "it ran" half.
+ * NEITHER half sees an unasked Bash that ran and failed: with no decision reported, "ran" is read from a result that
+ * is not an error, and "refused" from Claude Code's own permission sentence. A Bash that ran and exited non-zero gives
+ * an error result whose text is the command's own output, which nothing here can tell from Claude Code's input check.
+ */
+export const UNASKED_REFUSAL_WHY = 'unasked-tool-refusal';
+export const UNGATED_RAN_WHY = 'ungated-tool-use';
+/** The most rows EACH half writes one by one in a session; one closing row per half at exit carries the rest as a count. */
+export const UNASKED_ROW_CAP = 8;
+/** Where a session's unasked counts stop (status shows them; a broken or hostile child cannot grow them without end). */
+export const UNASKED_COUNT_MAX = 9999;
+/** The most characters of Claude's reported `decision` a detector row carries (child-supplied text). */
+export const UNASKED_DECISION_MAX = 32;
+/** The four tools whose input names the path they write (the mirror's `Edit(...)` rules judge them by it). */
+const UNASKED_PATH_TOOLS: readonly string[] = Object.freeze(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/**
+ * Did Claude Code refuse this call by its own permission rules? It reports the call rejected, or the result is an
+ * error whose FIRST line (Claude Code's own words; the model's text comes on later lines) speaks of permission and
+ * denial (measured, Claude Code 2.1.353: "File is in a directory that is denied by your permission settings." for
+ * Write and Edit, "Permission to edit <path> has been denied." for NotebookEdit, "Permission to use Bash with command
+ * <command> has been denied." for Bash). An
+ * error of any other wording is Claude Code's input check (a file not read yet, a string not found, a missing
+ * parameter): it also comes with no request and is not a permission decision. Text is matched, never logged.
+ */
+export function claudeRefusedAlone(r: { isError: boolean; decision: string | null; text?: string }): boolean {
+  if (r.decision === 'reject') return true;
+  if (!r.isError || typeof r.text !== 'string') return false;
+  const first = r.text.replace(/^\s*<tool_use_error>/, '').split('\n', 1)[0]!.slice(0, 300);
+  // "Permission to …" opens Claude Code's own sentence; a command of several lines puts its "has been denied" on a later line
+  return /^Permission to /.test(first) || (/\bpermission/i.test(first) && /\bdenied\b/i.test(first));
+}
+/** Claude's reported decision as a detector row carries it: a short string or null (never more of the child's text). */
+function decisionOfRow(d: string | null): string | null {
+  return typeof d === 'string' ? d.slice(0, UNASKED_DECISION_MAX) : null;
+}
 
 /** #git-sweep (8.2.4 gaps): a sweep's git call killed past its bound is session.anomaly{why} (contracts SESSION_ANOMALY_REASONS) */
 const SWEEP_TIMEOUT_WHY: SessionAnomalyReason = 'sweep-timeout';
@@ -352,7 +396,7 @@ export interface SupervisorOptions {
   children: Pick<DaemonChildren, 'intend' | 'track' | 'stop'>;
   fuse: Pick<BudgetFuse, 'reserve' | 'release' | 'recordStreamUsage' | 'quotaError' | 'permit'> & Partial<Pick<BudgetFuse, 'reattribute'>>;
   /** P8-D96: decisionOf/expire/noteOf/suspect answer the permission channel; absent (or raise-only) ⇒ every request is denied */
-  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'noteOf' | 'suspect' | 'auto' | 'expireSessionBound'>>;
+  broker?: Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'expire' | 'noteOf' | 'suspect' | 'auto' | 'expireSessionBound' | 'cards'>>;
   /** the Gnomon home (session dirs, the claude pin and its private copy) */
   home: string;
   /** the user's home (the ~/.claude layers); the child's HOME is forced to it */
@@ -465,7 +509,7 @@ export interface SupervisorOptions {
    * P8-D87 run modes (broker/run-mode.ts RunModeControl.view): the session's EFFECTIVE mode (stricter of the chosen
    * mode and the strictness ceiling), read at every permission request. Absent ⇒ `ask` (Move 1's behaviour).
    */
-  runMode?: (hsid: string, repoKey: string) => { effective: RunMode; source?: string; ceiling?: RunMode } | null;
+  runMode?: (hsid: string, repoKey: string) => { effective: RunMode; source?: string; ceiling?: RunMode; chosen?: RunMode; repoMode?: RunMode } | null;
   watchMs?: number;
   /** TEST RIG ONLY (the fake claude is a #! wrapper): accept a script binary. The daemon never sets it. */
   allowScripts?: boolean;
@@ -519,6 +563,17 @@ export interface SupervisorOptions {
    * an edit or command on a gate-class path suspends auto-work for the session.
    */
   workCheck?: WorkCheckVerb;
+  /**
+   * #repo-room (spec §3.10, 8.3:linked-sessions slice 10): the room's membership port. Present ⇒ a session joins the
+   * room of its roots once it is live, leaves it at exit (`drained` keeps its leases), and a refused resume releases
+   * what a drain kept. Each event is ONE call; the calls never throw.
+   */
+  room?: Pick<RoomService, 'joined' | 'left' | 'resumeRefused' | 'hasRoomAt'> & Partial<Pick<RoomService, 'gate' | 'wrote'>>;
+  /**
+   * #repo-room: the four room tools (room/verbs.ts). Present ⇒ they are listed on the kernel's SDK server `gnomon` for
+   * every session that is not a loop session, and a session with a room carries ROOM_GUIDANCE in its system prompt.
+   */
+  roomVerbs?: KernelVerbSet;
   /** TEST SEAM (#net-run-verb): gnomon_run's runner (default execContained under the un-guarded session profile) */
   netRunExec?: NetRunExec;
   /**
@@ -654,6 +709,8 @@ interface Session {
   /** Aegis 8.2.4 M2: unresolved web tool_use ids (never evicted by the toolNames FIFO; dropped past WEB_USE_CAP ⇒ taint) */
   webUses: Map<string, string>;
   requested: Set<string>;
+  /** #messaging-closure: the agent ids read from this session's own Agent/Task results, and its refusal-anomaly turn */
+  messaging: MessagingState;
   /** item 3: ExitPlanMode tool_use input.plan by tool_use id (bounded TOOL_ID_CAP) and the last plan-file Write content (display only) */
   planUses: Map<string, string>;
   lastPlanFile: string | null;
@@ -807,6 +864,14 @@ interface Session {
   bridgeSuspect?: RowFold;
   /** #mod-tool-bridge detector: suspect appends in flight (awaited, bounded, when the fold is closed) */
   bridgeSuspectPending?: Set<Promise<unknown>>;
+  /**
+   * The unasked-tool tripwire: always-asked tool results that came with no can_use_tool request in this session, by
+   * what happened (`ran`: Claude ran it; `refused`: Claude refused it by its own rules), each stopped at
+   * UNASKED_COUNT_MAX, and how many refusal rows were written (at most UNASKED_ROW_CAP). Absent: none seen.
+   */
+  unasked?: { ran: number; refused: number; rows: number; ranRows: number };
+  /** F1 (Aegis gate E): the session roots' git dirs under any name (policy.ts sessionGitDirs), read once at spawn for the auto-edits pass */
+  gitDirs?: readonly string[];
 }
 
 /** A turn's origin as `turn.sent` records it. */
@@ -1096,14 +1161,14 @@ function ensureClaudeDir(userClaudeDir: string, rel: string): void {
 /** Aegis H1: every path a session could use to swap the binary the kernel runs next — write-denied. */
 export function binaryDenies(row: ClaudeCodePlatformRow, userHome: string, sourceReal: string, explicit?: string): PolicyPath[] {
   const expand = (p: string): string => (p.startsWith('~/') ? path.join(userHome, p.slice(2)) : p);
-  const linkLiteral = (p: string): string => path.join(realpathLoose(path.dirname(p)), path.basename(p)); // the link itself, parent resolved
+  const linkLiteral = (p: string): string => path.join(realpathHost(path.dirname(p)), path.basename(p)); // the link itself, parent resolved
   const out: PolicyPath[] = [
-    { path: realpathLoose(sourceReal), match: 'literal', class: 'binary' },
-    { path: realpathLoose(path.dirname(sourceReal)), match: 'subpath', class: 'binary' },
+    { path: realpathHost(sourceReal), match: 'literal', class: 'binary' },
+    { path: realpathHost(path.dirname(sourceReal)), match: 'subpath', class: 'binary' },
   ];
   for (const c of [...row.knownBinaries.map(expand), ...(explicit ? [explicit] : [])]) {
     if (!path.isAbsolute(c)) continue;
-    out.push({ path: linkLiteral(c), match: 'literal', class: 'binary' }, { path: realpathLoose(c), match: 'literal', class: 'binary' });
+    out.push({ path: linkLiteral(c), match: 'literal', class: 'binary' }, { path: realpathHost(c), match: 'literal', class: 'binary' });
   }
   return out;
 }
@@ -1147,6 +1212,8 @@ export class SessionSupervisor {
   /** Aegis M2: the kernel git verbs, never on win32 (its session profile has no .git / kernel-worktree denies yet) */
   readonly #gitVerbs: GitVerbs | undefined;
   readonly #workCheck: WorkCheckVerb | undefined;
+  /** #repo-room: the room tools; like the other kernel verbs, never on win32 */
+  readonly #roomVerbs: KernelVerbSet | undefined;
   readonly #netRun: NetRunVerb | undefined;
   /** #file-marks (8.2.4 D5): the live marks on what tainted sessions wrote, and the read checks */
   readonly #marks: MarkWatch;
@@ -1195,8 +1262,9 @@ export class SessionSupervisor {
     this.#sessionSip = sessionSipProbe(o);
     this.#gitVerbs = this.#platform === 'win32' ? undefined : o.gitVerbs;
     this.#workCheck = this.#platform === 'win32' ? undefined : o.workCheck;
+    this.#roomVerbs = this.#platform === 'win32' ? undefined : o.roomVerbs;
     // #net-run-verb (§2f): gnomon_run, served only to guarded spawns (darwin: the only guard backend)
-    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, argv) => this.#markedOperands(cwd, argv), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
+    this.#netRun = this.#platform === 'darwin' ? new NetRunVerb({ log: o.log, ...(o.broker ? { broker: o.broker } : {}), children: o.children, ...(o.logger ? { logger: o.logger as never } : {}), ...(o.netRunExec ? { exec: o.netRunExec } : {}), marksFor: (cwd, command) => this.#markedOperands(cwd, command), sweep: { source: () => (o.netGuard?.procSource !== undefined ? o.netGuard.procSource : prebuiltProcSource({ roots: () => this.liveRoots() })), ...(o.netGuard?.orphanKills !== undefined ? { orphanKills: o.netGuard.orphanKills } : {}) } }) : undefined;
     this.#marks = new MarkWatch({ ...(o.markRows ? { rows: o.markRows } : {}), ...(o.markAnchorBlob ? { anchorBlob: o.markAnchorBlob } : {}), onRetire: (r) => void this.#markLog('file.mark.retired', { repo: r.repo, path: r.path, postHash: r.postHash, why: r.why }) });
     // the session identity is resolved ONCE, at daemon start, from the OS (runner/env.ts), never from the daemon's env
     this.#identity = (o.identity ?? sessionIdentity)();
@@ -1211,14 +1279,14 @@ export class SessionSupervisor {
     } else {
       const plan = planSessionPath(joined.split(':'), { home: this.#userHome() });
       this.#sessionPath = plan.dirs.join(':');
-      this.#pathDenies = plan.denies.map((p) => ({ path: realpathLoose(p), match: 'subpath', class: 'persistence' }));
+      this.#pathDenies = plan.denies.map((p) => ({ path: realpathHost(p), match: 'subpath', class: 'persistence' }));
     }
     // Aegis ruling 3: one row at daemon start when the OS identity is incomplete (names only, no error text)
     const missing = missingIdentity(this.#identity);
     if (missing.length) void Promise.resolve().then(() => o.log('session.sandbox', { phase: 'identity', missing })).catch(() => undefined);
     this.#slash = new SlashSkillsProbe({ home: o.home, ...(o.slashProbe ? { run: o.slashProbe } : {}) });
     this.#local = new LocalLane({
-      log: o.log, children: o.children, fuse: o.fuse, ...(o.broker ? { broker: o.broker } : {}), ...(this.#gitVerbs ? { gitVerbs: this.#gitVerbs } : {}), ...(o.runMode ? { runMode: o.runMode } : {}), home: o.home, ...(o.userHome ? { userHome: o.userHome } : {}), identity: this.#identity, sessionPath: this.#sessionPath, pathDenies: this.#pathDenies,
+      log: o.log, children: o.children, fuse: o.fuse, ...(o.broker ? { broker: o.broker } : {}), ...(this.#gitVerbs ? { gitVerbs: this.#gitVerbs } : {}), ...(this.#roomVerbs ? { roomVerbs: this.#roomVerbs } : {}), ...(o.room ? { room: o.room } : {}), ...(o.runMode ? { runMode: o.runMode } : {}), home: o.home, ...(o.userHome ? { userHome: o.userHome } : {}), identity: this.#identity, sessionPath: this.#sessionPath, pathDenies: this.#pathDenies,
       kernelPrincipal: o.kernelPrincipal, sock: o.sock, ...(o.env ? { env: o.env } : {}), ...(o.endpointPort ? { endpointPort: o.endpointPort } : {}),
       ...(o.linkedFolders ? { linkedFolders: o.linkedFolders } : {}), platform: this.#platform, ...(o.macosMajor ? { macosMajor: o.macosMajor } : {}),
       ...(o.sipEnabled ? { sipEnabled: o.sipEnabled } : {}), ...(o.local ? { config: o.local } : {}), ...(o.localProbeFetch ? { probeFetch: o.localProbeFetch } : {}),
@@ -1396,6 +1464,10 @@ export class SessionSupervisor {
     this.#resuming.add(r.hsid);
     try {
       return await this.#resumeClaimed(r);
+    } catch (err) {
+      // #repo-room: a refused resume releases the leases the drain kept
+      await this.#o.room?.resumeRefused(r.hsid);
+      throw err;
     } finally {
       this.#resuming.delete(r.hsid);
     }
@@ -1581,7 +1653,11 @@ export class SessionSupervisor {
       const hooks = approved.length ? mergeHooks(hooksJson.hooks, hooksBlock(approved)) : hooksJson.hooks;
       // Aegis round 2 H: the session cache vars also ride the settings env block Claude Code applies to every tool process,
       // so a tool sees them even where Claude Code does not pass its own env through (belt and braces; p10m-write-allow)
-      const perms = claudePermissions(policy, this.#platform);
+      const perms0 = claudePermissions(policy, this.#platform);
+      // F3 (Aegis gate E), a guard: a rule with no glob whose path is a directory on disk now is not handed to Claude
+      // Code (it would deny everything inside, alone); what was dropped rides the session.sandbox row below
+      const mirror = dropDirectoryRules(perms0.permissions.deny);
+      const perms = { ...perms0, permissions: { ...perms0.permissions, deny: mirror.deny } };
       const cacheEnv = scratch ? Object.fromEntries(Object.keys(SESSION_CACHE_ENV).map((k) => [k, env[k]!])) : {};
       const distroServers = (mcpJson.mcpServers as Record<string, unknown> | undefined) ?? {}; // verified generated (kernel output)
       const desk0 = this.#o.deskMcp ? this.#o.deskMcp(distroServers, { hsid, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}) }) : distroServers;
@@ -1592,7 +1668,7 @@ export class SessionSupervisor {
       // #kernel-mcp: the kernel's own SDK server, last, so no distro or mod server can take its name. It also serves
       // gnomon_checkpoint (#reset-checkpoint); the daemon always builds the git verbs and the check verb
       // #net-run-verb (§2f): a guarded spawn's kernel server also serves gnomon_run (the tool list is fixed at spawn)
-      const withKernel = this.#gitVerbs || this.#workCheck || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
+      const withKernel = this.#gitVerbs || this.#workCheck || this.#roomVerbs || (wantGuard && this.#netRun) ? { ...desk, [KERNEL_MCP_SERVER]: { ...KERNEL_MCP_ENTRY } } : desk;
       // #mod-tool-bridge: the bridge's SDK entry, AFTER the desk merge and last, so no repo, distro or mod server can
       // take the name; only when the list rule yields a tool NOW (never in production before P5). This is the Claude
       // Code spawn path: a local session never comes here. The entry is the constant: no env, no path, no token.
@@ -1700,7 +1776,7 @@ export class SessionSupervisor {
       if (permit.billing !== 'subscription') throw new PreflightRefusal('api_billing_refused', 'api-token billing is not wired into the session spawn yet (M1.7 slice 2)', { billing: permit.billing });
       const settingSources = settingSourcesFor(hooksMode);
       const fork = this.#forkOf.get(req);
-      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
+      const argv = drv.argv({ uuid, ...(r ? { resume: true } : {}), ...(fork ? { fork } : {}), policyPath, mcpConfigPath, settingSources, ...(repoCtx ? { pluginDirs: repoCtx.pluginDir ? [repoCtx.pluginDir] : [], addDirs: repoCtx.memoryDirs } : {}), appendSystemPrompt: sessionSystemPrompt({ ...(req.systemPrompt !== undefined ? { systemPrompt: req.systemPrompt } : {}), gitVerbs: this.#gitVerbs ? GIT_VERBS_GUIDANCE : null, room: this.#roomLine(spawnRoots, req.worktree ?? req.cwd, (g?.from.loopOrigin ?? seamLoop) !== undefined) }), ...(req.model && req.model !== 'claude' && req.model !== 'any' && req.model !== 'default' ? { model: req.model } : {}) });
       const spawnExtras: DarwinSessionExtras = marker ? { ...extras, spawnMarker: marker.markerPath } : extras;
       const plan = sessionLaunchPlan({ policy, binaryReal: priv.exec, argv, extras: spawnExtras, hsid, ...(proxy && marker ? { guard: { proxyPort: proxy.port, kernelSock: this.#o.sock, markerPath: marker.markerPath } } : {}) }, this.#platform, this.#o.macosMajor, this.#sessionSip);
       // #net-guard (§2c step 7, first check): a guarded launch must render the guarded profile (network class full)
@@ -1747,11 +1823,18 @@ export class SessionSupervisor {
       const spawnRec: SpawnRecord | null = marker && c.pid !== undefined ? { claudePid: c.pid, pgid: c.pid, startedAtMs, markerPath: marker.markerPath, controlPath: marker.controlPath } : null;
       const s: Session = {
         hsid, uuid, principalId, owner: req.principal, cwd: req.cwd, ...(req.worktree ? { worktree: req.worktree } : {}), child: c, exited, spawnPermit: permit, turnPermits: [], turnIds: [], turnOrigins: [], bridgeRate: newBridgeRate(), bridgeAllowed: new Set(), checkAllowed: new Set(), consumedTurns: 0, replayLive: false,
-        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
+        watchHash: wHash, gitHash: gHash, layerInput, env, state: 'running', turns: r?.lastTurn ?? 0, seq: 0, meter: drv.newMeter(), stderrBytes: 0, watch: null, pending: new Map(), toolNames: new Map(), webUses: new Map(), requested: new Set(), messaging: newMessagingState(), planUses: new Map(), lastPlanFile: null, policy, ...(scratch ? { sessionCache: scratch.cache } : {}), trace, lastMode: null, planApproved: false, taint: null, outside: newLedger(), chain: new ChainTracker(), intakeSrcs: new Map(), rewindAnchor: null, cardsChanged: 0, model: req.model && req.model !== 'any' && req.model !== 'default' ? req.model : 'claude',
         contextTokens: r ? null : 0, seenModel: null, switching: null, controlWaiters: new Map(), modelUncertain: null,
         ...(repoCtx ? { skills: { dir: repoCtx.pluginDir, ctx: { skills: repoCtx.skills, refused: repoCtx.refused } } } : {}), binary: { exec: priv.exec, sha256: priv.sha256 },
         netGuard: proxy ? 'arming' : g?.open === true ? 'failed' : this.#guardAvailable() ? 'off' : 'unavailable', spawnRec, proxy, openReq: req, spawnLayersHash: lHash, spawnGitHash: gHash, ...(proxy ? { guardProfileHash: plan.profileHash, launchExtras: extras, refusedHosts } : {}),
       };
+      // F1 (Aegis gate E): the roots' git dirs under any name, read once here for the auto-edits pass. Unreadable ⇒ the
+      // roots themselves, so every edit in them is a git-dir card: it fails toward asking, never toward an auto-pass
+      try {
+        s.gitDirs = sessionGitDirs(spawnRoots);
+      } catch {
+        s.gitDirs = spawnRoots.map((r) => realpathHost(r));
+      }
       if (g) carryGuarded(g.from, s);
       // #mod-mcp-relay (T-2026-11-28-004): this session's relayed mod servers, each spawned by the kernel on its first
       // message under its own mod-mcp profile (derived from THIS session's policy input), outside claude's process tree
@@ -1814,6 +1897,7 @@ export class SessionSupervisor {
         ...(r ? { resumedFrom: r.drainedEventId, drainOutcome: r.outcome } : {}),
         ...(headAt ? { headAt } : {}),
         ...(trace ? { traced: true } : traceRefused ? { traced: false, traceRefused } : {}),
+        ...(mirror.dropped.length ? { mirrorDropped: { count: mirror.dropped.length, first: mirror.dropped.slice(0, MIRROR_DROPPED_LIST_MAX) } } : {}),
       }, { session: hsid });
       for (const cause of taintAtSpawn) await this.#taintRow(s, cause);
       // #file-marks: the session's place (its rows and Paradigm writes are placed by it); a spawn-time taint takes the
@@ -1821,6 +1905,9 @@ export class SessionSupervisor {
       this.#marks.place(hsid, ruleRepoKeyOf(spawnRoots), realLoose(req.worktree ?? req.cwd));
       if (s.taint !== null) this.#sweepBaseline(s);
       for (const h of s.contextMarks ?? []) await this.#intake(s, 'inherited-file', fileSrcOf(h, 'context'));
+      // #repo-room: the live session joins the room of its roots. A guarded respawn of a live member is not a join; the
+      // open-profile resume after a failed guard is one (that session left when its guard failed)
+      if (!g || g.open === true) await this.#o.room?.joined({ hsid, roots: spawnRoots, laneRoot: req.worktree ?? req.cwd, editRoots: this.#editRoots(s), loop: s.loopOrigin !== undefined, resumed: r !== undefined && !g });
       // #net-guard: a guarded spawn verifies (init, a claude-pid CONNECT) before `on`; until then every request is held
       if (proxy) {
         if (!g) await this.#guardRow(s, 'arming');
@@ -1899,7 +1986,7 @@ export class SessionSupervisor {
       const c = repoHookCard(set, h, roots.join(' + '), [...repoSettingsLines(repoSettingsInfo(roots)), ...contextLines]);
       try {
         const card = await this.#o.broker.raise({
-          kind: 'gate-class', requestedBy: this.#o.kernelPrincipal, hsid, attended: true, detail: c.detail, lines: c.lines, block: c.block,
+          kind: 'gate-class', requestedBy: this.#o.kernelPrincipal, hsid, attended: true, detail: c.detail, lines: c.lines, block: c.block, ...(c.flags.length ? { flags: [...c.flags] } : {}),
           effect: async (decision) => {
             this.#pendingHookCards.delete(key);
             // only an explicit allow or deny is recorded: any other outcome (withdraw) leaves the hook undecided (re-raised next open)
@@ -1968,6 +2055,9 @@ export class SessionSupervisor {
     if (s.watch) clearInterval(s.watch);
     s.watch = null;
     await this.#expirePending(s, 'session-exited');
+    // #repo-room: a drain keeps the session's leases; any other exit releases them. A process replaced by its guarded
+    // respawn stays a member
+    if (!s.guardRespawn) await this.#o.room?.left(s.hsid, s.drained ? 'drained' : 'exited');
     // #git-sweep (§4a): stop, drain and exit sweep synchronously (awaited here); a guarded respawn keeps the baseline
     if (s.taint !== null || this.#sweeps.has(s.hsid)) await this.#sweep(s).catch(() => undefined);
     if (!s.guardRespawn) this.#sweeps.delete(s.hsid);
@@ -1985,6 +2075,7 @@ export class SessionSupervisor {
     s.consumedTurns = 0;
     // #mod-tool-bridge: the session's folded rows are written now; its rate state dies with it
     await this.#closeBridgeSuspect(s);
+    await this.#closeUnasked(s).catch(() => undefined); // the unasked-tool tripwire's closing count
     await this.#o.modBridge?.closeSession(s.hsid).catch(() => undefined);
     // #mod-mcp-relay: every relayed server's process group is killed with the session, and its dirs go
     if (s.relay) {
@@ -2046,6 +2137,13 @@ export class SessionSupervisor {
           await this.#o.log('billing.api.refused', { hsid: s.hsid, where: ['init.apiKeySource'], keys: [ev.apiKeySource] }, { session: s.hsid });
           await this.#stopSession(s, 'api-key-source');
         }
+        // #messaging-closure: at EVERY init, a built-in tool outside the pin is an anomaly row only (never a stop) ...
+        await noteInitTools(this.#o.log, s.hsid, ev.tools);
+        // ... and a tool list naming ListAgents (or no tool list at all) stops the session
+        if (s.state === 'running' && messagingOpenAtInit(ev.tools)) {
+          await writeMessagingAnomaly(this.#o.log, s.hsid, { why: MESSAGING_OPEN_WHY });
+          await this.#stopSession(s, MESSAGING_OPEN_WHY);
+        }
         return;
       case 'partial':
         if (ev.parentToolUseId === null) this.#replyEdge(s, ev.type, ev.stopReason);
@@ -2060,14 +2158,14 @@ export class SessionSupervisor {
           // #reset-checkpoint (§4b): the latest TodoWrite list (main thread), each item's changedAt carried
           if (t.name === 'TodoWrite' && ev.parentToolUseId === null) {
             const list = todosOfInput(t.input);
-            if (list) s.todos = nextTodos(s.todos ?? [], list, new Date().toISOString());
+            if (list) s.todos = nextTodos(s.todos ?? [], list, new Date().toISOString(), { changedAfter: s.taint !== null });
           }
           // Claude Code 2.1.333: TaskCreate / TaskUpdate replaced TodoWrite; the task list feeds the same todos
           if ((t.name === 'TaskCreate' || t.name === 'TaskUpdate') && ev.parentToolUseId === null) {
             const tasks = tasksOfToolUse(s.tasks ?? [], t.name, t.input);
             if (tasks) {
               s.tasks = tasks;
-              s.todos = nextTodos(s.todos ?? [], tasks.map((x) => ({ content: x.content, status: x.status })), new Date().toISOString());
+              s.todos = nextTodos(s.todos ?? [], tasks.map((x) => ({ content: x.content, status: x.status })), new Date().toISOString(), { changedAfter: s.taint !== null });
             }
           }
           // #file-marks (§4b): a read-class tool_use waits on its result (main chain and subagents)
@@ -2161,11 +2259,18 @@ export class SessionSupervisor {
         s.chain.onLine({ uuid: ev.uuid ?? null, parentToolUseId: ev.parentToolUseId ?? null, content: ev.content }, s.turns);
         // #intake-sources (plugin-skill, probe p-taint-sources a): the skill body is the synthetic user line after its result
         if (ev.synthetic === true && s.skillBody) await this.#skillFire(s);
+        // the unasked-tool tripwire: each result's edit target, read before the loop below forgets it
+        const refusedTargets = new Map<string, string>();
+        for (const r of ev.toolResults) {
+          const wu = s.writeUses?.get(r.toolUseId);
+          if (wu && typeof wu.path === 'string') refusedTargets.set(r.toolUseId, wu.path);
+        }
         for (const r of ev.toolResults) {
           await this.#closeWindow(s, r.toolUseId, 'closed'); // #net-guard (§2g): a window closes at its tool_use's result
           // Aegis 8.2.4 M2: the web map first (the toolNames FIFO may have evicted the id)
           const tool = s.webUses.get(r.toolUseId) ?? s.toolNames.get(r.toolUseId);
           s.webUses.delete(r.toolUseId);
+          noteAgentResult(s.messaging, tool, r); // #messaging-closure: the agent ids of this session's own Agent/Task results
           if (resultTaints(tool, r.decision)) {
             await this.#intakeOfTool(s, tool!, r.toolUseId);
             continue;
@@ -2183,7 +2288,7 @@ export class SessionSupervisor {
           s.readUses?.delete(r.toolUseId);
           if (readUse) {
             const hit = this.#readHit(s, readUse.tool, readUse.input, r);
-            if (hit === 'failed') await this.#readFailClosed(s, readUse.tool, r.toolUseId, 'check-failed');
+            if (hit === 'failed' || hit === 'spent') await this.#readFailClosed(s, readUse.tool, r.toolUseId, hit === 'spent' ? 'check-spent' : 'check-failed');
             else if (hit) await this.#intake(s, 'inherited-file', fileSrcOf(hit, hit.via), { tool: readUse.tool, toolUseId: r.toolUseId });
           }
           if (held?.kind === 'bash') await this.#intake(s, 'bash-network', held, { tool: 'Bash', toolUseId: r.toolUseId });
@@ -2205,9 +2310,17 @@ export class SessionSupervisor {
         // Aegis detector: a gated tool that ran (Claude accepted it, or it did not error) with no can_use_tool request
         for (const r of ev.toolResults) {
           const tool = s.toolNames.get(r.toolUseId);
-          if (!tool || !(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || s.requested.has(r.toolUseId)) continue;
+          if (!tool || !ungatedDetectorCovers(tool) || s.requested.has(r.toolUseId)) continue; // #messaging-closure: names SendMessage and ListAgents
           if (r.decision === 'accept' || (r.decision === null && !r.isError)) {
-            await this.#o.broker?.suspect?.('ungated-tool-use', { hsid: s.hsid, tool, toolUseId: r.toolUseId, decision: r.decision }, s.hsid).catch(() => undefined);
+            // F5: capped like the other half (UNASKED_ROW_CAP rows, then one count at exit)
+            const u = this.#noteUnasked(s, 'ran');
+            if (u.ranRows < UNASKED_ROW_CAP) {
+              u.ranRows++;
+              await this.#o.broker?.suspect?.(UNGATED_RAN_WHY, { hsid: s.hsid, tool, toolUseId: r.toolUseId.slice(0, 128), decision: decisionOfRow(r.decision) }, s.hsid).catch(() => undefined);
+            }
+          } else if (!ev.replay && s.replayLive) {
+            // the tripwire's other half: Claude refused an always-asked tool by its own rules (a history replay is not judged)
+            await this.#unaskedRefusal(s, tool, r, refusedTargets.get(r.toolUseId) ?? null);
           }
         }
         return;
@@ -2284,7 +2397,9 @@ export class SessionSupervisor {
     // gnomon_checkpoint (#reset-checkpoint) rides the kernel server, which exists where the git verbs or the check verb do
     // #net-run-verb (§2f): gnomon_run is composed in ONLY for a guarded spawn (its proxy exists); others never list it
     const netRun = s.proxy !== null ? this.#netRun : undefined;
-    const verbs = this.#gitVerbs || this.#workCheck || netRun ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never) : undefined;
+    // #repo-room: the four room tools, never for a loop session
+    const room = s.loopOrigin ? undefined : this.#roomVerbs; // a loop session gets no room tools (spec 3.10)
+    const verbs = this.#gitVerbs || this.#workCheck || netRun || room ? kernelVerbs(this.#gitVerbs, this.#workCheck, this.#checkpointVerb as never, netRun as never, room) : undefined;
     if (!verbs || ev.serverName !== KERNEL_MCP_SERVER) {
       await this.#write(s, drv.errorLine(ev.requestId, `no sdk mcp server named ${ev.serverName.slice(0, 64)}`), { answer: 'error', requestId: ev.requestId, channel: 'kernel-mcp' });
       return;
@@ -2309,7 +2424,7 @@ export class SessionSupervisor {
    * allow rule or a hook can let a tool run with no can_use_tool request at all.
    */
   #bridgeSession(s: Session): BridgeSession {
-    const mode = this.#modeTransition(s, repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]));
+    const heldNow = (): BridgeSession['held'] => bridgeHeld({ loop: s.loopOrigin !== undefined, mode: this.#modeTransition(s, repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])])), planApproved: s.planApproved });
     const i = Math.max(1, s.consumedTurns) - 1;
     const origin = s.turnOrigins[i];
     return {
@@ -2318,10 +2433,73 @@ export class SessionSupervisor {
       agent: BRIDGE_AGENT_LABEL,
       turn: s.turnIds[i] ?? null,
       surface: origin === 'voice' || origin === 'voice-unverified' ? 'voice' : 'bridge',
-      held: bridgeHeld({ loop: s.loopOrigin !== undefined, mode, planApproved: s.planApproved }),
+      held: heldNow(),
+      heldNow,
       rate: s.bridgeRate,
       running: () => s.state === 'running',
     };
+  }
+
+  /** The unasked-tool tripwire: one more unasked result of this kind (stops at UNASKED_COUNT_MAX). */
+  #noteUnasked(s: Session, what: 'ran' | 'refused'): { ran: number; refused: number; rows: number; ranRows: number } {
+    const u = (s.unasked ??= { ran: 0, refused: 0, rows: 0, ranRows: 0 });
+    if (u[what] < UNASKED_COUNT_MAX) u[what]++;
+    return u;
+  }
+
+  /**
+   * The unasked-tool tripwire (Aegis gate E, defect A). A tool_result for an always-asked tool (ALWAYS_ASK_TOOLS) whose
+   * tool_use id had NO can_use_tool request in this session, and which Claude Code refused by its own permission rules
+   * (claudeRefusedAlone): Claude decided alone. That is RIGHT where the mirror is exact (a subpath, a file literal, a
+   * steering glob: `<root>/.claude/**`, `~/.claude/**`): the rules exist so that Claude refuses those itself. So for
+   * the four path tools the call's own path (`target`, from its tool_use input, as #noteWrite kept it: resolved
+   * against the cwd the claude child runs in, and short enough to open) is judged by the kernel gate, deniedWrite
+   * over the session's denyWrite. The kernel would deny it too ⇒ an expected mirror refusal: no row, no count. The
+   * kernel would NOT deny it ⇒ the mirror is wider than the kernel deny: approval.suspect{why:'unasked-tool-refusal',
+   * hsid, tool, toolUseId, decision, kernelDeny:'no'} and a count for status (unaskedOf). Bash names no path, and a
+   * path tool whose input was not kept, or whose path spends the step budget, is not known either: the row is written
+   * with kernelDeny:'unknown'. At most
+   * UNASKED_ROW_CAP rows a session. Not judged: a call the kernel answered in any way (auto-pass, card or deny: its
+   * request is in Session.requested); a tool_use this stream never showed (a call from before a restart); a tool the
+   * policy removes by bare name (Bash on win32); Claude Code's own input errors. Never throws.
+   */
+  async #unaskedRefusal(s: Session, tool: string, r: { toolUseId: string; isError: boolean; decision: string | null; text?: string }, target: string | null): Promise<void> {
+    try {
+      if (!(ALWAYS_ASK_TOOLS as readonly string[]).includes(tool) || (this.#platform === 'win32' && tool === 'Bash') || !claudeRefusedAlone(r)) return;
+      let kernelDeny: 'no' | 'unknown' = 'unknown';
+      if (UNASKED_PATH_TOOLS.includes(tool) && target !== null && target !== '' && !target.includes('\u0000')) {
+        const steps = new ResolveSteps();
+        const denied = deniedWrite(target, s.policy.denyWrite, this.#platform, steps) !== null;
+        if (!steps.spent) {
+          if (denied) return; // the mirror did its job (another spelling of a denied file included: the kernel denies it as well)
+          kernelDeny = 'no';
+        }
+      }
+      const u = this.#noteUnasked(s, 'refused');
+      if (u.rows >= UNASKED_ROW_CAP) return;
+      u.rows++;
+      await this.#o.broker?.suspect?.(UNASKED_REFUSAL_WHY, { hsid: s.hsid, tool, toolUseId: r.toolUseId.slice(0, 128), decision: decisionOfRow(r.decision), kernelDeny }, s.hsid).catch(() => undefined);
+    } catch {
+      /* a tripwire never breaks the stream it watches */
+    }
+  }
+
+  /** Both halves at session exit: what each saw past UNASKED_ROW_CAP, as ONE row per half with the count. */
+  async #closeUnasked(s: Session): Promise<void> {
+    const u = s.unasked;
+    if (!u) return;
+    for (const [why, seen, rows] of [[UNASKED_REFUSAL_WHY, u.refused, u.rows], [UNGATED_RAN_WHY, u.ran, u.ranRows]] as const) {
+      if (seen <= rows) continue;
+      await this.#o.broker?.suspect?.(why, { hsid: s.hsid, coalesced: true, count: seen - rows, ...(seen >= UNASKED_COUNT_MAX ? { atLeast: true } : {}) }, s.hsid).catch(() => undefined);
+    }
+    u.rows = u.refused;
+    u.ranRows = u.ran;
+  }
+
+  /** status.runModes.sessions[].unasked: a live session's unasked always-asked tool results (null: none seen). */
+  unaskedOf(hsid: string): { ran: number; refused: number } | null {
+    const u = this.#sessions.get(hsid)?.unasked;
+    return u ? { ran: u.ran, refused: u.refused } : null;
   }
 
   /** #mod-tool-bridge: write this session's suspect row now and wait (bounded) for it to be in the log. */
@@ -2441,9 +2619,15 @@ export class SessionSupervisor {
     return s.netCtx;
   }
 
-  /** #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded) */
+  /**
+   * #intake-sources (C4): note an editing tool_use's target or a first-party Paradigm write until its result (bounded).
+   * The target is resolved against the session's cwd (where the claude child runs), then capped: a relative path and one
+   * padded with `./` are recorded as the file they name; a path too long to open names no file.
+   */
   #noteWrite(s: Session, toolUseId: string, tool: string, input: unknown): void {
-    const target = editTargetOf(tool, input);
+    const raw = editPathOf(tool, input);
+    const abs = raw !== null ? path.resolve(s.cwd, raw) : null;
+    const target = abs !== null && !tooLongToOpen(abs) ? abs : null;
     const pw = target === null && this.#o.firstPartyMcp?.(s.hsid) === true ? paradigmWriteOf(tool, input) : null;
     if (target === null && pw === null) return;
     const m = (s.writeUses ??= new Map());
@@ -2455,6 +2639,8 @@ export class SessionSupervisor {
    * #intake-sources (C4, recorded only): an accepted edit result writes file.written{hsid, path (repo-relative), tool,
    * postHash, tainted} (the kernel hashes the file NOW, after the result line); an accepted first-party Paradigm write
    * writes paradigm.written{hsid, op, id?, tainted}. A path outside the session roots or unreadable is not recorded.
+   * #repo-room: an accepted edit whose file.written row did not land (its path is one the row's closed check refuses, or
+   * one `#repoRel` does not place) is told to the room by a call, so its footprint and overlap do not depend on the name.
    */
   async #recordWrite(s: Session, toolUseId: string, resultText = ''): Promise<void> {
     const w = s.writeUses?.get(toolUseId);
@@ -2465,19 +2651,23 @@ export class SessionSupervisor {
       // #file-marks (D5): the row names its repo (repoKeyOf) and root (the realpath it was written under); a write into
       // the cwd's Claude memory dir (outside the roots) is its own repo, memory:<dir>
       const rel = this.#repoRel(s, w.path);
-      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(path.isAbsolute(w.path) ? memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())) : null);
-      if (place === null) return;
+      const place = rel ? { repo: this.#repoKey(s), root: rel.root, rel: rel.rel, abs: rel.abs } : ((m) => (m ? { ...m, abs: path.join(m.root, m.rel) } : null))(memoryPlace(w.path, claudeMemoryDirs(s.cwd, this.#userHome())));
+      if (place === null) return this.#roomWrote(s, w.path);
       let postHash: string;
       try {
         postHash = `sha256:${createHash('sha256').update(await fs.promises.readFile(place.abs)).digest('hex')}`;
       } catch {
+        // gone or unreadable by now: there is no hash to record, and the write still happened
+        if (rel !== null) this.#roomWrote(s, place.abs);
         return;
       }
       if (tainted) {
         s.writtenAfter = (s.writtenAfter ?? 0) + 1;
         if (rel === null || steeringPath(place.rel)) s.steersAfter = (s.steersAfter ?? 0) + 1;
       }
-      await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
+      const landed = await this.#markLog('file.written', { hsid: s.hsid, path: place.rel, tool: w.tool, postHash, tainted, repo: place.repo, root: place.root }, { session: s.hsid });
+      // the Claude memory folder (rel null) is in no checkout
+      if (!landed && rel !== null) this.#roomWrote(s, place.abs);
       return;
     }
     if (w.op === undefined) return;
@@ -2489,6 +2679,27 @@ export class SessionSupervisor {
     // the content families only; reindex and `.purpose` writes are not: the sweep marks the `.purpose` path)
     const id = paradigmWriteIdOf(w.op, resultText, w.id);
     await this.#markLog('paradigm.written', { hsid: s.hsid, op: w.op, ...(id ? { id } : {}), tainted }, { session: s.hsid });
+  }
+
+  /**
+   * #repo-room: an accepted edit that left no file.written row, by the realpath of its file; for one gone by now, of the
+   * folder it was in. A macOS alias is taken off first where the SAME file is there without it (`unaliasedReal`: no
+   * realpath call collapses one). The agent chose the path: one that spends the step budget goes as written. The room
+   * places it under the roots it tracks and drops anything outside them, and a file named by inode with it. Never
+   * throws into the result path.
+   */
+  #roomWrote(s: Session, file: string): void {
+    try {
+      let at = unaliasedReal(file, this.#platform);
+      try {
+        at = realpathLoose(at);
+      } catch {
+        /* UnresolvablePath: as written */
+      }
+      this.#o.room?.wrote?.(s.hsid, at);
+    } catch {
+      /* the room could not take it */
+    }
   }
 
   /** #file-marks: write a mark row and fold it into the live marks (a row that fails to append is not folded) */
@@ -2535,30 +2746,49 @@ export class SessionSupervisor {
   }
 
   /**
-   * Aegis 824 H7: the gnomon_run argv operands (flags skipped; `--opt=value` checks the value) that carry a live mark:
-   * a marked file (by path or by content), or a directory holding one. Returned relative to `cwd`, at most 16. Throws
-   * through to NetRunVerb, which logs and names none.
+   * Aegis 824 H7: the files a gnomon_run command names (#command-words) that carry a mark: a marked file (by path or by
+   * content), or a directory holding one. Returned relative to `cwd`, at most 16. One PathLookup for the command.
+   * `unchecked` (Aegis S1): the words do not settle every file the shell would open, a
+   * `../` path is not there from this folder, a check threw (its steps were spent,
+   * or a lookup failed), or names were left when 16 were found. The names found stay, so an operand that spends the
+   * budget cannot take a marked file's name off the card. With no file mark anywhere there is nothing to say.
    */
-  #markedOperands(cwd: string, argv: readonly string[]): string[] {
-    if (!this.#marks.any()) return [];
+  #markedOperands(cwd: string, command: string): NetRunMarks {
+    if (!this.#marks.anyFile()) return { marked: [], unchecked: false };
+    const look = new PathLookup();
     const out: string[] = [];
-    for (const a of argv) {
-      const op = a.startsWith('-') ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : '') : a;
-      if (!op || op.length > 4096) continue;
+    const words = commandWords(command);
+    let unchecked = words.unsettled;
+    for (const op of words.names) {
+      // resolved first (string work only), then measured: an operand padded with `./` is a plain path once resolved
       const abs = path.resolve(cwd, op);
-      let dir = false;
-      try {
-        dir = fs.statSync(abs).isDirectory();
-      } catch {
-        dir = false;
+      if (tooLongToOpen(abs)) {
+        unchecked ||= climbsOut(op);
+        continue;
       }
-      const hit = dir ? this.#marks.scopeHit(abs) : this.#marks.readHit(abs, null);
-      if (!hit) continue;
       const rel = path.relative(cwd, abs) || '.';
-      if (!out.includes(rel)) out.push(rel);
-      if (out.length >= 16) break;
+      if (out.includes(rel)) continue;
+      if (out.length >= 16) {
+        unchecked = true;
+        break;
+      }
+      let hit: unknown;
+      try {
+        const real = look.real(abs);
+        let dir = false;
+        try {
+          dir = fs.statSync(real).isDirectory();
+        } catch {
+          unchecked ||= climbsOut(op); // not there from this folder: the command may read it from another
+        }
+        hit = dir ? this.#marks.scopeHit(abs, look) : this.#marks.readHit(abs, null, look);
+      } catch {
+        unchecked = true;
+        continue;
+      }
+      if (hit) out.push(rel);
     }
-    return out;
+    return { marked: out, unchecked };
   }
 
   /** #file-marks (F8): the repo's live marks on non-doc files (never throws) */
@@ -2578,14 +2808,16 @@ export class SessionSupervisor {
 
   /**
    * Aegis 824 L3: the read check fails closed. A read whose check threw, or whose id was evicted unresolved, taints a
-   * clean session (inherited-file) when its repo has a live mark; that mark is the named source. No live mark in the
-   * repo: nothing the read could have brought back, nothing to do.
+   * clean session (inherited-file) when its repo has a live mark, or the mark of a deleted file (a copy may still hold
+   * its text); that mark is the named source. Neither in the repo: nothing the read could have brought back, nothing to
+   * do. A check that spent its steps on a path the session chose may have been led into another repo, so there any live
+   * or deleted file's mark at all taints.
    */
-  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'evicted'): Promise<void> {
+  async #readFailClosed(s: Session, tool: string, toolUseId: string, why: 'check-failed' | 'check-spent' | 'evicted'): Promise<void> {
     if (s.taint !== null) return;
     let hit: MarkHit | ParadigmIdHit | null;
     try {
-      hit = this.#marks.liveHit(this.#repoKey(s));
+      hit = this.#marks.liveHit(this.#repoKey(s)) ?? (why === 'check-spent' ? this.#marks.anyFileHit() : null);
     } catch (err) {
       this.#o.logger?.component('#file-marks').warn('read fail-closed lookup failed', { tool, why, err: String(err).slice(0, 200) });
       return;
@@ -2599,10 +2831,12 @@ export class SessionSupervisor {
   /**
    * #file-marks (§4b, F7): the live mark a read-class result brings back into a CLEAN session, or null. Synchronous
    * (the stream reader runs it before the next line). A tainted session's reads add nothing (it is tainted already).
-   * A check that throws returns 'failed' (Aegis 824 L3: the caller fails closed, #readFailClosed).
+   * A check that throws returns 'failed', or 'spent' when its paths took more steps than one result gets (PathLookup;
+   * Aegis 824 L3: the caller fails closed, #readFailClosed).
    */
-  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | null {
+  #readHit(s: Session, tool: string, input: unknown, r: { isError: boolean; text?: string }): ((MarkHit | ParadigmIdHit) & { via: 'Read' | 'Grep' | 'Bash' | 'paradigm' }) | 'failed' | 'spent' | null {
     if (s.taint !== null) return null;
+    const look = new PathLookup(); // one for the whole result, however many paths it names
     try {
       if (!this.#marks.any()) return null;
       const inp = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
@@ -2610,16 +2844,18 @@ export class SessionSupervisor {
       const repo = this.#repoKey(s);
       const abs = (p: string, base = cwd): string => path.resolve(base, p);
       const fileOrScope = (p: string): MarkHit | null => {
+        const real = look.real(p);
         try {
-          if (fs.statSync(p).isDirectory()) return this.#marks.scopeHit(p);
-        } catch {
-          return this.#marks.scopeHit(p);
+          if (fs.statSync(real).isDirectory()) return this.#marks.scopeHit(p, look);
+        } catch (err) {
+          if (look.steps.spent) throw err;
+          return this.#marks.scopeHit(p, look);
         }
-        return this.#marks.readHit(p, repo);
+        return this.#marks.readHit(p, repo, look);
       };
       if (tool === 'Read') {
         if (r.isError || typeof inp.file_path !== 'string') return null;
-        const h = this.#marks.readHit(abs(inp.file_path), repo);
+        const h = this.#marks.readHit(abs(inp.file_path), repo, look);
         return h ? { ...h, via: 'Read' } : null;
       }
       if (tool === 'Grep') {
@@ -2627,11 +2863,11 @@ export class SessionSupervisor {
         const g = grepContentPaths(r.text ?? '', input);
         if (g.kind === 'none') return null;
         for (const c of g.candidates) {
-          const h = this.#marks.readHit(abs(c), repo);
+          const h = this.#marks.readHit(abs(c), repo, look);
           if (h) return { ...h, via: 'Grep' };
         }
         if (g.scope !== null) {
-          const h = this.#marks.scopeHit(abs(g.scope || '.'));
+          const h = this.#marks.scopeHit(abs(g.scope || '.'), look);
           if (h) return { ...h, via: 'Grep' };
         }
         return null;
@@ -2647,8 +2883,9 @@ export class SessionSupervisor {
         const gc = gitContentScope(command, {
           home,
           isPath: (c, a) => {
+            const real = look.real(path.resolve(cwd, c ?? '', a));
             try {
-              fs.statSync(path.resolve(cwd, c ?? '', a));
+              fs.statSync(real);
               return true;
             } catch {
               return false;
@@ -2659,12 +2896,12 @@ export class SessionSupervisor {
         for (const hit of gc.hits) {
           const scopes = hit.cwd === null || hit.repoWide ? roots : [...hit.paths.map((p) => abs(p, abs(hit.cwd!))), ...hit.topPaths.map((p) => abs(p, s.worktree ?? s.cwd))];
           for (const sc of scopes) {
-            const h = this.#marks.scopeHit(sc);
+            const h = this.#marks.scopeHit(sc, look);
             if (h) return { ...h, via: 'Bash' };
           }
         }
         if (rd.opaque || gc.opaque) {
-          const h = this.#marks.scopeHit(cwd);
+          const h = this.#marks.scopeHit(cwd, look);
           if (h) return { ...h, via: 'Bash' };
         }
         return null;
@@ -2680,7 +2917,7 @@ export class SessionSupervisor {
       return h ? { ...h, via: 'paradigm' } : null;
     } catch (err) {
       this.#o.logger?.component('#file-marks').warn('read check failed', { tool, err: String(err).slice(0, 200) });
-      return 'failed';
+      return look.steps.spent ? 'spent' : 'failed';
     }
   }
 
@@ -2757,7 +2994,7 @@ export class SessionSupervisor {
       const rel = path.relative(root, abs);
       if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
       const out = rel.split(path.sep).join('/');
-      if (out.length > 512 || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+      if (out.length > AUTO_WORK_PATH_MAX || out.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
       return { rel: out, abs, root };
     }
     return null;
@@ -3009,7 +3246,7 @@ export class SessionSupervisor {
   async rewindSpawn(principal: string, r: { fromHsid: string; oldUuid: string; open: { cwd: string; worktree: string | null; model: string | null }; anchor: { messageUuid?: string; chainDigest: string; at: string; head?: string }; root: string; since?: ReturnType<typeof buildSince> }): Promise<{ hsid: string; sinceHash: string }> {
     const since = r.since ?? (await this.rewindSince(r.fromHsid, r.anchor, r.root));
     const model = r.open.model && r.open.model !== 'claude' ? r.open.model : undefined;
-    const req: OpenRequest = { principal, principalClass: 'human', attended: true, cwd: r.open.cwd, ...(r.open.worktree ? { worktree: r.open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'rewind' } };
+    const req: OpenRequest = { principal, principalClass: 'human', attended: true, cwd: r.open.cwd, ...(r.open.worktree ? { worktree: r.open.worktree } : {}), ...(model ? { model } : {}), ...this.#carriedMode(r.fromHsid, r.open), resetFrom: { hsid: r.fromHsid, via: 'rewind' } };
     if (r.anchor.messageUuid) this.#forkOf.set(req, { from: r.oldUuid, at: r.anchor.messageUuid });
     const to = await this.open(req);
     const ns = this.#sessions.get(to.hsid);
@@ -3023,6 +3260,20 @@ export class SessionSupervisor {
     await this.#o.log('session.reset', { fromHsid: r.fromHsid, toHsid: to.hsid, via: 'rewind', ...(r.anchor.messageUuid ? { anchor: r.anchor.messageUuid } : {}) }, { session: to.hsid });
     await this.#o.carryName?.(principal, r.fromHsid, to.hsid).catch(() => undefined);
     return { hsid: to.hsid, sinceHash: since.sinceHash };
+  }
+
+  /**
+   * S1 (T-2026-12-23-003): the run mode a reset or rewound session is opened with: the old session's own mode (live or
+   * ended) when it counts and is no looser than its repo's; a looser one is never carried. An EQUAL one is: an ended
+   * session's repo mode is read with no folder, so a root-signed default looser than it may not show here.
+   */
+  #carriedMode(fromHsid: string, open: { cwd: string; worktree?: string | null }): { runMode?: RunMode } {
+    try {
+      const v = this.#o.runMode?.(fromHsid, repoKeyOf([open.cwd, ...(open.worktree ? [open.worktree] : [])]));
+      return v?.source === 'session' && v.chosen && v.repoMode && MODE_RANK[v.chosen] <= MODE_RANK[v.repoMode] ? { runMode: v.chosen } : {};
+    } catch {
+      return { runMode: 'manual' }; // an unreadable mode never loosens anything (#modeTransition)
+    }
   }
 
   /** #session-rewind (§3d): the since list of `fromHsid` after its anchor (kernel rows and git only) */
@@ -3158,7 +3409,7 @@ export class SessionSupervisor {
     const open = r.fold.open;
     if (!open) throw refused('NOT_FOUND', 'no such session', { reason: 'not-found' });
     const model = open.model && open.model !== 'claude' ? open.model : undefined;
-    const to = await this.open({ principal, principalClass: 'human', attended: true, cwd: open.cwd, ...(open.worktree ? { worktree: open.worktree } : {}), ...(model ? { model } : {}), resetFrom: { hsid: r.fromHsid, via: 'checkpoint' } });
+    const to = await this.open({ principal, principalClass: 'human', attended: true, cwd: open.cwd, ...(open.worktree ? { worktree: open.worktree } : {}), ...(model ? { model } : {}), ...this.#carriedMode(r.fromHsid, open), resetFrom: { hsid: r.fromHsid, via: 'checkpoint' } });
     await this.send(principal, { hsid: to.hsid, text: r.seed });
     const old = this.#sessions.get(r.fromHsid);
     if (old) {
@@ -3282,6 +3533,7 @@ export class SessionSupervisor {
     } else {
       // the old process's exit path kept the permit and the hsid for the respawn that did not come: give both up now
       await this.#o.fuse.release(s.spawnPermit.permitId, s.owner).catch(() => undefined);
+      await this.#o.room?.left(s.hsid, 'exited'); // #repo-room: its exit path kept it a member for that respawn too
       this.#history.push({ hsid: s.hsid, principalId: s.principalId, state: 'exited', turns: s.turns, code: s.child.exitCode, signal: s.child.signalCode, ...(s.taint ? { tainted: { cause: s.taint.cause, at: s.taint.at } } : {}) });
       while (this.#history.length > HISTORY_CAP) this.#history.shift();
       this.#wake();
@@ -3415,7 +3667,8 @@ export class SessionSupervisor {
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // #auto-work: gnomon_check also needs the session PATH, its tool cache and its policy's denyWrite
     const work = { pathDirs: (s.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...(s.sessionCache ? { sessionCache: s.sessionCache } : {}), denyWrite: s.policy.denyWrite };
-    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: this.#modeTransition(s, repoKey), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, unreviewed: this.#unreviewed(s), worktreesGuarded: this.#platform === 'darwin', work };
+    const was = this.#passMode(s, repoKey);
+    return { hsid: s.hsid, principalId: s.principalId, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}), repoKey, mode: was.mode, stillAllowed: () => this.#stillAllowed(s, repoKey, 'Bash', was), planApproved: s.planApproved, loop: s.loopOrigin !== undefined, tainted: s.taint !== null, taint: this.#taintView(s), netGuard: s.netGuard, unreviewed: this.#unreviewed(s), worktreesGuarded: this.#platform === 'darwin', work };
   }
 
   /** P8-D96: one can_use_tool request (inside the stdout queue; the decision is awaited OUTSIDE it). */
@@ -3478,6 +3731,15 @@ export class SessionSupervisor {
       await this.#write(s, drv.denyLine(requestId, CHECKPOINT_NOT_ASKED_LINE), { answer: 'deny', requestId, why: 'kernel-verb' });
       return;
     }
+    // #messaging-closure: SendMessage and ListAgents are decided by the kernel's rule, after the held denies above and
+    // behind the loop clamp (the same loopClampAllows mayAuto asks): approval.auto{subagent-message} or the fixed deny
+    // line; never a card, never an Always rule
+    if (isMessagingTool(ev.toolName)) {
+      const b0 = this.#o.broker;
+      const m = await answerMessagingRequest({ hsid: s.hsid, toolName: ev.toolName, input: ev.input, inputHash: inputHash(ev.input), turn: s.turns, turnOutstanding: s.state === 'running' && s.turnPermits.length > 0, state: s.messaging, loop: s.loopOrigin ?? null, auto: b0 && typeof b0.auto === 'function' ? (row) => b0.auto!(row) : null, log: this.#o.log });
+      await this.#write(s, m.answer === 'allow' ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, m.line), { answer: m.answer, requestId, why: m.why });
+      return;
+    }
     // #intake-sources (bash-network, §1a): classified at every Bash request, before any pass; it taints on the result
     // #net-run-verb (§2f steer): in a guarded session a network Bash command is denied before any pass, naming gnomon_run
     if (ev.toolName === 'Bash' && s.netGuard === 'on' && s.proxy !== null && this.#netRun) {
@@ -3494,7 +3756,8 @@ export class SessionSupervisor {
     const repo = s.worktree ?? s.cwd;
     const fromUse = ev.toolName === 'ExitPlanMode' && ev.toolUseId !== null ? s.planUses.get(ev.toolUseId) : undefined;
     const planText = ev.toolName !== 'ExitPlanMode' ? undefined : fromUse !== undefined ? { text: fromUse, source: 'tool_use' as const } : s.lastPlanFile !== null ? { text: s.lastPlanFile, source: 'plan-file' as const } : undefined;
-    const plan = composePermission(ev, { repo, denyWrite: s.policy.denyWrite, ...(planText ? { planText } : {}) });
+    const steps = new ResolveSteps(); // one budget for all this request's path work: the policy deny here, the room's forms below
+    const plan = composePermission(ev, { repo, cwd: s.cwd, denyWrite: s.policy.denyWrite, steps, ...(planText ? { planText } : {}) });
     if (plan.kind === 'auto-deny') {
       if (ev.toolName === 'AskUserQuestion') await this.#o.log('turn.ask-user', { hsid: s.hsid, toolUseId: ev.toolUseId, inputHash: plan.inputHash, cardId: null, requestId, answer: 'deny', why: plan.why }, { session: s.hsid });
       await this.#write(s, drv.denyLine(requestId, plan.message), { answer: 'deny', requestId, why: plan.why, ...(plan.denyClass ? { denyClass: plan.denyClass } : {}) });
@@ -3503,7 +3766,12 @@ export class SessionSupervisor {
     const b = this.#o.broker;
     const repoKey = repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]);
     // P8-D87 run modes: the EFFECTIVE mode, read now (a change takes effect at the next request)
-    const mode = this.#modeTransition(s, repoKey);
+    const was = this.#passMode(s, repoKey);
+    const mode = was.mode;
+    // T-2026-12-23-003: the mode is read AGAIN after each automatic pass's approval.auto row (#writePass). Stricter by
+    // then: nothing was sent, and the request is judged afresh at the mode now (its card, a deny in manual)
+    const again = (): Promise<void> => this.#onPermission(s, ev);
+    const pass = (line: string, meta: Record<string, unknown>, before?: () => void): Promise<boolean> => this.#writePass(s, line, { answer: 'allow', requestId, ...meta }, { tool: ev.toolName, repoKey, was }, before);
     // TD-2026-10-23-939 (#voice-origin): a voice-sent turn gets a typed turn's mode, rules and grants; no voice override.
     // ^loop-origin-clamp: a loop session's mode, read-only, rule and always passes go through loopClampAllows (default deny)
     const loopBy = s.loopOrigin ?? null;
@@ -3548,8 +3816,14 @@ export class SessionSupervisor {
           logged = false;
         }
       }
-      if (logged && ev.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(ev.toolUseId)) boundedSet(s.bridgeAllowed, ev.toolUseId);
-      await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, !listed ? 'Denied: this mod tool is not available.' : held === 'loop' ? 'Denied: loop sessions never call mod tools.' : 'Denied: no approval surface could take this request.'), { answer: logged ? 'allow' : 'deny', requestId, why: 'mod-tool' });
+      if (logged) {
+        const id = ev.toolUseId;
+        const sent = await pass(drv.allowLine(requestId, structuredClone(ev.input)), { why: 'mod-tool' }, () => {
+          if (id !== null && BRIDGE_TOOL_USE_ID.test(id)) boundedSet(s.bridgeAllowed, id);
+        });
+        return sent ? undefined : again();
+      }
+      await this.#write(s, drv.denyLine(requestId, !listed ? 'Denied: this mod tool is not available.' : held === 'loop' ? 'Denied: loop sessions never call mod tools.' : 'Denied: no approval surface could take this request.'), { answer: 'deny', requestId, why: 'mod-tool' });
       return;
     }
     // #kernel-mcp: the kernel's own verb tools carry their own gate (^git-init-gate / ^git-push-gate: run mode, card,
@@ -3557,7 +3831,9 @@ export class SessionSupervisor {
     // #auto-work: gnomon_check carries its own gate (^auto-work-gate), like the git verbs
     // #net-run-verb (^net-run-gate): gnomon_run's permission passes as a kernel verb only in a guarded spawn; the verb then
     // ALWAYS raises its own card (F3)
-    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined);
+    // #repo-room (^room-member): the four room tools pass the same way (they raise no card and make nothing pass); a loop
+    // session is denied here like every kernel verb
+    const kernelTool = (this.#gitVerbs ? Object.keys(GIT_VERB_TOOLS).find((t) => kernelToolName(t) === ev.toolName) : undefined) ?? (this.#workCheck && ev.toolName === kernelToolName(WORK_CHECK_TOOL) ? WORK_CHECK_TOOL : undefined) ?? (this.#netRun && s.proxy !== null && ev.toolName === kernelToolName(NET_RUN_TOOL) ? NET_RUN_TOOL : undefined) ?? (this.#roomVerbs ? ROOM_TOOLS.find((t) => kernelToolName(t) === ev.toolName) : undefined);
     if (kernelTool !== undefined) {
       let logged = false;
       if (mayAuto('kernel-verb') && b && typeof b.auto === 'function') {
@@ -3568,21 +3844,43 @@ export class SessionSupervisor {
           logged = false;
         }
       }
-      if (logged && kernelTool === WORK_CHECK_TOOL && ev.toolUseId !== null && BRIDGE_TOOL_USE_ID.test(ev.toolUseId)) boundedSet(s.checkAllowed, ev.toolUseId);
-      await this.#write(s, logged ? drv.allowLine(requestId, structuredClone(ev.input)) : drv.denyLine(requestId, loopBy !== null ? 'Denied: loop sessions never run kernel verbs.' : 'Denied: no approval surface could take this request.'), { answer: logged ? 'allow' : 'deny', requestId, why: 'kernel-verb' });
+      if (logged) {
+        const id = ev.toolUseId;
+        const sent = await pass(drv.allowLine(requestId, structuredClone(ev.input)), { why: 'kernel-verb' }, () => {
+          if (kernelTool === WORK_CHECK_TOOL && id !== null && BRIDGE_TOOL_USE_ID.test(id)) boundedSet(s.checkAllowed, id);
+        });
+        return sent ? undefined : again();
+      }
+      await this.#write(s, drv.denyLine(requestId, loopBy !== null ? 'Denied: loop sessions never run kernel verbs.' : 'Denied: no approval surface could take this request.'), { answer: 'deny', requestId, why: 'kernel-verb' });
       return;
     }
     // the auto-edits pass for an edit request, outside manual mode: auto-edits uses it, and (TD-2026-10-23-939 follow-up,
     // Aegis) it is the ONLY way a scoped edit rule (file / repo-edits) matches or is offered on the card
     // Aegis H1: "edits in this repo" is auto-edits by another name, so it is offered and matched only where the
     // strictness ceiling allows auto-edits (never at L2/L3) and never in manual mode; file rules need only mode ≠ manual
-    const repoEdits = mode !== 'manual' && this.#ceilingAllowsAutoEdits(s, repoKey);
-    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome()) : null;
+    const repoEdits = mode !== 'manual' && was.edits;
+    const editPass0 = mode !== 'manual' && plan.cardKind === 'permission' && EDIT_SCOPE_TOOLS.includes(ev.toolName) ? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome(), s.gitDirs ?? []) : null;
     // Aegis 3g (G-TNT-25): on a tainted session an edit to a path that steers later sessions (.purpose, README*,
     // docs/**/*.md, skill dirs …) never passes auto-edits or a scoped edit rule: it is a card that says so
     const steerEdit = (p: { ok: boolean; path?: string; root?: string } | null): boolean => s.taint !== null && p !== null && p.ok && p.path !== undefined && p.root !== undefined && steeringPath(path.relative(p.root, p.path).split(path.sep).join('/'));
     const steerHeld = steerEdit(editPass0);
     const editPass = steerHeld ? null : editPass0;
+    // #repo-room (^lease-holder, spec §3.10): the ONE room call of a permission request, ahead of every allow route
+    // below (auto-edits, a standing rule, a card). Synchronous; it never throws. A path lease of another session that
+    // the HUMAN enforced denies the edit with the kernel line and no card; anything else changes no pass
+    // the paths are resolved HERE, in every mode (a relative path against the cwd; the lexical and the real form)
+    const forms = writeForms(ev.toolName, ev.input, s.cwd, editPass0?.ok ? editPass0.path : null, steps);
+    const roomSays = this.#o.room?.gate?.({ hsid: s.hsid, tool: ev.toolName, input: ev.input, paths: forms }) ?? null;
+    if (roomSays?.deny !== undefined) {
+      // a deny given because the check itself failed is told apart from a lease that covers the file
+      await this.#write(s, drv.denyLine(requestId, roomSays.deny), { answer: 'deny', requestId, why: roomSays.failed ? 'room-lease-check-failed' : 'room-lease' });
+      return;
+    }
+    // the step budget ran out before every form was known: a deny with or without a room, ahead of every allow route
+    if (formsUnresolved(forms)) {
+      await this.#write(s, drv.denyLine(requestId, PATH_UNRESOLVED_LINE), { answer: 'deny', requestId, why: 'path-unresolved' });
+      return;
+    }
     // 8.2.4: auto-work ranks above auto-edits and keeps every auto-edits pass (still modeRef mode:auto-edits)
     const autoEdits = MODE_RANK[mode] >= MODE_RANK['auto-edits'];
     // F1 steer (#auto-work): in auto-work, untainted and not a loop, a Bash check the classifier accepts is denied with a
@@ -3600,19 +3898,18 @@ export class SessionSupervisor {
       }
     }
     if (autoEdits && mayAuto('mode:auto-edits') && plan.cardKind === 'permission' && b && typeof b.auto === 'function') {
-      const pass = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome());
-      if (pass.ok && !steerHeld && !steerEdit(pass)) {
+      const edit = editPass ?? autoEditPass(ev.toolName, ev.input, this.#editRoots(s), plan.lines, this.#o.platform ?? process.platform, this.#userHome(), s.gitDirs ?? []);
+      if (edit.ok && !steerHeld && !steerEdit(edit)) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered)
         let logged = false;
         try {
-          await b.auto({ hsid: s.hsid, tool: ev.toolName, path: pass.path, inputHash: plan.inputHash, modeRef: 'mode:auto-edits' });
+          await b.auto({ hsid: s.hsid, tool: ev.toolName, path: edit.path, inputHash: plan.inputHash, modeRef: 'mode:auto-edits' });
           logged = true;
         } catch {
           logged = false;
         }
         if (logged) {
-          await this.#write(s, drv.allowLine(requestId, structuredClone(ev.input)), { answer: 'allow', requestId, why: 'mode', modeRef: 'mode:auto-edits' });
-          return;
+          return (await pass(drv.allowLine(requestId, structuredClone(ev.input)), { why: 'mode', modeRef: 'mode:auto-edits' })) ? undefined : again();
         }
       }
     }
@@ -3621,22 +3918,21 @@ export class SessionSupervisor {
       // F1 (TD-2026-10-20-086): in `ask` too (modeRef mode:ask:read-only); never in `manual`
       const roRef = mode === 'ask' ? READ_ONLY_ASK_MODE_REF : READ_ONLY_MODE_REF;
       // K1: anchored in the claude child's cwd (its realpath): the allow sends the anchored command, which runs there
-      const pass = autoBashReadOnly(ev.toolName, ev.input, [s.cwd, ...(s.worktree ? [s.worktree] : [])], plan.lines, this.#o.home, this.#o.platform ?? process.platform, this.#userHome(), { root: s.cwd, ...(s.env.SHELL !== undefined ? { shell: s.env.SHELL } : {}), ...(s.env.PATH !== undefined ? { path: s.env.PATH } : {}) });
-      if (pass.ok) {
+      const ro = autoBashReadOnly(ev.toolName, ev.input, [s.cwd, ...(s.worktree ? [s.worktree] : [])], plan.lines, this.#o.home, this.#o.platform ?? process.platform, this.#userHome(), { root: s.cwd, ...(s.env.SHELL !== undefined ? { shell: s.env.SHELL } : {}), ...(s.env.PATH !== undefined ? { path: s.env.PATH } : {}) });
+      if (ro.ok) {
         // log-before-effect: no approval.auto row ⇒ no auto-allow; the request falls through to the card (never unanswered).
         // inputHash is the REQUEST's (the card's, the rules'); path is where it runs (the anchored root)
-        const updated = { ...structuredClone(ev.input), command: pass.command };
+        const updated = { ...structuredClone(ev.input), command: ro.command };
         let logged = false;
         try {
-          await b.auto({ hsid: s.hsid, tool: ev.toolName, ...(pass.root !== null ? { path: pass.root } : {}), inputHash: plan.inputHash, modeRef: roRef });
+          await b.auto({ hsid: s.hsid, tool: ev.toolName, ...(ro.root !== null ? { path: ro.root } : {}), inputHash: plan.inputHash, modeRef: roRef });
           logged = true;
         } catch {
           logged = false;
         }
         if (logged) {
           // both hashes: the request's (as on approval.auto) and the anchored input actually sent (sensitive inject row)
-          await this.#write(s, drv.allowLine(requestId, updated), { answer: 'allow', requestId, why: 'mode', modeRef: roRef, inputHash: plan.inputHash, anchoredInputHash: inputHash(updated) });
-          return;
+          return (await pass(drv.allowLine(requestId, updated), { why: 'mode', modeRef: roRef, inputHash: plan.inputHash, anchoredInputHash: inputHash(updated) })) ? undefined : again();
         }
       }
     }
@@ -3680,8 +3976,7 @@ export class SessionSupervisor {
         logged = false;
       }
       if (logged) {
-        await this.#write(s, drv.allowLine(requestId, structuredClone(ev.input)), { answer: 'allow', requestId, why: 'mode', modeRef: ref });
-        return;
+        return (await pass(drv.allowLine(requestId, structuredClone(ev.input)), { why: 'mode', modeRef: ref })) ? undefined : again();
       }
     }
     // TD-2026-11-29-483: rules key on the repo (git common dir), and pre-8.2.3 rules on the root set still match
@@ -3716,8 +4011,7 @@ export class SessionSupervisor {
           logged = false;
         }
         if (logged) {
-          await this.#write(s, drv.allowLine(requestId, structuredClone(ev.input)), { answer: 'allow', requestId, why: 'rule', modeRef: `rule:${rule.ruleId}` });
-          return;
+          return (await pass(drv.allowLine(requestId, structuredClone(ev.input)), { why: 'rule', modeRef: `rule:${rule.ruleId}` })) ? undefined : again();
         }
       }
     }
@@ -3764,10 +4058,13 @@ export class SessionSupervisor {
     const upSrc = taintLine === null && loopBy === null && s.taint === null && (s.taintChoice ?? null) === null && plan.cardKind === 'permission' ? this.#upfrontSrc(s, ev) : null;
     const kLine = taintLine ?? (upSrc ? upfrontIntakeLine(viewOfRow({ cause: upSrc.cause, at: new Date().toISOString(), src: upSrc.src }), mode) : null);
     if (upSrc) entry.upfront = true;
-    const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, kLine) } : raised;
+    const carded0 = kLine ? { ...raised, lines: [raised.lines[0] ?? '', kLine, ...raised.lines.slice(1)], block: withTaintLine(raised.block, taintLine ? taintNode(taintLine, taintChanges) : kLine) } : raised;
     // #file-marks (F8): a Bash card in a repo with unreviewed code marks carries the kernel's line (prefix rules still pass)
     const unrev = ev.toolName === 'Bash' && plan.cardKind === 'permission' ? this.#unreviewed(s) : 0;
-    const carded = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
+    const carded1 = unrev > 0 ? { ...carded0, lines: [carded0.lines[0] ?? '', unreviewedLine(unrev), ...carded0.lines.slice(1)], block: withTaintLine(carded0.block, unreviewedLine(unrev)) } : carded0;
+    // #repo-room: the room's one line on a card that exists anyway (another session leased or changed the same file, or holds the matching resource)
+    const roomLine = roomSays?.cardLine;
+    const carded = roomLine !== undefined ? { ...carded1, lines: [carded1.lines[0] ?? '', roomLine, ...carded1.lines.slice(1)], block: withTaintLine(carded1.block, roomLine) } : carded1;
     s.pending.set(requestId, entry);
     let cardId: string;
     // ask-user: the answer is checked against the KERNEL-held questions before presence and before approval.decide,
@@ -3787,7 +4084,7 @@ export class SessionSupervisor {
         }
       : {};
     try {
-      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: carded.detail, lines: carded.lines, block: carded.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && (loopBy !== null || s.taint !== null) ? { alwaysFresh: true } : {}) });
+      const card = await b.raise({ kind: plan.cardKind, requestedBy: s.principalId, hsid: s.hsid, attended: true, detail: carded.detail, lines: carded.lines, block: carded.block, toolInput: ev.input, tool: ev.toolName, decisions: plan.decisions as never, ...(plan.flags.length ? { flags: [...plan.flags] } : {}), ...ask, ...(plan.cardKind === 'permission' ? { ruleScope: { repoKey: ruleKeys[0]! } } : {}), ...(plan.cardKind === 'permission' && (loopBy !== null || s.taint !== null) ? { alwaysFresh: true } : {}) });
       cardId = card.cardId;
     } catch {
       await this.#respond(s, requestId, 'deny'); // a raise that throws ⇒ deny
@@ -3837,12 +4134,31 @@ export class SessionSupervisor {
     await this.#write(s, line, { answer: a.behavior, requestId, cardId: e.cardId, decision });
   }
 
-  /** session.inject{origin:'kernel'} (a byte COUNT and a hash, never the text), then the line — only while running. */
-  async #write(s: Session, line: string, meta: Record<string, unknown>): Promise<void> {
-    if (s.state !== 'running') return;
+  /** session.inject{origin:'kernel'} (a byte COUNT and a hash, never the text), then the line — only while running. False: `last` stopped it. */
+  async #write(s: Session, line: string, meta: Record<string, unknown>, last?: () => boolean): Promise<boolean> {
+    if (s.state !== 'running') return true;
     await this.#o.log('session.inject', { hsid: s.hsid, origin: 'kernel', hash: sha(line), bytes: Buffer.byteLength(line, 'utf8'), channel: 'permission', ...meta }, { session: s.hsid });
-    if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) return;
+    if (s.state !== 'running' || s.child.exitCode !== null || s.child.signalCode !== null) return true;
+    if (last && !last()) return false;
     this.#stdin(s, line);
+    return true;
+  }
+
+  /**
+   * T-2026-12-23-003 (part 4): the answer of an automatic pass. The mode is read again before its session.inject row and
+   * once more after it, with nothing awaited between that last read and the send (`before` runs there too). False: the
+   * pass no longer holds and nothing was sent; the caller judges the request again. A pass stopped by the last read
+   * leaves its session.inject row: the row says what was about to be written. The request's real answer follows it, unless
+   * the session exits while its card waits: then nothing more is written for it.
+   */
+  async #writePass(s: Session, line: string, meta: Record<string, unknown>, p: { tool: string; repoKey: string; was: PassMode }, before?: () => void): Promise<boolean> {
+    const holds = (): boolean => this.#stillAllowed(s, p.repoKey, p.tool, p.was) === 'ok';
+    if (!holds()) return false;
+    return this.#write(s, line, meta, () => {
+      if (!holds()) return false;
+      before?.();
+      return true;
+    });
   }
 
   /** Every stdin line goes through here: #trace-capture tees it exactly as written. */
@@ -4410,10 +4726,6 @@ export class SessionSupervisor {
     ];
   }
 
-  /**
-   * P8-D87 (Aegis L2): read a session's effective mode and record the transition. Entering `manual` from any other
-   * mode drops the approved plan: manual is plan-first from the moment it applies, however briefly the session left it.
-   */
   /** Aegis H1: does the strictness ceiling allow auto-edits for this session? An unreadable view never does. */
   #ceilingAllowsAutoEdits(s: Session, repoKey: string): boolean {
     try {
@@ -4424,6 +4736,24 @@ export class SessionSupervisor {
     }
   }
 
+  /** What an automatic pass is judged under: the effective mode, and whether the ceiling allows auto-edits. */
+  #passMode(s: Session, repoKey: string): PassMode {
+    return { mode: this.#modeTransition(s, repoKey), edits: this.#ceilingAllowsAutoEdits(s, repoKey) };
+  }
+
+  /**
+   * T-2026-12-23-003 (part 4): the ONE "still allowed now?" check of an automatic pass (in memory, no row, no await).
+   * The kernel verbs ask it through VerbSession.stillAllowed.
+   */
+  #stillAllowed(s: Session, repoKey: string, tool: string, was: PassMode): StillAllowed {
+    const now = this.#passMode(s, repoKey); // read first: entering manual drops the approved plan
+    return passStillAllowed(tool, was, { ...now, planApproved: s.planApproved });
+  }
+
+  /**
+   * P8-D87 (Aegis L2): read a session's effective mode and record the transition. Entering `manual` from any other
+   * mode drops the approved plan: manual is plan-first from the moment it applies, however briefly the session left it.
+   */
   #modeTransition(s: Session, repoKey: string): RunMode {
     let mode: RunMode = 'ask';
     try {
@@ -4503,6 +4833,33 @@ export class SessionSupervisor {
   #outsideExtras(s: Session): OutsideExtras {
     const rw = this.#rewindState(s);
     return { choice: s.taintChoice ?? null, written: s.writtenAfter ?? 0, steers: s.steersAfter ?? 0, rewind: rw.rewind, ...(rw.rewind === 'unavailable' ? { rewindWhy: rw.why } : {}), ...(s.taintChoice === 'pending' || s.netGuard === 'arming' ? { held: s.held?.length ?? 0 } : {}), netGuard: s.netGuard, ...(s.contextMarks?.length ? { contextMarks: { n: s.contextMarks.length } } : {}) };
+  }
+
+  /**
+   * #repo-room: one session's live inputs, read only (room/service.ts pulls them at each room operation): is a turn
+   * permit outstanding, how many of its cards wait on the human (the broker's own count, which includes the kernel
+   * verbs' cards; a broker that cannot list cards: the session's pending requests), is it tainted. Null: not a
+   * session this supervisor holds (the room then reads it as tainted).
+   */
+  roomLive(hsid: string): RoomLive | null {
+    const s = this.#sessions.get(hsid);
+    if (!s) return this.#local.roomLive(hsid);
+    const cards = this.#o.broker?.cards?.().filter((c) => c.state === 'pending' && c.hsid === hsid).length;
+    return { working: s.turnPermits.length > 0, pendingCards: cards ?? s.pending.size, tainted: s.taint !== null, manual: this.#manualNow(s) };
+  }
+
+  /** #repo-room: is the session's effective run mode `manual` now? A read with no transition; an unreadable mode reads as manual. */
+  #manualNow(s: Session): boolean {
+    try {
+      return this.#o.runMode?.(s.hsid, repoKeyOf([s.cwd, ...(s.worktree ? [s.worktree] : [])]))?.effective === 'manual';
+    } catch {
+      return true;
+    }
+  }
+
+  /** #repo-room: does this spawn carry ROOM_GUIDANCE? Only a session that is served the room tools and has a room. */
+  #roomLine(roots: readonly string[], laneRoot: string, loop: boolean): boolean {
+    return !loop && this.#roomVerbs !== undefined && this.#o.room?.hasRoomAt(roots, laneRoot) === true;
   }
 
   taintOf(hsid: string): { cause: string; at: string } | null {

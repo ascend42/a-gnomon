@@ -154,6 +154,9 @@ components:
       session, named gnomon-mods, answered in-process on the session's control
       channel. No process, socket, profile or credential: the caller is the
       session the kernel spawned.
+      The call port asks BridgeSession.heldNow (bridgeHeld, now) after
+      admit and again in the tick of the dispatch (CallOptions.beforeSend),
+      so a session set to manual meanwhile sends nothing (T-2026-12-23-003).
       modBridgeAnswer(message, ports, session) is the pure answerer (shaped
       like kernelMcpAnswer): of the message only method, id,
       params.protocolVersion and the OWN keys params.name and params.arguments

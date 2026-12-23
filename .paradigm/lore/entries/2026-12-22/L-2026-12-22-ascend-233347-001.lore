@@ -1,0 +1,58 @@
+id: L-2026-12-22-ascend-233347-001
+type: milestone
+timestamp: '2026-12-22T23:33:47.219Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Linked sessions: defects A, B, C and the path work done, the network card fixed, ship gate E passed with real Claude'
+summary: 'Gate E first failed on real Claude (defects A, B, C). Fixed on feat/linked-sessions with what the reviews found: macOS path aliases, settings and hooks denied under every spelling, a step budget for path resolving (worst request about 5.8 s to 45 ms), odd spaces always ask. The Run with network card hid its unreviewed-files warning under details, and quotes around a name removed it; both are fixed. Gate E run 1 (e7dff5ff) failed 3 of 8 parts with no kernel fault found; run 2 (6b0ffd71) passed all 8 and the reach probe. Aegis: gate met, no release blockers.'
+symbols_touched:
+  - '#repo-room'
+  - '#supervisor'
+  - '#net-run-verb'
+  - '#file-marks'
+  - '#card-text'
+  - '#gnomon-gui'
+  - $cowork-lease
+symbols_created:
+  - '#command-words'
+learnings:
+  - 'Claude Code 2.1.356 resolves file_path before it asks: relative, ~/, padded and .. paths reach the kernel absolute and clean, and a decomposed accent arrives composed. Real-Claude runs do not prove the kernel''s own reading of those spellings; the rehearsal does.'
+  - 'A gate that fails needs its evidence read before anyone names a cause: three of the first readings of run 1 were wrong, because the evidence kept only lengths for stray calls.'
+  - Whole-window golden pictures go stale when anything beside the subject changes; clip to the subject and check its box.
+  - A test Chrome needs --use-mock-keychain, or macOS can ask the user for a keychain password.
+  - Suites run beside rendering work failed 24 tests on load alone; run the kernel suite with nothing else going.
+verification:
+  status: partial
+  details:
+    kernel: 6430 passed, 1 failed (G-AWK-09, T-2026-12-09-001)
+    gui_with_chrome: 2857 passed
+    contracts: 961 passed
+    gate_e: run 2 passed, 37 turns, haiku
+    not_run: Linux, Windows, other models, app upgrade; CI on 6b0ffd71 pending when written
+tags:
+  - arc:linked-sessions
+  - gate-e
+  - security
+linked_tasks:
+  - T-2026-12-22-002
+  - T-2026-12-22-007
+  - T-2026-12-22-010
+  - T-2026-12-22-011
+  - T-2026-12-22-012
+  - T-2026-12-22-013
+  - T-2026-12-09-001
+linked_commits:
+  - 28a18237
+  - c937d7aa
+  - 162f2f14
+  - 3ab6df8d
+  - ca4e6824
+  - 4c212097
+  - 4f7e0703
+  - 6b0ffd71
+git_context:
+  ref: 6b0ffd711321d37af8e5e601ca733061d0813e90
+  branch: feat/linked-sessions
+  dirty: true

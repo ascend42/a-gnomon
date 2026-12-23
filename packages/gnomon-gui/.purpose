@@ -55,7 +55,8 @@ components:
       mode key `auto-work · paused ▾`, narrow `‖`, the menu's Resume row that
       approves the kernel's Resume card, pause and resume notes, cutPaths). Only
       kernel-principal rows are read. render.ts reads the kernel taint card line
-      as a second k-line and adds `· Touch ID` to each Always choice. modes.ts:
+      (taintNodeOf: the one Text node the kernel marks, never its words) as a
+      second k-line and adds `· Touch ID` to each Always choice when marked 'always'. modes.ts:
       auto-work in the menu (never in Shift-Tab), T3 in ONE branch
       (Aegis 8.2.4 M5: core/standing.ts grantRequest leaves mode.loosen:auto-work
       out of the default today's-grant bundle; only grantRequest(repo,
@@ -156,11 +157,18 @@ components:
       Display only; the kernel decides. Mika 824: net.refused / session.netguard are never chat rows (M5);
       the long head faces wrap to their own row (M3); the re-pin presence line is the kernel's (M4).
       Mika S16: netRunFaceOf(card) reads the face ONLY from the card's one net-run node whose detail
-      hashes to the card's contentHash (as workCheckOf / gitVerbOf; cardContentHash now lives in the
+      hashes to the card's contentHash; a folder that is not clean text is shown as the kernel's own fence (as workCheckOf / gitVerbOf; cardContentHash now lives in the
       leaf src/core/card-hash.ts, re-exported by render.ts). Mika S8: guardNotesOf says "Restarted
       without network" only for an on row an arming row precedes (a session that started guarded gets
       no on note; the spawn banner says it).
-      Spec: G-GNG-01, G-GNG-02. Tests: test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
+      T-2026-12-22-010: the face carries the kernel's lines about files not yet reviewed (marks, right under the
+      title, outside the scroll) and the fence of their names (markNames, last in the body, after the command, the hosts
+      and the folder's fence), found by the node mark fileMarks and checked word for word against what the hashed
+      detail.fileMarks says (netRunMarksOf); the cue names a fence that is out of view. When they disagree, or the detail
+      has no fileMarks, there is no face, and a net-run card with no face (isNetRunCard) shows the kernel's whole body on
+      its face under NET_RUN_LOST, never a title alone.
+      Spec: G-GNG-01, G-GNG-02. Tests: test/card-lines.test.ts, test/card-lines-browser.test.ts (fixture card-marks),
+      test/d9-net-guard.test.ts, test/chat-head-fit.test.ts,
       test/outside-surfaces.test.ts.
     path: src/core/net-guard.ts
     type: module
@@ -212,6 +220,32 @@ components:
     type: module
     signals: ['!session.intake', '!taint.choice', '!session.reset', '!rewind.since']
     tags: [gnomon, gui, taint, '8.2.4']
+  gui-card-lines:
+    description: >-
+      #gui-card-lines (spec §3.4 "Agent text on a card line") - src/core/
+      card-lines.ts, pure: the lines of a kernel card's Text nodes for every
+      reader (render.ts kernelTextLines, loops.ts blockTextLines, app.ts
+      blockLines) and, through oneLinePerText, for what is drawn. A line break
+      inside a node starts no card line: the later pieces carry `  ↳ `.
+      render.ts sessionFactLines names where the unreviewed-files line can
+      stand, so a gnomon_run command or a Resume card's file name is never read
+      as one; runsInLine puts a Bash card's `runs in:` line on the face; a kernel
+      line on the face that says a name is below brings the body, with that name's
+      fence, onto the face (renderCard `below`), no line drawn twice; a fenced
+      line carries `card-fence`, and styles.css hangs every wrapped row at column
+      4 with the fence's bar down each of its rows. A pinned card with its body or a
+      session line on its face gets a taller pinned zone and its body scrolls, so
+      its keys are in view when it arrives; of several cards that holds for the
+      first. The more-below cue stands right after the body that scrolls, Run with
+      network's included; permissionTitleOf leaves a path that is not clean
+      text (isCleanCardText) out of the title (`pathBelow`) and the kernel's
+      fenced line shows on the face. A contained check's why-it-asks joins the
+      raised line, unless it says a name is shown below: then it is a k-line
+      above the body with that name's fence. Tests: test/card-lines.test.ts,
+      test/card-lines-browser.test.ts (fixtures card-paths, card-names).
+    path: src/core/card-lines.ts
+    type: module
+    tags: [gnomon, gui, security, cards]
   gui-checkpoint-review:
     description: >-
       #gui-checkpoint-review (8.2.4 taint arc C8; Luna 824 §6, A1, A4). src/core/checkpoint-review.ts
@@ -220,7 +254,11 @@ components:
       src/ui/checkpoint-review.ts (the session-reset card unfolded over the chat on the
       loop-trust-unfolded pattern; notes in a data box with the composer mirror; Restart
       from this sends shownHash in one press; Back sends request.session.back, falling back
-      to the card's deny). Spec: G-GCR-01. Tests: test/outside-surfaces.test.ts.
+      to the card's deny). The seed and the human's messages are never cut (the 4 MiB reply
+      frame is their bound): each scrolls in its own box at 40vh and keeps its place when
+      an edit rebuilds the card; a line under the messages says there is more below, or
+      that their end is in view. The sticky foot lies over the note fields. Spec: G-GCR-01. Tests: test/outside-surfaces.test.ts,
+      test/checkpoint-review-browser.test.ts (real Chrome, opt-in).
     path: src/ui/checkpoint-review.ts
     type: ui
     signals: ['!checkpoint.reviewed', '!session.reset']
@@ -1227,6 +1265,213 @@ components:
       - test/board-turn.test.ts
       - test/board-app.test.ts
       - test/dim-grant.test.ts
+  gui-prefs:
+    description: >-
+      The page side of #config-prefs (spec §11.3, T-2026-12-15-003;
+      8.3:linked-sessions slice 6): preferences are held by the kernel per
+      device, because the page's origin (the web port) changes at every kernel
+      start and localStorage does not survive it (the founder's "it always
+      opens dark" bug). core/prefs.ts PrefsStore (pure, no DOM) holds {rev,
+      values} for THIS device. The page offers the hello feature `prefs`
+      (core/client.ts GUI_FEATURES); attach applies the auth result's
+      prefs{rev, values} BEFORE the shell is shown. Boot hold (G-PRF-01):
+      static/boot.js sets data-theme for the first frame from the launch
+      link's look hint when it has one (G-PRF-05, spec §11.2 rule 2:
+      #launch=<t>&k=<spki>&look=day|night[&cwd=…], matched by ONE pattern
+      anchored on the whole launch grammar; no match falls through), else
+      the same-origin cache, else the OS colour scheme, through a fixed
+      table. The hint is the kernel's stored theme for the device, sent
+      because a new port means an empty cache; boot.js never writes it to
+      storage or to the page as a string. core/launch.ts parseLaunchFragment
+      admits only look=day|night as the third key (after k, before cwd):
+      any other value, a duplicate, a look without k or out of place is not
+      a launch fragment (null); a setup fragment never carries one. ui/app.ts
+      keeps the hint as firstFrameLook only so its own start does not
+      repaint the empty ground from the empty cache: it is no preference
+      (never stored or sent), and it is dropped in releaseBoot, before the
+      shell is shown, and after 800 ms at the latest; the auth result's
+      preferences always win. boot.js also sets
+      html[data-boot="hold"], which styles.css uses to keep the shell
+      unpainted; ui/app.ts releaseBoot clears it once the auth result is
+      applied, when no auth is coming (a failed attach, the reconnect sheet)
+      and boot.js clears it itself after 800 ms. A `#setup=` launch (the
+      setup page) is never held and keeps the static Day theme. Every value
+      is checked again with the contract's validators (validateAuthPrefs,
+      validateKindPayload, PREF_VALIDATORS); one that fails reads as its
+      default. The kernel's values win and overwrite the cache. Writes:
+      set(patch) applies at once, skips no-ops and invalid values, and sends
+      ONE coalesced request.config.prefs{base, set} after a 400 ms debounce
+      (never held past 2 s), at most 10 a minute and 100 an hour (the kernel's
+      cap is 30 and 300); stale-base takes the kernel's rev and retries once;
+      rate-limited waits retryAfterMs and retries once; a closed link keeps
+      the change for the next auth. Legacy migration ONCE: a valid {rev: 0,
+      values: {}} with legacy localStorage values writes them (motion
+      reduce|system mapped to reduced|auto; modelByFolder in its own request).
+      Other tabs: applyRow takes a live config.prefs row from the page's ONE
+      log follow only when the envelope principal is the kernel's, the
+      envelope AND payload deviceId equal status.deviceId and the rev is
+      higher. Stored values are data: theme, motion and layout reach the DOM
+      only through fixed tables (pageTheme, pageMotion, pageLayout);
+      modelByFolder is looked up with Object.hasOwn and a restored model id is
+      checked against the models offered (restoredModel). The 13 keys: theme,
+      motion, layout, pastOpen, composerTall, dictationDelayMs, voicePreset,
+      voiceCapture are page state in ui/app.ts (pullPrefs); modelLast,
+      modelByFolder and standingOfferedDay go through legacyStorage (the
+      legacy string keys over the store) into ui/model-picker.ts and
+      ui/standing-feed.ts; groupsCollapsed and pinnedLocations are held and
+      unwired (slice 14). dictationDelayMs, voicePreset and voiceCapture are
+      a SELECTION only: restoring one makes no request, attaches nothing and
+      opens no microphone, a restored delay waits while a draft is on the
+      page, and a restored Send word or Pieces acts as Dictate until a
+      trusted gesture in this page load chooses a rung (actingPreset). The
+      screen says so (core/voice-ladder.ts shownRungOf): whenever the open
+      mic is on and the stored preset is not the acting one (the old attach
+      outlived the reload, or a new attach in this load was made with no rung
+      choice and sends as Dictate) the pill reads "Dictate · Send word
+      paused" (or "Pieces paused"; its accessible name and title say the same,
+      as page state; with Show only the pause leads, "Send word paused · show
+      only", so a narrow header cuts the tail), the ladder's paused row
+      (RungEntry.paused, class is-paused) is unchecked, its ring hollow with
+      pause bars, its line "paused by the reload; choose it to send by word
+      again" (PAUSED_LINE) in ink2 at weight 600, and an attach
+      started without a rung choice uses the acting preset's send ceiling. The
+      voice liability acknowledgement is NOT a preference: against a kernel
+      with the feature the page sends request.voice.liability.ack{textHash}
+      only from the human's trusted press (the risk check, the teach flow's
+      save), reads status.voice.liabilityAck{at}, sends no hash on attach and
+      neither reads nor writes the per-principal localStorage record (nothing
+      is migrated). A kernel without the feature: localStorage for all of it,
+      exactly as before. The kernel key pin (core/launch.ts PIN_KEY) stays in
+      localStorage.
+    path: src/core/prefs.ts
+    type: module
+    tags: [gnomon, gui, prefs, security]
+    related: ["#config-prefs", "#gui", "#gui-settings", "#gui-model-picker", "#gui-dictation", "#gnomon-voice"]
+    tests:
+      - test/prefs.test.ts
+      - test/gui.test.ts
+      - ../gnomon/test/gui-prefs-browser-darwin.test.ts
+  gui-room:
+    description: >-
+      The room in the app (spec §11.4.2 and §3.10 "Client API and GUI";
+      8.3:linked-sessions slices 13 to 15; design
+      .paradigm/research/gnomon-coworking/luna-room-ui.md revisions 3 and
+      4): the page's room state and the session rail's LOCATION GROUPS. The page offers
+      the hello feature `rooms` (core/client.ts GUI_FEATURES). core/room.ts
+      (pure, no DOM): RoomState holds status.rooms, each entry checked again
+      with the contract's validateStatusRooms (a failing entry is dropped),
+      and applies the followed room.* and lease.* rows of the ONE log follow
+      in seq order, each checked with validateKindPayload; a row at or before
+      the status read, an older seq, a row that is not the kernel's and a row
+      about a room or lease the page does not hold are ignored. After an
+      applied row ui/app.ts reads status again (a row has no label, status
+      text or taint). buildRail is the rail's view model: a session that is a
+      participant of a room is in that repo's group across lanes (main
+      checkout, then worktrees by name); any other session groups by its
+      folder (a folder a room covers joins that room's group); a session with
+      no folder is a group of its own. Groups: repos, folders, the rest, each
+      by name; rows in open order. A location is keyed by a HASH, never a
+      path: a room by its repoId, a folder by folderLocationHash (sha256 of a
+      fixed prefix and the folder, computed in the page). The preference
+      keys groupsCollapsed and pinnedLocations (core/prefs.ts) hold only these
+      hashes; a pin writes the folder's hash, and a pinned location with no
+      live session is named from a folder the page holds from kernel rows (a
+      past session's folder), never from the hash. The header line: count,
+      hidden count, and when folded the working count or the cards waiting; ◆
+      for a collision the human has not looked at; a staple when a folded
+      group holds an enforced lease. Rows: one staple in four forms and ◌ for
+      the kernel's taint fact, each with its words; a hidden session is a line
+      of its lane ("1 hidden · holds git"), never a row; past eight sessions
+      the quiet rows fold under "▸ N idle". ui/room-rail.ts builds the group's
+      DOM: a plain disclosure button (aria-expanded) with the pin key and `+`
+      beside it; every name is a text node, never an attribute, class or
+      selector; a branch and a worktree name sit dash-underlined in the lane's
+      heading, never in a key. `+` opens the New session sheet on the group's
+      folder (the one the page holds for its sessions), hung beside the key,
+      with one fact line ("billing-ui is working here too · same checkout"),
+      Open focused, no folder choice and no worktree; session.open carries
+      {cwd, model, attended}. ui/room-leaf.ts is the seam for the room leaf:
+      ROOM_LEAF_READY is true, so the rail draws the room key, and
+      openRoomLeaf opens the one leaf app.ts mounted (setRoomPanel). Preview
+      fixtures: rooms, rooms-many, rooms-unnamed.
+      Part two, THE ROOM LEAF (8.3:linked-sessions slice 15; design
+      luna-room-ui.md revision 3, sections 2d to 2j, 3 and 5;
+      src/core/room-panel.ts and src/ui/room-panel.ts). A leaf over the
+      centre column, as Loops is, opened from a group's room key; opening it
+      calls RoomState.markSeen. Left 372px: Sessions by lane (seal, the
+      human's name for the session or "session 4f2a", never the derived
+      title; state; for an unnamed session with a first message its rail
+      title quoted behind "the rail lists it as" (SessionFacts.railTitle);
+      "◌ tainted: it has read outside text"; the status quoted
+      behind "it says"; model · mode · edited n files; `talk` and `open`; a
+      lane's hidden sessions are one row whose second line says "the kernel
+      lists it as hidden · it shows its lane and leases only"; it has no key),
+      then Leases (staple, kind in kernel words, holder, keys; the state
+      always in words; the path, an unknown resource's name and the note
+      quoted behind "it asked for" / "its note"; grouped by holder past
+      eight). Right: Notices, at most ROOM_NOTICES_MAX, oldest first, ⊙ a
+      fact, ● your action, ◆ a collision, composed from RoomState.notices (a
+      collision is an edit that went ahead, whatever its lease is now; a file
+      or branch the kernel could not name is said so in plain words),
+      plus one derived ⊙ line per enforced path lease in its last five
+      minutes (LEASE_ENDING_LEAD_MS; leasesEnding, from status.rooms leases
+      and the clock, never stored, left out when the page holds that lease's
+      lease.enforced row from inside those minutes): one timer runs while the
+      leaf is open and is cleared on fold, and a line that appears with the
+      leaf open is said once per lease in the live region.
+      Under 600px of leaf width one column and a segment key, and the
+      sub-line is one wrapping paragraph of what the key does not say
+      (leafHead subNarrow: enforced, tainted, hidden, the restart), then
+      "Only X is here."; both lines are in the DOM and the container query
+      shows one. Wide, the alone sentence follows the facts after one join
+      and ends in an ellipsis inside the leaf however long the name. At two
+      columns, while the Leases heading is below the left column's foot, a
+      foot key ("Leases 4 · 1 enforced ▾", named "Go to the leases") is
+      pinned there; it scrolls the heading to the top and focuses it. The
+      kernel restart and link-down wordings and "opening the room…" are said
+      in full at every width.
+      core/room-panel.ts (pure) builds every line; ui/room-panel.ts draws it
+      with text nodes only. READS: status.rooms through RoomState, the
+      followed room.* and lease.* rows, the page's session names, models and
+      run modes, status.voice, and the last daemon.start (GuiStore.restartAt).
+      SENDS, each only on the human's own trusted press on a kernel-drawn key:
+      request.lease.release{leaseId} (one press, no confirm, no undo; the
+      second press of a double click is ignored, and after a paint that draws
+      another list or order of lease ids every release key is aria-disabled
+      and takes no press for half a second, RELEASE_HOLD_MS) and
+      request.lease.enforce{leaseId} (log.append), and `talk` = the existing
+      voice attach (voice.session.start{hsid} through setVoice; a press on
+      the attached session detaches). The leaseId is read from the CURRENT
+      status at the press (leaseForPress); a lease no longer there sends
+      nothing and shows the ended state. changed:false and NOT_FOUND re-read
+      status, refresh the leaf, then say why and what next. The enforce sheet
+      (420px, hung from its row, modal focus, no scrim, Tab trapped, Esc
+      cancels, focus on cancel, described by its readout): path, covers,
+      lane, holder and taint, ends, blocks, all from the current status. Two
+      steps when the holder is tainted or the path is a top-level folder or
+      the whole repo: Continue…, then a step-2 key that is never the
+      default, sits where Continue was not, takes no press in its first
+      half second (ENFORCE_ARM_MS) and ignores Enter. After an enforce the
+      toast "Enforced until HH:MM · release is one press". No enforce on an unknown resource; no
+      enforce-all. Esc folds the sheet, then the leaf; focus returns to the
+      room key. After Mika's review: a repaint keeps each column's scroll
+      and the hung row is kept in view (in one column, above the sheet); the
+      sheet's tab sits level with its row, which carries a 2px ink bar; a
+      release moves focus to the next lease row (else the one before, else
+      the Leases heading) and writes one polite line into the leaf's single
+      live region, made once at mount; toasts hang under the leaf's sub-line
+      while it is open; RoomState.leaseSeen remembers the holder and target
+      of every lease the page saw (at most LEASES_SEEN_MAX), so a release
+      notice names a lease that has left status. The left column's width is
+      the token --rp-col (372px, design-system space.room-leaf.column).
+    path: src/core/room.ts
+    type: module
+    tags: [gnomon, gui, rooms, security]
+    related: ["#repo-room", "#gui", "#gui-prefs", "#gui-folder-field", "#gui-session-options", "#gui-session-hide", "#gui-preview", "#gui-toast", "#gui-loops"]
+    tests:
+      - test/room.test.ts
+      - test/room-panel.test.ts
+      - test/room-browser.test.ts
   gui-wire-row:
     description: >-
       wireRowOf (core/store.ts; Aegis L1, review of PR #120) - a row read
@@ -2579,6 +2824,8 @@ components:
       - test/chat-head-fit.test.ts
   gui-chrome-temp:
     description: >-
+      Every Chrome a test or a dev script starts, in this repo, has --use-mock-keychain, so macOS never asks for the
+      user's keychain (test/chrome-temp.test.ts reads each launch's arguments).
       #gui-chrome-temp (DEV ONLY; test harness; T-2026-11-27-007) -
       scripts/chrome-temp.mjs gives every real Chrome the GUI harness starts
       (scripts/board-leaf-shots.mjs shootLeaf, scripts/preview-shots.mjs) its

@@ -311,6 +311,11 @@ export interface CallOptions {
    * dispatch, against the child that takes the call: another package ⇒ NOT_RUNNING{why: 'pin-changed'}, nothing sent.
    */
   expectPackageHash?: string;
+  /**
+   * T-2026-12-23-003: the caller's last look, in the same tick as the dispatch (after any wait in the mod's queue): a
+   * throw sends nothing and is the call's rejection.
+   */
+  beforeSend?: () => void;
   relayedFor?: RelayedFor;
   /** Aegis M1: the relaying caller's §5 class (host-side only, never sent to the mod) */
   relayedClass?: string;
@@ -890,6 +895,7 @@ export class ModHost {
     return this.#enqueue(name, async () => {
       const r = this.#require(name);
       if (opts.expectPackageHash !== undefined && r.packageHash !== opts.expectPackageHash) throw new ModRefusal('NOT_RUNNING', `${name} runs another package than the one its tool was listed at`, { name, why: MOD_PIN_CHANGED });
+      opts.beforeSend?.();
       const cancelToken = method === 'view.render' || method === 'tool.call' ? randomUUID() : null;
       const callId = method === 'view.render' || method === 'tool.call' || method === 'command.run' ? randomUUID() : null;
       r.ctx = ctx;

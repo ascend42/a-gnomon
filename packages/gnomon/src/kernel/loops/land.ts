@@ -96,6 +96,12 @@ export interface LoopLanderOptions {
   isHeld: (key: string) => boolean;
   /** a human attended session in the repo (its realpath) has a turn in flight */
   humanBusy?: (repo: string) => boolean;
+  /**
+   * #repo-room: the land meets another session's lease in the repo (its realpath): the wait's detail, or null. `paths`
+   * null: the git lease alone. `approved`: the human approved this land (`how: 'approved'`), so an agent's git lease
+   * must not hold it back; a path lease the human enforced still does.
+   */
+  leased?: (repo: string, paths: readonly string[] | null, approved: boolean) => string | null;
   toast?: (t: LandToast) => void;
   /** an auto job the re-gate no longer lets land alone: raise the propose card instead (the runner's) */
   propose?: (job: LandJob, reason: string) => Promise<void>;
@@ -311,6 +317,7 @@ export class LoopLander {
           loopId: job.loopId, runId: job.runId, message: job.message,
           trailers: { onBehalfOf: trust.by ?? 'unknown', trustedBy: trust.cardId ?? 'unknown', loop: `${job.loopId}@${job.contentHash.replace(/^sha256:/, '').slice(0, 8)}`, authoredBy: authorLabel(this.#o.registry.authoredBy(entry)) },
           ...(this.#o.humanBusy ? { humanBusy: () => this.#o.humanBusy!(job.repo) } : {}),
+          ...(this.#o.leased ? { leased: (paths: readonly string[] | null) => this.#o.leased!(job.repo, paths, job.how === 'approved') } : {}),
           ...(this.#o.clock ? { now: this.#o.clock } : {}),
           ...(this.#o.step ? { step: this.#o.step } : {}),
           recoverDir: path.join(loopWorkDir(this.#o.home), 'recovered'),

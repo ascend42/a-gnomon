@@ -34,7 +34,7 @@ const H = 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA';
 const base = { kind: 'permission', requestedBy: 'p:x/s-1', hsid: H };
 
 function card(lines: string[], detail: Record<string, unknown>, decisions = ['allow', 'deny']) {
-  const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [...lines.map((text) => ({ type: 'Text', text })), { type: 'work-check', detail }] };
+  const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [...lines.map((text) => ({ type: 'Text', text, ...(text.startsWith('This session read ') ? { taint: 'line' } : {}) })), { type: 'work-check', detail }] };
   const c = { ...base, block, contentHash: cardContentHash(base, detail) };
   const v = { cardId: 'card:01J', kind: 'permission', requestedBy: base.requestedBy, hsid: null, repo: null, state: 'pending', contentHash: c.contentHash, flags: [], decisions, decidable: true, workCheck: workCheckOf(c), raisedAt: new Date(2026, 10, 30, 10, 7).toISOString(), now: new Date(2026, 10, 30, 10, 7, 20).getTime() };
   return { c, el: renderCard({ doc: fdoc }, v, block) as unknown as FEl };
@@ -71,7 +71,8 @@ describe('Mika M3/S4: the contained-check card', () => {
 describe('Mika M3/S2: the Resume card', () => {
   const R = { op: 'auto-work.resume', hsid: H, paths: ['package.json'] };
   it('the paused line is on the face; the keys say Resume · Keep paused (wire stays allow / deny)', () => {
-    const { el } = card(['Resume auto-work in Fix the totals', 'paused 10:06 · package.json changed', 'Checks pass with no card again, against these files as they are now:', 'package.json'], R);
+    const { el } = card(['Resume auto-work in Fix the totals', 'paused 10:06 · package.json changed', 'Checks pass with no card again, against these files as they are now:', '  file: package.json'], R);
+    expect(el.all().find((e) => e.className === 'card-details')!.text).toContain('  file: package.json');
     expect(el.all().find((e) => e.className === 'k-line kernel-owned')!.text).toBe('paused 10:06 · package.json changed');
     const keys = el.all().filter((e) => e.attrs.has('data-decision'));
     expect(keys.map((e) => [e.attrs.get('data-decision'), e.text])).toEqual([['allow', 'Resume'], ['deny', 'Keep paused']]);
@@ -82,8 +83,8 @@ describe('Mika M3/S2: the Resume card', () => {
 describe('Mika S3: a plain Always key on a card taint changed', () => {
   it('reads Always · Touch ID, with the same accessible name', () => {
     const taint = 'This session read a web page at 10:06, so Always takes Touch ID or your password.';
-    const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [{ type: 'Text', text: 'Some title' }, { type: 'Text', text: taint }] };
-    const v = { cardId: 'card:01J', kind: 'install', requestedBy: 'p:x/s-1', hsid: null, repo: null, state: 'pending', contentHash: 'sha256:' + 'a'.repeat(64), flags: [], decisions: ['allow', 'deny', 'always'], decidable: true };
+    const block = { schemaVersion: 'display-block:v1', type: 'Box', children: [{ type: 'Text', text: 'Some title' }, { type: 'Text', text: taint, taint: 'always' }] };
+    const v = { cardId: 'card:01J', kind: 'permission', requestedBy: 'p:x/s-1', hsid: null, repo: null, state: 'pending', contentHash: 'sha256:' + 'a'.repeat(64), flags: [], decisions: ['allow', 'deny', 'always'], decidable: true };
     const el = renderCard({ doc: fdoc }, v, block) as unknown as FEl;
     const k = el.all().find((e) => e.attrs.get('data-decision') === 'always')!;
     expect(k.text).toBe('Always · Touch ID');

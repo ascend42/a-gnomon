@@ -17,6 +17,14 @@ context:
   - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
+  - >-
+    #repo-room (spec §3.10, slice 11; G-ROOM-08). A land also waits under
+    another session's lease: LoopLanderOptions.leased(repo, paths) is
+    plumbed like humanBusy (wire.ts landLeased, runner.ts landLeased,
+    land.ts leased, then git/land.ts LandCommitInput.leased). A line makes
+    the land a waitable refusal and writes loop.land.waiting{reason:
+    'leased'} once, with the line as its detail (holder and lane words,
+    never a path). No file here imports the room.
 components:
   loop-registry:
     description: >-
@@ -41,7 +49,11 @@ components:
       generic form over session roots sharing closureOf's file hashing and
       digest cache: each root, every package dir a workspace declaration
       names (package.json workspaces, pnpm-workspace.yaml, Cargo [workspace]
-      members, go.work use; bounded WORKSPACE_MAX_DEPTH/DIRS), extra dirs'
+      members, go.work use; the files are read whole, in linear time; the
+      walk is bounded by WORKSPACE_MAX_DEPTH/DIRS/STEPS and uses
+      manifest/glob-match.ts; cut, unlisted, unread (a pnpm form
+      too) or a brace/bracket pattern that names nothing = `capped`, and
+      #auto-work then asks for each check, T-2026-12-23-013), extra dirs'
       chains and .cargo/config[.toml], never node_modules/.git;
       closureChanges names what moved;
       coreHash omits the closure. The kernel's protected set adds callees' and
@@ -97,6 +109,7 @@ components:
       - test/loop-cli.test.ts
       - test/decision-batch.test.ts
       - test/auto-work-classifier.test.ts
+      - test/linear-text.test.ts
   loops-gate:
     description: >-
       #loops-gate (TD-2026-10-24-447; docs/specs/gnomon-loops.md §11, G-LOOP-29) in
@@ -162,7 +175,8 @@ components:
       bounded (256 chars) and secret-scanned. Residual: node_modules
       dependencies of checks are not pinned (8.1: pin or ship builtins in
       Gnomon). Verdict: check-parse.ts pass rule (exit; tap, junit, tsc
-      with failed as the allowed maximum; json JSONPath with == != < <= > >=);
+      with failed as the allowed maximum, TAP and JUnit
+      reports read in linear time; json JSONPath with == != < <= > >=);
       crash, timeout, spawn failure, sandbox refusal, unparseable report or
       output past 8 MiB is error. Evidence: stdout and stderr tails of 64 KiB
       through secret-scan.ts (AWS keys and secrets, GitHub, GitLab, npm,
@@ -366,7 +380,8 @@ components:
       toast, text} (kernel-field template: loop.id, run.id, round,
       failed.node, last.node, last.outcome; unknown fields render ?) and
       hands the toast to the optional GUI port; notify `as: card` raises a
-      loop-choice card (continue/stop are the edge keys; no answer by the TTL
+      loop-choice card (the text fenced under `loop's words:`; continue/stop
+      are the edge keys; no answer by the TTL
       takes `timeout`); call nodes check registry.resolveCall (trusted pin,
       depth ≤ 3) and run the callee as a child run whose meter is chained to
       the caller's (goal → pass, budget → unsure, else fail); model nodes

@@ -55,7 +55,7 @@ import { autoAllowRules, discoverMcpServers, fetchesOf, inlineOf, mcpServerRow, 
 import { cardPlace, planGrant, type GrantPlan } from './mcp-write-roots.js';
 import { relayedOn } from './mcp-passthrough.js';
 import { isUserPaused } from '../modhost/control.js';
-import { ENV_SECRET_LINE, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
+import { ENV_SECRET_LINE, mcpServerFactFlags, mcpServerFactLines, readMcpServersStore, RUNS_IN_TEXT, type McpRunsIn } from './mcp-server-cards.js';
 import type { DiscoverInput } from './mcp-servers.js';
 
 export const MOD_SETUP_REQUEST = 'request.mod.setup' as const;
@@ -556,6 +556,7 @@ export class ModSetup {
         attended: true,
         detail: { action: 'mod.mcp.setup', mods: items.map((it) => ({ name: it.cand.mod, server: serverNameOf(it.cand.mod), from: it.cand.decl.id, source: it.cand.decl.source, envNames: Object.keys(it.launch.env).sort(), edited: it.edited, launchHash: it.hash })), rootRows: [] },
         lines,
+        flags: [...new Set(items.flatMap((it) => mcpServerFactFlags(mergedRow(it), 'all')))],
         block: shown.block,
         decisions: ['allow', 'deny'],
         handOnly: true,

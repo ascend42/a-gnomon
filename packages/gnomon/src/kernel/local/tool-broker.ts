@@ -210,6 +210,11 @@ export interface TargetCall {
    * 'trust-dropped') if that trust has ended by the time it would run
    */
   trustedRead?: boolean;
+  /**
+   * T-2026-12-23-003: on a call an Always rule passed: does the pass still hold? The target asks it after its last wait (a
+   * server that starts), right before it sends; false ⇒ nothing is sent and it answers why 'manual'.
+   */
+  still?: () => boolean;
 }
 
 /** A target the broker calls: one MCP server (C1: the kernel's own). */
@@ -268,6 +273,12 @@ export const KERNEL_TOOL_CLASSES: Readonly<Record<string, ToolBrokerClass>> = Ob
   gnomon_repo_create: 'destructive',
   gnomon_worktree_add: 'mutate',
   gnomon_worktree_remove: 'destructive',
+  // #repo-room (spec §3.10 RM4, RM5): a room tool raises no card and makes nothing pass; it reads the room and writes
+  // room rows only, so all four run as `read` (a manual session keeps them)
+  gnomon_room: 'read',
+  gnomon_lease: 'read',
+  gnomon_lease_release: 'read',
+  gnomon_room_status: 'read',
 });
 
 /**
@@ -558,7 +569,7 @@ export interface LocalToolBrokerOptions {
   hsid: string;
   /** the session principal (the card's requestedBy) */
   principalId: string;
-  /** the session root composePermission shows (worktree, else cwd) */
+  /** the folder composePermission shows, which is where the session's child runs (local-session.ts spawns it in the worktree, else the cwd) */
   repo: string;
   /** a loop session: offered nothing, every call refused */
   loop: boolean;
@@ -892,6 +903,8 @@ export class LocalToolBroker {
         } catch {
           return done('refused', `${tool.name}: not run: the kernel could not record the Always rule that would pass it.`, true);
         }
+        // T-2026-12-23-003: manual since the row was written: not run, as above. The target asks again after a server start (TargetCall.still)
+        if (!human && o.manual?.() === true) return done('refused', `${tool.name}: this session is in manual mode, so calls that need the human are off.`, true);
         allowed = true;
       } else if (carded && !target.ownsGate) {
         const d = await this.#card(tool, target, req, callArgs, deadline, ctl.signal, cls ?? tool.class, level, offerAlways ? bound : null, { author: how.author, ...(how.onCarded ? { onRaised: how.onCarded } : {}) });
@@ -919,7 +932,7 @@ export class LocalToolBroker {
       if (!target.ownsGate) onRunning();
       let r: { text: string; isError: boolean; why?: string; cardId?: string };
       try {
-        r = await target.call(tool.entry ? tool.entry.tool : tool.name, callArgs, { signal: ctl.signal, deadline, onRunning, ...(trustedRead || ruleId !== null ? { trustedRead: true } : {}) });
+        r = await target.call(tool.entry ? tool.entry.tool : tool.name, callArgs, { signal: ctl.signal, deadline, onRunning, ...(trustedRead || ruleId !== null ? { trustedRead: true } : {}), ...(ruleId !== null && !human ? { still: () => o.manual?.() !== true } : {}) });
       } catch (err) {
         r = { text: `the ${tool.name} call failed: ${(err as Error).message.slice(0, 200)}`, isError: true };
       }
@@ -931,7 +944,7 @@ export class LocalToolBroker {
         if (!human) this.#denied(key);
         return done('denied', text, true, cardId);
       }
-      const mapped: Record<string, ToolBrokeredDecision> = { 'no-approval-surface': 'no-approval-surface', busy: 'busy', 'bad-input': 'bad-args', 'loop-session': 'loop-session', 'trust-dropped': 'refused' };
+      const mapped: Record<string, ToolBrokeredDecision> = { 'no-approval-surface': 'no-approval-surface', busy: 'busy', 'bad-input': 'bad-args', 'loop-session': 'loop-session', 'trust-dropped': 'refused', manual: 'refused' };
       if (r.why !== undefined && Object.hasOwn(mapped, r.why)) return done(mapped[r.why]!, text, true, cardId);
       if (r.isError && (carded || target.ownsGate)) return done('refused', text, true, cardId);
       return done(carded ? 'approved' : 'ran', text, r.isError, cardId);
@@ -953,7 +966,7 @@ export class LocalToolBroker {
     // slice C2': a narrow tool's card names the server's own tool (mcp:<server>/<tool>) and shows the REASSEMBLED call
     // (the op the kernel fixed included): exactly what will run
     const name = brokeredToolName(target, tool.entry ? tool.entry.tool : tool.name);
-    const plan = composePermission({ requestId: req.id, toolName: name, toolUseId: req.toolCallId, input: callArgs }, { repo: o.repo, denyWrite: [] });
+    const plan = composePermission({ requestId: req.id, toolName: name, toolUseId: req.toolCallId, input: callArgs }, { repo: o.repo, cwd: o.repo, denyWrite: [] });
     if (plan.kind !== 'card') return { decision: 'too-large', cardId: null };
     const destructive = cls === 'destructive';
     // Aegis L3 (founder: fresh Touch ID): a server with no live trust has its labels ignored (every tool reads mutate),
@@ -974,7 +987,7 @@ export class LocalToolBroker {
       // the broker's own timeout falls after the deadline, so the kernel's deadline (expired) always wins the race
       // slice C6'a2-1 (TD-2026-10-28-969): EVERY destructive brokered card is irreversible (allow takes fresh presence,
       // never a cached unlock or a standing grant), and its Always is root class (rootRows [], the `permission` table)
-      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass ? { flags: ['irreversible'] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), ...(always && o.tainted?.() === true ? { alwaysFresh: true } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
+      const c = await b.raise({ kind: 'permission', requestedBy: o.principalId, hsid: o.hsid, attended: true, detail, lines, block, toolInput: callArgs, tool: name, decisions: always ? ['allow', 'deny', 'always'] : ['allow', 'deny'], ...(always ? { ruleScope: { repoKey: always.repoKey } } : {}), ...(destructive || unknownClass || plan.flags.length ? { flags: [...(destructive || unknownClass ? (['irreversible'] as const) : []), ...plan.flags] } : {}), ...(destructive && always ? { rootDecisions: ['always'] } : {}), ...(always && o.tainted?.() === true ? { alwaysFresh: true } : {}), timeoutMs: Math.max(1000, deadline - this.#now() + 5_000) });
       cardId = c.cardId;
       try {
         ctx.onRaised?.(cardId);

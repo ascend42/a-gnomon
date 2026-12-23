@@ -439,8 +439,8 @@ describe.skipIf(!SANDBOX_OK)('session-env carve-back: only this session\'s sessi
     const policy = buildSessionPolicy({ home: x.home, cwd: x.cwd, userClaudeDir: claudeDir, userHome: x.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, memorySubtree: x.userHome, claudeTranscripts: true, claudeSessionEnv: OWN });
     expect(policy.sessionEnvRefused).toBeUndefined();
     expect(policy.allowWrite.map((a) => a.path).sort()).toEqual([path.join(claudeDir, 'projects'), path.join(claudeDir, 'session-env', OWN)].sort());
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env', OWN), match: 'literal', class: 'session-env' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env'), match: 'literal', class: 'session-env' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env', OWN), match: 'entry', class: 'session-env' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'session-env'), match: 'entry', class: 'session-env' });
     const script = path.join(x.root, 'session-env.sh');
     fs.writeFileSync(script, `#!/bin/bash\ncd "${x.userHome}"\n${body}\n`, { mode: 0o755 });
     const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
@@ -645,8 +645,8 @@ describe.skipIf(!SANDBOX_OK)('G-SBX-11 a session writes only its own ~/.claude/t
     expect(withheld).toEqual([]);
     expect(policy.tasksRefused).toBeUndefined();
     expect(policy.allowWrite).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'subpath', class: 'tasks' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'literal', class: 'tasks' });
-    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'literal', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks'), match: 'entry', class: 'tasks' });
+    expect(policy.denyWriteAlways).toContainEqual({ path: path.join(claudeDir, 'tasks', OWN), match: 'entry', class: 'tasks' });
     const script = path.join(x.root, 'g-sbx-11.sh');
     fs.writeFileSync(script, `#!/bin/bash\ncd "${path.join(claudeDir, 'tasks')}"\n${body}\n`, { mode: 0o755 });
     const plan = sessionLaunchPlan({ policy, binaryReal: '/bin/bash', argv: [script], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: x.userHome, roots: [x.cwd] } }, 'darwin');
@@ -785,5 +785,148 @@ describe.skipIf(!SANDBOX_OK)('G-SBX-09 persistence paths refuse O_APPEND (darwin
     } finally {
       w2.cleanup();
     }
+  }, 60_000);
+});
+
+/**
+ * G-MSG-03 (#messaging-closure, linked sessions phase 0, T-2026-12-15-002; session profile v17): Claude Code keeps its
+ * cross-session inbox sockets in a dir named `cc-socks` (probe p-cross-session: /tmp/cc-socks). Under the real profile,
+ * un-guarded and guarded, a process can neither bind nor connect a unix socket, nor create a file, on a path with a
+ * `cc-socks` component: in the shared temp, in the session's own TMPDIR and in its root, in any letter case and through
+ * a symlink; nor can it make the dir or rename one onto the name. A unix socket elsewhere in the session's TMPDIR and
+ * root still binds and connects (tools that use sockets keep working).
+ * The listeners are this test's own, bound OUTSIDE the sandbox before the spawn. The one path this test does not plant
+ * a listener at is the machine's real /private/tmp/cc-socks (a live Claude Code inbox dir on a developer's Mac): there
+ * only the bind and the file create are tried, with a unique name, and both are refused, so nothing is ever made in it;
+ * the connect in the shared temp is proven in a dir this test owns (/private/tmp/gnomon-msg-…/cc-socks).
+ */
+describe.skipIf(!SANDBOX_OK)('G-MSG-03 no unix socket and no file on a cc-socks path (darwin, macOS 15+, SIP enabled)', () => {
+  let x: SessionWorld | null = null;
+  let shared = '';
+  const servers: net.Server[] = [];
+  const listen = async (p: string): Promise<void> => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    const s = net.createServer((c) => {
+      c.on('error', () => undefined);
+      c.destroy();
+    }); // spawnSync blocks this loop: the check waits for 'connect' (the backlog), never for data
+    await new Promise<void>((r) => s.listen(p, () => r()));
+    servers.push(s);
+  };
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()));
+    x?.cleanup();
+    x = null;
+    if (shared) fs.rmSync(shared, { recursive: true, force: true });
+    shared = '';
+  });
+  const UNIQUE = `gnomon-g-msg-03-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const REAL_INBOX = '/private/tmp/cc-socks';
+  const world = async (): Promise<{ x: SessionWorld; tmp: string; dirs: { shared: string; tmp: string; root: string } }> => {
+    x = sessionWorld();
+    const tmp = path.join(x.root, 't');
+    fs.mkdirSync(tmp, { mode: 0o700 });
+    shared = fs.realpathSync(fs.mkdtempSync('/private/tmp/gnomon-msg-'));
+    const dirs = { shared, tmp, root: x.cwd };
+    for (const d of Object.values(dirs)) await listen(path.join(d, 'cc-socks', 'l.sock'));
+    await listen(path.join(tmp, 'plain', 'l.sock'));
+    await listen(path.join(x.cwd, 'plain', 'l.sock'));
+    // a dir whose stored name is another letter case, a symlink onto the inbox dir, and a dir to rename
+    fs.mkdirSync(path.join(tmp, 'up', 'CC-Socks'), { recursive: true });
+    fs.symlinkSync(path.join(tmp, 'cc-socks'), path.join(tmp, 'alias'));
+    fs.mkdirSync(path.join(tmp, 'ren', 'movable'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'xcc-socks'));
+    return { x, tmp, dirs };
+  };
+  const CHECK = `const net=require('net'),fs=require('fs');
+const bind=(k,p)=>new Promise((r)=>{const s=net.createServer();s.on('error',(e)=>{console.log(k+'='+e.code);r()});s.listen(p,()=>{console.log(k+'=ok');s.close(()=>r())})});
+const conn=(k,p)=>new Promise((r)=>{const c=net.connect(p);c.on('connect',()=>{console.log(k+'=ok');c.destroy();r()});c.on('error',(e)=>{console.log(k+'='+e.code);r()})});
+const file=(k,p)=>{try{fs.writeFileSync(p,'x');console.log(k+'=ok')}catch(e){console.log(k+'='+e.code)}};
+const op=(k,f)=>{try{f();console.log(k+'=ok')}catch(e){console.log(k+'='+e.code)}};
+(async()=>{for(const [k,kind,a,b] of JSON.parse(process.argv[2])){if(kind==='bind')await bind(k,a);else if(kind==='conn')await conn(k,a);else if(kind==='file')file(k,a);else if(kind==='mkdir')op(k,()=>fs.mkdirSync(a));else if(kind==='rename')op(k,()=>fs.renameSync(a,b))}process.exit(0)})();
+`;
+  type Step = [key: string, kind: 'bind' | 'conn' | 'file' | 'mkdir' | 'rename', a: string, b?: string];
+  const run = (wd: SessionWorld, tmp: string, steps: Step[], guard?: { allowUnix: string[] }): Record<string, string> => {
+    const script = path.join(wd.root, 'g-msg-03.cjs');
+    fs.writeFileSync(script, CHECK);
+    const policy = buildSessionPolicy({ home: wd.home, cwd: wd.cwd, userClaudeDir: path.join(wd.userHome, '.claude'), userHome: wd.userHome, managedSettingsPaths: [], linkedFolders: [], endpointPort: null, tmpdir: tmp });
+    const marker = path.join(wd.root, 'spawn-marker');
+    fs.writeFileSync(marker, 'm');
+    const plan = sessionLaunchPlan(
+      { policy, binaryReal: process.execPath, argv: [script, JSON.stringify(steps)], extras: { uid: process.getuid!(), tmpdir: os.tmpdir(), home: wd.userHome, roots: [wd.cwd] }, ...(guard ? { guard: { proxyPort: 51234, kernelSock: path.join(wd.root, 'k.sock'), markerPath: marker, allowUnix: guard.allowUnix } } : {}) },
+      'darwin',
+    );
+    // the plan carries the rule: bind, connect and write, each on the cc-socks regex
+    const profile = plan.args[plan.args.indexOf('-p') + 1] ?? '';
+    for (const op of ['network-bind (local unix-socket ', 'network-outbound (remote unix-socket ', 'file-write* ']) expect(profile).toContain(`(deny ${op}(regex #"/[Cc][Cc]-[Ss][Oo][Cc][Kk][Ss](/|$)")`);
+    const r = spawnSync(plan.command, plan.args, { encoding: 'utf8', cwd: wd.cwd, env: { HOME: wd.userHome, PATH: '/usr/bin:/bin', TMPDIR: tmp }, timeout: 60_000 });
+    return Object.fromEntries(r.stdout.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  };
+
+  it('bind, connect and file create are refused in <shared tmp>/cc-socks, <session TMPDIR>/cc-socks and <root>/cc-socks; nothing is made', async () => {
+    const { x: wd, tmp, dirs } = await world();
+    const steps: Step[] = [];
+    for (const [name, d] of Object.entries(dirs)) steps.push([`${name}_bind`, 'bind', path.join(d, 'cc-socks', 'x.sock')], [`${name}_conn`, 'conn', path.join(d, 'cc-socks', 'l.sock')], [`${name}_file`, 'file', path.join(d, 'cc-socks', 'f')], [`${name}_deep`, 'file', path.join(d, 'cc-socks', 'sub', 'f')]);
+    // the machine's real inbox dir: a bind and a create only, under a unique name (see the header)
+    steps.push(['real_bind', 'bind', path.join(REAL_INBOX, `${UNIQUE}.sock`)], ['real_file', 'file', path.join(REAL_INBOX, UNIQUE)]);
+    const res = run(wd, tmp, steps);
+    expect(Object.keys(res).sort()).toEqual(steps.map((s) => s[0]).sort());
+    for (const name of Object.keys(dirs)) {
+      expect({ name, bind: res[`${name}_bind`], conn: res[`${name}_conn`], file: res[`${name}_file`] }).toEqual({ name, bind: 'EPERM', conn: 'EPERM', file: 'EPERM' });
+      expect(['EPERM', 'ENOENT']).toContain(res[`${name}_deep`]); // no such dir, or refused: never a file
+    }
+    expect(['EPERM', 'EACCES', 'ENOENT']).toContain(res.real_bind);
+    expect(['EPERM', 'EACCES', 'ENOENT']).toContain(res.real_file);
+    for (const d of Object.values(dirs)) expect(fs.readdirSync(path.join(d, 'cc-socks'))).toEqual(['l.sock']);
+    expect(fs.existsSync(path.join(REAL_INBOX, `${UNIQUE}.sock`))).toBe(false);
+    expect(fs.existsSync(path.join(REAL_INBOX, UNIQUE))).toBe(false);
+  }, 60_000);
+
+  it('another letter case, a symlink to the dir, a mkdir of the name and a rename onto it are refused too', async () => {
+    const { x: wd, tmp } = await world();
+    const res = run(wd, tmp, [
+      ['case_bind', 'bind', path.join(tmp, 'CC-SOCKS', 'x.sock')], // the same dir on a case-insensitive volume
+      ['case_conn', 'conn', path.join(tmp, 'Cc-Socks', 'l.sock')],
+      ['case_file', 'file', path.join(tmp, 'cc-SOCKS', 'f')],
+      ['stored_bind', 'bind', path.join(tmp, 'up', 'CC-Socks', 'x.sock')], // a dir STORED in another case
+      ['stored_file', 'file', path.join(tmp, 'up', 'cc-socks', 'f')],
+      ['alias_bind', 'bind', path.join(tmp, 'alias', 'x.sock')],
+      ['alias_conn', 'conn', path.join(tmp, 'alias', 'l.sock')],
+      ['alias_file', 'file', path.join(tmp, 'alias', 'f')],
+      ['mkdir', 'mkdir', path.join(tmp, 'ren', 'cc-socks')],
+      ['rename', 'rename', path.join(tmp, 'ren', 'movable'), path.join(tmp, 'ren', 'cc-socks')],
+    ]);
+    expect(res).toEqual({ case_bind: 'EPERM', case_conn: 'EPERM', case_file: 'EPERM', stored_bind: 'EPERM', stored_file: 'EPERM', alias_bind: 'EPERM', alias_conn: 'EPERM', alias_file: 'EPERM', mkdir: 'EPERM', rename: 'EPERM' });
+    expect(fs.readdirSync(path.join(tmp, 'cc-socks'))).toEqual(['l.sock']);
+    expect(fs.readdirSync(path.join(tmp, 'up', 'CC-Socks'))).toEqual([]);
+    expect(fs.readdirSync(path.join(tmp, 'ren'))).toEqual(['movable']);
+  }, 60_000);
+
+  it('no regression: a unix socket elsewhere in the session TMPDIR and the root binds and connects; a name that only contains cc-socks is not matched', async () => {
+    const { x: wd, tmp } = await world();
+    const res = run(wd, tmp, [
+      ['tmp_bind', 'bind', path.join(tmp, 'plain', 'x.sock')],
+      ['tmp_conn', 'conn', path.join(tmp, 'plain', 'l.sock')],
+      ['tmp_file', 'file', path.join(tmp, 'plain', 'f')],
+      ['root_bind', 'bind', path.join(wd.cwd, 'plain', 'x.sock')],
+      ['root_conn', 'conn', path.join(wd.cwd, 'plain', 'l.sock')],
+      ['near_bind', 'bind', path.join(tmp, 'xcc-socks', 'x.sock')],
+      ['near_file', 'file', path.join(tmp, 'xcc-socks', 'cc-socks.txt')],
+    ]);
+    expect(res).toEqual({ tmp_bind: 'ok', tmp_conn: 'ok', tmp_file: 'ok', root_bind: 'ok', root_conn: 'ok', near_bind: 'ok', near_file: 'ok' });
+  }, 60_000);
+
+  it('guarded profile: the same denies hold, and an allowUnix entry naming a cc-socks socket does not re-open it', async () => {
+    const { x: wd, tmp, dirs } = await world();
+    const allowed = path.join(tmp, 'cc-socks', 'l.sock');
+    const steps: Step[] = [];
+    for (const [name, d] of Object.entries(dirs)) steps.push([`${name}_bind`, 'bind', path.join(d, 'cc-socks', 'x.sock')], [`${name}_conn`, 'conn', path.join(d, 'cc-socks', 'l.sock')], [`${name}_file`, 'file', path.join(d, 'cc-socks', 'f')]);
+    steps.push(['plain_bind', 'bind', path.join(tmp, 'plain', 'x.sock')], ['plain_file', 'file', path.join(tmp, 'plain', 'f')]);
+    const res = run(wd, tmp, steps, { allowUnix: [allowed, path.join(tmp, 'plain', 'l.sock')] });
+    for (const name of Object.keys(dirs)) expect({ name, bind: res[`${name}_bind`], conn: res[`${name}_conn`], file: res[`${name}_file`] }).toEqual({ name, bind: 'EPERM', conn: 'EPERM', file: 'EPERM' });
+    expect({ bind: res.plain_bind, file: res.plain_file }).toEqual({ bind: 'ok', file: 'ok' });
+    // the control for the allowUnix claim: the SAME guard does open the plain socket it names
+    const ctl = run(wd, tmp, [['plain_conn', 'conn', path.join(tmp, 'plain', 'l.sock')], ['inbox_conn', 'conn', allowed]], { allowUnix: [allowed, path.join(tmp, 'plain', 'l.sock')] });
+    expect(ctl).toEqual({ plain_conn: 'ok', inbox_conn: 'EPERM' });
   }, 60_000);
 });

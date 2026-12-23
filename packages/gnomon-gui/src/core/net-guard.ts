@@ -19,6 +19,7 @@
  * mark (§0). Never amber. Every time is LOCAL.
  */
 import { cardContentHash } from './card-hash.js';
+import { CARD_CONTINUATION, cardTextLines, FIELD_BODY_PREFIX, isCleanCardText, isEscapedFormOf } from './card-lines.js';
 import { localHm } from './clock.js';
 import { rewindLong, rewindNote, type LedgerLine } from './outside.js';
 
@@ -232,12 +233,83 @@ export function networkLines(state: NetGuardState | null, f: GuardFacts, resumed
 export interface NetRunFace {
   command: string;
   kLine: string;
+  /** a folder whose name is long or not clean text, fenced as the kernel fences it, after the hosts in the body */
+  folder?: string[];
   hosts: string;
   refused: string | null;
+  /** the kernel's own lines about files not yet reviewed, right under the title (absent: the card has none) */
+  marks?: string[];
+  /** the fence of the names those lines say are below, last in the body */
+  markNames?: string[];
 }
 const CLASS_NOUN: Readonly<Record<string, string>> = Object.freeze({ 'gh-read': 'gh read', 'http-client': 'download', 'git-remote': 'git fetch', 'pkg-registry': 'registry' });
 
-/** A card's verified `{type:'net-run', detail}` node as the face (null when the node is missing or malformed). */
+/**
+ * The folder as the face names it. One longer than 120 characters, or whose name is not clean text, leaves the line: the
+ * kernel fenced it right under its own line (net-run-verb.ts netRunCardLines), and that fence is shown. When the
+ * kernel's shorter form needed no fence (the session's own folder is the long or unclean part), the kernel's form stands.
+ */
+function netRunFolder(cwd: string, lines: readonly string[]): { words: string; fence: string[] } {
+  if (isCleanCardText(cwd) && Array.from(cwd).length <= 120) return { words: cwd, fence: [] };
+  const end = lines.findIndex((l, i) => i > 2 && l === '  └ end of folder');
+  if (lines[1]?.endsWith(' · in (folder, shown below)') && lines[2] === 'folder:' && end > 0) return { words: '(folder, shown below)', fence: lines.slice(2, end + 1) };
+  const more = lines.slice(2);
+  const wraps = more.findIndex((l) => !l.startsWith(CARD_CONTINUATION));
+  const line = [lines[1] ?? '', ...more.slice(0, wraps < 0 ? more.length : wraps).map((l) => l.slice(CARD_CONTINUATION.length))].join('');
+  const said = / · in (.+)$/.exec(line)?.[1] ?? '';
+  return { words: said && isCleanCardText(said) ? said : 'a folder whose name can’t be shown here', fence: [] };
+}
+
+/** Is this a Run with network card, whatever its face says: it holds a net-run node, or the kernel's title for one. */
+export function isNetRunCard(kind: string, block: unknown): boolean {
+  const kids = isObj(block) && Array.isArray(block.children) ? block.children : [];
+  return kind === 'permission' && (kids.some((k) => isObj(k) && k.type === 'net-run') || cardTextLines(block)[0] === 'Run with network');
+}
+
+/** What the kernel writes on the card for the files it found and what it did not check (net-run-verb.ts netRunMarkNodes; the tests hold the two together). `rows` are the lines the card has for names: an unclean name is the row that is its escaped form, or null when there is none. */
+export function netRunMarksOf(found: readonly string[], unchecked: boolean, rows: readonly string[]): { marks: string[]; markNames: string[] } | null {
+  if (!found.length) return { marks: unchecked ? ['Gnomon could not check whether this command runs code written after outside text came in'] : [], markNames: [] };
+  const shown = found.slice(0, 8);
+  const more = found.length > shown.length ? ` and ${found.length - shown.length} more` : '';
+  const says = (names: string): string => `this command may run code written after outside text came in, not yet reviewed: ${names}${more}`;
+  const fence = (label: string, rows: string[]): string[] => [`${label}:`, ...rows.map((r) => `${FIELD_BODY_PREFIX}${r}`), `  └ end of ${label}`];
+  const escaped = new Map<string, string>();
+  for (const n of shown.filter((x) => !isCleanCardText(x))) {
+    const row = rows.map((r) => r.slice(FIELD_BODY_PREFIX.length)).find((r) => isEscapedFormOf(r, n));
+    if (row === undefined) return null;
+    escaped.set(n, row);
+  }
+  const inLine = shown.map((n) => (isCleanCardText(n) ? n : '(file name, shown below)'));
+  let line = says(inLine.length > 1 ? `${inLine.slice(0, -1).join(', ')} and ${inLine.at(-1)}` : inLine[0]!);
+  let markNames = [...new Set(shown)].filter((n) => !isCleanCardText(n)).flatMap((n) => fence('file name', [escaped.get(n)!]));
+  if (Array.from(line).length > 180) {
+    const label = shown.length === 1 ? 'file name' : 'file names';
+    line = says(`(${shown.length === 1 ? '' : `${shown.length} `}${label}, shown below)`);
+    markNames = fence(label, shown.map((n) => escaped.get(n) ?? n));
+  }
+  return { marks: [line, ...(unchecked ? ['Gnomon could not check the other files this command names'] : [])], markNames };
+}
+
+/**
+ * The kernel's lines about files not yet reviewed and the fence of their names, by the mark the kernel put on each node
+ * (never by words: the command can hold the same sentence), or null when they are not exactly what the hashed detail
+ * says: every name found, how many more, and what was not checked. A detail that says nothing of them fails too.
+ */
+function netRunMarks(kids: readonly unknown[], said: unknown): { marks?: string[]; markNames?: string[] } | null {
+  if (!isObj(said) || !Array.isArray(said.found) || !said.found.every((x) => typeof x === 'string') || typeof said.unchecked !== 'boolean') return null;
+  const nodes = kids.filter((k): k is Record<string, unknown> => isObj(k) && 'fileMarks' in k);
+  const says = netRunMarksOf(said.found as string[], said.unchecked, nodes.flatMap((k) => (k.fileMarks === 'name' && typeof k.text === 'string' ? [k.text] : [])));
+  if (!says) return null;
+  const { marks, markNames } = says;
+  const want = [...marks.map((text) => ({ text, mark: 'line' })), ...markNames.map((text) => ({ text, mark: 'name' }))];
+  if (nodes.length !== want.length || !nodes.every((k, i) => k.type === 'Text' && k.text === want[i]!.text && k.fileMarks === want[i]!.mark)) return null;
+  return { ...(marks.length ? { marks } : {}), ...(markNames.length ? { markNames } : {}) };
+}
+
+/** Said right under the title of a Run with network card whose face did not check out: the page's words, not the kernel's. */
+export const NET_RUN_LOST = 'This card did not pass Gnomon’s check, so a warning may be missing from it. Deny it and let the session ask again.';
+
+/** A card's verified `{type:'net-run', detail}` node as the face (null when the node is missing or malformed, or its marks are not what it says). */
 export function netRunFaceOf(card: Record<string, unknown>, relCwd: (cwd: string) => string): NetRunFace | null {
   // Mika S16: the face comes ONLY from the card's ONE `{type:'net-run', detail}` node whose detail hashes to the card's
   // contentHash (as workCheckOf and gitVerbOf): the card promises exactly the bytes that run
@@ -253,20 +325,23 @@ export function netRunFaceOf(card: Record<string, unknown>, relCwd: (cwd: string
   const hosts = Array.isArray(d.hosts) ? d.hosts.filter((x): x is string => typeof x === 'string' && HOST.test(x)) : [];
   const cls = typeof d.netClass === 'string' ? (CLASS_NOUN[d.netClass] ?? null) : null;
   const refused = Array.isArray(d.refused) ? [...new Set(d.refused.filter((x): x is string => typeof x === 'string' && HOST.test(x)))] : [];
+  const marks = netRunMarks(kids, d.fileMarks);
+  if (!marks) return null;
+  const folder = netRunFolder(typeof d.cwd === 'string' ? relCwd(d.cwd) : '.', cardTextLines(block));
   return {
     command: d.command,
-    kLine: `runs outside this session’s no-network sandbox · in ${typeof d.cwd === 'string' ? relCwd(d.cwd) : '.'}`,
+    kLine: `runs outside this session’s no-network sandbox · in ${folder.words}`,
+    ...(folder.fence.length ? { folder: folder.fence } : {}),
     hosts: hosts.length ? `reaches ${hostsCut(hosts, 3)}` : cls ? `reaches the network: ${cls}` : 'Gnomon can’t tell which hosts this reaches',
     refused: refused.length ? `this session tried ${hostsCut(refused, 3)} without network and was refused` : null,
+    ...marks,
   };
 }
 
 export const NET_RUN_KEYS = Object.freeze({
-  allow: 'Allow',
   allowTouch: 'Allow · Touch ID',
   allowName: 'Allow running this command with network',
   deny: 'Deny',
-  presence: 'Allow is one click while one-click approving is on · never by voice or by another agent',
   presenceTouch: 'Allow takes Touch ID or your password · never by voice or by another agent',
 });
 /** Luna §3 After: the step's working key. */

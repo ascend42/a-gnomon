@@ -251,8 +251,10 @@ describe.skipIf(!SANDBOX_OK)('#gnomon-up end to end: identity init → gnomon up
 
     // the kernel answers allow with the kernel-held input; the fake claude's Write runs under the session profile
     const end = Date.now() + 10_000;
-    while (!fs.existsSync(target) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-    expect(fs.readFileSync(target, 'utf8')).toBe('hello from the session');
+    // (the text, not the file: a new file is there, and empty, before its text is)
+    const written = (): string => (fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '');
+    while (written() !== 'hello from the session' && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    expect(written()).toBe('hello from the session');
     const inject = [...k.handle.log.read({ reader: { class: 'human' }, kinds: ['session.inject'] })].flatMap((v) => (v.view === 'full' ? [v.event.payload as Record<string, unknown>] : [])).find((p) => p.origin === 'kernel' && p.requestId === 'write-1');
     expect(inject).toMatchObject({ answer: 'allow', cardId: card!.cardId });
   }, 60_000);

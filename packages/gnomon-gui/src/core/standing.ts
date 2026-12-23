@@ -7,7 +7,7 @@
  *     `grant.standing` (minted), `grant.standing.used` (each use: the notify row, shown as a toast and in the list)
  *     and `grant.standing.revoked`. Never from a mod or the page's own guess.
  *   - `shouldOffer` decides when to show "Let Gnomon handle today's approvals?": a pending card a grant could cover, no
- *     live grant, and not offered yet today (the day key is the page's localStorage, a presentation preference).
+ *     live grant, and not offered yet today (the day is the kernel-held preference `standingOfferedDay`, core/prefs.ts).
  *   - The requests are `log.append{kind:'request.grant.standing', payload:{tuples, repos}}` (the kernel raises one
  *     `grant` card the same gesture approves; one presence) and `{kind:'request.grant.standing.revoke',
  *     payload:{grantId}}` (a tighten, no presence).

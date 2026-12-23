@@ -181,3 +181,17 @@ describe('G-LCL-29 the slash probe', () => {
     expect(await no.native({ exec: '/x', sha256: 'not-a-sha' })).toBe(false);
   });
 });
+
+describe('#skill-run on a staged SKILL.md at its 2 MiB cap (Aegis: text that can freeze the kernel)', () => {
+  it('a run of blanks inside a value or the body is read in under 2 s; the words around it stay', () => {
+    const run = ' '.repeat(1024 * 1024);
+    const t0 = performance.now();
+    expect(frontmatterOf(`---\ndescription: a${run}b\n---\nx`).description).toBe(`a${run}b`);
+    expect(skillTemplate({ name: 'x', sha: 'a'.repeat(64), body: `a${run}b${run}`, args: '' }).endsWith(`\na${run}b`)).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+  it('a comment still ends a plain value, however many blanks come before it', () => {
+    const of = (v: string) => frontmatterOf(`---\nk: ${v}\n---\nx`).k;
+    expect([of('a # b'), of('a \t  # b # c'), of('a#b'), of('# b'), of('"a # b"'), of('a #')]).toEqual(['a', 'a', 'a#b', '', 'a # b', 'a']);
+  });
+});

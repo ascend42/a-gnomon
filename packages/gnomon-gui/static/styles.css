@@ -129,6 +129,9 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* #gui-prefs boot hold (G-PRF-01): until the kernel's preferences are applied the shell is not painted, only the
+   ground in the first frame's theme (boot.js sets and clears data-boot; app.js clears it on the auth result). */
+html[data-boot="hold"] body > * { visibility: hidden; }
 
 html, body {
   margin: 0;
@@ -439,6 +442,9 @@ html, body {
 /* Mika C6'b2-2 #2: a brokered card's flag chips on their own line, so its keys stay Allow · Deny · Always ▾ at 340px */
 .card-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .card-flags + .card-keys { margin-top: 6px; }
+/* the pinned zone is wide and short: there the flags of a card whose name is fenced stand beside its keys, on one row */
+.pinned .card-flags.beside { float: left; margin: 12px 6px 0 0; }
+.pinned .card-flags.beside + .card-keys { margin-top: 8px; }
 /* Mika 2026-10-23: the scoped always choices, folded under "Always ▾": one row per choice, its note beside the key */
 .always-choices { display: none; margin-top: 6px; padding-left: 8px; border-left: 1px solid var(--rule); }
 .always-choices.open { display: grid; gap: 8px; }
@@ -449,6 +455,25 @@ html, body {
 .pile:not(:hover):not(:focus-within):not(.fan):not(.open) .card + .card .always-choices { pointer-events: none; }
 .card .refusal { color: var(--fail); font-size: var(--fs-control); white-space: pre-wrap; }
 .blk-text, .blk-md, .blk-diff { margin: 0; white-space: pre-wrap; word-break: break-word; }
+/* 1 a wrapped card row hangs at column 4: only a line the kernel wrote starts at the card's edge */
+.card-body.kernel-owned:not(.quoted) > .blk-box > .blk-text,
+.card .k-line,
+.card .card-warn,
+.card.net-run .nr-hosts,
+.card .repin-lead,
+.card-raised,
+.card-title.wraps,
+.card-title.composed { padding-left: 4ch; text-indent: -4ch; }
+/* a further line of the title's command is its own block: it starts at column 4, and its wrapped rows hang two further in */
+.card-title.composed .card-arg-line + .card-arg-line { display: block; padding-left: 2ch; text-indent: -2ch; }
+/* a loop's trust rows keep their inset and hang the same way */
+.card.long .lt-sec .df { padding-left: calc(8px + 4ch); text-indent: -4ch; }
+/* 2 a key inside a k-line does not inherit the outdent */
+.card .k-line > * { text-indent: 0; }
+/* 3 the fence bar continues from the second row down; a one-row line shows only its own glyph */
+.card-body .blk-text.card-fence { background: linear-gradient(currentColor, currentColor) calc(2.5ch - 1px) 1lh / 1px 100% no-repeat; }
+/* 4 the pinned card keeps its keys in view: the body scrolls in what the 30vh zone leaves */
+.pinned .card > .card-body { --card-body-max: max(92px, calc(30vh - 165px)); }
 .blk-opaque { color: var(--ink2); }
 /* C6: a block's button is data, never a decision key: dashed, no shadow, no bracket caps */
 .blk-button { font: inherit; font-size: var(--fs-control); color: var(--ink2); background: transparent; border: 1px dashed var(--key-edge); border-radius: var(--radius); padding: 0 6px; cursor: pointer; }
@@ -715,6 +740,8 @@ html, body {
 }
 /* a question card in the chat column may be taller than the usual pinned cap: its options stay reachable */
 .pinned:has(.ask-picker) { max-height: 55vh; }
+/* a card with its body or a session line on its face may be taller than the usual pinned cap: its keys stay in view */
+.pinned:has(> .card > :is(.card-body, .taint-line, .f8-line)) { max-height: 55vh; }
 /* #gui-ask-card choice-multi: toggled chips (solid edge, ✓) and the one Send key after them */
 .choice.toggled { border-style: solid; border-color: var(--ink2); background: var(--sheet); }
 /* Mika Delta 11: a live multi chip draws its box at rest (it reads as a toggle before the first press); toggling fills
@@ -829,6 +856,11 @@ html, body {
 .rung[aria-checked="true"] .rung-r { background: var(--ink); }
 .rung-name { font-weight: 600; font-size: var(--fs-control); }
 .rung-line { display: block; color: var(--sec); font-size: var(--fs-control); }
+/* a restored preset that waits (RungEntry.paused): its line is a state, so weight 600 --ink2, as a paused rule's */
+.rung.is-paused .rung-line { color: var(--ink2); font-weight: 600; }
+/* its radio: the ring stays hollow (the row is not checked) and carries pause bars, drawn inside the 1px edge: two
+   2px by 4px --ink bars, 2px apart, centred in the 10px inside. No glyph, no hue, the same by day and night */
+.rung.is-paused .rung-r { background: linear-gradient(var(--ink), var(--ink)) 2px 3px / 2px 4px no-repeat, linear-gradient(var(--ink), var(--ink)) 6px 3px / 2px 4px no-repeat; }
 .rung-tag { font-size: var(--fs-label); color: var(--ink2); white-space: nowrap; }
 .rung-tag.tag { font-size: var(--fs-label); color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-edge); padding: 0 6px; }
 /* #voice-reply-mode: replies · [Speak and show | Show only], the sheet's replies row in the ladder */
@@ -948,6 +980,8 @@ html, body {
 #session-search { background: transparent; }
 .sec-head { display: flex; justify-content: space-between; width: 100%; margin: 8px 0 4px; padding: 0 6px; font: inherit; font-size: var(--fs-label); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--sec); background: transparent; border: 0; text-align: left; }
 .sec-toggle { cursor: pointer; }
+/* the rail's toggles and session rows take the system's focus ring, not the browser's */
+.sec-toggle:focus-visible, .session-row:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
 .sessions .group-head { padding: 6px 6px 2px; font-size: var(--fs-control); }
 .sessions .swatch, .group-head .swatch { width: 12px; height: 12px; flex: none; }
 .session-row.sess { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: var(--radius); border-left: 0; font-size: var(--fs-control); }
@@ -960,6 +994,217 @@ html, body {
 /* Mika 824 S17 (W§5): the outside-text ◌ in a rail note is ink, never a hue, whatever the note's tone */
 .snote .rail-mark { color: var(--ink); font-weight: 400; }
 .session-row.state-failed { border-left: 0; }
+
+/* ── #gui-room: location groups in the rail (design luna-room-ui.md 2a to 2c). A group is a header and its rows, set
+   apart by one rule and spacing, never a box. The header is one line: caret, project swatch, name, count; the pin key
+   and + sit beside it. A lane is a short ruled column headed by the kernel's words. State is a word, marks are shapes. */
+.grp + .grp { border-top: 1px solid var(--rule); margin-top: 6px; padding-top: 6px; }
+.grp-head { position: relative; display: flex; align-items: center; gap: 2px; }
+.grp-tog { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 10px 12px minmax(8ch, 1fr) minmax(0, auto); gap: 6px; align-items: center; height: var(--key-h); padding: 0 4px 0 6px; font: inherit; font-size: var(--fs-control); color: var(--ink); background: transparent; border: 0; border-radius: var(--radius); text-align: left; }
+button.grp-tog { cursor: pointer; }
+button.grp-tog:hover { background: var(--fold); }
+button.grp-tog:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.grp-tog .car { font-size: var(--fs-label); color: var(--sec); }
+.grp-tog .gname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grp-tog .gname.mid { display: flex; min-width: 0; }
+/* a long folder is cut in the middle: the head keeps its start and gives way first, down to "~/…"; the tail keeps its end (its box runs right to
+   left so it clips at its start, under the head's one ellipsis; its text is an isolated left-to-right run, so no mark or letter changes place) */
+.gname.mid .hd { flex: 0 9999 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.gname.mid .tl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: clip; direction: rtl; text-align: left; }
+.gname.mid .tl > span { direction: ltr; unicode-bidi: isolate; }
+.grp-tog .gcount { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* the count's words give way before its lease mark does */
+.grp-tog .gcount .gtext { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grp-tog .gcount .att { color: var(--warn-ink); font-weight: 500; }
+.grp-tog.none-live { color: var(--ink2); }
+.grp-tog.none-live .gname { font-weight: 500; }
+.sessions .swatch.folder { background: transparent; border-style: dashed; border-color: var(--sec); }
+.grp-add { flex: none; font-size: var(--fs-reading); }
+.grp-pin.key.quiet { flex: none; width: 20px; min-width: 20px; padding: 0; }
+.key.quiet.pressed { background: var(--fold); color: var(--ink); }
+/* the pin (the board's pin: a hollow ring, filled with its short shadow when pinned). Unpinned, it shows on hover and
+   focus in its own slot beside the count: the count moves over, and nothing is covered; pinned, it stays */
+.grp-head:not(.is-pinned) > .grp-pin { display: none; }
+.grp-head:not(.is-pinned):hover > .grp-pin, .grp-head:not(.is-pinned):focus-within > .grp-pin { display: inline-flex; }
+.pinmark { box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink); flex: none; }
+.pinmark.on { background: var(--ink); box-shadow: 1px 2px 0 color-mix(in srgb, var(--ink) 30%, transparent); }
+.grp-body { position: relative; padding-left: 12px; }
+.lane { border-left: 1px solid var(--sec); }
+.lane.flat { border-left-color: transparent; }
+.lane-head { position: relative; height: 22px; line-height: 22px; padding-left: 14px; font-size: var(--fs-label); color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane-head .ln { color: var(--ink2); }
+.lane-head::before { content: ""; position: absolute; left: 0; top: 10px; width: 8px; border-top: 1px solid var(--sec); }
+/* a name a session can write (a branch, a worktree name): dash-underlined, never bold, never in a key */
+.un { font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--sec); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.lane:not(.flat) > .srow::before { content: ""; position: absolute; left: 0; top: 14px; width: 4px; border-top: 1px solid var(--sec); }
+.session-row.sess.in-grp { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 28px; padding: 4px 8px 4px 14px; }
+.session-row.sess.in-grp.loop { color: var(--sec); }
+/* a grouped row's name: one line, cut by the row's width, at rest, pointed at and focused alike (rule
+   rail-holds-still: nothing in the rail changes height on hover or focus). The whole name is text a screen
+   reader gets (.sn-full) and is read in the session sheet's head */
+.sname .sn-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.session-row .marks { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--ink2); }
+.session-row .marks .rail-mark { color: var(--ink); }
+.snote.work { color: var(--ink2); font-weight: 500; }
+.hid { position: relative; display: flex; align-items: center; gap: 6px; height: 22px; line-height: 22px; padding-left: 14px; font-size: var(--fs-label); color: var(--sec); }
+/* the staple: a session holds a lease. Filled, enforced · thin, advisory · solid, a shared resource in force · dashed, stale */
+.staple { box-sizing: content-box; display: inline-block; width: 10px; height: 6px; border: 2px solid var(--ink); border-bottom: 0; flex: none; }
+.staple.adv { border-width: 1px; border-bottom: 0; }
+.staple.enf { height: 8px; background: var(--ink); border-bottom: 2px solid var(--ink); }
+.staple.stale { border-width: 1px; border-style: dashed; border-color: var(--sec); border-bottom: 0; }
+.key.more { margin: 2px 0 2px 14px; font-size: var(--fs-label); }
+.key.roomkey { position: relative; display: flex; justify-content: flex-start; gap: 6px; width: calc(100% - 12px); margin: 4px 0 0 12px; padding: 0 6px 0 8px; }
+.roomkey strong { font-weight: 500; color: var(--ink); }
+.roomkey .rk { font-size: var(--fs-label); color: var(--sec); }
+.roomkey .go { margin-left: auto; font-size: var(--fs-label); color: var(--ink2); }
+.undo-line { display: flex; align-items: center; justify-content: space-between; min-height: var(--key-h); padding: 0 0 0 28px; font-size: var(--fs-label); color: var(--sec); }
+/* ── #gui-room: the room leaf (design luna-room-ui.md 2d to 2j; ui/room-panel.ts). A leaf over the centre column, as
+   Loops is: left 372px (sessions by lane, then leases), right the notices. Under 600px of leaf width one column and a
+   segment key. Rows are set apart by dashed rules and spacing, never boxes. Agent text only in .say (a dashed rule and a
+   kernel lead) or .aq (quoted, dash-underlined); no key is in or beside either. */
+.rp-leaf { --rp-col: 372px; position: absolute; inset: 0; z-index: 13; container-type: inline-size; overflow: hidden; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet); border-left: 1px solid var(--rule); }
+.rp-leaf[hidden] { display: none; }
+.rp-leaf > .rp-view { display: contents; }
+.rp-leaf .leaf-head, .rp-leaf .leaf-sub { flex: none; }
+.rp-leaf .leaf-split { flex-basis: 0; flex-grow: 1; }
+.rp-leaf .leaf-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 20px 0; }
+.rp-leaf .leaf-head .swatch { align-self: center; width: 12px; height: 12px; }
+.rp-leaf .leaf-head .title { margin: 0; font-size: var(--title-size, var(--fs-title)); line-height: 1.3; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .leaf-head .crumb { color: var(--sec); font-family: var(--mono); font-weight: 400; font-size: var(--fs-control); text-transform: none; letter-spacing: 0; }
+.rp-leaf .leaf-head .keys { margin-left: auto; display: flex; gap: 8px; align-self: center; }
+.rp-leaf .leaf-sub { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 20px 8px; font-size: var(--fs-control); color: var(--sec); border-bottom: 1px solid var(--rule); }
+.rp-leaf .leaf-sub .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* the facts and the alone line are one run with no gap: the alone line's own " · " is kept as typed, so it is spaced as the joins inside the facts are */
+/* wide: the facts, the join and the alone sentence in one gapless run. The facts give way first (to 12ch, less than
+   the shortest facts line, so the floor never widens them); past that the alone sentence ends in an ellipsis too, so
+   a very long session name stays inside the leaf. narrow (under 600px): the other line, one wrapping paragraph */
+.rp-leaf .leaf-sub .facts { display: flex; align-items: center; min-width: 0; }
+.rp-leaf .leaf-sub .facts > .txt:first-child { flex: 0 1000 auto; min-width: min(12ch, 100%); }
+.rp-leaf .leaf-sub .join { flex: none; white-space: pre; }
+.rp-leaf .leaf-sub .facts > .alone { flex: 0 1 auto; }
+.rp-leaf .leaf-sub .alone { color: var(--ink2); }
+.rp-leaf .leaf-sub .narrow { display: none; }
+.rp-leaf .leaf-sub.down .txt { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .rp-seg { display: none; margin-left: auto; gap: 0; flex-wrap: nowrap; }
+.rp-leaf .rp-seg { flex: none; border: 1px solid var(--key-edge); border-radius: var(--radius); overflow: hidden; }
+.rp-leaf .rp-seg .key { border: 0; border-radius: 0; box-shadow: none; font-weight: 400; white-space: nowrap; padding: 0 8px; }
+.rp-leaf .rp-seg .key + .key { border-left: 1px solid var(--key-edge); }
+.rp-leaf .rp-seg .key[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); font-weight: 500; }
+.rp-leaf .leaf-split { flex: 1 1 auto; min-height: 0; height: auto; display: grid; grid-template-columns: var(--rp-col) minmax(0, 1fr); }
+.rp-leaf .lcol { padding: 4px 16px 16px 20px; border-right: 1px solid var(--rule); overflow-y: auto; min-width: 0; background: var(--ground); }
+.rp-leaf .rcol { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.rp-leaf .loading { padding: 12px 20px; font-size: var(--fs-control); color: var(--sec); }
+.rp-leaf .rp-h { margin: 8px 0 2px; font-size: var(--fs-reading); font-weight: 600; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.rp-leaf .rp-h .n { font-size: var(--fs-label); font-weight: 400; color: var(--sec); }
+/* the Leases heading takes focus (the foot key, a release): the system's ring, not the browser's */
+.rp-leaf .rp-h-leases:focus-visible { outline: 2px solid var(--key-edge); outline-offset: 2px; }
+.rp-leaf .rp-sect + .rp-sect { border-top: 1px solid var(--rule); margin-top: 8px; }
+.rp-leaf .rp-empty { margin: 4px 0; font-size: var(--fs-control); color: var(--sec); }
+.rp-leaf .rp-said { margin: 0; font-size: var(--fs-control); color: var(--ink2); }
+.rp-leaf .rp-said:empty { display: none; }
+.rp-leaf .rp-said strong { color: var(--warn-ink); font-weight: 600; }
+.rp-leaf .rlane { font-size: var(--fs-label); color: var(--sec); margin: 6px 0 0; }
+.rp-leaf .un, .rp-leaf .aq { font-weight: 400; text-decoration: underline dashed; text-decoration-color: var(--sec); text-decoration-thickness: 1px; text-underline-offset: 4px; overflow-wrap: anywhere; }
+/* the roster: a seal, then the row's lines */
+.rp-leaf .ros { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; padding: 4px 0 2px; }
+.rp-leaf .ros + .ros { border-top: 1px dashed var(--rule); }
+.rp-leaf .seal { position: relative; width: 16px; height: 16px; margin-top: 2px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--ink); font-size: var(--fs-label); font-weight: 600; line-height: 12px; text-align: center; color: var(--ink); background: var(--sheet); }
+.rp-leaf .seal::after { content: ""; position: absolute; right: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink); }
+.rp-leaf .seal.hidden { border-style: dotted; border-color: var(--sec); background: transparent; }
+.rp-leaf .seal.hidden::after { content: none; }
+.rp-leaf .ros .l1 { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-control); white-space: nowrap; min-width: 0; }
+.rp-leaf .ros .l1 strong { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .ros .l1 .st { margin-left: auto; font-size: var(--fs-label); color: var(--sec); }
+.rp-leaf .ros .l1 .st.need { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .ros .l1 .st.work { color: var(--ink2); font-weight: 500; }
+.rp-leaf .ros .taint { margin: 0; font-size: var(--fs-label); color: var(--ink); font-weight: 500; line-height: 16px; }
+.rp-leaf .ros .none { margin: 2px 0; padding-left: 8px; border-left: 1px dotted var(--sec); font-size: var(--fs-label); color: var(--sec); line-height: 16px; }
+.rp-leaf .ros .l3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--sec); min-height: var(--key-h); }
+.rp-leaf .ros .l3 .t { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-leaf .ros .l3 .key { flex: none; }
+.rp-leaf .ros .why { margin: -4px 0 4px; font-size: var(--fs-label); color: var(--sec); line-height: 16px; }
+/* D3: the foot key to the leases: pinned to the left column's foot across its full width (it takes no room in the
+   flow, so showing or hiding it moves nothing), a rule above, the column's ground behind, text at the column's inset */
+.rp-leaf .rp-toleases { position: sticky; bottom: -16px; z-index: 1; display: flex; align-items: center; width: calc(100% + 36px); height: var(--key-h); margin: 0 -16px calc(0px - var(--key-h)) -20px; padding: 0 16px 0 20px; border: 0; border-top: 1px solid var(--rule); background: var(--ground); color: var(--ink2); font: inherit; font-size: var(--fs-control); font-weight: 500; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rp-leaf .rp-toleases:hover { background: var(--fold); }
+.rp-leaf .rp-toleases:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.rp-leaf .dot { flex: none; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--sec); display: inline-block; }
+.rp-leaf .dot.on { background: var(--ink); border-color: var(--ink); }
+.rp-leaf .key.pressed { background: var(--fold); color: var(--ink); font-weight: 500; }
+/* a quoted region: a dashed rule and a kernel lead; nothing in it can be pressed or focused */
+.rp-leaf .say { margin: 2px 0; padding: 0 0 0 8px; border-left: 1px dashed var(--sec); font-size: var(--fs-control); line-height: 1.45; color: var(--ink2); overflow-wrap: anywhere; user-select: text; }
+.rp-leaf .say .who { display: inline; font-size: var(--fs-label); color: var(--sec); }
+/* lease rows: staple, kind and holder, keys; then the state in words; then the quoted region */
+.rp-leaf .lease { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 6px 0; }
+.rp-leaf .lease + .lease { border-top: 1px dashed var(--rule); }
+.rp-leaf .lease .staple { justify-self: center; }
+.rp-leaf .lease .k1 { font-size: var(--fs-control); color: var(--ink2); line-height: 16px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.rp-leaf .lease .k1 strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .lease .ks { display: flex; gap: 16px; align-self: start; }
+.rp-leaf .lease .state { grid-column: 2 / -1; font-size: var(--fs-label); color: var(--ink2); line-height: 16px; font-variant-numeric: tabular-nums; }
+.rp-leaf .lease .state strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .lease .state .w { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .lease .say { grid-column: 2 / -1; margin: 4px 0 0; }
+.rp-leaf .lease.hung { background: color-mix(in srgb, var(--fold) 55%, transparent); box-shadow: inset 2px 0 0 var(--key-edge); }
+/* notices: time, mark, sentence */
+.rp-leaf .log-head { display: flex; align-items: center; gap: 6px 10px; padding: 8px 20px 6px; border-bottom: 1px solid var(--rule); }
+.rp-leaf .log-head .rp-h { margin: 0; }
+.rp-leaf .log { flex: 1 1 auto; min-height: 0; padding: 6px 20px 16px; overflow-y: auto; }
+.rp-leaf .lg { display: grid; grid-template-columns: 40px 18px minmax(0, 1fr); column-gap: 8px; padding: 4px 0; }
+.rp-leaf .lg .tm { font-size: var(--fs-label); color: var(--sec); line-height: 20px; font-variant-numeric: tabular-nums; }
+.rp-leaf .lg .kmark { font-size: var(--fs-reading); line-height: 20px; color: var(--ink2); text-align: center; }
+.rp-leaf .lg .pin { width: 10px; height: 10px; margin: 4px 4px 0; border-radius: 50%; background: var(--ink); box-shadow: 1px 2px 0 color-mix(in srgb, var(--ink) 25%, transparent); }
+.rp-leaf .lg .hd { font-size: var(--fs-control); line-height: 20px; color: var(--ink2); overflow-wrap: anywhere; }
+.rp-leaf .lg.warn .hd, .rp-leaf .lg.warn .kmark { color: var(--warn-ink); }
+/* the enforce sheet: 420px, hung from its lease row, modal focus and no scrim */
+.rp-leaf .rp-confirm { position: absolute; z-index: 5; left: var(--rp-col); margin-left: 8px; top: var(--rp-row-top, 120px); width: 420px; max-width: calc(100% - 400px); background: var(--sheet); border: 1px solid var(--key-edge); border-radius: var(--radius); box-shadow: var(--sheet-shadow); font-size: var(--fs-control); }
+.rp-leaf .rp-confirm .sheet-head { padding: 10px 12px 6px 14px; }
+.rp-leaf .rp-confirm .sheet-head .title { font-size: var(--fs-reading); }
+.rp-leaf .rp-confirm .read { max-height: 40vh; overflow-y: auto; margin: 0; padding: 2px 12px 8px 14px; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; }
+.rp-leaf .rp-confirm .read dt { font-size: var(--fs-label); color: var(--sec); line-height: 18px; }
+.rp-leaf .rp-confirm .read dd { margin: 0; color: var(--ink2); line-height: 18px; min-width: 0; }
+.rp-leaf .rp-confirm .read dd strong { font-weight: 600; color: var(--ink); }
+.rp-leaf .rp-confirm .read dd .say { margin: 0; }
+.rp-leaf .rp-confirm .blk.cut .b-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rp-leaf .rp-confirm:focus-within .blk.cut .b-full { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+.rp-leaf .rp-confirm:focus-within .blk.cut .b-short { display: none; }
+.rp-leaf .rp-confirm .read-wait { margin: 0; padding: 2px 12px 8px 14px; color: var(--sec); }
+.rp-leaf .rp-confirm .does { margin: 0; padding: 8px 12px 10px 14px; border-top: 1px solid var(--rule); color: var(--ink); }
+.rp-leaf .rp-confirm .does.ended { color: var(--warn-ink); font-weight: 500; }
+.rp-leaf .rp-confirm .sheet-foot { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px 12px 14px; border-top: 1px solid var(--rule); }
+.rp-leaf .rp-confirm .step { padding: 8px 12px 12px 14px; border-top: 1px solid var(--warn-edge); background: var(--warn-bg); color: var(--warn-ink); }
+.rp-leaf .rp-confirm .step p { margin: 0 0 8px; }
+.rp-leaf .rp-confirm .step .sn { font-weight: 600; }
+.rp-leaf .rp-confirm .step .ks { display: flex; justify-content: space-between; align-items: center; }
+.rp-leaf .rp-confirm .step .ks.two { justify-content: flex-start; gap: 24px; }
+.rp-leaf .rp-confirm .step.done { padding-bottom: 8px; background: transparent; border-top-color: var(--rule); color: var(--sec); }
+.rp-leaf .rp-confirm::before { content: ""; position: absolute; left: -9px; top: calc(var(--rp-tab-top, 0px) + 10px); width: 8px; height: 0; border-top: 1px solid var(--key-edge); } .rp-leaf .rp-confirm::after { content: ""; position: absolute; left: -1px; top: var(--rp-tab-top, 0px); width: 2px; height: var(--rp-tab-h, var(--key-h)); background: var(--key-edge); }
+@container (min-width: 600px) and (max-width: 819px) {
+  .rp-leaf .rp-confirm { left: auto; right: 20px; margin-left: 0; width: min(420px, calc(100% - 40px)); max-width: none; }
+}
+@container (max-width: 599px) {
+  .rp-leaf .leaf-split { grid-template-columns: minmax(0, 1fr); }
+  .rp-leaf .lcol { border-right: 0; padding-right: 20px; }
+  .rp-leaf .rp-seg { display: inline-flex; }
+  .rp-leaf .leaf-sub { padding-top: 6px; }
+  .rp-leaf .leaf-sub { flex-wrap: wrap; row-gap: 6px; }
+  .rp-leaf .leaf-sub .facts { display: none; }
+  .rp-leaf .leaf-sub .narrow { display: block; flex: 1 1 100%; white-space: normal; }
+  .rp-leaf .rp-toleases { display: none; }
+  .rp-leaf[data-pane="log"] .lcol, .rp-leaf:not([data-pane="log"]) .rcol { display: none; }
+  .rp-leaf[data-pane="roster"] .rp-leases, .rp-leaf[data-pane="leases"] .rp-roster { display: none; }
+  .rp-leaf[data-pane="leases"] .rp-leases { border-top: 0; margin-top: 0; }
+  .rp-leaf .rp-confirm { left: 20px; right: 20px; margin-left: 0; width: auto; max-width: none; top: auto; bottom: 12px; }
+  .rp-leaf .rp-confirm::before, .rp-leaf .rp-confirm::after { content: none; }
+}
+.rail-none { margin: 4px 6px; font-size: var(--fs-label); color: var(--sec); }
+/* the sheet a group's + opens: it hangs beside the key (a 2px tab the key's height and one hairline tie them); the
+   folder is the group's, so the sheet is a fact line, the model and Open */
+.ns-fact { margin: 0; font-size: var(--fs-control); color: var(--ink2); overflow-wrap: anywhere; }
+.overlay.ns-hung { display: block; padding: 0; background: transparent; }
+.overlay.ns-hung .ns-card { position: fixed; top: var(--ns-top, 14vh); left: var(--ns-left, 272px); width: 340px; max-width: calc(100vw - var(--ns-left, 272px) - 16px); border-color: var(--key-edge); }
+.overlay.ns-hung::before { content: ""; position: fixed; z-index: 1; left: calc(var(--ns-left, 272px) - 1px); top: var(--ns-key-top, 14vh); width: 2px; height: var(--key-h); background: var(--key-edge); }
+.overlay.ns-hung::after { content: ""; position: fixed; left: calc(var(--ns-left, 272px) - 12px); top: calc(var(--ns-key-top, 14vh) + var(--key-h) / 2); width: 12px; border-top: 1px solid var(--key-edge); }
 
 /* ── header (board header-5b, design-system gnomon.voice.header; refs/header-5b.html option C): four things, the
    wordmark menu · the ⌘K palette · quiet kernel status · the voice pill. ONE control height (28px), nothing wraps
@@ -1458,6 +1703,8 @@ body:has(.vs-drawer:not([hidden])) .feed > .toast-anchor { right: calc(min(520px
 .lp-tab-on, .bd-tab-on { --edge-tab-inset: 14px; }
 .lp-tab-on .viewport > .trow, .bd-tab-on .viewport > .trow { right: var(--edge-tab-inset); }
 .bd-open .feed > .toast-anchor { top: 48px; }
+/* #gui-room: while the room leaf is open its toasts hang under the leaf's sub-line, never over its head or keys */
+#pane-transcript.rp-on .feed > .toast-anchor { top: var(--rp-toast-top, 96px); }
 /* The Reconnect dialog yields to an open board (Mika, review of PR #119): it sat at 14vh, over the text a person
    was typing when the link went. While a board is open its sheet sits at the foot of the window, clear of the leaf. */
 body:has(.transcript.bd-open) #reconnect { align-items: flex-end; padding-top: 0; padding-bottom: 24px; }
@@ -2276,15 +2523,19 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .card .card-body.repin p { margin: 0 0 4px; }
 .card .data-box { position: relative; margin: 10px 0 4px; padding: 12px 10px 8px; border: 1px dashed var(--key-edge); }
 .card .data-box-l { position: absolute; top: -8px; left: 8px; padding: 0 4px; background: var(--sheet); font-size: var(--fs-label); color: var(--sec); }
-.card .data-rows { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
+.card .data-rows { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
 .card .data-rows dt { font-size: var(--fs-label); color: var(--sec); overflow-wrap: anywhere; }
 .card .data-rows dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
 .card .data-rows dd.data-more { grid-column: 1 / -1; color: var(--sec); }
 
 /* ── #gui-checkpoint-review (Luna §6; Mika N7, N8): the session-reset card unfolded over the chat ──────────────────── */
 .ck-wrap .lt-sec > h3 { text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
-.ck-wrap .lt-foot { position: sticky; bottom: -10px; }
+.ck-wrap .lt-foot { position: sticky; bottom: -20px; z-index: 2; }
+.ck-wrap { scroll-padding-bottom: 130px; }
 .ck-wrap .ck-count-line { margin: 4px 0 0; font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-msgs-box { max-height: 40vh; overflow-y: auto; }
+.ck-wrap .ck-msgs-box:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.ck-wrap .card-more { margin: 2px 0 0; }
 .ck-wrap .ck-msgs { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
 .ck-wrap .ck-msgs dt { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
 .ck-wrap .ck-msgs dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -2332,8 +2583,18 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 .card .hl-mark::after { right: 0; bottom: 0; border-right: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 /* N3 the Run with network card: the command on the face in the .host-cmd look, every line, scrolling in card-body */
 .card.net-run .nr-body { max-height: 40vh; overflow-y: auto; }
+.pinned .card.net-run .nr-body { max-height: max(92px, calc(55vh - 290px)); }
 .card.net-run .nr-cmd { margin: 4px 0 6px; white-space: pre-wrap; user-select: text; }
 .card.net-run .nr-hosts { margin: 0 0 2px; color: var(--ink2); }
+/* the files this command may run that nobody has reviewed: the kernel's words, in ink and weight, outside the scroll */
+.card .k-line.nr-mark { margin: 4px 0 0; font-size: var(--fs-control); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.card .k-line.nr-mark + .nr-mark { margin-top: 2px; }
+.card .k-line.nr-mark + .k-line:not(.nr-mark) { margin-top: 4px; }
+/* these lines stand outside the scroll, so the body gives their rows back and the keys stay in view */
+.card.net-run:has(> .nr-mark) .nr-body { max-height: 32vh; }
+.card.net-run.nr-long .nr-body { max-height: max(76px, 23vh); }
+.pinned:has(> .card > .nr-mark) { max-height: 60vh; }
+.pinned .card.net-run:has(> .nr-mark) .nr-body { max-height: max(76px, calc(60vh - 380px)); }
 /* N9 the F8 line: plain ink, its Review an in-text key that decides nothing */
 .card .k-line.f8-line { color: var(--ink); }
 /* N4 the failed-restart card: the outside-text card's always-choices rows; Leave it stopped quiet, at the right */

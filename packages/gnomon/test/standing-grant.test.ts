@@ -101,6 +101,23 @@ describe('F6: using it', () => {
     expect(r.rows.find((x) => x.kind === 'approval.mode.set')!.payload).toMatchObject({ to: 'auto-edits', presence: `standing:${id}` });
   });
 
+  it('T-2026-12-23-003: after a brake a grant still covers a NEW loosening card, with no prompt', async () => {
+    const r = rig();
+    await r.mint();
+    const { RunModeBook, RunModeControl } = await import('../src/kernel/broker/index.js');
+    const book = new RunModeBook({ principal: KERNEL, isKernelKey: () => true });
+    const s = { hsid: 'hsid:v1:01HZZZZZZZZZZZZZZZZZZZZZZA', repoKey: REPO, cwd: '/work/repo-a' };
+    const ctl = new RunModeControl({ broker: r.broker, book: () => book, sessions: { scope: () => s, live: () => [s] }, logRequest: async () => undefined, repoKeyOfPath: () => REPO, userHome: '/nonexistent-home-for-tests' });
+    const loosen = async () => ((await ctl.request(gui(), { hsid: s.hsid, to: 'auto-edits' })) as { cardId: string }).cardId;
+    const before = await loosen();
+    await ctl.request(gui(), { repo: REPO, to: 'manual' });
+    await refusal(r.broker.approve(gui(), { cardId: before, decision: 'allow' }));
+    expect(ctl.view(s.hsid, REPO).effective).toBe('manual');
+    await r.broker.approve(gui(), { cardId: await loosen(), decision: 'allow' });
+    expect(ctl.view(s.hsid, REPO).effective).toBe('auto-edits');
+    expect(r.helper.prompts.length).toBe(1); // the grant's own
+  });
+
   it('a covered mode loosen takes NO prompt: approval.decide{presence standing:<id>} then grant.standing.used', async () => {
     const r = rig();
     const id = await r.mint();

@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyPassRule, compareJson, jsonPathGet, parseJunit, parseTap, parseTsc } from '../src/kernel/loops/check-parse.js';
+import { compileSecretRules } from '@a-company/gnomon-contracts';
 import { scanSecrets } from '../src/kernel/loops/secret-scan.js';
 import { buildCheckEnv, buildSessionEnv, isScrubbed, loopEnvHazard } from '../src/kernel/runner/env.js';
 import { envCardLines, loopEnvFilesOf, loopLiterals, parseDotenv, readEnvFile, repoEnvFiles, resolveLoopEnvFiles } from '../src/kernel/loops/loop-env.js';
@@ -50,6 +51,75 @@ describe('pass-rule parsers', () => {
     expect(parseTap('1..0 # no tests\n')).toEqual({ passed: 0, failed: 0, total: 0 });
     expect(parseTap('Bail out! db down\n')).toMatchObject({ failed: 1 });
     expect(parseTap('hello world\n')).toBeNull();
+  });
+  it('TAP: the empty plan and Bail out! read as they always did, on 60,000 random short outputs', () => {
+    const before = (text: string): unknown => (/^\s*1\.\.0\b/m.test(text) ? { passed: 0, failed: 0, total: 0 } : /^\s*Bail out!/m.test(text) ? { passed: 0, failed: 1, total: 1 } : null);
+    let seed = 20261222;
+    const next = (n: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const pool = ['\n', '\n', '\r\n', '\r', '\u2028', '\u2029', ' ', ' ', '\t', '1..0', '1..0', '1..01', '1..', 'Bail out!', 'Bail out!', 'Bail', '#', 'x'];
+    const seen = [0, 0, 0];
+    for (let i = 0; i < 60_000; i++) {
+      let t = '';
+      for (let n = next(9); n > 0; n--) t += pool[next(pool.length)];
+      const want = before(t) as { failed: number } | null;
+      const got = parseTap(t);
+      if (JSON.stringify(got) !== JSON.stringify(want)) expect(got, JSON.stringify(t)).toEqual(want);
+      seen[want === null ? 0 : 1 + want.failed]!++;
+    }
+    expect(Math.min(...seen)).toBeGreaterThan(1_000);
+    expect([parseTap('\u00a01..0'), parseTap('\v1..0')]).toEqual([null, null]); // only spaces and tabs indent a line now
+  });
+  it.each(['\n', '\r\n', '\r', '\u2028', ' ', ' \n'])('TAP: 1 MB of %j is read in under 2 s', (unit) => {
+    const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
+    const t0 = performance.now();
+    expect(parseTap(text)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+  it('JUnit: the same counts as the patterns it replaced, on 60,000 random short reports', () => {
+    const num = (tag: string, name: string): number | null => {
+      const m = new RegExp(`\\s${name}\\s*=\\s*["'](\\d+)["']`).exec(tag);
+      return m ? Number(m[1]) : null;
+    };
+    const before = (text: string): unknown => {
+      const totals = (tag: string) => {
+        const [tests, failures, errors] = [num(tag, 'tests'), num(tag, 'failures'), num(tag, 'errors')];
+        if (tests === null && failures === null && errors === null) return null;
+        const failed = (failures ?? 0) + (errors ?? 0);
+        return { failed, ...(tests !== null ? { total: tests, passed: Math.max(0, tests - failed - (num(tag, 'skipped') ?? 0)) } : {}) } as { failed: number; total?: number; passed?: number };
+      };
+      const root = /<testsuites\b[^>]*>/.exec(text);
+      const fromRoot = root ? totals(root[0]) : null;
+      if (fromRoot) return fromRoot;
+      const suites = [...text.matchAll(/<testsuite\b[^>]*>/g)].map((m) => totals(m[0]));
+      if (suites.length && suites.every((x) => x !== null)) return suites.reduce((a, x) => ({ failed: a!.failed + x!.failed, ...(a!.total !== undefined && x!.total !== undefined ? { total: a!.total + x!.total, passed: (a!.passed ?? 0) + (x!.passed ?? 0) } : {}) }), { failed: 0, total: 0, passed: 0 });
+      const cases = [...text.matchAll(/<testcase\b[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)];
+      const failed = cases.filter((c) => /<(failure|error)\b/.test(c[2] ?? '')).length;
+      return cases.length ? { failed, total: cases.length, passed: cases.length - failed } : null;
+    };
+    let seed = 20261222;
+    const next = (n: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const pool = ['<testsuites ', '<testsuites', '<testsuite ', '<testsuite', '<testcase', '<testcase ', '</testcase>', '</testcase>', '>', '>', '/>', ' tests="3"', ' failures="1"', ' errors="2"', ' skipped="1"', '<failure', '<error ', 'x', '\n', '/', '<', 's'];
+    let read = 0;
+    for (let i = 0; i < 60_000; i++) {
+      let t = '';
+      for (let n = 1 + next(14); n > 0; n--) t += pool[next(pool.length)];
+      const want = JSON.stringify(before(t));
+      if (JSON.stringify(parseJunit(t)) !== want) expect(JSON.stringify(parseJunit(t)), JSON.stringify(t)).toBe(want);
+      if (want !== 'null') read++;
+    }
+    expect(read).toBeGreaterThan(5_000);
+  });
+  it.each(['<testsuites ', '<testsuite ', '<testcase ', '<testcase>', '<testcase a="1">x', '<testcase><testsuite>'])('JUnit: 1 MB of %j is read in under 2 s', (unit) => {
+    const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
+    const t0 = performance.now();
+    expect(parseJunit(text)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(2_000);
   });
   it('JUnit: the testsuites totals, else summed testsuite totals, else counted testcases', () => {
     expect(parseJunit('<?xml version="1.0"?><testsuites tests="5" failures="1" errors="1"><testsuite tests="5"/></testsuites>')).toEqual({ failed: 2, total: 5, passed: 3 });
@@ -90,6 +160,46 @@ describe('pass-rule parsers', () => {
 });
 
 describe('the evidence secret scanner (G-LOOP-27 evidence half)', () => {
+  it('gives the text and counts the table regexes gave, in 20,000 random texts (T-2026-12-23-006)', () => {
+    /** scanSecrets as it was: each rule's regex over the text the earlier rules left. */
+    const before = (text: string): { text: string; redactions: Array<{ kind: string; count: number }> } => {
+      const counts = new Map<string, number>();
+      let out = text;
+      for (const rule of compileSecretRules()) {
+        out = out.replace(rule.re, (...m: unknown[]) => {
+          const whole = m[0] as string;
+          if (whole.startsWith('[REDACTED:')) return whole;
+          const value = rule.group === undefined ? whole : (m[rule.group] as string);
+          if (value.startsWith('[REDACTED:')) return whole;
+          counts.set(rule.kind, (counts.get(rule.kind) ?? 0) + 1);
+          if (rule.group === undefined) return `[REDACTED:${rule.kind}]`;
+          const groups = m.slice(1, m.findIndex((x, i) => i > 0 && typeof x === 'number')) as string[];
+          return groups.map((g, i) => (i + 1 === rule.group ? `[REDACTED:${rule.kind}]` : g)).join('');
+        });
+      }
+      return { text: out, redactions: [...counts].map(([kind, count]) => ({ kind, count })) };
+    };
+    const parts = ['token', 'secret', 'api_key', 'API-key', 'passwd', 'password', 'credential', 'pass', 'a', 'Z', '9', '_', '-', '.', ':', '=', ' ', '\n', '"', "'", ',', '/', '://', 'http://', 'u:p@', '@', '+', '\u00e9', 'abcdefgh', 'x1y2z3w4v5', 'eyJ', 'eyJabcdefgh', '.eyJabcdefgh.', 'eyJabcdefgh.eyJabcdefgh.abcdefgh', '-----BEGIN ', '-----END ', 'RSA ', 'PRIVATE KEY-----', 'PRIVATE KEY BLOCK-----', 'AKIA' + 'Q7RX'.repeat(4), 'ghp_' + 'a1B2'.repeat(9), 'npm_' + 'a1B2'.repeat(9), 'sk-ant-', 'sk-', 'xoxb-', 'glpat-', 'sk_live_', 'AIza', 'a1B2'.repeat(9), 'aws_secret_access_key', 'Authorization: Bearer ', '[REDACTED:x]'];
+    let seed = 5;
+    const rnd = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
+    let hits = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const t = Array.from({ length: 2 + rnd(14) }, () => parts[rnd(parts.length)]!).join('');
+      const want = before(t);
+      hits += want.redactions.length;
+      const got = scanSecrets(t);
+      if (JSON.stringify(got) !== JSON.stringify(want)) expect(got, JSON.stringify(t)).toEqual(want);
+    }
+    expect(hits).toBeGreaterThan(5000);
+  });
+  for (const unit of ['token.', 'a.a.token.', '-eyJ', '-eyJaaaaaaaa.eyJ', 'a://b:', 'password=12345678 ']) {
+    it(`reads 256 KB of ${JSON.stringify(unit)} in under a second`, () => {
+      const text = unit.repeat(Math.ceil((256 * 1024) / unit.length));
+      const t = performance.now();
+      scanSecrets(text);
+      expect(performance.now() - t).toBeLessThan(1000);
+    });
+  }
   it('redacts AWS keys, GitHub tokens, private key blocks and generic api_key= assignments, reporting kinds only', () => {
     const pem = ['-----BEGIN RSA PRIVATE KEY-----', 'MIIEowIBAAKCAQEAx', 'abc', '-----END RSA PRIVATE KEY-----'].join('\n');
     const gh = `ghp_${'a1B2'.repeat(9)}`;

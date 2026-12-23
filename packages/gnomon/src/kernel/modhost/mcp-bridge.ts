@@ -212,6 +212,8 @@ export interface BridgeSession {
   surface: 'bridge' | 'voice';
   /** Aegis M2: why the bridge itself refuses this session's calls, whether or not a can_use_tool arrived */
   held: 'manual' | 'loop' | null;
+  /** the same derivation, NOW: asked after every wait before the mod is reached (T-2026-12-23-003) */
+  heldNow(): 'manual' | 'loop' | null;
   rate: BridgeRate;
   /** is the session still running NOW (asked again before a receipt is written) */
   running(): boolean;
@@ -225,6 +227,13 @@ export interface BridgeSession {
 export function bridgeHeld(f: { loop: boolean; mode: string; planApproved: boolean }): 'loop' | 'manual' | null {
   if (f.loop) return 'loop';
   return f.mode === 'manual' && !f.planApproved ? 'manual' : null;
+}
+
+/** The session was held (bridgeHeld) by the time its call would have reached the mod: nothing was sent. */
+class BridgeHeldNow extends Error {
+  constructor(readonly held: 'manual' | 'loop') {
+    super(`held: ${held}`);
+  }
 }
 
 /** The closed reasons of a kernel-composed refusal (the counter row's `byWhy` keys). */
@@ -421,6 +430,10 @@ async function runCall(id: string | number, tool: BridgeTool, params: Record<str
   try {
     result = await ports.call(tool.mod, tool.name, input, s, tool.packageHash);
   } catch (err) {
+    if (err instanceof BridgeHeldNow) {
+      ports.refused(s, err.held);
+      return text(id, err.held === 'loop' ? MOD_BRIDGE_SENTENCES.loop : MOD_BRIDGE_SENTENCES.manual, true);
+    }
     // a fixed sentence per code; the refusal's own message (it may quote a mod) never reaches the model
     const refusal = isModRefusal(err) && Object.hasOwn(MOD_BRIDGE_MOD_SENTENCES, err.modCode);
     ports.refused(s, refusal ? 'mod-refused' : 'mod-failed');
@@ -593,8 +606,13 @@ export function createModBridge(o: ModBridgeOptions, seams: ModBridgeSeams = {})
       const rf: ToolRelayedFor | null = MOD_BRIDGE_LIMITS.agentLabel.test(s.agent) && s.turn !== null ? { principal: s.principal, surface: s.surface, agent: s.agent, hsid: s.hsid, turn: s.turn } : null;
       const host = o.host();
       if (host === null) throw new ModRefusal('NOT_RUNNING', 'the mod host is not up', { name: mod });
+      const free = (): void => {
+        const why = s.heldNow();
+        if (why !== null) throw new BridgeHeldNow(why);
+      };
       await host.admit(mod); // an admit counts against the restart cap; a paused, down or missing mod is refused here
-      return host.callTool(mod, tool, input, { hsid: s.hsid, expectPackageHash: packageHash, ...(rf ? { toolRelayedFor: rf } : {}) });
+      free(); // manual while the mod started
+      return host.callTool(mod, tool, input, { hsid: s.hsid, expectPackageHash: packageHash, beforeSend: free, ...(rf ? { toolRelayedFor: rf } : {}) });
     },
     enter(mod) {
       const n = slots.get(mod) ?? 0;

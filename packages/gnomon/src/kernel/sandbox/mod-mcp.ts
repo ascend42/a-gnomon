@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
-import { buildSessionPolicy, realpathLoose, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
+import { buildSessionPolicy, realpathHost, WRITE_TEMP_PATHS, type PolicyPath, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
 import { darwinFloor } from './session.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { SbplError, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
@@ -70,7 +70,7 @@ export function extendedDenies(base: SessionPolicyInput): PolicyPath[] {
   const sp = buildSessionPolicy(base);
   const seen = new Map<string, PolicyPath>();
   const add = (p: PolicyPath): void => void seen.set(`${p.match}\u0000${p.path}`, { path: p.path, match: p.match, class: p.class });
-  for (const t of WRITE_TEMP_PATHS) add({ path: realpathLoose(t), match: 'subpath', class: 'temp' });
+  for (const t of WRITE_TEMP_PATHS) add({ path: realpathHost(t), match: 'subpath', class: 'temp' });
   for (const p of [...(sp.writeAllow ?? []), ...(sp.allowWrite ?? [])]) if (p.class !== 'root') add(p);
   return [...seen.values()];
 }
@@ -188,17 +188,17 @@ const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b.en
 /** The server's PATH: the session PATH less empty, relative and session-writable entries (realpath'd), command dir first. */
 export function serverPath(sessionPath: string | undefined, command: string, sessionWritable: readonly string[]): string {
   // the shared temp dirs by their host names too (/tmp, /var/tmp: /private/… on darwin, themselves on Linux)
-  const writable = [...sessionWritable, ...WRITE_TEMP_PATHS, '/tmp', '/var/tmp'].map((w) => realpathLoose(w));
+  const writable = [...sessionWritable, ...WRITE_TEMP_PATHS, '/tmp', '/var/tmp'].map((w) => realpathHost(w));
   const keep = (dir: string): string | null => {
     if (!dir || !path.isAbsolute(dir)) return null;
-    const real = realpathLoose(dir);
+    const real = realpathHost(dir);
     return writable.some((w) => overlaps(real, w)) ? null : real;
   };
   const out: string[] = [];
   const add = (d: string | null): void => {
     if (d && !out.includes(d)) out.push(d);
   };
-  if (path.isAbsolute(command)) add(keep(path.dirname(realpathLoose(command))));
+  if (path.isAbsolute(command)) add(keep(path.dirname(realpathHost(command))));
   for (const d of (sessionPath ?? '').split(':')) add(keep(d));
   return out.join(':');
 }

@@ -30,6 +30,7 @@ import { argvPathWords, type CompiledLoop } from '../../loops/index.js';
 import { defaultSessionPath, sessionNodeDir } from '../runner/env.js';
 import { readShebang, resolveShebangInterpreter } from './shebang.js';
 import { repoEnvFiles } from './loop-env.js';
+import { GLOB_ANY, GLOB_STAR, matchGlob, type GlobPart } from '../manifest/glob-match.js';
 import { isClosureName } from '../manifest/layers.js';
 import { childNodePath } from '../lifecycle/sea.js';
 
@@ -170,9 +171,14 @@ export function fileSha(p: string, cache?: FileHashCache): { real: string; sha25
   } catch {
     return null;
   }
-  if (!st.isFile()) return null;
+  const sha256 = st.isFile() ? regularSha(real, st, cache) : null;
+  return sha256 === null ? null : { real, sha256 };
+}
+
+/** The sha256 of the regular file `real`, whose stat is `st` (cached), or null when it cannot be read. */
+function regularSha(real: string, st: fs.Stats, cache?: FileHashCache): string | null {
   const hit = cache?.get(real, st);
-  if (hit) return { real, sha256: hit };
+  if (hit) return hit;
   let sha: string;
   if (st.size > HASH_MAX_BYTES) {
     sha = shaHex(`oversize:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`);
@@ -181,7 +187,7 @@ export function fileSha(p: string, cache?: FileHashCache): { real: string; sha25
     let fd: number | null = null;
     try {
       fd = fs.openSync(real, 'r');
-      const buf = Buffer.allocUnsafe(1 << 20);
+      const buf = Buffer.allocUnsafe(Math.min(1 << 20, st.size + 1)); // most config files are small
       for (;;) {
         const n = fs.readSync(fd, buf, 0, buf.length, null);
         if (n <= 0) break;
@@ -195,7 +201,7 @@ export function fileSha(p: string, cache?: FileHashCache): { real: string; sha25
     sha = h.digest('hex');
   }
   cache?.set(real, st, sha);
-  return { real, sha256: sha };
+  return sha;
 }
 
 const isPathWord = (w: string): boolean => w.includes('/') || w.includes('\\');
@@ -332,11 +338,20 @@ export function closureOf(compiled: CompiledLoop, ctx: HashContext): Closure {
   return { digest, files: files.slice(0, CLOSURE_MAX_FILES), truncated, all: files };
 }
 
+/** `.cargo` in any case: the disk may not tell `.Cargo` from it. */
+const isCargoDir = (name: string): boolean => name.toLowerCase() === '.cargo';
+/** The names in a dir that closureFilesIn looks at. */
+const isListedName = (name: string): boolean => isClosureName(name) || isCargoDir(name);
+
+/** A path that is not there. Any other error (no permission, a loop of links) hides what is there: the closure is cut. */
+const isAbsent = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
 /**
  * The closure files (isClosureName) directly in each of `dirs` (all inside `root`), repo-relative and sorted. With
  * `cargoConfig`, also `<dir>/.cargo/config` and `<dir>/.cargo/config.toml` (cargo reads them in every ancestor).
+ * `unlisted` is called for a dir that is there and could not be listed. `listed`: dirs the caller has listed already.
  */
-function closureFilesIn(root: string, dirs: Iterable<string>, cache: FileHashCache | undefined, skip: (rel: string) => boolean = () => false, cargoConfig = false): ClosureFile[] {
+function closureFilesIn(root: string, dirs: Iterable<string>, cache: FileHashCache | undefined, skip: (rel: string) => boolean = () => false, cargoConfig = false, unlisted: () => void = () => undefined, listed?: ReadonlyMap<string, WorkspaceDir>): ClosureFile[] {
   const files: ClosureFile[] = [];
   const add = (abs: string): void => {
     const rel = path.relative(root, abs).split(path.sep).join('/');
@@ -348,18 +363,19 @@ function closureFilesIn(root: string, dirs: Iterable<string>, cache: FileHashCac
       return;
     }
     if (!st.isFile() && !st.isSymbolicLink()) return;
-    const dg = fileSha(abs, cache);
-    files.push({ rel, sha256: dg ? dg.sha256 : 'unreadable' });
+    const sha = st.isFile() ? regularSha(abs, st, cache) : fileSha(abs, cache)?.sha256;
+    files.push({ rel, sha256: sha ?? 'unreadable' });
   };
   for (const d of [...dirs].sort()) {
-    let names: string[];
+    let names = listed?.get(d)?.names;
     try {
-      names = fs.readdirSync(d);
-    } catch {
+      names ??= fs.readdirSync(d).filter(isListedName);
+    } catch (e) {
+      if (!isAbsent(e)) unlisted();
       continue;
     }
     for (const name of names.sort()) if (isClosureName(name)) add(path.join(d, name));
-    if (cargoConfig) for (const n of ['config', 'config.toml']) add(path.join(d, '.cargo', n));
+    if (cargoConfig && names.some(isCargoDir)) for (const n of ['config', 'config.toml']) add(path.join(d, '.cargo', n));
   }
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   return files;
@@ -367,9 +383,15 @@ function closureFilesIn(root: string, dirs: Iterable<string>, cache: FileHashCac
 
 /* ── closureOfRoots (#auto-work suspension; 8.2.4 plan §B) ────────────────── */
 
-/** Workspace package dirs a root may declare are expanded at most this deep / this many (the rest still hash the root). */
-export const WORKSPACE_MAX_DEPTH = 6;
-export const WORKSPACE_MAX_DIRS = 2048;
+/**
+ * Workspace package dirs a root may declare are expanded at most this deep / this many; past it the closure is capped.
+ * The closure is read in one go before every check: measured at these limits with 5 protected files in every package
+ * (2026-12-22, load 4), about 0.8 s the first time and 0.3 s after, so that it stays under 1 s.
+ */
+export const WORKSPACE_MAX_DEPTH = 64;
+export const WORKSPACE_MAX_DIRS = 6144;
+/** Expanding every pattern of every root looks at this many folders and names in all, matching or not. */
+export const WORKSPACE_MAX_STEPS = 50_000;
 
 export interface RootsClosureFile extends ClosureFile {
   /** the realpath'd root `rel` is relative to */
@@ -382,7 +404,10 @@ export interface RootsClosure {
   all: RootsClosureFile[];
   /** how many dirs were walked (roots, workspace package dirs, extra dirs and their chains) */
   dirs: number;
-  /** a workspace pattern was cut at WORKSPACE_MAX_DEPTH / WORKSPACE_MAX_DIRS */
+  /**
+   * part of the workspaces was not read: a pattern was cut at WORKSPACE_MAX_DEPTH, _DIRS or _STEPS, a brace or bracket
+   * pattern named nothing, or a folder or a declaration could not be read. A member may be missing, so no check passes on this closure without a card
+   */
   capped: boolean;
 }
 export interface ClosureOfRootsOptions {
@@ -400,12 +425,13 @@ export const YARN_RELEASES_MAX = 64;
  * Aegis 8.2.4: Yarn's pinned release (`.yarnrc.yml` yarnPath → `.yarn/releases/*.cjs`) runs on every `yarn`, so the
  * files in `<root>/.yarn/releases` are closure files (a directory rule, so isClosureName never names them).
  */
-function yarnReleases(root: string, cache: FileHashCache | undefined): ClosureFile[] {
+function yarnReleases(root: string, cache: FileHashCache | undefined, unlisted: () => void): ClosureFile[] {
   const dir = path.join(root, '.yarn', 'releases');
   let names: string[];
   try {
     names = fs.readdirSync(dir).sort();
-  } catch {
+  } catch (e) {
+    if (!isAbsent(e)) unlisted();
     return [];
   }
   const out: ClosureFile[] = [];
@@ -425,13 +451,96 @@ function yarnReleases(root: string, cache: FileHashCache | undefined): ClosureFi
   return out;
 }
 
-/** The workspace patterns a root declares: package.json workspaces, pnpm-workspace.yaml, Cargo [workspace] members, go.work use. */
-export function workspacePatterns(root: string): string[] {
+/** Is `rest`, the end of a YAML line after a value, empty or a comment? */
+const yamlEnd = (rest: string): boolean => rest.trim() === '' || /^\s+#/.test(rest);
+
+/**
+ * One `- pattern` line of pnpm-workspace.yaml, or null when it is anything else YAML allows there (an escape, a tag, a
+ * list in a list, a key): the caller then says that the list was not read. By hand: the line has no length limit.
+ */
+function pnpmPattern(line: string): string | null {
+  const s = line.trimStart();
+  if (!/^-\s/.test(s)) return null;
+  const item = s.slice(1).trimStart();
+  const q = item[0];
+  if (q === "'" || q === '"') {
+    const end = item.indexOf(q, 1);
+    const text = item.slice(1, end);
+    return end > 1 && yamlEnd(item.slice(end + 1)) && !(q === '"' && text.includes('\\')) ? text : null;
+  }
+  const comment = item.search(/\s#/);
+  const text = (comment < 0 ? item : item.slice(0, comment)).trimEnd();
+  return text === '' || /^(?:[#&!|>{}[\]%@`,]|[-?:](?:\s|$))|:(?:\s|$)/.test(text) ? null : text;
+}
+
+/** The patterns of `packages: ['a', "b", c]` on one line (from the `[` on), or null when it is anything else. */
+function pnpmFlowList(text: string): string[] | null {
+  const out: string[] = [];
+  const next = /\s*(?:'([^']+)'|"([^"\\]+)"|([^\s'"#&!|>{}[\]%@`,:][^\s'"#{}[\],:]*))\s*(?:,|(?=\]))/y;
+  let at = 1;
+  for (;;) {
+    next.lastIndex = at;
+    const m = next.exec(text);
+    if (!m) break;
+    out.push((m[1] ?? m[2] ?? m[3])!);
+    at = next.lastIndex;
+  }
+  const rest = text.slice(at).trimStart();
+  return text[0] === '[' && rest[0] === ']' && yamlEnd(rest.slice(1)) ? out : null;
+}
+
+/** The `packages` list of pnpm-workspace.yaml. A form this does not read calls `unread`; no `packages` key does not. */
+function pnpmPatterns(yaml: string, unread: () => void): string[] {
+  const out: string[] = [];
+  let found = false;
+  let elsewhere = false;
+  let inList = false;
+  for (const line of yaml.split(/\r?\n/)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const key = /^(?:packages|'packages'|"packages")\s*:(?=\s|$)/.exec(line);
+    if (key) {
+      const value = line.slice(key[0].length);
+      found = true;
+      inList = yamlEnd(value);
+      const list = inList ? [] : pnpmFlowList(value.trimStart());
+      if (list) out.push(...list);
+      else unread();
+      continue;
+    }
+    if (inList && /^(?!-\s|-$)\S/.test(line)) inList = false;
+    if (!inList) {
+      elsewhere ||= /\bpackages['"]?\s*:/.test(line);
+      continue;
+    }
+    const p = pnpmPattern(line);
+    if (p !== null) out.push(p);
+    else unread();
+  }
+  if (!found && elsewhere) unread(); // an indented or one-line document
+  return out;
+}
+
+/** What follows `open`'s first match up to `close`, or null. No `close` after the first match: none after a later one. */
+function between(text: string, open: RegExp, close: string): string | null {
+  const m = open.exec(text);
+  if (!m) return null;
+  const from = m.index + m[0].length;
+  const to = text.indexOf(close, from);
+  return to < 0 ? null : text.slice(from, to);
+}
+
+/**
+ * The workspace patterns a root declares: package.json workspaces, pnpm-workspace.yaml, Cargo [workspace] members,
+ * go.work use. The files have no size limit and none is skipped (a member would be missing): every step is linear.
+ * `unread` is called for a file that is there and could not be read.
+ */
+export function workspacePatterns(root: string, unread: () => void = () => undefined): string[] {
   const out: string[] = [];
   const read = (n: string): string | null => {
     try {
-      return fs.readFileSync(path.join(root, n), 'utf8');
-    } catch {
+      return fs.readFileSync(path.join(root, n), 'utf8').replace(/^\uFEFF/, '');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') unread();
       return null;
     }
   };
@@ -446,79 +555,133 @@ export function workspacePatterns(root: string): string[] {
     }
   }
   const pnpm = read('pnpm-workspace.yaml');
-  if (pnpm) {
-    let inPk = false;
-    for (const line of pnpm.split(/\r?\n/)) {
-      if (/^packages\s*:/.test(line)) {
-        inPk = true;
-        continue;
-      }
-      if (inPk && /^\S/.test(line)) inPk = false;
-      const m = inPk ? /^\s*-\s*['"]?([^'"#]+?)['"]?\s*(#.*)?$/.exec(line) : null;
-      if (m) out.push(m[1]!);
-    }
-  }
+  if (pnpm) for (const p of pnpmPatterns(pnpm, unread)) out.push(p);
   const cargo = read('Cargo.toml');
   if (cargo) {
     const ws = /^\[workspace\][ \t]*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(cargo);
-    const m = ws ? /^\s*members\s*=\s*\[([^\]]*)\]/m.exec(ws[1]!) : null;
-    if (m) for (const q of m[1]!.matchAll(/["']([^"']+)["']/g)) out.push(q[1]!);
+    const members = ws ? between(ws[1]!, /^[ \t]*members\s*=\s*\[/m, ']') : null;
+    if (members !== null) for (const q of members.matchAll(/["']([^"']+)["']/g)) out.push(q[1]!);
   }
   const gw = read('go.work');
   if (gw) {
-    const block = /\buse\s*\(([^)]*)\)/s.exec(gw);
-    const words = block ? block[1]!.split(/\s+/) : [...gw.matchAll(/^\s*use\s+(\S+)/gm)].map((m) => m[1]!);
+    const block = between(gw, /\buse\s*\(/, ')');
+    const words = block !== null ? block.split(/\s+/) : [...gw.matchAll(/^[ \t]*use\s+(\S+)/gm)].map((m) => m[1]!);
     for (const w of words) if (w && !w.startsWith('//')) out.push(w);
   }
   return out;
 }
 
-/** Expand one workspace pattern (`*`, `**` and `?` per segment) to the dirs inside `root` it names. Excludes (`!x`) are ignored: over-including is the safe side. */
-function expandPattern(root: string, pattern: string, budget: { left: number; capped: boolean }): string[] {
-  const pat = pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+/** What the walks of one closureOfRoots call share: what they may still spend, and the folders they have read. */
+interface WorkspaceBudget {
+  /** folders a pattern may still name */
+  left: number;
+  /** folders and names that may still be looked at */
+  steps: number;
+  capped: boolean;
+  listed: Map<string, WorkspaceDir>;
+}
+
+/** A folder that was listed once: the folders in it, and its names that closureFilesIn looks at. */
+interface WorkspaceDir {
+  subdirs: string[];
+  names: string[];
+}
+
+/** One pattern segment: `**`, a plain name, or the parts of a glob (`*` and `?`; neither takes a line break). */
+type WorkspaceSeg = string | typeof GLOB_STAR | GlobPart[];
+const wildChar = (c: string): boolean => !/[\n\r\u2028\u2029]/.test(c);
+function workspaceSegs(segs: readonly string[]): WorkspaceSeg[] {
+  const out: WorkspaceSeg[] = [];
+  for (const seg of segs) {
+    if (seg === '**') {
+      if (out[out.length - 1] !== GLOB_STAR) out.push(GLOB_STAR); // `**/**` names what `**` names
+    } else if (!/[*?]/.test(seg)) out.push(seg);
+    else {
+      const parts: GlobPart[] = [];
+      for (const c of seg.split('')) if (c !== '*' || parts[parts.length - 1] !== GLOB_STAR) parts.push(c === '*' ? GLOB_STAR : c === '?' ? GLOB_ANY : c);
+      out.push(parts);
+    }
+  }
+  return out;
+}
+
+/** Expand one workspace pattern (`*`, `**` and `?` per segment) to the dirs it names, at their realpaths (`root` is one). Excludes (`!x`) are ignored: over-including is the safe side. */
+function expandPattern(root: string, pattern: string, budget: WorkspaceBudget): string[] {
+  let pat = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  let end = pat.length;
+  while (pat[end - 1] === '/') end--;
+  pat = pat.slice(0, end);
   if (!pat || pat.startsWith('!') || pat.startsWith('/') || /^[A-Za-z]:/.test(pat)) return [];
-  const segs = pat.split('/').filter((x) => x && x !== '.');
-  if (segs.includes('..')) return [];
+  const names = pat.split('/').filter((x) => x && x !== '.');
+  if (names.includes('..')) return [];
+  const segs = workspaceSegs(names);
   const out: string[] = [];
-  const re = (seg: string): RegExp => {
-    const body = seg.replace(/[.+^$(){}|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    return new RegExp('^' + body + '$');
+  const spend = (n: number): boolean => {
+    budget.steps -= n;
+    if (budget.steps >= 0) return true;
+    budget.capped = true;
+    return false;
   };
   const subdirs = (d: string): string[] => {
+    let l = budget.listed.get(d);
+    if (!l) {
+      l = { subdirs: [], names: [] };
+      try {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (e.isDirectory() && !SKIP_SEG(e.name)) l.subdirs.push(e.name);
+          if (isListedName(e.name)) l.names.push(e.name);
+        }
+        l.subdirs.sort();
+      } catch (e) {
+        if (!isAbsent(e)) budget.capped = true;
+      }
+      budget.listed.set(d, l);
+    }
+    return spend(l.subdirs.length) ? l.subdirs : [];
+  };
+  const there = (d: string): boolean => {
     try {
-      return fs
-        .readdirSync(d, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && !SKIP_SEG(e.name))
-        .map((e) => e.name)
-        .sort();
-    } catch {
-      return [];
+      fs.statSync(d);
+      return true;
+    } catch (e) {
+      if (!isAbsent(e)) budget.capped = true;
+      return false;
     }
   };
-  const walk = (d: string, i: number, depth: number): void => {
-    if (budget.left <= 0 || depth > WORKSPACE_MAX_DEPTH) {
-      budget.capped = true;
-      return;
-    }
-    if (i === segs.length) {
-      out.push(d);
+  // a folder reached twice at the same segment names the same folders (its depth is its own)
+  const seen = new Set<string>();
+  // `listed`: every folder on the way was found by listing its parent, so `d` is there and is its own realpath
+  const walk = (d: string, i: number, depth: number, listed: boolean): void => {
+    const key = `${i}\0${d}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (!spend(1)) return;
+    const cut = budget.left <= 0 || depth > WORKSPACE_MAX_DEPTH;
+    if (cut || i === segs.length) {
+      if ((cut && budget.capped) || (!listed && !there(d))) return; // a plain name is joined unseen: there may be no such folder
+      if (cut) {
+        budget.capped = true;
+        return;
+      }
+      const real = listed ? d : realOf(d);
+      if (real) out.push(real);
       budget.left--;
       return;
     }
     const seg = segs[i]!;
-    if (seg === '**') {
-      walk(d, i + 1, depth);
-      for (const n of subdirs(d)) walk(path.join(d, n), i, depth + 1);
-      return;
+    if (seg === GLOB_STAR) {
+      walk(d, i + 1, depth, listed);
+      for (const n of subdirs(d)) walk(path.join(d, n), i, depth + 1, listed);
+    } else if (typeof seg === 'string') {
+      if (!SKIP_SEG(seg)) walk(path.join(d, seg), i + 1, depth + 1, false);
+    } else {
+      // a long name against a long pattern costs more than one look
+      for (const n of subdirs(d)) if (spend((n.length * seg.length) >> 8) && matchGlob(seg, n.split(''), { wild: wildChar })) walk(path.join(d, n), i + 1, depth + 1, listed);
     }
-    if (!/[*?]/.test(seg)) {
-      if (!SKIP_SEG(seg)) walk(path.join(d, seg), i + 1, depth + 1);
-      return;
-    }
-    const r = re(seg);
-    for (const n of subdirs(d)) if (r.test(n)) walk(path.join(d, n), i + 1, depth + 1);
   };
-  walk(root, 0, 0);
+  walk(root, 0, 0, true);
+  // `{a,b}`, `[ab]` and `@(a|b)` are read as plain characters here: the package manager may find folders by them
+  if (out.length === 0 && /[{[(]/.test(pat)) budget.capped = true;
   return out;
 }
 
@@ -533,26 +696,26 @@ function expandPattern(root: string, pattern: string, budget: { left: number; ca
 export function closureOfRoots(roots: readonly string[], opts: ClosureOfRootsOptions = {}): RootsClosure {
   const all: RootsClosureFile[] = [];
   let ndirs = 0;
-  const budget = { left: WORKSPACE_MAX_DIRS, capped: false };
+  const budget: WorkspaceBudget = { left: WORKSPACE_MAX_DIRS, steps: WORKSPACE_MAX_STEPS, capped: false, listed: new Map() };
   const realRoots = [...new Set(roots.map((r) => realOf(r)).filter((r): r is string => r !== null))].sort();
   for (const root of realRoots) {
     const dirs = new Set<string>([root]);
     const addChain = (p: string): void => {
-      let d = realOf(p) ?? p;
-      for (let i = 0; i < 64 && inside(root, d); i++) {
+      let d = p;
+      // up to the root, or to a folder that is in already: its own chain is too
+      while (!dirs.has(d) && inside(root, d)) {
         if (!path.relative(root, d).split(path.sep).some(SKIP_SEG)) dirs.add(d);
-        if (d === root) break;
         d = path.dirname(d);
       }
     };
-    for (const pat of workspacePatterns(root)) for (const d of expandPattern(root, pat, budget)) {
-      const real = realOf(d);
-      if (real && inside(root, real)) addChain(real);
+    const cut = (): void => void (budget.capped = true);
+    for (const pat of new Set(workspacePatterns(root, cut))) for (const d of expandPattern(root, pat, budget)) {
+      if (inside(root, d)) addChain(d);
     }
-    for (const d of opts.dirs ?? []) if (inside(root, realOf(d) ?? d)) addChain(d);
+    for (const x of opts.dirs ?? []) addChain(realOf(x) ?? x);
     ndirs += dirs.size;
-    for (const f of closureFilesIn(root, dirs, opts.cache, undefined, true)) all.push({ root, ...f });
-    for (const f of yarnReleases(root, opts.cache)) all.push({ root, ...f });
+    for (const f of closureFilesIn(root, dirs, opts.cache, undefined, true, cut, budget.listed)) all.push({ root, ...f });
+    for (const f of yarnReleases(root, opts.cache, cut)) all.push({ root, ...f });
   }
   const digest = tagged(shaHex(canonicalJson({ roots: realRoots.map((root) => ({ root, files: all.filter((f) => f.root === root).map(({ rel, sha256 }) => ({ rel, sha256 })) })) })));
   return { digest, all, dirs: ndirs, capped: budget.capped };

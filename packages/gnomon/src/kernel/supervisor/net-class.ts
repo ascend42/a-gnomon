@@ -87,7 +87,8 @@ function wordText(w: Word): string | null {
 export function hostOf(arg: string): string | null {
   const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^/:?#]+)/i.exec(arg);
   if (m) return m[1]!.toLowerCase();
-  const scp = /^(?:[^@/\s]+@)?([a-z0-9][a-z0-9.-]*\.[a-z0-9.-]+|localhost):(?!\/\/)/i.exec(arg);
+  // the dot is looked for once, ahead (the first one, with something after it): `x*\.x+` would try every dot of a long word
+  const scp = /^(?:[^@/\s]+@)?((?=[a-z0-9][a-z0-9-]*\.[a-z0-9.-])[a-z0-9][a-z0-9.-]*|localhost):(?!\/\/)/i.exec(arg);
   if (scp) return scp[1]!.toLowerCase();
   return null;
 }
@@ -100,7 +101,9 @@ export function normGitUrl(u: string): string {
   s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^[^@/]*@/, '');
   s = s.replace(/^([^/:]+):(?!\d+\/)/, '$1/');
   s = s.replace(/^([^/:]+):\d+\//, '$1/');
-  return s.replace(/\/+$/, '').replace(/\.git$/, '');
+  let end = s.length;
+  while (s[end - 1] === '/') end--; // by hand: `/\/+$/` tries every run of slashes. Never cut: a cut URL could equal the repo's own
+  return s.slice(0, end).replace(/\.git$/, '');
 }
 
 /** The first plain host on an http client's line: a URL's host, or a bare host-looking argument. */
@@ -123,7 +126,7 @@ const positional = (args: readonly string[], withArg: ReadonlySet<string> = new 
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--') {
-      out.push(...args.slice(i + 1));
+      for (const rest of args.slice(i + 1)) out.push(rest); // a spread of 200,000 words overflows the stack
       break;
     }
     if (a.startsWith('-')) {
@@ -207,6 +210,7 @@ export function argvClass(argv: readonly string[], c: NetClassContext, depth = 0
   }
   if (SHELLS.has(name) || name === 'eval') {
     const k = name === 'eval' ? 0 : args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a) && !a.startsWith('--'));
+    if (name === 'eval' && depth > MAX_DEPTH) return null; // the token scan starts at each of its words anyway (rescanning them here doubles per eval)
     if (name === 'eval' || k >= 0) {
       const script = name === 'eval' ? args.join(' ') : args[k + 1];
       return script === undefined ? null : scriptClass(script, c, depth + 1);
@@ -292,16 +296,36 @@ function walkCmd(cmd: Cmd, c: NetClassContext, depth: number): NetHit | null {
   return argv.length ? argvClass(argv, c, depth) : null;
 }
 
+/** Tokens looked at from each start of the token scan. */
+const SCAN_TOKENS = 256;
+/** Starts whose class may hang on a token past SCAN_TOKENS (`git -c … fetch x`): looked at whole, this many times. */
+const SCAN_WHOLE = 64;
+const LATE_NAME = /^(?:git|gh|npm|pnpm|yarn|cargo|py|pip[0-9.]*|python[0-9.]*)$/;
+const lateClass = (name: string): NetHit => ({ class: name === 'git' ? 'git-remote' : name === 'gh' ? 'gh-read' : 'pkg-registry' });
+
 /**
  * The fallback when the parser refuses a command: quotes dropped, split on shell operators and spaces, and every
  * token that names a command of the list is classified with the tokens after it. Over-matches rather than misses.
+ *
+ * Bounded: each start looks at SCAN_TOKENS tokens, and the bound never turns a hit into a miss. An http client is a hit at
+ * its own word; a wrapper's command is a start of its own; a command decided by a later word (LATE_NAME) is looked at
+ * whole, and after SCAN_WHOLE such looks it is a hit. A hit is always answered from the whole rest, so its host is exact.
  */
 export function tokenScan(command: string, c: NetClassContext): NetHit | null {
   const segs = command.replace(/\\\n/g, ' ').replace(/["'\\]/g, '').split(/[;&|()<>`\n{}]+|\$\(/);
+  let whole = 0;
   for (const seg of segs) {
     const toks = seg.split(/\s+/).filter(Boolean);
     for (let i = 0; i < toks.length; i++) {
-      const h = argvClass(toks.slice(i), c, MAX_DEPTH);
+      const from = (n?: number): NetHit | null => argvClass(toks.slice(i, n === undefined ? undefined : i + n), c, MAX_DEPTH + 1);
+      let h: NetHit | null;
+      if (toks.length - i <= SCAN_TOKENS) h = from();
+      else {
+        const name = commandName(toks[i]!);
+        if (!LATE_NAME.test(name)) h = from(SCAN_TOKENS) && from();
+        else if (whole++ < SCAN_WHOLE) h = from();
+        else h = lateClass(name);
+      }
       if (h) return h;
     }
   }

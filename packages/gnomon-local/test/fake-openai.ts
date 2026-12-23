@@ -19,7 +19,8 @@ import type { AddressInfo } from 'node:net';
 
 export interface FakeReply {
   content?: string;
-  toolCalls?: Array<{ name: string; arguments: string }>;
+  /** `id`: the call id to send as given (an empty one too); absent: `call_<request>_<index>` */
+  toolCalls?: Array<{ name: string; arguments: string; id?: string }>;
   /** stream: after the content, a mid-stream {"error": …} chunk */
   error?: string;
   /** answer with this HTTP status and {error:{message: httpError}} instead (e.g. 400 context overflow) */
@@ -73,7 +74,7 @@ export async function fakeOpenAI(o: { tools?: boolean; nCtx?: number; model?: st
   const respond = (res: http.ServerResponse, body: Record<string, unknown>, reply: FakeReply): void => {
     {
       if (reply.httpStatus) return json(res, reply.httpStatus, { error: { code: reply.httpStatus, message: reply.httpError ?? 'error' } });
-      const calls = (reply.toolCalls ?? []).map((t, i) => ({ id: `call_${requests.length}_${i}`, type: 'function', function: { name: t.name, arguments: t.arguments } }));
+      const calls = (reply.toolCalls ?? []).map((t, i) => ({ id: t.id ?? `call_${requests.length}_${i}`, type: 'function', function: { name: t.name, arguments: t.arguments } }));
       const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
       if (!body.stream) return json(res, 200, { choices: [{ message: { role: 'assistant', content: reply.content ?? '', ...(calls.length ? { tool_calls: calls } : {}) }, finish_reason: calls.length ? 'tool_calls' : 'stop' }], usage });
       res.writeHead(200, { 'content-type': 'text/event-stream' });

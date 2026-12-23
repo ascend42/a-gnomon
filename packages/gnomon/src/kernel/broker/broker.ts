@@ -107,7 +107,8 @@ export function voiceApproveRefusal(): RefusedError {
   return fail('FORBIDDEN', 'voice-off', 'voice approvals are off: no grant.voice-approvals row and no voice arm exist before Move 4 (§14.7)', { gate: 'voice' });
 }
 
-export type BrokerLog = (kind: string, payload: Record<string, unknown>, ids?: { connId?: string; session?: string }) => Promise<void>;
+/** Append one row; resolves to its log sequence number (modeSet and strictnessSet hand it to the books). */
+export type BrokerLog = (kind: string, payload: Record<string, unknown>, ids?: { connId?: string; session?: string }) => Promise<number | void>;
 
 export interface PresenceRequest {
   purpose: PresencePurpose;
@@ -658,18 +659,20 @@ export class ApprovalBroker {
   /**
    * Expire ONE pending card now (P8-D96: the session cancelled the request, or
    * exited). Into deny, never allow; logged approval.expire{…, into, why}.
-   * A card that already has an outcome (or a claimed decision) is left alone
+   * A card that already has an outcome is left alone
    * (false). Like expireDue, a card with a decision in flight is not expired
    * under it (Aegis A3): the expiry is remembered and applied when that
    * decision ends without settling the card.
    */
   async expire(cardId: string, why: string): Promise<boolean> {
     const r = this.#cards.get(cardId);
-    if (!r || r.outcome || r.claim || r.card.state !== 'pending') return false;
+    if (!r || r.outcome || r.card.state !== 'pending') return false;
+    // a claimed decision too: its effect may still refuse (T-2026-12-23-003), and the card must not stay open then
     if (this.#deciding.has(cardId)) {
       r.expireAfter ??= why;
       return false;
     }
+    if (r.claim) return false;
     const into = 'deny';
     r.outcome = into; // claimed before the await: a racing approve re-checks r.outcome and refuses
     await this.#o.log('approval.expire', { cardId, kind: r.card.kind, into, why }, r.card.hsid ? { session: r.card.hsid } : {}).catch(() => undefined);
@@ -722,10 +725,11 @@ export class ApprovalBroker {
   /**
    * approval.mode.set (§3.4 run modes, B3: only the broker appends approval.*): a run mode changed for a repo or
    * one session. Tightening is written with presence `none`; a loosening only from its strictness card's effect,
-   * after fresh presence. Must reject if the row was not written (the caller changes nothing then).
+   * after fresh presence. Must reject if the row was not written (the caller changes nothing then). Resolves to the
+   * row's log sequence number.
    */
-  async modeSet(p: { scope: { repo: string; hsid: string | null }; from: string; to: string; by: Record<string, unknown>; presence: 'none' | 'fresh' | 'click' | `standing:${string}` }, ids: { connId?: string; session?: string } = {}): Promise<void> {
-    await this.#o.log('approval.mode.set', { scope: { repo: p.scope.repo, ...(p.scope.hsid ? { hsid: p.scope.hsid } : {}) }, from: p.from, to: p.to, by: p.by, presence: p.presence }, ids);
+  async modeSet(p: { scope: { repo: string; hsid: string | null }; from: string; to: string; by: Record<string, unknown>; presence: 'none' | 'fresh' | 'click' | `standing:${string}` }, ids: { connId?: string; session?: string } = {}): Promise<number | void> {
+    return this.#o.log('approval.mode.set', { scope: { repo: p.scope.repo, ...(p.scope.hsid ? { hsid: p.scope.hsid } : {}) }, from: p.from, to: p.to, by: p.by, presence: p.presence }, ids);
   }
 
   /**
@@ -733,8 +737,8 @@ export class ApprovalBroker {
    * repo's level moved. A raise (tightening) is written with presence `none`; a lowering only from its strictness
    * card's effect, after fresh presence. Must reject if the row was not written (the caller changes nothing then).
    */
-  async strictnessSet(dir: 'raised' | 'lowered', p: { repo: string; from: string; to: string; cause: 'manual'; by: Record<string, unknown>; presence: 'none' | 'fresh' | `standing:${string}` }, ids: { connId?: string } = {}): Promise<void> {
-    await this.#o.log(`approval.strictness.${dir}`, { repo: p.repo, from: p.from, to: p.to, cause: p.cause, by: p.by, presence: p.presence }, ids);
+  async strictnessSet(dir: 'raised' | 'lowered', p: { repo: string; from: string; to: string; cause: 'manual'; by: Record<string, unknown>; presence: 'none' | 'fresh' | `standing:${string}` }, ids: { connId?: string } = {}): Promise<number | void> {
+    return this.#o.log(`approval.strictness.${dir}`, { repo: p.repo, from: p.from, to: p.to, cause: p.cause, by: p.by, presence: p.presence }, ids);
   }
 
   /** approval.suspect from the kernel's own observation (B3: only the broker appends approval.*). */

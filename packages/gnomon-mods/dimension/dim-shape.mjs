@@ -733,14 +733,102 @@ var SECRET_RULE_KINDS = Object.freeze([...new Set(SECRET_RULES.map((r) => r.kind
 function compileSecretRules() {
   return SECRET_RULES.map((r) => ({ kind: r.kind, re: new RegExp(r.source, r.flags), ...r.group !== void 0 ? { group: r.group } : {} }));
 }
-var compiled;
-function secretKindsIn(text) {
-  compiled ??= compileSecretRules();
+var inWord = (c) => c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 95 || c === 45;
+var inName = (c) => inWord(c) || c === 46;
+var isLetter = (c) => c >= 97 && c <= 122 || c >= 65 && c <= 90;
+function genericSecrets(t) {
+  const word = /api[_-]?key|secret|token|passw(?:or)?d|credential/gi;
+  const rest = /(["']?\s*[:=]\s*["']?)[^\s"',;]{8,}/y;
   const out = [];
-  for (const r of compiled) {
-    r.re.lastIndex = 0;
-    if (r.re.test(text) && !out.includes(r.kind)) out.push(r.kind);
+  for (let from = 0; ; ) {
+    word.lastIndex = from;
+    const m = word.exec(t);
+    if (!m) return out;
+    let start = m.index;
+    while (start > from && inName(t.charCodeAt(start - 1))) start--;
+    while (t.charCodeAt(start) === 45 || t.charCodeAt(start) === 46) start++;
+    let end = m.index + m[0].length;
+    while (end < t.length && inName(t.charCodeAt(end))) end++;
+    rest.lastIndex = end;
+    const v = rest.exec(t);
+    if (v) {
+      out.push({ start, end: rest.lastIndex, valueStart: end + v[1].length, valueEnd: rest.lastIndex });
+      end = rest.lastIndex;
+    }
+    from = end;
   }
+}
+function urlPasswords(t) {
+  const rest = /([^\s:/@]+:)[^\s@/]+@/y;
+  const out = [];
+  for (let from = 0; ; ) {
+    const i = t.indexOf("://", from);
+    if (i < 0) return out;
+    const after = i + 3;
+    rest.lastIndex = after;
+    const v = rest.exec(t);
+    if (v) {
+      let run = i;
+      while (run > from && (inName(t.charCodeAt(run - 1)) ? t.charCodeAt(run - 1) !== 95 : t.charCodeAt(run - 1) === 43)) run--;
+      let start = run;
+      while (start < i && !(isLetter(t.charCodeAt(start)) && (start === 0 || !/\w/.test(t[start - 1])))) start++;
+      if (start < i) {
+        out.push({ start, end: rest.lastIndex, valueStart: after + v[1].length, valueEnd: rest.lastIndex - 1 });
+        from = rest.lastIndex;
+        continue;
+      }
+    }
+    from = after;
+  }
+}
+function jwts(t) {
+  const out = [];
+  const runEnd = (i) => {
+    while (i < t.length && inWord(t.charCodeAt(i))) i++;
+    return i;
+  };
+  for (let from = 0; ; ) {
+    const start = t.indexOf("eyJ", from);
+    if (start < 0) return out;
+    if (start > 0 && /\w/.test(t[start - 1])) {
+      from = start + 1;
+      continue;
+    }
+    const one = runEnd(start + 3);
+    from = one;
+    if (one - start < 11 || t[one] !== "." || !t.startsWith("eyJ", one + 1)) continue;
+    const two = runEnd(one + 4);
+    if (two - one < 12 || t[two] !== ".") continue;
+    const end = runEnd(two + 1);
+    if (end - two < 9) continue;
+    out.push({ start, end, valueStart: start, valueEnd: end });
+    from = end;
+  }
+}
+var BY_HAND = { "generic-secret": genericSecrets, "url-password": urlPasswords, jwt: jwts };
+function byRegex(re, group) {
+  return (t) => {
+    const out = [];
+    re.lastIndex = 0;
+    for (let m = re.exec(t); m; m = re.exec(t)) {
+      const end = m.index + m[0].length;
+      if (group === void 0) out.push({ start: m.index, end, valueStart: m.index, valueEnd: end });
+      else {
+        let at = m.index;
+        for (let i = 1; i < group; i++) at += m[i].length;
+        out.push({ start: m.index, end, valueStart: at, valueEnd: at + m[group].length });
+      }
+      if (m[0] === "") re.lastIndex++;
+    }
+    return out;
+  };
+}
+var SECRET_MATCHERS = Object.freeze(
+  compileSecretRules().map((r) => Object.freeze({ kind: r.kind, find: BY_HAND[r.kind] ?? byRegex(r.re, r.group) }))
+);
+function secretKindsIn(text) {
+  const out = [];
+  for (const m of SECRET_MATCHERS) if (!out.includes(m.kind) && m.find(text).length > 0) out.push(m.kind);
   return out;
 }
 

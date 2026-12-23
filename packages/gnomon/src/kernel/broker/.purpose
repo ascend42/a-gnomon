@@ -115,6 +115,30 @@ components:
     tags: [gnomon, kernel, broker, approvals, presence, td-2026-10-20-086]
     tests:
       - test/standing-grant.test.ts
+  card-text:
+    description: >-
+      #card-text (spec §3.4 "Agent text on a card line") - src/kernel/broker/
+      card-text.ts, pure: how text the kernel did not write goes on a kernel
+      card. cardLine`…${agentText(label, text)}…` is one line when the text is
+      clean single-line text (isCleanCardText); otherwise the line keeps the
+      kernel's words and the text follows as an escaped string (cardString)
+      in a fence (fieldLines). A run of spaces or a space other than U+0020
+      is not clean. nameFlags gives a card the flags of the names it shows
+      (textFlags of each), since the escaped form flags nothing: every caller
+      of agentText that raises a card passes them (test/card-name-flags.test.ts
+      fails a file that does not). ODD_SPACES_FLAGS is the one place that
+      decides what a name whose only fault is its spaces raises: hidden-chars,
+      so auto-edits asks for it. displayLines is the backstop under
+      card.ts blockOf and manifest/install.ts wrappedBlock: split at every
+      line break, each further line marked CARD_CONTINUATION, so no Text node
+      of a kernel card holds a line break. Used by permission.ts, taint.ts (a
+      name that is not clean is left out: that line stays one line, and
+      isPlainCardText tells a file name's hidden characters from odd spaces),
+      repo-hooks.ts, net-run-verb.ts, work-check-verb.ts, run-mode.ts,
+      git/verbs.ts and desk/mcp-server-cards.ts.
+    path: src/kernel/broker/card-text.ts
+    type: module
+    tags: [gnomon, kernel, security, cards]
   approval-broker:
     taint-824-card-kinds: >-
       8.2.4 taint arc (contract move only, TD-2026-12-01-726): classes.ts KIND_DECISIONS
@@ -404,14 +428,17 @@ components:
       cached by cwd), then level (ceiling below auto-work), else null; test
       test/auto-work-off-reason.test.ts. RunModeDeps.taintOf (Mika S6, optional; the daemon wires
       supervisor.taintOf) puts tainted{cause, at} on each live session of
-      status.runModes.sessions (absent or throwing ⇒ not reported), per repo and per
+      status.runModes.sessions (absent or throwing ⇒ not reported), and
+      RunModeDeps.unaskedOf (optional; the daemon wires supervisor.unaskedOf)
+      puts unasked{ran, refused} on a live session that has any always-asked
+      tool result with no permission request (the unasked-tool tripwire), per repo and per
       session, folded from KERNEL-signed approval.mode.set and
       session.open{runMode} rows (RunModeBook, catchUp over modeSourceOf; a
       repo's mode persists across sessions and restarts). A session takes its
       repo's mode unless set for it. Effective = stricter(chosen, ceiling);
-      ceiling L0 auto-work, L1 auto-edits, L2 ask, L3 manual; strictness levels are NOT
-      built (no level source ⇒ ceiling auto-edits; status.runModes.strictness
-      .built false). RunModeControl.request serves log.append request.mode.set
+      ceiling L0 auto-work, L1 auto-edits, L2 ask, L3 manual; the level comes
+      from #strictness-levels (default L0; status.runModes.strictness.built
+      true; with no level source the ceiling is auto-edits). RunModeControl.request serves log.append request.mode.set
       from a human on a gui or device credential only (dispatch.ts
       `requests`): BAD_REQUEST on an unknown mode/keys, NOT_FOUND on a dead
       hsid, FORBIDDEN{gate strictness, strictness-mode} over the ceiling;
@@ -439,9 +466,19 @@ components:
       toolchain pins, build entry points, shell rc files, .env/.env.*) and whose card has no hidden/bidi flags, after
       broker.auto ⇒ approval.auto{hsid, tool, path (real), inputHash,
       modeRef:'mode:auto-edits'} (a failed row falls through to the card);
-      everything else cards as in ask. Tightening a REPO pulls every live
-      session whose own mode is looser down to it with its own
-      approval.mode.set and withdraws a pending loosening card for it (M1).
+      everything else cards as in ask. Tightening a REPO is the brake (M1,
+      T-2026-12-23-003): after applied true no NEW automatic pass uses the
+      old mode, in any session of the repo. RunModeBook keeps each row's log
+      number; a session's own mode looser than the repo's counts only from an
+      approval.mode.set row newer than the repo's last tightening (ownMode),
+      never from session.open. The loosening card's effect runs in the
+      request queue and is refused when its scope was tightened after the
+      raise; the repo's and its sessions' pending cards are withdrawn (expire
+      also lands on a card being decided, if its effect refuses); per-session
+      rows are a record. passStillAllowed is the one "still allowed now?"
+      check, asked by the supervisor (#writePass) and the kernel verbs
+      (WorkSession.stillAllowed) after the approval.auto row. Tests
+      test/run-mode-brake.test.ts, test/run-modes-session.test.ts.
       permission.ts deniedWrite also tests policy.ts realpathFollow (where
       a write lands, dangling links followed) and denies an unresolvable
       path (H1).
@@ -451,6 +488,7 @@ components:
     tests:
       - test/approval-broker.test.ts
       - test/run-modes.test.ts
+      - test/run-mode-brake.test.ts
       - test/broker-deny-safe.test.ts
       - test/socket-abi.test.ts
       - test/manifest-loader.test.ts
@@ -470,8 +508,9 @@ components:
       loosening card and runs the repo brake (the loops pause). Loosening is one
       level per step through a strictness card (detail.op level.loosen, allow
       fresh presence, hand-only, no standing tuple; G-STR-04); its effect
-      re-checks the level and writes approval.strictness.lowered{presence:
-      'fresh'}. The level is run-mode.ts's `level` seam (the L0/L1 auto-edits,
+      runs in the request queue, is refused when the level moved or was raised
+      after the card (by log number, T-2026-12-23-003), and writes
+      approval.strictness.lowered{presence: 'fresh'}. The level is run-mode.ts's `level` seam (the L0/L1 auto-edits,
       L2 ask, L3 manual ceiling) and the loops' repo cap; status.strictness.
       Not in the lite slice: signal score, hysteresis, evidence, the L1
       floor, batched L2 landing, the cached-unlock remap.

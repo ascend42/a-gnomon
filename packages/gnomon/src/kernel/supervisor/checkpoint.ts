@@ -21,7 +21,8 @@
  */
 import { createHash } from 'node:crypto';
 import { CHECKPOINT_NOTE_CAPS, CHECKPOINT_SECTIONS } from '@a-company/gnomon-contracts';
-import { instructionSpans, sanitize, type InstructionSpan } from './instruction-like.js';
+import { PARADIGM_FAMILIES } from './intake-sources.js';
+import { reviewText, sanitize, type InstructionSpan } from './instruction-like.js';
 
 /** How long the kernel waits for gnomon_checkpoint before the facts go forward with empty notes (§4a). */
 export const CHECKPOINT_WAIT_MS = 180_000;
@@ -83,10 +84,13 @@ export interface DiffStatInput {
   removed: number | null;
 }
 
-/** A file.written row (repo-relative path, row time). */
+/** A file.written row (repo-relative path, row time, and its log sequence number when known). */
 export interface FileWrittenInput {
   path: string;
   at: string;
+  seq?: number;
+  /** the kernel's own flag on the row: outside text had come in. It counts as after, whatever its number or time */
+  tainted?: boolean;
 }
 
 /** One TodoWrite item as the kernel last saw it, with the time it was added or last changed. */
@@ -94,6 +98,10 @@ export interface TodoInput {
   content: string;
   status: string;
   changedAt?: string;
+  /** the sequence number of the log row that changed it (a list folded from the log) */
+  changedSeq?: number;
+  /** had outside text already come in when the kernel saw the change (the live list, which has no log rows) */
+  changedAfter?: boolean;
 }
 
 /** A steering write: a file (CLAUDE.md, .purpose, .claude/**, memory) or a Paradigm id (lore, decision, notebook, habit). */
@@ -101,6 +109,9 @@ export interface SteeringInput {
   kind: string;
   ref: string;
   at?: string;
+  seq?: number;
+  /** as on FileWrittenInput */
+  tainted?: boolean;
 }
 
 export interface CheckpointFactsInput {
@@ -110,6 +121,8 @@ export interface CheckpointFactsInput {
   fileWrittenRows: FileWrittenInput[];
   /** The first session.intake (or session.tainted) time; null when the session took in no outside text. */
   firstIntakeAt: string | null;
+  /** The sequence number of the first row that intake wrote: it orders the rows that have one; the times order the rest. */
+  firstIntakeSeq?: number;
   todos: TodoInput[];
   paradigmTaskIds: string[];
   steeringWrites: SteeringInput[];
@@ -168,18 +181,27 @@ export interface CheckpointFacts {
   flagged: number;
 }
 
-const after = (at: string | undefined, since: string | null): boolean => since !== null && at !== undefined && Date.parse(at) > Date.parse(since);
+/**
+ * After the first intake: by log sequence when both have a number, else by time, where the intake's own millisecond counts
+ * as after (marked once too often is harmless, called "before" is not).
+ */
+const isAfter = (at: string | undefined, seq: number | undefined, i: Pick<CheckpointFactsInput, 'firstIntakeAt' | 'firstIntakeSeq'>): boolean =>
+  i.firstIntakeAt !== null && (seq !== undefined && i.firstIntakeSeq !== undefined ? seq > i.firstIntakeSeq : at !== undefined && Date.parse(at) >= Date.parse(i.firstIntakeAt));
+
+/** The to-do states Claude Code has. The input is the agent's: any other text is no state and never reaches the seed. */
+const TODO_STATUSES: ReadonlySet<string> = new Set(['pending', 'in_progress', 'completed']);
+/** What a steering write is: a file, or the Paradigm family it wrote to (never the op's own words, which are the agent's). */
+const STEERING_KINDS: ReadonlySet<string> = new Set(['file', ...PARADIGM_FAMILIES]);
 
 function fact(text: string, repoRoot: string | undefined): FactText {
-  const s = sanitize(text);
-  return { text: s.text, stripped: s.stripped, spans: instructionSpans(s.text, repoRoot !== undefined ? { repoRoot } : {}) };
+  return reviewText(text, repoRoot !== undefined ? { repoRoot } : {}); // cut to REVIEW_TEXT_MAX (a note's own cap is lower)
 }
 
 const normPath = (p: string): string => p.replace(/\\/g, '/');
 
 /** The kernel-built checkpoint sections (§4b). Deterministic for the same input. */
 export function buildCheckpointFacts(input: CheckpointFactsInput): CheckpointFacts {
-  const { firstIntakeAt, repoRoot } = input;
+  const { repoRoot } = input;
 
   const messages: FactMessage[] = [];
   const dropped: CheckpointFacts['dropped'] = [];
@@ -199,7 +221,7 @@ export function buildCheckpointFacts(input: CheckpointFactsInput): CheckpointFac
     const prev = lastWrite.get(p);
     if (prev === undefined || Date.parse(r.at) > Date.parse(prev)) lastWrite.set(p, r.at);
   }
-  const anyAfter = new Set(input.fileWrittenRows.filter((r) => after(r.at, firstIntakeAt)).map((r) => normPath(r.path)));
+  const anyAfter = new Set(input.fileWrittenRows.filter((r) => r.tainted === true || isAfter(r.at, r.seq, input)).map((r) => normPath(r.path)));
   const byPath = new Map<string, { added: number | null; removed: number | null; untracked: boolean }>();
   for (const d of input.gitDiff) byPath.set(normPath(d.path), { added: d.added, removed: d.removed, untracked: false });
   for (const u of input.untracked) if (!byPath.has(normPath(u))) byPath.set(normPath(u), { added: null, removed: null, untracked: true });
@@ -210,9 +232,9 @@ export function buildCheckpointFacts(input: CheckpointFactsInput): CheckpointFac
     return { path: fact(p, repoRoot), added: d.added, removed: d.removed, untracked: d.untracked, mark };
   });
 
-  const todos: FactTodo[] = input.todos.slice(0, CHECKPOINT_TODOS_MAX).map((t) => ({ content: fact(t.content, repoRoot), status: sanitize(t.status).text, afterOutside: after(t.changedAt, firstIntakeAt) }));
+  const todos: FactTodo[] = input.todos.slice(0, CHECKPOINT_TODOS_MAX).map((t) => ({ content: fact(t.content, repoRoot), status: TODO_STATUSES.has(t.status) ? t.status : 'pending', afterOutside: input.firstIntakeAt !== null && (t.changedAfter ?? isAfter(t.changedAt, t.changedSeq, input)) }));
   const paradigmTaskIds = [...new Set(input.paradigmTaskIds)].slice(0, CHECKPOINT_TASK_IDS_MAX).map((id) => fact(id, repoRoot));
-  const steering: FactSteering[] = input.steeringWrites.slice(0, CHECKPOINT_STEERING_MAX).map((s) => ({ kind: sanitize(s.kind).text, ref: fact(s.ref, repoRoot), afterOutside: after(s.at, firstIntakeAt) }));
+  const steering: FactSteering[] = input.steeringWrites.slice(0, CHECKPOINT_STEERING_MAX).map((s) => ({ kind: STEERING_KINDS.has(s.kind) ? s.kind : 'Paradigm', ref: fact(s.ref, repoRoot), afterOutside: s.tainted === true || isAfter(s.at, s.seq, input) }));
 
   const flagged =
     files.reduce((n, f) => n + f.path.spans.length, 0) +
@@ -286,11 +308,12 @@ export interface ComposeSeedInput {
   include: readonly CheckpointSection[];
 }
 
-const FRAMING = /<(\s*\/?\s*(?:checkpoint|notes|facts|your-messages|message)\b)/gi;
+// one run of blanks before the `/` and one after it: `\s*\/?\s*` would split a long run in every way
+const FRAMING = /<(\s*(?:\/\s*)?(?:checkpoint|notes|facts|your-messages|message)\b)/gi;
 /** No carried string can open or close a seed section: `<` before a framing name becomes `‹`. */
 const defuse = (s: string): string => s.replace(FRAMING, '‹$1');
 const clean = (s: string): string => defuse(sanitize(s).text);
-const oneLine = (s: string): string => clean(s).replace(/[\r\n]+/g, ' ');
+const oneLine = (s: string): string => clean(s).replace(/[\r\n\u2028\u2029]+/g, ' ');
 const attr = (s: string): string => sanitize(s).text.replace(/[^0-9A-Za-z:.+_-]/g, '');
 
 function stat(f: FactFile): string {

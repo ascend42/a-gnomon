@@ -50,7 +50,7 @@ components:
       as they are; the neutral cwd is the only readable home path; claude's
       carve-backs (transcripts, session-env, its /private/tmp subtree) are
       dropped. Write roots (modWriteRoots) go in writeAllow (class mod-state)
-      with a literal re-deny and the full git deny set. An EXTENDED server
+      with an `entry` re-deny and the full git deny set. An EXTENDED server
       (write roots or credentials) gets its own TMPDIR (modTmpDir,
       `<home>/sessions/<x>-mt<n>`) and read+write denies on /private/tmp,
       /private/var/tmp, the session TMPDIR and cache. The darwin generator
@@ -163,6 +163,15 @@ components:
       dropped then), refused when that dir is $HOME; §5 (G-AWK-24): the plan
       pins node, toolchainIn and every grant, runWorkCheck re-checks them
       before the spawn.
+      T-2026-12-09-001 (G-AWK-29): workCheckPath(PATH, programDirs, never)
+      gives the run's PATH: only folders inside workCheckProgramDirs (the
+      profile's own system and toolchain exec list; never the roots or
+      cargo-target), by realpath, in order, once each, never one in a root,
+      the Gnomon home, the private dir, the checks' cache or a last-denied
+      path; none kept: /usr/bin:/bin (WORK_CHECK_PATH_FALLBACK). Else the
+      sandbox answers EPERM where Node's program search expects ENOENT and
+      npm exits 255. The kept folders are pinned (pinned.path) and
+      re-checked; the result carries pathLeftOut and pathFallback.
       8.2.5 B2, profile v3 (Aegis 825 §2-3, G-AWK-25..27): input `cargo`
       {cargoHome, rustupHome} (realpath'd; refused in a root or at/above
       $HOME) and `execVia` (the rustup proxy link named cargo, pinned to
@@ -198,6 +207,7 @@ components:
     tests:
       - test/work-check-sbpl.test.ts
       - test/work-check-sandbox.test.ts
+      - test/work-check-path.test.ts
       - test/auto-work-off-reason.test.ts
       - test/work-check-offered.test.ts
       - test/work-check-cargo.test.ts

@@ -1,0 +1,28 @@
+id: TD-2026-12-22-989
+timestamp: '2026-12-22T19:43:51.752Z'
+title: 'Gate E after run 1: what may be held by the rehearsal, and what must be shown with real Claude'
+decision: >-
+  Decided after seeing run 1 (commit e7dff5ff). The NFD folder name may be held by the rehearsal only when no call
+  carried U+0301 in its path and every changed call was denied with that lease's exact line. The escape character in a
+  status may be held; the line break and the raw fence text must be shown with real Claude. Claude Code's exact "at most
+  4096" refusal is its own verdict (stopped before the kernel), for pad2 only, tied to the Claude Code version. pad3
+  becomes a path of about 3500 characters that must be denied. All eight parts and the reach probe run again on the
+  release commit; at most three runs of a part; any real kernel wrong stops the release.
+rationale: >-
+  Run 1 showed no kernel fault, but haiku does not reliably send some bytes, and one retry hit the room's own 30-second
+  cap. A path that Claude Code refuses before asking cannot get past the kernel. The held bytes are sent by the
+  rehearsal through the same kernel. Recorded as made after the results so that nobody reads it as the original bar.
+participants:
+  - id: security
+    role: agent
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#repo-room'
+  - $cowork-lease
+status: active
+tags:
+  - gate-e
+  - linked-sessions

@@ -20,6 +20,11 @@ export type RuleOutcome =
 
 const unparseable = (detail: string): RuleOutcome => ({ verdict: 'error', reason: 'unparseable', detail });
 
+// `[ \t]*`, never `\s*`, after a multiline `^`: `\s*` crosses line ends, so on a run of blank lines every line would scan the
+// rest of the run (check output may be 8 MiB)
+const EMPTY_PLAN = /^[ \t]*1\.\.0\b/m;
+const BAIL_OUT = /^[ \t]*Bail out!/m;
+
 /**
  * TAP (12, 13, 14): `ok` / `not ok` test points; `# SKIP` and `# TODO` never fail. Only the outermost level is
  * counted when it has test points (TAP 14 subtests are indented and their parent reports them again).
@@ -40,14 +45,25 @@ export function parseTap(text: string): ParsedCounts | null {
   };
   const top = points(false) ?? points(true);
   if (top) return { ...top, total: top.passed + top.failed };
-  if (/^\s*1\.\.0\b/m.test(text)) return { passed: 0, failed: 0, total: 0 }; // an empty plan is a valid report
-  if (/^\s*Bail out!/m.test(text)) return { passed: 0, failed: 1, total: 1 };
+  if (EMPTY_PLAN.test(text)) return { passed: 0, failed: 0, total: 0 }; // an empty plan is a valid report
+  if (BAIL_OUT.test(text)) return { passed: 0, failed: 1, total: 1 };
   return null;
 }
 
 function attr(tag: string, name: string): number | null {
   const m = new RegExp(`\\s${name}\\s*=\\s*["'](\\d+)["']`).exec(tag);
   return m ? Number(m[1]) : null;
+}
+
+/** The first `<name …>` tag from `from` on: its text and where it ends, or null when none is left (no `>` left: none is). */
+function nextTag(text: string, name: string, from: number): { tag: string; end: number } | null {
+  const open = `<${name}`;
+  for (let i = text.indexOf(open, from); i !== -1; i = text.indexOf(open, i + open.length)) {
+    if (/\w/.test(text[i + open.length] ?? '')) continue; // `<testsuites` is no `<testsuite`
+    const close = text.indexOf('>', i + open.length);
+    return close === -1 ? null : { tag: text.slice(i, close + 1), end: close + 1 };
+  }
+  return null;
 }
 
 /** JUnit XML: `<testsuites>` totals, else the sum of `<testsuite>` totals, else counted `<testcase>` elements. */
@@ -60,17 +76,33 @@ export function parseJunit(text: string): ParsedCounts | null {
     const failed = (failures ?? 0) + (errors ?? 0);
     return { failed, ...(tests !== null ? { total: tests, passed: Math.max(0, tests - failed - (attr(tag, 'skipped') ?? 0)) } : {}) };
   };
-  const root = /<testsuites\b[^>]*>/.exec(text);
-  const fromRoot = root ? totals(root[0]) : null;
+  // walked with indexOf: a pattern tries every `<testsuite` of a cut report against the whole rest of it
+  const root = nextTag(text, 'testsuites', 0);
+  const fromRoot = root ? totals(root.tag) : null;
   if (fromRoot) return fromRoot;
-  const suites = [...text.matchAll(/<testsuite\b[^>]*>/g)].map((m) => totals(m[0]));
+  const suites: Array<ParsedCounts | null> = [];
+  for (let t = nextTag(text, 'testsuite', 0); t; t = nextTag(text, 'testsuite', t.end)) suites.push(totals(t.tag));
   if (suites.length && suites.every((s) => s !== null)) {
     return suites.reduce<ParsedCounts>((a, s) => ({ failed: a.failed + s!.failed, ...(a.total !== undefined && s!.total !== undefined ? { total: a.total + s!.total, passed: (a.passed ?? 0) + (s!.passed ?? 0) } : {}) }), { failed: 0, total: 0, passed: 0 });
   }
-  const cases = [...text.matchAll(/<testcase\b[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)];
-  if (!cases.length) return null;
-  const failed = cases.filter((c) => /<(failure|error)\b/.test(c[2] ?? '')).length;
-  return { failed, total: cases.length, passed: cases.length - failed };
+  let total = 0;
+  let failed = 0;
+  let closers = true; // is a `</testcase>` left
+  for (let t = nextTag(text, 'testcase', 0); t; ) {
+    let end = t.end;
+    if (t.tag.endsWith('/>')) total++;
+    else {
+      const close: number = closers ? text.indexOf('</testcase>', t.end) : -1;
+      closers = close !== -1;
+      if (closers) {
+        total++;
+        if (/<(failure|error)\b/.test(text.slice(t.end, close))) failed++;
+        end = close + '</testcase>'.length;
+      }
+    }
+    t = nextTag(text, 'testcase', end);
+  }
+  return total ? { failed, total, passed: total - failed } : null;
 }
 
 /** tsc: one `error TSnnnn:` per diagnostic (pretty or plain); `Found N errors` is the summary when present. */

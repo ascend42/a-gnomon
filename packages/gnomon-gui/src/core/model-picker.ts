@@ -10,7 +10,7 @@
  *     the kernel checks again).
  *   - session.open{model}: route `local` sends model:'local' (the local lane), `any` sends 'any'; route `claude`
  *     sends the alias / id, or 'claude' for `default` (Claude Code chooses; no --model).
- *   - Memory: the last choice per folder (localStorage `gnomon.model.byFolder`, ≤ 64 folders, oldest dropped) and
+ *   - Memory: the last choice per folder (the kernel-held preference `modelByFolder`, core/prefs.ts; legacy key `gnomon.model.byFolder`, ≤ 64 folders, oldest dropped) and
  *     the last choice overall (`gnomon.model.last`) for a new folder. A value that fails the check is never restored.
  *   - The session's model: the kernel's rows only — the last `session.model{outcome:'switched'|'reconciled'}.to`,
  *     else `session.open.model` ('claude' = the default). A `timeout` outcome leaves the model UNCONFIRMED (the
@@ -22,6 +22,7 @@
  *     context continue; nothing restarts).
  */
 import { CLAUDE_MODEL_ALIASES, claudeModelProblem } from '@a-company/gnomon-contracts';
+import { restoredModel } from './prefs.js';
 
 export const MODEL_BY_FOLDER_KEY = 'gnomon.model.byFolder';
 export const MODEL_LAST_KEY = 'gnomon.model.last';
@@ -66,20 +67,19 @@ function readMap(st: StorageLike): Record<string, string> {
   }
 }
 
-/** The remembered choice for a folder: {choice, custom}; a stored value that fails the check is ignored. */
+/**
+ * The remembered choice for a folder: {choice, custom}. The folder is looked up as an OWN key only, and a restored
+ * id is used only when it is one of the models offered here (or a strict claude id, as "custom"): core/prefs.ts
+ * restoredModel. Anything else is ignored.
+ */
 export function rememberedChoice(st: StorageLike, cwd: string | null): { choice: string; custom: string } {
-  const byFolder = cwd ? readMap(st)[cwd] : undefined;
   let last: string | null = null;
   try {
     last = st.getItem(MODEL_LAST_KEY);
   } catch {
     last = null;
   }
-  for (const v of [byFolder, last]) {
-    if (typeof v !== 'string' || claudeModelProblem(v) !== null) continue;
-    return (CLAUDE_MODEL_ALIASES as readonly string[]).includes(v) ? { choice: v, custom: '' } : { choice: CUSTOM, custom: v };
-  }
-  return { choice: 'default', custom: '' };
+  return restoredModel({ ...(last !== null ? { modelLast: last } : {}), modelByFolder: cwd ? readMap(st) : {} }, cwd, MODEL_CHOICES, CUSTOM) ?? { choice: 'default', custom: '' };
 }
 
 /** Remember a valid claude-route model for the folder (and as the last overall). */

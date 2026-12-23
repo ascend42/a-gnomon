@@ -22,7 +22,7 @@ try {
       for (const [w, h] of [[1440, 900], [1024, 720]]) {
         const file = path.join(OUT, `${name}-${w}-${theme}.png`);
         const profile = mkdtempSync(path.join(os.tmpdir(), 'gnomon-rules-'));
-        const code = await run(['--headless=new', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${w},${h}`, '--hide-scrollbars', '--virtual-time-budget=10000', `--screenshot=${file}`, fixtureUrl(p.url, name, theme, 'off')]);
+        const code = await run(['--headless=new', '--use-mock-keychain', '--disable-gpu', `--user-data-dir=${profile}`, `--window-size=${w},${h}`, '--hide-scrollbars', '--virtual-time-budget=10000', `--screenshot=${file}`, fixtureUrl(p.url, name, theme, 'off')]);
         rmSync(profile, { recursive: true, force: true });
         process.stdout.write(`${code === 0 && existsSync(file) ? '✓' : '✕'} ${path.basename(file)}\n`);
       }

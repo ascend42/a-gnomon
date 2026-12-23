@@ -19,7 +19,7 @@ import { RpcRefusal } from '../src/kernel/socket/rpc.js';
 import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
 import { repoArg, runStrictnessCommand, STRICTNESS_EXIT_OK, STRICTNESS_EXIT_USAGE } from '../src/cli/strictness-cli.js';
-import { ASK_GUI, errOf, HUMAN, KP } from './run-mode-helpers.js';
+import { ASK_GUI, errOf, gate, HUMAN, KP, settle } from './run-mode-helpers.js';
 
 const GUI = { connId: 'conn:gui', principal: HUMAN, principalClass: 'human', surface: 'browser', credential: 'gui' } as const;
 const REPO = 'sha256:' + 'a'.repeat(64);
@@ -28,11 +28,14 @@ function rig() {
   const rows: Array<{ kind: string; payload: Record<string, unknown> }> = [];
   const book = new StrictnessBook({ principal: KP, isKernelKey: (k) => k === 'kernel-key' });
   const modeBook = new RunModeBook({ principal: KP, isKernelKey: (k) => k === 'kernel-key' });
-  const log = async (kind: string, payload: Record<string, unknown>): Promise<void> => {
+  const hold: { fn?: (kind: string, payload: any) => Promise<void> | void; book?: () => void } = {};
+  const log = async (kind: string, payload: Record<string, unknown>): Promise<number> => {
+    await hold.fn?.(kind, payload);
     rows.push({ kind, payload });
     const r = { seq: rows.length, kind, principal: KP, keyId: 'kernel-key', payload: structuredClone(payload) };
     book.fold(r);
     modeBook.fold(r);
+    return rows.length;
   };
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const ring = new KeyRing();
@@ -50,8 +53,8 @@ function rig() {
   const brakes: Array<{ repo: string; to: string; via: string }> = [];
   const control = new StrictnessControl({
     broker,
-    book: () => book,
-    logRequest: (payload, ids) => log('request.strictness.set', { ...payload, connId: ids.connId }),
+    book: () => (hold.book?.(), book),
+    logRequest: (payload, ids) => log('request.strictness.set', { ...payload, connId: ids.connId }).then(() => undefined),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     onTighten: (repo, to) => void brakes.push({ repo, to, via: 'level' }),
   });
@@ -60,7 +63,7 @@ function rig() {
     book: () => modeBook,
     sessions: { scope: () => null, live: () => [] },
     level: (r) => control.level(r),
-    logRequest: (payload, ids) => log('request.mode.set', { ...payload, connId: ids.connId }),
+    logRequest: (payload, ids) => log('request.mode.set', { ...payload, connId: ids.connId }).then(() => undefined),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     userHome: '/nonexistent-home-for-tests',
     onRepoTighten: (repo, to) => void brakes.push({ repo, to, via: 'mode' }),
@@ -68,8 +71,84 @@ function rig() {
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', decisionMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
   const approve = (cardId: string, decision: string) => broker.approve(GUI as never, { cardId, decision, decisionSig: sig(cardId, decision) });
   const kinds = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.payload);
-  return { rows, book, broker, control, modes, approve, kinds, gate, prompts, brakes };
+  return { rows, book, broker, control, modes, approve, kinds, gate, prompts, brakes, hold };
 }
+
+describe('T-2026-12-23-003 I: a raise reaches a loosening that is being decided', () => {
+  const held = async (hold: string) => {
+    const r = rig();
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L2' });
+    const { cardId } = (await r.control.request(ASK_GUI, { repo: REPO, to: 'L1' })) as { cardId: string };
+    const g = gate();
+    const seen = gate();
+    r.hold.fn = (k) => (k === hold ? (seen.open(), g.p) : undefined);
+    return { r, cardId, open: g.open, seen: seen.p };
+  };
+
+  it('the lowering being written when the raise comes is raised over', async () => {
+    const { r, cardId, open, seen } = await held('approval.strictness.lowered');
+    const allow = r.approve(cardId, 'allow');
+    await seen;
+    const raise = r.control.request(ASK_GUI, { repo: REPO, to: 'L3' });
+    await settle();
+    open();
+    await allow;
+    expect(await raise).toMatchObject({ applied: true });
+    expect(r.control.level(REPO)).toBe('L3');
+  });
+
+  it('one allowed behind the raise is refused, writes no row and does not stay open', async () => {
+    const { r, cardId, open, seen } = await held('approval.decide');
+    const refused = errOf(r.approve(cardId, 'allow'));
+    await seen;
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L3' });
+    open();
+    await refused;
+    expect(r.kinds('approval.strictness.lowered')).toEqual([]);
+    expect(r.broker.card(cardId)!.state).toBe('expired');
+    expect(r.control.level(REPO)).toBe('L3');
+  });
+
+  it('a card from before a raise is refused even when the level is back at the one it names', async () => {
+    const r = rig();
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L2' });
+    const { cardId } = (await r.control.request(ASK_GUI, { repo: REPO, to: 'L1' })) as { cardId: string };
+    r.book.fold({ seq: 90, kind: 'approval.strictness.raised', principal: KP, keyId: 'kernel-key', payload: { repo: REPO, to: 'L3' } });
+    r.book.fold({ seq: 91, kind: 'approval.strictness.lowered', principal: KP, keyId: 'kernel-key', payload: { repo: REPO, to: 'L2' } });
+    await errOf(r.approve(cardId, 'allow'));
+    expect(r.kinds('approval.strictness.lowered')).toEqual([]);
+  });
+
+  it('a book that cannot be read once the row is written still brakes the loops and withdraws the card', async () => {
+    const r = rig();
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L2' });
+    const { cardId } = (await r.control.request(ASK_GUI, { repo: REPO, to: 'L1' })) as { cardId: string };
+    r.brakes.length = 0;
+    let bad = 0;
+    r.hold.fn = (k) => {
+      if (k === 'approval.strictness.raised') r.hold.book = () => {
+        if (bad++ === 0) throw new Error('the log could not be read');
+      };
+    };
+    expect(await r.control.request(ASK_GUI, { repo: REPO, to: 'L3' })).toMatchObject({ applied: true });
+    expect(bad).toBeGreaterThan(0);
+    expect(r.brakes).toHaveLength(1);
+    expect(r.broker.card(cardId)!.state).toBe('expired');
+    expect(r.control.level(REPO)).toBe('L3');
+  });
+
+  it('a withdrawal that fails still raises, tells the sessions and brakes the loops; an older row folded late changes nothing', async () => {
+    const r = rig();
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L2' });
+    await r.control.request(ASK_GUI, { repo: REPO, to: 'L1' });
+    r.broker.expire = () => { throw new Error('expire failed'); };
+    r.brakes.length = 0;
+    expect(await r.control.request(ASK_GUI, { repo: REPO, to: 'L3' })).toMatchObject({ applied: true });
+    expect(r.brakes).toHaveLength(1);
+    r.book.fold({ seq: 1, kind: 'approval.strictness.lowered', principal: KP, keyId: 'kernel-key', payload: { repo: REPO, to: 'L0' } });
+    expect(r.control.level(REPO)).toBe('L3');
+  });
+});
 
 describe('#strictness-levels: tighten and loosen (G-STR-04, the manual subset)', () => {
   it('a repo with no row is L0; tightening applies at once with NO presence, writes the request and the raised row, and runs the brake', async () => {

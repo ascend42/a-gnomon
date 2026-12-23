@@ -91,12 +91,12 @@ export function skillSrcOf(input: unknown, staged: (plugin: string, skill: strin
 /** file.written{tool} (contracts FILE_WRITE_TOOLS): the editing tools whose results the kernel hashes. */
 export const FILE_WRITE_TOOL_SET: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
-/** The absolute path an editing tool_use names (file_path; NotebookEdit's notebook_path), else null. */
-export function editTargetOf(tool: string, input: unknown): string | null {
+/** The path an editing tool_use names, as written and of any length (file_path; NotebookEdit's notebook_path, else its file_path), or null. */
+export function editPathOf(tool: string, input: unknown): string | null {
   if (!FILE_WRITE_TOOL_SET.has(tool) || input === null || typeof input !== 'object' || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>;
   const p = tool === 'NotebookEdit' ? (o.notebook_path ?? o.file_path) : o.file_path;
-  return typeof p === 'string' && p.length > 0 && p.length <= 4096 ? p : null;
+  return typeof p === 'string' && p.length > 0 ? p : null;
 }
 
 /**
@@ -118,6 +118,18 @@ export function paradigmWriteOf(tool: string, input: unknown): { op: string; id?
 /** Paradigm write ops that steer later sessions (lore, decisions, notebook, habits): counted in the ledger's steers. */
 export function paradigmSteers(op: string): boolean {
   return /^paradigm_(lore|decision|notebook|habits?)\b/.test(op);
+}
+
+/** The Paradigm families a text for Claude may name. */
+export const PARADIGM_FAMILIES: readonly string[] = Object.freeze(['lore', 'decision', 'notebook', 'habit', 'habits', 'task']);
+
+/**
+ * The family a Paradigm write went to, for the checkpoint seed and the rewind note: the agent picks an op's own words,
+ * so only a name on the closed list is carried (`paradigm_lore.record` is `lore`), and any other op is `Paradigm`.
+ */
+export function paradigmFamily(op: string): string {
+  const family = op.replace(/^paradigm_/, '').replace(/[^a-z][^]*$/, '');
+  return PARADIGM_FAMILIES.includes(family) ? family : 'Paradigm';
 }
 
 /**

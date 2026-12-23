@@ -244,8 +244,18 @@ export interface ReviewedText {
   spans: InstructionSpan[];
 }
 
-/** sanitize() then instructionSpans() over the result. */
+/** The longest string a review shows (code points). */
+export const REVIEW_TEXT_MAX = 2_000;
+
+/** At most REVIEW_TEXT_MAX code points, a cut one ending in `…`. What is cut is not shown, not flagged and not carried. */
+export function cutReviewText(text: string): string {
+  if (text.length <= REVIEW_TEXT_MAX) return text;
+  const head = [...text.slice(0, REVIEW_TEXT_MAX * 2 + 1)];
+  return head.length <= REVIEW_TEXT_MAX ? text : `${head.slice(0, REVIEW_TEXT_MAX - 1).join('')}…`;
+}
+
+/** cutReviewText(), sanitize(), then instructionSpans() over the result (its patterns are not linear: never on longer text). */
 export function reviewText(text: string, opts: SpanOptions = {}): ReviewedText {
-  const s = sanitize(text);
+  const s = sanitize(cutReviewText(text));
   return { text: s.text, stripped: s.stripped, spans: instructionSpans(s.text, opts) };
 }

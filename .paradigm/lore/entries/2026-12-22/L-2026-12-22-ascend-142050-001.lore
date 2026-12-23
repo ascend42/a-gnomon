@@ -1,0 +1,44 @@
+id: L-2026-12-22-ascend-142050-001
+type: incident
+timestamp: '2026-12-22T14:20:50.082Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: Ship gate E failed on real Claude; defect A (Claude's permission mirror wider than the kernel deny) fixed
+summary: 'Ship gate E of the linked-sessions arc was run with real Claude on 94ed6710 and failed, exposing three kernel defects. A: Claude Code refused every Write and Edit by itself, because the generated policy carried bare directory rules such as Edit(//<root>), which Claude reads as everything inside the directory (on main since 1b2f875c, 2026-10-23). B: a path the room cannot name skips a human-enforced lease. C: agent text can start its own line on an approval card. Aegis analysed all three (50619a00). The founder ruled that all are fixed on feat/linked-sessions, that a control-character path is carded under auto-edits, and that gate E must cover everything on Aegis''s list. Defect A was fixed in 8271b827, with a new match kind `entry`, an exhaustive claudeRules switch, a spawn guard, a git-dir gate class, a runtime tripwire and a real-Claude reach probe. Aegis approved it. B and C were still open when this entry was written. The installed kernel 8.2.6 still has defect A until a build from this branch is installed.'
+symbols_touched:
+  - '#manifest-loader'
+  - '#supervisor'
+  - '#session-profile'
+  - '#approval-broker'
+  - '#repo-room'
+learnings:
+  - Claude Code reads a bare permission path that is a directory as everything inside it. The Claude mirror must never be wider than the kernel deny it mirrors; a match kind with no exact Claude form emits no rule.
+  - 'The refusal was silent: the kernel recorded no anomaly while Claude refused every write by itself. The production policy needs a real-Claude reach probe on every Claude pin change.'
+  - A real model can alter hostile test input itself, so hostile-byte cases need a deterministic scripted driver beside the real-Claude run.
+verification:
+  status: partial
+  details:
+    gate_e: failed on 94ed6710; not rerun yet
+    defect_a: reach probe passed on Claude Code 2.1.354; targeted kernel files 495 passed; typecheck clean
+    ci: 'PR #8 green on 8271b827; Windows native job skipped'
+    known_failure: auto-work-session G-AWK-09 fails locally, also on fc6e082d before this change
+tags:
+  - gnomon
+  - linked-sessions
+  - security
+  - ship-gate
+  - aegis
+linked_lore:
+  - L-2026-12-21-ascend-164607-001
+linked_tasks:
+  - T-2026-12-21-002
+linked_commits:
+  - ffa5d872
+  - 50619a00
+  - 8271b827
+git_context:
+  ref: 8271b82730e16d148703c86ffd9c815be923baca
+  branch: feat/linked-sessions
+  dirty: true

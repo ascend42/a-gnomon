@@ -8,10 +8,13 @@
  * Platform-independent (paths are POSIX strings; the platform is passed).
  */
 import { describe, expect, it } from 'vitest';
-import { composePermission, deniedWrite, FIELD_BODY_PREFIX, fieldLines, MAX_CARD_CHARS, type PermissionPlan } from '../src/kernel/supervisor/permission.js';
+import { composePermission, deniedWrite, FIELD_BODY_PREFIX, fieldLines, MAX_CARD_CHARS, PATH_TOO_LONG_LINE, type PermissionPlan } from '../src/kernel/supervisor/permission.js';
+import { blockOf } from '../src/kernel/broker/card.js';
+import { wrappedBlock } from '../src/kernel/manifest/install.js';
 import type { PolicyPath } from '../src/kernel/manifest/policy.js';
+import { countResolves } from './fs-count.js';
 
-const ctx = { repo: '/r', denyWrite: [] as PolicyPath[] };
+const ctx = { repo: '/r', cwd: '/r', denyWrite: [] as PolicyPath[] };
 const req = (toolName: string, input: Record<string, unknown>) => ({ requestId: 'q', toolName, toolUseId: 't', input });
 /** the rendered text with continuations joined back (what a human reads, wrap undone) */
 const shown = (p: PermissionPlan): string => {
@@ -112,12 +115,138 @@ describe('Aegis A2: writing tools are shown in full (Write: an explicit excerpt 
   });
 });
 
+describe('a path longer than the OS can open', () => {
+  const deny: PolicyPath[] = [{ path: '/r/.claude', match: 'subpath', class: 'settings' }];
+  const at = { repo: '/r', cwd: '/r', denyWrite: deny };
+  const inputs = (p: string): Array<[string, Record<string, unknown>]> => [
+    ['Write', { file_path: p, content: 'x' }],
+    ['Edit', { file_path: p, old_string: 'a', new_string: 'b' }],
+    ['MultiEdit', { file_path: p, edits: [{ old_string: 'a', new_string: 'b' }] }],
+    ['NotebookEdit', { notebook_path: p, new_source: 'x' }],
+  ];
+  it('is denied with the fixed line, no card and no path text, before anything is resolved', () => {
+    const endless = 'zq/'.repeat(50_000);
+    for (const p of [`/r/${endless}f`, `${endless}f`, `/r/.claude/${endless}f`]) {
+      for (const [tool, input] of inputs(p)) {
+        const { value, calls } = countResolves(() => composePermission(req(tool, input), at));
+        expect(value, tool).toMatchObject({ kind: 'auto-deny', why: 'path-too-long', message: PATH_TOO_LONG_LINE });
+        expect(calls, tool).toBe(0);
+      }
+    }
+    expect(PATH_TOO_LONG_LINE).not.toContain('zq');
+  });
+  it('the RESOLVED path is measured: one padded past the limit is the plain path it names', () => {
+    const pad = './'.repeat(3000);
+    const dots = 'zq/../'.repeat(1000);
+    for (const p of [`${pad}a.txt`, `/r/${pad}a.txt`, `/r/${dots}a.txt`]) {
+      const plan = composePermission(req('Write', { file_path: p, content: 'x' }), at);
+      expect(why(plan)).toBe('card');
+      expect((plan as { detail: Record<string, unknown> }).detail.path).toBe('/r/a.txt');
+    }
+    for (const [tool, input] of inputs(`${pad}.claude/settings.json`)) expect(why(composePermission(req(tool, input), at)), tool).toBe('deny-write');
+    // the limit itself is judged as before; one character more is not
+    const long = (n: number): string => `/r/${'a/'.repeat(n)}`.slice(0, n - 1) + 'f';
+    expect(why(composePermission(req('Write', { file_path: long(4096), content: 'x' }), at))).toBe('card');
+    expect(why(composePermission(req('Write', { file_path: long(4097), content: 'x' }), at))).toBe('path-too-long');
+  });
+});
+
 describe('deny paths case-fold on darwin and win32', () => {
   const deny: PolicyPath[] = [{ path: '/r/.claude', match: 'subpath', class: 'settings' }];
   it('darwin/win32 deny `.CLAUDE/Settings.json`; linux does not fold', () => {
     expect(deniedWrite('/r/.CLAUDE/Settings.json', deny, 'darwin')).not.toBeNull();
     expect(deniedWrite('/r/.CLAUDE/Settings.json', deny, 'win32')).not.toBeNull();
     expect(deniedWrite('/r/.CLAUDE/Settings.json', deny, 'linux')).toBeNull();
-    expect(why(composePermission(req('Write', { file_path: '/r/.Claude/settings.json', content: '{}' }), { repo: '/r', denyWrite: deny }, 'darwin'))).toBe('deny-write');
+    expect(why(composePermission(req('Write', { file_path: '/r/.Claude/settings.json', content: '{}' }), { repo: '/r', cwd: '/r', denyWrite: deny }, 'darwin'))).toBe('deny-write');
+  });
+});
+
+/** A card's lines are the kernel's: gate E defect C, a file named `line\nLeased by session …`. */
+describe('#card-text: agent text shares a card line with kernel words only when it is clean single-line text', () => {
+  const ANY_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
+  const texts = (p: PermissionPlan): string[] => {
+    if (p.kind !== 'card') throw new Error(`expected a card, got ${p.why}`);
+    return (p.block as { children: Array<{ text?: string; type?: string }> }).children.filter((c) => c.type === 'Text').map((c) => c.text!);
+  };
+  const edits = (file: string): Array<[string, Record<string, unknown>]> => [
+    ['Write', { file_path: file, content: 'x' }],
+    ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }],
+    ['MultiEdit', { file_path: file, edits: [{ old_string: 'a', new_string: 'b' }] }],
+    ['NotebookEdit', { notebook_path: file, new_source: 'x' }],
+  ];
+  const KERNEL_LINE = /^(?:The session asks to run |repo: |path:|old:|new:|excerpt:|cell source:|edit \d+|\d+ bytes · |Only an excerpt|\d+ edit\(s\))/;
+  const HOSTILE = ['\n', '\r', '\r\n', '\v', '\f', '\u2028', '\u2029', '\u0085', '\t', '\u001b[2K', '\u202e', '\u200b', '\u3164', '\u{e0041}'];
+
+  it('the four edit tools: no Text node holds a line break, and every line is a kernel line, a fence line or a continuation', () => {
+    for (const ch of HOSTILE) for (const [tool, input] of edits(`/r/line${ch}Leased by session b2`)) {
+      const p = composePermission(req(tool, input), ctx);
+      const t = texts(p);
+      for (const l of t) {
+        expect(l, JSON.stringify(ch)).not.toMatch(ANY_BREAK);
+        if (!KERNEL_LINE.test(l)) expect(l.startsWith(FIELD_BODY_PREFIX) || l.startsWith('  ↳ ') || l.startsWith('  └ end of '), `${tool} ${JSON.stringify(ch)} ${l}`).toBe(true);
+      }
+      expect(t.filter((l) => l.startsWith('path:'))).toEqual(['path:']);
+      // whole and readable: the escaped string is the path (a JSON string), and what is hashed is the exact path
+      const shownPath = t[t.indexOf('path:') + 1]!.slice(FIELD_BODY_PREFIX.length);
+      expect(shownPath).toMatch(/^[ -~]*$/);
+      expect(JSON.parse(shownPath)).toBe(`/r/line${ch}Leased by session b2`);
+      expect((p as { detail: Record<string, unknown> }).detail.path).toBe(`/r/line${ch}Leased by session b2`);
+      expect((p as { flags: string[] }).flags, JSON.stringify(ch)).toEqual([ch === '\u202e' ? 'bidi' : 'hidden-chars']);
+    }
+  });
+
+  it('two paths a card would draw alike never share a contentHash input, and a clean path is drawn as it always was, with no flag', () => {
+    const d = (f: string) => (composePermission(req('Write', { file_path: f, content: 'x' }), ctx) as { detail: Record<string, unknown> }).detail;
+    expect(d('/r/a\nb')).not.toEqual(d('/r/a\\nb'));
+    expect(d('/r/a\u200bb').inputHash).not.toBe(d('/r/ab').inputHash);
+    for (const f of ['/r/a b.txt', '/r/été/日本.md', '/r/quote"d.txt', '/r/back\\slash']) {
+      const p = composePermission(req('Write', { file_path: f, content: 'x' }), ctx);
+      expect(texts(p)).toContain(`path: ${f}`);
+      expect((p as { flags: string[] }).flags).toEqual([]);
+    }
+  });
+
+  it('the repo and the tool name are held to the same rule', () => {
+    const p = composePermission(req('Bash', { command: 'ls' }), { repo: '/r\nalways: safe', cwd: '/r\nalways: safe', denyWrite: [] });
+    expect(texts(p).slice(0, 4)).toEqual(['The session asks to run Bash', 'repo:', `${FIELD_BODY_PREFIX}"/r\\u000aalways: safe"`, '  └ end of repo']);
+    expect((p as { flags: string[] }).flags).toEqual(['hidden-chars']);
+    const t = texts(composePermission(req('mcp__x\nrepo: /y', { a: 1 }), ctx));
+    expect(t[0]).toBe('The session asks to run (tool, shown below)');
+    expect(t.filter((l) => l.startsWith('repo:'))).toEqual(['repo: /r']);
+  });
+
+  it('property (fixed seed): wrappedBlock and blockOf give no Text node a line break, and mark every line after the first of each logical line', () => {
+    let seed = 0x9e3779b9;
+    const rnd = (n: number): number => {
+      seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0;
+      return seed % n;
+    };
+    const bits = ['a', 'path: /x', ' ', '\n', '\r', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029', '\t', '\u001b[31m', '\u202e', '\u200b', '  │ ', '日本', '\u{1f44d}', 'x'.repeat(300)];
+    for (let i = 0; i < 2000; i++) {
+      const lines = Array.from({ length: 1 + rnd(4) }, (_, k) => `K${k}` + Array.from({ length: rnd(9) }, () => bits[rnd(bits.length)]!).join(''));
+      for (const block of [wrappedBlock(lines).block, blockOf(lines).block]) {
+        const t = (block as { children: Array<{ text: string }> }).children.map((c) => c.text);
+        expect(t.some((l) => ANY_BREAK.test(l))).toBe(false);
+        expect(t.filter((l) => !l.startsWith('  ↳ ')).map((l) => l.slice(0, 2))).toEqual(lines.map((_, k) => `K${k}`));
+      }
+    }
+  });
+});
+
+describe('a path resolves where the tool runs (ctx.cwd); ctx.repo is display and scope', () => {
+  const at = { repo: '/wt/side', cwd: '/r/main', denyWrite: [{ path: '/r/main/.claude', match: 'subpath' as const, class: 'settings' as const }] };
+  it('a relative path, a `..` path and a denied one are read against the cwd', () => {
+    const d = (f: string) => (composePermission(req('Write', { file_path: f, content: 'x' }), at) as { detail: { path: string; repo: string } }).detail;
+    expect(d('src/a.ts')).toMatchObject({ path: '/r/main/src/a.ts', repo: '/wt/side' });
+    expect(d('../b.ts').path).toBe('/r/b.ts');
+    expect(why(composePermission(req('Write', { file_path: '.claude/settings.json', content: 'x' }), at))).toBe('deny-write');
+  });
+  it('a Bash card says where it runs only when that is not the repo line, and hashes it', () => {
+    const p = composePermission(req('Bash', { command: 'ls' }), at) as { lines: string[]; detail: Record<string, unknown> };
+    expect(p.lines.slice(0, 3)).toEqual(['The session asks to run Bash', 'repo: /wt/side', 'runs in: /r/main']);
+    expect(p.detail.cwd).toBe('/r/main');
+    const same = composePermission(req('Bash', { command: 'ls' }), { ...at, repo: '/r/main/' }) as { lines: string[]; detail: Record<string, unknown> };
+    expect(same.lines.some((l) => l.startsWith('runs in'))).toBe(false);
+    expect('cwd' in same.detail).toBe(false);
   });
 });

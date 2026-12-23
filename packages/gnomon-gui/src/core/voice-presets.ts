@@ -11,7 +11,7 @@
  * Voice may narrow the mode, never widen it: a preset only changes what the GUI does with the draft and the send
  * ceiling it asks for when attaching; the kernel's ceilings (presence for ambient and pieces) still apply.
  */
-import { canonicalSendWord, LIABILITY_SEND_POLICIES, VOICE_LIABILITY_ACK_TEXT, VOICE_PRESETS, type SendPolicy, type SendWord, type VoicePreset } from '@a-company/gnomon-contracts';
+import { canonicalSendWord, LIABILITY_SEND_POLICIES, VOICE_LIABILITY_ACK_HASH, VOICE_LIABILITY_ACK_TEXT, VOICE_PRESETS, type SendPolicy, type SendWord, type VoicePreset } from '@a-company/gnomon-contracts';
 
 export const PRESET_KEY = 'gnomon.voice.preset';
 /** TD-2026-10-21-514: how ambient presets listen: always on ('open') or toggled by the mic key ('toggle'), per machine */
@@ -49,7 +49,29 @@ export function attachSend(p: VoicePreset): 'word' | 'pieces' | null {
   return s === 'word' || s === 'pieces' ? s : null;
 }
 
-/** The liability acknowledgement, recorded once per user (principal) on this machine. */
+/**
+ * The liability acknowledgement the KERNEL holds (spec §11.3, a consent record, never a preference): the human's
+ * explicit gesture sends `request.voice.liability.ack{textHash}` and the kernel reports it back as
+ * `status.voice.liabilityAck{at}` for the current text. It says the text was acknowledged; it is NOT presence and
+ * unlocks nothing by itself (the kernel checks its own row at attach).
+ */
+export const LIABILITY_ACK_REQUEST = 'request.voice.liability.ack' as const;
+export function liabilityAckRequest(): { kind: typeof LIABILITY_ACK_REQUEST; payload: { textHash: string } } {
+  return { kind: LIABILITY_ACK_REQUEST, payload: { textHash: VOICE_LIABILITY_ACK_HASH } };
+}
+/** status.voice.liabilityAck{at} → when this human acknowledged the current text, or null. */
+export function liabilityAckOf(status: unknown): { at: string | null } | null {
+  const v = (status as { voice?: { liabilityAck?: unknown } } | null | undefined)?.voice?.liabilityAck;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const at = (v as { at?: unknown }).at;
+  return { at: typeof at === 'string' && !Number.isNaN(new Date(at).getTime()) ? at : null };
+}
+
+/**
+ * OLDER KERNELS ONLY (no hello feature `prefs`): the acknowledgement recorded once per user (principal) in this
+ * browser. A kernel with the feature holds the row instead and these are not used (nothing is migrated: an
+ * acknowledgement is a consent record, the human acknowledges again once).
+ */
 export const acked = (st: StorageLike, principal: string | null): boolean => !!principal && st.getItem(ACK_KEY_PREFIX + principal) === ACK_TEXT;
 /** Luna #3: when the acknowledgement was recorded (ISO), stored beside it; null when not acked or recorded before the date was kept. */
 export const ACK_AT_SUFFIX = '.at';

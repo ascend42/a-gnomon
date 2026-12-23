@@ -190,6 +190,12 @@ export const STATUS_RESERVED_FIELDS = deepFreeze({
   // host|server|class, via}], cards, written, steers, choice, rewind} (event.ts validateSessionOutside); the full ledger
   // is request.session.outside{hsid}
   'sessions.outside': { reserved: '8.2.4:approvals', section: '§3.4.5' },
+  // 8.3:linked-sessions (#repo-room): status.rooms = [{repoId, label, participants, hidden:{n}, leases}], the human
+  // class only (room.ts validateStatusRooms); absent on a kernel without the hello feature `rooms`
+  rooms: { reserved: '8.3:linked-sessions', section: '§3.10' },
+  // 8.3:linked-sessions: status.voice.liabilityAck = {at}, the time of this human's voice.liability.ack row for the
+  // current acknowledgement text (absent: not acknowledged)
+  'voice.liabilityAck': { reserved: '8.3:linked-sessions', section: '§11.3' },
 });
 
 /** The client-callable surface: 12 kernel verbs + 3 human-device verbs + 2 relays (§5, P8-D98). */
@@ -199,8 +205,10 @@ export const CLIENT_METHODS = Object.freeze([...VERB_NAMES, ...HUMAN_DEVICE_VERB
  * hello feature names reserved by P8-D98 (§2.4 rule 11, §5): per-client gates negotiated in the signed hello.
  * The kernel advertises none of them until it builds them (socket/auth.ts SERVER_FEATURES stays []); a client
  * that needs one and does not get it refuses the dependent operation, never degrades it.
+ * 8.3:linked-sessions: `rooms` (#repo-room: status.rooms, the room rows and the lease asks; a kernel without it gets
+ * location groups and no room key) and `prefs` (#config-prefs: the auth result's prefs and request.config.prefs).
  */
-export const RESERVED_HELLO_FEATURES = Object.freeze(['journal.cursor', 'session.resume'] as const);
+export const RESERVED_HELLO_FEATURES = Object.freeze(['journal.cursor', 'session.resume', 'rooms', 'prefs'] as const);
 
 /** The `log.read` cursor (§5, TD-2026-10-19-648 item 8): a seq is only meaningful inside one log. */
 export interface LogReadCursor {

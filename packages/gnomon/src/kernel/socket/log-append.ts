@@ -69,6 +69,9 @@ export const HUMAN_REQUEST_KINDS: readonly string[] = Object.freeze([
   'request.offer.mute',
   'request.session.rename',
   'request.session.hide', // 8.2:session-hide: served by #session-names before this gate, like the rename
+  // 8.3:linked-sessions (#repo-room, spec §3.10): served by the room's requests before this gate, like the rename
+  'request.lease.release',
+  'request.lease.enforce',
   // #loops-gate: with loops off, dispatch refuses these before this gate (loops-disabled); a direct append reaches nothing either way
   // ── 8.0:loops (gnomon-loops.md §5 "Human ops"): the human's loop asks; refused here until a first-party route
   // serves them (build steps 3 and 5); pause{all:true} is the kill switch ──

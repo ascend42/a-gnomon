@@ -48,7 +48,11 @@ components:
       against a different node/kernel … Rebuild the app" (covers brew upgrade
       node). local.signed.json is not a node source (Aegis C2). Stderr to
       ~/Library/Logs/Gnomon/kernel.log (0600), reads gnomon-wrapper-channel:v1
-      (src/contract.rs; LaunchGrant Debug redacts token and key), and on a grant
+      (src/contract.rs; LaunchGrant Debug redacts token and key; the optional
+      launch look hint `look` is the enum Look{Day, Night}: absent is fine,
+      a present value that is not the string day or night refuses the line,
+      and url() appends the static &look=day | &look=night after k, never the
+      received string; spec §11.2 rule 2, G-PRF-05), and on a grant
       runs the native preflight (src/loopback.rs): channel bundleHash == the pin
       compiled from gui-bundle.ts (src/bundle.rs), its own WebSocket hello with
       surface wrapper verified natively (src/verify.rs: ed25519-dalek strict,

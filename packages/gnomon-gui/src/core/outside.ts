@@ -18,7 +18,7 @@
  * request.session.outside{hsid} (the full ledger). Display only: nothing here is a capability; the kernel decides.
  * Never amber: outside text raises protection. GUI copy says "outside text", never "taint". Every time is LOCAL.
  */
-import { taintConsequence, type RunMode } from '@a-company/gnomon-contracts';
+import { paradigmCounts, REWIND_SINCE_SHOWN, taintConsequence, type RunMode } from '@a-company/gnomon-contracts';
 import { localHm } from './clock.js';
 
 /* ── §0 the shared words ───────────────────────────────────────────────────────────────────────────────────────── */
@@ -347,19 +347,13 @@ export function pathsCut(paths: readonly string[]): string {
 /** Luna §4b steers: `CLAUDE.md · .purpose (2) · 1 lore entry · 1 decision · MEMORY.md`. */
 export function steersWords(steers: ReadonlyArray<{ kind: string; ref: string }>): string {
   const files = new Map<string, number>();
-  const ids = new Map<string, number>();
   for (const s of steers) {
-    if (s.kind === 'paradigm') {
-      const k = /^L-/.test(s.ref) ? 'lore entry' : /^TD-/.test(s.ref) ? 'decision' : /^T-/.test(s.ref) ? 'task' : 'Paradigm entry';
-      ids.set(k, (ids.get(k) ?? 0) + 1);
-    } else {
-      const base = s.ref.split('/').pop() ?? s.ref;
-      files.set(base, (files.get(base) ?? 0) + 1);
-    }
+    if (s.kind === 'paradigm') continue;
+    const base = s.ref.split('/').pop() ?? s.ref;
+    files.set(base, (files.get(base) ?? 0) + 1);
   }
   const out = [...files].map(([f, n]) => (n > 1 ? `${f} (${n})` : f));
-  for (const [k, n] of ids) out.push(n === 1 ? `1 ${k}` : `${n} ${k === 'lore entry' ? 'lore entries' : `${k}s`}`);
-  return out.join(' · ');
+  return [...out, ...paradigmCounts(steers.filter((s) => s.kind === 'paradigm').map((s) => ({ id: s.ref })))].join(' · ');
 }
 
 /** cards by kind, in Luna's order and words (`reads`, `checks`, `Always`, `tools`). */
@@ -798,7 +792,8 @@ const line = (label: string, parts: SincePart[]): SinceLine => {
 /**
  * A kernel rewind.since row as the divider and the since note's lines (Luna 824 §7a: a `dl`; a line with nothing to
  * say is left out). Each flagged item (its ReviewedText has spans) is its own part with its reasons, for the corner-tick
- * mark; a Paradigm id is counted, so a flagged one marks the Paradigm words.
+ * mark. The kernel's note to Claude shows the same items (REWIND_SINCE_SHOWN) and counts Paradigm writes in the same
+ * words (paradigmCounts); a row from before that can hold a flagged Paradigm id, which marks the Paradigm words.
  */
 export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: string }): { fromHsid: string; anchor: string | null; anchorAt: string | null; divider: string; head: string; lines: SinceLine[]; flagged: number; tail: string } | null {
   if (r.kind !== 'rewind.since' || (r.principal !== undefined && !/^p:[0-9a-z]{8}\/kernel$/.test(r.principal)) || !isObj(r.payload)) return null;
@@ -810,15 +805,15 @@ export function sinceNoteOf(r: { kind: string; payload?: unknown; principal?: st
   const arr = (k: string): Record<string, unknown>[] => (Array.isArray(n[k]) ? (n[k] as unknown[]).filter(isObj) : []);
   const lines: SinceLine[] = [];
   const files = arr('files').map((f) => [part(txt(f.path), whyOf(f.path)), part(typeof f.added === 'number' ? ` +${f.added} −${nat(f.removed)}` : f.untracked ? ' new file' : '')]);
-  if (files.length) lines.push(line('files', [...joinParts(files, 3, ', ', nat(n.filesMore), ' and '), part(' · not undone')]));
+  if (files.length) lines.push(line('files', [...joinParts(files, REWIND_SINCE_SHOWN.files, ', ', nat(n.filesMore), ' and '), part(' · not undone')]));
   const commits = arr('commits').map((c) => [part(`${txt(c.sha)} `), part(txt(c.subject), whyOf(c.subject))]);
-  if (commits.length) lines.push(line('commits', joinParts(commits, 3, ' · ', nat(n.commitsMore))));
+  if (commits.length) lines.push(line('commits', joinParts(commits, REWIND_SINCE_SHOWN.commits, ' · ', nat(n.commitsMore))));
   const cmds = arr('commands').map((c) => [part(txt(c.text), whyOf(c.text))]);
-  if (cmds.length) lines.push(line('commands', joinParts(cmds, 2, ' · ', nat(n.commandsMore))));
-  const par = arr('paradigm').map((x) => ({ id: txt(x.id), why: whyOf(x.id) })).filter((x) => x.id);
+  if (cmds.length) lines.push(line('commands', joinParts(cmds, REWIND_SINCE_SHOWN.commands, ' · ', nat(n.commandsMore))));
+  const par = arr('paradigm').map((x) => ({ op: txt(x.op), id: txt(x.id), why: whyOf(x.id) }));
   if (par.length) {
     const why = [...new Set(par.map((x) => x.why).filter((x): x is string => !!x))].join(', ');
-    lines.push(line('Paradigm', [part(steersWords(par.map((x) => ({ kind: 'paradigm', ref: x.id }))), why || undefined), part(more(n.paradigmMore))]));
+    lines.push(line('Paradigm', [part(paradigmCounts(par).join(' · '), why || undefined), part(more(n.paradigmMore))]));
   }
   if (nat(n.cards)) lines.push(line('cards', [part(`${nat(n.cards)} decided`)]));
   const flagged = nat(p.flagged);

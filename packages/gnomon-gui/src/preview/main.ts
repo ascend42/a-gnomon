@@ -287,6 +287,11 @@ async function boot(): Promise<void> {
   const k = kernel as FakeKernel;
   await k.followed;
   await frames(2);
+  if (fx.after) {
+    for (let i = 0; i < 200 && !document.querySelector('#session-list .grp'); i++) await frames(1);
+    for (const r of fx.after) k.append(r.kind, r.payload, undefined, { at: r.at });
+    await frames(2);
+  }
   if (fx.focus) (document.querySelector(`#session-list [data-hsid="${fx.focus}"]`) as HTMLElement | null)?.click();
   // S3: ?fan=1 shows the stack pile fanned (what :hover / :focus-within does), for the screenshot
   if (new URLSearchParams(location.search).get('fan') === '1') document.getElementById('stack')?.classList.add('fan');

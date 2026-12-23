@@ -7,6 +7,11 @@
  * and ui/app.ts (localStorage).
  *
  * Fragment: `#launch=<token>&k=<base64url spki>`; both values are base64url.
+ * The kernel may add `&look=day|night` right after `k` (spec §11.2 rule 2,
+ * G-PRF-05): an unverified display hint for the first frame, which
+ * static/boot.js reads. It is never stored and app.ts does not use it: the
+ * `auth` result's preferences replace it. Any other `look` is not a fragment
+ * the kernel built.
  * Pin: the kernel public key is the ONLY thing the page ever stores
  * (`localStorage[PIN_KEY]`, public material). The fragment key arrived over
  * the kernel's own authenticated channel (`gnomon open` on the unix socket),
@@ -32,7 +37,12 @@ export interface LaunchFragment {
   kernelPublicKey: string;
   /** #bare-entry: the raw base64url folder hint, when present (decode with cwdHintOf). */
   cwd?: string;
+  /** The kernel's first-frame look hint, when present. boot.js used it already; nothing else reads it. */
+  look?: LaunchLook;
 }
+
+/** The closed look hint of a launch fragment. */
+export type LaunchLook = 'day' | 'night';
 
 /** The largest folder hint carried (UTF-8 bytes; the CLI's HINT_MAX_BYTES) and its base64url length. */
 export const CWD_HINT_MAX_BYTES = 1024;
@@ -50,6 +60,15 @@ export const CWD_DISPLAY_CAP = 240;
 const SAFE_CP = /^[\p{L}\p{N}\p{P}\p{S} ]$/u;
 const HIDDEN_CP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\ufffd\\]/u;
 const escapes = (c: string): boolean => !SAFE_CP.test(c) || HIDDEN_CP.test(c);
+
+/**
+ * A path, or one part of one, for display by the rule above: NFC, each code point the rule escapes shown as \\u{hex},
+ * cut to the display cap. For textContent only; never a value sent to the kernel.
+ */
+export function displayPath(p: string): string {
+  const q = [...p.normalize('NFC')];
+  return q.slice(0, CWD_DISPLAY_CAP).map((c) => (c === '\\' ? '\\\\' : escapes(c) ? `\\u{${c.codePointAt(0)!.toString(16)}}` : c)).join('') + (q.length > CWD_DISPLAY_CAP ? '…' : '');
+}
 
 export interface CwdHint {
   /** The path for display: escaped and capped, for textContent only. */
@@ -125,12 +144,25 @@ export function parseLaunchFragment(hash: string): LaunchFragment | null {
   const launchToken = params.get('launch');
   const kernelPublicKey = params.get('k');
   const cwd = params.get('cwd');
-  if (!launchToken || !kernelPublicKey || params.size !== (cwd === undefined ? 2 : 3)) return null;
+  const lookRaw = params.get('look');
+  if (!launchToken || !kernelPublicKey || params.size !== 2 + (cwd === undefined ? 0 : 1) + (lookRaw === undefined ? 0 : 1)) return null;
   if (!B64URL.test(launchToken) || !B64URL.test(kernelPublicKey)) return null;
   if (launchToken.length > 128 || kernelPublicKey.length > 256) return null;
+  // the look is the KERNEL's, like the token and the key: one of two values, in the kernel's place (the third key,
+  // before any `cwd`). Anything else is not a fragment the kernel built, so the launch is refused, not the hint.
+  let look: LaunchLook | undefined;
+  if (lookRaw !== undefined) {
+    const order = [...params.keys()];
+    // exactly the kernel's order, as boot.js's anchored regex requires: launch, k, look (Aegis look-hint review)
+    if (order[0] !== 'launch' || order[1] !== 'k' || order[2] !== 'look') return null;
+    if (lookRaw === 'day') look = 'day';
+    else if (lookRaw === 'night') look = 'night';
+    else return null;
+  }
+  const hinted = look === undefined ? {} : { look };
   // a malformed hint drops the hint, never the launch: the token and key are the kernel's, the hint is a terminal's claim
-  if (cwd !== undefined && cwdHintOf(cwd) !== null) return { launchToken, kernelPublicKey, cwd };
-  return { launchToken, kernelPublicKey };
+  if (cwd !== undefined && cwdHintOf(cwd) !== null) return { launchToken, kernelPublicKey, ...hinted, cwd };
+  return { launchToken, kernelPublicKey, ...hinted };
 }
 
 /** #gui-setup: `#setup=<tok>&k=<spki>[&cwd=…]` from the #setup-endpoint (the token is 32 bytes base64url). */

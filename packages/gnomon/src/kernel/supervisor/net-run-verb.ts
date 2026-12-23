@@ -47,13 +47,14 @@ import type { ApprovalBroker } from '../broker/broker.js';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
 import { redactOutput, type ExecResult } from '../git/verb-exec.js';
 import type { DaemonChildren } from '../lifecycle/children.js';
+import { agentList, agentText, cardLine, cardString, fieldLines, isCleanCardText, nameFlags, type CardPart } from '../broker/card-text.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { execContained, WORK_CHECK_OUTPUT_MAX } from '../sandbox/work-check.js';
 import { GUARD_PROXY_ENV_NAMES } from '../sandbox/session-egress.js';
 import type { ProcSource, SpawnRecord } from '../../platform/darwin/spawn-sweep.js';
 import { makeSpawnMarker, sweepSpawn } from './net-guard.js';
 import { inputHash } from './permission.js';
-import { taintCardLine, type SessionTaint } from './taint.js';
+import { taintCardLine, taintNode, type SessionTaint } from './taint.js';
 import type { NetHit } from './net-class.js';
 
 export const NET_RUN_TOOL = 'gnomon_run';
@@ -122,10 +123,10 @@ export interface NetRunVerbOptions {
   /** TEST SEAM: kill a process group (default process.kill(-pgid, 'SIGKILL')) */
   killGroup?: (pgid: number) => void;
   /**
-   * Aegis 824 H7: the argv operands (relative to the session cwd) that carry live unreviewed file marks. The supervisor
-   * wires it to #file-marks; absent = no marks line.
+   * Aegis 824 H7: the files the command names (relative to its cwd) that carry live unreviewed file marks. The supervisor
+   * wires it to #file-marks; absent = no marks line. A throw reads as nothing found and not checked.
    */
-  marksFor?: (cwd: string, argv: readonly string[]) => readonly string[];
+  marksFor?: (cwd: string, command: string) => NetRunMarks;
   /** Aegis 824 M6: the sweep at each run's exit (source: the prebuilt helper; orphanKills overrides ORPHAN_KILLS_ENABLED for a test) */
   sweep?: { source: () => ProcSource | null; orphanKills?: boolean; ms?: number };
 }
@@ -133,12 +134,43 @@ export interface NetRunVerbOptions {
 /** Aegis 824 H7: refuse a run whose operands carry live marks. A founder decision is pending: OFF (the card names them). */
 export const REFUSE_RUN_ON_MARKED_OPERANDS = false;
 
-/** Aegis 824 H7: the card line naming operands written after outside text came in (exported for the test). */
-export function netRunMarksLine(marked: readonly string[]): string | null {
-  if (!marked.length) return null;
-  const shown = marked.slice(0, 8);
+/** The marked operands found, and whether any operand could not be checked (both can hold at once). */
+export interface NetRunMarks {
+  marked: readonly string[];
+  unchecked: boolean;
+}
+
+/** What the hashed detail says of the marks, so a page can tell that a card's marked nodes are all there. Always written: a card without it did not come from here. */
+export interface FileMarksDetail {
+  found: string[];
+  unchecked: boolean;
+}
+export const fileMarksDetail = (m: NetRunMarks): { fileMarks: FileMarksDetail } => ({ fileMarks: { found: [...m.marked], unchecked: m.unchecked } });
+
+/**
+ * One node of the card's marks: a line in the kernel's words, or a row of the fence that holds names. `fileMarks` is what
+ * tells it from any other line (never its words: the command can hold the same sentence).
+ */
+export type FileMarkNode = { type: 'Text'; text: string; fileMarks: 'line' | 'name' };
+
+/** Names stay in the marks line while the whole line is this long or shorter; past it they follow in one fence. */
+export const MARKS_LINE_MAX = 180;
+const NAMES_SHOWN = 8;
+
+/** Aegis 824 H7: the marks as the card's own nodes: the names of the operands found, then what was not checked. */
+export function netRunMarkNodes(marked: readonly string[], unchecked = false): FileMarkNode[] {
+  const node = (fileMarks: 'line' | 'name') => (text: string): FileMarkNode => ({ type: 'Text', text, fileMarks });
+  if (!marked.length) return unchecked ? [node('line')('Gnomon could not check whether this command runs code written after outside text came in')] : [];
+  const shown = marked.slice(0, NAMES_SHOWN);
   const more = marked.length > shown.length ? ` and ${marked.length - shown.length} more` : '';
-  return `this command may run code written after outside text came in, not yet reviewed: ${andList(shown)}${more}`;
+  const says = (names: CardPart[]): string[] => cardLine`this command may run code written after outside text came in, not yet reviewed: ${names}${more}`;
+  let [line, ...names] = says(agentList('file name', shown)) as [string, ...string[]];
+  if (Array.from(line).length > MARKS_LINE_MAX) {
+    const label = shown.length === 1 ? 'file name' : 'file names';
+    line = says([`(${shown.length === 1 ? '' : `${shown.length} `}${label}, shown below)`])[0]!;
+    names = fieldLines(label, shown.map((n) => (isCleanCardText(n) ? n : cardString(n))).join('\n'));
+  }
+  return [node('line')(line), ...(unchecked ? [node('line')('Gnomon could not check the other files this command names')] : []), ...names.map(node('name'))];
 }
 
 const real = (p: string): string => {
@@ -166,31 +198,55 @@ export function unguardedEnv(env: Readonly<Record<string, string | undefined>>):
  * Luna-register (flagged for Luna): the Run with network card. Title, the k-line, the command (every line, whole),
  * the hosts #net-class names, the hosts the session tried and was refused, then the taint line.
  */
-export function netRunCardLines(o: { command: string; relCwd: string; hit: NetHit | null; refused: readonly string[]; taint: SessionTaint | null; marked?: readonly string[] }): string[] {
-  const marks = netRunMarksLine(o.marked ?? []);
+export interface NetRunCard {
+  command: string;
+  relCwd: string;
+  hit: NetHit | null;
+  refused: readonly string[];
+  taint: SessionTaint | null;
+  marked?: readonly string[];
+  unchecked?: boolean;
+}
+/** A longer folder leaves the line for a fence, as an unclean one does: it must not push the lines under it off the card. */
+export const FOLDER_IN_LINE_MAX = 120;
+function folderLine(relCwd: string): string[] {
+  const line = (folder: CardPart): string[] => cardLine`runs outside this session's no-network sandbox · in ${folder}`;
+  if (!isCleanCardText(relCwd) || Array.from(relCwd).length <= FOLDER_IN_LINE_MAX) return line(agentText('folder', relCwd));
+  return [...line('(folder, shown below)'), ...fieldLines('folder', relCwd)];
+}
+/** The card in its parts, in order: only the marks and the taint line are nodes of their own. */
+function netRunParts(o: NetRunCard): { head: string[]; marks: FileMarkNode[]; taint: string | null } {
   const noun = o.hit ? (NET_CLASS_NOUN[o.hit.class] ?? o.hit.class) : null;
-  const reach = o.hit ? (o.hit.host ? `reaches ${o.hit.host}` : `reaches the network: ${noun}`) : "Gnomon can't tell which hosts this reaches";
-  const refused = o.refused.length ? [`this session tried ${andList(o.refused)} without network and was refused`] : [];
-  const taint = o.taint ? taintCardLine(o.taint, []) : null;
-  return [
-    'Run with network',
-    `runs outside this session's no-network sandbox · in ${o.relCwd}`,
-    ...o.command.split('\n'),
-    reach,
-    ...refused,
-    ...(marks ? [marks] : []),
-    ...(taint ? [taint] : []),
-  ];
+  const reach = o.hit ? (o.hit.host ? cardLine`reaches ${agentText('host', o.hit.host)}` : [`reaches the network: ${noun}`]) : ["Gnomon can't tell which hosts this reaches"];
+  const refused = o.refused.length ? cardLine`this session tried ${agentList('host', o.refused)} without network and was refused` : [];
+  return {
+    head: [
+      'Run with network',
+      ...folderLine(o.relCwd),
+      o.command, // one logical line: the block marks each further line of it as a continuation, so none starts a card line
+      ...reach,
+      ...refused,
+    ],
+    marks: netRunMarkNodes(o.marked ?? [], o.unchecked),
+    taint: o.taint ? taintCardLine(o.taint, []) : null,
+  };
+}
+export function netRunCardLines(o: NetRunCard): string[] {
+  const p = netRunParts(o);
+  return [...p.head, ...p.marks.map((n) => n.text), ...(p.taint ? [p.taint] : [])];
 }
 
 /** Luna W§0: a net class's noun on the card's hosts line. */
 const NET_CLASS_NOUN: Readonly<Record<string, string>> = Object.freeze({ 'gh-read': 'gh read', 'http-client': 'download', 'git-remote': 'git fetch', 'pkg-registry': 'registry' });
-const andList = (xs: readonly string[]): string => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
-/** The card's display block: the wrapped lines (never cut) plus ONE `{type:'net-run', detail}` node (as gnomon_check). */
-export function netRunBlock(lines: readonly string[], detail: Record<string, unknown>): Record<string, unknown> {
-  const wb = wrappedBlock(lines).block as { children?: unknown[] };
-  return { ...wb, children: [...(wb.children ?? []), { type: 'net-run', detail: structuredClone(detail) }] };
+/**
+ * The card's display block: the wrapped lines (never cut), each marks line and the taint line as its own marked node, set
+ * by where it stands and never found again by its words, plus ONE `{type:'net-run', detail}` node (as gnomon_check).
+ */
+export function netRunBlock(o: NetRunCard, detail: Record<string, unknown>): Record<string, unknown> {
+  const p = netRunParts(o);
+  const wb = wrappedBlock(p.head).block as { children: unknown[] };
+  return { ...wb, children: [...wb.children, ...p.marks, ...(p.taint ? [taintNode(p.taint, [])] : []), { type: 'net-run', detail: structuredClone(detail) }] };
 }
 
 /** The agent's text: a kernel line, then the output (capped, redacted), framed as outside text. */
@@ -302,17 +358,22 @@ export class NetRunVerb {
     // ^net-run-gate: ALWAYS a card (F3): no auto pass, no Always, hand-only, cached presence
     const b = this.#o.broker;
     if (!b || typeof b.decisionOf !== 'function') return this.#refuse(s, h, "Not run: Gnomon couldn't show the human a card.");
-    let marked: readonly string[] = [];
+    let marks: NetRunMarks = { marked: [], unchecked: false };
+    let failed = 'the words do not settle it, or an operand could not be checked';
     try {
-      marked = this.#o.marksFor?.(cwd, command.split(/\s+/).filter(Boolean)) ?? [];
+      marks = this.#o.marksFor?.(cwd, command) ?? marks;
     } catch (err) {
-      this.#o.logger?.component('#net-run-verb').warn('marks lookup failed: the card names no marked operands', { err: (err as Error).message.slice(0, 200) });
+      marks = { marked: [], unchecked: true };
+      failed = (err as Error).message.slice(0, 200);
     }
-    const lines = netRunCardLines({ command, relCwd, hit, refused, taint: (s.taint as SessionTaint | null | undefined) ?? null, marked });
-    const detail = { op: 'net.run', command, cwd, hosts: hit?.host ? [hit.host] : [], ...(hit ? { netClass: hit.class } : {}), refused: [...refused], inputHash: h, timeoutMs };
+    if (marks.unchecked) this.#o.logger?.component('#net-run-verb').warn('not every file the command names was checked: the card says so', { err: failed, named: marks.marked.length });
+    const taint = (s.taint as SessionTaint | null | undefined) ?? null;
+    const card: NetRunCard = { command, relCwd, hit, refused, taint, ...marks };
+    const lines = netRunCardLines(card);
+    const detail = { op: 'net.run', command, cwd, hosts: hit?.host ? [hit.host] : [], ...(hit ? { netClass: hit.class } : {}), refused: [...refused], ...fileMarksDetail(marks), inputHash: h, timeoutMs };
     let cardId: string;
     try {
-      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail, lines, block: netRunBlock(lines, detail), tool: NET_RUN_TOOL, toolInput: { command, cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
+      const c = await b.raise({ kind: 'permission', requestedBy: s.principalId, hsid: s.hsid, attended: true, handOnly: true, detail, lines, flags: nameFlags(relCwd, ...(hit?.host ? [hit.host] : []), ...refused, ...marks.marked), block: netRunBlock(card, detail), tool: NET_RUN_TOOL, toolInput: { command, cwd }, decisions: ['allow', 'deny'] as never, ...(s.deadline !== undefined ? { timeoutMs: Math.max(1000, s.deadline - Date.now()) } : {}) });
       cardId = c.cardId;
     } catch {
       return this.#refuse(s, h, "Not run: Gnomon couldn't show the human a card.");

@@ -32,8 +32,8 @@
  * spawn from a declared loopback file (Constellation's connection.json; 1024..65535, never the server's own proxy port).
  */
 import * as path from 'node:path';
-import { realpathLoose, type SessionPolicy } from '../../kernel/manifest/policy.js';
-import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
+import { realpathHost, type SessionPolicy } from '../../kernel/manifest/policy.js';
+import { FETCH_COURIER_MACH_SERVICES, helperDenySbpl, messagingSocketDenySbpl, SbplError, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from './session-sbpl.js';
 
 export const MOD_MCP_PROFILE_VERSION = 4; // 4: founder TD — a loopback file's port (requires.loopback {fromFile, key}, read at spawn, 1024..65535); 3: founder TD — declared loopback ports (requires.loopback); 2: Aegis 824 M1 — no network without an egress grant; granted egress only through the server's mod EgressProxy port; 1: T-2026-11-28-004 first cut (session rules for the server's own policy + git credential allowances)
 
@@ -57,9 +57,9 @@ const q = (p: string): string => {
  */
 export function allowedAgentSocket(p: string, home: string, daemonSock: string | undefined): boolean {
   if (!path.isAbsolute(p) || /["\\\n\r]/.test(p)) return false;
-  const real = realpathLoose(p);
-  if (daemonSock && path.isAbsolute(daemonSock) && real === realpathLoose(daemonSock)) return true;
-  const h = realpathLoose(home);
+  const real = realpathHost(p);
+  if (daemonSock && path.isAbsolute(daemonSock) && real === realpathHost(daemonSock)) return true;
+  const h = realpathHost(home);
   if (/^\/private\/tmp\/com\.apple\.launchd\.[^/]+\/Listeners$/.test(real)) return true;
   if (real === path.join(h, '.1password', 'agent.sock')) return true;
   if (real.startsWith(`${path.join(h, 'Library', 'Group Containers')}/`) && /^[^/]+\/(t\/)?agent\.sock$/.test(real.slice(path.join(h, 'Library', 'Group Containers').length + 1))) return true;
@@ -71,10 +71,10 @@ export function allowedAgentSocket(p: string, home: string, daemonSock: string |
 export function credentialAllowSbpl(c: ModMcpCredentialAllow | undefined): string[] {
   if (!c) return [];
   const out: string[] = [];
-  const socks = [...new Set(c.agentSockets.map(realpathLoose))].sort();
+  const socks = [...new Set(c.agentSockets.map(realpathHost))].sort();
   if (socks.length) out.push(`(allow network-outbound ${socks.map((s) => `(remote unix-socket (path-literal ${q(s)}))`).join(' ')})`);
   if (c.keychainHelper) {
-    const h = realpathLoose(c.keychainHelper);
+    const h = realpathHost(c.keychainHelper);
     if (path.basename(h) !== 'git-credential-osxkeychain') throw new SbplError('the keychain helper is not git-credential-osxkeychain');
     out.push(`(allow process-exec (literal ${q(h)}))`, `(allow file-read* (literal ${q(h)}))`);
   }
@@ -121,8 +121,9 @@ export function modMcpProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras,
   const header = `;; gnomon session profile v${SESSION_PROFILE_VERSION} `;
   if (!base[0]!.startsWith(header)) throw new SbplError('the session profile header moved');
   base[0] = `;; gnomon mod-mcp profile v${MOD_MCP_PROFILE_VERSION} (T-2026-11-28-004) — the session profile v${SESSION_PROFILE_VERSION} rules over the server's own ${policy.schemaVersion}, every path realpath'd`;
-  // the M5 helper denies are the last lines before the trailing newline: the allowances go right before them
-  const helper = helperDenySbpl();
+  // the #messaging-closure cc-socks denies and the M5 helper denies are the last lines before the trailing newline:
+  // the allowances go right before them (so no agent-socket allow re-opens a cc-socks path)
+  const helper = [...messagingSocketDenySbpl(), ...helperDenySbpl()];
   const at = base.length - 1 - helper.length;
   if (base.slice(at, at + helper.length).join('\n') !== helper.join('\n')) throw new SbplError('the session profile tail moved');
   base.splice(at, 0, ...modMcpNetworkSbpl(net), ...credentialAllowSbpl(creds));

@@ -190,7 +190,7 @@ function newestCached(prefix) {
 }
 
 function chromeArgs(profile, url) {
-  return ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
+  return ['--headless=new', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
     '--disable-background-networking', '--disable-component-update', '--remote-debugging-port=0', `--user-data-dir=${profile}`, url];
 }
 

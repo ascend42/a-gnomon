@@ -22,9 +22,16 @@
  *     .gnomon/**, package.json and lockfiles, test config, pipelines, editor
  *     and toolchain dirs, lint/format configs, task runners, any non-ASCII
  *     name, …);
+ *   - it does not lie inside a git dir of the session roots (`gitDirs`,
+ *     manifest/policy.ts sessionGitDirs; Aegis gate E F1). The gate-class rule
+ *     knows a git dir by the NAME `.git` only; a `--separate-git-dir` under a
+ *     root, or a bare repository opened as the root, has another name, and an
+ *     edit of its HEAD or refs would otherwise pass. Such a path is
+ *     `gate-class` with rule `git-dir` (a card, never an auto-pass);
  *   - the card the request would raise carries no hidden or bidi characters
- *     (card.ts blockOf flags): such an edit is shown to the human, never
- *     passed unseen.
+ *     (card.ts blockOf flags), and the path holds no control or format
+ *     character (#card-text textFlags; a line break or a tab counts):
+ *     such an edit is shown to the human, never passed unseen.
  * Anything else ⇒ `{ok:false, why}` and the caller raises the card as in `ask`.
  * `path` on a pass is where the write LANDS (the root's realpath + the
  * symlink-free rest), the path `approval.auto` logs.
@@ -55,6 +62,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { blockOf } from '../broker/card.js';
+import { textFlags } from '../broker/card-text.js';
 import { AUTO_EDIT_TOOLS, isHomeOrAbove } from '../broker/run-mode.js';
 import { anchorCommand, classifyReadOnly, shellFlavour } from './shell-readonly.js';
 
@@ -69,7 +77,7 @@ const realOr = (p: string): string | null => {
   }
 };
 
-export function autoEditPass(tool: string, input: Record<string, unknown>, roots: readonly string[], cardLines: readonly string[], platform: string = process.platform, home: string = os.homedir()): AutoEditPass {
+export function autoEditPass(tool: string, input: Record<string, unknown>, roots: readonly string[], cardLines: readonly string[], platform: string = process.platform, home: string = os.homedir(), gitDirs: readonly string[] = []): AutoEditPass {
   const key = AUTO_EDIT_TOOLS[tool];
   if (!key) return { ok: false, why: 'tool' };
   const raw = input[key];
@@ -113,7 +121,11 @@ export function autoEditPass(tool: string, input: Record<string, unknown>, roots
       const rel = path.join(...rest);
       const rule = gateClassPathRule(rel);
       if (rule) return { ok: false, why: 'gate-class', rule };
-      if (blockOf(cardLines).flags.length > 0) return { ok: false, why: 'flagged' };
+      // F1: a git dir of the session roots under any name (the request's own form and where it lands)
+      const inGitDir = (p: string): boolean => gitDirs.some((g) => fold(p) === fold(g) || fold(p).startsWith(fold(g.endsWith(path.sep) ? g : g + path.sep)));
+      if (inGitDir(abs) || inGitDir(path.join(realRoot, rel))) return { ok: false, why: 'gate-class', rule: 'git-dir' };
+      // the path is asked itself: the card shows an unclean one escaped, and the escaped form flags nothing
+      if (textFlags(raw).length > 0 || blockOf(cardLines).flags.length > 0) return { ok: false, why: 'flagged' };
       return { ok: true, path: path.join(realRoot, rel), root: realRoot };
     }
   }

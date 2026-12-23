@@ -139,9 +139,12 @@ describe.skipIf(!ASKED)('#gui-session-options in a real Chrome', () => {
       { read: `[...document.querySelectorAll('#session-options .sopt-read dd')].map((d) => d.textContent)`, as: 'values' },
       { read: `(() => { const t = getComputedStyle(document.querySelector('#session-options .sopt-title')); const h = getComputedStyle(document.getElementById('transcript-title')); const txt = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }; const dt = txt([...document.querySelectorAll('#session-options .sopt-read dt')].find((x) => x.textContent === 'id')); const dd = txt(document.querySelector('#session-options dd.id .idv')); return { face: t.fontFamily === h.fontFamily && t.textTransform === h.textTransform, idOff: Math.abs((dt.top + dt.bottom) / 2 - (dd.top + dd.bottom) / 2) }; })()`, as: 'look' },
       { key: 'Escape' }, { wait: 100 },
+      { move: '#session-list [data-past-toggle]' },
       { press: '#session-list [data-past-toggle]' }, { wait: 150 },
       { move: row(PAST) }, { press: opt(PAST) }, { wait: 200 }, { read: sheet, as: 'ended' },
       { key: 'Escape' }, { wait: 100 },
+      // the Removed toggle sits below the rail's visible foot: bring it into view before the press
+      { read: `(document.querySelector('#session-list [data-removed-toggle]').scrollIntoView({ block: 'end' }), 1)`, as: 'scrolled' },
       { press: '#session-list [data-removed-toggle]' }, { wait: 150 },
       { read: `(document.querySelector('${row(REMOVED_ORPHAN)}').focus(), 1)`, as: 'f' },
       { key: 'F10', shift: true }, { wait: 200 }, { read: sheet, as: 'orphan' },

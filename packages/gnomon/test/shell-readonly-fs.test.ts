@@ -89,4 +89,19 @@ describe('#shell-readonly on a real filesystem', () => {
     expect(ro(`cd '${path.join(repo, 'out')}' && ls`)).toMatchObject({ ok: false, why: 'cd: outside the session roots' });
     expect(ro(`cd '${path.join(repo, 'src')}' && cat ../entries/2026-10-01/meta.yaml`)).toEqual({ ok: true });
   });
+  it('a name of 250 letters and ten stars is answered at once, and so is a command that matches many of them (T-2026-12-23-013)', () => {
+    const long = path.join(repo, 'long');
+    fs.mkdirSync(long);
+    try {
+      for (let i = 0; i < 900; i++) fs.writeFileSync(path.join(long, `${'a'.repeat(246)}${1000 + i}`), '');
+      fs.writeFileSync(path.join(long, 'a'.repeat(250)), '');
+      const t0 = performance.now();
+      expect(ro(`cd '${long}' && ls ${'a*'.repeat(10)}b`)).toEqual({ ok: true }); // no match: the word itself, as before
+      expect(ro(`cd '${long}' && ls ${'a*'.repeat(10)}a`)).toEqual({ ok: true });
+      expect(ro(`cd '${long}' && ls ${`*${'a'.repeat(125)}b* `.repeat(400)}`)).toEqual({ ok: false, why: 'glob: too many names to match' });
+      expect(performance.now() - t0).toBeLessThan(2000);
+    } finally {
+      fs.rmSync(long, { recursive: true, force: true });
+    }
+  });
 });

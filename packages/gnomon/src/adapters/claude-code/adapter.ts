@@ -349,7 +349,8 @@ export interface Usage {
 }
 
 export type AdapterEvent =
-  | { kind: 'init'; type: string; sessionId: string | null; model: string | null; apiKeySource: string | null }
+  // #messaging-closure: tools is init's `tools` list (its string entries; absent when the line carries no list)
+  | { kind: 'init'; type: string; sessionId: string | null; model: string | null; apiKeySource: string | null; tools?: string[] }
   /**
    * A stream_event line. parentToolUseId: null on the main chain (a sub-agent's stream sets it). stopReason: the
    * message_delta's stop_reason when this line carries one (the #gnomon-voice busy guard ends a reply at the main-chain
@@ -451,7 +452,7 @@ export function parseStreamLine(line: string): AdapterEvent {
   const type = str(o.type) ?? '(none)';
   switch (type) {
     case 'system':
-      if (o.subtype === 'init') return { kind: 'init', type: 'system.init', sessionId: str(o.session_id), model: str(o.model), apiKeySource: str(o.apiKeySource) };
+      if (o.subtype === 'init') return { kind: 'init', type: 'system.init', sessionId: str(o.session_id), model: str(o.model), apiKeySource: str(o.apiKeySource), ...(Array.isArray(o.tools) ? { tools: (o.tools as unknown[]).filter((t): t is string => typeof t === 'string') } : {}) };
       return { kind: 'unknown', type: `system.${str(o.subtype) ?? '(none)'}` };
     case 'stream_event': {
       const ev = obj(o.event);

@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 // @ts-expect-error plain .mjs dev script (no types)
 import { decodePng } from '../scripts/board-colours.mjs';
-import { differingShare, TOLERANCE, type Png } from './board-golden.js';
+import { differingShare, type Png } from './board-golden.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,6 +17,19 @@ import { startPreview } from '../scripts/preview.mjs';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'goldens', 'candidates', 'p4a');
 const SIZE = { width: 1440, height: 900 };
+/**
+ * The pictures are of the BOARD alone (`clip`: the box of #preview-board), so a change to the session list, the stack
+ * or the composer cannot fail them. Where the board stands in the window is held here instead, because a clip follows
+ * a board that moves. It ends above the pinned cards and the composer, which are 2px taller at night.
+ */
+type Box = { x: number; y: number; w: number; h: number };
+const BOARD: Record<'day' | 'night', Box> = { day: { x: 260, y: 44, w: 839, h: 548 }, night: { x: 260, y: 44, w: 839, h: 546 } };
+/**
+ * Tighter than TOLERANCE.share, which on these sparse pictures lets a whole mark move: at 0.002 a mark shifted by 6
+ * passed in 20 of 40 agent pictures. This is 4 to 9 pixels. Chrome 148, 153 and 159 each draw 0 pixels apart.
+ */
+const SHARE = 0.00001;
+const rounded = (b: Box | null): Box | null => b && { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) };
 const B = 'globalThis.gnomonPreviewBoard';
 const HELPERS = `
   const board = ${B};
@@ -126,9 +139,10 @@ describe.skipIf(!!process.env.CI || !process.env.GNOMON_BROWSER_TESTS || !!proce
   afterAll(() => p.close());
   it.each(PROMOTED.flatMap((k) => (['day', 'night'] as const).map((t) => [k, t] as const)))('%s %s matches its golden', async (name, theme) => {
     const c = CASES[name]!;
-    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'open', theme, 'empty'), ...SIZE, script: `${HELPERS}
-${caseScript(c)}` })) as { png: Buffer };
-    expect(differingShare(decodePng(readFileSync(path.join(GOLDEN, `agent-${name}-${theme}.png`))) as Png, decodePng(r.png) as Png), name).toBeLessThanOrEqual(TOLERANCE.share);
+    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'open', theme, 'empty'), ...SIZE, clip: true, script: `${HELPERS}
+${caseScript(c)}` })) as { png: Buffer; facts: { leaf: Box | null } };
+    expect(rounded(r.facts.leaf), `${name}: the board's place and size in the window`).toEqual(BOARD[theme]);
+    expect(differingShare(decodePng(readFileSync(path.join(GOLDEN, `agent-${name}-${theme}.png`))) as Png, decodePng(r.png) as Png), name).toBeLessThanOrEqual(SHARE);
   }, 120_000);
 });
 
@@ -141,7 +155,7 @@ describe.skipIf(!process.env.GNOMON_P4A_CANDIDATES || !chrome)('#gui-board S1.4 
   afterAll(() => p.close());
   it.each(Object.keys(CASES).flatMap((k) => (['day', 'night'] as const).map((t) => [k, t] as const)))('%s %s', async (name, theme) => {
     const c = CASES[name]!;
-    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'open', theme, 'empty'), ...SIZE, script: `${HELPERS}
+    const r = (await shootLeaf({ chrome, url: leafUrl(p.url, 'open', theme, 'empty'), ...SIZE, clip: true, script: `${HELPERS}
 ${caseScript(c)}` })) as { png: Buffer; scripted: { zoom: number; chips: number; keep: string } };
     if (c.hover) expect(r.scripted.chips, name).toBe(1);
     if (c.select) expect(r.scripted.keep, name).toBe(`arky · ◇ Totals are off…`);

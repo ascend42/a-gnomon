@@ -18,7 +18,8 @@
  *     repo brake (the daemon pauses the repo's running loops at once, gnomon-loops.md §3.3);
  *   - loosening (a lower level): ONE level per step (G-STR-04), through a `strictness` card (allow | deny; allow
  *     is fresh presence in classes.ts, never a cached unlock, never `always`, never voice, and `level.loosen` is no
- *     standing tuple; the effect refuses any presence but `fresh`). On allow its effect re-checks the level has not moved and writes
+ *     standing tuple; the effect refuses any presence but `fresh`). On allow its effect runs in the requests' queue, re-checks that the
+ *     level has not moved and was not raised after the card (by log number, T-2026-12-23-003), and writes
  *     `approval.strictness.lowered{…, presence:'fresh'}`. One pending card per repo. Expiry is deny: the level stays.
  *
  * NOT in the lite slice (8.1 / M2.11 proper): the signal score, hysteresis, evidence and the root-key step below it,
@@ -28,8 +29,8 @@ import * as path from 'node:path';
 import { failSafeStrictnessLevel, STRICTNESS_LEVELS, type CardV1, type StrictnessLevel } from '@a-company/gnomon-contracts';
 import type { KernelLog } from '../log/index.js';
 import type { RuleRow, RuleSource } from '../supervisor/rules.js';
-import { fail, type ApprovalBroker } from './broker.js';
-import type { KernelTrustLike, ModeAsker } from './run-mode.js';
+import { fail, type ApprovalBroker, type CardEffect } from './broker.js';
+import { StaleLoosening, type KernelTrustLike, type ModeAsker } from './run-mode.js';
 import { isNarrowingRow } from '../log/narrowing.js'; // Aegis S2 H-3: narrowing rows from any key in the chain
 
 /** Stricter is higher. */
@@ -51,7 +52,9 @@ const SHORT = (s: string): string => (s.length > 16 ? `…${s.slice(-10)}` : s);
 /** The levels, DERIVED from kernel-signed rows (never stored elsewhere); replay reproduces them. */
 export class StrictnessBook {
   readonly #trust: KernelTrustLike;
-  readonly #repos = new Map<string, StrictnessLevel>();
+  readonly #repos = new Map<string, { level: StrictnessLevel; seq: number; raisedAt: number }>();
+  /** the highest log number seen, folded or applied (a writer that gives no number is after it) */
+  #top = 0;
   lastSeq = 0;
 
   constructor(trust: KernelTrustLike) {
@@ -68,20 +71,32 @@ export class StrictnessBook {
     const to = failSafeStrictnessLevel(p.to);
     // Aegis S2 H-3 + re-check H-1: from a key the kernel does not trust, only a level STRICTER than the current one
     if (!trusted && !(r.kind === 'approval.strictness.raised' && LEVEL_RANK[to] > LEVEL_RANK[this.level(p.repo)])) return;
-    this.apply(p.repo, to);
+    this.apply(p.repo, to, { raised: r.kind === 'approval.strictness.raised', ...(typeof r.seq === 'number' ? { seq: r.seq } : {}) });
   }
 
-  /** Apply a change now (the writer calls this right after its row is written; the fold reaches the same state). */
-  apply(repo: string, to: StrictnessLevel): void {
-    this.#repos.set(repo, to);
+  /**
+   * Apply a row (the writer calls this right after it is written; the fold reaches the same state). `seq` is its log
+   * number: a row older than the one held changes no level (T-2026-12-23-003, as run-mode.ts RunModeBook).
+   */
+  apply(repo: string, to: StrictnessLevel, row: { seq?: number | undefined; raised: boolean } = { raised: true }): void {
+    const seq = row.seq ?? Math.max(this.#top, this.lastSeq) + 1;
+    if (seq > this.#top) this.#top = seq;
+    const held = this.#repos.get(repo);
+    const newest = !held || seq >= held.seq;
+    this.#repos.set(repo, { level: newest ? to : held.level, seq: newest ? seq : held.seq, raisedAt: Math.max(row.raised ? seq : 0, held?.raisedAt ?? 0) });
+  }
+
+  /** The log number of the repo's last raise; 0: none. */
+  raisedAt(repo: string): number {
+    return this.#repos.get(repo)?.raisedAt ?? 0;
   }
 
   level(repo: string): StrictnessLevel {
-    return this.#repos.get(repo) ?? DEFAULT_STRICTNESS;
+    return this.#repos.get(repo)?.level ?? DEFAULT_STRICTNESS;
   }
 
   repos(): Array<{ repo: string; level: StrictnessLevel }> {
-    return [...this.#repos.entries()].map(([repo, level]) => ({ repo, level }));
+    return [...this.#repos.entries()].map(([repo, e]) => ({ repo, level: e.level }));
   }
 
   advanceTo(seq: number): void {
@@ -141,9 +156,14 @@ export class StrictnessControl {
 
   /** request.strictness.set{repo, to} from a human on a first-party connection (queued: one at a time). */
   request(asker: ModeAsker, payload: unknown): Promise<LevelSetResult> {
-    const run = this.#queue.then(() => this.#request(asker, payload));
-    this.#queue = run.catch(() => undefined);
-    return run;
+    return this.#queued(() => this.#request(asker, payload));
+  }
+
+  /** One change at a time: requests and the effects of loosening cards. Nothing run here waits for a card's decision. */
+  #queued<T>(run: () => Promise<T>): Promise<T> {
+    const p = this.#queue.then(run);
+    this.#queue = p.catch(() => undefined);
+    return p;
   }
 
   async #request(asker: ModeAsker, payload: unknown): Promise<LevelSetResult> {
@@ -179,16 +199,19 @@ export class StrictnessControl {
     const by = { principal: asker.principal, connId: asker.connId, via: asker.credential === 'gui' ? 'gui' : 'cli' };
     if (tighten) {
       // tightening: one gesture, no presence (D86); effective at once (the book is updated in-process)
-      await this.#d.broker.strictnessSet('raised', { repo: repoKey, from, to, cause: 'manual', by, presence: 'none' }, { connId: asker.connId });
-      this.#d.book().apply(repoKey, to);
-      // a pending card loosening this repo would undo the brake: withdrawn
-      const still = this.#pending.get(repoKey);
-      if (still) {
-        this.#pending.delete(repoKey);
-        await this.#d.broker.expire?.(still.cardId, 'level-raised').catch(() => false);
+      const seq = await this.#d.broker.strictnessSet('raised', { repo: repoKey, from, to, cause: 'manual', by, presence: 'none' }, { connId: asker.connId });
+      // T-2026-12-23-003: from here all of it runs, whatever fails
+      try {
+        this.#d.book().apply(repoKey, to, { seq: seq ?? undefined, raised: true });
+      } catch {
+        /* the row is in the log: the next read folds it */
       }
       this.#changed();
       await this.#brake(repoKey, to);
+      // a pending card loosening this repo would undo the brake: withdrawn (one being decided is refused by its effect)
+      const still = this.#pending.get(repoKey);
+      this.#pending.delete(repoKey);
+      if (still) await this.#expire(still.cardId, 'level-raised');
       return { changed: true, applied: true, repoKey, from, to, presence: 'none' };
     }
     const card = await this.#raiseLoosen(asker, repoKey, from, to);
@@ -204,6 +227,14 @@ export class StrictnessControl {
     }
   }
 
+  async #expire(cardId: string, why: string): Promise<void> {
+    try {
+      await this.#d.broker.expire?.(cardId, why);
+    } catch {
+      /* the card's effect refuses it (#lower) */
+    }
+  }
+
   #changed(): void {
     try {
       this.#d.onChange?.();
@@ -213,7 +244,9 @@ export class StrictnessControl {
   }
 
   async #raiseLoosen(asker: ModeAsker, repoKey: string, from: StrictnessLevel, to: StrictnessLevel): Promise<CardV1> {
-    return this.#d.broker.raise({
+    const raisedAt = this.#d.book().raisedAt(repoKey);
+    let cardId: string | null = null;
+    const card = await this.#d.broker.raise({
       kind: 'strictness',
       requestedBy: asker.principal!,
       attended: true,
@@ -228,17 +261,29 @@ export class StrictnessControl {
       timeoutMs: this.#d.timeoutMs ?? LEVEL_LOOSEN_TIMEOUT_MS,
       effect: async (decision, ctx) => {
         if (decision !== 'allow') return;
-        const cur = this.level(repoKey);
-        if (cur !== from) throw fail('BAD_REQUEST', 'bad-params', `the level moved to ${cur} while the card waited; ask again`, { from, to, now: cur });
-        // Aegis (step 9 review): fresh, hand-only presence is the ONLY presence a loosening takes; a standing grant,
-        // a cached unlock or anything else is refused here, whatever the class table or a future tuple says
-        if (ctx.presence !== 'fresh') throw fail('FORBIDDEN', 'presence', `lowering a strictness level takes fresh presence (got ${String(ctx.presence ?? 'none').slice(0, 40)})`, { from, to });
-        await this.#d.broker.strictnessSet('lowered', { repo: repoKey, from, to, cause: 'manual', by: { principal: asker.principal!, connId: ctx.connId }, presence: 'fresh' }, { connId: ctx.connId });
-        this.#d.book().apply(repoKey, to);
-        this.#pending.delete(repoKey);
-        this.#changed();
+        try {
+          await this.#queued(() => this.#lower(asker, repoKey, from, to, raisedAt, ctx));
+        } catch (err) {
+          if (cardId && err instanceof StaleLoosening) await this.#expire(cardId, 'level-moved');
+          throw err instanceof StaleLoosening ? err.refusal : err;
+        }
       },
     });
+    cardId = card.cardId;
+    return card;
+  }
+
+  /** An allowed loosening card's effect, in the queue: refused when the level was raised after the card, or moved. */
+  async #lower(asker: ModeAsker, repoKey: string, from: StrictnessLevel, to: StrictnessLevel, raisedAt: number, ctx: Parameters<CardEffect>[1]): Promise<void> {
+    const cur = this.level(repoKey);
+    if (cur !== from || this.#d.book().raisedAt(repoKey) > raisedAt) throw new StaleLoosening(fail('BAD_REQUEST', 'bad-params', `the level moved to ${cur} while the card waited; ask again`, { from, to, now: cur }));
+    // Aegis (step 9 review): fresh, hand-only presence is the ONLY presence a loosening takes; a standing grant,
+    // a cached unlock or anything else is refused here, whatever the class table or a future tuple says
+    if (ctx.presence !== 'fresh') throw fail('FORBIDDEN', 'presence', `lowering a strictness level takes fresh presence (got ${String(ctx.presence ?? 'none').slice(0, 40)})`, { from, to });
+    const seq = await this.#d.broker.strictnessSet('lowered', { repo: repoKey, from, to, cause: 'manual', by: { principal: asker.principal!, connId: ctx.connId }, presence: 'fresh' }, { connId: ctx.connId });
+    this.#d.book().apply(repoKey, to, { seq: seq ?? undefined, raised: false });
+    this.#pending.delete(repoKey);
+    this.#changed();
   }
 
   /** status.strictness (human class): built, the default, every repo with a level and its pending loosening card. */

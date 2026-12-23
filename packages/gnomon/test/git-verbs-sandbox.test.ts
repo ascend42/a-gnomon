@@ -107,8 +107,8 @@ describe.runIf(OK)('G-GIT-07 git verbs under the session profile', () => {
     const roots = [...kernelWorktreeDirs(w.cwd), w.cwd];
     expect(autoEditPass('Write', { file_path: path.join(wt, 'src', 'e.ts'), content: 'x' }, roots, ['x'], 'darwin', w.userHome)).toMatchObject({ ok: true });
     expect(autoEditPass('Write', { file_path: path.join(wt, 'CLAUDE.md'), content: 'x' }, roots, ['x'], 'darwin', w.userHome)).toMatchObject({ ok: false, why: 'gate-class' });
-    expect(composePermission({ requestId: 'r', toolName: 'Write', toolUseId: null, input: { file_path: path.join(wt, '.git'), content: 'x' } }, { repo: w.cwd, denyWrite: policy.denyWrite }, 'darwin').kind).toBe('auto-deny');
-    expect(composePermission({ requestId: 'r', toolName: 'Write', toolUseId: null, input: { file_path: path.join(wt, 'src', 'e.ts'), content: 'x' } }, { repo: w.cwd, denyWrite: policy.denyWrite }, 'darwin').kind).toBe('card');
+    expect(composePermission({ requestId: 'r', toolName: 'Write', toolUseId: null, input: { file_path: path.join(wt, '.git'), content: 'x' } }, { repo: w.cwd, cwd: w.cwd, denyWrite: policy.denyWrite }, 'darwin').kind).toBe('auto-deny');
+    expect(composePermission({ requestId: 'r', toolName: 'Write', toolUseId: null, input: { file_path: path.join(wt, 'src', 'e.ts'), content: 'x' } }, { repo: w.cwd, cwd: w.cwd, denyWrite: policy.denyWrite }, 'darwin').kind).toBe('card');
     // the rm above left deletions: git refuses a plain remove; force takes its own card (allowed by this rig)
     expect((await v.call('gnomon_worktree_remove', { name: 'wt1' }, sess(w))).why).toBe('command-failed');
     const rm = await v.call('gnomon_worktree_remove', { name: 'wt1', force: true }, sess(w));

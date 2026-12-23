@@ -414,6 +414,29 @@ process.stdout.write(JSON.stringify(out) + '\\n');`;
     fs.rmSync(path.join(root, 'pkgs', 'n'), { recursive: true, force: true });
   }, 60_000);
 
+  it('256 KB of one letter on stdout and stderr: the kernel answers all the time (T-2026-12-23-013)', async () => {
+    const f = path.join(root, 'flood.mjs');
+    fs.writeFileSync(f, "import { writeSync } from 'node:fs';\nfor (const fd of [1, 2]) for (let left = 256 * 1024; left > 0; ) { try { left -= writeSync(fd, 'a'.repeat(Math.min(left, 16384))); } catch (e) { if (e.code !== 'EAGAIN') throw e; } }\n");
+    let gap = 0;
+    let last = performance.now();
+    let on = true;
+    const tick = (): void => {
+      gap = Math.max(gap, performance.now() - last);
+      last = performance.now();
+      if (on) setImmediate(tick);
+    };
+    tick();
+    try {
+      const r = await runWorkCheck(base({ index: 41, argv: [node, 'flood.mjs'], outputMax: 300_000 }));
+      expect(r.exitCode).toBe(0);
+      for (const out of [r.stdout, r.stderr]) expect([out.length, new Set(out)]).toEqual([256 * 1024, new Set('a')]);
+    } finally {
+      on = false;
+      fs.rmSync(f, { force: true });
+    }
+    expect(gap).toBeLessThan(2000); // the old URL pattern: 42 s for each of the two
+  }, 60_000);
+
   it('caps and redacts the output the agent sees', async () => {
     const r = await runWorkCheck(base({ argv: [node, '-e', "process.stdout.write('x'.repeat(50000) + ' https://user:hunter2@example.com/repo ')"], outputMax: 2000 }));
     expect(r.stdout.length).toBeLessThanOrEqual(2001);

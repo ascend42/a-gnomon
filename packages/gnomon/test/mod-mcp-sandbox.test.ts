@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSessionPolicy, realpathLoose, type SessionPolicyInput } from '../src/kernel/manifest/policy.js';
-import { DARWIN_LAUNCHERS, helperDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
+import { DARWIN_LAUNCHERS, helperDenySbpl, messagingSocketDenySbpl, sessionProfileSbpl, SESSION_PROFILE_VERSION, type DarwinSessionExtras } from '../src/platform/darwin/session-sbpl.js';
 import { allowedAgentSocket, credentialAllowSbpl, modMcpProfileSbpl, MOD_MCP_PROFILE_VERSION } from '../src/platform/darwin/mod-mcp-sbpl.js';
 import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, modMcpPolicyInput, MOD_MCP_ENV_ALLOW, serverPath, sshProxyOption } from '../src/kernel/sandbox/mod-mcp.js';
 import { credentialPairsOf, sessionWritable } from '../src/kernel/modhost/mcp-relay-spawn.js';
@@ -27,8 +27,8 @@ import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js'
 
 const SANDBOX_OK = darwinFloor().ok;
 
-describe('the session profile bytes (golden; session profile v16)', () => {
-  it('session SBPL bytes for a rich fixed input are the v16 bytes', () => {
+describe('the session profile bytes (golden; session profile v17)', () => {
+  it('session SBPL bytes for a rich fixed input are the v17 bytes', () => {
     // v14 (p-tasks-writes): the golden input carries claudeTasks; tasks/<uuid> joins the file-write allow and tasks +
     // tasks/<uuid> the literal re-deny (v13: 15629 bytes, sha256 dc10e34d…fe73)
     // v13 (T-2026-10-21-013): the golden input carries the darwin transcript scope; the whole-`projects` allow becomes the
@@ -43,15 +43,29 @@ describe('the session profile bytes (golden; session profile v16)', () => {
     // resolves through Versions/A); that is the one host fact in the bytes, so the golden reads it back to the constant
     let sb = sessionProfileSbpl(buildSessionPolicy(GOLDEN_INPUT), GOLDEN_EXTRAS);
     for (const l of DARWIN_LAUNCHERS) sb = sb.split(`"${realpathLoose(l)}"`).join(`"${l}"`);
-    expect(SESSION_PROFILE_VERSION).toBe(16);
-    expect(sb.length).toBe(17752);
-    expect(createHash('sha256').update(sb).digest('hex')).toBe('1132b872a8f7369c13e0838995106ef5114461689af4ffe3184286e854047cee');
+    expect(SESSION_PROFILE_VERSION).toBe(17);
+    expect(sb.length).toBe(17997);
+    expect(createHash('sha256').update(sb).digest('hex')).toBe('7004b6698ab03353cfbaf990e8fbf0bd433ae0dfdca2847cb8414ff93b60766d');
+    // v17 (#messaging-closure, G-MSG-03) = v16 (17752 bytes, sha256 1132b872…7cee) + the header digit + the three
+    // cc-socks deny lines (unix bind, unix connect, file write), rendered right before the helper denies
+    const msg = messagingSocketDenySbpl();
+    expect(msg).toEqual([
+      '(deny network-bind (local unix-socket (regex #"/[Cc][Cc]-[Ss][Oo][Cc][Kk][Ss](/|$)")))',
+      '(deny network-outbound (remote unix-socket (regex #"/[Cc][Cc]-[Ss][Oo][Cc][Kk][Ss](/|$)")))',
+      '(deny file-write* (regex #"/[Cc][Cc]-[Ss][Oo][Cc][Kk][Ss](/|$)"))',
+    ]);
+    const L17 = sb.split('\n');
+    const helper = helperDenySbpl();
+    expect(L17.slice(L17.length - 1 - helper.length - msg.length, L17.length - 1 - helper.length)).toEqual(msg);
+    const v16 = L17.filter((l) => !msg.includes(l)).join('\n').replace(';; gnomon session profile v17', ';; gnomon session profile v16');
+    expect(v16.length).toBe(17752);
+    expect(createHash('sha256').update(v16).digest('hex')).toBe('1132b872a8f7369c13e0838995106ef5114461689af4ffe3184286e854047cee');
     // v16 (Aegis 824 H5) changes only the GUARDED variant (its courier mach denies): the un-guarded bytes are v15's but
     // for the header digit (v15: 17752 bytes, sha256 f2dbf9c6…96dc)
-    const v15 = sb.replace(';; gnomon session profile v16', ';; gnomon session profile v15');
+    const v15 = v16.replace(';; gnomon session profile v16', ';; gnomon session profile v15');
     expect(createHash('sha256').update(v15).digest('hex')).toBe('f2dbf9c6768b51a9f4c62f7d55ef828c21ccf2a7441b7afab6f5bf43d94596dc');
     // v15 = v14 (16166 bytes, sha256 28637e60…98c4) + the header digit + the two carve link-create denies (Aegis 824 H2)
-    const v14 = sb.split('\n').filter((l) => !/^\(deny file-write-create \(require-all \(vnode-type SYMLINK\)|^\(deny file-link /.test(l)).join('\n').replace(';; gnomon session profile v16', ';; gnomon session profile v14');
+    const v14 = v16.split('\n').filter((l) => !/^\(deny file-write-create \(require-all \(vnode-type SYMLINK\)|^\(deny file-link /.test(l)).join('\n').replace(';; gnomon session profile v16', ';; gnomon session profile v14');
     expect(v14.length).toBe(16166);
     expect(createHash('sha256').update(v14).digest('hex')).toBe('28637e60bdea080c6becc7f35b2279c05a379b00af05794b984876796b7e98c4');
     const nested = sb.match(/\(regex #"\^[^"]*\/\.\+\/\\\.\[Gg\]\[Ii\]\[Tt\]\/\(/g) ?? [];

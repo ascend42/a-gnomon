@@ -41,7 +41,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { LifecycleRefusal } from '../../kernel/lifecycle/refusal.js';
-import type { PolicyPath, SessionPolicy } from '../../kernel/manifest/policy.js';
+import { exactMatch, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 import { helperOpSync, kernelWin32Helper, type Win32HelperPin } from './helper-client.js';
 
 /** The restricting SID every session token carries (gnomon-helper sandbox.rs GNOMON_SESSION_SID). */
@@ -147,6 +147,31 @@ export function ownCarveBacks(policy: SessionPolicy): string[] {
   ];
 }
 
+/**
+ * What win32 leaves open for a regex write-deny kind (the honest `partial` line). An exhaustive switch with no default:
+ * a new PathMatch does not compile until it says what win32 does with it. The exact kinds never reach here.
+ */
+function regexKindPartial(match: PolicyPath['match'], base: string): string {
+  switch (match) {
+    case 'steering':
+    case 'dep-steering':
+      return `write deny ${match} below ${base}: existing .claude dirs only`;
+    case 'dotgit-any':
+      return `write deny dotgit-any below ${base}: NOT enforced on win32 (an entry named .git can be created, replaced or renamed at any depth below it; only the root's own .git entry and its hooks, config and info are denied)`;
+    case 'worktree-guard':
+      return `write deny worktree-guard below ${base}: NOT enforced on win32 (a kernel worktree's own entry, its .git pointer and its .mcp.json are not denied)`;
+    case 'worktree-gitdir':
+      return `write deny worktree-gitdir below ${base}: NOT enforced on win32 (a worktree git dir's entry and its commondir, gitdir and config.worktree are not denied)`;
+    case 'subpath':
+    case 'literal':
+    case 'entry':
+    case 'prefix':
+      return `write deny ${match} ${base}: placed`;
+  }
+  const unhandled: never = match;
+  throw new LifecycleRefusal('sandbox-unavailable', `no win32 plan for match ${String(unhandled)}`, { profile: 'session' });
+}
+
 /** The label and ACE entries that realise `policy` on Windows (pure apart from reading the tree). */
 export function win32SessionAcls(i: Win32SessionPlanInput): Win32SessionAcls {
   const { policy } = i;
@@ -166,12 +191,12 @@ export function win32SessionAcls(i: Win32SessionPlanInput): Win32SessionAcls {
 
   // reads: the deny list (read AND write) and this session's read-only carve-backs
   const readDeny = (p: PolicyPath): void => {
-    if (p.match === 'subpath' || p.match === 'literal') entries.push({ path: p.path, mode: 'deny-all', match: p.match });
+    if (p.match === 'subpath' || exactMatch(p.match)) entries.push({ path: p.path, mode: 'deny-all', match: p.match === 'subpath' ? 'subpath' : 'literal' }); // an `entry` is a literal here
     else partial.push(`read deny ${p.match} ${p.path}: only existing matches`);
   };
   for (const p of policy.denyRead) readDeny(p);
   for (const p of policy.allowRead) {
-    const match = p.match === 'literal' ? 'literal' : 'subpath';
+    const match = exactMatch(p.match) ? 'literal' : 'subpath';
     entries.push({ path: p.path, mode: 'allow-read', match, ...sidFor(p.path) });
     // the home is labelled no-read-up (ensureGnomonHome): a carve-back is relabelled readable (Medium, no-write-up)
     entries.push({ path: p.path, mode: 'label-readable', match });
@@ -199,7 +224,7 @@ export function win32SessionAcls(i: Win32SessionPlanInput): Win32SessionAcls {
       relabel(p.path, 'subpath');
       return;
     }
-    if (p.match === 'literal') {
+    if (exactMatch(p.match)) {
       literal(p.path, isDir(p.path) ? 'deny-replace' : 'deny-write');
       return;
     }
@@ -213,7 +238,9 @@ export function win32SessionAcls(i: Win32SessionPlanInput): Win32SessionAcls {
       partial.push(`write deny prefix ${p.path}*: existing matches only (a new one can be created)`);
       return;
     }
-    // steering / dep-steering: a regex of `.claude` dirs below a root; deny the ones that exist now
+    // The regex kinds. win32 has no path-pattern deny: for EVERY one of them the only thing placed is a deny on the
+    // `.claude` dirs that exist below the root now (unchanged behaviour). That is part of what steering means and NONE
+    // of what the three git kinds mean, so each kind's partial line says what it leaves open (no silent default).
     const root = writable.find((w) => within(p.path, w) || within(w, p.path));
     if (!root) return;
     const base = within(p.path, root) ? p.path : root;
@@ -221,14 +248,14 @@ export function win32SessionAcls(i: Win32SessionPlanInput): Win32SessionAcls {
       entries.push({ path: d, mode: 'deny-write', match: 'subpath' });
       relabel(d, 'subpath');
     }
-    partial.push(`write deny ${p.match} below ${base}: existing .claude dirs only`);
+    partial.push(regexKindPartial(p.match, base));
   };
   const carved = new Set(policy.allowWrite.map((a) => fold(a.path)));
   for (const p of policy.denyWrite) writeDeny(p);
   // carve-backs: the transcripts are every session's; a session-env dir is this session's alone (Aegis M2)
   for (const p of policy.allowWrite) entries.push({ path: p.path, mode: 'allow-write-keep', match: 'subpath', ...sidFor(p.path) });
   // the literal re-deny of a carve-back root is part of its allow-write-keep (a second entry would replace the first)
-  for (const p of policy.denyWriteAlways) if (!(p.match === 'literal' && carved.has(fold(p.path)))) writeDeny(p);
+  for (const p of policy.denyWriteAlways) if (!(exactMatch(p.match) && carved.has(fold(p.path)))) writeDeny(p);
 
   if (policy.denyLoopbackPorts.length) partial.push(`loopback deny of ports ${policy.denyLoopbackPorts.join(',')}: no WFP filter yet (probe P10w)`);
   partial.push('a child with a protected DACL below a read deny keeps no deny (the home also carries a no-read-up label)');

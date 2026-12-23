@@ -80,7 +80,7 @@ function world(callTimeoutMs = 1_500): World {
     currentPin: () => true,
   });
   let n = 0;
-  const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: `p:${r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${HSID}/${++n}`, surface: 'bridge', held: null, rate: newBridgeRate(), running: () => true, ...o });
+  const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: `p:${r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${HSID}/${++n}`, surface: 'bridge', held: null, heldNow: () => null, rate: newBridgeRate(), running: () => true, ...o });
   return { r, bridge, rows, modRows: () => log.rows as never, reached: () => reached, append, setNow: (v) => void (t = v), session, cleanup: async () => { await h.stopAll(); r.cleanup(); } };
 }
 

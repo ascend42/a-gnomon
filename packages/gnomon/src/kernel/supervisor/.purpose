@@ -14,6 +14,54 @@ context:
     session-names.ts folds session.open / session.renamed / session.hidden rows; host-guidance.ts
     and voice-origin.ts shape what a turn carries.
   - >-
+    #repo-room (spec §3.10, slice 10): supervisor.ts calls the room once per
+    event and holds no room logic: joined after a session is live (not for a
+    guarded respawn of a live member), left in the exit path (drained or
+    exited) and when a failed guard ends a session, resumeRefused in
+    resume()'s catch. local-session.ts joins at open and leaves at exit. The
+    four room tools are composed into the kernel SDK server for every
+    session that is not a loop session, pass the kernel-tool permission
+    branch (approval.auto modeRef kernel-verb; a loop session is denied),
+    and roomLive(hsid) is the one read-only getter the room pulls (slice
+    11: it also says whether the session's effective run mode is manual).
+  - >-
+    #repo-room, slice 11 (^lease-holder; G-ROOM-06, G-ROOM-13): ONE more
+    call, in #onPermission: room.gate({hsid, tool, input, landing}) right
+    after the auto-edits pass resolved the landing path and BEFORE every
+    allow route (auto-edits, the read-only passes, a standing rule, the
+    card). It is synchronous and never throws. deny (the file's name never
+    changes it): the request is answered with the room's kernel line
+    through the usual deny write (session.inject why room-lease) and no
+    card is raised. cardLine: one line spliced into a card that exists anyway, where the unreviewed-marks
+    line is spliced. Nothing else in the permission path knows the room:
+    room.overlap, the late-taint downgrade and the HEAD watchers reach it
+    through committed rows. The supervisor resolves the write's path for
+    the gate in every run mode (permission.ts writeForms: relative against
+    the cwd, lexical and real forms, on darwin also with each alias
+    prefix taken off, with no limit on the length of the path as written); a deny whose check failed is logged
+    why room-lease-check-failed.
+  - >-
+    #repo-room, the local lane's write check (G-ROOM-14): a local child's
+    write_file and edit make no kernel permission request, so the child
+    asks. local-session.ts sets roomCheck in the config of an attended
+    session when the lane has a room gate, holds every prompt until the
+    child's capabilities line said writeCheck (a child that does not is
+    stopped, session.refused code write-check-unsupported; a capabilities
+    line that does not arrive in time: write-check-timeout), and answers
+    each write_check line in the stdout handler, ahead of the serial
+    queue, through local-write-check.ts: the bounds on the line, then ONE
+    call to room.gate with the child's forms and writeForms' own. A deny
+    writes session.inject {hsid, origin kernel, hash, bytes, why,
+    toolUseId} (why room-lease, room-lease-check-failed or
+    path-unresolved | write-check-refused; never a path) and the write_check line is a
+    hash-only turn.event. An allow is remembered by the tool call's label
+    until its end event: a successful write_file/edit end with no allow
+    stops the session (write-without-check; only a SUCCESSFUL end uses
+    an allow, and a run's unused allows are dropped when its agent_end is
+    processed); one with an allow calls
+    room.wrote(hsid, abs) with the kernel's own form of the path, which
+    feeds the footprint and room.overlap. No file.written row is written.
+  - >-
     Split out of packages/gnomon/.purpose (2026-10-27); path: values stay
     relative to packages/gnomon, the package root.
 components:
@@ -22,7 +70,9 @@ components:
       #session-reset (8.2.4 taint arc C6, arky-plan §4a–4e, spec §3.4.4,
       G-TNT-18/19/20/21, TD-2026-12-01-894) in reset-checkpoint.ts and
       supervisor.ts (#resetCheckpoint, #backToChoice, #onCheckpointCall,
-      resetStateOf, resetSpawn). The C6 hook sends the kernel-origin
+      resetStateOf, resetSpawn). resetSpawn and rewindSpawn open the new
+      session with the old one's own run mode unless it is looser than the
+      repo's (#carriedMode, T-2026-12-23-003 S1). The C6 hook sends the kernel-origin
       CHECKPOINT_PROMPT turn and serves the one-shot gnomon_checkpoint verb
       (^checkpoint-verb); notes go to ~/.gnomon/sessions/<hsid>/
       checkpoint.draft.json and !checkpoint.written (hash only); timeout or
@@ -59,7 +109,9 @@ components:
       (a mismatch is dropped with a note; templated or kernel turns are left
       out), marks each file written after / before outside text or changed
       by a command or elsewhere, marks todos and steering writes changed
-      after the first intake, and sanitizes and flags every kernel string.
+      after the first intake, and sanitizes and flags every kernel string (a
+      todo's status and a steering write's kind are closed words, anything
+      else is `pending` / `Paradigm`).
       validateCheckpointNotes() applies CHECKPOINT_NOTE_CAPS (code points).
       composeSeed({facts, notes, include}) returns the exact framed seed and
       seedHash = sha256(seed); framing tags in carried strings are defused;
@@ -85,7 +137,8 @@ components:
       env-like names, and paths outside the repo. Tuned for few false
       positives on engineering prose (fixtures in the test). Highlights never
       block Restart; the human's own messages are never passed through it.
-      reviewText() = sanitize then spans.
+      reviewText() = cut to 2,000 code points (`…`; the patterns are not
+      linear), sanitize, then spans; checkpoint.ts fact() uses it too.
     path: src/kernel/supervisor/instruction-like.ts
     type: module
     tags: [gnomon, kernel, supervisor, taint, paradigm-8]
@@ -303,7 +356,10 @@ components:
       effect), only when its input keys are command/description/timeout, no
       root is home-or-above, the card is not flagged and #shell-readonly
       proves the command read-only; in auto-edits and (F1, TD-2026-10-20-086)
-      ask (modeRef mode:ask:read-only), never in manual. K1 ANCHOR: classified
+      ask (modeRef mode:ask:read-only), never in manual. EVERY automatic pass is
+      sent by #writePass (T-2026-12-23-003): the mode is read again after its
+      approval.auto row and once more right before the stdin write; stricter
+      by then, nothing is sent and the request is judged afresh. K1 ANCHOR: classified
       with ctx.cwd = realpath(s.cwd); the allow sends updatedInput.command =
       anchorCommand(command, root, shellFlavour(session env SHELL));
       approval.auto{path: root, inputHash: the request's}; the session.inject
@@ -340,8 +396,8 @@ components:
       contentHash) carried in one {type:'ask-user', detail} block node the
       GUI verifies against contentHash; answers are null-prototype objects;
       every multi-line field body is fenced by fieldLines (FIELD_BODY_PREFIX
-      + an end marker; model-chosen keys JSON-quoted), the shared helper
-      that replaces the hardening lane's T-032(2) copy. PREVIEWS
+      + an end marker; model-chosen keys JSON-quoted; broker/card-text.ts,
+      re-exported by permission.ts). PREVIEWS
       (#gui-ask-card, 2026-10-24, probe p-ask-2.1.309): claude 2.1.309 sends
       `preview` on options, so it is a known option key (text ≤
       ASK_MAX_PREVIEW_CHARS 4000, a fenced `preview N.M` card field, in the
@@ -366,14 +422,51 @@ components:
       (expire 'session-exited', nothing written). Every answer is logged
       session.inject{origin:'kernel', hash, bytes} first. A permit never
       means allow (P8-D92). ROUND 2 (Aegis): the card block is wrappedBlock
-      (never cut); every input field shown (key=value); MultiEdit per edit,
+      (never cut); the path, repo and tool name go through #card-text
+      cardLine (escaped in a fence when not clean single-line text; the plan's
+      flags carry it into the raise); a relative path resolves against
+      ctx.cwd, where the child runs (ctx.repo is display and scope), and a
+      Bash card adds `runs in:` when the two differ; every input field shown (key=value); MultiEdit per edit,
       NotebookEdit source in full, Write the only excerpt; auto-deny
-      sandbox-escape / bad-input / too-large; deniedWrite case-folds on
-      darwin+win32; policy.json permissions.ask for ALWAYS_ASK_TOOLS;
+      sandbox-escape / bad-input / too-large / path-too-long (tooLongToOpen
+      on the RESOLVED path of a file tool, before deniedWrite resolves it on
+      disk and before the room's gate, so it wins over a lease line;
+      PATH_TOO_LONG_LINE holds no path text); deniedWrite folds names as
+      APFS does on darwin and lower-cases on win32, judges every macOS alias
+      form of the path and of each entry, and denies outright a path whose
+      place no text tells (by inode, or over the prefix bound;
+      manifest/path-spelling.ts; before any file-system call) and one that
+      spends the request's step budget (ResolveSteps, manifest/policy.ts:
+      one for this check and the room's writeForms, T-2026-12-22-002) gets
+      path-unresolved with PATH_UNRESOLVED_LINE, room or no room; policy.json permissions.ask for ALWAYS_ASK_TOOLS;
       control_request turn.event rows hash-only; a malformed body under a
       valid id is denied, a bad id logs approval.suspect
       malformed-permission-request; the ungated-tool-use detector
-      (tool_result of a gated tool with no request); pending entries carry
+      (tool_result of a gated tool with no request) and its other half, the
+      unasked-tool tripwire (G-MIR-02; Aegis gate E, defect A): a tool_result
+      for an ALWAYS_ASK_TOOLS tool whose tool_use id had no can_use_tool
+      request in this session and which Claude Code refused by its own
+      permission rules (claudeRefusedAlone: it reports the call rejected, or
+      the error's first line is Claude Code's permission denial). For Edit,
+      Write, MultiEdit and NotebookEdit the call's own path (from its
+      tool_use input, resolved against the session's cwd; one too long to
+      open is not kept: kernelDeny 'unknown') is judged by deniedWrite over
+      the session's denyWrite: the kernel denies it too ⇒ the mirror did its job, no row and no count; the kernel
+      would not deny it ⇒ approval.suspect{why:'unasked-tool-refusal', hsid,
+      tool, toolUseId, decision, kernelDeny:'no'}. Bash names no path: its row
+      carries kernelDeny:'unknown', as does a path that spends the step budget. Each half writes at most UNASKED_ROW_CAP
+      (8) rows a session, the rest as one {coalesced, count} row per half at
+      exit; decision is cut at UNASKED_DECISION_MAX. Not judged: a call the
+      kernel answered in any way (auto-pass, card or deny; its id is in
+      Session.requested), a tool_use this stream never showed (a call from
+      before a restart), a replayed line, a tool the policy removes by name
+      (Bash on win32), and Claude Code's own input errors (a file not read
+      yet). Neither half sees an unasked Bash that ran and failed: its error
+      result carries the command's own output, which cannot be told from an
+      input check. unaskedOf(hsid) gives the live session's counts {ran,
+      refused} (each stops at UNASKED_COUNT_MAX) for
+      status.runModes.sessions[].unasked; it never
+      throws into the stream handler; pending entries carry
       closedWhy (the expire why); repo-hook cards for PreToolUse /
       PermissionRequest carry TOOL_APPROVAL_WARNING. P8-D94 / G-SUB-07 (M1.7 slice 2, founder
       ruling): repo-hooks.ts extracts the repo's project/local hooks (strict;
@@ -423,10 +516,23 @@ components:
       FOLLOW-UPS (Aegis F1-F3): symlinked dirs in the subtree are realpath'd
       (outside the git top or into node_modules refuses); `dep-steering`
       read-denies CLAUDE*.md and .claude/** under any node_modules (SBPL
-      regex + Read rules); every in-repo import target (existing or not) is a
-      write-deny literal (memoryImports, MAX_IMPORT_TARGETS) and the repo
+      regex + Read rules); every in-repo import target (existing or not) is an
+      exact write deny (an `entry`: it may be a file or a directory, so it has
+      no Claude rule; memoryImports, MAX_IMPORT_TARGETS) and the repo
       context is staged before the policy; permission.ts deniedWrite matches
       `steering`, so those writes are auto-denied with no card.
+      auto-edits.ts autoEditPass refuses (`flagged`) a path a card would flag
+      (#card-text textFlags), so such an edit is always carded.
+      F1 (Aegis gate E): auto-edits.ts autoEditPass takes the session's git
+      dirs (Session.gitDirs, policy.ts sessionGitDirs, read once at spawn) and
+      refuses gate-class with rule git-dir for a path inside one, so an edit
+      of HEAD or refs in a --separate-git-dir or in a bare repository opened
+      as the root is a card under auto-edits and under a repo-edits rule (the
+      gate-class rule knows a git dir by the name .git only). deniedWrite and
+      the profile renderer end in a never check: a new PathMatch does not
+      compile without its line. At spawn dropDirectoryRules leaves a bare
+      rule on a directory out of policy.json and the session.sandbox row
+      carries mirrorDropped{count, first}.
       F3a: an SBPL-inexpressible import target refuses only its dir; F4: the
       subtree audit collects /^claude[^/]*\.md$/i (CLAUDE.local.md too); F1a:
       dangling symlinked dirs resolved lexically (outside/node_modules refuse).
@@ -556,7 +662,10 @@ components:
       paragraph every Claude Code session the #supervisor spawns carries in
       its --append-system-prompt (sessionSystemPrompt: the caller's
       systemPrompt, then HOST_GUIDANCE, then GIT_VERBS_GUIDANCE when the
-      kernel verbs are on). It says the session runs inside Gnomon headless:
+      kernel verbs are on). ROOM_GUIDANCE, the fixed line of spec §3.10, is
+      added after HOST_GUIDANCE only for a session that has a room and is
+      served the room tools; it rides argv and is not an input of the resume
+      layers hash. It says the session runs inside Gnomon headless:
       no slash commands (/plugin, /mcp, /config, /login), no TUI the human
       can type into, no "restart the session" or interactive claude; prefer
       Gnomon's tools (gnomon_git_*) and Settings screens (MCP servers,
@@ -576,7 +685,8 @@ components:
       re-check C1 C2 H1-H4 M1-M3 + Low closed) in
       src/kernel/supervisor/shell-readonly.ts. Side-effect free, fails closed;
       reads the filesystem (realpath, readdir) only to check symlinks and
-      expand globs. parseShell is a real tokenizer/parser for a shell subset
+      expand globs (manifest/glob-match.ts, linear in the stars; one command
+      matches at most MAX_GLOB_NAMES names, then it asks). parseShell is a real tokenizer/parser for a shell subset
       (quotes, escapes, line continuations, $NAME/${NAME}, $(...), backticks,
       <(...), globs, tilde, comments, ; && || | & newline, subshells, for-in
       loops, redirections with IO numbers, heredocs); it refuses $((...)),
@@ -684,7 +794,11 @@ components:
       case, substitutions) and sees through quoted or split names, env prefixes,
       wrappers (command, env, exec, nohup, time, nice, timeout, sudo, xargs …),
       absolute paths and .exe, sh|bash|zsh -c and eval scripts; a command the
-      parser refuses is token-scanned so a parse error never hides one. A list,
+      parser refuses is token-scanned so a parse error never hides one. A
+      command has no length limit, so every step is linear and none cuts an
+      argument; the token scan looks at 256 tokens from each start, and at the
+      whole rest for a command a later word decides (64 times, then it is a
+      hit), so the bound never turns a hit into a miss. A list,
       not a proof (D4 closes the rest). The supervisor's #onPermission wiring is
       a later chunk.
     path: src/kernel/supervisor/net-class.ts
@@ -693,6 +807,7 @@ components:
     signals: []
     tests:
       - test/net-class.test.ts
+      - test/bash-size-session.test.ts
   always-rules:
     description: >-
       #always-rules (spec §3.4 S-L1, S25-C2; gui-complete item 2) in
@@ -898,7 +1013,9 @@ components:
       unresolved past WEB_USE_CAP taints at once (G-TNT-09). Unchanged: read-only Bash, one-off cards,
       auto-edits, exact, prefix, file and repo-edits rules, the cached unlock. Luna 8.2.4 1b: taintCauseSentence (the one cause
       table, local HH:MM) and taintCardLine put "<cause>, so <what
-      changed>." under the title (withTaintLine) of a permission card taint
+      changed>." under the title (withTaintLine) as the one Text node marked
+      `taint` (taintNode: 'always' when an Always takes presence, else 'line';
+      blockWithTaint on the verb cards) of a permission card taint
       changed: an outside or Paradigm read that would have passed ("this
       read asks first") or an Always offer now fresh ("Always takes Touch
       ID or your password"); a contained-check card says "this check asks
@@ -941,8 +1058,11 @@ components:
       body, probe p-taint-sources a), or on whatever line comes first;
       Session.skillTainted is retired. C4 (recorded only): accepted Edit,
       Write, MultiEdit and NotebookEdit results write !file.written{hsid,
-      path (repo-relative), tool, postHash (hashed after the result),
-      tainted}; accepted first-party Paradigm write ops write
+      path (the tool's path resolved against the cwd, then repo-relative, at
+      most AUTO_WORK_PATH_MAX), tool, postHash (hashed after the result),
+      tainted}; when that row does not land (a path its closed check
+      refuses, or a file that cannot be read for the hash) room.wrote is
+      told instead; accepted first-party Paradigm write ops write
       !paradigm.written{hsid, op, id?, tainted}; the ledger's written and
       steers count those after the first intake. Aegis 3g: on a tainted
       session an edit to a steering path (.purpose, README*, docs/**/*.md,
@@ -992,9 +1112,13 @@ components:
       Aegis 824 L3: the read check fails closed. A read-class result whose
       check throws (#readHit returns 'failed'), or a read id evicted
       unresolved from readUses past TOOL_ID_CAP, taints a clean session
-      inherited-file when its repo has a live mark (#readFailClosed;
-      MarkWatch.liveHit names the mark); a repo with no live mark is left
-      clean (test/file-marks-session.test.ts).
+      inherited-file when its repo has a live mark, or a deleted file's
+      hash-only mark (#readFailClosed; MarkWatch.liveHit names the mark); a
+      repo with neither is left clean (test/file-marks-session.test.ts). T-2026-12-22-002: the paths of
+      one result or gnomon_run command share one PathLookup
+      (LOOKUP_STEPS_MAX file-system steps); spent, it throws ('spent'), and
+      then a live or hash-only file mark in any repo taints
+      (MarkWatch.anyFileHit: live marks first).
     path: src/kernel/supervisor/file-marks.ts
     type: module
     tags: [gnomon, kernel, approvals, security, paradigm-8]
@@ -1004,6 +1128,7 @@ components:
       - test/file-marks.test.ts
       - test/file-review.test.ts
       - test/file-marks-session.test.ts
+      - test/mark-lookup.test.ts
   file-review:
     description: >
       request.file.marks returns paradigm[].text{frame:'outside-text', body, truncated} (or
@@ -1040,9 +1165,16 @@ components:
     description: >
       #session-rewind (8.2.4 taint arc C7, spec §3.4.4) in
       src/kernel/supervisor/rewind.ts: request.session.reset{via:'rewind'}
-      builds the since list from the kernel rows after the anchor and git
+      builds the since list from the kernel rows after the anchor (by log
+      sequence from the first intake's first row; by time a tie counts as
+      after, and a write flagged tainted always is) and git
       against the anchor HEAD, binds it to sinceHash and spawns the rewound
-      session (no automatic file reviews).
+      session (no automatic file reviews). A Paradigm write is named by its
+      family (paradigmFamily in intake-sources.ts, shared with the seed),
+      never by the op's own words or its id. The text for Claude has only
+      the items the page shows (REWIND_SINCE_SHOWN), each path, subject and
+      command quoted on one line, the rest as counts,
+      and `flagged` counts only those; the log row keeps up to 50 a list.
     path: src/kernel/supervisor/rewind.ts
     gates: ['^session-reset-gate']
     signals: ['!rewind.since', '!request.session.back']
@@ -1173,7 +1305,9 @@ components:
       !rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} (HEAD read
       once with git). src is closed by kind: web = host + urlHash (never the
       URL, never page text; an unreadable host is unknown.invalid), search =
-      query (control characters and URLs taken out, capped) + queryHash,
+      query (control characters and every word with a :// taken out in linear
+      time, the agent's query has no length limit; at most 512 UTF-16 units) +
+      queryHash,
       peer = from; C3 adds mcp, bash and skill. Web tool_use inputs are read
       into Session.intakeSrcs at the tool_use (bounded like webUses).
       ChainTracker keeps the main chain's uuids and the rolling chainDigest
@@ -1255,7 +1389,9 @@ components:
       WorkCheckVerb is served on the kernel SDK server beside #git-verbs
       (kernel-mcp.ts kernelVerbs). Every call writes work.check requested,
       then refused | ran | failed (hash-only: family, argvHash, closureHash,
-      profileHash; never argv text, paths or output). ^auto-work-gate: no
+      profileHash; never argv text, paths or output). An auto pass asks
+      stillAllowed after its row and runWorkCheck asks it again right before
+      the spawn (T-2026-12-23-003: stricter ⇒ the card, a deny in manual). ^auto-work-gate: no
       card only in auto-work, not a loop, not tainted, not local, not
       suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js,
       npx tsc, vitest, eslint and, since 8.2.5 B4, cargo (profile v4, the
@@ -1268,6 +1404,12 @@ components:
       each run's leader is tracked in DaemonChildren (kind work-check, the
       daemon passes `children`); Aegis H1: closeSession removes the
       session's checks' cache `<home>/sessions/<x>-wccache`.
+      T-2026-12-09-001 (G-AWK-29): the agent's text names the session
+      PATH folders the check did not get (pathLeftOut, pathNote; every one)
+      on the session's first check that ran, on an exit other than 0 or a
+      timeout, when one is not on defaultSessionPath, or on the fallback;
+      else it is quiet. SessionState.pathNoted is set only when an answer
+      that named them was returned (not for a cancelled call).
       8.2.5 (Aegis 825 §4, G-AWK-23): workCheckToolchain(family, userHome)
       and the toolchain option are per family; only cargo gets
       ~/.rustup/toolchains.
@@ -1285,7 +1427,8 @@ components:
       and raises ONE Resume card (allow re-snapshots, writes
       auto-work.resumed); the supervisor calls suspendForGateClass when it
       raises a card for an edit or command on a gate-class path
-      (gateClassTargets; gate-class-edit). Aegis 825 final pass: when
+      (gateClassTargets: each word is resolved, then measured by
+      tooLongToOpen; gate-class-edit). Aegis 825 final pass: when
       runWorkCheck reports (onViteTempLeft) a <node_modules>/.vite-temp its
       run-end clear could not remove, #viteTempLeft suspends with
       gate-class-changed and that repo-relative path (the GUI's existing
@@ -1303,7 +1446,8 @@ components:
       Luna's 8.2.4 brief: STEER_LINE(shown, input) names the command and
       the gnomon_check JSON; checkCardLines (title "Allow contained check
       …", the contained k-line, the why-it-asks line, or the taint line);
-      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more").
+      the Resume card (RESUME_LINES, cutPaths: 3 then "and N more"; each file on a
+      `  file:` line).
       workCheckBlock(lines, detail) (Mika M3): the check and Resume cards
       carry their hashed detail as ONE {type:'work-check', detail} node
       after the wrapped lines, so the GUI keys the card face off a
@@ -1360,9 +1504,15 @@ components:
       NetRunExtra.markerDir = <session dir>/net-run; launch(argv, marker) renders it as
       spawnMarker); at exit sweepSpawn kills attributed processes, orphans per
       ORPHAN_KILLS_ENABLED (session.anomaly sweep-kill rows); net.run{orphans} counts them.
-      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, argv) (wired by the supervisor to #file-marks) names the argv
-      operands that carry live unreviewed marks; netRunMarksLine puts them on the card (a lookup failure logs and names
-      none). REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
+      Aegis 824 H7: NetRunVerbOptions.marksFor(cwd, command) (wired by the supervisor to #file-marks) returns {marked, unchecked}:
+      the files the command names (#command-words) that carry live unreviewed marks, and whether its words leave a file
+      unsettled (Aegis S1), or a check failed, ran out of steps
+      or was left when 16 were found. netRunMarkNodes puts the names on the card and, when unchecked (logged), a second
+      line saying the other files were not checked; with no names, one line saying the command was not checked. Each is
+      its own node with fileMarks 'line', set by position and never by words; a line over MARKS_LINE_MAX (180) points at
+      one fence of the names (rows fileMarks 'name'). The hashed detail.fileMarks {found, unchecked}
+      says they are there, and is written with nothing found too, so a card without it can be told apart. A folder over
+      FOLDER_IN_LINE_MAX (120) characters is fenced as an unclean one is. REFUSE_RUN_ON_MARKED_OPERANDS = false: refusing such a run is a pending founder decision. Aegis 824 L4:
       a group that answered ESRCH is never signalled again (#kill, and execContained in #work-check). M6 open: a
       per-run marker and exit sweepSpawn need NetRunExtra.launch to carry a spawn marker (supervisor wiring).
       #net-run-verb, the kernel verb gnomon_run and ^net-run-gate (8.2.4 D4; arky-d4-plan §2f; founder F3; spec
@@ -1374,9 +1524,10 @@ components:
       s.env minus the proxy vars, detached, DaemonChildren kind net-run, group killed at exit, timeout and session
       close. Output capped, redacted, framed as outside text; net.run rows hash-only; the result is
       session.intake{bash-network}. In an `on` session a network Bash is denied with the steer naming gnomon_run.
-      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): argv operands and --opt=value values
-      carrying a live #file-marks mark (a file by path or content, or a dir holding one), relative to the cwd,
-      are named on the card (G-TNT-71).
+      Aegis 8.2.4 H7: the supervisor wires marksFor (#markedOperands): the names #command-words gives, those
+      carrying a live #file-marks mark (a file by path or content, or a dir holding one; each operand is resolved,
+      then measured by tooLongToOpen), relative to the cwd, are named on the card (G-TNT-71). The folder, hosts and
+      operands go through #card-text cardLine; the command is one logical line, so its further lines are marked.
     path: src/kernel/supervisor/net-run-verb.ts
     gates: ['^net-run-gate']
     type: module
@@ -1385,6 +1536,26 @@ components:
     signals: ['!net.run', '!session.intake']
     tags: [gnomon, kernel, security, taint, net-guard, 8.2.4]
     tests:
+      - test/net-run-session.test.ts
+      - test/net-run-marks-line.test.ts
+      - test/net-run-card-browser.test.ts
+  command-words:
+    description: >-
+      #command-words (Aegis S1; spec §3.4.6, G-TNT-71) in src/kernel/supervisor/command-words.ts. Pure, linear in the
+      command's length. shellPieces splits a command at blanks, operators and quotes (the gate-class paths of
+      #work-check-verb). commandWords gives every text that may be a file's name (the words with quotes dropped, split at
+      blanks and at operators too, and the values in NAME=value, --flag=value, -fvalue, @value, a:b and a,b), and
+      `unsettled` when the command holds what splitting can't settle: quotes round a blank or an operator, a glob, a brace
+      list, an expansion, a backslash, a home folder, a here-document, a folder change, eval, xargs or a shell's -c. It is
+      no parser: a caller says it could not check rather than guess. A word with `..` after a name (a/../b) is unsettled;
+      climbsOut tells one that starts with ../, which #markedOperands could not check when it is not there from the
+      command's folder. Not seen: a file a program finds by itself (node ./evil for evil.js, python -m), npm scripts and
+      make targets, a name behind bundled short flags (tar -xzfevil.tgz), a built or encoded name.
+    path: src/kernel/supervisor/command-words.ts
+    type: module
+    tags: [gnomon, kernel, security, taint, 8.3]
+    tests:
+      - test/command-words.test.ts
       - test/net-run-session.test.ts
   prefix-policy:
     description: >-
@@ -1423,6 +1594,82 @@ components:
       - test/approval-prefix-scope.test.ts
       - test/always-prefix-rules.test.ts
       - test/permission-session.test.ts
+  messaging-closure:
+    description: >-
+      #messaging-closure (linked sessions arc, phase 0, T-2026-12-15-002; probe
+      p-cross-session) in src/kernel/supervisor/messaging-closure.ts. Claude
+      Code's built-in cross-session messaging is closed in every session the
+      kernel spawns. Policy half (manifest/policy.ts): ListAgents is a bare
+      name in policy.json permissions.deny on every platform
+      (MESSAGING_DENY_TOOLS), SendMessage is in ALWAYS_ASK_TOOLS, and
+      policy.json carries crossSessionInbound 'refuse' (defence in depth).
+      Kernel half, pure functions with one call per site in supervisor.ts:
+      messagingDecision passes a SendMessage only when its input has exactly
+      the seven probed keys, type 'message', recipient_kind 'agent', to equal
+      to recipient, and to an agent id (1 to 64 of A-Z a-z 0-9 _ -) that
+      noteAgentResult read from an `agentId: <id>` line of THIS session's own
+      Agent or Task result (never an error or rejected result; at most 4 a
+      result and 256 a session, past which a new id is not recorded and its
+      send is denied). answerMessagingRequest is the permission path's call,
+      after the held denies and before any card is composed: a pass is behind
+      the loop clamp (loopClampAllows 'subagent-message') and writes
+      approval.auto{modeRef:'subagent-message'} before the allow (no row, no
+      allow); everything else, and every ListAgents request, is denied with
+      the fixed line MESSAGING_DENY_LINE, no card and no Always, and at most
+      one session.anomaly{why:'messaging-refused', toHash, recipientKind} a
+      turn (a sha256 hex of `to`, a closed kind, never the text).
+      ungatedDetectorCovers names SendMessage and ListAgents for the
+      ungated-tool detector. messagingOpenAtInit: at every system.init a tool
+      list naming ListAgents stops the session (reason 'messaging-open') with
+      session.anomaly{why:'messaging-open'}; the adapter's init event carries
+      the tool names for it. The two anomaly reasons are not in
+      gnomon-contracts yet: writeMessagingAnomaly asks the contract's
+      validateKindPayload and writes nothing until it admits the payload
+      (slice 4), so the deny and the stop never wait on the row. Not built
+      here: the session profile's socket denies (platform/darwin).
+      The init tool pin (G-MSG-01): PINNED_INIT_TOOLS is the 25 built-in
+      names probe p-cross-session recorded for a kernel launch
+      (answers.kernelLaunchInitTools, claude 2.1.340, darwin); re-run the
+      probe at every Claude repin, the test reads the result file so the two
+      cannot drift. INIT_TOOL_ALTERNATES are the names outside it the kernel
+      already handles by name (PowerShell for win32, MultiEdit, Agent, Glob,
+      Grep, TodoWrite, TaskCreate, TaskUpdate, TaskList), since the binary is
+      pinned by sha256 and any Claude Code from the 2.1.288 floor can be it.
+      At every system.init noteInitTools (the supervisor's one call) writes
+      one session.anomaly{why:'init-tool-unknown', tool} per built-in name
+      outside both (unknownInitTools: mcp__ names skipped, at most 8 an init,
+      an entry that is not a plain name reported once as 'malformed_name').
+      An anomaly only: it never stops the session. The reason waits on the
+      contract like the other two. messagingOpenAtInit(tools, {fallback})
+      also stops on SendMessage when fallback is true; nothing sets it
+      (fallback mode is not in force).
+      Real-Claude proofs: probe p-cross-session answers.forgedKindRealPeer (a
+      forged recipient_kind 'agent' aimed at a real peer address arrives as
+      'name') and test/messaging-closure-claude.probe.test.ts
+      (GNOMON_REAL_CLAUDE=1: a real session under the real supervisor, the
+      subagent send allowed with its approval.auto row, a peer name denied).
+      The turn rule (Aegis slice 4 review): answerMessagingRequest also denies
+      a SendMessage when the session has no kernel-sent turn outstanding
+      (turnOutstanding, the supervisor's turn permits, passed from the one call
+      site): a background Agent's completion is a turn the kernel did not send,
+      and a send passed inside it would be repeatable by the model; the deny is
+      the fixed line and the messaging-refused row. unknownInitTools skips
+      MESSAGING_DENY_TOOLS, so an init naming ListAgents writes ONE row
+      (messaging-open), not two.
+      Aegis slice 2 review: an init with NO tool list also stops the session
+      (fail closed), and the seen-agent-id set is model-writable (a foreground
+      subagent can print an agentId line), so recipient_kind is the SOLE gate
+      until slice 3's forged-recipient_kind probe; if that fails, fallback mode.
+    path: src/kernel/supervisor/messaging-closure.ts
+    type: module
+    signals: ['!approval.auto', '!session.anomaly']
+    tags: [gnomon, kernel, security, messaging, linked-sessions, phase-0]
+    tests:
+      - test/messaging-closure.test.ts
+      - test/permission-session.test.ts
+      - test/session-supervisor.test.ts
+      - test/messaging-closure-claude.probe.test.ts
+    oracles: [G-MSG-01, G-MSG-02]
 flows:
   tainted-egress-guard:
     description: >-

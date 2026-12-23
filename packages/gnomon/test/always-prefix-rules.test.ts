@@ -115,7 +115,7 @@ describe('#always-rules prefix rules (TD-2026-10-20-294)', () => {
   });
 
   it('a Bash card offers prefix choices (first two argv words, policy-checked) inside contentHash detail only for one literal simple command', () => {
-    const plan = (command: string) => composePermission({ requestId: 'q', toolName: 'Bash', toolUseId: 't', input: { command } }, { repo: '/r', denyWrite: [] }) as { kind: string; detail: Record<string, unknown>; block: { children: Array<{ type?: string; detail?: unknown }> } };
+    const plan = (command: string) => composePermission({ requestId: 'q', toolName: 'Bash', toolUseId: 't', input: { command } }, { repo: '/r', cwd: '/r', denyWrite: [] }) as { kind: string; detail: Record<string, unknown>; block: { children: Array<{ type?: string; detail?: unknown }> } };
     const p = plan('git log -n 5');
     expect(p.detail.prefixOptions).toEqual([['git', 'log']]); // Aegis H1: never one word
     expect(p.block.children.filter((c) => c.type === 'bash-prefix').map((c) => c.detail)).toEqual([p.detail]);
@@ -140,7 +140,7 @@ describe('#always-rules prefix rules (TD-2026-10-20-294)', () => {
 describe('3-word prefixes (Aegis 2026-10-23, TD-2026-10-23-939 follow-up): offered beside the 2-word one, same policy', () => {
   it('a Bash card offers the 2- and the 3-word prefix #prefix-policy allows; never one word, never a refused one', () => {
     const offers = (command: string): unknown => {
-      const p = composePermission({ toolName: 'Bash', input: { command }, toolUseId: null } as never, { repo: '/work/repo', denyWrite: [] });
+      const p = composePermission({ toolName: 'Bash', input: { command }, toolUseId: null } as never, { repo: '/work/repo', cwd: '/work/repo', denyWrite: [] });
       return p.kind === 'card' ? (p.detail.prefixOptions ?? []) : null;
     };
     expect(offers('paradigm lore record --type decision --title x')).toEqual([['paradigm', 'lore'], ['paradigm', 'lore', 'record']]);
@@ -192,7 +192,7 @@ describe('scoped edit rules fold and match (TD-2026-10-23-939 follow-up)', () =>
 
 describe('G-BRK-09 (Aegis C6\'a2-2 M1): a destructive program is never a prefix rule (offer, fold, match)', () => {
   const offers = (command: string): unknown => {
-    const p = composePermission({ toolName: 'Bash', input: { command }, toolUseId: null } as never, { repo: '/work/repo', denyWrite: [] });
+    const p = composePermission({ toolName: 'Bash', input: { command }, toolUseId: null } as never, { repo: '/work/repo', cwd: '/work/repo', denyWrite: [] });
     return p.kind === 'card' ? (p.detail.prefixOptions ?? []) : null;
   };
   it('no rm, mv, dd, truncate, shred, chmod, chown or rsync prefix is offered; nor git clean/reset, find or xargs', () => {

@@ -105,7 +105,6 @@ export const FR = Object.freeze({
   foldAt: 80,
   cutNote: 'the diff is too long to show whole',
   confirm: 'It reviews every change above exactly as you see it now.',
-  presence: 'Review all is one click while one-click approving is on · never by voice or by another agent',
   presenceTouch: 'Review takes Touch ID or your password · never by voice or by another agent',
   palette: 'Review files written after outside text',
   textWhy: { 'id-unknown': 'Gnomon couldn’t name this entry, so it can’t show its text', 'not-found': 'its text isn’t there any more', unreadable: 'Gnomon couldn’t read its text' } as Readonly<Record<string, string>>,
@@ -151,10 +150,10 @@ export const entryReviewedKey = (e: MarkEntry): string => (e.text === null && e.
 /** Mika 824 S14: a writer session this page hasn't loaded is `an earlier session`, never an id fragment. */
 export const EARLIER_SESSION = 'an earlier session';
 
-/** Luna §6a foot key: `Review all · 6` (· Touch ID when not armed). Entries without text shown don't count. */
-export function reviewAllKey(m: Marks, armed: boolean): string {
+/** Luna §6a foot key: `Review all · 6 · Touch ID`: its card is hand-only, so the kernel never takes a click for it. Entries without text shown don't count. */
+export function reviewAllKey(m: Marks): string {
   const n = m.files.length + m.paradigm.filter(entryInReviewAll).length;
-  return `Review all · ${n}${armed ? '' : ' · Touch ID'}`;
+  return `Review all · ${n} · Touch ID`;
 }
 
 /** Luna §6a states by the refusal's why (never the raw text). */

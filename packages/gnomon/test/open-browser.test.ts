@@ -9,8 +9,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { isOpenableUrl, noOpenFromEnv, openInDefaultBrowser, OSASCRIPT, presentUrl, terminalOpener, type OpenerChild, type OpenerSpawn, type OpenResult } from '../src/cli/open-browser.js';
+import { isOpenableUrl, LAUNCH_URL_PATTERN, noOpenFromEnv, openInDefaultBrowser, OSASCRIPT, presentUrl, terminalOpener, type OpenerChild, type OpenerSpawn, type OpenResult } from '../src/cli/open-browser.js';
 import { printLaunch } from '../src/cli/launch-tty.js';
+import { parseLaunchFragment } from '../../gnomon-gui/src/core/launch.js';
 import { runUpCommand, upOpener } from '../src/cli/up-cli.js';
 import { runBareCommand } from '../src/cli/bare-cli.js';
 import { runSetupCommand } from '../src/cli/setup-cli.js';
@@ -90,6 +91,13 @@ describe('openInDefaultBrowser: the URL travels on stdin only', () => {
     expect(f.calls).toHaveLength(0);
     expect(isOpenableUrl(URL1)).toBe(true);
     expect(isOpenableUrl('http://127.0.0.1:5/#setup=abc_-&k=x%2F.y')).toBe(true);
+    // G-PRF-05: the pattern's meaning did not change, and it already admits the kernel's look hint, with and without the folder hint
+    expect(LAUNCH_URL_PATTERN.source).toBe('^http:\\/\\/127\\.0\\.0\\.1:\\d{1,5}\\/#[A-Za-z0-9_=&%.-]+$');
+    expect(LAUNCH_URL_PATTERN.flags).toBe('');
+    for (const look of ['day', 'night']) {
+      expect(isOpenableUrl(`http://127.0.0.1:51234/#launch=${TOKEN}&k=MCowBQYDK2VwAyEA-key_x&look=${look}`)).toBe(true);
+      expect(isOpenableUrl(`http://127.0.0.1:51234/#launch=${TOKEN}&k=MCowBQYDK2VwAyEA-key_x&look=${look}&cwd=L1VzZXJzL3g`)).toBe(true);
+    }
   });
 
   it('non-darwin: failed, nothing spawned; a non-zero exit, a spawn error, a throw and a hang are all failed, never thrown', async () => {
@@ -144,6 +152,13 @@ describe('the terminal: opened, or printed as before', () => {
     expect(t.o.join('')).toContain('opening in your browser');
     expect(t.o.join('')).toContain("if it doesn't open: http://127.0.0.1:51234/#launch=T0k&k=KEY&cwd=abc");
     expect(t.o.join('')).toContain('Enter = a fresh URL');
+    // G-PRF-05: the kernel's look hint is in the minted URL; the folder hint is appended AFTER it, and the page's parser takes the result
+    const hinted = { launch: async () => ({ url: 'http://127.0.0.1:51234/#launch=T0k&k=KEY&look=day' }) as never };
+    const h = tty(true);
+    const seen: string[] = [];
+    expect(await printLaunch(hinted, h.io, 'keys', '&cwd=L1VzZXJzL3g', async (u) => (seen.push(u), { ok: true }))).toBe(true);
+    expect(seen).toEqual(['http://127.0.0.1:51234/#launch=T0k&k=KEY&look=day&cwd=L1VzZXJzL3g']);
+    expect(parseLaunchFragment(new URL(seen[0]!).hash)).toEqual({ launchToken: 'T0k', kernelPublicKey: 'KEY', look: 'day', cwd: 'L1VzZXJzL3g' });
     // the Enter keypress calls printLaunch again: the fresh URL opens too
     await printLaunch(k, t.io, 'Enter = a fresh URL', '&cwd=abc', open);
     expect(opened).toHaveLength(2);

@@ -45,6 +45,13 @@ export const WORK_CHECK_PROFILE_VERSION = 4;
 
 /** The exec dirs P-B2 measured with (the system's own; the toolchain and the roots are added per run). */
 export const WORK_CHECK_SYSTEM_EXEC: readonly string[] = Object.freeze(['/bin', '/usr/bin', '/usr/sbin', '/usr/libexec']);
+/**
+ * The dirs a run may exec system and toolchain programs from: the profile's exec allow (which adds the roots and cargo's
+ * target dir) and the run's PATH (sandbox/work-check.ts workCheckPath, which never does) both come from this one list.
+ */
+export function workCheckProgramDirs(toolchainReal: readonly string[]): string[] {
+  return [...new Set([...WORK_CHECK_SYSTEM_EXEC, ...toolchainReal])];
+}
 /** Execs denied after every allow (the plan's launchers + the keychain CLI); helper and osxkeychain go by regex. */
 export const WORK_CHECK_EXEC_DENY: readonly string[] = Object.freeze([...DARWIN_LAUNCHERS, '/usr/bin/security']);
 /** Write-denied below every root beyond gateClassPathRule: a run never rewrites the deps the next run executes (node_modules is gate-class since Aegis 8.2.4 M3; kept here so the deny never depends on that list). */
@@ -239,7 +246,7 @@ export function workCheckProfileSbpl(i: WorkCheckProfileInput): string {
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
-    `(allow process-exec* ${uniq([...WORK_CHECK_SYSTEM_EXEC, ...toolchain, ...roots, ...(i.execReal ?? [])]).map(sub).join(' ')})`,
+    `(allow process-exec* ${uniq([...workCheckProgramDirs(toolchain), ...roots, ...(i.execReal ?? [])]).map(sub).join(' ')})`,
     '(allow signal (target same-sandbox))',
     '(allow process-info* (target same-sandbox))',
     '(allow sysctl-read)',

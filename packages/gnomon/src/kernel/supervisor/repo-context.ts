@@ -43,7 +43,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { COMMAND_UNSAFE } from '../manifest/manifest.js';
-import { realpathLoose } from '../manifest/policy.js';
+import { realpathHost } from '../manifest/policy.js';
 import { readLayer, REPO_HOOK_FILES, uniqueRoots } from './repo-hooks.js';
 
 /** The generated plugin's name: its items appear as `project:<name>`. */
@@ -175,8 +175,8 @@ function hasMemory(dir: string): boolean {
  * above; without a git top-level, the cwd alone. `top` bounds every `@` import (the git top-level, else the cwd).
  */
 export function memoryChainOf(cwd: string, userHome: string): { chain: string[]; top: string } {
-  const home = realpathLoose(userHome);
-  const start = realpathLoose(cwd);
+  const home = realpathHost(userHome);
+  const start = realpathHost(cwd);
   const chain: string[] = [];
   let top: string | null = null;
   for (let d = start; ; ) {
@@ -247,7 +247,7 @@ export const MAX_SUBTREE_DIRS = 200_000;
 export function memoryFilesUnder(dir: string, maxDirs: number = MAX_SUBTREE_DIRS, top: string = dir): { ok: true; files: string[]; dirs: number } | { ok: false; why: string } {
   const files: string[] = [];
   const rel = (p: string): string => path.relative(dir, p).split(path.sep).join('/') || '.';
-  const topReal = realpathLoose(top);
+  const topReal = realpathHost(top);
   const stack: Array<{ d: string; claude: boolean; rules: boolean }> = [{ d: dir, claude: false, rules: false }];
   let dirs = 0;
   while (stack.length) {
@@ -278,7 +278,7 @@ export function memoryFilesUnder(dir: string, maxDirs: number = MAX_SUBTREE_DIRS
           } catch {
             continue;
           }
-          target = path.resolve(realpathLoose(path.dirname(p)), raw);
+          target = path.resolve(realpathHost(path.dirname(p)), raw);
         }
         if (!isUnder(topReal, target)) return { ok: false, why: `${rel(p)} is a symlinked dir leading outside the repo` };
         if (target.split(path.sep).some((x) => x.toLowerCase() === 'node_modules')) return { ok: false, why: `${rel(p)} is a symlinked dir leading into node_modules` };
@@ -307,7 +307,7 @@ const SBPL_UNSAFE = /["\u0000-\u001F\u007F]/;
 export function auditMemoryDir(dir: string, top: string, userHome: string, maxDirs: number = MAX_SUBTREE_DIRS, walked?: { ok: true; files: string[] }): { ok: true; imports: string[] } | { ok: false; why: string } {
   const listed = walked ? { ok: true as const, files: walked.files.filter((f) => isUnder(dir, f)) } : memoryFilesUnder(dir, maxDirs, top);
   if (!listed.ok) return listed;
-  const topReal = realpathLoose(top);
+  const topReal = realpathHost(top);
   const rel = (p: string): string => (isUnder(topReal, p) ? path.relative(topReal, p).split(path.sep).join('/') || '.' : p);
   const seen = new Set<string>();
   const imports = new Set<string>(); // F3: every in-repo target, existing or not
@@ -335,7 +335,7 @@ export function auditMemoryDir(dir: string, top: string, userHome: string, maxDi
       } catch {
         continue; // an in-repo target that does not exist: nothing to load
       }
-      if (!isUnder(topReal, realpathLoose(t))) return outside(t);
+      if (!isUnder(topReal, realpathHost(t))) return outside(t);
       if (st.isSymbolicLink()) return `${rel(file)}: an @ import is a symlink (${rel(t)})`;
       if (st.isFile()) {
         const w = visit(t, depth + 1);
@@ -437,7 +437,7 @@ function realDir(p: string): boolean {
  * sanitized skills copy the kernel later builds a skill's template from (never the live file).
  */
 export function buildRepoContext(i: { cwd: string; userHome: string; outDir: string; maxSubtreeDirs?: number; skillsOnly?: boolean }): RepoContext {
-  const cwd = realpathLoose(i.cwd);
+  const cwd = realpathHost(i.cwd);
   const { chain, top } = memoryChainOf(cwd, i.userHome);
   const ctx: RepoContext = { pluginDir: null, memoryDirs: [], importTargets: [], memoryRefused: [], skills: [], agents: [], commands: [], refused: [], dropped: [], frontmatterHooks: [] };
   // the outermost memory dir is walked once; a nested dir reuses that walk when it succeeded (else walks its own)

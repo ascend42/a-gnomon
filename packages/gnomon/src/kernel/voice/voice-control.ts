@@ -281,6 +281,11 @@ export interface VoiceControlOptions {
    * take (VoiceReports.takeLocalDrops), or undefined when there were none. Stamped as `localDrops` on rows.
    */
   localDrops?: () => Record<string, number> | undefined;
+  /**
+   * 8.3:linked-sessions: does the kernel hold this human's acknowledgement of the current liability text (a
+   * kernel-signed voice.liability.ack row; voice/liability-ack.ts)? Absent ⇒ only a carried hash passes.
+   */
+  liabilityAcked?: (principal: string) => boolean;
   /** V2a: raise the fresh-presence card for widening to conversation; resolves with its cardId. Absent ⇒ widening refused. */
   presence?: (req: VoicePresenceRequest) => Promise<{ cardId: string }>;
   /** V2a: idle auto-off for a conversation ceiling (clamped by ambientIdleMsOf; default 10 min) */
@@ -604,7 +609,10 @@ export class VoiceControl {
     if (send === 'pieces') this.#refusePiecesByLevel(p.hsid);
     // Aegis M-4: Send word and Pieces are liability modes: the human's attach carries the acknowledgement's hash
     // (shown in the GUI's dialog; for Pieces also on the presence card), and the kernel records it in the start row
-    if (send !== 'key' && p.liabilityAck !== VOICE_LIABILITY_ACK_HASH) throw voiceRefusal('voice-off', `send ${send} needs the liability acknowledgement ("${VOICE_LIABILITY_ACK_TEXT}")`, { send, cause: 'liability-ack', ackHash: VOICE_LIABILITY_ACK_HASH });
+    // 8.3:linked-sessions: OR it carries no hash and the kernel holds this human's voice.liability.ack row for the
+    // current text (voice/liability-ack.ts). A hash that is carried must still be the right one.
+    const ackHeld = p.liabilityAck === undefined && this.#o.liabilityAcked?.(asker.principal) === true;
+    if (send !== 'key' && p.liabilityAck !== VOICE_LIABILITY_ACK_HASH && !ackHeld) throw voiceRefusal('voice-off', `send ${send} needs the liability acknowledgement ("${VOICE_LIABILITY_ACK_TEXT}")`, { send, cause: 'liability-ack', ackHash: VOICE_LIABILITY_ACK_HASH });
     if (send === 'key' && p.liabilityAck !== undefined) throw bad('liabilityAck rides only a send word or pieces attach');
     if (p.continues !== undefined && typeof p.continues !== 'string') throw bad('continues names a prior voiceSessionId');
     const owner = this.#o.sessions.ownerOf(p.hsid);

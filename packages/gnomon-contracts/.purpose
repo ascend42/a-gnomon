@@ -130,6 +130,34 @@ components:
       Tests: test/auto-work-825-contracts.test.ts (pin, inverse via
       test/auto-work-825-delta.ts with CLIENT_API_ID_8_2_4, an 8.2.4 client's reading, the
       family rule); withoutGaps824Delta strips it first, so every older inverse still holds.
+    linked-sessions-contract: >-
+      8.3:linked-sessions (TD-2026-12-15-790; the linked-sessions arc's ONE clientApiId move,
+      contracts first: sha256:acd79d92c54c9a567686725bd27b0c72d6ce58b6830bd2764c4cf97dbd2631b0
+      -> sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179; kitId and
+      modAbiId unchanged). Contracts only (no room, lease or prefs behaviour). Built-in
+      messaging closed (#messaging-closure, spec §3.3): session.anomaly{why: messaging-open |
+      messaging-refused | init-tool-unknown} with toHash (sha256:<64 hex>) and recipientKind
+      (agent | name | other) for messaging-refused and tool (a plain name, 1..64) for
+      init-tool-unknown, each required for its reason and refused for every other
+      (SESSION_ANOMALY_FIELDS, SESSION_ANOMALY_FIELD_NAMES); descriptor messaging. #repo-room
+      (spec §3.10, #contract-repo-room): the kernel-owned kinds room.joined, room.left,
+      room.status, room.lane, room.overlap, lease.taken, lease.renewed, lease.enforced,
+      lease.released, lease.refused and the human asks request.lease.release and
+      request.lease.enforce, closed and checked at append; status.rooms; refusal reasons
+      leased, lease-conflict, lease-cap, lease-cooldown, bad-target (LEASE_REFUSAL_REASONS);
+      loop.land.waiting{reason:'leased'} and git.verb{why:'leased'}; hello feature rooms;
+      names only, unserved: room.post, room.read, request.room.post, gnomon_room_post,
+      gnomon_room_read. #config-prefs (spec §11.3, #contract-config-prefs): config.prefs's
+      closed payload {principal, deviceId, connId, rev, prefs}, the dispatcher-only
+      request.config.prefs{base, set}, the auth result prefs{rev, values}, descriptor
+      prefs{keys, maxBytes, …}, hello feature prefs. The voice liability acknowledgement:
+      request.voice.liability.ack{textHash} and the kernel-owned voice.liability.ack
+      {principal, textHash, at} (a consent record in the userland voice namespace),
+      status.voice.liabilityAck. No SESSION_TAINTS, TAINT_CAUSES, INTAKE_SRC_KINDS or
+      INJECT_ORIGINS value and no link kind. Tests: test/linked-sessions-contracts.test.ts
+      (pin, inverse via test/linked-sessions-delta.ts with CLIENT_API_ID_8_2_5, an 8.2.5
+      client's reading, every shape); withoutAutoWork825Delta strips it first, so every
+      older inverse still holds.
     session-panel-contract: >-
       8.2:session-panel (T-2026-11-29-005, folded into the unreleased 8.2.3
       clientApiId move: sha256:b9d4e4ba81bedba11377f475643e50143537646eb1f9fc61d2caa948b4239065
@@ -658,10 +686,15 @@ components:
       src/secret-rules.ts. SECRET_RULES is an ordered frozen list of {kind, source,
       flags, group?} (private keys, AWS, GitHub, Slack, Anthropic, OpenAI, JWT, npm,
       Stripe, GitLab, Google keys, passwords in URLs, bearer headers, generic
-      key=value assignments). ONE table, two users: the kernel's evidence redactor
-      (#loop-check, packages/gnomon/src/kernel/loops/secret-scan.ts, builds its
-      regexes with compileSecretRules; G-LOOP-27 output unchanged) and the dimension
-      write validator (secretKindsIn: the kinds that match, never the matched text).
+      key=value assignments). SECRET_MATCHERS is how text is matched: one matcher per
+      rule, generic-secret, url-password and jwt by hand in linear time (their
+      regexes take up to a minute for 16 KB of hostile text, T-2026-12-23-006); tests
+      hold that each finds exactly what its regex finds. ONE table, three users: the
+      kernel's evidence redactor (#loop-check, packages/gnomon/src/kernel/loops/
+      secret-scan.ts; G-LOOP-27 output unchanged), the push scan (#git-verbs,
+      push-scan.ts) and the dimension write validator (secretKindsIn: the kinds that
+      match, never the matched text). dim-shape.mjs of the dimension mod carries a
+      copy (gnomon/scripts/build-dimension-mod.mjs).
       Not an input of the client API descriptor, so a new rule never moves
       clientApiId. Pure, no DOM, no node:*.
     path: src/secret-rules.ts
@@ -1057,3 +1090,61 @@ components:
     tags: [gnomon, contracts, taint, paradigm-8]
     tests:
       - test/taint-consequence.test.ts
+  contract-rewind-note:
+    description: >-
+      The since list after a rewind (#session-rewind): REWIND_SINCE_SHOWN, how many files (3),
+      commits (3) and commands (2) are shown, and paradigmCounts, the words Paradigm writes are
+      counted in. The kernel's note to Claude and the GUI's since note both read them, so
+      Claude is sent no item the page does not show. Not a clientApiId input.
+    path: src/rewind-note.ts
+    type: module
+    tags: [gnomon, contracts, taint, rewind]
+    tests:
+      - ../gnomon/test/rewind-session.test.ts
+  contract-repo-room:
+    description: >-
+      8.3:linked-sessions (spec §3.10, TD-2026-12-15-790): the shared shapes of #repo-room,
+      contracts only. Closed values: lane kinds (main | wt), views (full | lane-state |
+      lane-leases), participant states, room.left reasons, overlap vias, lease states
+      (advisory | enforced), modes (exclusive | shared), scopes (lane | repo), release
+      reasons and refused whys. The resource name pattern [a-z0-9-]{1,40} and the known
+      resources (git, install, build: lane scope; tests-full, paradigm-commit, release:
+      repo scope). Caps (32 leases per participant, 256 per room, 64 participants, 16
+      targets per call, 64 footprint paths, 10 notices), ttl bounds (paths 5..240 minutes,
+      known resources 1..15) and text caps (branch and name 80, status 200, note 120).
+      checkRoomKindPayload checks the ten rows and the two lease asks for event.ts
+      validateKindPayload; validateStatusRooms checks status.rooms; isLeasePath (a file, or
+      a subtree with one trailing slash, repo-relative, NFC) and isRoomFilePath. A room.overlap
+      with no path is one for a file no row can name; ROOM_HEAD_UNNAMED is the head of a
+      branch the room cannot name, and such a room.lane carries no branch. The phase 2
+      names (ROOM_RESERVED_KINDS, ROOM_RESERVED_TOOLS) are constants only: never served,
+      never in a tools list. ROOMS_DESCRIPTOR rides CLIENT_API_DESCRIPTOR.rooms. Imports
+      nothing from event.ts.
+    path: src/room.ts
+    type: module
+    tags: [gnomon, contracts, linked-sessions, repo-room, paradigm-8]
+    tests:
+      - test/linked-sessions-contracts.test.ts
+  contract-config-prefs:
+    description: >-
+      8.3:linked-sessions (spec §11.3, T-2026-12-15-003): the per-device presentation
+      preferences of #config-prefs, contracts only. PREF_KEYS is the closed key set (theme,
+      motion, layout, pastOpen, groupsCollapsed, pinnedLocations, composerTall, modelLast,
+      modelByFolder, standingOfferedDay, dictationDelayMs, voicePreset, voiceCapture) with
+      one check per key (PREF_VALIDATORS); validatePrefs also holds the 8 KiB canonical-JSON
+      cap. groupsCollapsed and pinnedLocations hold location hashes (sha256:<hex>), never
+      paths. layout is the closed Layout shape {name (plain text, 1..40), visible:{sessions,
+      transcript, stack, workshop} booleans, stackWide, workshop: footer | right | left}, no
+      extra key at any depth; the lists repeat packages/gnomon-gui/src/core/commands.ts
+      (PANES, WORKSHOP_PLACES) because this package never imports the GUI, and slice 6 owes
+      the parity test. checkConfigPrefsPayload checks config.prefs{principal,
+      deviceId, connId, rev, prefs} for event.ts; validateConfigPrefsRequest checks the
+      dispatcher-only request.config.prefs{base, set} (null puts a key back to its default;
+      applyPrefsSet); validateAuthPrefs checks the auth result's prefs{rev, values}.
+      PREFS_DESCRIPTOR rides CLIENT_API_DESCRIPTOR.prefs. Never in prefs: key material, a
+      consent record, anything a kernel check reads.
+    path: src/prefs.ts
+    type: module
+    tags: [gnomon, contracts, linked-sessions, config-prefs, paradigm-8]
+    tests:
+      - test/linked-sessions-contracts.test.ts

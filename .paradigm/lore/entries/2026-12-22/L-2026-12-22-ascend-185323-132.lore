@@ -1,0 +1,15 @@
+id: L-2026-12-22-ascend-185323-132
+type: insight
+timestamp: '2026-12-22T18:53:23.863Z'
+author: ascend
+title: Decision TD-2026-12-22-963 recorded
+summary: Companion lore entry for decision record TD-2026-12-22-963. See .paradigm/decisions/TD-2026-12-22-963.yaml.
+symbols_touched:
+  - '#card-text'
+  - '#approval-broker'
+  - '#supervisor'
+references:
+  decision_id: TD-2026-12-22-963
+tags:
+  - companion-lore
+  - decision-reference

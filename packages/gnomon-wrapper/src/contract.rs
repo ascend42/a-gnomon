@@ -6,23 +6,44 @@
 //! "best effort". [`LaunchGrant`]'s Debug never prints the token or the key.
 use serde_json::Value;
 
+/// The launch look hint (spec §11.2 rule 2): the stored theme of the device, for the page's first frame. A closed
+/// set; the received string is compared and dropped, never carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Day,
+    Night,
+}
+
+impl Look {
+    /// The ONLY text a look adds to the page URL (static, never the received string).
+    fn fragment(self) -> &'static str {
+        match self {
+            Look::Day => "&look=day",
+            Look::Night => "&look=night",
+        }
+    }
+}
+
 pub struct LaunchGrant {
     pub port: u16,
     pub launch_token: String,
     pub kernel_public_key: String,
     pub bundle_hash: String,
+    /// absent on a line from a kernel that sends no hint (an older kernel, or a device with no day/night theme)
+    pub look: Option<Look>,
 }
 
 impl std::fmt::Debug for LaunchGrant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LaunchGrant").field("port", &self.port).field("launch_token", &"<redacted>").field("kernel_public_key", &"<redacted>").field("bundle_hash", &self.bundle_hash).finish()
+        f.debug_struct("LaunchGrant").field("port", &self.port).field("launch_token", &"<redacted>").field("kernel_public_key", &"<redacted>").field("bundle_hash", &self.bundle_hash).field("look", &self.look).finish()
     }
 }
 
 impl LaunchGrant {
-    /// The page URL (§11.2 rule 2): `http://127.0.0.1:<port>/#launch=<token>&k=<spki>`.
+    /// The page URL (§11.2 rule 2): `http://127.0.0.1:<port>/#launch=<token>&k=<spki>[&look=day|night]`. The look is
+    /// the last key here (a `cwd` would follow it) and comes from a static table.
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/#launch={}&k={}", self.port, self.launch_token, self.kernel_public_key)
+        format!("http://127.0.0.1:{}/#launch={}&k={}{}", self.port, self.launch_token, self.kernel_public_key, self.look.map_or("", Look::fragment))
     }
 }
 
@@ -86,7 +107,16 @@ pub fn parse_line(line: &str) -> Result<ChannelLine, &'static str> {
             let launch_token = v.get("launchToken").and_then(Value::as_str).filter(|s| b64url(s, 128)).ok_or("launch line: bad launchToken")?.to_string();
             let kernel_public_key = v.get("kernelPublicKey").and_then(Value::as_str).filter(|s| b64url(s, 256)).ok_or("launch line: bad kernelPublicKey")?.to_string();
             let bundle_hash = v.get("bundleHash").and_then(Value::as_str).filter(|s| bundle_hash(s)).ok_or("launch line: bad bundleHash")?.to_string();
-            Ok(ChannelLine::Launch(LaunchGrant { port, launch_token, kernel_public_key, bundle_hash }))
+            // optional (an older kernel sends none); a PRESENT value that is not one of the two strings refuses the line
+            let look = match v.get("look") {
+                None => None,
+                Some(l) => Some(match l.as_str() {
+                    Some("day") => Look::Day,
+                    Some("night") => Look::Night,
+                    _ => return Err("launch line: bad look"),
+                }),
+            };
+            Ok(ChannelLine::Launch(LaunchGrant { port, launch_token, kernel_public_key, bundle_hash, look }))
         }
         Some("setup") => {
             let port = v.get("port").and_then(Value::as_u64).filter(|p| (1..=65535).contains(p)).ok_or("setup line: bad port")? as u16;
@@ -181,6 +211,24 @@ mod tests {
         let dbg = format!("{g:?}");
         assert!(!dbg.contains(TOKEN) && !dbg.contains(KEY), "{dbg}");
         assert!(!format!("{:?}", ChannelLine::Launch(g)).contains(TOKEN));
+    }
+
+    #[test]
+    fn the_look_hint_is_optional_and_the_url_carries_it_from_a_static_table() {
+        let base = format!("http://127.0.0.1:4321/#launch={TOKEN}&k={KEY}");
+        for (extra, look, url) in [("", None, base.clone()), (r#","look":"day""#, Some(Look::Day), format!("{base}&look=day")), (r#","look":"night""#, Some(Look::Night), format!("{base}&look=night"))] {
+            let ChannelLine::Launch(g) = parse_line(&launch(extra)).unwrap() else { panic!("not a launch") };
+            assert_eq!(g.look, look, "{extra}");
+            assert_eq!(g.url(), url, "{extra}");
+        }
+    }
+
+    #[test]
+    fn falsifier_a_look_outside_the_closed_set_refuses_the_line() {
+        for extra in [r#","look":"x""#, r#","look":1"#, r#","look":"""#, r#","look":"Day""#, r#","look":"day ""#, r#","look":"day&cwd=L2V0Yw""#, r#","look":null"#, r#","look":true"#, r#","look":["day"]"#, r#","look":{"v":"day"}"#] {
+            let r = parse_line(&launch(extra));
+            assert_eq!(r.err(), Some("launch line: bad look"), "{extra}");
+        }
     }
 
     #[test]

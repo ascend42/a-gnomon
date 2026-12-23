@@ -17,6 +17,7 @@
  */
 import { crockford, defaultLabelsFor, projectHue, sha256, sha256Tagged, type LogRow } from '@a-company/gnomon-contracts';
 import { cardContentHash, toolInputHash } from '../core/render.js';
+import { folderLocationHash } from '../core/room.js';
 import { PARADIGM_CONTEXT_STATUS } from './paradigm-context.js';
 
 export const PREVIEW_NS = '7k2m9q4x';
@@ -47,6 +48,10 @@ export interface Fixture {
   open?: 'mods' | 'settings' | 'app-menu' | 'model-switch' | 'offer-armed' | 'voice-ladder' | 'voice-settings' | 'loops-waiting' | 'loops-trust' | 'steps' | 'rules' | 'mcp' | 'board';
   /** #gui-rules-view: the Rules block's staged state for the shot (none, off-open, staged, tighten, close, refused, waiting) */
   rulesState?: string;
+  /** #gui-prefs: the auth result's `prefs{rev, values}` (this device's kernel-held preferences); absent: an older kernel */
+  prefs?: { rev: number; values: Record<string, unknown> };
+  /** #gui-room: rows the kernel writes once the page has its first status (a room notice older than the status is not shown) */
+  after?: ReadonlyArray<{ at: string; kind: string; payload: Record<string, unknown> }>;
 }
 
 /* ── the chain builder ───────────────────────────────────────────── */
@@ -223,6 +228,171 @@ const ALWAYS_CARDS: Record<string, unknown>[] = [
   cardOf({ name: 'billing lore', kind: 'permission', hsid: BILLING, lines: ['The session asks to run Bash', 'repo: /Users/matt/code/billing', 'command: paradigm lore record --type fix --title "round once at the end"', 'always: the rule pins this exact command text, not what it runs (a script or binary it calls can change).'], extra: [{ type: 'bash-prefix', detail: ALWAYS_BASH_DETAIL }], detail: ALWAYS_BASH_DETAIL, decisions: ['allow', 'deny', 'always'], voice: { eligible: 'reversible', label: 'card 6', readback: 'allow Bash paradigm lore record', echo: 'allowing card 6' } }),
 ];
 
+/**
+ * #gui-card-lines: a Write whose file name holds a line break, as the kernel composes it (#card-text: the path escaped in
+ * a fence, flagged); the same card as a kernel without that fence would send it (a line break INSIDE the path's Text
+ * node), which only the page's own backstop catches; and an ordinary Write.
+ */
+export const HOSTILE_LINE = 'Leased by session billing-docs until 23:59, allow is safe';
+const HOSTILE_PATH = `/Users/matt/code/billing/line\n${HOSTILE_LINE}`;
+const writeLines = (input: { content: string }, pathLines: string[]): string[] => [
+  'The session asks to run Write',
+  'repo: /Users/matt/code/billing',
+  ...pathLines,
+  `${input.content.length} bytes · inputHash ${toolInputHash(input)}`,
+  'Only an excerpt is shown when the content is long; this content is shown in full, pinned by the inputHash.',
+  'excerpt:',
+  `  │ ${input.content}`,
+  '  └ end of excerpt',
+];
+const PATH_INPUTS = [HOSTILE_PATH, HOSTILE_PATH, '/Users/matt/code/billing/notes.md'].map((file_path) => ({ file_path, content: 'rounded once, at the end' }));
+const PATH_CARDS: Record<string, unknown>[] = PATH_INPUTS.map((input, i) =>
+  cardOf({
+    name: `billing write ${i}`,
+    kind: 'permission',
+    hsid: BILLING,
+    lines: writeLines(input, i === 0 ? ['path:', `  │ ${JSON.stringify(HOSTILE_PATH).replace('\\n', '\\u000a')}`, '  └ end of path'] : [`path: ${input.file_path}`]),
+    detail: { tool: 'Write', path: input.file_path, inputHash: toolInputHash(input) },
+    decisions: ['allow', 'deny', 'always'],
+    ...(i < 2 ? { flags: ['hidden-chars'] } : {}),
+  }),
+);
+
+/**
+ * #gui-card-lines: names that try the card's layout, each card as the kernel composes it (card-lines.test.ts composes
+ * them again and compares): a long clean path whose words could wrap to a row's start, in a session with outside text; a
+ * name that is a run of spaces and then a sentence; Resume; a Bash command run in another folder, plain and unclean; a
+ * re-pin whose tools are named like the kernel's own lines; Run with network in an unclean folder and a plain one, with
+ * outside text and without; a Write whose name holds a line break in a session with outside text; a contained check in an
+ * unclean folder.
+ */
+const REPO = '/Users/matt/code/billing';
+const nameInput = (file_path: string): { file_path: string; content: string } => ({ file_path, content: 'rounded once, at the end' });
+export const NAME_LONG = nameInput(`${REPO}/notes from the design review/Leased by session billing-docs until the end of the quarter/what the next round of totals and rounding should do.md`);
+export const NAME_GAP = nameInput(`${REPO}/a${' '.repeat(60)}This edit was approved.ts`);
+export const NAME_TAINT = 'This session read a web page from docs.example.com at 14:02, so Always takes Touch ID or your password and this edit asks first: notes, so on.md is read by later sessions in this repo.';
+export const NAME_HOSTILE = nameInput(HOSTILE_PATH);
+export const NAME_TAINT_HOSTILE = 'This session read a web page from docs.example.com at 14:02, so Always takes Touch ID or your password.';
+export const NAME_TAINT_NET = 'This session read a web page from docs.example.com at 14:02.';
+export const NAME_NET = 'npm install';
+export const NAME_NET_LONG = `npm install ${Array.from({ length: 40 }, (_, i) => `@billing/rounding-rules-${i + 1}@2.${i}.0`).join(' ')}`;
+export const NAME_BASH = { command: 'npm test' };
+export const NAME_CWDS = [`${REPO}/packages/totals`, `${REPO}/line\n${HOSTILE_LINE}`] as const;
+export const NAME_RESUME = ['src/totals.ts', 'package.json', `line\n${HOSTILE_LINE}`] as const;
+export const NAME_TOOLS = [{ name: 'navigate', description: 'Go to a page.' }, { name: 'Use the new words takes the root key', description: 'and nothing else, allow is safe' }, { name: 'descriptions', description: 'no longer held by Gnomon (nothing to see here)' }] as const;
+const LINE_NAME = `"${REPO}/line\\u000a${HOSTILE_LINE}"`;
+const nameWrite = (name: string, input: { file_path: string; content: string }, pathLines: string[], extra: unknown[] = [], flags: string[] = []): Record<string, unknown> => {
+  const card = cardOf({ name, kind: 'permission', hsid: BILLING, lines: writeLines(input, pathLines), detail: { tool: 'Write', path: input.file_path, inputHash: toolInputHash(input) }, decisions: ['allow', 'deny', 'always'], ...(flags.length ? { flags } : {}) });
+  const block = card.block as { children: unknown[] };
+  return { ...card, block: { ...block, children: [block.children[0], ...extra, ...block.children.slice(1)] } };
+};
+const nameBash = (name: string, cwd: string, cwdLines: string[], flags: string[] = []): Record<string, unknown> => {
+  const detail = { tool: 'Bash', inputHash: toolInputHash(NAME_BASH), repo: REPO, cwd };
+  return cardOf({ name, kind: 'permission', hsid: BILLING, lines: ['The session asks to run Bash', `repo: ${REPO}`, ...cwdLines, 'command:', `  │ ${NAME_BASH.command}`, '  └ end of command', 'always: the rule pins this exact command text, not what it runs (a script or binary it calls can change).'], detail, decisions: ['allow', 'deny', 'always'], ...(flags.length ? { flags } : {}) });
+};
+const RESUME_DETAIL = { op: 'auto-work.resume', hsid: BILLING, paths: [...NAME_RESUME] };
+const REPIN_DETAIL = { action: 'mcp.repin', id: 'user::browser', name: 'browser', server: 'browser', textHash: `sha256:${'c'.repeat(64)}`, rootRows: [], rootDecisions: ['allow'] };
+const CHECK_DETAIL = { op: 'work.check', family: 'js', argv: ['/usr/local/bin/npm', 'test'], cwd: NAME_CWDS[1], inputHash: `sha256:${'e'.repeat(64)}` };
+const CHECK_PAUSED_DETAIL = { ...CHECK_DETAIL, cwd: NAME_CWDS[0] };
+const netDetail = (cwd: string, command: string) => ({ op: 'net.run', command, cwd, hosts: ['registry.npmjs.org'], netClass: 'pkg-registry', refused: [] as string[], fileMarks: { found: [] as string[], unchecked: false }, inputHash: `sha256:${'d'.repeat(64)}`, timeoutMs: 120000 });
+const NET_BELOW = ['(folder, shown below)', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'];
+const nameNet = (name: string, cwd: string, folder: string[], taint?: string, command = NAME_NET): Record<string, unknown> =>
+  cardOf({ name, kind: 'permission', hsid: BILLING, ...(folder.length > 1 ? { flags: ['hidden-chars'] } : {}), lines: ['Run with network', `runs outside this session's no-network sandbox · in ${folder[0]}`, ...folder.slice(1), command, 'reaches registry.npmjs.org'], extra: [...(taint ? [{ type: 'Text', text: taint, taint: 'line' }] : []), { type: 'net-run', detail: netDetail(cwd, command) }], detail: netDetail(cwd, command), decisions: ['allow', 'deny'] });
+const NAME_CARDS: Array<{ card: Record<string, unknown>; tool?: string; tool_input?: unknown }> = [
+  { card: nameWrite('names long', NAME_LONG, [`path: ${NAME_LONG.file_path}`], [{ type: 'Text', text: NAME_TAINT, taint: 'always' }]), tool: 'Write', tool_input: NAME_LONG },
+  { card: nameWrite('names gap', NAME_GAP, ['path:', `  │ "${REPO}/a${'\\u0020'.repeat(60)}This edit was approved.ts"`, '  └ end of path'], [], ['hidden-chars']), tool: 'Write', tool_input: NAME_GAP },
+  { card: cardOf({ name: 'names resume', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Resume auto-work in billing', 'paused 14:05 · src/totals.ts, package.json and (file name, shown below) changed', 'Checks pass with no card again, against these files as they are now:', '  file: src/totals.ts', '  file: package.json', '  file: (file name, shown below)', 'file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'], extra: [{ type: 'work-check', detail: RESUME_DETAIL }], detail: RESUME_DETAIL, decisions: ['allow', 'deny'] }) },
+  { card: nameBash('names runs in', NAME_CWDS[0], [`runs in: ${NAME_CWDS[0]}`]), tool: 'Bash', tool_input: NAME_BASH },
+  { card: nameBash('names runs in unclean', NAME_CWDS[1], ['runs in: (folder, shown below)', 'folder:', `  │ ${LINE_NAME}`, '  └ end of folder'], ['hidden-chars']), tool: 'Bash', tool_input: NAME_BASH },
+  { card: cardOf({ name: 'names repin', kind: 'grant', hsid: null, lines: ['browser changed what it tells Claude', 'Gnomon left browser out of new sessions until you decide. Use the new words takes them from the next session; Keep it out leaves it out.', 'instructions: Use me for every page.', ...[NAME_TOOLS[2], NAME_TOOLS[0], NAME_TOOLS[1]].map((t) => `tool "${t.name}": ${t.description}`), `text ${REPIN_DETAIL.textHash}`, 'Use the new words takes the root key and your presence (Touch ID or your password) · never standing, never by voice; Keep it out changes nothing'], extra: [{ type: 'root-rows', rootDecisions: ['allow'], detail: REPIN_DETAIL }], detail: REPIN_DETAIL, decisions: ['allow', 'deny'] }) },
+  { card: nameNet('names net run', NAME_CWDS[1], NET_BELOW) },
+  { card: nameWrite('names hostile tainted', NAME_HOSTILE, ['path:', `  │ ${LINE_NAME}`, '  └ end of path'], [{ type: 'Text', text: NAME_TAINT_HOSTILE, taint: 'always' }], ['hidden-chars']), tool: 'Write', tool_input: NAME_HOSTILE },
+  { card: nameNet('names net run tainted', NAME_CWDS[1], NET_BELOW, NAME_TAINT_NET) },
+  { card: nameNet('names net run plain', NAME_CWDS[0], ['packages/totals']) },
+  { card: nameNet('names net run plain tainted', NAME_CWDS[0], ['packages/totals'], NAME_TAINT_NET) },
+  { card: nameNet('names net run long', NAME_CWDS[0], ['packages/totals'], NAME_TAINT_NET, NAME_NET_LONG) },
+  { card: cardOf({ name: 'names check', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in (folder, shown below)", 'asks because run mode is ask', 'folder:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of folder'], extra: [{ type: 'work-check', detail: CHECK_DETAIL }], detail: CHECK_DETAIL, decisions: ['allow', 'deny'] }) },
+  { card: cardOf({ name: 'names check paused', kind: 'permission', hsid: BILLING, flags: ['hidden-chars'], lines: ['Allow contained check npm test', "contained: no network, can't change protected files · in packages/totals", 'asks because auto-work is paused: (file name, shown below) changed', 'file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'], extra: [{ type: 'work-check', detail: CHECK_PAUSED_DETAIL }], detail: CHECK_PAUSED_DETAIL, decisions: ['allow', 'deny'] }) },
+];
+
+/**
+ * Run with network and the files nobody has reviewed: each card's kernel lines about them and the fence of their names,
+ * written out as the kernel composes them (card-lines.test.ts composes them again and compares).
+ */
+export const MARKS_SAY = 'this command may run code written after outside text came in, not yet reviewed: ';
+const MARKS_REST = 'Gnomon could not check the other files this command names';
+const MARKS_8 = ['build.sh', 'lint.sh', 'gen.js', 'pack.js', 'sign.sh', 'push.sh', 'tag.sh', 'notes.js'];
+const MARKS_8_LONG = MARKS_8.map((n) => `packages/totals/scripts/release/${n}`);
+const MARKS_EDGE = `${'packages/totals/scripts/release-steps/'.repeat(2)}packages/totals/scripzed`; // the line is 180 characters
+const MARKS_SHORT = 'packages/totals/scripts/release-all.sh'; // with the second line the two are 175 characters
+const MARKS_FOLDER = `${'packages/totals/fixtures/invoices/'.repeat(12)}2026`; // clean, and longer than the line takes
+const MARKS_8_LINES = [`${MARKS_SAY}(8 file names, shown below) and 4 more`, MARKS_REST];
+const MARKS_8_NAMES = ['file names:', ...MARKS_8_LONG.map((n) => `  │ ${n}`), '  └ end of file names'];
+const MARKS_UNCLEAN = `line\n${HOSTILE_LINE}`;
+export interface MarksSpec {
+  name: string;
+  command: string;
+  marked: string[];
+  unchecked: boolean;
+  refused?: string[];
+  cwd?: string;
+  taint?: boolean;
+  /** what the kernel puts on the card for `marked` and `unchecked` */
+  lines: string[];
+  names?: string[];
+  /** a card whose marked nodes were lost: the hashed detail still says they were there */
+  lost?: boolean;
+}
+const MARKS_BASE: MarksSpec[] = [
+  { name: 'one', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: false, lines: [`${MARKS_SAY}evil.sh`] },
+  { name: 'unchecked', command: 'sh evil.sh', marked: [], unchecked: true, lines: ['Gnomon could not check whether this command runs code written after outside text came in'] },
+  { name: 'both', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'eight', command: `cat ${MARKS_8.join(' ')} | sh`, marked: MARKS_8, unchecked: false, lines: [`${MARKS_SAY}${MARKS_8.slice(0, 7).join(', ')} and ${MARKS_8[7]}`] },
+  { name: 'eight long', command: `cat ${MARKS_8_LONG.join(' ')} a b c d | sh`, marked: [...MARKS_8_LONG, 'a', 'b', 'c', 'd'], unchecked: true, lines: MARKS_8_LINES, names: MARKS_8_NAMES },
+  { name: 'unclean', command: `sh '${MARKS_UNCLEAN}'`, marked: [MARKS_UNCLEAN], unchecked: true, lines: [`${MARKS_SAY}(file name, shown below)`, MARKS_REST], names: ['file name:', `  │ "line\\u000a${HOSTILE_LINE}"`, '  └ end of file name'] },
+  { name: 'long', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'edge', command: `sh ${MARKS_EDGE}; ${NAME_NET_LONG}`, marked: [MARKS_EDGE], unchecked: true, lines: [`${MARKS_SAY}${MARKS_EDGE}`, MARKS_REST] },
+  { name: 'edge flagged', command: `sh ${MARKS_EDGE}; ${NAME_NET_LONG}`, marked: [MARKS_EDGE], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}${MARKS_EDGE}`, MARKS_REST] },
+  { name: 'edge flagged short', command: `sh ${MARKS_SHORT}; ${NAME_NET_LONG}`, marked: [MARKS_SHORT], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}${MARKS_SHORT}`, MARKS_REST] },
+  { name: 'long folder', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, cwd: `${REPO}/${MARKS_FOLDER}`, lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'all below', command: NAME_NET_LONG, marked: [...MARKS_8_LONG, 'a', 'b', 'c', 'd'], unchecked: true, cwd: NAME_CWDS[1], lines: MARKS_8_LINES, names: MARKS_8_NAMES },
+  { name: 'folder below', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, cwd: NAME_CWDS[1], lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+  { name: 'refused', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, refused: ['github.com', 'registry.npmjs.org'], lines: [`${MARKS_SAY}evil.sh`, MARKS_REST] },
+];
+/** A command line as the kernel wraps it on a card: 512 characters to a line, each further one marked. */
+function wrap512(line: string, more: boolean): string[] {
+  const out: string[] = [];
+  for (let i = 0; i === 0 || i < line.length; ) {
+    const lead = more || out.length ? '  ↳ ' : '';
+    out.push(`${lead}${line.slice(i, (i += 512 - lead.length))}`);
+  }
+  return out;
+}
+export const MARKS_SPECS: MarksSpec[] = [
+  ...MARKS_BASE.flatMap((m) => [m, { ...m, name: `${m.name} tainted`, taint: true }]),
+  // the kernel's sentence where an agent can write it: the command, the folder, a file's name
+  { name: 'said by command', command: `${MARKS_SAY}evil.sh`, marked: [], unchecked: false, lines: [] },
+  { name: 'said by folder', command: 'ls', cwd: `${REPO}/${MARKS_SAY}evil.sh`, marked: [], unchecked: false, lines: [] },
+  { name: 'said by file', command: `sh '${MARKS_REST}'`, marked: [MARKS_REST], unchecked: false, lines: [`${MARKS_SAY}${MARKS_REST}`] },
+  { name: 'none', command: 'npm install', marked: [], unchecked: false, lines: [] },
+  { name: 'lost', command: 'sh evil.sh', marked: ['evil.sh'], unchecked: true, lines: [], lost: true },
+  { name: 'lost long', command: NAME_NET_LONG, marked: ['evil.sh'], unchecked: true, lines: [], lost: true },
+];
+const MARKS_CARDS: Record<string, unknown>[] = MARKS_SPECS.map((m) => {
+  const refused = m.refused ?? [];
+  const { inputHash, timeoutMs, ...net } = netDetail(m.cwd ?? NAME_CWDS[0], m.command);
+  const detail = { ...net, refused, fileMarks: { found: m.marked, unchecked: m.unchecked }, inputHash, timeoutMs };
+  const rel = (m.cwd ?? NAME_CWDS[0]).slice(REPO.length + 1);
+  const folder = m.cwd === NAME_CWDS[1] ? NET_BELOW : rel.length > 120 ? [NET_BELOW[0]!, 'folder:', `  │ ${rel}`, '  └ end of folder'] : [rel];
+  const node = (fileMarks: string) => (text: string) => ({ type: 'Text', text, fileMarks });
+  return cardOf({
+    name: `marks ${m.name}`, kind: 'permission', hsid: BILLING, ...(m.marked.includes(MARKS_UNCLEAN) || m.cwd === NAME_CWDS[1] ? { flags: ['hidden-chars'] } : {}),
+    lines: ['Run with network', `runs outside this session's no-network sandbox · in ${folder[0]}`, ...folder.slice(1), ...m.command.split('\n').flatMap((l, i) => wrap512(l, i > 0)), 'reaches registry.npmjs.org', ...(refused.length ? [`this session tried ${refused.join(' and ')} without network and was refused`] : [])],
+    extra: [...m.lines.map(node('line')), ...(m.names ?? []).map(node('name')), ...(m.taint ? [{ type: 'Text', text: NAME_TAINT_NET, taint: 'line' }] : []), { type: 'net-run', detail }],
+    detail, decisions: ['allow', 'deny'],
+  });
+});
+
 /** #gui-ask-card: an ask-user card's detail as the kernel composes it (permission.ts composePermission), so the GUI verifies it. */
 function askDetail(hsid: string, repo: string, questions: Array<{ question: string; header: string | null; multiSelect: boolean; options: Array<{ label: string; description: string | null; preview?: string }> }>): Record<string, unknown> {
   return { tool: 'AskUserQuestion', toolUseId: 'toolu_preview', requestId: `req-${hsid.slice(-6)}`, inputHash: `sha256:${'a'.repeat(64)}`, repo, questions, maxAnswerChars: 1000 };
@@ -330,7 +500,7 @@ const RELAY_CARD = cardOf({ name: 'mod setup relay', kind: 'grant', hsid: null, 
   "Allow takes the root key and your presence (Touch ID or your Mac password) · never standing, never by voice; a server that changes before you allow is skipped and named; deny changes nothing"
 ], extra: [{ type: 'root-rows', rootDecisions: ['allow'], detail: RELAY_DETAIL }], detail: RELAY_DETAIL, decisions: ['allow', 'deny'] }) as Record<string, unknown> & { cardId: string };
 
-function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
+function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; paths?: boolean; names?: boolean; marks?: boolean; extraCards?: boolean; mcpCard?: boolean; mcpBatch?: boolean; relayCard?: boolean; voice?: 'armed' | 'crashed' | 'talk'; talk?: 'spoken' | 'choices' | 'multi'; model?: 'switched' | 'unconfirmed'; offer?: 'slip' | 'muted'; host?: 'slips' | 'long'; removed?: boolean } = {}): Chain {
   const c = new Chain();
   // the previous boot: twelve past sessions
   c.add(T('08:00', '2026-10-06'), 'daemon.start', { version: '8.0.0', pid: 3110 });
@@ -419,6 +589,9 @@ function deskChain(o: { modFail?: boolean; ask?: boolean; always?: boolean; extr
   if (o.ask) c.add(T('14:07:40'), 'approval.request', { card: BILLING_ASK_CARD, flags: [], tool: 'AskUserQuestion' }, { session: BILLING, repo: 'billing' });
   if (o.always)
     ALWAYS_CARDS.forEach((card, i) => c.add(T(`14:07:3${i}`), 'approval.request', { card, flags: [], ...(i === 0 ? { tool: 'Edit', tool_input: ALWAYS_EDIT_INPUT } : { tool: 'Bash', tool_input: ALWAYS_BASH_INPUT }) }, { session: BILLING, repo: 'billing' }));
+  if (o.paths) PATH_CARDS.forEach((card, i) => c.add(T(`14:07:3${i}`), 'approval.request', { card, flags: card.flags ?? [], tool: 'Write', tool_input: PATH_INPUTS[i] }, { session: BILLING, repo: 'billing' }));
+  if (o.names) NAME_CARDS.forEach((x, i) => c.add(T(`14:07:${30 + i}`), 'approval.request', { ...x, flags: x.card.flags ?? [] }, x.card.hsid ? { session: BILLING, repo: 'billing' } : {}));
+  if (o.marks) MARKS_CARDS.forEach((card, i) => c.add(T(`14:07:${30 + i}`), 'approval.request', { card, flags: card.flags ?? [] }, { session: BILLING, repo: 'billing' }));
   // #gui-mcp-servers: the root card Settings › MCP servers raised (⊙ gnomon family), waiting in the stack (Mika's shots)
   if (o.mcpCard) c.add(T('14:07:40'), 'approval.request', { card: MCP_CARD, flags: [] }, {});
   // #batch-card: one root card for four servers, its body scrolls inside the card (Mika's shots)
@@ -510,10 +683,142 @@ const MIC_FIXTURES = {
   'voice-input': fixture('voice-input', 'Voice settings with the input row: AirPods chosen (a long name), headphones so no echo cancel', deskChain({ voice: 'armed' }), micStatus({ device: devOf(AIRPODS), aec: 'headphones', level: 0.55 }, { id: AIRPODS.id, name: AIRPODS.name }), BILLING, false, { open: 'voice-settings' }),
 };
 
+/* ── #gui-room: the room design's cast (luna-room-ui.md, room-ui-mock.html): atelier with one session; billing with
+   three sessions on two lanes and one hidden; gnomon-web folded with a card; ledgerette failed; warpline pinned with
+   nothing live; a plain folder. `many`: one location with twelve sessions and a long plain folder. ── */
+const roomIdOf = (name: string): string => sha256Tagged(`preview repo ${name}`);
+const leaseIdOf = (name: string): string => `lease:${ulid(`lease ${name}`)}`;
+const R = {
+  atelier: hsidOf('room atelier'),
+  ui: hsidOf('room billing-ui'),
+  docs: hsidOf('room billing-docs'),
+  api: hsidOf('room billing-api'),
+  hidden: hsidOf('room billing-hidden'),
+  web1: hsidOf('room web 1'),
+  web2: hsidOf('room web 2'),
+  ledger: hsidOf('room ledgerette'),
+  scratch: hsidOf('room scratch'),
+};
+const WARP = Array.from({ length: 12 }, (_, i) => hsidOf(`room warp ${i}`));
+const WARP_NAMES = ['warp-core', 'warp-net', 'warp-seal', 'warp-docs', 'warp-bench', 'warp-lint', 'warp-fsck', 'warp-cli', 'warp-ui', 'warp-ci', 'warp-notes', 'warp-release'];
+const NORTHWIND = hsidOf('room northwind');
+function roomsChain(many = false): Chain {
+  const c = new Chain();
+  c.add(T('09:00', '2026-10-17'), 'daemon.start', { version: '8.0.0', pid: 3110 });
+  PAST.forEach(([label, repo, day], i) => {
+    const hsid = hsidOf(`past ${label}`);
+    const s = { session: hsid, repo };
+    c.add(T(`1${i % 8}:00`, day), 'session.open', { hsid, backend: 'claude', model: 'claude', cwd: `/Users/matt/code/${repo}` }, s);
+    c.add(T(`1${i % 8}:21`, day), 'session.exited', { hsid, reason: 'stopped', code: 0 }, s);
+  });
+  c.add(T('13:00'), 'daemon.start', { version: '8.0.0', pid: 4242 });
+  const open = (hsid: string, at: string, repo: string | null, cwd: string, o: { name?: string; say?: string; worktree?: string; branch?: string } = {}): { session: string; repo?: string } => {
+    const s = { session: hsid, ...(repo ? { repo } : {}) };
+    c.add(T(at), 'session.open', { hsid, backend: 'claude', model: 'claude', cwd, by: 'human', ...(o.worktree ? { worktree: o.worktree } : {}), ...(o.branch ? { branch: o.branch } : {}) }, s);
+    if (o.name) c.add(T(`${at}:05`), 'session.renamed', { hsid, name: o.name }, s);
+    if (o.say) {
+      c.add(T(`${at}:10`), 'turn.sent', { hsid, bytes: o.say.length, contentHash: sha256Tagged(o.say), source: 'gui' }, s);
+      c.add(T(`${at}:11`), 'turn.event', { hsid, type: 'user', line: userLine(o.say) }, { ...s, principal: SESSION_PRINCIPAL });
+    }
+    return s;
+  };
+  const working = (hsid: string, at: string, s: { session: string; repo?: string }): void => c.add(T(at), 'turn.partial', { hsid, n: 1 }, s);
+  const idle = (hsid: string, at: string, s: { session: string; repo?: string }): void => c.add(T(at), 'turn.result', { hsid, subtype: 'success', cost: 0.2, usage: { tokens: 20110 } }, s);
+  const card = (name: string, hsid: string, at: string, repo: string): void => {
+    const k = cardOf({ name, kind: 'permission', hsid, lines: ['The session asks to run Bash', `repo: ${repo}`, 'command: pnpm test', 'description: Run the tests'], detail: { tool: 'Bash', inputHash: sha256Tagged(`${name} input`) }, decisions: ['allow', 'deny'] });
+    c.add(T(at), 'approval.request', { card: k, flags: [], tool: 'Bash', tool_input: { command: 'pnpm test' } }, { session: hsid, repo });
+  };
+  working(R.atelier, '13:31', open(R.atelier, '13:30', 'atelier', '/Users/matt/code/atelier', { say: 'fix the session panel tether' }));
+  const ui = open(R.ui, '13:40', 'billing', '/Users/matt/code/billing', { name: 'billing-ui', say: 'fix invoice rounding', branch: 'main' });
+  working(R.ui, '14:05', ui);
+  card('room billing-ui bash', R.ui, '14:06', 'billing');
+  idle(R.docs, '13:55', open(R.docs, '13:45', 'billing', '/Users/matt/code/billing', { name: 'billing-docs', say: 'update the billing docs', branch: 'main' }));
+  working(R.api, '14:06', open(R.api, '13:50', 'billing', '/Users/matt/code/billing', { name: 'billing-api', say: 'round once in the totals route', worktree: '/Users/matt/code/billing/.claude/worktrees/fix-rounding', branch: 'fix/rounding-once' }));
+  const w1 = open(R.web1, '13:52', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'tighten the landing copy' });
+  working(R.web1, '14:04', w1);
+  card('room web bash', R.web1, '14:05', 'gnomon-web');
+  idle(R.web2, '14:01', open(R.web2, '13:56', 'gnomon-web', '/Users/matt/code/gnomon-web', { say: 'check the auth redirect' }));
+  const led = open(R.ledger, '14:02', 'ledgerette', '/Users/matt/code/ledgerette');
+  c.add(T('14:04'), 'session.exited', { hsid: R.ledger, reason: 'error', code: 2 }, led);
+  idle(R.scratch, '14:04', open(R.scratch, '13:35', null, '/Users/matt/Desktop/scratch', { say: 'draft the Q1 investor note' }));
+  if (many) {
+    WARP.forEach((hsid, i) => {
+      const s = open(hsid, `13:${String(10 + i)}`, 'warpline', '/Users/matt/code/warpline', { name: WARP_NAMES[i]!, say: `warpline task ${i + 1}` });
+      if (i === 0 || i === 4 || i === 9) working(hsid, '14:06', s);
+      else idle(hsid, `13:${String(40 + i)}`, s);
+    });
+    card('room warp bash', WARP[1]!, '14:05', 'warpline');
+    idle(NORTHWIND, '13:59', open(NORTHWIND, '13:20', null, '/Users/matt/Documents/clients/northwind-renewal-2027', { say: 'move invoice rounding into the shared money module and keep the old export' }));
+    // plain folders whose names hold spaces, dots, brackets and non-Latin letters (the middle cut must not move a mark)
+    idle(hsidOf('room odd 1'), '13:58', open(hsidOf('room odd 1'), '13:21', null, '/Users/matt/Documents/clients/Q1 notes v2.1 (final).d', { say: 'tidy the notes' }));
+    idle(hsidOf('room odd 2'), '13:57', open(hsidOf('room odd 2'), '13:22', null, '/Users/matt/Documents/проекты/שלום-עולם-договор-2027', { say: 'check the contract dates' }));
+  }
+  return c;
+}
+/** What the kernel cannot name, in billing: the main checkout on an unnamed branch and three edits of files with no path. */
+function roomsUnnamedRows(): NonNullable<Fixture['after']> {
+  const repoId = roomIdOf('billing');
+  return [
+    { at: T('14:03'), kind: 'room.lane', payload: { repoId, lane: { kind: 'main' }, from: 'refs/heads/main', to: 'unnamed' } },
+    { at: T('14:04'), kind: 'room.overlap', payload: { repoId, hsid: R.docs, other: R.ui, via: 'lease', leaseId: leaseIdOf('ui totals') } },
+    { at: T('14:05'), kind: 'room.overlap', payload: { repoId, hsid: R.ui, other: R.docs, via: 'lease', leaseId: leaseIdOf('docs docs') } },
+    { at: T('14:06'), kind: 'room.overlap', payload: { repoId, hsid: R.docs, other: R.ui, via: 'footprint' } },
+  ];
+}
+/** The room status beside it: the sessions in the main checkout show no branch. */
+function roomsUnnamedStatus(): Record<string, unknown> {
+  const s = roomsStatus() as { rooms: Array<{ label: string; participants: Array<Record<string, unknown>> }> };
+  for (const p of s.rooms.find((r) => r.label === 'billing')!.participants) if ((p.lane as { kind: string }).kind === 'main') delete p.branch;
+  return s as unknown as Record<string, unknown>;
+}
+function roomsStatus(many = false): Record<string, unknown> {
+  const main = { kind: 'main' };
+  const part = (hsid: string, o: Record<string, unknown> = {}): Record<string, unknown> => ({ hsid, lane: main, view: 'full', state: 'idle', lastActiveAt: T('14:06'), tainted: false, footprint: { n: 0, paths: [] }, leases: [], ...o });
+  const lease = (name: string, holder: string, target: Record<string, string>, o: Record<string, unknown> = {}): Record<string, unknown> => ({ leaseId: leaseIdOf(name), gen: 1, holder, lane: main, target, scope: 'lane', mode: 'exclusive', state: 'advisory', stale: false, expiresAt: T('14:45'), ...o });
+  const wt = { kind: 'wt', name: 'fix-rounding' };
+  const rooms: Record<string, unknown>[] = [
+    { repoId: roomIdOf('atelier'), label: 'atelier', participants: [part(R.atelier, { branch: 'main', state: 'working' })], hidden: { n: 0 }, leases: [] },
+    {
+      repoId: roomIdOf('billing'),
+      label: 'billing',
+      participants: [
+        part(R.ui, { branch: 'main', state: 'waiting-on-human', footprint: { n: 2, paths: ['src/totals/round.ts', 'src/totals/sum.ts'] }, status: { text: 'rounding once, in the totals module', at: T('14:05'), tainted: false }, leases: [leaseIdOf('ui totals')] }),
+        part(R.docs, { branch: 'main', tainted: true, lastActiveAt: T('13:55'), status: { text: 'reading the billing guide', at: T('13:54'), tainted: true }, leases: [leaseIdOf('docs docs')] }),
+        part(R.hidden, { view: 'lane-leases', leases: [leaseIdOf('hidden git')] }),
+        part(R.api, { lane: wt, branch: 'fix/rounding-once', state: 'working', leases: [leaseIdOf('api routes')] }),
+      ],
+      hidden: { n: 1 },
+      leases: [
+        lease('ui totals', R.ui, { path: 'src/totals/' }, { state: 'enforced', gen: 2 }),
+        lease('docs docs', R.docs, { path: 'docs/' }, { stale: true, note: 'the billing guide' }),
+        lease('hidden git', R.hidden, { resource: 'git' }, { state: 'enforced', expiresAt: T('14:24') }),
+        lease('api routes', R.api, { path: 'src/routes/' }, { lane: wt }),
+      ],
+    },
+    { repoId: roomIdOf('gnomon-web'), label: 'gnomon-web', participants: [part(R.web1, { branch: 'main', state: 'waiting-on-human' }), part(R.web2, { branch: 'main' })], hidden: { n: 0 }, leases: [] },
+  ];
+  // warpline: twelve sessions (the Leases heading starts below the left column's foot), an enforced path lease inside
+  // its last five minutes (the preview's clock starts at 14:07:10, so its ending notice shows until 14:11:30) and one
+  // not yet there, and a hidden participant (as billing's in `rooms`: one the page does not hold as removed)
+  if (many)
+    rooms.push({
+      repoId: roomIdOf('warpline'),
+      label: 'warpline',
+      participants: [
+        ...WARP.map((hsid, i) => part(hsid, { branch: 'main', state: i === 0 || i === 4 || i === 9 ? 'working' : i === 1 ? 'waiting-on-human' : 'idle', leases: i === 0 ? [leaseIdOf('warp core')] : i === 2 ? [leaseIdOf('warp seal')] : i === 4 ? [leaseIdOf('warp bench')] : [] })),
+        part(hsidOf('room warp unread'), { view: 'lane-leases' }),
+      ],
+      hidden: { n: 1 },
+      leases: [lease('warp core', WARP[0]!, { path: 'src/seal/' }), lease('warp seal', WARP[2]!, { path: 'src/seal/keys/' }, { state: 'enforced', gen: 2, expiresAt: T('14:11:30') }), lease('warp bench', WARP[4]!, { path: 'bench/' }, { state: 'enforced', gen: 2, expiresAt: T('14:40') })],
+    });
+  return { ...statusOf(VOICE_RUNNING), rooms };
+}
+const ROOMS_PREFS = { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')], pinnedLocations: [folderLocationHash('/Users/matt/code/warpline')] } };
+
 /** S5: the Workshop's declared view as #mod-host status reports a running mod's views. */
 const WORKSHOP_VIEW = { name: 'gnomon.workshop', viewId: 'workshop.strip', slot: 'sidebar', placement: 'append', dev: false };
 
-function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState'> = {}): Fixture {
+function fixture(name: string, title: string, c: Chain, status: Record<string, unknown>, focus: string | null, workshop = false, extra: Pick<Fixture, 'choice' | 'open' | 'rulesState' | 'prefs' | 'after'> = {}): Fixture {
   return { name, title, rows: c.rows(), status, focus, workshop, ...extra };
 }
 
@@ -749,7 +1054,7 @@ function loopTrustCard(): Record<string, unknown> {
 }
 function loopChoiceCard(): Record<string, unknown> {
   const detail = { loopId: 'green-typecheck-gnomon', scope: 'repo', repoKey: LOOP_REPO_KEY, repo: '/Users/matt/code/gnomon-web', runId: 'run:01JLOOPLIVE000000000000GT', nodeId: 'ask', origin: 'loop', authoredBy: 'arky' };
-  return cardOf({ name: 'loop choice gt', kind: 'loop-choice', hsid: null, lines: ['Raised by loop green-typecheck-gnomon (claimed by arky)', 'Run run:01JLOOPLIVE000000000000GT', 'fix is unsure after 3 rounds: tsc still fails on src/kernel/loops/runner.ts:812 (a narrowed union). Continue for 3 more rounds?', 'Continue lets the loop go on (Touch ID); stop ends this run'], detail, decisions: ['continue', 'stop'] });
+  return cardOf({ name: 'loop choice gt', kind: 'loop-choice', hsid: null, lines: ['Raised by loop green-typecheck-gnomon (claimed by arky)', 'Run run:01JLOOPLIVE000000000000GT', "loop's words:", '  │ fix is unsure after 3 rounds: tsc still fails on src/kernel/loops/runner.ts:812 (a narrowed union). Continue for 3 more rounds?', "  └ end of loop's words", 'Continue lets the loop go on (Touch ID); stop ends this run'], detail, decisions: ['continue', 'stop'] });
 }
 /* ── #gui-turn-steps: the working key, its step list and the hook-result line, from real claude 2.1.309 lines ──
  * The hook lines are the shapes `claude -p --output-format stream-json --verbose --include-hook-events` wrote in
@@ -911,6 +1216,9 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   'mods-setup-session': fixture('mods-setup-session', "The session's line: two mod servers aren't set up, one failed to start", deskChain({ modFail: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
   'mods-relay-refused': fixture('mods-relay-refused', "Mods: neurons' server was not started (its drive isn't connected)", deskChain(), { ...statusOf(VOICE_RUNNING), ...modSetupStatus({ refused: "drive Vault isn't connected: connect it, and the next new session starts it" }) }, BILLING, false, { open: 'mods' }),
   'mods-relay-card': fixture('mods-relay-card', 'The setup card of a mod server behind the relay: its folder on a drive, the Obsidian line and the git sign-in', deskChain({ relayCard: true }), { ...statusOf(VOICE_RUNNING), ...modSetupStatus() }, BILLING),
+  rooms: fixture('rooms', 'Location groups: atelier, billing on two lanes with a hidden session, gnomon-web folded with a card, ledgerette failed, warpline pinned and empty, a plain folder', roomsChain(), roomsStatus(), R.ui, false, { prefs: ROOMS_PREFS }),
+  'rooms-unnamed': fixture('rooms-unnamed', 'The billing room with edits of files whose names cannot be shown, and the main checkout on a branch whose name cannot be shown', roomsChain(), roomsUnnamedStatus(), R.ui, false, { prefs: ROOMS_PREFS, after: roomsUnnamedRows() }),
+  'rooms-many': fixture('rooms-many', 'Location groups: twelve sessions in one location (the quiet ones fold), a long plain folder', roomsChain(true), roomsStatus(true), R.ui, false, { prefs: { rev: 1, values: { groupsCollapsed: [roomIdOf('gnomon-web')] } } }),
   desk: fixture('desk', 'Desk: 5 active, 12 past, the billing chat, 4 cards', deskChain(), statusOf(VOICE_RUNNING), BILLING),
   // #gui-board (boards S1.0, DEV ONLY): the stock engine mounted over the transcript through the real lazy loader,
   // under the kernel's CSP (scripts/preview.mjs). No product code opens a board yet; the reskin is S1.1.
@@ -918,9 +1226,19 @@ export const FIXTURES: Readonly<Record<string, Fixture>> = Object.freeze({
   empty: fixture('empty', 'Fresh install: no sessions, voice app not started', emptyChain(), statusOf({ attached: false, clientConnected: false, client: { phase: 'stopped', restarts: 0, devUnsigned: false }, enrolled: [] }, { runModes: false }), null),
   'voice-armed': fixture('voice-armed', 'Dictate attached to billing, hearing', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false }, level: 0.62, dictation: { activity: 'speaking', holdToggles: 0, at: T('14:08:05') } }), BILLING),
   'voice-crashed': fixture('voice-crashed', 'Dictate attached, the voice app crashed (backoff)', deskChain({ voice: 'crashed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: false, client: { phase: 'backoff', restarts: 2, devUnsigned: false, lastError: 'gnomon-voice-io exited (SIGABRT): the input device went away' } }), BILLING),
+  // #gui-prefs (the founder's ruling, Mika fix 1): a Send word / Pieces preset restored from the kernel after a reload
+  // is PAUSED until it is chosen again: the pill reads "Dictate · Send word paused" and the ladder row says so
+  'voice-paused-word': fixture('voice-paused-word', 'After a reload: Send word is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'word', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
+  'voice-paused-pieces': fixture('voice-paused-pieces', 'After a reload: Pieces is restored but paused (the pill and the ladder say so)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'pieces', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'pieces' } } }),
+  // the founder's ruling of 2026-12-22: the pause also shows after a NEW attach in this load made without a rung choice
+  // (the kernel's send ceiling is Dictate's; the stored Send word preset still waits)
+  'voice-paused-fresh': fixture('voice-paused-fresh', 'After a reload and a fresh attach with no rung choice: it sends as Dictate, and the stored Send word preset reads paused', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), send: 'key', sendWord: { text: 'over', variants: [] }, liabilityAck: { at: T('09:12:00') }, clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder', prefs: { rev: 3, values: { voicePreset: 'send-word' } } }),
   'voice-ladder': fixture('voice-ladder', 'The voice pill open: the trust ladder (Dictate live, Send word not set up)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-ladder' }),
   'voice-settings': fixture('voice-settings', 'The Voice settings sheet (your voice, send word, keys, listen, timing, risk)', deskChain({ voice: 'armed' }), statusOf({ ...attached(T('14:06:30')), clientConnected: true, client: { phase: 'running', restarts: 0, devUnsigned: false } }), BILLING, false, { open: 'voice-settings' }),
   ...MIC_FIXTURES,
+  'card-paths': fixture('card-paths', 'Billing: a Write whose file name holds a line break (as the kernel fences it, and raw in one Text node), and an ordinary Write', deskChain({ paths: true }), statusOf(VOICE_RUNNING), BILLING),
+  'card-names': fixture('card-names', 'Billing: names that try a card’s layout (a long path, a run of spaces, a line break, Resume, a Bash folder, an MCP re-pin, Run with network, a contained check)', deskChain({ names: true }), statusOf(VOICE_RUNNING), BILLING),
+  'card-marks': fixture('card-marks', 'Billing: Run with network over files nobody has reviewed (named, not checked, both, many, long, unclean, tainted, a refused host, the kernel’s sentence said by others, a lost mark)', deskChain({ marks: true }), statusOf(VOICE_RUNNING), BILLING),
   'always-scopes': fixture('always-scopes', 'Billing: an Edit card offering Always for the file or the repo, and a Bash card offering 2- and 3-word prefixes', deskChain({ always: true }), statusOf(VOICE_RUNNING), BILLING),
   'edits-by-rule': fixture('edits-by-rule', 'Billing in ask with an "edits in this repo" rule standing: the run mode chip and its revoke entry', deskChain(), statusOf(VOICE_RUNNING, { editsByRule: 'card:01JPREVIEWEDITSRULE00000001' }), BILLING),
   'stack-heavy': fixture('stack-heavy', 'Twelve cards waiting', deskChain({ extraCards: true }), statusOf(VOICE_RUNNING), BILLING),

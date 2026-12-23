@@ -28,8 +28,15 @@
  *                      inputHash, stating that only an excerpt is shown (the
  *                      ONLY writing tool approved on an excerpt, Aegis A2);
  *       other        — the tool name, then every key as key=value.
+ *     The path, the repo and the tool name share a line with kernel words only
+ *     when they are clean single-line text; otherwise they are escaped in a
+ *     fence and the plan carries the flag (#card-text cardLine, nameFlags). A
+ *     relative path resolves against ctx.cwd, where the tool runs; ctx.repo is
+ *     display and scope. A command that runs elsewhere than ctx.repo has a
+ *     `runs in:` line.
  *     A card over MAX_CARD_CHARS is denied (`too-large`), never cut. Deny
- *     paths case-fold on darwin/win32 (case-insensitive default filesystems).
+ *     paths fold on darwin/win32 (case-insensitive default filesystems) and
+ *     are judged in every macOS alias form (manifest/path-spelling.ts).
  *     detail = {tool, toolUseId, requestId, inputHash, repo, path?} — so the
  *     card's contentHash covers the input through inputHash.
  *   answerFor — the card's outcome ⇒ allow | deny. Only `allow` on a
@@ -43,10 +50,13 @@
  * granted by the meter); only the human's decision on the card does.
  */
 import * as path from 'node:path';
-import { canonicalJson, sanitizeDisplayText } from '@a-company/gnomon-contracts';
+import { canonicalJson, sanitizeDisplayText, type CardFlag } from '@a-company/gnomon-contracts';
 import { createHash } from 'node:crypto';
-import { realpathFollow, realpathLoose, UnresolvablePath, type PolicyPath } from '../manifest/policy.js';
+import { realpathFollow, realpathLoose, ResolveSteps, UnresolvablePath, type PathMatch, type PolicyPath } from '../manifest/policy.js';
+import { gateWritePathOf, UNRESOLVED_FORM } from '../room/gate.js';
+import { aliasForms, foldName, placeUnknown } from '../manifest/path-spelling.js';
 import { wrappedBlock } from '../manifest/install.js';
+import { agentText, cardLine, FIELD_BODY_PREFIX, fieldLines, nameFlags } from '../broker/card-text.js';
 import { simpleArgv } from './shell-readonly.js';
 import { prefixRefusal } from './prefix-policy.js';
 
@@ -105,9 +115,13 @@ export interface PermissionRequestIn {
 }
 
 export interface PermissionContext {
-  /** the session root (cwd, or worktree) — relative paths resolve against it */
+  /** the folder the card names on its `repo:` line and in detail.repo (the session's worktree, else its cwd): display and scope only, no path resolves against it */
   repo: string;
+  /** the folder the tool call runs in (the claude child's cwd): a relative path resolves against it, and a command runs there */
+  cwd: string;
   denyWrite: readonly PolicyPath[];
+  /** the request's step budget, when the caller spends from it elsewhere too (writeForms); absent: a fresh one */
+  steps?: ResolveSteps;
   /**
    * ExitPlanMode with no `plan` in the request (claude 2.1.302 sends `input:{}`, p01b planMode): the plan text the
    * session's own assistant message carried — the ExitPlanMode tool_use input.plan, else the latest plan-file Write
@@ -121,11 +135,29 @@ export const MAX_ATTACHED_PLAN_CHARS = 256 * 1024;
 /** A Write to Claude Code's plan file (plan mode writes the plan there, then calls ExitPlanMode with input:{}). */
 export const PLAN_FILE = /(^|[\\/])\.claude[\\/]plans[\\/][^\\/]+\.md$/;
 
-export type AutoDenyWhy = 'deny-write' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
+/** The longest path the kernel looks for links in: at least the OS's own limit (PATH_MAX is 1024 or 4096 bytes; win32 32767 characters). */
+const RESOLVE_MAX_POSIX = 4096;
+const RESOLVE_MAX_WIN32 = 32_767;
+const resolveMax = (): number => (path.sep === '/' ? RESOLVE_MAX_POSIX : RESOLVE_MAX_WIN32);
+/**
+ * Is this RESOLVED path longer than the OS can open? No file can be written there, and the resolvers behind
+ * deniedWrite make system calls per folder, so an endless path would hold the kernel up. Ask it of the resolved path,
+ * never of the path as written: one padded with `./` is a plain path once resolved.
+ */
+export const tooLongToOpen = (abs: string): boolean => abs.length > resolveMax();
+/** The whole deny line for such a path (no part of the path is in it). */
+export const PATH_TOO_LONG_LINE = 'Denied: the path is longer than this system can open, so nothing can be written there. Use a shorter path.';
+
+/** The whole deny line for a path whose links spend the request's step budget (no part of the path is in it, and it claims no lease). */
+export const PATH_UNRESOLVED_LINE = 'Denied: the path goes through more links than Gnomon can follow, so it could not tell which file would be written. Nothing was written. Use a more direct path.';
+/** Did the budget run out before `writeForms` had every form? Then the write is denied with PATH_UNRESOLVED_LINE, unless the room already denied it. */
+export const formsUnresolved = (forms: readonly string[] | null): boolean => forms !== null && forms.includes(UNRESOLVED_FORM);
+
+export type AutoDenyWhy = 'deny-write' | 'path-unresolved' | 'path-too-long' | 'no-path' | 'bad-input' | 'sandbox-escape' | 'too-large';
 
 export type PermissionPlan =
   | { kind: 'auto-deny'; why: AutoDenyWhy; message: string; inputHash: string; denyClass?: string }
-  | { kind: 'card'; cardKind: CardKindP; decisions: readonly string[]; detail: Record<string, unknown>; lines: string[]; block: Record<string, unknown>; inputHash: string; questions?: AskQuestion[] };
+  | { kind: 'card'; cardKind: CardKindP; decisions: readonly string[]; detail: Record<string, unknown>; lines: string[]; block: Record<string, unknown>; inputHash: string; questions?: AskQuestion[]; /** the card's flags for a text its lines show escaped (the escaped form flags nothing by itself) */ flags: CardFlag[] };
 
 export type CardKindP = 'permission' | 'plan' | 'ask-user';
 
@@ -149,21 +181,8 @@ const cap = (t: string, n: number): { text: string; cut: boolean } => {
   const cps = Array.from(t);
   return cps.length > n ? { text: cps.slice(0, n).join(''), cut: true } : { text: t, cut: false };
 };
-/** A text field in FULL: a label line, then its lines (wrapped by the block, never cut). */
-/** The prefix of every line of a field body: field text never begins a card line (Aegis L4). */
-export const FIELD_BODY_PREFIX = '  │ ';
-/**
- * Aegis L4 (shared helper; supersedes the hardening lane's T-032(2) copy): a
- * multi-line field as a kernel-owned label line, every body line fenced with
- * FIELD_BODY_PREFIX, and an end marker. Text inside a field can therefore
- * never start a card line, nor look like the line after the field.
- */
-/** Every break the display sanitizer can leave or make (it maps U+2028/U+2029 to a newline): each starts a fenced line. */
-const FIELD_LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
-export function fieldLines(label: string, text: string): string[] {
-  // Aegis L2 (2026-10-23 batch review): split on every line break, not only \r?\n, so no line escapes the fence
-  return [`${label}:`, ...text.split(FIELD_LINE_BREAK).map((l) => `${FIELD_BODY_PREFIX}${l}`), `  └ end of ${label}`];
-}
+export { FIELD_BODY_PREFIX, fieldLines };
+/** A text field in FULL: a label line, then its lines (fenced; wrapped by the block, never cut). */
 const full = fieldLines;
 const valueText = (v: unknown): string => {
   if (typeof v === 'string') return v;
@@ -184,34 +203,107 @@ const rest = (input: Record<string, unknown>, shown: readonly string[]): string[
 export function foldsCase(platform: string = process.platform): boolean {
   return platform === 'darwin' || platform === 'win32';
 }
+/** How a deny compares names: as APFS does on darwin (wider than a lower-casing), lower-cased on win32, as written elsewhere. */
+const denyFold = (platform: string): ((x: string) => string) => (platform === 'darwin' ? foldName : foldsCase(platform) ? (x) => x.toLowerCase() : (x) => x);
 
-/** P8-D97 F3: a path below a steering root that Claude may load as memory or settings (case-insensitive, like the SBPL regex). */
+/** P8-D97 F3: a path below a steering root that Claude may load as memory or settings (case-insensitive, like the SBPL regex; on darwin `rel` comes folded). */
 function isSteering(rel: string): boolean {
   const parts = rel.split(/[\\/]/).filter(Boolean);
   return parts.slice(0, -1).some((x) => x.toLowerCase() === '.claude') || parts.at(-1)?.toLowerCase() === '.claude' || /^claude[^/\\]*\.md$/i.test(parts.at(-1) ?? '');
 }
 
 /**
+ * #repo-room (spec §3.10 "The permission gate"): every absolute form of the file a file tool is about to write, for
+ * the room's gate, which reads no file itself. A relative path is resolved against the session's cwd (where the
+ * claude child runs). The forms: the lexical path, the realpath of its longest existing prefix with the rest appended
+ * (realpathLoose), where a write lands with a dangling link followed (realpathFollow), and the landing path the
+ * auto-edits pass resolved when it gave one. A path through a macOS alias (manifest/path-spelling.ts), which realpath
+ * does not collapse and may not even open, is resolved with each of its prefixes taken off in turn too. Null: not a
+ * file tool, or it names no path. The path AS WRITTEN has no length limit (one padded with `./` is a plain path once resolved). Never throws: a form that cannot be resolved is
+ * left out. All of them spend from `steps`, one request's budget; once it is spent the list ends with UNRESOLVED_FORM,
+ * and the caller denies the write (`formsUnresolved`).
+ */
+export function writeForms(tool: string, input: unknown, cwd: string, landing?: string | null, steps: ResolveSteps = new ResolveSteps()): string[] | null {
+  const raw = gateWritePathOf(tool, input);
+  if (raw === null) return null;
+  const lexical = path.resolve(cwd, raw);
+  // links are looked for in the part the OS can open; what is past it exists nowhere and is appended as text. The
+  // resolvers make one system call per folder, so an endless path would otherwise hold the kernel up
+  const max = resolveMax();
+  const out = new Set<string>([lexical]);
+  if (typeof landing === 'string' && landing !== '') out.add(landing);
+  for (const p of aliasForms(lexical).forms) {
+    out.add(p);
+    const cut = tooLongToOpen(p) ? Math.max(p.lastIndexOf(path.sep, max), path.parse(p).root.length) : p.length;
+    for (const f of [realpathLoose, realpathFollow]) {
+      try {
+        out.add(path.join(f(p.slice(0, cut), steps), p.slice(cut)));
+      } catch {
+        /* an unresolvable form adds nothing; the lexical form is still judged */
+      }
+    }
+  }
+  if (steps.spent) out.add(UNRESOLVED_FORM);
+  return [...out];
+}
+
+/**
+ * Every PathMatch has a line in deniedWrite's loop. A kind added to the type without one does not compile here: the
+ * kernel gate never lets a kind through because nobody wrote its test (dep-steering is a read deny: no write test).
+ */
+function assertJudged(m: PathMatch): void {
+  switch (m) {
+    case 'literal':
+    case 'entry':
+    case 'subpath':
+    case 'prefix':
+    case 'steering':
+    case 'dep-steering':
+    case 'dotgit-any':
+    case 'worktree-guard':
+    case 'worktree-gitdir':
+      return;
+  }
+  const unhandled: never = m;
+  throw new TypeError(`#supervisor: deniedWrite has no test for match ${String(unhandled)}`);
+}
+
+/**
  * Is `p` under one of the deny entries? Returns the matching entry. Tested at the lexical path, at realpathLoose and
  * (Aegis H1) at realpathFollow — where the write LANDS, a dangling symlink followed — so `x -> .claude/settings.json`
  * with no settings file yet is denied like the file itself. A path whose symlinks cannot be followed (a loop, an
- * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal.
+ * unreadable component) is denied outright: the first entry, else a synthetic `settings` literal. On darwin each of the
+ * three is tested in every alias form, and so is each entry (`/System/Volumes/Data/…` opens the same file), and a path
+ * whose place no text tells (a file by inode, too many alias prefixes) is denied outright too, before any file-system call when `p` itself says so.
+ * So is one that spends `steps`, the request's budget (policy.ts ResolveSteps): links make a short path cost as much as
+ * a long one. A caller with a path an agent chose bounds its length first (tooLongToOpen).
  */
-export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform): PolicyPath | null {
-  const fold = foldsCase(platform) ? (x: string) => x.toLowerCase() : (x: string) => x;
-  const real = realpathLoose(p);
-  let lands: string;
-  try {
-    lands = realpathFollow(p);
-  } catch (e) {
-    if (e instanceof UnresolvablePath) return deny.find((d) => d.match === 'steering') ?? deny[0] ?? { path: path.resolve(p), match: 'literal', class: 'settings' };
-    throw e;
+export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: string = process.platform, steps: ResolveSteps = new ResolveSteps()): PolicyPath | null {
+  const fold = denyFold(platform);
+  const outright = (): PolicyPath => deny.find((d) => d.match === 'steering') ?? deny[0] ?? { path: path.resolve(p), match: 'literal', class: 'settings' };
+  const abs = path.resolve(p);
+  if (placeUnknown(abs, platform)) return outright();
+  const forms = new Set<string>();
+  for (const f of aliasForms(abs, platform).forms) {
+    let lands: string;
+    let real: string;
+    try {
+      lands = realpathFollow(f, steps);
+      real = realpathLoose(f, steps);
+    } catch (e) {
+      if (e instanceof UnresolvablePath) return outright();
+      throw e;
+    }
+    for (const x of [f, real, lands]) {
+      if (placeUnknown(x, platform)) return outright(); // linked to by inode
+      for (const y of aliasForms(x, platform).forms) forms.add(y);
+    }
   }
-  for (const raw of new Set([path.resolve(p), real, lands])) {
+  const entries = deny.flatMap((d) => aliasForms(d.path, platform).forms.map((x) => ({ d, dp: fold(x) })));
+  for (const raw of forms) {
     const cand = fold(raw);
-    for (const d of deny) {
-      const dp = fold(d.path);
-      if (d.match === 'literal' && cand === dp) return d;
+    for (const { d, dp } of entries) {
+      if ((d.match === 'literal' || d.match === 'entry') && cand === dp) return d; // an entry is judged as a literal (policy.ts PathMatch)
       if (d.match === 'subpath' && (cand === dp || cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep))) return d;
       if (d.match === 'prefix' && cand.startsWith(dp)) return d;
       // P8-D97 F3: the steering subtree (CLAUDE*.md files, anything in a .claude dir, any case) is auto-denied like the rest
@@ -220,10 +312,11 @@ export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: st
       if (d.match === 'dotgit-any' && cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep) && path.basename(cand).toLowerCase() === '.git') return d;
       // #git-verbs: a kernel worktree's entry, .git pointer and .mcp.json; a worktree git dir's entry and config pointers
       if ((d.match === 'worktree-guard' || d.match === 'worktree-gitdir') && cand.startsWith(dp.endsWith(path.sep) ? dp : dp + path.sep)) {
-        const parts = cand.slice(dp.length).split(/[\\/]/).filter(Boolean).map((x) => x.toLowerCase());
+        const parts = cand.slice(dp.length).split(path.sep === '/' ? '/' : /[\\/]/).filter(Boolean).map((x) => x.toLowerCase()); // a backslash is a character of a name on POSIX
         if (parts.length === 1) return d;
         if (parts.length === 2 && (d.match === 'worktree-guard' ? ['.git', '.mcp.json'] : ['commondir', 'gitdir', 'config.worktree']).includes(parts[1]!)) return d;
       }
+      assertJudged(d.match);
     }
   }
   return null;
@@ -232,11 +325,19 @@ export function deniedWrite(p: string, deny: readonly PolicyPath[], platform: st
 type Deny = Extract<PermissionPlan, { kind: 'auto-deny' }>;
 
 export function composePermission(req: PermissionRequestIn, ctx: PermissionContext, platform: string = process.platform): PermissionPlan {
+  const plan = compose(req, ctx, platform);
+  if (plan.kind !== 'card') return plan;
+  const abs = typeof plan.detail.path === 'string' ? plan.detail.path : '';
+  return { ...plan, flags: nameFlags(abs, ctx.repo, req.toolName, ...(plan.detail.cwd !== undefined ? [ctx.cwd] : [])) };
+}
+
+function compose(req: PermissionRequestIn, ctx: PermissionContext, platform: string): PermissionPlan {
   const h = inputHash(req.input);
   const tool = req.toolName;
   const inp = req.input;
   const deny = (why: AutoDenyWhy, message: string, extra: { denyClass?: string } = {}): Deny => ({ kind: 'auto-deny', why, message, inputHash: h, ...extra });
   const detail: Record<string, unknown> = { tool, toolUseId: req.toolUseId, requestId: req.requestId, inputHash: h, repo: ctx.repo };
+  const repoLine = cardLine`repo: ${agentText('repo', ctx.repo)}`;
   if (tool === 'AskUserQuestion') {
     const qs = askQuestions(inp);
     if (typeof qs === 'string') return deny('bad-input', `AskUserQuestion: ${qs}`);
@@ -244,7 +345,7 @@ export function composePermission(req: PermissionRequestIn, ctx: PermissionConte
     // `ask-user` block node carrying this exact detail, verified against contentHash — never from display text
     detail.questions = qs;
     detail.maxAnswerChars = ASK_MAX_ANSWER_CHARS;
-    const lines = [`The session asks you ${qs.length === 1 ? 'a question' : `${qs.length} questions`}`, `repo: ${ctx.repo}`, ...askLines(qs), 'answer: pick an option or type your own answer for each question.'];
+    const lines = [`The session asks you ${qs.length === 1 ? 'a question' : `${qs.length} questions`}`, ...repoLine, ...askLines(qs), 'answer: pick an option or type your own answer for each question.'];
     if (size(lines) > MAX_CARD_CHARS) return deny('too-large', 'the questions are too large to show in full on a card');
     const c = card('ask-user', ASK_USER_DECISIONS, detail, h, lines) as Extract<PermissionPlan, { kind: 'card' }>;
     const children = [...((c.block.children as unknown[]) ?? []), { type: 'ask-user', detail: structuredClone(detail) }];
@@ -261,34 +362,44 @@ export function composePermission(req: PermissionRequestIn, ctx: PermissionConte
         : att
           ? [`(the plan text is not in the request; shown ${att.source === 'plan-file' ? 'from a Write the session requested (it may not have run)' : "from the session's ExitPlanMode tool use"})`, ...full('plan', att.text)]
           : ['(the plan text is not in the request)'];
-    const lines = ['The session proposes a plan', `repo: ${ctx.repo}`, ...planLines, ...rest(inp, ['plan']), 'approve-plan: the session leaves plan mode. reject: it stays, with your note.'];
+    const lines = ['The session proposes a plan', ...repoLine, ...planLines, ...rest(inp, ['plan']), 'approve-plan: the session leaves plan mode. reject: it stays, with your note.'];
     if (size(lines) > MAX_CARD_CHARS) return deny('too-large', 'the plan is too large to show in full on a card');
     return card('plan', PLAN_DECISIONS, detail, h, lines);
   }
   const pathKey = PATH_TOOLS[tool];
-  let shownPath: string | null = null;
+  let pathLine: string[] = [];
+  let shownPath = '';
   if (pathKey !== undefined) {
     const raw = s(inp[pathKey]);
     if (raw === null || raw === '' || raw.includes('\0')) return deny('no-path', `${tool} needs a ${pathKey}`);
-    const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ctx.repo, raw);
-    const d = deniedWrite(abs, ctx.denyWrite, platform);
+    const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ctx.cwd, raw);
+    // before deniedWrite, which resolves the whole path; it also comes before the room's gate, so it wins over a lease line
+    if (tooLongToOpen(abs)) return deny('path-too-long', PATH_TOO_LONG_LINE);
+    const steps = ctx.steps ?? new ResolveSteps();
+    const d = deniedWrite(abs, ctx.denyWrite, platform, steps);
+    if (steps.spent) return deny('path-unresolved', PATH_UNRESOLVED_LINE);
     if (d) return deny('deny-write', `Gnomon's session policy denies writes there (${d.class})`, { denyClass: d.class });
-    shownPath = abs;
+    pathLine = cardLine`path: ${agentText('path', abs)}`;
+    shownPath = pathLine.length === 1 ? abs : 'the path above';
     detail.path = abs;
   }
   let body: string[];
+  // a command runs in the cwd: named (and hashed, detail.cwd) only when it is not the folder on the `repo:` line
+  const elsewhere = (tool === 'Bash' || tool === 'PowerShell') && path.resolve(ctx.cwd) !== path.resolve(ctx.repo);
+  const runsIn = elsewhere ? cardLine`runs in: ${agentText('folder', ctx.cwd)}` : [];
+  if (elsewhere) detail.cwd = ctx.cwd;
   if (tool === 'Bash') {
     if (typeof inp.command !== 'string') return deny('bad-input', 'Bash command must be text');
     // Aegis A1: a request to run outside the session sandbox is never a card
     if (inp.dangerouslyDisableSandbox !== undefined && inp.dangerouslyDisableSandbox !== false) return deny('sandbox-escape', 'Gnomon sessions never run commands outside the sandbox');
-    body = [...full('command', inp.command), ...rest(inp, ['command']), 'always: the rule pins this exact command text, not what it runs (a script or binary it calls can change).'];
+    body = [...runsIn, ...full('command', inp.command), ...rest(inp, ['command']), 'always: the rule pins this exact command text, not what it runs (a script or binary it calls can change).'];
   } else if (tool === 'Edit') {
     if (typeof inp.old_string !== 'string' || typeof inp.new_string !== 'string') return deny('bad-input', 'Edit old_string and new_string must be text');
-    body = [`path: ${shownPath}`, ...full('old', inp.old_string), ...full('new', inp.new_string), ...rest(inp, ['file_path', 'old_string', 'new_string'])];
+    body = [...pathLine, ...full('old', inp.old_string), ...full('new', inp.new_string), ...rest(inp, ['file_path', 'old_string', 'new_string'])];
   } else if (tool === 'MultiEdit') {
     const edits = inp.edits;
     if (!Array.isArray(edits) || edits.length === 0) return deny('bad-input', 'MultiEdit edits must be a non-empty list');
-    body = [`path: ${shownPath}`, `${edits.length} edit(s)`];
+    body = [...pathLine, `${edits.length} edit(s)`];
     for (const [i, e] of edits.entries()) {
       const o = e !== null && typeof e === 'object' && !Array.isArray(e) ? (e as Record<string, unknown>) : null;
       if (!o || typeof o.old_string !== 'string' || typeof o.new_string !== 'string') return deny('bad-input', `MultiEdit edit ${i + 1} needs text old_string and new_string`);
@@ -297,23 +408,25 @@ export function composePermission(req: PermissionRequestIn, ctx: PermissionConte
     body.push(...rest(inp, ['file_path', 'edits']));
   } else if (tool === 'NotebookEdit') {
     if (inp.new_source !== undefined && typeof inp.new_source !== 'string') return deny('bad-input', 'NotebookEdit new_source must be text');
-    body = [`path: ${shownPath}`, ...(typeof inp.new_source === 'string' ? full('cell source', inp.new_source) : []), ...rest(inp, ['notebook_path', 'new_source'])];
+    body = [...pathLine, ...(typeof inp.new_source === 'string' ? full('cell source', inp.new_source) : []), ...rest(inp, ['notebook_path', 'new_source'])];
   } else if (tool === 'Write') {
     if (typeof inp.content !== 'string') return deny('bad-input', 'Write content must be text');
     const content = inp.content;
     const ex = cap(content, WRITE_EXCERPT_CHARS);
     body = [
-      `path: ${shownPath}`,
+      ...pathLine,
       `${Buffer.byteLength(content, 'utf8')} bytes · inputHash ${h}`,
       ex.cut ? `Only an excerpt is shown: the first ${WRITE_EXCERPT_CHARS} characters. The full content is pinned by the inputHash.` : 'Only an excerpt is shown when the content is long; this content is shown in full, pinned by the inputHash.',
       ...fieldLines('excerpt', ex.text),
       ...rest(inp, ['file_path', 'content']),
     ];
   } else {
-    body = [...(shownPath ? [`path: ${shownPath}`] : []), ...rest(inp, pathKey ? [pathKey] : [])];
+    body = [...pathLine, ...runsIn, ...rest(inp, pathKey ? [pathKey] : [])];
     if (!Object.keys(inp).length) body.push('(no input)');
   }
-  const lines = [`The session asks to run ${tool}`, `repo: ${ctx.repo}`, ...body];
+  // the title is one line; an unclean tool name is fenced under the repo line, so a line the supervisor adds under the title splits no fence
+  const [title, ...toolFence] = cardLine`The session asks to run ${agentText('tool', tool)}`;
+  const lines = [title!, ...repoLine, ...toolFence, ...body];
   if (size(lines) > MAX_CARD_CHARS) return deny('too-large', `the ${tool} request is too large to show in full on a card`);
   // TD-2026-10-20-294: a Bash command that is ONE literal simple command offers prefix-scoped always choices (its
   // first two argv words, and its first three (Aegis 2026-10-23, TD-2026-10-23-939 follow-up), each only when
@@ -350,7 +463,7 @@ const size = (lines: readonly string[]): number => lines.reduce((n, l) => n + l.
 
 /** Aegis C1: the display block is the install card's wrap of every logical line — never cut. */
 function card(cardKind: CardKindP, decisions: readonly string[], detail: Record<string, unknown>, h: string, lines: string[]): PermissionPlan {
-  return { kind: 'card', cardKind, decisions, detail, inputHash: h, lines, block: wrappedBlock(lines).block };
+  return { kind: 'card', cardKind, decisions, detail, inputHash: h, lines, block: wrappedBlock(lines).block, flags: [] };
 }
 
 /** The card's outcome ⇒ the answer. Fail closed: only allow (permission) / approve-plan (plan) allow. */

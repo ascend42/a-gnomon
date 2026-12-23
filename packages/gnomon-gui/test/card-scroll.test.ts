@@ -82,6 +82,16 @@ describe('card.body-scroll', () => {
     long.scrollTop = 1453 - 299;
     markCardBody(long, cue);
     expect(cue.textContent).toBe(CARD_MORE.end);
+    // Run with network: the cue names what is still under the view, and at the end says there is no more
+    long.scrollTop = 0;
+    for (const [below, words] of [[{}, 'more'], [{ names: true }, 'names'], [{ folder: true }, 'folder'], [{ names: true, folder: true }, 'both']] as const) {
+      markCardBody(long, cue, below);
+      expect(cue.textContent).toBe(CARD_MORE[words]);
+    }
+    expect([CARD_MORE.names, CARD_MORE.folder, CARD_MORE.both]).toEqual(['↓ more below, with the file names', '↓ more below, with the folder', '↓ more below, with folder and file names']);
+    long.scrollTop = 1453 - 299;
+    markCardBody(long, cue);
+    expect(cue.textContent).toBe(CARD_MORE.end);
     // a short card: no stop, no name, no cue
     const short = fake(120, 120);
     short.attrs.set('tabindex', '0');

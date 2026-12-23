@@ -37,7 +37,7 @@ export function ladderEls(doc: MiniDoc, entries: readonly RungEntry[], foot: str
       doc,
       'button',
       {
-        class: `rung${e.current ? ' current' : ''}${e.needs ? ' needs-setup' : ''}`,
+        class: `rung${e.current ? ' current' : ''}${e.needs ? ' needs-setup' : ''}${e.paused ? ' is-paused' : ''}`,
         type: 'button',
         role: 'menuitemradio',
         'aria-checked': String(e.current),

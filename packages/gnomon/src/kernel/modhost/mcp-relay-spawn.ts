@@ -41,7 +41,7 @@ import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot } from '
 import { execFileSync } from 'node:child_process';
 import { checkEgressHost } from '../manifest/egress.js';
 import { launchCheck } from '../local/mcp-client.js';
-import { buildSessionPolicy, realpathLoose, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
+import { buildSessionPolicy, realpathHost, type SessionPolicy, type SessionPolicyInput } from '../manifest/policy.js';
 import { buildModMcpPolicy, modMcpEnv, modMcpLaunchPlan, sshProxyOption } from '../sandbox/mod-mcp.js';
 import { allowedAgentSocket, type ModMcpCredentialAllow } from '../../platform/darwin/mod-mcp-sbpl.js';
 import type { DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
@@ -294,7 +294,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
     const st = fs.lstatSync(neutral);
     if (st.isSymbolicLink() || !st.isDirectory() || fs.readdirSync(neutral).length) throw new RelayRefused('the neutral MCP directory is not an empty directory');
   }
-  const neutralReal = realpathLoose(neutral);
+  const neutralReal = realpathHost(neutral);
   const writable = sessionWritable(sessionPolicy);
   // Aegis review I3: a write root the session can also write (either way round) is refused: "only this server can
   // write it" would be false, and the agent could steer the server's git through the root's own .git/config
@@ -351,7 +351,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
       }
       const sockets = [...(ctx.sshAuthSock ? [ctx.sshAuthSock] : []), ...identityAgentsOf(sshConfig, ctx.userHome)].filter((s) => allowedAgentSocket(s, ctx.userHome, ctx.sshAuthSock));
       const helper = snap.programs.find((p) => p.program && path.basename(p.program) === 'git-credential-osxkeychain')?.program ?? null;
-      creds = { agentSockets: sockets.map(realpathLoose), keychainHelper: helper };
+      creds = { agentSockets: sockets.map(realpathHost), keychainHelper: helper };
       git = { globalConfig: snap.path, ...(ctx.sshAuthSock ? { sshAuthSock: ctx.sshAuthSock } : {}) };
       const urls = spec.grant.writeRoots.flatMap((w) => (ctx.remoteUrls ?? ((root: string) => remoteUrlsOf(root, ctx.git ?? '/usr/bin/git', { HOME: ctx.userHome, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: snap.path })))(w.real));
       credentialPairs = credentialPairsOf(urls, sshConfig);
@@ -367,7 +367,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
   }
   // 5. the profile, the env, the spawn
   const writeRoots = spec.grant.writeRoots.map((w) => w.real);
-  const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathLoose(snapshotDir) } : {}), extended: spec.extended });
+  const policy = buildModMcpPolicy(ctx.policyInput, { neutralCwd: neutralReal, writeRoots, ...(tmpDir ? { tmpDir: realpathHost(tmpDir) } : {}), ...(snapshotDir ? { snapshotDir: realpathHost(snapshotDir) } : {}), extended: spec.extended });
   const extras: DarwinSessionExtras = { ...ctx.extras, roots: [...ctx.extras.roots, ...writeRoots], agentSockets: [...new Set([...(ctx.extras.agentSockets ?? []), ...(ctx.kernelSock && path.isAbsolute(ctx.kernelSock) ? [ctx.kernelSock] : [])])] };
   // 6. the network: none, or the server's own EgressProxy to its granted hosts
   const hosts = [...new Set(spec.egressHosts ?? [])];
@@ -397,7 +397,7 @@ export async function prepareRelaySpawn(spec: RelaySpec, ctx: RelaySpawnContext,
       execFileSync(g, ['config', '--file', git.globalConfig, 'core.sshCommand', `${cmd} ${sshProxyOption(proxy.port)}`], { env: genv, stdio: 'ignore' });
     }
     const plan = modMcpLaunchPlan({ policy, extras, command: spec.launch.command, args: spec.launch.args, network, ...(creds ? { credentials: creds } : {}) }, platform, ctx.macosMajor, ctx.sip);
-    const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathLoose(tmpDir) } : {}), ...(git ? { git } : {}), ...(network.kind === 'proxy' ? { egressProxyPort: network.port } : {}) });
+    const env = modMcpEnv({ sessionEnv: ctx.sessionEnv, userHome: ctx.userHome, modName: spec.mod, command: spec.launch.command, sessionWritable: [...writable, ...(ctx.liveRoots ?? [])], launchEnv: spec.launch.env, projectDir: ctx.projectDir, extended: spec.extended, ...(tmpDir ? { tmpDir: realpathHost(tmpDir) } : {}), ...(git ? { git } : {}), ...(network.kind === 'proxy' ? { egressProxyPort: network.port } : {}) });
     void attempt;
     const child = (ctx.spawn ?? nodeSpawn)(plan.command, plan.args, { cwd: neutralReal, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); // item 5: stderr is the relay's (drained, redacted, kept)
     await new Promise<void>((resolve, reject) => {
