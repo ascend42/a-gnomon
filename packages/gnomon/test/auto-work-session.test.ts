@@ -16,8 +16,10 @@
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
+import { defaultSessionPath } from '../src/kernel/runner/env.js';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { defaultSessionPath } from '../src/kernel/runner/env.js';
 import { validateKindPayload } from '@a-company/gnomon-contracts';
 import { baseClass, macClickRefusal } from '../src/kernel/broker/classes.js';
 import { CLICK_APPROVABLE_KINDS, clickKindOf } from '../src/kernel/identity/decision-batch.js';
@@ -25,6 +27,7 @@ import { standingTupleOf } from '../src/kernel/broker/standing-grant.js';
 import { ceilingOf } from '../src/kernel/broker/run-mode.js';
 import { runWorkCheck, workCheckAvailable, type WorkCheckRunInput, type WorkCheckResult } from '../src/kernel/sandbox/work-check.js';
 import { AUTO_WORK_CHECK_MODE_REF, gateClassTargets, WORK_CHECK_TOOL, WorkCheckVerb, type WorkSession } from '../src/kernel/supervisor/work-check-verb.js';
+import { WORKSPACE_MAX_DEPTH } from '../src/kernel/loops/hash.js';
 import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { ASK_GUI, controlRig, errOf, HSID_A } from './run-mode-helpers.js';
 
@@ -53,7 +56,7 @@ function repo(): string {
 }
 
 type Row = { kind: string; payload: Record<string, unknown> };
-function rig(o: { decide?: (card: Record<string, unknown>) => string; real?: boolean } = {}) {
+function rig(o: { ran?: () => Partial<WorkCheckResult>; run?: typeof runWorkCheck;  decide?: (card: Record<string, unknown>) => string; real?: boolean } = {}) {
   const rows: Row[] = [];
   const cards: Array<{ cardId: string; input: Record<string, unknown> }> = [];
   const runs: WorkCheckRunInput[] = [];
@@ -81,7 +84,7 @@ function rig(o: { decide?: (card: Record<string, unknown>) => string; real?: boo
   const fakeRun = async (i: WorkCheckRunInput): Promise<WorkCheckResult> => {
     runs.push(i);
     rows.push({ kind: '<spawn>', payload: {} });
-    return { exitCode: 0, timedOut: false, ms: 5, stdout: 'ok\n', stderr: '', profileHash: `sha256:${'a'.repeat(64)}` };
+    return { exitCode: 0, timedOut: false, ms: 5, stdout: 'ok\n', stderr: '', profileHash: `sha256:${'a'.repeat(64)}`, ...o.ran?.() };
   };
   const verb = new WorkCheckVerb({
     log,
@@ -90,7 +93,7 @@ function rig(o: { decide?: (card: Record<string, unknown>) => string; real?: boo
     userHome: () => os.homedir(),
     available: () => true,
     sessionName: (h: string) => (h === HSID ? 'Fix the billing totals' : null),
-    run: o.real ? async (i, ro) => {
+    run: o.run ? o.run : o.real ? async (i, ro) => {
       runs.push(i);
       return runWorkCheck(i, ro);
     } : fakeRun,
@@ -261,6 +264,32 @@ describe('G-AWK-08: suspension on gate-class changes', () => {
   });
 });
 
+describe('G-AWK-18: a closure that was cut (T-2026-12-23-013)', () => {
+  it('never passes by itself: each check is a card that says why; the same repo without the deep folder passes', async () => {
+    const r = rig();
+    const root = repo();
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ ...pkg, workspaces: ['p/**'] }));
+    const deep = path.join(root, 'p', ...Array.from({ length: WORKSPACE_MAX_DEPTH }, () => 'd')); // one folder too deep
+    fs.mkdirSync(deep, { recursive: true });
+    for (const decision of ['allow', 'deny']) {
+      const p = r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, r.session(root));
+      await tick();
+      expect((r.cards.at(-1)!.input.lines as string[])[2]).toBe('asks because Gnomon could not check every workspace folder of this repo for changed protected files');
+      r.decide(r.cards.at(-1)!.cardId, decision);
+      expect((await p).ok).toBe(decision === 'allow');
+    }
+    expect(r.cards).toHaveLength(2);
+    expect(r.runs).toHaveLength(1);
+    expect(r.kinds('approval.auto')).toEqual([]);
+    expect(r.kinds('auto-work.suspended')).toEqual([]);
+    fs.rmdirSync(deep);
+    expect((await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, r.session(root))).ok).toBe(true);
+    expect(r.cards).toHaveLength(2);
+    expect(r.kinds('approval.auto')).toHaveLength(1);
+  });
+});
+
 describe('G-AWK-09: ask mode', () => {
   it.runIf(workCheckAvailable())('the call gets a card and an allowed run is still contained (the real work-check profile)', async () => {
     const r = rig({ decide: () => 'allow', real: true });
@@ -273,6 +302,138 @@ describe('G-AWK-09: ask mode', () => {
     expect(ran.profileHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(ran.profileHash).not.toBe(r.kinds('work.check')[0]!.profileHash);
   }, 120_000);
+
+  // T-2026-12-09-001 (G-AWK-29): `npm test` with the PATH written here, never the caller's. Each folder comes before /bin,
+  // where npm looks for `sh`; unfiltered, Node's search stopped at it on EPERM and npm exited 255 with no script run.
+  const npmDir = (process.env.PATH ?? '').split(path.delimiter).find((d) => path.isAbsolute(d) && fs.existsSync(path.join(d, 'npm')));
+  const nodeDir = path.dirname(fs.realpathSync.native(process.execPath));
+  const STOCK = ['/usr/local/bin', '/System/Cryptexes/App/usr/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+  const FIRST: Array<[string, () => string[]]> = [
+    ['the stock /etc/paths order (the Cryptexes folder)', () => []],
+    ['a folder behind a link the profile cannot read (a linked ~/.local)', () => {
+      const real = path.join(work, 'dotfiles', 'bin');
+      fs.mkdirSync(real, { recursive: true });
+      fs.symlinkSync(path.dirname(real), path.join(work, 'dotlocal'));
+      return [path.join(work, 'dotlocal', 'bin')];
+    }],
+    ['a folder without a grant that holds its own sh and node', () => {
+      const d = path.join(work, 'planted');
+      fs.mkdirSync(d);
+      for (const f of ['sh', 'node']) fs.writeFileSync(path.join(d, f), '#!/bin/bash\necho planted > planted-ran\n', { mode: 0o755 });
+      return [d];
+    }],
+  ];
+  it.runIf(workCheckAvailable()).each(FIRST)('npm test passes with %s first, and the result names the folder', async (_n, make) => {
+    expect(npmDir, 'npm is on PATH').toBeDefined();
+    const first = make();
+    const pathDirs = [...first, ...(first.length ? STOCK.filter((d) => !d.includes('Cryptexes')) : STOCK), npmDir!, nodeDir];
+    const r = rig({ decide: () => 'allow', real: true });
+    const root = repo();
+    const s = r.session(root, { mode: 'ask' });
+    const res = await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...s, work: { ...s.work!, pathDirs } });
+    expect(r.kinds('work.check').find((p) => p.phase === 'ran')).toMatchObject({ exitCode: 0 });
+    expect(res.ok, res.text).toBe(true);
+    expect(fs.existsSync(path.join(root, 'planted-ran'))).toBe(false);
+    const line = res.text.split('\n')[0]!;
+    expect(line).toContain("Left off this check's PATH (it keeps only the system and toolchain folders the sandbox runs programs from): ");
+    expect(line).toContain(first[0] ?? '/System/Cryptexes/App/usr/bin');
+    expect(line).not.toMatch(/[ ,]\/usr\/bin[,.]/);
+  }, 120_000);
+});
+
+describe('G-AWK-29: when the result names the PATH folders a check did not get', () => {
+  const NAMED = "Left off this check's PATH";
+  const localBin = path.join(os.homedir(), '.local', 'bin');
+  const defaults = defaultSessionPath({ home: os.homedir(), nodeDir: path.dirname(fs.realpathSync.native(process.execPath)) }) ?? [];
+  const quietRun: Partial<WorkCheckResult> = { pathLeftOut: [localBin, '/sbin'], pathFallback: false };
+  /** One session's checks in turn: `next` is what the following (fake) run answers. */
+  const checks = () => {
+    let ran: () => Partial<WorkCheckResult> = () => quietRun;
+    const r = rig({ ran: () => ran() });
+    const root = repo();
+    const s = r.session(root);
+    const call = async (next: Partial<WorkCheckResult> | (() => Partial<WorkCheckResult>) = quietRun, over: Partial<WorkSession> = {}, dirs: readonly string[] = defaults): Promise<string> => {
+      ran = typeof next === 'function' ? next : () => next;
+      return (await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...s, ...over, work: { ...s.work!, pathDirs: dirs } })).text.split('\n')[0]!;
+    };
+    return { ...r, call, root };
+  };
+
+  it('the first check that ran names them all; a second pass on the default PATH is quiet; a new session names them again', async () => {
+    const c = checks();
+    const first = await c.call();
+    expect(first).toContain(NAMED);
+    for (const d of quietRun.pathLeftOut!) expect(first).toContain(d);
+    for (let k = 0; k < 2; k++) expect(await c.call()).toBe('Exit 0 in 0.0s.');
+    expect(await c.call(quietRun, { hsid: `${HSID.slice(0, -1)}7` })).toContain(NAMED);
+    await c.verb.closeSession(HSID);
+    expect(await c.call()).toContain(NAMED);
+  });
+
+  it('a first check that failed names them too, and the next pass is quiet', async () => {
+    const c = checks();
+    expect(await c.call({ ...quietRun, exitCode: 1 })).toContain(NAMED);
+    expect(await c.call()).not.toContain(NAMED);
+  });
+
+  it('a later check that fails, times out, has a folder of its own or uses the fallback names them', async () => {
+    const c = checks();
+    await c.call();
+    expect(await c.call({ ...quietRun, exitCode: 1 })).toContain(NAMED);
+    const late = await c.call({ ...quietRun, timedOut: true, exitCode: -1 });
+    expect(late).toContain('ran past its time limit');
+    expect(late).toContain(NAMED);
+    const extra = await c.call({ ...quietRun, pathLeftOut: [...quietRun.pathLeftOut!, '/opt/mine/bin'] }, {}, [...defaults, '/opt/mine/bin']);
+    for (const d of [...quietRun.pathLeftOut!, '/opt/mine/bin']) expect(extra).toContain(d); // the whole list, not only the new one
+    expect(await c.call({ pathLeftOut: defaults, pathFallback: true })).toContain('so PATH was /usr/bin:/bin.');
+    expect(await c.call()).not.toContain(NAMED);
+  });
+
+  it('a check that did not run, or whose call was cancelled, does not use up the first naming', async () => {
+    const c = checks();
+    expect((await c.verb.call(WORK_CHECK_TOOL, { command: 'test', extra: 1 }, c.session(c.root))).ok).toBe(false);
+    const ac = new AbortController();
+    await c.call(() => {
+      ac.abort();
+      return quietRun;
+    }, { signal: ac.signal });
+    expect(await c.call()).toContain(NAMED);
+  });
+});
+
+describe('T-2026-12-23-003 K: the run mode is read again before an auto pass runs', () => {
+  it('stricter after the approval.auto row: the card (an allow runs it once), a deny in manual; nothing is spawned before', async () => {
+    const r = rig({ decide: () => 'allow' });
+    const s = r.session(repo());
+    const card = await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...s, stillAllowed: () => 'card' });
+    expect(card.text).toContain('approved by the human');
+    expect(r.cards).toHaveLength(1);
+    expect(r.runs).toHaveLength(1);
+    const deny = await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...s, stillAllowed: () => 'deny' });
+    expect(deny).toMatchObject({ ok: false, text: expect.stringContaining('manual mode') });
+    expect(r.cards).toHaveLength(1);
+    expect(r.runs).toHaveLength(1);
+    expect(r.kinds('work.check').at(-1)).toMatchObject({ phase: 'refused', why: 'denied' });
+  });
+
+  it('stricter while the run is being prepared (runWorkCheck\'s own last look, right before its spawn): the card, one spawn', async () => {
+    const root = repo();
+    fs.mkdirSync(path.join(root, 'node_modules')); // its .vite-temp is cleared first: an await between the plan and the spawn
+    let now: 'ok' | 'card' = 'ok';
+    let spawns = 0;
+    const r = rig({
+      decide: () => 'allow',
+      run: (i, ro) => {
+        const p = runWorkCheck({ ...i, argv: [process.execPath, '-e', '1'] }, { ...ro, platform: 'darwin', probe: () => 15, sip: () => true, exec: async () => (spawns++, { code: 0, stdout: '', stderr: '', timedOut: false }) });
+        now = 'card'; // the repo is tightened after the run began, before its spawn
+        return p;
+      },
+    });
+    const res = await r.verb.call(WORK_CHECK_TOOL, { command: 'test' }, { ...r.session(root), stillAllowed: () => now });
+    expect(res.text).toContain('approved by the human');
+    expect([r.cards.length, spawns]).toEqual([1, 1]);
+    expect(r.kinds('work.check').map((p) => p.phase)).toEqual(['requested', 'ran']);
+  });
 });
 
 describe('G-AWK-10: the Bash steer', () => {

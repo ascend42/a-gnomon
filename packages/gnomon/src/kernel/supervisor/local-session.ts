@@ -161,6 +161,8 @@ export interface LocalOpenRequest {
   backend?: 'claude-code' | 'local';
   model?: string;
   systemPrompt?: string;
+  /** session.open{runMode}: written on the session.open row, as for a Claude session */
+  runMode?: RunMode;
 }
 
 export interface LocalLaneOptions {
@@ -1393,7 +1395,7 @@ export class LocalLane {
     // Aegis I-1: the worktree is validated above; bounded reads, and any error is no branch (never a failed open)
     const folder = loop ? null : branchFolder(req);
     const branch = folder ? gitBranch(folder) : null;
-    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), roots: rootsReal, backend: 'local', model, declaredModel: declared, endpoint: ep.id, attended: !loop, ...(loopRun ? { principalClass: req.principalClass, origin: LOOP_ORIGIN, loopRun } : { principalClass: req.principalClass }) }, { session: hsid }); // Aegis L2 (#folder-picker): every row names its opener's class
+    await this.#o.log('session.open', { hsid, principalId, by: req.principal, cwd: req.cwd, worktree: req.worktree ?? null, ...(branch ? { branch } : {}), roots: rootsReal, backend: 'local', model, declaredModel: declared, endpoint: ep.id, attended: !loop, ...(req.runMode && !loop ? { runMode: req.runMode } : {}), ...(loopRun ? { principalClass: req.principalClass, origin: LOOP_ORIGIN, loopRun } : { principalClass: req.principalClass }) }, { session: hsid }); // Aegis L2 (#folder-picker): every row names its opener's class
     await this.#o.log('session.routed', { hsid, declared, chosen: 'local', reason, tools: loop && !loop.act ? 'none' : tools, ...(loop?.act ? { allowTools: loop.act.tools } : {}) }, { session: hsid });
     const dir = path.join(this.#o.home, 'sessions', hsidShort(hsid));
     const built = buildSessionEnv({ from: { ...(this.#o.env?.() ?? process.env), HOME: userHome }, hsid, sock: this.#o.sock, sessionKeyPath: path.join(dir, 'session.key'), identity: this.#identity, path: this.#sessionPath, ...(this.#platform === 'win32' ? { tempDir: win32SessionTempDir(hsid) } : {}) });

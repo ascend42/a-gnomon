@@ -68,6 +68,8 @@ export interface ReviewModel {
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const nat = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+/** The seed and the human's own messages are never cut: the page says `exactly`, and the 4 MiB reply frame bounds them. */
+const whole = (v: unknown): string => (typeof v === 'string' ? v : '');
 const s = (v: unknown, max = 100_000): string => (typeof v === 'string' ? v.slice(0, max) : '');
 
 /** A {text, spans, stripped} from the kernel, kept only when every span lies inside the text (else unmarked text). */
@@ -104,7 +106,7 @@ export function parseReview(v: unknown): ReviewModel | null {
     phase,
     startedAt: typeof v.startedAt === 'string' ? v.startedAt : null,
     waitMs: nat(v.waitMs),
-    messages: arr(f.messages).filter(isObj).map((m) => ({ at: typeof m.at === 'string' ? m.at : null, text: s(m.text), voice: m.voice === true || m.voice === 'voice' })),
+    messages: arr(f.messages).filter(isObj).map((m) => ({ at: typeof m.at === 'string' ? m.at : null, text: whole(m.text), voice: m.voice === true || m.voice === 'voice' })),
     dropped: arr(f.dropped).length,
     files: arr(f.files).filter(isObj).map((x) => ({ path: markedOf(x.path), added: typeof x.added === 'number' ? x.added : null, removed: typeof x.removed === 'number' ? x.removed : null, untracked: x.untracked === true, binary: x.binary === true || x.added === null, mark: x.mark === 'after' || x.mark === 'before' ? x.mark : 'elsewhere' } as ReviewFile)),
     filesMore: nat(f.filesMore),
@@ -117,7 +119,7 @@ export function parseReview(v: unknown): ReviewModel | null {
     notes,
     noteSpans,
     include: include.length ? include : ['messages', 'files', 'tasks'],
-    seed: s(v.seed, 200_000),
+    seed: whole(v.seed),
     seedHash: v.seedHash,
     flagged: nat(v.flagged),
   };

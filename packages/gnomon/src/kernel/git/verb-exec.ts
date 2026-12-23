@@ -80,11 +80,15 @@ export const PUSH_GIT_FLAGS: readonly string[] = Object.freeze([
   '-c', `core.hooksPath=${EMPTY_HOOKS_PATH}`, '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat',
   '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
   '-c', 'http.followRedirects=false', '-c', 'push.recurseSubmodules=no', '-c', 'submodule.recurse=false', '-c', 'push.followTags=false',
+  '-c', 'core.commitGraph=false', // a planted commit-graph file adds no commit to the pack that #scanPush did not read
 ]);
+
+/** History as the objects have it: no replace refs, no grafts file (a session can write both into .git). */
+const TRUE_HISTORY = Object.freeze({ GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' });
 
 /** git.init's env: no global or system config, no template, no prompt (the #loop-git hardened env). */
 export function localGitEnv(from: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
-  const env = hardenedGitEnv(from);
+  const env: Record<string, string> = { ...hardenedGitEnv(from), ...TRUE_HISTORY };
   delete (env as Record<string, string | undefined>).GIT_TEMPLATE_DIR;
   return env;
 }
@@ -103,6 +107,7 @@ export function networkEnv(o: { userHome: string; toolDir: string; from?: Readon
     ...keep('SSH_AUTH_SOCK'),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ALLOW_PROTOCOL: 'https:ssh',
+    ...TRUE_HISTORY,
     // Aegis H1: the kernel's config snapshot only (credential helper, ssh command), never the live system/global files
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: o.gitConfig ?? '/dev/null',
@@ -286,7 +291,8 @@ export function snapshotWritableBy(snap: Pick<PushConfigSnapshot, 'programs' | '
 
 /** A command's output as the agent may see it: URL userinfo and secret shapes redacted, the last `max` characters. */
 export function redactOutput(s: string, max = 1200): string {
-  const noUserinfo = s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, '$1[redacted]@');
+  // from the `://` on: a scheme in the pattern would be read again from every letter of a long word (T-2026-12-23-006)
+  const noUserinfo = s.replace(/:\/\/[^@\s/]+@/g, '://[redacted]@');
   const { text } = redactText(noUserinfo);
   const t = text.trim();
   return t.length > max ? `…${t.slice(t.length - max)}` : t;

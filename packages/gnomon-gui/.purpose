@@ -254,7 +254,11 @@ components:
       src/ui/checkpoint-review.ts (the session-reset card unfolded over the chat on the
       loop-trust-unfolded pattern; notes in a data box with the composer mirror; Restart
       from this sends shownHash in one press; Back sends request.session.back, falling back
-      to the card's deny). Spec: G-GCR-01. Tests: test/outside-surfaces.test.ts.
+      to the card's deny). The seed and the human's messages are never cut (the 4 MiB reply
+      frame is their bound): each scrolls in its own box at 40vh and keeps its place when
+      an edit rebuilds the card; a line under the messages says there is more below, or
+      that their end is in view. The sticky foot lies over the note fields. Spec: G-GCR-01. Tests: test/outside-surfaces.test.ts,
+      test/checkpoint-review-browser.test.ts (real Chrome, opt-in).
     path: src/ui/checkpoint-review.ts
     type: ui
     signals: ['!checkpoint.reviewed', '!session.reset']

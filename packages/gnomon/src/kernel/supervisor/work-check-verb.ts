@@ -20,7 +20,8 @@
  * before each; a change writes `auto-work.suspended{why:'gate-class-changed', paths}` and raises ONE cached-class
  * "Resume contained checks?" card; while suspended a check is a card. `suspendForGateClass` (the supervisor's hook
  * where auto-edits refuses a gate-class path) suspends at once with why 'gate-class-edit'. Allowing the Resume card
- * takes a new snapshot and writes `auto-work.resumed{hsid, cardId}`.
+ * takes a new snapshot and writes `auto-work.resumed{hsid, cardId}`. A `capped` closure (part of the workspaces was not
+ * read) never passes: each check is a card that says so (aegis-freezes-2026-12-22 row 2).
  *
  * Steer (F1): `steerLine` answers the Bash deny line when, in auto-work and untainted, a Bash command is one simple
  * command naming an offered family that the classifier accepts (bashCheckOf + classifyAutoWork).
@@ -33,13 +34,16 @@ import { createHash } from 'node:crypto';
 import { canonicalJson, type WorkCheckFamily, type WorkCheckReason, type WorkCheckRowFamily } from '@a-company/gnomon-contracts';
 import type { ApprovalBroker } from '../broker/broker.js';
 import type { McpToolSpec, VerbResult, VerbSession } from '../git/kernel-verbs.js';
-import { agentText, cardLine, isCleanCardText, nameFlags } from '../broker/card-text.js';
+import { agentText, cardLine, cardString, isCleanCardText, nameFlags } from '../broker/card-text.js';
 import { gateClassPathRule } from '../manifest/layers.js';
 import { closureChanges, closureOfRoots, createFileHashCache, type RootsClosure } from '../loops/hash.js';
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
-import { runWorkCheck, workCheckAvailability, workCheckCachePath, WORK_CHECK_PROFILE, type WorkCheckMachineReason, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
+import type { StillAllowed } from '../broker/run-mode.js';
+import { runWorkCheck, WorkCheckHeld, workCheckAvailability, workCheckCachePath, WORK_CHECK_PROFILE, type WorkCheckMachineReason, type WorkCheckRunInput, type WorkCheckRunOptions, type WorkCheckResult } from '../sandbox/work-check.js';
 import type { ChildProcess } from 'node:child_process';
 import type { DaemonChildren } from '../lifecycle/children.js';
+import { childNodePath } from '../lifecycle/sea.js';
+import { defaultSessionPath, sessionNodeDir } from '../runner/env.js';
 import type { PolicyPath } from '../manifest/policy.js';
 import { inputHash, tooLongToOpen } from './permission.js';
 import { AUTO_WORK_COMMANDS, bashCheckOf, cargoHomesOf, classifyAutoWork, type AutoWorkContext, type AutoWorkInput, type AutoWorkVerdict, type NpxTool } from './auto-work.js';
@@ -124,6 +128,7 @@ export interface WorkSessionExtra {
   permitted?: boolean;
 }
 export type WorkSession = VerbSession & { work?: WorkSessionExtra };
+const MANUAL_TEXT = 'This session is in manual mode: propose a plan with ExitPlanMode first; the human approves it.';
 
 type Broker = Pick<ApprovalBroker, 'raise'> & Partial<Pick<ApprovalBroker, 'decisionOf' | 'auto' | 'expire'>>;
 type Logger = { component(id: string): { warn(message: string, data?: Record<string, unknown>): void; info?(message: string, data?: Record<string, unknown>): void } };
@@ -155,6 +160,8 @@ export interface WorkCheckVerbOptions {
 interface SessionState {
   snapshot: RootsClosure | null;
   suspended: boolean;
+  /** G-AWK-29: an answer to this session already named the PATH folders its checks do not get */
+  pathNoted?: boolean;
   resumeCard: string | null;
   /** Luna 3a: the paths the last suspension named (the check card's why-it-asks line) */
   pausedPaths?: readonly string[];
@@ -183,7 +190,7 @@ export class WorkCheckVerb {
   readonly #o: WorkCheckVerbOptions;
   readonly #sessions = new Map<string, SessionState>();
   readonly #busyRoots = new Set<string>();
-  readonly #cache = createFileHashCache();
+  readonly #cache = createFileHashCache(32_768); // more than one closure at its folder limit: a full cache forgets every file before its next look
 
   constructor(o: WorkCheckVerbOptions) {
     this.#o = o;
@@ -436,7 +443,7 @@ export class WorkCheckVerb {
       let auto = false;
       // Aegis 8.2.4 M4: and only for a call whose own permission request the kernel approved (taint ordering)
       // D7 (§5.2): the auto pass comes back on a tainted session only at netGuard `on` (the check is contained either way)
-      if (s.mode === 'auto-work' && !s.loop && (s.tainted !== true || s.netGuard === 'on') && !s.local && !st.suspended && s.work?.permitted === true && b && typeof b.auto === 'function') {
+      if (s.mode === 'auto-work' && !s.loop && (s.tainted !== true || s.netGuard === 'on') && !s.local && !st.suspended && !closure.capped && s.work?.permitted === true && b && typeof b.auto === 'function') {
         try {
           // log before effect: no approval.auto row ⇒ no auto pass (the card is raised instead)
           // 8.2.4 gaps: a tainted session's pass (only at netGuard `on`) says so on its row
@@ -446,45 +453,65 @@ export class WorkCheckVerb {
           auto = false;
         }
       }
-      if (!auto) {
-        const d = await this.#decide(s, v, hc.argvHash);
-        cardId = d.cardId ?? undefined;
-        if (d.decision === 'none') return this.#refuse(s, hc, 'no-approval-surface', 'No approval surface could take the card: not run.');
-        if (d.decision === 'cancelled' || this.#cancelled(s)) return this.#refuse(s, hc, 'cancelled', 'Cancelled: nothing was run.');
-        if (d.decision !== 'allow') return this.#refuse(s, hc, 'denied', 'The human did not approve this check.');
-      }
-      // re-check before the spawn: the classification again (realpaths), the same argv and cwd, still not suspended for an auto pass
-      const v2 = classifyAutoWork(input, ctx);
-      if (!v2.ok || v2.cwd !== v.cwd || v2.argv.join('\u0000') !== v.argv.join('\u0000') || v2.via !== v.via) return this.#refuse(s, hc, 'bad-input', 'The program or folder changed before the run: not run. Ask again.');
-      if (auto && this.suspended(s.hsid)) return this.#refuse(s, hc, 'cancelled', 'Gate-class files changed before the run: not run. Ask again (it will ask the human).');
-      if (this.#cancelled(s)) return this.#refuse(s, hc, 'cancelled', 'Cancelled: nothing was run.');
-      s.onEffect?.();
-      let r: WorkCheckResult;
-      const t0 = Date.now();
-      // Aegis 825 final pass: a .vite-temp the run-end clear could not remove is never swallowed (see #viteTempLeft)
-      let left: string | null = null;
-      const onViteTempLeft = (p: string): void => {
-        left = p;
-      };
-      try {
-        r = await (this.#o.run ?? runWorkCheck)(
-          { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family), ...cargoRunInput(v, ctx) },
-          { ...(this.#o.runOptions ?? {}), onViteTempLeft, ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
-        );
-      } catch (e) {
-        const why: WorkCheckReason = e instanceof LifecycleRefusal ? 'unavailable' : 'spawn-failed';
-        await this.#row(s, 'failed', hc, { why, ms: clampMs(Date.now() - t0) });
+      const still = s.stillAllowed ?? ((): StillAllowed => 'ok');
+      if (auto && still() === 'deny') return this.#refuse(s, hc, 'denied', MANUAL_TEXT);
+      if (auto && still() === 'card') auto = false; // the repo was tightened while the row was written: it asks
+      // at most twice: an auto pass that stopped holding before its spawn (nothing ran) comes back for its card
+      for (;;) {
+        if (!auto) {
+          const d = await this.#decide(s, v, hc.argvHash, closure.capped);
+          cardId = d.cardId ?? undefined;
+          if (d.decision === 'none') return this.#refuse(s, hc, 'no-approval-surface', 'No approval surface could take the card: not run.');
+          if (d.decision === 'cancelled' || this.#cancelled(s)) return this.#refuse(s, hc, 'cancelled', 'Cancelled: nothing was run.');
+          if (d.decision !== 'allow') return this.#refuse(s, hc, 'denied', 'The human did not approve this check.');
+        }
+        // re-check before the spawn: the classification again (realpaths), the same argv and cwd, still not suspended for an auto pass
+        const v2 = classifyAutoWork(input, ctx);
+        if (!v2.ok || v2.cwd !== v.cwd || v2.argv.join('\u0000') !== v.argv.join('\u0000') || v2.via !== v.via) return this.#refuse(s, hc, 'bad-input', 'The program or folder changed before the run: not run. Ask again.');
+        if (auto && this.suspended(s.hsid)) return this.#refuse(s, hc, 'cancelled', 'Gate-class files changed before the run: not run. Ask again (it will ask the human).');
+        if (this.#cancelled(s)) return this.#refuse(s, hc, 'cancelled', 'Cancelled: nothing was run.');
+        s.onEffect?.();
+        let r: WorkCheckResult;
+        const t0 = Date.now();
+        // Aegis 825 final pass: a .vite-temp the run-end clear could not remove is never swallowed (see #viteTempLeft)
+        let left: string | null = null;
+        const onViteTempLeft = (p: string): void => {
+          left = p;
+        };
+        try {
+          r = await (this.#o.run ?? runWorkCheck)(
+            { home: this.#o.home, userHome: this.#o.userHome(), sessionShort: shortOf(s.hsid), index, roots, cwd: v.cwd, argv: v.argv, env: v.env, denyWrite: s.work?.denyWrite ?? [], toolchain: this.#toolchain(v.family), ...cargoRunInput(v, ctx) },
+            { ...(this.#o.runOptions ?? {}), onViteTempLeft, ...(auto ? { still: () => still() === 'ok' } : {}), ...(this.#o.children ? { onSpawn: (child: ChildProcess) => void this.#o.children!.track({ kind: 'work-check', child, hsid: s.hsid }).catch(() => undefined) } : {}) },
+          );
+        } catch (e) {
+          if (auto && e instanceof WorkCheckHeld) {
+            await this.#viteTempLeft(s, roots, hc.closureHash, left);
+            if (still() === 'deny') return this.#refuse(s, hc, 'denied', MANUAL_TEXT);
+            auto = false;
+            continue;
+          }
+          const why: WorkCheckReason = e instanceof LifecycleRefusal ? 'unavailable' : 'spawn-failed';
+          await this.#row(s, 'failed', hc, { why, ms: clampMs(Date.now() - t0) });
+          const leftNote = await this.#viteTempLeft(s, roots, hc.closureHash, left);
+          return { ok: false, ...(cardId ? { cardId } : {}), text: (why === 'unavailable' ? 'The contained sandbox could not be applied: not run.' : 'Gnomon could not start the check.') + leftNote };
+        }
+        const hr = { ...hc, profileHash: r.profileHash };
         const leftNote = await this.#viteTempLeft(s, roots, hc.closureHash, left);
-        return { ok: false, ...(cardId ? { cardId } : {}), text: (why === 'unavailable' ? 'The contained sandbox could not be applied: not run.' : 'Gnomon could not start the check.') + leftNote };
+        // G-AWK-29: a passing check on the default PATH names the left-out folders once a session, then stays quiet
+        const out = pathLeftOut(s.work?.pathDirs ?? [], v.env.PATH ?? '', r);
+        const note = !st.pathNoted || r.timedOut || r.exitCode !== 0 || r.pathFallback === true || out.some((d) => !this.#defaultPath().includes(d)) ? pathNote(out, r.pathFallback === true) : '';
+        const noted = (): void => {
+          if (note && !this.#cancelled(s)) st.pathNoted = true;
+        };
+        if (r.timedOut) {
+          await this.#row(s, 'failed', hr, { why: 'timeout', exitCode: -1, ms: clampMs(r.ms) });
+          noted();
+          return { ok: false, ...(cardId ? { cardId } : {}), text: frame(r, 'The check ran past its time limit and was stopped.' + leftNote + note) };
+        }
+        await this.#row(s, 'ran', hr, { exitCode: Math.max(-1, Math.min(255, r.exitCode)), ms: clampMs(r.ms) });
+        noted();
+        return { ok: r.exitCode === 0, ...(cardId ? { cardId } : {}), text: frame(r, `Exit ${r.exitCode} in ${(r.ms / 1000).toFixed(1)}s${auto ? '' : ' (approved by the human)'}.${leftNote}${note}`) };
       }
-      const hr = { ...hc, profileHash: r.profileHash };
-      const leftNote = await this.#viteTempLeft(s, roots, hc.closureHash, left);
-      if (r.timedOut) {
-        await this.#row(s, 'failed', hr, { why: 'timeout', exitCode: -1, ms: clampMs(r.ms) });
-        return { ok: false, ...(cardId ? { cardId } : {}), text: frame(r, 'The check ran past its time limit and was stopped.' + leftNote) };
-      }
-      await this.#row(s, 'ran', hr, { exitCode: Math.max(-1, Math.min(255, r.exitCode)), ms: clampMs(r.ms) });
-      return { ok: r.exitCode === 0, ...(cardId ? { cardId } : {}), text: frame(r, `Exit ${r.exitCode} in ${(r.ms / 1000).toFixed(1)}s${auto ? '' : ' (approved by the human)'}.${leftNote}`) };
     } finally {
       this.#busyRoots.delete(v.root);
     }
@@ -513,7 +540,12 @@ export class WorkCheckVerb {
     } catch {
       /* the warning above and the agent's text still say it */
     }
-    return ` Gnomon could not clear ${rel} after the check: auto-work is paused. Do not run vitest in this repo outside Gnomon until that folder is removed.`;
+    return ` Gnomon could not clear ${isCleanCardText(rel) ? rel : cardString(rel)} after the check: auto-work is paused. Do not run vitest in this repo outside Gnomon until that folder is removed.`;
+  }
+
+  /** Gnomon's own default session PATH (runner/env.ts), whose left-out folders are not news in every passing check. */
+  #defaultPath(): string[] {
+    return defaultSessionPath({ home: this.#o.userHome(), nodeDir: sessionNodeDir(childNodePath()) ?? undefined }) ?? [];
   }
 
   #toolchain(family: WorkCheckFamily): string[] {
@@ -528,13 +560,13 @@ export class WorkCheckVerb {
     return s.signal?.aborted === true || (s.deadline !== undefined && Date.now() >= s.deadline);
   }
 
-  async #decide(s: WorkSession, v: Extract<AutoWorkVerdict, { ok: true }>, hash: string): Promise<{ decision: string; cardId: string | null }> {
+  async #decide(s: WorkSession, v: Extract<AutoWorkVerdict, { ok: true }>, hash: string, unseen: boolean): Promise<{ decision: string; cardId: string | null }> {
     const b = this.#o.broker;
     if (!b || typeof b.decisionOf !== 'function') return { decision: 'none', cardId: null };
     const shown = v.argv.map((w, i) => (i === 0 ? path.basename(w) : w)).join(' ');
     const relCwd = this.#relCwd(s, v.cwd);
     const paused = this.suspended(s.hsid) ? (this.#sessions.get(s.hsid)?.pausedPaths ?? []) : null;
-    const lines = checkCardLines(s, shown, relCwd, paused);
+    const lines = checkCardLines(s, shown, relCwd, paused, unseen);
     const detail = { op: 'work.check', family: v.family, argv: [...v.argv], cwd: v.cwd, inputHash: hash };
     let cardId: string;
     try {
@@ -577,9 +609,10 @@ const shortOf = (hsid: string): string => hsid.replace(/[^A-Za-z0-9_-]/g, '').sl
 /**
  * Luna 3a: the contained-check card. Title, the k-line, then the kernel's why-it-asks line; a tainted session's card
  * carries the taint line (#session-taint 1b) instead of a why line. `paused` is the suspension's paths, or null.
+ * `unseen`: the closure is capped, so a protected file in a workspace folder Gnomon did not read could have changed.
  */
-export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard' | 'unreviewed'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
-  const lines = checkCardLines0(s, shown, relCwd, paused);
+export function checkCardLines(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard' | 'unreviewed'>, shown: string, relCwd: string, paused: readonly string[] | null, unseen = false): string[] {
+  const lines = checkCardLines0(s, shown, relCwd, paused, unseen);
   // #file-marks (F8): in a repo with unreviewed code marks the card says so (the check itself stays contained)
   const n = s.unreviewed ?? 0;
   if (n > 0) lines.splice(1, 0, n === 1 ? '1 file written after outside text isn\'t reviewed' : `${n} files written after outside text aren't reviewed`);
@@ -592,13 +625,15 @@ function checkTaint(s: Pick<VerbSession, 'mode' | 'taint' | 'netGuard'>): { line
   return { line: s.taint ? taintCardLine(s.taint as SessionTaint, changes) : null, changes };
 }
 
-function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null): string[] {
+const UNSEEN_WHY = 'asks because Gnomon could not check every workspace folder of this repo for changed protected files';
+function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGuard'>, shown: string, relCwd: string, paused: readonly string[] | null, unseen: boolean): string[] {
   const title = `Allow contained check ${shown.slice(0, 400)}`;
   // a name that is not clean text is fenced under all the kernel's lines (#card-text)
   const [kLine, ...fence] = cardLine`contained: no network, can't change protected files · in ${agentText('folder', relCwd)}` as [string, ...string[]];
   const taint = checkTaint(s).line;
-  if (s.taint) return taint ? [title, taint, kLine, ...fence] : [title, kLine, ...fence];
-  const why = s.loop ? ['asks because a loop started this session'] : paused !== null ? (paused[0] ? cardLine`asks because auto-work is paused: ${agentText('file name', paused[0])} changed` : ['asks because auto-work is paused']) : s.mode !== 'auto-work' ? [`asks because run mode is ${s.mode}`] : [];
+  // under the net guard taint is not why it asks, so a capped closure is said here too
+  if (s.taint) return [title, ...(taint ? [taint] : []), kLine, ...(unseen && s.mode === 'auto-work' && !s.loop ? [UNSEEN_WHY] : []), ...fence];
+  const why = s.loop ? ['asks because a loop started this session'] : paused !== null ? (paused[0] ? cardLine`asks because auto-work is paused: ${agentText('file name', paused[0])} changed` : ['asks because auto-work is paused']) : s.mode !== 'auto-work' ? [`asks because run mode is ${s.mode}`] : unseen ? [UNSEEN_WHY] : [];
   return [title, kLine, ...why, ...fence];
 }
 
@@ -610,6 +645,22 @@ function checkCardLines0(s: Pick<VerbSession, 'mode' | 'loop' | 'taint' | 'netGu
 export function workCheckBlock(lines: readonly string[], detail: Record<string, unknown>, taint: { line: string | null; changes: readonly TaintCardChange[] } = { line: null, changes: [] }): Record<string, unknown> {
   const wb = blockWithTaint(lines, taint.line, taint.changes) as { children?: unknown[] };
   return { ...wb, children: [...(wb.children ?? []), { type: 'work-check', detail: structuredClone(detail) }] };
+}
+
+/**
+ * T-2026-12-09-001: which session PATH folders this check did not get: the in-root ones autoWorkEnv dropped and the ones
+ * its sandbox runs no program from (workCheckPath), in PATH order.
+ */
+export function pathLeftOut(sessionDirs: readonly string[], envPath: string, r: Pick<WorkCheckResult, 'pathLeftOut'>): string[] {
+  const passed = new Set(envPath.split(path.delimiter));
+  const left = new Set(r.pathLeftOut ?? []);
+  return [...new Set(sessionDirs)].filter((d) => d && (!passed.has(d) || left.has(d)));
+}
+
+/** The words for those folders, every one of them ('' when there is nothing to say). */
+export function pathNote(out: readonly string[], fallback: boolean): string {
+  const names = out.map((d) => (isCleanCardText(d) ? d : cardString(d))).join(', ');
+  return `${out.length ? ` Left off this check's PATH (it keeps only the system and toolchain folders the sandbox runs programs from): ${names}.` : ''}${fallback ? ' No folder on the session PATH could be kept, so PATH was /usr/bin:/bin.' : ''}`;
 }
 
 /** The agent's text: a kernel line, then the repo's output (already capped and redacted), fenced as tool output. */

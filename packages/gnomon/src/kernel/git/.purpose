@@ -63,7 +63,10 @@ components:
       every call writes git.verb{phase:'requested'} first, then refused{why},
       ran or failed{why, exitCode}; rows carry ids, closed values and the
       kernel-resolved host only (never a URL, path, token or output). One
-      verb at a time per root. Kernel worktrees live at
+      verb at a time per root. T-2026-12-23-003: an automatic pass asks
+      VerbSession.stillAllowed after its approval.auto row, right before the
+      change (stricter: the card; manual: refused; a push passed by a rule
+      is stopped by manual only). Kernel worktrees live at
       <root>/.gnomon/worktrees/<name> (made with hooks off, excluded from the
       main checkout's status); the session profile's kernelWorktrees denies
       (manifest/policy.ts worktree-guard / worktree-gitdir + steering under
@@ -78,8 +81,7 @@ components:
       ~/.ssh/config; GIT_CONFIG_NOSYSTEM, GIT_COMMON_DIR pinned); each root's
       .git, commondir, remotes/ and branches/ are session-denied; legacy
       remotes refuse; a worktree base with different steering files forces
-      the card (M1); gh only from fixed trusted locations (M4); pushed
-      commits are secret-scanned and a hit always takes a card (M5); an
+      the card (M1); gh only from fixed trusted locations (M4); an
       explicit force-with-lease sha (L3); at most four verb calls in flight
       per session (L5); gh api user is a `lookup` row (L6). Session file
       writes are deny-by-default (T-2026-10-23-004, policy.writeAllow,
@@ -91,12 +93,26 @@ components:
       settles before shutdown releases the daemon lock, so no write lands in
       the home after shutdown resolves (it raced a successor kernel and the
       tests' rmSync of the home: ENOTEMPTY in afterEach, leaked temp homes).
+      push-scan.ts (T-2026-12-22-003, Aegis 2026-12-22; M5): Gnomon's push
+      and repo.create are secret-scanned before the card by reading the new
+      git OBJECTS (rev-list --objects --boundary, cat-file --batch), never a
+      diff: commits, tree names, files (again without NULs, for UTF-16) and
+      the branch name. What the remote has comes from the kernel's record per
+      push URL and branch, else ls-remote of the PUSH URL. A hit is dropped
+      only when the exact text is at the same path in a boundary commit. A
+      failed, late, cut, oversized or shallow read, or a path over 4,096
+      bytes, is `incomplete` with its reason. A hit or an incomplete scan takes a card with no Always.
+      Replace refs, grafts and the commit-graph are off for the scan and the
+      push; object bytes are checked against their id. streamGit is the async
+      runner; findSecrets matches the table in linear time in 16 KB pieces,
+      so the daemon keeps answering. The matched text never leaves memory.
     path: src/kernel/git/
     type: module
     tags: [gnomon, kernel, git, security, paradigm-8]
     signals: []
     tests:
       - test/git-verbs.test.ts
+      - test/push-scan.test.ts
       - test/git-verbs-sandbox.test.ts
       - test/write-allow-sandbox.test.ts
       - test/daemon-lifecycle.test.ts

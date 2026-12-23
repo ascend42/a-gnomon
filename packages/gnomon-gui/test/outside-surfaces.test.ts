@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { mountCheckpointReview } from '../src/ui/checkpoint-review.js';
 import { localHm } from '../src/core/clock.js';
 import { renderCard, type CardView, type MiniDoc, type MiniEl } from '../src/core/render.js';
 import { actionsFor, headState, readout, type SheetSession } from '../src/core/session-options.js';
@@ -190,6 +191,17 @@ describe('§6 the review model (N7)', () => {
     expect(sectionHead('messages', m)).toBe('your messages · 2');
     expect(parseReview({ hsid: 'x' })).toBeNull();
   });
+  it('the seed and the human\'s messages are whole, however long', () => {
+    const [seed, text] = [`${'s'.repeat(3_000_000)}SEED END`, `${'m'.repeat(1_000_000)}MESSAGE END`];
+    const long = parseReview({ ...answer, seed, facts: { ...answer.facts, messages: [{ at: AT, text, voice: 'typed' }] } })!;
+    expect([long.seed === seed, long.messages[0]!.text === text]).toEqual([true, true]);
+  });
+  it('a steering write\'s kind is never on the page: only its ref is', () => {
+    const steer = (kind: string) => ({ ...answer, facts: { ...answer.facts, steering: [{ kind, ref: { text: 'L-1', spans: [], stripped: [] }, afterOutside: true }] } });
+    expect(parseReview(steer('Paradigm'))!.steering[0]!.ref).toEqual(parseReview(steer('lore'))!.steering[0]!.ref);
+    expect(REVIEW_UI).toMatch(/m\.steering\.map\(\(x\) => h\(doc, 'li', null, h\(doc, 'code', null, markedEl\(x\.ref\)\), x\.after \?/);
+    expect(REVIEW_UI).toMatch(/'aria-label': 'the new session’s first message' \}, m\.seed\)/);
+  });
   it('segments: flagged spans and stripped points', () => {
     expect(segments(m.noteSpans.goal!)).toEqual([{ text: 'see' }, { text: '', stripped: true }, { text: ' ' }, { text: 'https://x.io', why: 'link or URL' }, { text: ' now' }]);
   });
@@ -215,6 +227,104 @@ describe('§6 the review model (N7)', () => {
     expect(resetRequest('h', { notes: null, include: null })).toEqual({ kind: 'request.session.reset', payload: { hsid: 'h', via: 'checkpoint' } });
     expect(resetRequest('h', { notes: m.notes, include: ['messages'], shownHash: m.seedHash }).payload).toMatchObject({ include: ['messages'], shownHash: m.seedHash, notes: { goal: 'g' } });
     expect(writingClock(AT, Date.parse(AT) + 42_000)).toBe('0:42');
+  });
+});
+
+describe('the checkpoint page’s long texts', () => {
+  /** the few DOM parts the view uses; a rebuilt element starts at scrollTop 0, as in a browser */
+  class DEl extends FEl {
+    hidden = false;
+    value = '';
+    scrollTop = 0;
+    dataset: Record<string, string> = {};
+    /** the height of the text in the messages box; the box shows 100 of it */
+    static tall = 50;
+    clientHeight = 100;
+    get scrollHeight(): number { return DEl.tall; }
+    parent: DEl | null = null;
+    get nextElementSibling(): DEl | null { const c = this.parent?.children ?? []; return (c[c.indexOf(this) + 1] as DEl | undefined) ?? null; }
+    override appendChild(c: unknown): unknown { if (c instanceof DEl) c.parent = this; return super.appendChild(c); }
+    set textContent(s: string) { this.children.splice(0, this.children.length, new FText(s)); }
+    readonly classList = {
+      contains: (k: string): boolean => this.className.split(' ').includes(k),
+      toggle: (k: string, on: boolean): void => { this.className = [...this.className.split(' ').filter((x) => x !== k), ...(on ? [k] : [])].join(' '); },
+    };
+    readonly on = new Map<string, (e: unknown) => void>();
+    addEventListener(k: string, f: (e: unknown) => void): void { this.on.set(k, f); }
+    replaceChildren(...c: unknown[]): void { this.children.splice(0, this.children.length, ...(c as FEl[])); }
+    contains(): boolean { return false; }
+    focus(): void {}
+    querySelector(q: string): DEl | null {
+      const has = (e: FEl): boolean => (q.startsWith('.') ? `${e.className} ${e.attrs.get('class') ?? ''}`.split(' ').includes(q.slice(1)) : q === `[data-ck="${e.attrs.get('data-ck')}"]`);
+      return (this.all().slice(1).find(has) as DEl | undefined) ?? null;
+    }
+    querySelectorAll(): DEl[] { return []; }
+  }
+  const answer = (text: string) => ({ hsid: 'h', phase: 'ready', facts: { messages: [{ at: AT, text, voice: 'typed' }] }, include: ['messages'], seed: 'SEED', seedHash: 'sha256:x' });
+
+  it('the messages sit in one scroll box, and an edit leaves it and the seed preview where they were', async () => {
+    vi.useFakeTimers();
+    const host = new DEl('main');
+    const doc = { createElement: (t: string) => new DEl(t), createTextNode: (s: string) => new FText(s), activeElement: null };
+    let text = 'first';
+    const page = mountCheckpointReview({ doc: doc as never, host: host as never, call: async () => answer(text), backByCard: async () => true, started: () => {}, say: () => {}, now: () => 0 });
+    try {
+      await page.open('h', 'T', null);
+      const wrap = host.children[0] as DEl;
+      const box = wrap.querySelector('.ck-msgs-box')!;
+      expect([box.attrs.get('tabindex'), box.attrs.get('role'), box.attrs.get('aria-label'), box.children.length, (box.children[0] as DEl).tag]).toEqual(['0', 'group', 'your messages', 1, 'dl']);
+      box.scrollTop = 120;
+      wrap.querySelector('.ck-preview')!.scrollTop = 340;
+      text = 'second';
+      wrap.on.get('input')!({ target: { dataset: { note: 'goal' }, value: 'x', parentElement: null } });
+      await vi.advanceTimersByTimeAsync(500);
+      const now = wrap.querySelector('.ck-msgs-box')!;
+      expect(now).not.toBe(box); // the card was rebuilt
+      expect(now.text).toContain('second');
+      expect([now.scrollTop, wrap.querySelector('.ck-preview')!.scrollTop]).toEqual([120, 340]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a line under the messages says they scroll, and when their end is in view; it is hidden when they fit', async () => {
+    const host = new DEl('main');
+    const doc = { createElement: (t: string) => new DEl(t), createTextNode: (s: string) => new FText(s), activeElement: null };
+    const page = mountCheckpointReview({ doc: doc as never, host: host as never, call: async () => answer('x'), backByCard: async () => true, started: () => {}, say: () => {}, now: () => 0 });
+    const wrap = host.children[0] as DEl;
+    const cue = (): [string, boolean] => { const c = wrap.querySelector('.card-more')!; return [c.text, c.classList.contains('is-off')]; };
+    try {
+      DEl.tall = 100;
+      await page.open('h', 'T', null);
+      expect(cue()).toEqual(['↓ more below: scroll your messages', true]);
+      page.close(false);
+      DEl.tall = 900;
+      await page.open('h', 'T', null);
+      expect(cue()).toEqual(['↓ more below: scroll your messages', false]);
+      const box = wrap.querySelector('.ck-msgs-box')!;
+      box.scrollTop = 800;
+      wrap.on.get('scroll')!({ target: box });
+      expect(cue()).toEqual(['end of your messages', false]);
+      box.scrollTop = 300;
+      wrap.on.get('scroll')!({ target: box });
+      expect(cue()).toEqual(['↓ more below: scroll your messages', false]);
+      page.close(false);
+    } finally {
+      DEl.tall = 50;
+    }
+  });
+
+  it('the foot lies over the note fields (a field over it takes the press meant for Back or Restart)', () => {
+    const css = readFileSync(path.join(ROOT, 'static', 'styles.css'), 'utf8');
+    const z = (sel: string): number => Number(new RegExp(`\\n${sel.replace(/[.]/g, '\\.')} \\{[^}]*z-index: (\\d+)`).exec(css)?.[1] ?? 0);
+    expect(z('.ck-wrap .ck-note')).toBe(1);
+    expect(z('.ck-wrap .lt-foot')).toBeGreaterThan(z('.ck-wrap .ck-note'));
+  });
+
+  it('the box only adds a height limit: the list keeps its own look', () => {
+    const css = readFileSync(path.join(ROOT, 'static', 'styles.css'), 'utf8');
+    expect(css).toContain('.ck-wrap .ck-msgs-box { max-height: 40vh; overflow-y: auto; }\n');
+    expect(css).toContain('.ck-wrap .ck-msgs { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }');
   });
 });
 

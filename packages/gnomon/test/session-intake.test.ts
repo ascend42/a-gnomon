@@ -2,6 +2,7 @@
  * #intake (8.2.4 taint arc, arky-plan §1, §3b, §5; spec §3.4.5, G-TNT-14): the pure half. Source extraction (never a
  * full URL, never page text), the anchor chain, the ledger fold and request.session.outside's class gate.
  */
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { mintHsid, validateKindPayload, validateSessionOutside } from '@a-company/gnomon-contracts';
 import { CHAIN_GENESIS, ChainTracker, chainStep, foldOutside, fullOutside, ledgerAdd, newLedger, searchSrcOf, smallOutside, UNKNOWN_HOST, webSrcOf, type IntakeRow } from '../src/kernel/supervisor/intake.js';
@@ -33,6 +34,55 @@ describe('#intake sources', () => {
     for (const src of [s, long, webSrcOf({ url: 'https://h.example/' })]) {
       expect(validateKindPayload('session.intake', { ...row(1), src, ...(src.kind === 'search' ? { cause: 'web-search', tool: 'WebSearch' } : {}) })).toEqual([]);
     }
+  });
+});
+
+describe('#intake: a search query is read in linear time, with the result it always had', () => {
+  // the pattern this replaced (cubic on a long word): the oracle, on short texts only
+  const before = (q: string): string => {
+    // eslint-disable-next-line no-control-regex
+    const shown = q.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\S*[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g, '<url>').replace(/\s+/g, ' ').trim();
+    return shown || '(empty)';
+  };
+  const shownOf = (query: string): string => (searchSrcOf({ query }) as { query: string }).query;
+
+  it('gives the same query as the old pattern on 60,000 random short texts; a word with a bare :// is <url> now too', () => {
+    let seed = 20261222;
+    const next = (n: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const pool = [':', ':', '/', '/', '://', 'a', 'Z', 'h', '1', '+', '.', '-', '_', '%', ' ', ' ', '  ', '\n', '\t', '\u0007', '\u00a0', '\u2028', '\ufeff', 'é', '\ud83d\ude00', '\ud83d', '<url>', 'https://'];
+    let urls = 0;
+    for (let i = 0; i < 60_000; i++) {
+      let q = '';
+      for (let n = next(40); n > 0 && q.length < 60; n--) q += pool[next(pool.length)];
+      const want = before(q);
+      if (want.includes('://')) continue; // the old pattern kept `://x` and `1://x`: the accepted difference, pinned below
+      if (shownOf(q) !== want) expect(shownOf(q), JSON.stringify(q)).toBe(want);
+      if (q.includes('://')) urls++;
+    }
+    expect(urls).toBeGreaterThan(1_000);
+    for (const q of ['://x', '1://x', '(see:http://x)', 'x://y']) expect(shownOf(`a ${q} b`), q).toBe('a <url> b');
+  });
+
+  it('is cut to the contract\'s 512 UTF-16 units, never inside a pair, and its row is a valid one; the hash is of the raw query', () => {
+    for (const query of ['\ud83d\ude00'.repeat(300), `x${'\ud83d\ude00'.repeat(300)}`, 'q'.repeat(513), 'q'.repeat(512), '\ud83d\ude00'.repeat(256)]) {
+      const src = searchSrcOf({ query }) as { query: string; queryHash: string };
+      expect(src.query.length).toBeLessThanOrEqual(512);
+      expect(src.query.length).toBeGreaterThanOrEqual(511);
+      expect(src.query.isWellFormed()).toBe(true);
+      expect(src.query.endsWith('…')).toBe(query.length > 512);
+      expect(src.queryHash).toBe(`sha256:${createHash('sha256').update(query).digest('hex')}`);
+      expect(validateKindPayload('session.intake', { ...row(1), src, cause: 'web-search', tool: 'WebSearch' })).toEqual([]);
+    }
+  });
+
+  it.each(['a', 'a.', 'a:/', 'a://', '1', '://', 'a ', '\ud83d\ude00'])('1 MB of %j takes under 2 s', (unit) => {
+    const query = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
+    const t0 = performance.now();
+    searchSrcOf({ query });
+    expect(performance.now() - t0).toBeLessThan(2_000);
   });
 });
 

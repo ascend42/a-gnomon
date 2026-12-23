@@ -2530,8 +2530,12 @@ button.bd-well:focus-visible { outline: 2px solid var(--key-edge); outline-offse
 
 /* ── #gui-checkpoint-review (Luna §6; Mika N7, N8): the session-reset card unfolded over the chat ──────────────────── */
 .ck-wrap .lt-sec > h3 { text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
-.ck-wrap .lt-foot { position: sticky; bottom: -10px; }
+.ck-wrap .lt-foot { position: sticky; bottom: -20px; z-index: 2; }
+.ck-wrap { scroll-padding-bottom: 130px; }
 .ck-wrap .ck-count-line { margin: 4px 0 0; font-size: var(--fs-label); color: var(--sec); }
+.ck-wrap .ck-msgs-box { max-height: 40vh; overflow-y: auto; }
+.ck-wrap .ck-msgs-box:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.ck-wrap .card-more { margin: 2px 0 0; }
 .ck-wrap .ck-msgs { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin: 0; }
 .ck-wrap .ck-msgs dt { font-size: var(--fs-label); color: var(--sec); font-variant-numeric: tabular-nums; }
 .ck-wrap .ck-msgs dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

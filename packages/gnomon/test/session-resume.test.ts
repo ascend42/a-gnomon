@@ -22,6 +22,8 @@
  *   - the old kernel's pending card is retired (approval.expire) and a decision against its id is refused;
  *   - a client without the session.resume hello feature is refused on a resumed session, not degraded.
  */
+import { RunModeBook, RunModeControl, type RunModeView } from '../src/kernel/broker/run-mode.js';
+import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { generateKeyPairSync } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -55,7 +57,7 @@ afterEach(async () => {
 type Row = ResumeRow & { payload: Record<string, unknown> };
 
 /** One kernel (supervisor + broker + fuse + children) writing into the shared, kernel-signed `rows`. */
-function kernel(rows: Row[], opts: { clock?: () => number; slowKinds?: { kinds: readonly string[]; ms: number } } = {}) {
+function kernel(rows: Row[], opts: { runMode?: (hsid: string, repoKey: string) => RunModeView; clock?: () => number; slowKinds?: { kinds: readonly string[]; ms: number } } = {}) {
   const log = async (kind: string, payload: Record<string, unknown>, ids: { session?: string } = {}): Promise<void> => {
     // a slow chain write (fault injection): widens the window between the child's close and the exit path's rows
     if (opts.slowKinds?.kinds.includes(kind)) await new Promise((res) => setTimeout(res, opts.slowKinds!.ms));
@@ -69,7 +71,7 @@ function kernel(rows: Row[], opts: { clock?: () => number; slowKinds?: { kinds: 
   const keyId = ring.addP256(publicKey);
   const presence: PresenceProvider = { prove: async (req) => mintTestPresence(req.purpose, { bind: req.binding }) };
   const broker = new ApprovalBroker({ kernel: signer, kernelPrincipal: KERNEL, log, approvals: approvalsKeyFrom(ring, (p) => (p === HUMAN ? keyId : undefined)), presence, guiSessions: () => 1 });
-  const sup = new SessionSupervisor({ log, children, fuse, broker, home: w.home, userHome: w.userHome, kernelPrincipal: KERNEL, sock: path.join(w.home, 'gnomon.sock'), claudePath: w.claude, env: () => ({ HOME: w.userHome, PATH: '/usr/bin:/bin' }), platform: 'darwin', watchMs: 10_000, allowScripts: true });
+  const sup = new SessionSupervisor({ log, children, fuse, broker, home: w.home, userHome: w.userHome, kernelPrincipal: KERNEL, sock: path.join(w.home, 'gnomon.sock'), claudePath: w.claude, ...(opts.runMode ? { runMode: opts.runMode } : {}), env: () => ({ HOME: w.userHome, PATH: '/usr/bin:/bin' }), platform: 'darwin', watchMs: 10_000, allowScripts: true });
   live.push(() => children.stopAll('test-end'));
   return { broker, sup, fuse };
 }
@@ -105,6 +107,37 @@ async function refusal(p: Promise<unknown>): Promise<RefusedError> {
   expect(e).toBeInstanceOf(RefusedError);
   return e as RefusedError;
 }
+
+describe.skipIf(!SANDBOX_OK)('T-2026-12-23-003 C: a repo tightened between a drain and the resume', () => {
+  it('a session with its own auto-edits, drained, comes back in a new kernel at the repo\'s mode: its next edit gets a card', async () => {
+    const r = world();
+    const { idle } = await drained(r);
+    const repo = repoKeyOf([w.cwd]);
+    const set = (scope: Record<string, unknown>, from: string, to: string) => r.rows.push({ id: `mode-${r.rows.length}`, kind: 'approval.mode.set', principal: KERNEL, keyId: 'key:kernel', at: new Date().toISOString(), payload: { scope, from, to } } as never);
+    set({ repo, hsid: idle.hsid }, 'ask', 'auto-edits');
+    // a new kernel: its book is folded from the log alone, and the repo is tightened before the session is resumed
+    const book = new RunModeBook({ principal: KERNEL, isKernelKey: () => true });
+    let folded = 0;
+    const synced = () => {
+      for (; folded < r.rows.length; folded++) book.fold({ ...r.rows[folded]!, seq: folded + 1 });
+      return book;
+    };
+    const holder: { control?: RunModeControl } = {};
+    setMode(w, { permissionAsk: { steps: [{ request: { id: 'after', tool: 'Write', input: { file_path: path.join(w.cwd, 'after.txt'), content: 'x' } } }], hold: true } });
+    const fresh = kernel(r.rows, { runMode: (h, k) => holder.control!.view(h, k) });
+    const control = (holder.control = new RunModeControl({ broker: fresh.broker, book: synced, sessions: { scope: (h) => fresh.sup.scopeOf(h), live: () => fresh.sup.liveScopes() }, logRequest: async () => undefined, repoKeyOfPath: (p) => repoKeyOf([p]), userHome: w.userHome, onChange: () => fresh.sup.noteModeChange() }));
+    set({ repo }, 'ask', 'auto-edits');
+    expect(control.view(idle.hsid, repo).effective).toBe('auto-edits'); // the control
+    expect(await control.request({ connId: 'conn:gui', principal: HUMAN, principalClass: 'human', credential: 'gui' }, { repo, to: 'ask' })).toMatchObject({ applied: true });
+    const report = await resumeAfterUpgrade(planResume(r.rows, TRUST), { supervisor: fresh.sup, broker: fresh.broker });
+    expect(report.resumed.map((x) => x.hsid)).toContain(idle.hsid);
+    await fresh.sup.send(HUMAN, { hsid: idle.hsid, text: 'go' });
+    expect(await waitFor(() => fresh.broker.cards().some((c) => c.hsid === idle.hsid && c.state === 'pending') || fs.existsSync(path.join(w.cwd, 'after.txt')), 20_000)).toBe(true);
+    expect(control.view(idle.hsid, repo).effective).toBe('ask');
+    expect(fs.existsSync(path.join(w.cwd, 'after.txt'))).toBe(false);
+    expect(r.of('approval.auto', idle.hsid)).toEqual([]);
+  }, 60_000);
+});
 
 describe.skipIf(!SANDBOX_OK)('§2.4 rule 11: resume after an upgrade (T-2026-10-19-014 B2)', () => {
   it('resumes clean and interrupted sessions with the same uuid; permit re-attributed, never minted; note; nothing sent; old card retired; feature gate', async () => {

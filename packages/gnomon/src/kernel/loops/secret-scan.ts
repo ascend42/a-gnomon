@@ -3,7 +3,8 @@
  *
  * The evidence secret scanner (docs/specs/gnomon-loops.md §4 "Evidence", G-LOOP-27): check evidence is scanned
  * and redacted BEFORE it is stored, so no later escalation prompt or `log.read` can carry a planted credential.
- * Small and regex-based on purpose (zero dependencies): AWS access keys and secret assignments, GitHub tokens,
+ * Small on purpose (zero dependencies); the patterns and their matchers are `@a-company/gnomon-contracts` secret-rules.ts,
+ * matched in time that grows with the length of the text (T-2026-12-23-006: a check's output is hostile text): AWS access keys and secret assignments, GitHub tokens,
  * PEM private key blocks (also a block cut by the tail window), JWTs, npm, Stripe (sk_/rk_/pk_ live|test), GitLab
  * (glpat-), Slack, Anthropic, OpenAI and Google keys, passwords in URLs (scheme://user:pass@), bearer headers and generic `api_key=` / `secret:` / `token=` / `password=` assignments. A match is replaced by
  * `[REDACTED:<kind>]`; only kinds and counts are reported, never the matched text. Over-redaction is accepted.
@@ -12,7 +13,7 @@
  * by the kernel, never stored). Each value of LITERAL_MIN_CHARS or more, and its URL-encoded form, is replaced FIRST by
  * `[REDACTED:env:<NAME>]` (kind `env:<NAME>`), whatever its shape.
  */
-import { compileSecretRules } from '@a-company/gnomon-contracts';
+import { SECRET_MATCHERS } from '@a-company/gnomon-contracts';
 
 /** A literal shorter than this is not redacted (it would shred ordinary text). */
 export const LITERAL_MIN_CHARS = 6;
@@ -26,16 +27,6 @@ export interface ScanResult {
   text: string;
   redactions: Redaction[];
 }
-
-interface Rule {
-  kind: string;
-  re: RegExp;
-  /** replace only this capture group (the value), keeping the key visible */
-  group?: number;
-}
-
-/** Built from the ONE pattern table in `@a-company/gnomon-contracts` (`secret-rules.ts`, S1.2 ruling O4). */
-const RULES: readonly Rule[] = compileSecretRules();
 
 /** Replace every literal value (and its URL-encoded form) by `[REDACTED:env:NAME]`; counts per kind. */
 export function redactLiterals(text: string, literals: ReadonlyArray<{ name: string; value: string }>, counts: Map<string, number> = new Map()): { text: string; counts: Map<string, number> } {
@@ -62,21 +53,17 @@ export function redactLiterals(text: string, literals: ReadonlyArray<{ name: str
 export function scanSecrets(text: string, literals: ReadonlyArray<{ name: string; value: string }> = []): ScanResult {
   const counts = new Map<string, number>();
   let out = literals.length ? redactLiterals(text, literals, counts).text : text;
-  for (const rule of RULES) {
-    out = out.replace(rule.re, (...m: unknown[]) => {
-      const whole = m[0] as string;
-      if (whole.startsWith('[REDACTED:')) return whole;
-      if (rule.group !== undefined) {
-        const value = m[rule.group] as string | undefined;
-        if (!value || value.startsWith('[REDACTED:')) return whole;
-        counts.set(rule.kind, (counts.get(rule.kind) ?? 0) + 1);
-        const end = m.findIndex((x, i) => i > 0 && typeof x === 'number'); // the offset follows the capture groups
-        const groups = m.slice(1, end) as Array<string | undefined>;
-        return groups.map((g, i) => (i + 1 === rule.group ? `[REDACTED:${rule.kind}]` : g ?? '')).join('');
-      }
-      counts.set(rule.kind, (counts.get(rule.kind) ?? 0) + 1);
-      return `[REDACTED:${rule.kind}]`;
-    });
+  for (const { kind, find } of SECRET_MATCHERS) {
+    let done = '';
+    let at = 0;
+    for (const m of find(out)) {
+      // redacted already, by an earlier rule or a literal
+      if (out.startsWith('[REDACTED:', m.start) || out.startsWith('[REDACTED:', m.valueStart)) continue;
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      done += `${out.slice(at, m.valueStart)}[REDACTED:${kind}]`; // a visible key (`api_key=`) stays
+      at = m.valueEnd;
+    }
+    if (at > 0) out = done + out.slice(at);
   }
   return { text: out, redactions: [...counts].map(([kind, count]) => ({ kind, count })) };
 }

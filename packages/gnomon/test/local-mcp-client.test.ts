@@ -290,6 +290,19 @@ describe('LocalMcpPool', () => {
     await pool.closeAll();
   }, 20_000);
 
+  it('T-2026-12-23-003: a call whose pass stopped holding while its server started is refused, never sent', async () => {
+    let spawned = 0;
+    let ran = 0;
+    const pool = new LocalMcpPool({ servers: [server()], repo: '/r', spawn: () => (spawned++, spawnFake()) });
+    const o = { signal: new AbortController().signal, deadline: Date.now() + 10_000, onRunning: () => void ran++ };
+    // it held when the call was made and no longer does once the server is up; `crash` would kill the server if sent
+    expect(await pool.target('fake')!.call('crash', {}, { ...o, still: () => spawned === 0 })).toMatchObject({ isError: true, why: 'manual' });
+    expect([spawned, ran]).toEqual([1, 0]);
+    expect((await pool.target('fake')!.call('echo', {}, { ...o, still: () => true })).isError).toBe(false);
+    expect(spawned).toBe(1);
+    await pool.closeAll();
+  }, 30_000);
+
   it('a target call: abort → cancelled, deadline → timed out, crash → a failed result (the next call respawns)', async () => {
     let spawned = 0;
     const pool = new LocalMcpPool({ servers: [server()], repo: '/r', spawn: () => (spawned++, spawnFake()) });

@@ -172,7 +172,11 @@ const FIRST_PARTY_PACKAGE_HASHES = new Set<string>([
   // T-2026-11-29-001 (8.2.4): 1.2.1 adds dim-view `offset` and `truncated.next`, so marks past the limit or the byte
   // cut can be read. The released 1.2.0 pin stays (superseded, not retired): an existing install keeps its
   // first-party tier and loads until the person approves the Update card for 1.2.1
-  'sha256:04b15d8a452b98d75223398c34b464f277e8a5909dc2be2e2ec18b872e936b33', // packages/gnomon-mods/dimension 1.2.1 (gnomon.dimension)
+  // T-2026-12-23-006: 1.2.2 rebuilds dim-shape.mjs: its write check matches the secret rules in linear time (the regexes
+  // took up to a minute on hostile text); the matches are the same. The released 1.2.1 pin stays (superseded, not
+  // retired): an existing install keeps its first-party tier and loads until the person approves the Update card
+  'sha256:746b4584f075209714bdaa26874d2376108c2c9f87b44b84c9aeaa6deb4953a4', // packages/gnomon-mods/dimension 1.2.2 (gnomon.dimension)
+  'sha256:04b15d8a452b98d75223398c34b464f277e8a5909dc2be2e2ec18b872e936b33', // packages/gnomon-mods/dimension 1.2.1 (superseded by 1.2.2)
   'sha256:eb65fd571ea91ee0e17223c0175008ff010f959d7851e45c8e98961351cda927', // packages/gnomon-mods/dimension 1.2.0 (superseded by 1.2.1)
   // superseded format-2 pins: an existing install keeps its first-party tier (it is refused at init for its old
   // modAbiId echo, not re-tiered, until `gnomon mod install` refreshes it)

@@ -39,6 +39,9 @@ components:
       _READ_SUBPATHS, _METADATA (/etc, /private/etc, /private, /) and
       _WRITE_LITERALS are the fixed paths the renderer uses and
       WORK_CHECK_PROFILE.fixed declares (the test checks the render).
+      workCheckProgramDirs(toolchain): the system and toolchain exec dirs,
+      the one list behind the profile's exec allow and the run's PATH
+      (G-AWK-29).
       darwin/work-check-vite-temp.ts (same symbol): removeTreeNoFollow /
       clearViteTemp — lstat; a link or non-dir unlinked itself; a dir via
       /bin/rm -rf (fts, physical), then chflags -R -P 0, chmod -R -P -N

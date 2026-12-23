@@ -34,6 +34,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CardFlag, GitVerb } from '@a-company/gnomon-contracts';
 import { agentText, cardLine, isCleanCardText, nameFlags } from '../broker/card-text.js';
+import { redactSecrets, type PushScan, type PushSecret } from './push-scan.js';
 
 /** The kernel's own MCP server name (an SDK server served over the session's stdio control channel). */
 export const KERNEL_MCP_SERVER = 'gnomon';
@@ -377,10 +378,45 @@ export interface PushPlan {
   warning: string | null;
   /** L3: a force push's explicit lease — the remote branch must still be at this sha (the last fetched), or absent (null) */
   lease?: string | null;
-  /** M5: what the kernel's secret scan found in the pushed commits ({file, kinds}); any ⇒ a card even with an Always rule */
-  secrets?: ReadonlyArray<{ file: string; kinds: readonly string[] }>;
-  /** M5: the pushed diff was larger than the scan reads (the card says so) */
-  scanIncomplete?: boolean;
+  /** what the kernel's secret scan found (#git-verbs push-scan.ts); a hit or an incomplete scan ⇒ a card even with an Always rule */
+  scan?: ScanShown;
+}
+
+/** The part of a PushScan a card shows; no matched text is in it. */
+export type ScanShown = Partial<Pick<PushScan, 'secrets' | 'incomplete' | 'unread'>>;
+
+const SHOWN_HITS = 12;
+/** The most hits the card's detail lists; `secretCount` has the number. */
+const DETAIL_HITS = 100;
+const PLACE = { file: 'file name', name: 'name', commit: 'commit', branch: 'branch' } as const;
+
+/** The scan's card lines (push and repo.create), its detail (inside the contentHash) and the names on it. */
+function scanCard(x: ScanShown): { lines: string[]; detail: Record<string, unknown>; names: string[]; stops: boolean } {
+  const hits = x.secrets ?? [];
+  const unread = x.unread ?? [];
+  const what = hits.every((h) => !h.in) ? 'file' : 'place';
+  const line = (h: PushSecret): string[] => {
+    const at = agentText(PLACE[h.in ?? 'file'], h.file);
+    const kinds = h.kinds.join(', ');
+    if (h.in === 'commit') return cardLine`  secret: the message or author of commit ${at} (${kinds})`;
+    if (h.in === 'name') return cardLine`  secret: the name ${at} (${kinds})`;
+    if (h.in === 'branch') return cardLine`  secret: the branch name ${at} (${kinds})`;
+    return cardLine`  secret: ${at} (${kinds})`;
+  };
+  const more = (n: number): string[] => (n > SHOWN_HITS ? [`  and ${n - SHOWN_HITS} more`] : []);
+  return {
+    lines: [
+      ...(hits.length ? [`Warning: the pushed commits add text that looks like a secret (${hits.length} ${what}${hits.length === 1 ? '' : 's'}):`, ...hits.slice(0, SHOWN_HITS).flatMap(line), ...more(hits.length)] : []),
+      ...(x.incomplete ? [`Warning: Gnomon could not check all of this push for secrets (${x.incomplete}). Something secret may be in the part it did not read.`, ...unread.slice(0, SHOWN_HITS).flatMap((f) => cardLine`  not read: ${agentText('file name', f)}`), ...more(unread.length)] : []),
+    ],
+    detail: {
+      ...(hits.length ? { secrets: hits.slice(0, DETAIL_HITS).map((h) => ({ file: h.file, kinds: [...h.kinds], ...(h.in ? { in: h.in } : {}) })) } : {}),
+      ...(hits.length > DETAIL_HITS ? { secretCount: hits.length } : {}),
+      ...(x.incomplete ? { scanIncomplete: x.incomplete } : {}),
+    },
+    names: [...hits.slice(0, SHOWN_HITS).map((h) => h.file), ...unread.slice(0, SHOWN_HITS)],
+    stops: hits.length > 0 || !!x.incomplete,
+  };
 }
 
 /** Mika (Rules view): how a learned push rule reads, from its kernel-held input (the slug stays on the rule). */
@@ -407,23 +443,24 @@ export interface VerbCard {
 
 export function pushCard(p: PushPlan): VerbCard {
   const r = p.remoteInfo;
+  const scan = scanCard(p.scan ?? {});
+  const branch = redactSecrets(p.branch); // a branch name can hold a key: the card never shows one
   const lines = [
     ...(p.warning ? [`Warning: ${p.warning}. Deny unless you meant this host.`] : []),
-    `Push ${p.branch} to ${r.slug}`,
+    `Push ${branch} to ${r.slug}`,
     `url: ${r.url}`,
     `host: ${r.host}${r.port ? ` port ${r.port}` : ''}`,
     `remote: ${p.remote} → ${r.url} (the push URL git resolves for it: this repo's .git/config under Gnomon's own credential-only global config)`,
-    `branch: ${p.branch}${p.sha ? ` at ${p.sha.slice(0, 12)} (this exact commit is pushed to refs/heads/${p.branch})` : ` (refs/heads/${p.branch} → refs/heads/${p.branch})`}`,
+    `branch: ${branch}${p.sha ? ` at ${p.sha.slice(0, 12)} (this exact commit is pushed to refs/heads/${branch})` : ` (refs/heads/${branch} → refs/heads/${branch})`}`,
     ...cardLine`repo: ${agentText('repo', p.root)}`,
-    ...(p.secrets?.length ? [`Warning: the pushed commits add text that looks like a secret (${p.secrets.length} file${p.secrets.length === 1 ? '' : 's'}):`, ...p.secrets.slice(0, 12).flatMap((x) => cardLine`  secret: ${agentText('file name', x.file)} (${x.kinds.join(', ')})`)] : []),
-    ...(p.scanIncomplete ? ['Warning: the pushed diff is larger than Gnomon scans for secrets; only its start was scanned.'] : []),
-    ...(p.force ? ['Warning: FORCE push: it can overwrite commits on the remote that your branch does not have.', p.lease ? `lease: only if the remote ${p.branch} is still at ${p.lease.slice(0, 12)} (your last fetch); else nothing is pushed` : `lease: only if the remote has no ${p.branch} yet (nothing fetched); else nothing is pushed`] : []),
+    ...scan.lines,
+    ...(p.force ? ['Warning: FORCE push: it can overwrite commits on the remote that your branch does not have.', p.lease ? `lease: only if the remote ${branch} is still at ${p.lease.slice(0, 12)} (your last fetch); else nothing is pushed` : `lease: only if the remote has no ${branch} yet (nothing fetched); else nothing is pushed`] : []),
     `Runs with your own git credentials, outside the session sandbox. Never tags, never a mirror${p.force ? '' : ', never a force push'}.`,
-    ...(!p.force && !p.warning && !p.secrets?.length ? [`always: pushes to ${r.slug} from this repo with no card next time (any branch, never a force push).`] : []),
+    ...(!p.force && !p.warning && !scan.stops ? [`always: pushes to ${r.slug} from this repo with no card next time (any branch, never a force push).`] : []),
   ];
-  const detail = { verb: 'git.push', tool: 'gnomon_git_push', host: r.host, owner: r.owner, repo: r.repo, slug: r.slug, url: r.url, remote: p.remote, branch: p.branch, ...(p.sha ? { sha: p.sha } : {}), force: p.force, root: p.root, ...(p.warning ? { hostWarning: p.warning } : {}), ...(p.force ? { lease: p.lease ?? null } : {}), ...(p.secrets?.length ? { secrets: p.secrets.map((x) => ({ file: x.file, kinds: [...x.kinds] })) } : {}) };
-  const flags: VerbCard['flags'] = [...(p.warning ? (['claim-mismatch'] as const) : []), ...(p.force ? (['irreversible'] as const) : []), ...nameFlags(p.root, ...(p.secrets ?? []).map((x) => x.file))];
-  return { lines, detail, decisions: p.force || p.warning || p.secrets?.length || p.scanIncomplete ? ['allow', 'deny'] : ['allow', 'deny', 'always'], flags };
+  const detail = { verb: 'git.push', tool: 'gnomon_git_push', host: r.host, owner: r.owner, repo: r.repo, slug: r.slug, url: r.url, remote: p.remote, branch, ...(p.sha ? { sha: p.sha } : {}), force: p.force, root: p.root, ...(p.warning ? { hostWarning: p.warning } : {}), ...(p.force ? { lease: p.lease ?? null } : {}), ...scan.detail };
+  const flags: VerbCard['flags'] = [...(p.warning ? (['claim-mismatch'] as const) : []), ...(p.force ? (['irreversible'] as const) : []), ...nameFlags(p.root, ...scan.names)];
+  return { lines, detail, decisions: p.force || p.warning || scan.stops ? ['allow', 'deny'] : ['allow', 'deny', 'always'], flags };
 }
 
 export interface CreatePlan {
@@ -435,20 +472,26 @@ export interface CreatePlan {
   branch: string;
   url: string;
   host: string;
+  /** the exact commit that is pushed after the create */
+  sha: string;
+  scan?: ScanShown;
 }
 
 export function createCard(p: CreatePlan): VerbCard {
+  const scan = scanCard(p.scan ?? {});
+  const branch = redactSecrets(p.branch);
   const slug = `${p.host}/${p.owner}/${p.name}`;
   const lines = [
-    `Create ${slug} (${p.visibility}), then push ${p.branch} to it`,
+    `Create ${slug} (${p.visibility}), then push ${branch} to it`,
     `host: ${p.host}`,
     `visibility: ${p.visibility} (${p.visibility === 'public' ? 'anyone can see this repo and its history' : 'only you and people you add can see it'})`,
     `remote: ${p.remote} → ${p.url} (added by Gnomon)`,
-    `branch: ${p.branch} (refs/heads/${p.branch} → refs/heads/${p.branch}, tracked)`,
+    `branch: ${branch} at ${p.sha.slice(0, 12)} (this exact commit and its whole history are pushed; refs/heads/${branch} → refs/heads/${branch}, tracked)`,
     ...cardLine`repo: ${agentText('repo', p.root)}`,
+    ...scan.lines,
     'Runs gh with your own GitHub sign-in and git with your own credentials, outside the session sandbox. Never tags, never a mirror, never a force push.',
   ];
-  return { lines, detail: { verb: 'repo.create', tool: 'gnomon_repo_create', host: p.host, owner: p.owner, repo: p.name, slug, url: p.url, remote: p.remote, branch: p.branch, visibility: p.visibility, root: p.root }, decisions: ['allow', 'deny'], flags: [...(p.visibility === 'public' ? (['irreversible'] as const) : []), ...nameFlags(p.root)] };
+  return { lines, detail: { verb: 'repo.create', tool: 'gnomon_repo_create', host: p.host, owner: p.owner, repo: p.name, slug, url: p.url, remote: p.remote, branch, sha: p.sha, visibility: p.visibility, root: p.root, ...scan.detail }, decisions: ['allow', 'deny'], flags: [...(p.visibility === 'public' ? (['irreversible'] as const) : []), ...nameFlags(p.root, ...scan.names)] };
 }
 
 /** Aegis M1: a path that steers Claude Code in a checkout (any case): any `.claude` component, a CLAUDE*.md file, `.mcp.json`. */

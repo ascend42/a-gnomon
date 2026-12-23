@@ -70,7 +70,9 @@ components:
       #session-reset (8.2.4 taint arc C6, arky-plan §4a–4e, spec §3.4.4,
       G-TNT-18/19/20/21, TD-2026-12-01-894) in reset-checkpoint.ts and
       supervisor.ts (#resetCheckpoint, #backToChoice, #onCheckpointCall,
-      resetStateOf, resetSpawn). The C6 hook sends the kernel-origin
+      resetStateOf, resetSpawn). resetSpawn and rewindSpawn open the new
+      session with the old one's own run mode unless it is looser than the
+      repo's (#carriedMode, T-2026-12-23-003 S1). The C6 hook sends the kernel-origin
       CHECKPOINT_PROMPT turn and serves the one-shot gnomon_checkpoint verb
       (^checkpoint-verb); notes go to ~/.gnomon/sessions/<hsid>/
       checkpoint.draft.json and !checkpoint.written (hash only); timeout or
@@ -107,7 +109,9 @@ components:
       (a mismatch is dropped with a note; templated or kernel turns are left
       out), marks each file written after / before outside text or changed
       by a command or elsewhere, marks todos and steering writes changed
-      after the first intake, and sanitizes and flags every kernel string.
+      after the first intake, and sanitizes and flags every kernel string (a
+      todo's status and a steering write's kind are closed words, anything
+      else is `pending` / `Paradigm`).
       validateCheckpointNotes() applies CHECKPOINT_NOTE_CAPS (code points).
       composeSeed({facts, notes, include}) returns the exact framed seed and
       seedHash = sha256(seed); framing tags in carried strings are defused;
@@ -133,7 +137,8 @@ components:
       env-like names, and paths outside the repo. Tuned for few false
       positives on engineering prose (fixtures in the test). Highlights never
       block Restart; the human's own messages are never passed through it.
-      reviewText() = sanitize then spans.
+      reviewText() = cut to 2,000 code points (`…`; the patterns are not
+      linear), sanitize, then spans; checkpoint.ts fact() uses it too.
     path: src/kernel/supervisor/instruction-like.ts
     type: module
     tags: [gnomon, kernel, supervisor, taint, paradigm-8]
@@ -351,7 +356,10 @@ components:
       effect), only when its input keys are command/description/timeout, no
       root is home-or-above, the card is not flagged and #shell-readonly
       proves the command read-only; in auto-edits and (F1, TD-2026-10-20-086)
-      ask (modeRef mode:ask:read-only), never in manual. K1 ANCHOR: classified
+      ask (modeRef mode:ask:read-only), never in manual. EVERY automatic pass is
+      sent by #writePass (T-2026-12-23-003): the mode is read again after its
+      approval.auto row and once more right before the stdin write; stricter
+      by then, nothing is sent and the request is judged afresh. K1 ANCHOR: classified
       with ctx.cwd = realpath(s.cwd); the allow sends updatedInput.command =
       anchorCommand(command, root, shellFlavour(session env SHELL));
       approval.auto{path: root, inputHash: the request's}; the session.inject
@@ -677,7 +685,8 @@ components:
       re-check C1 C2 H1-H4 M1-M3 + Low closed) in
       src/kernel/supervisor/shell-readonly.ts. Side-effect free, fails closed;
       reads the filesystem (realpath, readdir) only to check symlinks and
-      expand globs. parseShell is a real tokenizer/parser for a shell subset
+      expand globs (manifest/glob-match.ts, linear in the stars; one command
+      matches at most MAX_GLOB_NAMES names, then it asks). parseShell is a real tokenizer/parser for a shell subset
       (quotes, escapes, line continuations, $NAME/${NAME}, $(...), backticks,
       <(...), globs, tilde, comments, ; && || | & newline, subshells, for-in
       loops, redirections with IO numbers, heredocs); it refuses $((...)),
@@ -785,7 +794,11 @@ components:
       case, substitutions) and sees through quoted or split names, env prefixes,
       wrappers (command, env, exec, nohup, time, nice, timeout, sudo, xargs …),
       absolute paths and .exe, sh|bash|zsh -c and eval scripts; a command the
-      parser refuses is token-scanned so a parse error never hides one. A list,
+      parser refuses is token-scanned so a parse error never hides one. A
+      command has no length limit, so every step is linear and none cuts an
+      argument; the token scan looks at 256 tokens from each start, and at the
+      whole rest for a command a later word decides (64 times, then it is a
+      hit), so the bound never turns a hit into a miss. A list,
       not a proof (D4 closes the rest). The supervisor's #onPermission wiring is
       a later chunk.
     path: src/kernel/supervisor/net-class.ts
@@ -794,6 +807,7 @@ components:
     signals: []
     tests:
       - test/net-class.test.ts
+      - test/bash-size-session.test.ts
   always-rules:
     description: >-
       #always-rules (spec §3.4 S-L1, S25-C2; gui-complete item 2) in
@@ -1151,9 +1165,16 @@ components:
     description: >
       #session-rewind (8.2.4 taint arc C7, spec §3.4.4) in
       src/kernel/supervisor/rewind.ts: request.session.reset{via:'rewind'}
-      builds the since list from the kernel rows after the anchor and git
+      builds the since list from the kernel rows after the anchor (by log
+      sequence from the first intake's first row; by time a tie counts as
+      after, and a write flagged tainted always is) and git
       against the anchor HEAD, binds it to sinceHash and spawns the rewound
-      session (no automatic file reviews).
+      session (no automatic file reviews). A Paradigm write is named by its
+      family (paradigmFamily in intake-sources.ts, shared with the seed),
+      never by the op's own words or its id. The text for Claude has only
+      the items the page shows (REWIND_SINCE_SHOWN), each path, subject and
+      command quoted on one line, the rest as counts,
+      and `flagged` counts only those; the log row keeps up to 50 a list.
     path: src/kernel/supervisor/rewind.ts
     gates: ['^session-reset-gate']
     signals: ['!rewind.since', '!request.session.back']
@@ -1284,7 +1305,9 @@ components:
       !rewind.anchor{hsid, uuid, messageUuid?, chainDigest, head?} (HEAD read
       once with git). src is closed by kind: web = host + urlHash (never the
       URL, never page text; an unreadable host is unknown.invalid), search =
-      query (control characters and URLs taken out, capped) + queryHash,
+      query (control characters and every word with a :// taken out in linear
+      time, the agent's query has no length limit; at most 512 UTF-16 units) +
+      queryHash,
       peer = from; C3 adds mcp, bash and skill. Web tool_use inputs are read
       into Session.intakeSrcs at the tool_use (bounded like webUses).
       ChainTracker keeps the main chain's uuids and the rolling chainDigest
@@ -1366,7 +1389,9 @@ components:
       WorkCheckVerb is served on the kernel SDK server beside #git-verbs
       (kernel-mcp.ts kernelVerbs). Every call writes work.check requested,
       then refused | ran | failed (hash-only: family, argvHash, closureHash,
-      profileHash; never argv text, paths or output). ^auto-work-gate: no
+      profileHash; never argv text, paths or output). An auto pass asks
+      stillAllowed after its row and runWorkCheck asks it again right before
+      the spawn (T-2026-12-23-003: stricter ⇒ the card, a deny in manual). ^auto-work-gate: no
       card only in auto-work, not a loop, not tainted, not local, not
       suspended, classifier ok, family offered (AUTO_WORK_OFFERED: js,
       npx tsc, vitest, eslint and, since 8.2.5 B4, cargo (profile v4, the
@@ -1379,6 +1404,12 @@ components:
       each run's leader is tracked in DaemonChildren (kind work-check, the
       daemon passes `children`); Aegis H1: closeSession removes the
       session's checks' cache `<home>/sessions/<x>-wccache`.
+      T-2026-12-09-001 (G-AWK-29): the agent's text names the session
+      PATH folders the check did not get (pathLeftOut, pathNote; every one)
+      on the session's first check that ran, on an exit other than 0 or a
+      timeout, when one is not on defaultSessionPath, or on the fallback;
+      else it is quiet. SessionState.pathNoted is set only when an answer
+      that named them was returned (not for a cancelled call).
       8.2.5 (Aegis 825 §4, G-AWK-23): workCheckToolchain(family, userHome)
       and the toolchain option are per family; only cargo gets
       ~/.rustup/toolchains.

@@ -5,6 +5,10 @@ description: >-
   egress policy, layers, install snapshots, and the user MCP server manifest.
 context:
   - >-
+    glob-match.ts (T-2026-12-23-013) is the one glob matcher of the kernel's own
+    file walks: matchGlob over parsed parts, two pointers, back to the last `*`
+    only. #shell-readonly and #loop-registry parse their own syntax into it.
+  - >-
     T-2026-10-21-013 (session profile v13): policy.ts buildSessionPolicy takes
     claudeTranscriptScope{uuid, cwds}; with claudeTranscripts it carves ONLY,
     per projects/<enc> (claudeProjectEnc: non-alphanumerics -> '-',

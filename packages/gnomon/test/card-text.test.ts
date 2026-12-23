@@ -76,6 +76,12 @@ describe('#card-text', () => {
 
   it('contained check: the folder and the file that paused auto-work; the kernel lines come first', () => {
     const s = { mode: 'auto-work', loop: false, taint: null, netGuard: undefined, unreviewed: 0 } as never;
+    // a capped closure says why it asks, on a tainted session too (T-2026-12-23-013)
+    const why = 'asks because Gnomon could not check every workspace folder of this repo for changed protected files';
+    const tainted = { mode: 'auto-work', loop: false, taint: { cause: 'web-fetch', at: new Date(0).toISOString() }, netGuard: 'on', unreviewed: 0 } as never;
+    expect(checkCardLines(s, 'npm test', '.', null, true)[2]).toBe(why);
+    expect(checkCardLines(tainted, 'npm test', '.', null, true)[3]).toBe(why);
+    expect(checkCardLines(tainted, 'npm test', '.', null, false)).not.toContain(why);
     expect(checkCardLines(s, 'npm test', 'packages/a', ['package.json'])).toEqual(['Allow contained check npm test', "contained: no network, can't change protected files · in packages/a", 'asks because auto-work is paused: package.json changed']);
     const l = checkCardLines(s, 'npm test', BAD, [BAD]);
     safe(l);

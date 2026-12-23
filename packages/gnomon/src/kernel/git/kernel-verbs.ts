@@ -24,9 +24,12 @@
  *   github.com/o/r" matches only that URL from that repo (repoKey), any branch, never a force push; a flagged host or a
  *   force push never matches nor offers one. A force push needs `force: true` and is its own card (irreversible flag,
  *   fresh presence, a warning line, --force-with-lease). After the decision the remote and branch are re-read; a change
- *   refuses remote-changed. repo.create offers no Always; a public repo takes the irreversible flag.
+ *   refuses remote-changed. What goes out is scanned for secrets before the card (push-scan.ts); a hit or a scan that did
+ *   not read everything takes a card with no Always, whatever the rules. repo.create offers no Always; a public repo takes the irreversible flag.
  *   Never tags (--no-follow-tags), never a mirror, no hooks, only https/ssh, no redirects.
  * Loop sessions never run a verb (loop-session). One verb at a time per repo root (queued).
+ * T-2026-12-23-003: an automatic pass asks VerbSession.stillAllowed after its approval.auto row, right before the change:
+ * a stricter mode takes the card, manual refuses; a push a rule passes is stopped by manual only.
  * Slice C1 (#local-tool-broker, Aegis H1/M2): a LOCAL session's verb call (VerbSession.local, from the kernel-brokered
  * path) carries the brokered call's AbortSignal and deadline: the queue wait, the card (timeoutMs = deadline - now; an
  * abort expires it) and the moment right before the effect all honour them (refused `cancelled`); Always rules and
@@ -38,11 +41,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { GitVerb, GitVerbReason, RunMode } from '@a-company/gnomon-contracts';
 import type { ApprovalBroker } from '../broker/broker.js';
+import type { StillAllowed } from '../broker/run-mode.js';
 import { wrappedBlock } from '../manifest/install.js';
 import { inputHash } from '../supervisor/permission.js';
 import { HARDENED_GIT_FLAGS } from './scratch.js';
-import { scanSecrets } from '../loops/secret-scan.js';
-import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot, EXEC_OUTPUT_CAP, execTool, ghPath, gitPath, localGitEnv, networkEnv, PUSH_GIT_FLAGS, redactOutput, VERB_TIMEOUTS, type Exec } from './verb-exec.js';
+import { redactSecrets, scanPush, streamGit, type PushScan, type PushScanLimits, type StreamGit } from './push-scan.js';
+import { cardString, isCleanCardText } from '../broker/card-text.js';
+import { capturePushConfig, snapshotWritableBy, type PushConfigSnapshot, execTool, ghPath, gitPath, localGitEnv, networkEnv, PUSH_GIT_FLAGS, redactOutput, VERB_TIMEOUTS, type Exec } from './verb-exec.js';
 import {
   configProblems, createCard, dotGitOf, GIT_VERB_TOOLS, hostWarning, INIT_BRANCH, initCard, initConfigText, initRefusal, parseRemote, pushCard, pushRuleInput,
   readConfigEntries, validBranch, validOwner, validRemoteName, validRepoName, kernelWorktreeDirs, isSteeringPath, validWorktreeName, worktreeCard, WORKTREES_REL, type RemoteInfo, type VerbCard,
@@ -84,6 +89,12 @@ export interface VerbSession {
   deadline?: number;
   /** slice C1 (Aegis N4): called once, right before the effect starts (the broker tells the child the call is running) */
   onEffect?: () => void;
+  /**
+   * T-2026-12-23-003: does an automatic pass judged at `mode` still hold NOW? In memory; asked after the pass's
+   * approval.auto row, right before the effect, with nothing awaited in between. 'card': the mode is stricter; 'deny':
+   * manual with no approved plan. Absent ⇒ ok (a local session has no automatic pass).
+   */
+  stillAllowed?: () => StillAllowed;
 }
 
 /** Aegis M2: hsids closeSession has closed (bounded; hsids are never reused). */
@@ -180,14 +191,21 @@ export interface GitVerbsOptions {
    * the kernel line that names the holder, or null. Asked once before a verb runs; a line refuses the verb `leased`.
    */
   leased?: (hsid: string) => string | null;
-  /** TEST SEAMS: the runner, git and gh paths, the env the scrubbed env reads */
+  /** TEST SEAMS: the runners, the push scan's limits, git and gh paths, the env the scrubbed env reads */
   exec?: Exec;
+  stream?: StreamGit;
+  scanLimits?: Partial<PushScanLimits>;
   git?: () => string | null;
   gh?: () => string | null;
   env?: () => Readonly<Record<string, string | undefined>>;
 }
 
+/** A name from the repo's .git inside a kernel sentence: shown escaped when it could break or hide the line (#card-text). */
+const nameWord = (t: string): string => (isCleanCardText(t) ? t : cardString(t));
 type Refused = { refused: GitVerbReason; text: string };
+const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+/** Manual mode with no approved plan: every verb's refusal, at the call and when an automatic pass stopped holding. */
+const MANUAL_REFUSED: Refused = { refused: 'mode-manual', text: 'This session is in manual mode: propose a plan with ExitPlanMode first; the human approves it.' };
 const isRefused = (v: unknown): v is Refused => typeof v === 'object' && v !== null && 'refused' in v;
 
 interface RepoState {
@@ -276,7 +294,7 @@ export class GitVerbs {
   }
 
   /** Run one kernel MCP tool call for a session. Never throws: every outcome is a VerbResult. */
-  /** Aegis round 2 M3: the shas this kernel pushed, by `<gitDir>\0<remote>\0<branch>` (the scan's own exclusion record) */
+  /** Aegis round 2 M3: the shas this kernel pushed, by `<gitDir>\0<push URL>\0<branch>` (the scan's own exclusion record) */
   readonly #pushed = new Map<string, string>();
 
   /** Aegis L5: verb calls in flight per hsid */
@@ -430,7 +448,7 @@ export class GitVerbs {
   /** The common refusals of every verb: a loop session; manual mode with no approved plan. */
   #sessionRefusal(s: VerbSession): Refused | null {
     if (s.loop) return { refused: 'loop-session', text: 'Loop sessions never run git verbs.' };
-    if (s.mode === 'manual' && !s.planApproved) return { refused: 'mode-manual', text: 'This session is in manual mode: propose a plan with ExitPlanMode first; the human approves it.' };
+    if (s.mode === 'manual' && !s.planApproved) return MANUAL_REFUSED;
     return null;
   }
 
@@ -512,6 +530,10 @@ export class GitVerbs {
         ran = false;
       }
     }
+    // read again after the row; from here to git init nothing is awaited on an automatic pass
+    const still = ran ? s.stillAllowed?.() : 'ok';
+    if (still === 'deny') return this.#refuse(s, verb, hash, MANUAL_REFUSED.refused, MANUAL_REFUSED.text);
+    if (still === 'card') ran = false;
     if (!ran) {
       const d = await this.#decide(s, initCard(root, remnant), 'gnomon_git_init', toolInput, hash);
       cardId = d.cardId ?? undefined;
@@ -567,7 +589,7 @@ export class GitVerbs {
       } catch {
         entries = [];
       }
-      if (entries.length) return { refused: 'unsafe-config', text: `This repo defines remotes outside its config (.git/${legacy}/${entries[0]!.slice(0, 64)}): Gnomon pushes only to remotes named in .git/config.` };
+      if (entries.length) return { refused: 'unsafe-config', text: `This repo defines remotes outside its config (.git/${legacy}/${nameWord(entries[0]!.slice(0, 64))}): Gnomon pushes only to remotes named in .git/config.` };
     }
     let cfg: fs.Stats;
     try {
@@ -577,7 +599,7 @@ export class GitVerbs {
     }
     if (!cfg.isFile()) return { refused: 'unsafe-config', text: 'The repo config is not a regular file.' };
     const bad = configProblems(fs.readFileSync(path.join(gitDir, 'config'), 'utf8'));
-    if (bad.length) return { refused: 'unsafe-config', text: `The repo config has keys Gnomon does not push with (${bad.slice(0, 5).join(', ')}${bad.length > 5 ? ', …' : ''}). The human can remove them, or push from their own terminal.` };
+    if (bad.length) return { refused: 'unsafe-config', text: `The repo config has keys Gnomon does not push with (${bad.slice(0, 5).map(nameWord).join(', ')}${bad.length > 5 ? ', …' : ''}). The human can remove them, or push from their own terminal.` };
     let branch: string;
     if (branchArg !== undefined) {
       if (!validBranch(branchArg)) return { refused: 'bad-input', text: 'branch is not a plain branch name.' };
@@ -638,14 +660,14 @@ export class GitVerbs {
     const warning = hostWarning(info.host);
     const rule = pushRuleInput(info);
     const ruleHash = inputHash(rule);
-    // Aegis M5: the commits this push sends, scanned for secrets; a hit (or a diff too large to scan) always takes the card
-    const scan = await this.#scanPush(s, hash, st, remote, info);
+    // Aegis M5: the commits this push sends, scanned for secrets; a hit, or a scan that did not read all of it, always takes the card
+    const scan = await this.#scanPush(s, hash, st, info);
     // Aegis L3: a force push leases on the kernel-read remote-tracking sha (or on the remote having no such branch)
     const lease = force ? await this.#trackingSha(st, remote) : null;
     const b = this.#o.broker;
     let cardId: string | undefined;
     let viaRule = false;
-    if (!force && !warning && !scan.secrets.length && !scan.incomplete && !s.local && b && typeof b.auto === 'function') {
+    if (!force && !warning && !scan.secrets.length && scan.incomplete === null && !s.local && b && typeof b.auto === 'function') {
       let m: { ruleId: string } | null = null;
       try {
         // D7 gap (as H3): a tainted session's push never matches an Always rule (the RuleBook refuses on ctx.tainted)
@@ -663,7 +685,7 @@ export class GitVerbs {
       }
     }
     if (!viaRule) {
-      const card = pushCard({ root, branch: st.branch, sha: st.sha, remote, remoteInfo: info, force, warning, lease, secrets: scan.secrets, scanIncomplete: scan.incomplete });
+      const card = pushCard({ root, branch: st.branch, sha: st.sha, remote, remoteInfo: info, force, warning, lease, scan });
       // Aegis round 2 L2: the card (inside its contentHash) names the credential-config snapshot the push runs under
       if (this.#pushConfig) card.detail.pushConfigHash = this.#pushConfig.hash;
       const d = await this.#decide(s, card, 'gnomon_git_push', rule, ruleHash);
@@ -672,36 +694,47 @@ export class GitVerbs {
       if (d.decision === 'cancelled') return this.#cancel(s, verb, hash, d.cardId ? { cardId: d.cardId } : {});
       if (d.decision !== 'allow' && d.decision !== 'always') return this.#refuse(s, verb, hash, scan.secrets.length ? 'secret-in-push' : 'denied', scan.secrets.length ? 'The human did not approve pushing commits that look like they hold a secret.' : 'The human did not approve this push.', { host: info.host, ...(cardId ? { cardId } : {}) });
     }
-    return this.#doPush(s, verb, hash, { st, remote, info, force, lease, upstream: false, ...(cardId ? { cardId } : {}) }, a.branch);
+    return this.#doPush(s, verb, hash, { st, remote, info, force, lease, upstream: false, viaRule, ...(cardId ? { cardId } : {}) }, a.branch);
   }
 
-  /** Aegis M5: added lines of `<branch> --not --remotes=<remote>` scanned with #loop-check's scanSecrets (kinds only, per file). */
   /**
-   * Aegis round 2 M3: the exclusion set is never a ref the session can write (refs/remotes/*): the kernel's own record of
-   * the sha it last pushed for this (repo, remote, branch), else the remote's heads from `ls-remote` under the push env
-   * (a `lookup` row), kept only when the object exists here; with neither, the WHOLE branch history is scanned.
+   * Aegis M5 and T-2026-12-22-003: the git objects this push sends, scanned (push-scan.ts: kinds and places only).
+   * Aegis round 2 M3: what the remote has is never read from a ref the session can write (refs/remotes/*): it is the
+   * kernel's own record of the sha it last pushed to this (repo, push URL, branch) while that commit is still here, else
+   * the heads `ls-remote` gives for the PUSH URL under the push env (a `lookup` row), those whose commit is here; with
+   * neither, the WHOLE branch history is scanned.
    */
-  async #scanPush(s: VerbSession, hash: string, st: RepoState, remote: string, info: RemoteInfo): Promise<{ secrets: Array<{ file: string; kinds: string[] }>; incomplete: boolean }> {
+  async #scanPush(s: VerbSession, hash: string, st: RepoState, info: RemoteInfo): Promise<PushScan> {
     const git = (this.#o.git ?? gitPath)()!;
-    const local = { cwd: st.root, env: localGitEnv(this.#env()), timeoutMs: VERB_TIMEOUTS.read };
-    let not: string[] = [];
-    const mine = this.#pushed.get(`${st.gitDir}\0${remote}\0${st.branch}`);
-    if (mine) not = [mine];
-    else {
+    const mine = this.#pushed.get(`${st.gitDir}\0${info.url}\0${st.branch}`);
+    let not = mine ? await this.#commitsHere(st, [mine]) : [];
+    let branchKnown = not.length > 0;
+    if (!branchKnown) {
       await this.#row(s, 'git.push', 'lookup', hash, { host: info.host });
-      const ls = await this.#exec()(git, [...PUSH_GIT_FLAGS, '--git-dir', st.gitDir, 'ls-remote', '--heads', '--', remote], { cwd: st.root, env: await this.#netEnv(path.dirname(git), st.gitDir), timeoutMs: VERB_TIMEOUTS.read });
-      const shas = ls.code === 0 ? [...new Set(ls.stdout.split('\n').map((l) => l.split('\t')[0]!.trim()).filter((x) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(x)))] : [];
-      for (const x of shas.slice(0, 256)) if ((await this.#exec()(git, [...HARDENED_GIT_FLAGS, '--git-dir', st.gitDir, 'cat-file', '-e', `${x}^{commit}`], local)).code === 0) not.push(x);
+      const ls = await this.#exec()(git, [...PUSH_GIT_FLAGS, '--git-dir', st.gitDir, 'ls-remote', '--heads', '--', info.url], { cwd: st.root, env: await this.#netEnv(path.dirname(git), st.gitDir), timeoutMs: VERB_TIMEOUTS.read });
+      const heads = ls.code === 0 ? ls.stdout.split('\n').map((l) => l.split('\t')) : [];
+      not = await this.#commitsHere(st, [...new Set(heads.map((h) => h[0]!))].filter((x) => SHA.test(x)));
+      branchKnown = heads.some((h) => h[1] === `refs/heads/${st.branch}`);
     }
-    const r = await this.#exec()(git, [...HARDENED_GIT_FLAGS, '--git-dir', st.gitDir, 'log', '-p', '--no-color', '--no-ext-diff', '--no-textconv', '--format=', st.sha, ...(not.length ? ['--not', ...not] : [])], { ...local, timeoutMs: VERB_TIMEOUTS.push });
-    const added = new Map<string, string>();
-    let file: string | null = null;
-    for (const line of r.stdout.split('\n')) {
-      if (line.startsWith('+++ ')) file = line === '+++ /dev/null' ? null : line.slice(4).replace(/^b\//, '').replace(/\t$/, ''); // git ends a name that holds a space with a tab
-      else if (file && line.startsWith('+')) added.set(file, `${added.get(file) ?? ''}${line.slice(1)}\n`);
-    }
-    const secrets = [...added].map(([f, text]) => ({ file: f, kinds: scanSecrets(text).redactions.map((x) => x.kind) })).filter((x) => x.kinds.length > 0).sort((x, y) => (x.file < y.file ? -1 : 1));
-    return { secrets, incomplete: r.stdout.length >= EXEC_OUTPUT_CAP || r.timedOut };
+    return this.#scanObjects(s, st, not, branchKnown);
+  }
+
+  #scanObjects(s: VerbSession, st: RepoState, not: readonly string[], branchKnown: boolean): Promise<PushScan> {
+    return scanPush({
+      git: (this.#o.git ?? gitPath)()!, gitDir: st.gitDir, cwd: st.root, env: localGitEnv(this.#env()), sha: st.sha, not, branch: st.branch, branchKnown,
+      ...(s.signal ? { signal: s.signal } : {}), ...(this.#o.scanLimits ? { limits: this.#o.scanLimits } : {}), ...(this.#o.stream ? { stream: this.#o.stream } : {}),
+    });
+  }
+
+  /** Those of `shas` that are commits in this repo; none when git cannot say (then more is scanned, never less). */
+  async #commitsHere(st: RepoState, shas: readonly string[]): Promise<string[]> {
+    if (!shas.length) return [];
+    let out = '';
+    const git = (this.#o.git ?? gitPath)()!;
+    const r = await (this.#o.stream ?? streamGit)(git, [...HARDENED_GIT_FLAGS, '--git-dir', st.gitDir, 'cat-file', '--batch-check'], {
+      cwd: st.root, env: localGitEnv(this.#env()), input: `${shas.join('\n')}\n`, signal: AbortSignal.timeout(VERB_TIMEOUTS.read), onData: (c) => void (out += c.toString('latin1')),
+    });
+    return r.code === 0 ? out.split('\n').flatMap((l) => (/^[0-9a-f]+ commit \d+$/.test(l) ? [l.split(' ')[0]!] : [])) : [];
   }
 
   /** Aegis L3: the remote-tracking sha of the pushed branch (the last fetch), or null when there is none. */
@@ -713,7 +746,7 @@ export class GitVerbs {
   }
 
   /** Re-read the repo and the remote (they must match the card), then push by remote name. */
-  async #doPush(s: VerbSession, verb: GitVerb, hash: string, p: { st: RepoState; remote: string; info: RemoteInfo; force: boolean; lease?: string | null; upstream: boolean; cardId?: string }, branchArg: unknown): Promise<VerbResult> {
+  async #doPush(s: VerbSession, verb: GitVerb, hash: string, p: { st: RepoState; remote: string; info: RemoteInfo; force: boolean; lease?: string | null; upstream: boolean; viaRule?: boolean; cardId?: string }, branchArg: unknown): Promise<VerbResult> {
     const ids = { host: p.info.host, ...(p.cardId ? { cardId: p.cardId } : {}) };
     const st2 = await this.#repoState(p.st.root, branchArg ?? p.st.branch);
     if (isRefused(st2)) return this.#refuse(s, verb, hash, st2.refused, st2.text, ids);
@@ -725,16 +758,18 @@ export class GitVerbs {
     const args = [...PUSH_GIT_FLAGS, '--git-dir', p.st.gitDir, 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no', ...(p.force ? [`--force-with-lease=${ref}:${p.lease ?? ''}`] : []), '--', p.remote, `${p.st.sha}:${ref}`];
     const env = await this.#netEnv(path.dirname(git), p.st.gitDir);
     if (this.#cancelled(s)) return this.#cancel(s, verb, hash, ids);
+    // a rule passes a push in every mode but manual with no approved plan: only that change stops it, right before the push
+    if (p.viaRule && s.stillAllowed?.() === 'deny') return this.#refuse(s, verb, hash, MANUAL_REFUSED.refused, MANUAL_REFUSED.text, ids);
     s.onEffect?.();
     const r = await this.#exec()(git, args, { cwd: p.st.root, env, timeoutMs: VERB_TIMEOUTS.push });
     if (r.timedOut) return this.#fail(s, verb, hash, 'timeout', 'git push ran too long and was stopped.', { ...ids, exitCode: -1 });
     if (r.code !== 0) return this.#fail(s, verb, hash, 'command-failed', `git push to ${p.info.slug} failed: ${redactOutput(`${r.stderr}\n${r.stdout}`, 800)}`, { ...ids, exitCode: r.code });
-    this.#pushed.set(`${p.st.gitDir}\0${p.remote}\0${p.st.branch}`, p.st.sha);
+    this.#pushed.set(`${p.st.gitDir}\0${p.info.url}\0${p.st.branch}`, p.st.sha);
     if (this.#pushed.size > 1024) this.#pushed.delete(this.#pushed.keys().next().value!);
     // a create tracks the new remote branch (the kernel writes branch.<b>.remote/merge; a sha refspec sets no upstream)
     if (p.upstream) await this.#exec()(git, [...HARDENED_GIT_FLAGS, '--git-dir', p.st.gitDir, 'branch', `--set-upstream-to=${p.remote}/${p.st.branch}`, '--', p.st.branch], { cwd: p.st.root, env: localGitEnv(this.#env()), timeoutMs: VERB_TIMEOUTS.read });
     await this.#row(s, verb, 'ran', hash, ids);
-    return { ok: true, text: `Pushed ${p.st.branch} (${p.st.sha.slice(0, 12)}) to ${p.info.url} (${p.info.slug})${p.force ? ` with force (leased on ${p.lease ? p.lease.slice(0, 12) : 'no remote branch'})` : ''}.` };
+    return { ok: true, text: `Pushed ${redactSecrets(p.st.branch)} (${p.st.sha.slice(0, 12)}) to ${p.info.url} (${p.info.slug})${p.force ? ` with force (leased on ${p.lease ? p.lease.slice(0, 12) : 'no remote branch'})` : ''}.` };
   }
 
   /* ── repo.create ──────────────────────────────────────────────────────── */
@@ -770,7 +805,9 @@ export class GitVerbs {
     }
     const url = `https://${host}/${owner}/${a.name}.git`;
     const toolInput = { verb, host, owner, repo: a.name, visibility, remote, url };
-    const d = await this.#decide(s, createCard({ root, owner, name: a.name, visibility, remote, branch: st.branch, url, host }), 'gnomon_repo_create', toolInput, hash);
+    // a new repo has nothing: the whole history of the branch is what goes out, and it is scanned before the card
+    const scan = await this.#scanObjects(s, st, [], false);
+    const d = await this.#decide(s, createCard({ root, owner, name: a.name, visibility, remote, branch: st.branch, url, host, sha: st.sha, scan }), 'gnomon_repo_create', toolInput, hash);
     const cardId = d.cardId ?? undefined;
     const ids = { host, ...(cardId ? { cardId } : {}) };
     if (d.decision === 'none') return this.#refuse(s, verb, hash, 'no-approval-surface', 'No approval surface could take the card: nothing created.', { host });
@@ -779,7 +816,7 @@ export class GitVerbs {
     // re-read after the card: the same branch, still no such remote, the config still plain
     const st2 = await this.#repoState(root, undefined);
     if (isRefused(st2)) return this.#refuse(s, verb, hash, st2.refused, st2.text, ids);
-    if (st2.branch !== st.branch || (await exists())) return this.#refuse(s, verb, hash, 'remote-changed', 'The repo changed after the card: nothing created. Ask again.', ids);
+    if (st2.branch !== st.branch || st2.sha !== st.sha || (await exists())) return this.#refuse(s, verb, hash, 'remote-changed', 'The repo changed after the card: nothing created. Ask again.', ids);
     if (this.#cancelled(s)) return this.#cancel(s, verb, hash, ids);
     s.onEffect?.();
     const c = await this.#exec()(gh, ['repo', 'create', `${owner}/${a.name}`, visibility === 'public' ? '--public' : '--private'], { cwd: this.#o.userHome(), env: ghEnv, timeoutMs: VERB_TIMEOUTS.create });
@@ -790,19 +827,20 @@ export class GitVerbs {
     const info = parseRemote(url) as RemoteInfo;
     const pushed = await this.#doPush(s, verb, hash, { st: st2, remote, info, force: false, upstream: true, ...(cardId ? { cardId } : {}) }, undefined);
     if (!pushed.ok) return { ...pushed, text: `Created ${host}/${owner}/${a.name} (${visibility}) and added remote ${remote}, but the push did not finish: ${pushed.text}` };
-    return { ok: true, text: `Created ${host}/${owner}/${a.name} (${visibility}), added remote ${remote} → ${url}, and pushed ${st.branch}.` };
+    return { ok: true, text: `Created ${host}/${owner}/${a.name} (${visibility}), added remote ${remote} → ${url}, and pushed ${redactSecrets(st.branch)}.` };
   }
 
   /**
    * The edit-like gate (^git-init-gate): auto-edits runs with an approval.auto row (no row, no auto-run: the card
-   * instead), ask raises the card. `forceCard` always raises it (a force remove). null = go on.
+   * instead), ask raises the card. `forceCard` always raises it (a force remove). `auto`: passed with no card,
+   * so the caller asks stillAllowed right before its change.
    */
-  async #editGate(s: VerbSession, verb: GitVerb, hash: string, card: VerbCard, tool: string, toolInput: Record<string, unknown>, at: string, forceCard: boolean): Promise<{ cardId?: string } | VerbResult> {
+  async #editGate(s: VerbSession, verb: GitVerb, hash: string, card: VerbCard, tool: string, toolInput: Record<string, unknown>, at: string, forceCard: boolean): Promise<{ cardId?: string; auto?: true } | VerbResult> {
     const b = this.#o.broker;
     if (!forceCard && (s.mode === 'auto-edits' || s.mode === 'auto-work') && !s.local && b && typeof b.auto === 'function') {
       try {
         await b.auto({ hsid: s.hsid, tool, path: at, inputHash: hash, modeRef: 'mode:auto-edits' });
-        return {};
+        return { auto: true };
       } catch {
         /* fall through to the card */
       }
@@ -896,7 +934,14 @@ export class GitVerbs {
     if (!remove && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(baseSha)) return this.#refuse(s, verb, hash, 'no-branch', `Branch ${base} does not exist.`);
     const steer = remove ? { diff: [] as string[], hash: null as string | null } : await this.#steering(st.gitDir, baseSha, local);
     const card = worktreeCard({ root, name: a.name, dir, branch, base, remove, force, steeringDiff: steer.diff });
-    const gate = await this.#editGate(s, verb, hash, card, remove ? 'gnomon_worktree_remove' : 'gnomon_worktree_add', { verb, root, name: a.name, branch, base, ...(baseSha ? { baseSha } : {}), force, ...(steer.hash ? { steeringHash: steer.hash } : {}) }, dir, force || steer.diff.length > 0);
+    const ask = (forceCard: boolean) => this.#editGate(s, verb, hash, card, remove ? 'gnomon_worktree_remove' : 'gnomon_worktree_add', { verb, root, name: a.name, branch, base, ...(baseSha ? { baseSha } : {}), force, ...(steer.hash ? { steeringHash: steer.hash } : {}) }, dir, forceCard);
+    let gate = await ask(force || steer.diff.length > 0);
+    if ('auto' in gate) {
+      // read again after the row; from here to the change nothing is awaited on an automatic pass
+      const still = s.stillAllowed?.();
+      if (still === 'deny') return this.#refuse(s, verb, hash, MANUAL_REFUSED.refused, MANUAL_REFUSED.text);
+      if (still === 'card') gate = await ask(true);
+    }
     if ('ok' in gate) return gate;
     const ids = gate.cardId ? { cardId: gate.cardId } : {};
     if (this.#cancelled(s)) return this.#cancel(s, verb, hash, ids);

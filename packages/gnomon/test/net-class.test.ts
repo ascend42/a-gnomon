@@ -3,7 +3,7 @@
  * only, no filesystem, no process, no platform branch.
  */
 import { describe, expect, it } from 'vitest';
-import { netClassOf, normGitUrl, type NetClassContext } from '../src/kernel/supervisor/net-class.js';
+import { hostOf, netClassOf, normGitUrl, tokenScan, type NetClassContext } from '../src/kernel/supervisor/net-class.js';
 
 const ctx: NetClassContext = { repoOrigins: ['git@github.com:acme/app.git'], remotes: { origin: 'git@github.com:acme/app.git', upstream: 'https://github.com/other/app.git' } };
 const cls = (c: string, x: NetClassContext = ctx) => netClassOf(c, x)?.class ?? null;
@@ -116,5 +116,72 @@ describe('#net-class walks and evasions', () => {
   it('a variable command name classifies nothing; its substitution is still walked', () => {
     expect(cls('$CMD example.com')).toBeNull();
     expect(cls('$(curl -s example.com/x) arg')).toBe('http-client');
+  });
+});
+
+describe('#net-class on very long commands (Aegis rows 7 and 8): bounded, and a long one is never a miss', () => {
+  const MB = 1024 * 1024;
+  const fill = (unit: string, head = '', tail = ''): string => `${head}${unit.repeat(Math.ceil(MB / unit.length))}${tail}`;
+
+  it.each([
+    ['curl of a dotted word', fill('a.', 'curl ', '!')],
+    ['curl of many dotted words', fill(`${'a.'.repeat(2_000)}! `, 'curl ')],
+    ['git fetch of slashes', fill('/', 'git fetch https://h.example', 'x')],
+    ['refused, plain words', fill('x ', '"')],
+    ['refused, git', fill('git ', '"')],
+    ['refused, git with options', fill('git -v ', '"')],
+    ['refused, wrappers', fill('sudo ', '"')],
+    ['refused, env', fill('env ', '"')],
+    ['refused, eval', fill('eval ', '"', 'x')],
+    ['eval', fill('eval ', '', 'x')],
+    ['refused, bash -c', fill('bash -c ', '"')],
+    ['200,000 words after --', `git fetch -- ${'a '.repeat(200_000)}`],
+  ])('%s: under 2 s', (_n, command) => {
+    const t0 = performance.now();
+    netClassOf(command, ctx);
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+
+  it('forty evals are read once each, not two to the fortieth times (parsed and refused)', () => {
+    expect(netClassOf(`${'eval '.repeat(40)}curl https://e.example/x`, ctx)).toEqual({ class: 'http-client', host: 'e.example' });
+    expect(netClassOf(`"${'eval '.repeat(40)}curl https://e.example/x`, ctx)).toEqual({ class: 'http-client', host: 'e.example' });
+    expect(netClassOf(`${'eval '.repeat(40)}ls`, ctx)).toBeNull();
+  });
+
+  it.each([4_094, 4_095, 4_096, 4_097, 5_000, 60_000])('an argument of %i characters: the class stays, and the host named is the real one', (n) => {
+    const pad = (head: string, tail: string): string => `${head}${'a'.repeat(Math.max(1, n - head.length - tail.length))}${tail}`;
+    expect(netClassOf(`curl ${pad('https://h.example/', '')}`, ctx)).toEqual({ class: 'http-client', host: 'h.example' });
+    // what a cut would name: docs.example. The host is after the far `@`
+    expect(hostOf(pad('https://docs.example:', '@evil.example/x'))).toBe('evil.example');
+    expect(hostOf(pad('docs.example:', '@evil.example:x'))).toBe('evil.example');
+    expect(cls(`git fetch ${pad('', ':x/y')}`)).toBe('git-remote');
+    // the repo's own URL with more behind it is another repo, however far away the difference is
+    const own = 'https://github.com/acme/app';
+    expect(cls(`git fetch ${own}${'/'.repeat(n)}`)).toBeNull();
+    expect(cls(`git fetch ${own}${'/'.repeat(n)}evil`)).toBe('git-remote');
+  });
+
+  it.each([1, 250, 254, 255, 256, 257, 300, 5_000])('refused by the parser, the deciding word %i words on: the same class as nearby', (n) => {
+    const far = (head: string, tail: string): string | null => tokenScan(`${head} ${'-v '.repeat(n)}${tail}`, ctx)?.class ?? null;
+    expect(far('git', 'fetch upstream')).toBe('git-remote');
+    expect(far('git fetch', 'upstream')).toBe('git-remote');
+    expect(far('git fetch', '--all')).toBe('git-remote');
+    expect(far('git', 'clone x')).toBe('git-remote');
+    expect(far('git', 'status')).toBeNull();
+    expect(far('gh', 'pr view 3')).toBe('gh-read');
+    expect(far('gh run view 9', '--log')).toBe('gh-read');
+    expect(far('npm', 'view left-pad')).toBe('pkg-registry');
+    expect(far('python3 -m pip', 'download x')).toBe('pkg-registry');
+    expect(far('sudo', 'curl x')).toBe('http-client');
+    expect(far('bash', '-c curl')).toBe('http-client');
+    expect(tokenScan(`curl ${'-v '.repeat(n)}https://e.example/x`, ctx)).toEqual({ class: 'http-client', host: 'e.example' });
+    expect(tokenScan(`sudo curl out.txt ${'-v '.repeat(n)}https://e.example/x`, ctx)).toEqual({ class: 'http-client', host: 'e.example' });
+  });
+
+  it('past 64 whole looks a late-decided command is a hit, never a miss; 64 or fewer are read exactly', () => {
+    const tail = `${'x '.repeat(300)}`;
+    expect(tokenScan(`${'git status '.repeat(64)}${tail}`, ctx)).toBeNull();
+    expect(tokenScan(`${'git status '.repeat(65)}${tail}`, ctx)).toEqual({ class: 'git-remote' });
+    expect(tokenScan(`${'git status '.repeat(65)}`, ctx)).toBeNull(); // no window is cut: exact
   });
 });

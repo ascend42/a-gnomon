@@ -120,6 +120,18 @@ export function paradigmSteers(op: string): boolean {
   return /^paradigm_(lore|decision|notebook|habits?)\b/.test(op);
 }
 
+/** The Paradigm families a text for Claude may name. */
+export const PARADIGM_FAMILIES: readonly string[] = Object.freeze(['lore', 'decision', 'notebook', 'habit', 'habits', 'task']);
+
+/**
+ * The family a Paradigm write went to, for the checkpoint seed and the rewind note: the agent picks an op's own words,
+ * so only a name on the closed list is carried (`paradigm_lore.record` is `lore`), and any other op is `Paradigm`.
+ */
+export function paradigmFamily(op: string): string {
+  const family = op.replace(/^paradigm_/, '').replace(/[^a-z][^]*$/, '');
+  return PARADIGM_FAMILIES.includes(family) ? family : 'Paradigm';
+}
+
 /**
  * Aegis 3g (G-TNT-25): a repo-relative path ('/'-separated) that steers later sessions. On a tainted session an
  * auto-edits pass (or an "edits in this repo" / "this file" rule) never passes it; it becomes a card. Also counted in

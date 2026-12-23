@@ -89,6 +89,12 @@ const toolResult = (id: string, o: { reject?: boolean; error?: boolean } = {}) =
 const skillBody = () => ({ line: { type: 'user', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: `Base directory for this skill: /x\n\n${PAGE}` }] }, parent_tool_use_id: null } });
 const req = (id: string, tool: string, input: Record<string, unknown>, toolUseId?: string) => ({ request: { id, tool, input, ...(toolUseId ? { toolUseId } : {}) } });
 const write = (id: string, file = `${id}.txt`) => req(id, 'Write', { file_path: path.join(w.cwd, file), content: 'x' }, `toolu_${id.replace(/[^a-z0-9]/gi, '')}`);
+/**
+ * A step before a `waitFile`: a Read its rule passes with no card (rig with ruleFor(['Read'])). The supervisor handles
+ * a session's lines one at a time and in order, so once the fake has this answer every earlier line has been handled
+ * (that the fake wrote them would not say so).
+ */
+const caughtUp = () => req('req-sync', 'Read', { file_path: path.join(w.cwd, 'sync.txt') }, 'toolu_sync');
 const ruleFor = (tools: string[]): Opts['alwaysRule'] => (_k, tool) => (tools.includes(tool) ? { ruleId: 'rule:01HZZZZZZZZZZZZZZZZZZZZZZZ' } : null);
 
 describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/25, file.written)', () => {
@@ -124,17 +130,18 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
 
   it('G-TNT-11: an unknown MCP server\'s tool result taints mcp-outside; a server marked local-only, the kernel\'s own verbs and a dropped mark behave', async () => {
     const marks = new Map<string, 'yes' | 'no' | 'unknown'>([['localonly', 'no']]);
-    const r = rig({ mcpOutsideOf: (_h, name) => marks.get(name) ?? 'unknown' });
+    const r = rig({ mcpOutsideOf: (_h, name) => marks.get(name) ?? 'unknown', alwaysRule: ruleFor(['Read']) });
     const s = await r.open([
       toolUse('toolu_l1', 'mcp__localonly__read'), toolResult('toolu_l1'),
       toolUse('toolu_g1', 'mcp__gnomon__gnomon_check'), toolResult('toolu_g1'),
       toolUse('toolu_x0', 'mcp__probeecho__echo'), toolResult('toolu_x0', { reject: true }),
+      caughtUp(),
       { waitFile: 'go' },
       toolUse('toolu_l2', 'mcp__localonly__read'), toolResult('toolu_l2', { error: true }),
       toolUse('toolu_x1', 'mcp__probeecho__echo'), toolResult('toolu_x1'),
       write('req-w'),
     ]);
-    await new Promise((res) => setTimeout(res, 300));
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-sync'), 20_000)).toBe(true);
     expect(r.of('session.tainted', s.hsid)).toEqual([]); // marked no, kernel verbs and a rejected call: clean
     marks.set('localonly', 'unknown'); // a launch or text change dropped the mark (McpOutside answers unknown)
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
@@ -156,15 +163,16 @@ describe.skipIf(!SANDBOX_OK)('#intake-sources: the Claude lane (G-TNT-10/11/12/2
   }, 30_000);
 
   it('G-TNT-12: a third-party plugin Skill taints plugin-skill on its body line (or the next line); first-party Paradigm does not', async () => {
-    const r = rig();
+    const r = rig({ alwaysRule: ruleFor(['Read']) });
     const s = await r.open([
       toolUse('toolu_p', 'Skill', { skill: 'paradigm:paradigm-builder' }), toolResult('toolu_p'), skillBody(),
+      caughtUp(),
       { waitFile: 'go' },
       toolUse('toolu_s', 'Skill', { skill: 'thirdp:helper' }), toolResult('toolu_s'), skillBody(),
       toolUse('toolu_s2', 'Skill', { skill: 'other-plug:x' }), toolResult('toolu_s2'), // no body line: fires on the next line
       write('req-w'),
     ]);
-    await new Promise((res) => setTimeout(res, 300));
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'req-sync'), 20_000)).toBe(true);
     expect(r.of('session.tainted', s.hsid)).toEqual([]);
     fs.writeFileSync(path.join(w.stubDir, 'go'), '');
     expect(await waitFor(() => r.pending().length === 1)).toBe(true);

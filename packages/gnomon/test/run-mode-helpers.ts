@@ -26,13 +26,48 @@ export const errOf = async (p: Promise<unknown>): Promise<RefusedError> => {
   return e as RefusedError;
 };
 
+/** A gate a test opens itself (an injected delay with no clock). */
+export function gate(): { p: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const p = new Promise<void>((r) => (open = r));
+  return { p, open };
+}
+/** Let everything that can run without the held row run (event-loop turns, never a time). */
+export async function settle(turns = 50): Promise<void> {
+  for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
+}
+
+/** The run-mode view over a rig's own rows, folded on every read (as the daemon's book over the log). */
+export function modesOver(rows: () => ReadonlyArray<{ kind: string; payload: Record<string, unknown> }>, scope: (hsid: string) => { hsid: string; repoKey: string; cwd: string } | null, o: { configDefault?: () => 'auto-edits'; userHome?: string } = {}) {
+  const book = new RunModeBook({ principal: KP, isKernelKey: () => true });
+  let n = 0;
+  const control = new RunModeControl({
+    broker: {} as never,
+    book: () => {
+      for (const all = rows(); n < all.length; n++) book.fold({ seq: n + 1, kind: all[n]!.kind, principal: KP, keyId: 'k', payload: structuredClone(all[n]!.payload) });
+      return book;
+    },
+    sessions: { scope: (h) => scope(h), live: () => [] },
+    logRequest: async () => undefined,
+    repoKeyOfPath: (abs) => repoKeyOf([abs]),
+    userHome: o.userHome ?? '/nonexistent-home-for-tests',
+    ...(o.configDefault ? { configDefault: o.configDefault } : {}),
+  });
+  return control;
+}
+
 /** A broker + run-mode control rig with no session (pure half). */
 export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | 'L3' | null; sessions?: Array<{ hsid: string; repoKey: string; cwd: string }>; userHome?: string; configDefault?: () => 'manual' | 'ask' | 'auto-edits' | null; autoWorkAvailable?: () => boolean; autoWorkWhy?: () => 'platform' | 'macos-version' | 'sip' | 'no-sandbox-exec' | 'home-root' | 'level' | null; taintOf?: (hsid: string) => { cause: string; at: string } | null; unaskedOf?: (hsid: string) => { ran: number; refused: number } | null } = {}) {
   const rows: Array<{ kind: string; payload: Record<string, unknown>; ids?: Record<string, unknown> }> = [];
   const book = new RunModeBook({ principal: KP, isKernelKey: (k) => k === 'kernel-key' });
-  const log = async (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<void> => {
+  /** an injected fault or delay before a row is written: a promise holds it, a throw fails it */
+  const hold: { fn?: (kind: string, payload: any) => Promise<void> | void; live?: () => void; book?: () => void } = {};
+  const brakes: string[] = [];
+  const log = async (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<number> => {
+    await hold.fn?.(kind, payload);
     rows.push({ kind, payload, ...(ids ? { ids } : {}) });
     book.fold({ seq: rows.length, kind, principal: KP, keyId: 'kernel-key', payload: structuredClone(payload) });
+    return rows.length;
   };
   const kernel = SoftwareEd25519Signer.generate('kernel');
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -52,10 +87,11 @@ export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | '
   const changes = { n: 0 };
   const control = new RunModeControl({
     broker,
-    book: () => book,
-    sessions: { scope: (h) => sessions.find((s) => s.hsid === h) ?? null, live: () => sessions },
+    book: () => (hold.book?.(), book),
+    sessions: { scope: (h) => sessions.find((s) => s.hsid === h) ?? null, live: () => (hold.live?.(), sessions) },
     ...(o.level ? { level: o.level } : {}),
-    logRequest: (payload, ids) => log('request.mode.set', { ...payload }, ids),
+    logRequest: (payload, ids) => log('request.mode.set', { ...payload }, ids).then(() => undefined),
+    onRepoTighten: (repo) => void brakes.push(repo),
     repoKeyOfPath: (abs) => repoKeyOf([abs]),
     userHome: o.userHome ?? '/nonexistent-home-for-tests',
     ...(o.configDefault ? { configDefault: o.configDefault } : {}),
@@ -70,6 +106,6 @@ export function controlRig(o: { level?: (repo: string) => 'L0' | 'L1' | 'L2' | '
   const sig = (cardId: string, decision: string) => cryptoSign('sha256', signaturePreimage('approve', decisionMessage({ cardId, decision, cardContentHash: broker.card(cardId)!.contentHash, approverPrincipalId: HUMAN })), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
   const approve = (cardId: string, decision: string, ctx: Record<string, unknown> = GUI) => broker.approve(ctx as never, { cardId, decision, decisionSig: sig(cardId, decision) });
   const kinds = (k: string) => rows.filter((r) => r.kind === k).map((r) => r.payload);
-  return { rows, book, broker, control, approve, kinds, gate, prompts, changes };
+  return { rows, book, broker, control, approve, kinds, gate, prompts, changes, hold, brakes, log };
 }
 

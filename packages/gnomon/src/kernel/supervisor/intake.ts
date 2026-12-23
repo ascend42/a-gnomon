@@ -57,14 +57,16 @@ export function webSrcOf(input: unknown): IntakeSrc {
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-const URL_TOKEN = /\S*[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g;
-
-/** A WebSearch input's source: the query (no control characters, no URL, at most INTAKE_QUERY_MAX) and its hash. */
+/**
+ * A WebSearch input's source: the query (no control characters, no word with a `://`, at most INTAKE_QUERY_MAX UTF-16
+ * units, the contract's count) and the raw query's hash. The query is the agent's and has no length limit: every step is
+ * linear.
+ */
 export function searchSrcOf(input: unknown): IntakeSrc {
   const q = input !== null && typeof input === 'object' ? (input as Record<string, unknown>).query : undefined;
   const raw = typeof q === 'string' ? q : '';
-  let shown = raw.replace(CONTROL, ' ').replace(URL_TOKEN, '<url>').replace(/\s+/g, ' ').trim();
-  if ([...shown].length > INTAKE_QUERY_MAX) shown = [...shown].slice(0, INTAKE_QUERY_MAX - 1).join('') + '…';
+  let shown = raw.replace(CONTROL, ' ').replace(/\S+/g, (word) => (word.includes('://') ? '<url>' : word)).replace(/\s+/g, ' ').trim();
+  if (shown.length > INTAKE_QUERY_MAX) shown = `${shown.slice(0, INTAKE_QUERY_MAX - 1).replace(/[\ud800-\udbff]$/, '')}…`; // never half a pair
   return { kind: 'search', queryHash: sha(raw), query: shown || '(empty)' };
 }
 
@@ -362,15 +364,19 @@ export function foldOutside(rows: Iterable<LogRow>, key: { hsid?: string; uuid?:
   const ledger = newLedger();
   let anchor: RewindAnchor | null = null;
   let taint: { cause: TaintCause; at: string } | null = null;
+  /** hsid → its first intake's time: the anchor was frozen THEN; its own row follows two rows and a git read later */
+  const firstAt = new Map<unknown, string>();
   const match = (p: Record<string, unknown>): boolean => (key.hsid !== undefined && p.hsid === key.hsid) || (key.uuid !== undefined && p.uuid === key.uuid);
   for (const r of rows) {
     const p = r.payload;
     if (p === null || typeof p !== 'object') continue;
     const o = p as Record<string, unknown>;
     if (!match(o)) continue;
-    if (r.kind === 'session.intake' && typeof o.intakeId === 'string' && o.src && typeof o.src === 'object') ledgerAdd(ledger, o as unknown as IntakeRow);
-    else if (r.kind === 'rewind.anchor' && anchor === null && typeof o.chainDigest === 'string') {
-      anchor = { chainDigest: o.chainDigest, turn: 0, at: r.at ?? '', ...(typeof o.messageUuid === 'string' ? { messageUuid: o.messageUuid } : {}), ...(typeof o.head === 'string' ? { head: o.head } : {}) };
+    if (r.kind === 'session.intake' && typeof o.intakeId === 'string' && o.src && typeof o.src === 'object') {
+      ledgerAdd(ledger, o as unknown as IntakeRow);
+      if (typeof o.at === 'string' && !firstAt.has(o.hsid)) firstAt.set(o.hsid, o.at);
+    } else if (r.kind === 'rewind.anchor' && anchor === null && typeof o.chainDigest === 'string') {
+      anchor = { chainDigest: o.chainDigest, turn: 0, at: firstAt.get(o.hsid) ?? r.at ?? '', ...(typeof o.messageUuid === 'string' ? { messageUuid: o.messageUuid } : {}), ...(typeof o.head === 'string' ? { head: o.head } : {}) };
     } else if (r.kind === 'session.tainted' && taint === null && typeof o.cause === 'string') taint = { cause: o.cause as TaintCause, at: r.at ?? new Date(0).toISOString() };
   }
   return { ledger, anchor, taint };

@@ -136,7 +136,7 @@ export function frontmatterOf(text: string): Record<string, string> {
       continue;
     }
     if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) v = v.slice(1, -1);
-    else v = v.replace(/(?:^|[ \t]+)#.*$/, '').trim(); // Aegis L4: a ` #` comment ends a plain YAML scalar
+    else v = v.replace(/(?:^|[ \t])#.*$/, '').trim(); // Aegis L4: a ` #` comment ends a plain YAML scalar (one blank: a file may be 2 MiB, and `+` tries every blank of a run)
     out[key] = v;
   }
   flush();
@@ -205,7 +205,7 @@ export const skillSourcePath = (name: string, file = 'SKILL.md'): string => `.cl
  */
 export function skillTemplate(i: { name: string; file?: string; sha: string; body: string; args: string }): string {
   const first = `The human ran repo skill ${i.name} (from ${skillSourcePath(i.name, i.file)}, sha ${i.sha.slice(0, 12)}).`;
-  const body = i.body.replace(/^\n+/, '').replace(/\s+$/, '');
+  const body = i.body.replace(/^\n+/, '').trimEnd();
   const has = body.includes('$ARGUMENTS');
   const filled = has ? body.split('$ARGUMENTS').join(i.args) : body;
   return [first, '', filled, ...(!has && i.args ? ['', `ARGUMENTS: ${i.args}`] : [])].join('\n');

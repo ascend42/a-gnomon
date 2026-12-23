@@ -22,6 +22,7 @@ import {
   MOD_BRIDGE_COUNTER_KEYS, MOD_BRIDGE_LIMITS, MOD_BRIDGE_MOD_SENTENCES, MOD_BRIDGE_PRINCIPAL_NAME, MOD_BRIDGE_RECEIPT_KEYS, MOD_BRIDGE_SENTENCES, MOD_BRIDGE_SERVER, MOD_BRIDGE_TOOLS, modBridgeAnswer, modBridgePrincipal,
   modBridgeTools, newBridgeRate, type BridgeMod, type BridgePorts, type BridgeRow, type BridgeSession, type ModBridge,
 } from '../src/kernel/modhost/mcp-bridge.js';
+import { waitFor } from './session-helpers.js';
 import { MOD_REFUSAL_CODES, ModRefusal } from '../src/kernel/modhost/refusal.js';
 import { refuseAppend } from '../src/kernel/socket/log-append.js';
 import { loopClampAllows } from '../src/kernel/supervisor/loop-clamp.js';
@@ -107,7 +108,7 @@ function world(over: { allow?: Record<string, string[]> | null; currentPin?: ((h
     ...(over.allow === null ? {} : { allow: over.allow ?? ALLOW }),
     ...(over.currentPin === null ? {} : { currentPin: over.currentPin ?? (() => true) }),
   });
-  const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: `p:${r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, rate: newBridgeRate(), running: () => true, ...o });
+  const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: `p:${r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, heldNow: () => null, rate: newBridgeRate(), running: () => true, ...o });
   return { r, bridge, rows, modRows: () => log.rows as never, reached: () => reached, failAppends: (on) => void (fail = on), setNow: (v) => void (t = v), session, h, hostCalls };
 }
 
@@ -302,7 +303,7 @@ describe('#mod-tool-bridge: the closed production allowlist, pure rule (MOD_BRID
       allow: MOD_BRIDGE_TOOLS,
       currentPin: () => true,
     });
-    const s: BridgeSession = { hsid: HSID, principal: 'p:abcdefgh/s-01hzzzzz', agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, rate: newBridgeRate(), running: () => true };
+    const s: BridgeSession = { hsid: HSID, principal: 'p:abcdefgh/s-01hzzzzz', agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, heldNow: () => null, rate: newBridgeRate(), running: () => true };
     const a = (await modBridgeAnswer({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'dim-fourth', arguments: {} } }, bridge, () => s)) as Ans;
     expect(a.error).toMatchObject({ code: -32602 });
     expect(reached).toBe(0);
@@ -427,7 +428,9 @@ describe('#mod-tool-bridge: bridgeHeld, the one derivation of the gate the bridg
   it('the supervisor derives the stamp\'s held and the permission pass\'s denial through bridgeHeld, and nowhere else', () => {
     const src = fs.readFileSync(path.join(PKG_ROOT, 'src', 'kernel', 'supervisor', 'supervisor.ts'), 'utf8').replace(/\/\*[^]*?\*\/|\/\/.*$/gm, '');
     expect(src.match(/bridgeHeld\(/g)).toHaveLength(2);
-    expect(/held:\s*bridgeHeld\(/.test(src)).toBe(true);
+    // one derivation in #bridgeSession: the stamp and the look right before the send are the same function
+    expect(/const heldNow = [^;]*bridgeHeld\(/.test(src)).toBe(true);
+    expect(/held:\s*heldNow\(\)/.test(src)).toBe(true);
     expect(/held:\s*s\.loopOrigin/.test(src)).toBe(false);
   });
 });
@@ -644,6 +647,39 @@ describe('#mod-tool-bridge: the gates it enforces itself (Aegis M2) and the caps
     expect(w.modRows().map((r) => r.kind)).toEqual(['modns.gnomon.probe.done']);
   });
 
+  it('T-2026-12-23-003: manual while the call waits for admit, or behind another call of the mod: the mod gets no call, the fixed sentence, counted manual', async () => {
+    const w = world();
+    let held: 'manual' | null = null;
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    const admit = w.h.admit.bind(w.h);
+    w.h.admit = async (n) => (await gate, admit(n));
+    const first = ask(w, w.session({ heldNow: () => held }), call('bridge-write', {}));
+    expect(await waitFor(() => w.hostCalls.length === 1)).toBe(true);
+    held = 'manual';
+    open();
+    const a = await first;
+    expect([a.result!.isError, textOf(a)]).toEqual([true, MOD_BRIDGE_SENTENCES.manual]);
+    expect(w.reached()).toBe(0);
+    w.h.admit = admit;
+
+    // the mod runs another session's call: this one passed admit and waits in the host's queue
+    held = null;
+    const slow = ask(w, w.session({ hsid: OTHER, turn: `turn:${OTHER}/1` }), call('bridge-echo', { slow: 300 }));
+    expect(await waitFor(() => w.reached() === 1)).toBe(true);
+    const second = ask(w, w.session({ heldNow: () => held }), call('bridge-write', {}));
+    expect(await waitFor(() => w.reached() === 2)).toBe(true);
+    held = 'manual';
+    expect(textOf(await second)).toBe(MOD_BRIDGE_SENTENCES.manual);
+    expect((await slow).result!.isError).toBe(false);
+    expect(w.modRows()).toEqual([]); // the write tool never ran
+    await w.bridge.flush();
+    expect(counters(w).map((x) => x.payload.byWhy)).toEqual([{ manual: 2 }]);
+    // the control: free again, it runs
+    held = null;
+    expect((await ask(w, w.session({ heldNow: () => held }), call('bridge-write', {}))).result!.isError).toBe(false);
+  });
+
   it('one call in flight per session: a second call while the first runs is refused and does not reach the mod', async () => {
     const w = world();
     const s = w.session();
@@ -695,7 +731,7 @@ describe('#mod-tool-bridge: the gates it enforces itself (Aegis M2) and the caps
 describe('#mod-tool-bridge: rows at the edges (review fixes: bounded receipt wait, awaited flush, no fold for a dead session)', () => {
   const stub = (append: (row: BridgeRow) => Promise<unknown>, over: Record<string, unknown> = {}) =>
     testModBridge({ mods: () => [{ name: PROBE, manifest: { publisher: 'gnomon', provides: { tools: [{ name: 't', effects: ['read'], schema: SCHEMA }] } }, packageHash: 'sha256:x', tier: 'first-party' }], host: () => ({ admit: async () => undefined, callTool: async () => ({ ok: true }) }) as never, ns: () => 'abcdefgh', append, allow: { [PROBE]: ['t'] }, currentPin: () => true, ...over });
-  const sess = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: 'p:abcdefgh/s-01hzzzzz', agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, rate: newBridgeRate(), running: () => true, ...o });
+  const sess = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: HSID, principal: 'p:abcdefgh/s-01hzzzzz', agent: 'claude', turn: `turn:${HSID}/1`, surface: 'bridge', held: null, heldNow: () => null, rate: newBridgeRate(), running: () => true, ...o });
 
   it('a receipt append that never settles: ONE answer, the fixed receipt sentence, inside the bound', async () => {
     const bridge = stub(() => new Promise(() => undefined), { receiptWaitMs: 150 });

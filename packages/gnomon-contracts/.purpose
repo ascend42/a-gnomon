@@ -686,10 +686,15 @@ components:
       src/secret-rules.ts. SECRET_RULES is an ordered frozen list of {kind, source,
       flags, group?} (private keys, AWS, GitHub, Slack, Anthropic, OpenAI, JWT, npm,
       Stripe, GitLab, Google keys, passwords in URLs, bearer headers, generic
-      key=value assignments). ONE table, two users: the kernel's evidence redactor
-      (#loop-check, packages/gnomon/src/kernel/loops/secret-scan.ts, builds its
-      regexes with compileSecretRules; G-LOOP-27 output unchanged) and the dimension
-      write validator (secretKindsIn: the kinds that match, never the matched text).
+      key=value assignments). SECRET_MATCHERS is how text is matched: one matcher per
+      rule, generic-secret, url-password and jwt by hand in linear time (their
+      regexes take up to a minute for 16 KB of hostile text, T-2026-12-23-006); tests
+      hold that each finds exactly what its regex finds. ONE table, three users: the
+      kernel's evidence redactor (#loop-check, packages/gnomon/src/kernel/loops/
+      secret-scan.ts; G-LOOP-27 output unchanged), the push scan (#git-verbs,
+      push-scan.ts) and the dimension write validator (secretKindsIn: the kinds that
+      match, never the matched text). dim-shape.mjs of the dimension mod carries a
+      copy (gnomon/scripts/build-dimension-mod.mjs).
       Not an input of the client API descriptor, so a new rule never moves
       clientApiId. Pure, no DOM, no node:*.
     path: src/secret-rules.ts
@@ -1085,6 +1090,17 @@ components:
     tags: [gnomon, contracts, taint, paradigm-8]
     tests:
       - test/taint-consequence.test.ts
+  contract-rewind-note:
+    description: >-
+      The since list after a rewind (#session-rewind): REWIND_SINCE_SHOWN, how many files (3),
+      commits (3) and commands (2) are shown, and paradigmCounts, the words Paradigm writes are
+      counted in. The kernel's note to Claude and the GUI's since note both read them, so
+      Claude is sent no item the page does not show. Not a clientApiId input.
+    path: src/rewind-note.ts
+    type: module
+    tags: [gnomon, contracts, taint, rewind]
+    tests:
+      - ../gnomon/test/rewind-session.test.ts
   contract-repo-room:
     description: >-
       8.3:linked-sessions (spec §3.10, TD-2026-12-15-790): the shared shapes of #repo-room,

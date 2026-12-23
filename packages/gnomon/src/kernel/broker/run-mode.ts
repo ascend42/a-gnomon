@@ -43,12 +43,12 @@
  * kernel restarts, and `gnomon replay` sees the same chain.
  *
  * CEILING: the effective mode is the stricter of the chosen mode and the
- * repo's strictness ceiling (L0/L1 auto-edits, L2 ask, L3 manual); a request
+ * repo's strictness ceiling (L0 auto-work, L1 auto-edits, L2 ask, L3 manual); a request
  * looser than the ceiling is refused FORBIDDEN gate `strictness`, reason
  * `strictness-mode`. The level comes from the `level` seam: the daemon wires
  * #strictness-levels (strictness.ts, M2.11-lite, folded from kernel-signed
  * approval.strictness.* rows, default L0). With no seam the ceiling permits
- * all three modes (status says `strictness: {built: false}`).
+ * every mode but auto-work (status says `strictness: {built: false}`).
  *
  * CHANGING: `request.mode.set{repo, hsid, to}` from a human on a first-party
  * connection (the GUI launch-token session, or this home's human device —
@@ -56,16 +56,22 @@
  *   - tightening (a stricter mode): `approval.mode.set{scope, from, to, by,
  *     presence:'none'}` at once — no presence, effective on the next
  *     permission request (the book is updated in-process). Tightening a REPO
- *     is the emergency brake (Aegis M1): every live session of it whose own
- *     mode is looser gets its own `approval.mode.set` down to the repo's new
- *     mode, and a pending card loosening it is withdrawn;
+ *     is the emergency brake (Aegis M1, T-2026-12-23-003): once its row is
+ *     written NO session of the repo is looser, live or not (`view`: an own
+ *     mode looser than the repo's counts only from an `approval.mode.set` row
+ *     whose log number is higher than the repo's last tightening's, never
+ *     from session.open). Every pending card loosening the repo or a session
+ *     of it is withdrawn, its loops are braked, and each live session whose
+ *     own mode was looser gets an `approval.mode.set` row: a record, not the
+ *     mechanism. A step that fails stops none of the others;
  *   - loosening: a `strictness` card (allow | deny; allow is fresh presence
  *     in classes.ts, so never a cached unlock and never `always`; it is never
  *     voice because gnomon-contracts' VOICE_ALLOWLIST — the authoritative
  *     hand-only list, spec §14.7, TD-2026-10-19-194 — names no approving row
  *     for `strictness`) whose first line names the scope and the step; on allow
- *     its effect re-checks the ceiling and writes `approval.mode.set{…,
- *     presence:'fresh'}`. One pending loosening card per scope: the same
+ *     its effect runs in the same queue as the changes, re-checks the ceiling,
+ *     refuses a card raised before the scope's last tightening or whose `from`
+ *     no longer holds, and writes `approval.mode.set{…, presence:'fresh'}`. One pending loosening card per scope: the same
  *     request gets the same card, a different one is refused until it is
  *     decided. Expiry (LOOSEN_TIMEOUT_MS) is deny: the mode stays.
  */
@@ -75,7 +81,7 @@ import * as path from 'node:path';
 import { failSafeRunMode, HSID_PATTERN, RUN_MODES, type AutoWorkOffReason, type CardV1, type RunMode, type StrictnessLevel } from '@a-company/gnomon-contracts';
 import type { KernelLog } from '../log/index.js';
 import type { RuleRow, RuleSource } from '../supervisor/rules.js';
-import { fail, type ApprovalBroker } from './broker.js';
+import { fail, type ApprovalBroker, type CardEffect } from './broker.js';
 import { agentText, cardLine, isCleanCardText, nameFlags } from './card-text.js';
 
 /** Stricter first: a lower rank takes more away from the agents. */
@@ -137,6 +143,21 @@ export function manualHolds(tool: string): boolean {
   return WRITE_EXEC_TOOLS.has(tool) || tool === 'WebFetch' || tool.startsWith('mcp__');
 }
 
+/** What an automatic pass was judged under; `edits`: the strictness ceiling allows auto-edits. */
+export interface PassMode {
+  mode: RunMode;
+  edits: boolean;
+}
+/**
+ * T-2026-12-23-003 (part 4): does a pass judged under `was` still hold now? Read again after its approval.auto row, with
+ * nothing awaited between that read and the send or the spawn. 'deny': manual, with no approved plan; 'card': stricter.
+ */
+export type StillAllowed = 'ok' | 'card' | 'deny';
+export function passStillAllowed(tool: string, was: PassMode, now: PassMode & { planApproved: boolean }): StillAllowed {
+  if (now.mode === 'manual' && manualHolds(tool) && !now.planApproved) return 'deny';
+  return MODE_RANK[now.mode] < MODE_RANK[was.mode] || (was.edits && !now.edits) ? 'card' : 'ok';
+}
+
 const realOr = (p: string): string | null => {
   try {
     return fs.realpathSync.native(p);
@@ -174,6 +195,18 @@ export interface KernelTrustLike {
   isKernelKey: (keyId: string, seq?: number) => boolean;
 }
 
+/** One scope's newest mode row, and the log number of its newest tightening (0: none). */
+interface ModeEntry {
+  mode: RunMode;
+  seq: number;
+  tightenedAt: number;
+}
+/** The newer row's mode with the newer tightening of the two: the same result in whatever order rows arrive. */
+function newer<T extends ModeEntry>(held: T | undefined, row: T): T {
+  if (!held) return row;
+  return { ...(row.seq >= held.seq ? row : held), tightenedAt: Math.max(row.tightenedAt, held.tightenedAt) };
+}
+
 /**
  * The run modes, DERIVED from kernel-signed rows (never stored elsewhere). A row from any other principal or key is
  * ignored. An unknown `to` from a newer kernel folds as `manual` (contracts failSafeRunMode: never a looser value).
@@ -181,8 +214,11 @@ export interface KernelTrustLike {
  */
 export class RunModeBook {
   readonly #trust: KernelTrustLike;
-  readonly #repos = new Map<string, RunMode>();
-  readonly #sessions = new Map<string, RunMode>();
+  readonly #repos = new Map<string, ModeEntry>();
+  /** `set`: from an approval.mode.set row; false: from session.open{runMode}, which never counts as looser than the repo */
+  readonly #sessions = new Map<string, ModeEntry & { set: boolean }>();
+  /** the highest log number seen, folded or applied (a writer that gives no number is after it) */
+  #top = 0;
   lastSeq = 0;
 
   constructor(trust: KernelTrustLike) {
@@ -197,31 +233,64 @@ export class RunModeBook {
     if (r.kind === 'approval.mode.set') {
       const scope = obj(p.scope);
       if (!scope || !('to' in p)) return;
-      this.apply({ repo: typeof scope.repo === 'string' ? scope.repo : null, hsid: typeof scope.hsid === 'string' ? scope.hsid : null }, failSafeRunMode(p.to));
+      this.apply({ repo: typeof scope.repo === 'string' ? scope.repo : null, hsid: typeof scope.hsid === 'string' ? scope.hsid : null }, failSafeRunMode(p.to), { from: p.from, ...(typeof r.seq === 'number' ? { seq: r.seq } : {}) });
     } else if (r.kind === 'session.open') {
-      if (typeof p.hsid === 'string' && 'runMode' in p && p.runMode !== null && p.runMode !== undefined) this.apply({ repo: null, hsid: p.hsid }, failSafeRunMode(p.runMode));
+      if (typeof p.hsid === 'string' && 'runMode' in p && p.runMode !== null && p.runMode !== undefined) this.#session(p.hsid, failSafeRunMode(p.runMode), this.#seq(r.seq), false, false);
     }
   }
 
-  /** Apply a change now (the writer calls this right after its row is written; the fold reaches the same state). */
-  apply(scope: { repo: string | null; hsid: string | null }, to: RunMode): void {
-    if (scope.hsid) {
-      this.#sessions.delete(scope.hsid);
-      this.#sessions.set(scope.hsid, to);
-      while (this.#sessions.size > MAX_TRACKED_SESSIONS) this.#sessions.delete(this.#sessions.keys().next().value!);
-    } else if (scope.repo) this.#repos.set(scope.repo, to);
+  /**
+   * Apply an approval.mode.set row (the writer calls this right after its row is written; the fold reaches the same
+   * state). `seq` is the row's log number: a row older than the one held changes no mode, whatever order they come in.
+   */
+  apply(scope: { repo: string | null; hsid: string | null }, to: RunMode, row: { seq?: number | undefined; from?: unknown } = {}): void {
+    const seq = this.#seq(row.seq);
+    // a `from` this kernel does not know counts as looser: the row is a tightening (fail safe)
+    const tightening = !isRunMode(row.from) || MODE_RANK[to] < MODE_RANK[row.from];
+    if (scope.hsid) this.#session(scope.hsid, to, seq, true, tightening);
+    else if (scope.repo) this.#repos.set(scope.repo, newer(this.#repos.get(scope.repo), { mode: to, seq, tightenedAt: tightening ? seq : 0 }));
+  }
+
+  #session(hsid: string, mode: RunMode, seq: number, set: boolean, tightening: boolean): void {
+    const next = newer(this.#sessions.get(hsid), { mode, seq, tightenedAt: tightening ? seq : 0, set });
+    this.#sessions.delete(hsid);
+    this.#sessions.set(hsid, next);
+    while (this.#sessions.size > MAX_TRACKED_SESSIONS) this.#sessions.delete(this.#sessions.keys().next().value!);
+  }
+
+  #seq(seq: number | undefined): number {
+    const n = typeof seq === 'number' ? seq : Math.max(this.#top, this.lastSeq) + 1;
+    if (n > this.#top) this.#top = n;
+    return n;
   }
 
   repoMode(repoKey: string): RunMode | null {
-    return this.#repos.get(repoKey) ?? null;
+    return this.#repos.get(repoKey)?.mode ?? null;
   }
 
+  /** The mode a session's newest row names, whether or not it counts now (ownMode). */
   sessionMode(hsid: string): RunMode | null {
-    return this.#sessions.get(hsid) ?? null;
+    return this.#sessions.get(hsid)?.mode ?? null;
+  }
+
+  /**
+   * T-2026-12-23-003: the session's own mode if it counts against `repoMode`, its repo's mode now. A stricter (or equal)
+   * one always does; a looser one only when an approval.mode.set row set it AFTER the repo's last tightening.
+   */
+  ownMode(hsid: string, repoKey: string, repoMode: RunMode): RunMode | null {
+    const own = this.#sessions.get(hsid);
+    if (!own) return null;
+    if (MODE_RANK[own.mode] <= MODE_RANK[repoMode]) return own.mode;
+    return own.set && own.seq > (this.#repos.get(repoKey)?.tightenedAt ?? 0) ? own.mode : null;
+  }
+
+  /** The log number of the last tightening of the repo or (with `hsid`) of that session; 0: none. */
+  tightenedAt(repoKey: string, hsid: string | null = null): number {
+    return Math.max(this.#repos.get(repoKey)?.tightenedAt ?? 0, hsid ? (this.#sessions.get(hsid)?.tightenedAt ?? 0) : 0);
   }
 
   repos(): Array<{ repo: string; mode: RunMode }> {
-    return [...this.#repos.entries()].map(([repo, mode]) => ({ repo, mode }));
+    return [...this.#repos.entries()].map(([repo, e]) => ({ repo, mode: e.mode }));
   }
 
   advanceTo(seq: number): void {
@@ -243,7 +312,7 @@ export function modeSourceOf(log: Pick<KernelLog, 'releasedHead' | 'read'>): Rul
 
 /** What the supervisor and status read for one session. */
 export interface RunModeView {
-  /** the mode set for the session, else its repo's, else the default */
+  /** the mode set for the session when it counts (RunModeBook.ownMode), else its repo's, else the default */
   chosen: RunMode;
   source: 'session' | 'repo' | 'config' | 'default';
   /** the repo's mode (or the default) — what the session falls back to */
@@ -312,6 +381,13 @@ export interface RunModeDeps {
   onRepoTighten?: (repo: string, to: RunMode) => Promise<unknown> | unknown;
 }
 
+/** A loosening card whose scope was tightened or moved after it was raised: refused, and the card expires. */
+export class StaleLoosening extends Error {
+  constructor(readonly refusal: Error) {
+    super(refusal.message);
+  }
+}
+
 export type ModeSetResult =
   | { changed: false; scope: { repo: string; hsid: string | null }; mode: RunMode; effective: RunMode }
   | { changed: true; applied: true; scope: { repo: string; hsid: string | null }; from: RunMode; to: RunMode; effective: RunMode; presence: 'none' }
@@ -378,7 +454,7 @@ export class RunModeControl {
     const book = this.#d.book();
     const rm = this.#repoMode(repoKey, this.#d.sessions.scope(hsid)?.cwd ?? null);
     const repoMode = rm.mode;
-    const own = book.sessionMode(hsid);
+    const own = book.ownMode(hsid, repoKey, repoMode);
     const level = this.#level(repoKey);
     const ceiling = ceilingOf(level);
     const chosen = own ?? repoMode;
@@ -464,9 +540,14 @@ export class RunModeControl {
 
   /** request.mode.set{repo?, hsid?, to} from a human on a first-party connection. */
   request(asker: ModeAsker, payload: unknown): Promise<ModeSetResult> {
-    const run = this.#queue.then(() => this.#request(asker, payload));
-    this.#queue = run.catch(() => undefined);
-    return run;
+    return this.#queued(() => this.#request(asker, payload));
+  }
+
+  /** One change at a time: requests and the effects of loosening cards. Nothing run here waits for a card's decision. */
+  #queued<T>(run: () => Promise<T>): Promise<T> {
+    const p = this.#queue.then(run);
+    this.#queue = p.catch(() => undefined);
+    return p;
   }
 
   async #request(asker: ModeAsker, payload: unknown): Promise<ModeSetResult> {
@@ -494,7 +575,9 @@ export class RunModeControl {
 
     const level = this.#level(repo);
     const ceiling = ceilingOf(level);
-    const from = hsid ? this.view(hsid, repo).chosen : this.#repoMode(repo, typeof p.repo === 'string' && path.isAbsolute(p.repo) ? p.repo : null).mode;
+    /** the folder a repo was named by (its root-signed default needs one); the card's effect reads with the same one */
+    const named = typeof p.repo === 'string' && path.isAbsolute(p.repo) ? p.repo : null;
+    const from = hsid ? this.view(hsid, repo).chosen : this.#repoMode(repo, named).mode;
     const scope = { repo, hsid };
     if (MODE_RANK[to] > MODE_RANK[ceiling]) throw this.#overCeiling(to, ceiling, level);
     if (MODE_RANK[to] >= MODE_RANK['auto-edits']) {
@@ -525,38 +608,65 @@ export class RunModeControl {
     await this.#d.logRequest({ repo, hsid, to }, { connId: asker.connId, ...(hsid ? { session: hsid } : {}) });
     if (tighten) {
       // tightening: one gesture, no presence (D86/D87)
-      await this.#d.broker.modeSet({ scope, from, to, by: { principal: asker.principal, connId: asker.connId, via: asker.credential === 'gui' ? 'gui' : 'cli' }, presence: 'none' }, { connId: asker.connId, ...(hsid ? { session: hsid } : {}) });
-      this.#d.book().apply(scope, to);
-      // Aegis M1: the emergency brake reaches every live session of the repo — one whose OWN mode is looser than the
-      // repo's new mode is brought down to it (its own approval.mode.set, presence none); a stricter own mode stays
-      if (!hsid) await this.#pullDown(asker, repo, to);
+      const seq = await this.#d.broker.modeSet({ scope, from, to, by: { principal: asker.principal, connId: asker.connId, via: asker.credential === 'gui' ? 'gui' : 'cli' }, presence: 'none' }, { connId: asker.connId, ...(hsid ? { session: hsid } : {}) });
+      // from here the change holds for every session of the scope (view); what follows runs in full, whatever fails
+      try {
+        this.#d.book().apply(scope, to, { seq: seq ?? undefined, from });
+      } catch {
+        /* the row is in the log: the next read folds it */
+      }
       this.#changed();
       if (!hsid) await Promise.resolve().then(() => this.#d.onRepoTighten?.(repo, to)).catch(() => undefined);
+      await this.#withdraw(hsid ? (k) => k === key : (k) => k.startsWith(`${repo}|`));
+      if (!hsid) await this.#recordPullDown(asker, repo, to);
       return { changed: true, applied: true, scope, from, to, effective: stricterMode(to, ceiling), presence: 'none' };
     }
     // loosening: one gesture plus fresh presence, through a strictness card
     // Mika M6: the folder the card names (a session's cwd; a repo named by its path; else a live session's of that repo)
     const folder = hsid ? (this.#d.sessions.scope(hsid)?.cwd ?? null) : typeof p.repo === 'string' && path.isAbsolute(p.repo) ? p.repo : (this.#d.sessions.live().find((x) => x.repoKey === repo)?.cwd ?? null);
-    const card = await this.#raiseLoosen(asker, scope, from, to, folder);
+    const card = await this.#raiseLoosen(asker, scope, from, to, folder, named);
     this.#pending.set(key, { cardId: card.cardId, to });
     return { changed: false, pending: true, cardId: card.cardId, scope, from, to };
   }
 
-  async #pullDown(asker: ModeAsker, repo: string, to: RunMode): Promise<void> {
-    const book = this.#d.book();
-    for (const sc of this.#d.sessions.live()) {
+  /** Withdraw the pending loosening cards `pick` names. One being decided is refused by its own effect and then expires. */
+  async #withdraw(pick: (key: string) => boolean): Promise<void> {
+    for (const [k, still] of [...this.#pending]) {
+      if (!pick(k)) continue;
+      this.#pending.delete(k);
+      await this.#expire(still.cardId, 'mode-tightened');
+    }
+  }
+
+  async #expire(cardId: string, why: string): Promise<void> {
+    try {
+      await this.#d.broker.expire?.(cardId, why);
+    } catch {
+      /* the card's effect refuses it (#loosen) */
+    }
+  }
+
+  /**
+   * Aegis M1: each live session whose own mode was looser than the repo's new one gets its own approval.mode.set row.
+   * A record for the reader of the log: `view` already gives the session the repo's mode.
+   */
+  async #recordPullDown(asker: ModeAsker, repo: string, to: RunMode): Promise<void> {
+    let live: ModeSessionScope[] = [];
+    try {
+      live = this.#d.sessions.live();
+    } catch {
+      /* no list, no records: the change holds without them */
+    }
+    for (const sc of live) {
       if (sc.repoKey !== repo) continue;
-      const own = book.sessionMode(sc.hsid);
-      if (own === null || MODE_RANK[own] <= MODE_RANK[to]) continue;
-      const scope = { repo, hsid: sc.hsid };
-      await this.#d.broker.modeSet({ scope, from: own, to, by: { principal: asker.principal!, connId: asker.connId, via: asker.credential === 'gui' ? 'gui' : 'cli' }, presence: 'none' }, { connId: asker.connId, session: sc.hsid });
-      book.apply(scope, to);
-      // a pending card loosening this session would re-loosen it past the brake: it is withdrawn
-      const k = `${repo}|${sc.hsid}`;
-      const still = this.#pending.get(k);
-      if (still) {
-        this.#pending.delete(k);
-        await this.#d.broker.expire?.(still.cardId, 'mode-tightened').catch(() => false);
+      try {
+        const own = this.#d.book().sessionMode(sc.hsid);
+        if (own === null || MODE_RANK[own] <= MODE_RANK[to]) continue;
+        const scope = { repo, hsid: sc.hsid };
+        const seq = await this.#d.broker.modeSet({ scope, from: own, to, by: { principal: asker.principal!, connId: asker.connId, via: asker.credential === 'gui' ? 'gui' : 'cli' }, presence: 'none' }, { connId: asker.connId, session: sc.hsid });
+        this.#d.book().apply(scope, to, { seq: seq ?? undefined, from: own });
+      } catch {
+        /* this session's record is missing; the others are still written */
       }
     }
   }
@@ -566,16 +676,18 @@ export class RunModeControl {
     return this.request(asker, { hsid, to });
   }
 
-  async #raiseLoosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode, folder: string | null = null): Promise<CardV1> {
+  async #raiseLoosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode, folder: string | null = null, named: string | null = null): Promise<CardV1> {
     const sc = scope.hsid ? this.#d.sessions.scope(scope.hsid) : null;
     const [title, ...folderFence] = scope.hsid && sc ? cardLine`Loosen run mode: session ${SHORT(scope.hsid)} (${agentText('folder', sc.cwd)}) ${from} → ${to}` : [`Loosen run mode: ${scope.hsid ? `session ${SHORT(scope.hsid)}` : `repo ${SHORT(scope.repo)}`} ${from} → ${to}`];
+    const raisedAt = this.#d.book().tightenedAt(scope.repo, scope.hsid);
+    let cardId: string | null = null;
     const what =
       to === 'auto-work'
         ? AUTO_WORK_LOOSEN_LINE
         : to === 'auto-edits'
         ? 'auto-edits: Edit / Write / MultiEdit / NotebookEdit inside the session\'s own folder pass with no card (each logged approval.auto); Bash, network, edits outside it and gate-class paths (.claude, CLAUDE*.md, .git, package.json, …) still ask'
         : `ask: write and exec tools raise a permission card each time${this.#editRuleOf(scope.repo) ? ' (edits allowed by rule: an "edits in this repo" Always rule stands; revoke it in Rules)' : ''}`;
-    return this.#d.broker.raise({
+    const card = await this.#d.broker.raise({
       kind: 'strictness',
       requestedBy: asker.principal!,
       ...(scope.hsid ? { hsid: scope.hsid } : {}),
@@ -589,18 +701,33 @@ export class RunModeControl {
       timeoutMs: this.#d.timeoutMs ?? LOOSEN_TIMEOUT_MS,
       effect: async (decision, ctx) => {
         if (decision !== 'allow') return;
-        const level = this.#level(scope.repo);
-        const ceiling = ceilingOf(level);
-        if (MODE_RANK[to] > MODE_RANK[ceiling]) throw this.#overCeiling(to, ceiling, level); // the level rose while the card waited
-        const cur = scope.hsid ? this.view(scope.hsid, scope.repo).chosen : this.#repoMode(scope.repo, null).mode;
-        // Aegis L1 (TD-2026-10-20-086 F6): record the presence that really carried the allow (a standing grant's id, else fresh)
-        // S4 (TD-2026-11-29-496 (2)): or a click (Touch ID off, the founder kept run-mode loosening on the click list)
-        const presence = typeof ctx.presence === 'string' && ctx.presence.startsWith('standing:') ? (ctx.presence as `standing:${string}`) : ctx.presence === 'click' ? 'click' : 'fresh';
-        await this.#d.broker.modeSet({ scope, from: cur, to, by: { principal: asker.principal!, connId: ctx.connId }, presence }, { connId: ctx.connId, ...(scope.hsid ? { session: scope.hsid } : {}) });
-        this.#d.book().apply(scope, to);
-        this.#changed();
+        try {
+          await this.#queued(() => this.#loosen(asker, scope, from, to, raisedAt, named, ctx));
+        } catch (err) {
+          // only a stale card is closed here; any other failure (the ceiling, the row not written) leaves it to be decided again
+          if (cardId && err instanceof StaleLoosening) await this.#expire(cardId, 'mode-moved');
+          throw err instanceof StaleLoosening ? err.refusal : err;
+        }
       },
     });
+    cardId = card.cardId;
+    return card;
+  }
+
+  /** An allowed loosening card's effect, in the queue: refused when the scope was tightened after the card, or moved. */
+  async #loosen(asker: ModeAsker, scope: { repo: string; hsid: string | null }, from: RunMode, to: RunMode, raisedAt: number, named: string | null, ctx: Parameters<CardEffect>[1]): Promise<void> {
+    const level = this.#level(scope.repo);
+    const ceiling = ceilingOf(level);
+    if (MODE_RANK[to] > MODE_RANK[ceiling]) throw this.#overCeiling(to, ceiling, level); // the level rose while the card waited
+    const cur = scope.hsid ? this.view(scope.hsid, scope.repo).chosen : this.#repoMode(scope.repo, named).mode;
+    if (this.#d.book().tightenedAt(scope.repo, scope.hsid) > raisedAt) throw new StaleLoosening(fail('BAD_REQUEST', 'bad-params', `the run mode was tightened after this card was raised (now ${cur}); ask again`, { from, to, now: cur }));
+    if (cur !== from) throw new StaleLoosening(fail('BAD_REQUEST', 'bad-params', `the run mode moved to ${cur} while the card waited; ask again`, { from, to, now: cur }));
+    // Aegis L1 (TD-2026-10-20-086 F6): record the presence that really carried the allow (a standing grant's id, else fresh)
+    // S4 (TD-2026-11-29-496 (2)): or a click (Touch ID off, the founder kept run-mode loosening on the click list)
+    const presence = typeof ctx.presence === 'string' && ctx.presence.startsWith('standing:') ? (ctx.presence as `standing:${string}`) : ctx.presence === 'click' ? 'click' : 'fresh';
+    const seq = await this.#d.broker.modeSet({ scope, from, to, by: { principal: asker.principal!, connId: ctx.connId }, presence }, { connId: ctx.connId, ...(scope.hsid ? { session: scope.hsid } : {}) });
+    this.#d.book().apply(scope, to, { seq: seq ?? undefined, from });
+    this.#changed();
   }
 
   /** status.runModes (human class): the default, whether strictness is built, every set repo and every live session. */

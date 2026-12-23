@@ -44,6 +44,7 @@ export interface CheckpointReview {
 
 const PREVIEW_REST_MS = 400;
 const POLL_MS = 2000;
+const MSGS_MORE = { more: '↓ more below: scroll your messages', end: 'end of your messages' } as const;
 type Refusal = { code?: string; message?: string; data?: unknown };
 
 export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
@@ -146,6 +147,16 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
     return [markedEl(m, '', true), '\n'];
   }
 
+  /** the line under the messages: they scroll, or their end is in view (hidden when they all fit) */
+  function markMsgs(): void {
+    const b = wrap.querySelector<HTMLElement>('.ck-msgs-box');
+    const cue = b?.nextElementSibling;
+    if (!b || !cue) return;
+    const over = b.scrollHeight > b.clientHeight + 1;
+    cue.classList.toggle('is-off', !over);
+    cue.textContent = over && b.scrollTop + b.clientHeight >= b.scrollHeight - 2 ? MSGS_MORE.end : MSGS_MORE.more;
+  }
+
   function paint(refocus: boolean): void {
     if (!cur) return;
     const m = cur.m;
@@ -168,10 +179,11 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
         m.flagged ? ' ' : null, m.flagged ? h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'next', 'aria-label': `Next flagged passage, ${Math.min(cur.flagAt + 2, m.flagged)} of ${m.flagged}` }, REVIEW.next) : null,
         m.flagged ? ' ' : null, m.flagged ? h(doc, 'button', { class: 'key quiet', type: 'button', 'data-ck': 'prev', 'aria-label': `Previous flagged passage, ${Math.max(cur.flagAt, 1)} of ${m.flagged}` }, REVIEW.prev) : null),
       section('messages', [
-        h(doc, 'dl', { class: 'ck-msgs' }, ...m.messages.flatMap((x) => {
+        h(doc, 'div', { class: 'ck-msgs-box', tabindex: '0', role: 'group', 'aria-label': 'your messages' }, h(doc, 'dl', { class: 'ck-msgs' }, ...m.messages.flatMap((x) => {
           const w = messageWho(x);
           return [h(doc, 'dt', null, w.time), h(doc, 'dd', null, h(doc, 'span', { class: 'q' }, `${w.who} `), x.text)];
-        })),
+        }))),
+        h(doc, 'p', { class: 'meta card-more is-off', 'aria-hidden': 'true' }, MSGS_MORE.more),
         m.dropped ? h(doc, 'p', { class: 'meta' }, REVIEW.dropped(m.dropped)) : null,
       ]),
       section('files', [
@@ -210,7 +222,14 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
         h(doc, 'div', { class: 'lt-presence' }, f.presence),
         h(doc, 'div', { class: 'lt-presence' }, REVIEW.stops)),
     );
+    // the card is rebuilt on every edit: the long texts stay where the human had scrolled them
+    const tops = ['.ck-msgs-box', '.ck-preview'].map((q) => [q, wrap.querySelector<HTMLElement>(q)?.scrollTop ?? 0] as const);
     wrap.replaceChildren(card as unknown as Node);
+    for (const [q, top] of tops) {
+      const el = top > 0 ? wrap.querySelector<HTMLElement>(q) : null;
+      if (el) el.scrollTop = top;
+    }
+    markMsgs();
     if (refocus) (wrap.querySelector('.ck-note') as HTMLElement | null ?? wrap.querySelector<HTMLElement>('[data-ck="back"]'))?.focus({ preventScroll: true });
     else if (focusSel && 'note' in focusSel) {
       const ta = wrap.querySelector<HTMLTextAreaElement>(`[data-note="${focusSel.note}"]`);
@@ -372,6 +391,7 @@ export function mountCheckpointReview(d: ReviewDeps): CheckpointReview {
   });
   wrap.addEventListener('scroll', (e) => {
     const ta = e.target as HTMLElement;
+    if (ta.classList?.contains('ck-msgs-box')) markMsgs();
     if (ta.dataset?.note) {
       const mirror = ta.parentElement?.querySelector<HTMLElement>('.ck-mirror');
       if (mirror) mirror.scrollTop = ta.scrollTop;

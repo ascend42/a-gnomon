@@ -66,6 +66,10 @@ interface RigOpts {
   rules?: { match(repoKey: string, tool: string, bindHash: string): { ruleId: string } | null };
   /** the broker's approval.auto write fails */
   autoFails?: boolean;
+  /** runs while the broker's approval.auto row is written */
+  onAuto?: () => void;
+  /** what the target does before it runs the call (a server that starts) */
+  onTarget?: () => void;
 }
 
 function rig(o: RigOpts = {}) {
@@ -83,6 +87,7 @@ function rig(o: RigOpts = {}) {
   };
   const log = async (kind: string, payload: Record<string, unknown>): Promise<void> => {
     if (kind === 'approval.auto' && o.autoFails) throw new Error('disk full');
+    if (kind === 'approval.auto') o.onAuto?.();
     rows.push({ kind, payload });
   };
   const broker = new ApprovalBroker({ kernel: SoftwareEd25519Signer.generate('kernel'), kernelPrincipal: KERNEL, log, approvals: approvalsKeyFrom(ring, (p) => (p === HUMAN ? keyId : undefined)), presence, clock: () => T0, mono: () => T0, guiSessions: () => 1 });
@@ -100,6 +105,8 @@ function rig(o: RigOpts = {}) {
     ownsGate: false,
     list: async () => [],
     call: async (name, args, c) => {
+      o.onTarget?.();
+      if (c.still && !c.still()) return { text: 'held', isError: true, why: 'manual' };
       calls.push({ name, args, trustedRead: c.trustedRead === true });
       if (release === null) return { text: 'ok', isError: false };
       await new Promise<void>((r) => (release = r));
@@ -264,6 +271,36 @@ describe('G-LCL-22 falsifiers', () => {
     // and the RuleBook itself never matches without prefixRules
     const bindHash = r.book().get(card.cardId)!.bindHash!;
     expect(r.book().match(REPO, 'mcp:srv/write', bindHash, undefined, { prefixRules: false, roots: ['/r'], bindHash })).toBeNull();
+  });
+
+  it('T-2026-12-23-003: manual mode set while the approval.auto row is written: the ruled call is refused and never runs', async () => {
+    let manual = false;
+    let arm = false;
+    const r = rig({ manual: () => manual, onAuto: () => void (manual = arm) });
+    await r.learnBy();
+    expect((await r.call('write')).isError).toBe(false); // the control: the rule passes it
+    const ran = r.calls.length;
+    arm = true;
+    const out = await r.call('write');
+    expect(out).toMatchObject({ decision: 'refused', isError: true });
+    expect(JSON.stringify(out)).toContain('manual mode');
+    expect(r.calls).toHaveLength(ran);
+  });
+
+  it('T-2026-12-23-003: manual set while the ruled call\'s server starts: the target\'s last look refuses it; a carded call has no such look', async () => {
+    let manual = false;
+    let arm = false;
+    const r = rig({ manual: () => manual, onTarget: () => void (manual = arm) });
+    arm = true;
+    const { out } = await r.learnBy(); // the human allowed this one on its card
+    expect(out.isError).toBe(false);
+    manual = arm = false;
+    const ran = r.calls.length;
+    expect((await r.call('write')).isError).toBe(false);
+    arm = true;
+    const held = await r.call('write');
+    expect(held).toMatchObject({ decision: 'refused', isError: true });
+    expect(r.calls).toHaveLength(ran + 1);
   });
 
   it('a loop session: no rule ever matches', async () => {

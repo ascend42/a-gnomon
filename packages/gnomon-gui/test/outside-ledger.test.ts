@@ -255,6 +255,9 @@ describe('§7a after a rewind (C7 rewind.since)', () => {
     const flagged = sinceNoteOf({ ...row, payload: { ...row.payload, note: { ...row.payload.note, commands: [{ text: { text: 'curl https://x.io', spans: [{ start: 5, end: 17, why: 'link or URL' }], stripped: [] } }, { text: { text: 'npm test', spans: [], stripped: [] } }] } } })!;
     expect(flagged.lines.find((l) => l.label === 'commands')!.parts).toEqual([{ text: 'curl https://x.io', why: 'link or URL' }, { text: ' · npm test' }]);
     expect(n.flagged).toBe(2);
+    // every Paradigm write Claude is told of is counted, a create with no id too (its family says what it is)
+    const par = (paradigm: unknown[]) => sinceNoteOf({ ...row, payload: { ...row.payload, note: { ...row.payload.note, paradigm, paradigmMore: 2 } } })!.lines.find((l) => l.label === 'Paradigm')?.value;
+    expect(par([{ op: 'lore', id: null }, { op: 'lore', id: { text: 'L-1', spans: [], stripped: [] } }, { op: 'task', id: null }, { op: 'decision', id: null }, { op: 'Paradigm', id: null }, { op: 'constructor', id: null }])).toBe('2 lore entries · 1 task · 1 decision · 2 Paradigm entries and 2 more');
     expect(sinceNoteOf({ ...row, principal: 'p:abcd1234/evil' })).toBeNull();
     const rows = [{ kind: 'turn.event', payload: { uuid: 'u1' } }, { kind: 'session.intake', payload: {} }, { kind: 'turn.event', payload: { uuid: 'u2' } }, { kind: 'turn.event', payload: { uuid: 'u3' } }];
     expect(earlierRows(rows, 'u2').map((r) => (r.payload as { uuid?: string }).uuid)).toEqual(['u1', 'u2']);

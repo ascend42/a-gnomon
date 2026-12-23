@@ -36,7 +36,7 @@ import { LifecycleRefusal } from '../lifecycle/refusal.js';
 import { childNodePath } from '../lifecycle/sea.js';
 import { PERSISTENCE_PATHS, SESSION_CACHE_ENV, type PolicyPath } from '../manifest/policy.js';
 import { EXEC_OUTPUT_CAP, redactOutput, type Exec, type ExecResult } from '../git/verb-exec.js';
-import { WORK_CHECK_EXEC_DENY, WORK_CHECK_FIXED_METADATA, WORK_CHECK_FIXED_READ_LITERALS, WORK_CHECK_FIXED_READ_SUBPATHS, WORK_CHECK_FIXED_WRITE_LITERALS, WORK_CHECK_PROFILE_VERSION, WORK_CHECK_SYSTEM_EXEC, workCheckProfileSbpl, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
+import { WORK_CHECK_EXEC_DENY, WORK_CHECK_FIXED_METADATA, WORK_CHECK_FIXED_READ_LITERALS, WORK_CHECK_FIXED_READ_SUBPATHS, WORK_CHECK_FIXED_WRITE_LITERALS, WORK_CHECK_PROFILE_VERSION, WORK_CHECK_SYSTEM_EXEC, workCheckProfileSbpl, workCheckProgramDirs, WorkCheckSbplError } from '../../platform/darwin/work-check-sbpl.js';
 import type { MacosProbe, SipProbe } from '../../platform/darwin/macos.js';
 import { selectWorkCheckDeveloperDir, WORK_CHECK_XCODE_SELECT_LINK, type DeveloperDirSeams } from '../../platform/darwin/work-check-linker.js';
 import { clearViteTemp } from '../../platform/darwin/work-check-vite-temp.js';
@@ -141,6 +141,43 @@ export interface WorkCheckLaunchInput {
   execVia?: string;
 }
 
+/** The PATH of a run none of whose PATH folders could be kept: never an empty PATH, which can mean the cwd (the repo). */
+export const WORK_CHECK_PATH_FALLBACK: readonly string[] = Object.freeze(['/usr/bin', '/bin']);
+
+export interface WorkCheckPath {
+  /** the kept folders by realpath, in PATH order, once each (the fallback when none was kept) */
+  dirs: string[];
+  /** the entries left out, as they were written, once each */
+  leftOut: string[];
+  /** nothing was kept: `dirs` is WORK_CHECK_PATH_FALLBACK */
+  fallback: boolean;
+}
+
+/**
+ * T-2026-12-09-001: the run's PATH holds only folders the profile lets it run system and toolchain programs from
+ * (`programDirs`: workCheckProgramDirs, the profile's own list). In any other folder the sandbox can answer EPERM where
+ * a program search expects ENOENT (the folder is reached through a link the profile cannot read, or it holds the
+ * program), and Node's own search stops there: npm then exits 255 with no script run. An entry is judged and passed by
+ * its realpath; one that is relative, does not resolve, holds `:`, or lies in a `never` dir (the roots, the Gnomon home,
+ * the private dir, the checks' cache, the last-denied paths) is left out.
+ */
+export function workCheckPath(pathValue: string | undefined, programDirs: readonly string[], never: readonly string[]): WorkCheckPath {
+  const dirs = new Set<string>();
+  const leftOut = new Set<string>();
+  for (const d of (pathValue ?? '').split(path.delimiter)) {
+    if (!d) continue;
+    let r: string | null = null;
+    try {
+      r = path.isAbsolute(d) ? realpathSync.native(d) : null;
+    } catch {
+      r = null;
+    }
+    if (r !== null && !r.includes(path.delimiter) && programDirs.some((p) => within(r, p)) && !never.some((n) => within(r, n))) dirs.add(r);
+    else leftOut.add(d);
+  }
+  return { dirs: dirs.size ? [...dirs] : [...WORK_CHECK_PATH_FALLBACK], leftOut: [...leftOut], fallback: dirs.size === 0 };
+}
+
 export interface WorkCheckCargoInput {
   cargoHome: string;
   rustupHome: string;
@@ -155,9 +192,12 @@ export interface WorkCheckLaunchPlan extends ChildLaunchPlan {
   /**
    * what the plan realpath'd, re-checked before the spawn. Aegis 825 §5: every grant too — `node` (the child node's
    * realpath), `toolchainIn` (each caller toolchain entry → its realpath) and `grants` (every read+exec dir the profile
-   * names, each must still realpath to itself).
+   * names, each must still realpath to itself). `path`: the run's PATH folders, checked the same way.
    */
-  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string; viteTempParent?: string }>;
+  pinned: Readonly<{ roots: readonly string[]; cwd: string; argv0: string; privateDir: string; node: string; toolchainIn: readonly (readonly [string, string])[]; grants: readonly string[]; path: readonly string[]; cargo?: Readonly<WorkCheckCargoPins>; execVia?: string; viteTempParent?: string }>;
+  /** T-2026-12-09-001: the PATH entries the run does not get, and whether its PATH is the fallback (workCheckPath) */
+  pathLeftOut: readonly string[];
+  pathFallback: boolean;
   /**
    * v4 (Aegis 825 must-fix A): removes the pinned `<nearest node_modules>/.vite-temp` without following a link (true
    * when it is gone). runWorkCheck calls it before the spawn (refusing when it fails) and when the run ends (a failure
@@ -444,7 +484,8 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     if (err instanceof WorkCheckSbplError) refuse(err.message);
     throw err;
   }
-  const env: Record<string, string> = { ...i.env, HOME: path.join(privateReal, 'home'), TMPDIR: `${path.join(privateReal, 'tmp')}/` };
+  const runPath = workCheckPath(i.env.PATH, workCheckProgramDirs(toolchainReal), [...rootsReal, homeReal, privateReal, ...(cacheReal ? [cacheReal] : []), ...lastDeny, ...cargoSecrets]);
+  const env: Record<string, string> = { ...i.env, PATH: runPath.dirs.join(path.delimiter), HOME: path.join(privateReal, 'home'), TMPDIR: `${path.join(privateReal, 'tmp')}/` };
   delete env.NODE_OPTIONS;
   // the cargo env is the plan's alone (Aegis 825 §2): set from the pinned realpaths for cargo, dropped for every other family
   for (const k of WORK_CHECK_CARGO_ENV) delete env[k];
@@ -465,8 +506,10 @@ function darwinWorkCheck(i: WorkCheckLaunchInput, probe?: MacosProbe, sip?: SipP
     cwd: cwdReal,
     sandbox: 'full',
     profile,
+    pathLeftOut: Object.freeze(runPath.leftOut),
+    pathFallback: runPath.fallback,
     profileHash: `sha256:${createHash('sha256').update(profile).digest('hex')}`,
-    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]), ...(cargo ? { cargo: Object.freeze(cargo) } : {}), ...(viaPin ? { execVia: viaPin } : {}), ...(viteTempParent ? { viteTempParent } : {}) }),
+    pinned: Object.freeze({ roots: Object.freeze(rootsReal), cwd: cwdReal, argv0: argv0Real, privateDir: privateReal, node: nodeReal, toolchainIn: Object.freeze(toolchainIn), grants: Object.freeze([...toolchainReal]), path: Object.freeze(runPath.dirs), ...(cargo ? { cargo: Object.freeze(cargo) } : {}), ...(viaPin ? { execVia: viaPin } : {}), ...(viteTempParent ? { viteTempParent } : {}) }),
     ...(viteTempParent ? { clearViteTemp: () => clearViteTemp(viteTempParent) } : {}),
   };
 }
@@ -578,6 +621,17 @@ export interface WorkCheckResult {
   stdout: string;
   stderr: string;
   profileHash: string;
+  /** T-2026-12-09-001: the PATH entries the run did not get, and whether its PATH was the fallback (workCheckPath) */
+  pathLeftOut?: readonly string[];
+  pathFallback?: boolean;
+}
+
+/** The run's automatic pass no longer held right before the spawn (WorkCheckRunOptions.still): nothing ran. */
+export class WorkCheckHeld extends Error {
+  constructor() {
+    super('the run mode is stricter now: nothing was run');
+    this.name = 'WorkCheckHeld';
+  }
 }
 
 export interface WorkCheckRunOptions {
@@ -590,6 +644,11 @@ export interface WorkCheckRunOptions {
    * path): a later unsandboxed vitest there could load what the run left.
    */
   onViteTempLeft?: (viteTemp: string) => void | Promise<void>;
+  /**
+   * T-2026-12-23-003: an automatic pass's last look at the run mode, asked right before the spawn with nothing awaited in
+   * between. False: nothing runs and WorkCheckHeld is thrown.
+   */
+  still?: () => boolean;
   /** test seam: the runner (default execContained: argv, no shell, its own group, capped, group SIGKILL at exit and timeout) */
   exec?: Exec;
   /** Aegis M1: the spawned leader, for the kernel's DaemonChildren (kind 'work-check'), so a daemon stop kills its group */
@@ -707,7 +766,7 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     };
     const roots = [...new Set(i.roots.map((r) => realpathSync.native(r)))];
     // Aegis 825 §5: the grants too (the child node, each caller toolchain entry, every read+exec dir the profile names)
-    const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g));
+    const grantMoved = moved(i.nodePath ?? childNodePath(), plan.pinned.node) || plan.pinned.toolchainIn.some(([from, to]) => moved(from, to)) || plan.pinned.grants.some((g) => moved(g, g)) || plan.pinned.path.some((d) => moved(d, d));
     // Aegis 825 §2: the cargo homes, the shadow's links and the exec link too; the addendum: the developer dir by the SAME
     // CLT-first selection (not only the pinned dir re-validated), so a change of choice in between refuses
     const c = plan.pinned.cargo;
@@ -730,9 +789,10 @@ export async function runWorkCheck(i: WorkCheckRunInput, o: WorkCheckRunOptions 
     }
     const t0 = Date.now();
     const runOpts = { cwd: plan.cwd, env: plan.env, timeoutMs: timeoutMs ?? WORK_CHECK_TIMEOUT_MS };
+    if (o.still && !o.still()) throw new WorkCheckHeld();
     const r = await (o.exec ? o.exec(plan.command, plan.args, runOpts) : execContained(plan.command, plan.args, { ...runOpts, ...(o.onSpawn ? { onSpawn: o.onSpawn } : {}) }));
     const max = outputMax ?? WORK_CHECK_OUTPUT_MAX;
-    return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash };
+    return { exitCode: r.code, timedOut: r.timedOut, ms: Date.now() - t0, stdout: redactOutput(r.stdout, max), stderr: redactOutput(r.stderr, max), profileHash: plan.profileHash, pathLeftOut: plan.pathLeftOut, pathFallback: plan.pathFallback };
   } finally {
     if (viteTempEnd) {
       let cleared = false;

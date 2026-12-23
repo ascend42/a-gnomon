@@ -31,8 +31,8 @@ import type { DecideContext } from '../broker/broker.js';
 import { HARDENED_GIT_FLAGS } from '../git/scratch.js';
 import { attrNeutral } from './git-sweep.js';
 import { execTool, gitPath, localGitEnv, type Exec } from '../git/verb-exec.js';
-import { buildCheckpointFacts, composeSeed, notesEdited, reviewNotes, validateCheckpointNotes, CHECKPOINT_WAIT_MS, type CheckpointFacts, type CheckpointNotes, type CheckpointSection, type DiffStatInput, type HumanTurnInput, type SteeringInput, type TodoInput } from './checkpoint.js';
-import { paradigmSteers, steeringPath } from './intake-sources.js';
+import { buildCheckpointFacts, composeSeed, notesEdited, reviewNotes, validateCheckpointNotes, CHECKPOINT_WAIT_MS, type CheckpointFacts, type CheckpointNotes, type CheckpointSection, type DiffStatInput, type HumanTurnInput, type FileWrittenInput, type SteeringInput, type TodoInput } from './checkpoint.js';
+import { paradigmFamily, paradigmSteers, steeringPath } from './intake-sources.js';
 import { seedHashWithTicks } from './file-review.js';
 
 /** The one-shot kernel verb (kernel-mcp, server `gnomon`). */
@@ -100,6 +100,8 @@ export interface ResetLogRow {
   principal?: string;
   /** the row's session id (approval.decide names its session only here; #session-rewind counts cards by it) */
   session?: string;
+  /** the row's log sequence number: what orders two rows of one millisecond (absent: their times decide) */
+  seq?: number;
 }
 
 /** The log kinds foldResetLog reads. */
@@ -129,8 +131,9 @@ export interface ResetFold {
   humanTurns: HumanTurnInput[];
   /** turn.sent rows whose text the log does not carry (a long line): looked up in the transcript by contentHash */
   missingText: number;
-  fileWrittenRows: Array<{ path: string; at: string }>;
+  fileWrittenRows: FileWrittenInput[];
   firstIntakeAt: string | null;
+  firstIntakeSeq?: number;
   tainted: boolean;
   todos: TodoInput[];
   paradigmTaskIds: string[];
@@ -212,13 +215,12 @@ export function tasksOfToolUse(prev: readonly TaskItem[], name: string, input: u
   return null;
 }
 
-/** Carry each item's changedAt: unchanged (same content and status) keeps the earlier time, else `at`. */
-export function nextTodos(prev: readonly TodoInput[], list: ReadonlyArray<{ content: string; status: string }>, at: string): TodoInput[] {
-  const was = new Map(prev.map((t) => [`${t.content}\u0000${t.status}`, t.changedAt]));
+/** Carry each item's change (its time and `order`): unchanged (same content and status) keeps the earlier one, else this one. */
+export function nextTodos(prev: readonly TodoInput[], list: ReadonlyArray<{ content: string; status: string }>, at: string, order: Pick<TodoInput, 'changedSeq' | 'changedAfter'> = {}): TodoInput[] {
+  const was = new Map(prev.map((t) => [`${t.content}\u0000${t.status}`, t]));
   return list.map((t) => {
     const k = `${t.content}\u0000${t.status}`;
-    const c = was.has(k) ? was.get(k) : at;
-    return { content: t.content, status: t.status, ...(c !== undefined ? { changedAt: c } : {}) };
+    return was.get(k) ?? { content: t.content, status: t.status, changedAt: at, ...order };
   });
 }
 
@@ -231,7 +233,12 @@ export function foldResetLog(rows: Iterable<ResetLogRow>, hsid: string, o: { ker
   const replays: string[] = [];
   const sent: Array<{ turn?: string; at: string; contentHash: string; origin?: string }> = [];
   const earliest = (a: string | null, b: string): string => (a === null || Date.parse(b) < Date.parse(a) ? b : a);
+  /** the log has rows in sequence order: the first intake's first row is the first one seen */
+  const firstSeq = (r: ResetLogRow): void => {
+    if (r.seq !== undefined && f.firstIntakeSeq === undefined) f.firstIntakeSeq = r.seq;
+  };
   for (const r of rows) {
+    const seq = r.seq !== undefined ? { seq: r.seq } : {};
     if (o.kernelPrincipal !== undefined && r.principal !== undefined && r.principal !== o.kernelPrincipal) continue;
     const p = r.payload;
     if (!isObj(p)) continue;
@@ -240,6 +247,7 @@ export function foldResetLog(rows: Iterable<ResetLogRow>, hsid: string, o: { ker
       continue;
     }
     if (p.hsid !== hsid) continue;
+    const mark = { ...seq, ...(p.tainted === true ? { tainted: true } : {}) };
     switch (r.kind) {
       case 'session.open':
         if (f.open === null && typeof p.cwd === 'string') f.open = { cwd: p.cwd, worktree: typeof p.worktree === 'string' ? p.worktree : null, uuid: typeof p.uuid === 'string' ? p.uuid : null, owner: typeof p.by === 'string' ? p.by : null, model: typeof p.model === 'string' ? p.model : null, at: r.at };
@@ -264,14 +272,14 @@ export function foldResetLog(rows: Iterable<ResetLogRow>, hsid: string, o: { ker
           const t = replayText(p.line);
           if (t !== null) replays.push(t);
           const todos = todoWriteOf(p.line);
-          if (todos) f.todos = nextTodos(f.todos, todos, r.at);
+          if (todos) f.todos = nextTodos(f.todos, todos, r.at, r.seq !== undefined ? { changedSeq: r.seq } : {});
         }
         break;
       case 'file.written':
         if (typeof p.path === 'string') {
-          f.fileWrittenRows.push({ path: p.path, at: r.at });
+          f.fileWrittenRows.push({ path: p.path, at: r.at, ...mark });
           const steers = steeringPath(p.path);
-          if (steers) f.steeringWrites.push({ kind: 'file', ref: p.path, at: r.at });
+          if (steers) f.steeringWrites.push({ kind: 'file', ref: p.path, at: r.at, ...mark });
           if (p.tainted === true) {
             f.written.push({ path: p.path, tool: typeof p.tool === 'string' ? p.tool : '', at: r.at, steers });
             if (steers) f.steers.push({ kind: 'file', ref: p.path, at: r.at });
@@ -283,16 +291,18 @@ export function foldResetLog(rows: Iterable<ResetLogRow>, hsid: string, o: { ker
           const id = typeof p.id === 'string' ? p.id : null;
           if (id !== null && PARADIGM_TASK_ID.test(id) && /task/.test(p.op)) f.paradigmTaskIds.push(id);
           const steers = paradigmSteers(p.op);
-          if (steers) f.steeringWrites.push({ kind: p.op.replace(/^paradigm_/, '').replace(/_.*$/, ''), ref: id ?? p.op, at: r.at });
+          if (steers) f.steeringWrites.push({ kind: paradigmFamily(p.op), ref: id ?? p.op, at: r.at, ...mark });
           if (p.tainted === true && steers) f.steers.push({ kind: 'paradigm', ref: id ?? p.op, at: r.at });
         }
         break;
       case 'session.intake':
         f.tainted = true;
+        firstSeq(r);
         f.firstIntakeAt = earliest(f.firstIntakeAt, typeof p.at === 'string' ? p.at : r.at);
         break;
       case 'session.tainted':
         f.tainted = true;
+        firstSeq(r);
         f.firstIntakeAt = earliest(f.firstIntakeAt, r.at);
         break;
       default:
@@ -442,6 +452,7 @@ export function checkpointReview(i: ReviewInput): { review: CheckpointReview; fa
     untracked: i.git.untracked,
     fileWrittenRows: i.fold.fileWrittenRows,
     firstIntakeAt: i.fold.firstIntakeAt,
+    ...(i.fold.firstIntakeSeq !== undefined ? { firstIntakeSeq: i.fold.firstIntakeSeq } : {}),
     todos: i.liveTodos ?? i.fold.todos,
     paradigmTaskIds: i.fold.paradigmTaskIds,
     steeringWrites: i.fold.steeringWrites,

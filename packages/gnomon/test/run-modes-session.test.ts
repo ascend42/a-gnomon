@@ -24,7 +24,7 @@ import { sessionIdentity } from '../src/kernel/runner/env.js';
 const FLAVOUR = shellFlavour(sessionIdentity()?.shell);
 import { inputHash } from '../src/kernel/supervisor/permission.js';
 import { autoContinue, sessionWorld, setMode, trace, waitFor, type SessionWorld } from './session-helpers.js';
-import { ASK_GUI, controlRig, errOf, HUMAN, KP } from './run-mode-helpers.js';
+import { ASK_GUI, controlRig, errOf, gate, HUMAN, KP } from './run-mode-helpers.js';
 
 const SANDBOX_OK = darwinFloor().ok;
 
@@ -37,14 +37,11 @@ afterEach(async () => {
   w?.cleanup();
 });
 
-function sessionRig() {
+function sessionRig(o: { alwaysRule?: ConstructorParameters<typeof SessionSupervisor>[0]['alwaysRule']; workCheck?: unknown } = {}) {
   w = sessionWorld();
   const r = controlRig();
   const book = r.book;
-  const log = async (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<void> => {
-    r.rows.push({ kind, payload, ...(ids ? { ids } : {}) });
-    book.fold({ seq: r.rows.length, kind, principal: KP, keyId: 'kernel-key', payload: structuredClone(payload) });
-  };
+  const log = (kind: string, payload: Record<string, unknown>, ids?: Record<string, unknown>): Promise<void> => r.log(kind, payload, ids).then(() => undefined);
   const kernel = SoftwareEd25519Signer.generate('kernel');
   const fuse = new BudgetFuse({ kernel, logId: 'log:01HZZZZZZZZZZZZZZZZZZZZZZZ', log, billing: { env: () => ({}), layers: () => [] } });
   const children = new DaemonChildren({ append: log, control: processControlFor('darwin'), boot: 'boot-test', graceMs: 500 });
@@ -65,6 +62,8 @@ function sessionRig() {
     watchMs: 10_000,
     allowScripts: true,
     runMode: (hsid, repoKey) => control.view(hsid, repoKey),
+    ...(o.alwaysRule ? { alwaysRule: o.alwaysRule } : {}),
+    ...(o.workCheck ? { workCheck: o.workCheck as never } : {}),
   });
   control = new RunModeControl({
     broker: r.broker,
@@ -270,17 +269,143 @@ describe.skipIf(!SANDBOX_OK)('run modes in a live session (fake claude, the real
 
   it('Aegis M1: tightening the repo pulls down a session that set its own looser mode — its next edit cards', async () => {
     const r = sessionRig();
-    const s = await r.open([], { runMode: 'auto-edits' });
+    // the fake claude reads mode.json once, at its start: the edit is given at the open and held until the repo is tightened
+    const s = await r.open([{ waitFile: 'tightened' }, r.req('b-1', 'Write', { file_path: path.join(w.cwd, 'b.txt'), content: 'b' })], { runMode: 'auto-edits' });
     await r.approve(s.runModeCard!, 'allow');
     expect(r.control.view(s.hsid, r.repo)).toMatchObject({ chosen: 'auto-edits', source: 'session' });
     await r.control.request(ASK_GUI, { repo: r.repo, to: 'ask' }); // the repo was ask already: no change, no brake
     await r.control.request(ASK_GUI, { repo: r.repo, to: 'manual' });
     expect(r.control.view(s.hsid, r.repo)).toMatchObject({ chosen: 'manual', source: 'session', effective: 'manual' });
-    setMode(w, { permissionAsk: { steps: [r.req('b-1', 'Write', { file_path: path.join(w.cwd, 'b.txt'), content: 'b' })], hold: true } });
-    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'again' }).catch(() => undefined);
-    expect(await waitFor(() => r.answers().some((a) => a.id === 'b-1'))).toBe(true);
+    expect(r.answers()).toHaveLength(0);
+    fs.writeFileSync(path.join(w.stubDir, 'tightened'), '');
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'b-1'), 20_000)).toBe(true);
     expect(r.answers().find((a) => a.id === 'b-1')).toMatchObject({ behavior: 'deny' });
     expect(r.kinds('approval.auto')).toHaveLength(0);
+  }, 30_000);
+
+  /* T-2026-12-23-003 (Aegis): no NEW automatic pass uses the old mode once a tightening answered; delays are held rows */
+  const holdFirst = (r: ReturnType<typeof sessionRig>, pick: (kind: string, p: any) => boolean) => {
+    const g = gate();
+    const seen = gate();
+    let used = false;
+    r.hold.fn = (kind, p) => {
+      if (used || !pick(kind, p)) return;
+      used = true;
+      seen.open();
+      return g.p;
+    };
+    return { open: g.open, seen: seen.p };
+  };
+  const file = () => path.join(w.cwd, 'late.txt');
+  const go = () => fs.writeFileSync(path.join(w.stubDir, 'go'), '');
+  const WRITE = (r: ReturnType<typeof sessionRig>) => r.req('late', 'Write', { file_path: file(), content: 'x' });
+  const answered = (r: ReturnType<typeof sessionRig>) => waitFor(() => r.answers().some((a) => a.id === 'late') || r.pending().some((c) => c.kind === 'permission'), 20_000);
+
+  it.each(['F: its open row is still being written', 'A: its open row is written, it is not registered yet'])('a repo tightened while a session opens with its own auto-edits (%s): its next edit gets a card', async (when) => {
+    const r = sessionRig();
+    await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' }).then((o) => r.approve((o as { cardId: string }).cardId, 'allow'));
+    let opened = false;
+    const h = holdFirst(r, (kind) => {
+      if (when.startsWith('F')) return kind === 'session.open';
+      if (opened) return true;
+      opened = kind === 'session.open';
+      return false;
+    });
+    const opening = r.open([{ waitFile: 'go' }, WRITE(r)], { runMode: 'auto-edits' });
+    await h.seen;
+    expect(r.sup.liveScopes()).toHaveLength(0);
+    expect(await r.control.request(ASK_GUI, { repo: r.repo, to: 'ask' })).toMatchObject({ applied: true });
+    h.open();
+    const s = await opening;
+    expect(r.control.view(s.hsid, r.repo)).toMatchObject({ effective: 'ask' });
+    go();
+    expect(await answered(r)).toBe(true);
+    expect(r.pending().map((c) => c.kind)).toEqual(['permission']);
+    expect(r.kinds('approval.auto')).toHaveLength(0);
+    expect(fs.existsSync(file())).toBe(false);
+  }, 30_000);
+
+  it('E: a repo tightened while a live session has its own auto-edits: with its own row still held, its next edit already gets a card', async () => {
+    const r = sessionRig();
+    await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' }).then((o) => r.approve((o as { cardId: string }).cardId, 'allow'));
+    const early = path.join(w.cwd, 'early.txt');
+    const s = await r.open([{ waitFile: 'first' }, r.req('early', 'Write', { file_path: early, content: 'x' }), { waitFile: 'go' }, WRITE(r)]);
+    await r.log('approval.mode.set', { scope: { repo: r.repo, hsid: s.hsid }, from: 'ask', to: 'auto-edits', presence: 'fresh' });
+    fs.writeFileSync(path.join(w.stubDir, 'first'), '');
+    // the control: before the brake this session's edit passes with no card
+    expect(await waitFor(() => r.answers().some((a) => a.id === 'early'), 20_000)).toBe(true);
+    expect(r.answers().find((a) => a.id === 'early')).toMatchObject({ behavior: 'allow' });
+    const isOwn = (k: string, p: any) => k === 'approval.mode.set' && p.scope?.hsid === s.hsid && p.to === 'ask';
+    const h = holdFirst(r, isOwn);
+    let done = false;
+    const brake = r.control.request(ASK_GUI, { repo: r.repo, to: 'ask' }).then((x) => ((done = true), x));
+    await h.seen;
+    go();
+    expect(await answered(r)).toBe(true);
+    // still held: the brake has not answered and the session's own row is not in the log
+    expect([done, r.rows.some((x) => isOwn(x.kind, x.payload))]).toEqual([false, false]);
+    expect(r.pending().map((c) => c.kind)).toEqual(['permission']);
+    expect(r.answers().some((a) => a.id === 'late')).toBe(false);
+    expect(r.kinds('approval.auto')).toHaveLength(1);
+    expect(fs.existsSync(file())).toBe(false);
+    h.open();
+    expect(await brake).toMatchObject({ applied: true });
+    expect(r.rows.some((x) => isOwn(x.kind, x.payload))).toBe(true);
+  }, 30_000);
+
+  type Late = { step: (r: ReturnType<typeof sessionRig>) => unknown; from: 'auto-edits' | 'ask'; to: 'ask' | 'manual'; ends: 'card' | 'deny'; rule?: true };
+  const LATE: Array<[string, Late]> = [
+    ['an edit, tightened to ask: the card', { step: WRITE, from: 'auto-edits', to: 'ask', ends: 'card' }],
+    ['an edit, tightened to manual: a deny', { step: WRITE, from: 'auto-edits', to: 'manual', ends: 'deny' }],
+    ['a read-only Bash command, tightened to manual: a deny', { step: (r) => r.req('late', 'Bash', { command: 'ls -la' }), from: 'ask', to: 'manual', ends: 'deny' }],
+    ['a command an Always rule passes, tightened to manual: a deny', { step: (r) => r.req('late', 'Bash', { command: 'make all' }), from: 'ask', to: 'manual', ends: 'deny', rule: true }],
+  ];
+  const HOLDS: Array<[string, (kind: string, p: any) => boolean]> = [
+    ['approval.auto', (k) => k === 'approval.auto'],
+    ['session.inject', (k, p) => k === 'session.inject' && p.requestId === 'late'],
+  ];
+  it.each(LATE.flatMap(([n, c]) => HOLDS.map(([h, pick]) => [n, h, c, pick] as const)))('%s (tightened while its %s row is written)', async (_n, _h, c, pick) => {
+    const r = sessionRig(c.rule ? { alwaysRule: (_k, tool) => (tool === 'Bash' ? { ruleId: 'rule:01HZZZZZZZZZZZZZZZZZZZZZZZ' } : null) } : {});
+    if (c.from === 'auto-edits') await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' }).then((o) => r.approve((o as { cardId: string }).cardId, 'allow'));
+    const h = holdFirst(r, pick);
+    await r.open([c.step(r)]);
+    await h.seen;
+    expect(await r.control.request(ASK_GUI, { repo: r.repo, to: c.to })).toMatchObject({ applied: true });
+    h.open();
+    expect(await answered(r)).toBe(true);
+    if (c.ends === 'card') expect(r.pending().map((x) => x.kind)).toEqual(['permission']);
+    else expect(r.answers().filter((a) => a.id === 'late')).toEqual([expect.objectContaining({ behavior: 'deny', message: expect.stringContaining('manual mode') })]);
+    expect(r.answers().some((a) => a.behavior === 'allow')).toBe(false);
+    expect(fs.existsSync(file())).toBe(false);
+  }, 30_000);
+
+  it('no new friction: with no tightening an edit, a read-only command and a ruled command each pass once, with no card', async () => {
+    const r = sessionRig({ alwaysRule: (_k, tool, _h, input) => (tool === 'Bash' && (input as { command?: string }).command === 'make all' ? { ruleId: 'rule:01HZZZZZZZZZZZZZZZZZZZZZZZ' } : null) });
+    await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' }).then((o) => r.approve((o as { cardId: string }).cardId, 'allow'));
+    const cards = r.broker.cards().length;
+    await r.open([r.req('n-1', 'Write', { file_path: file(), content: 'x' }), r.req('n-2', 'Bash', { command: 'ls -la' }), r.req('n-3', 'Bash', { command: 'make all' })]);
+    expect(await waitFor(() => r.answers().length === 3, 20_000)).toBe(true);
+    expect(r.answers().map((a) => a.behavior)).toEqual(['allow', 'allow', 'allow']);
+    expect(r.broker.cards()).toHaveLength(cards);
+    expect(r.kinds('approval.auto').map((p) => p.modeRef)).toEqual(['mode:auto-edits', 'mode:auto-edits:read-only', 'rule:rule:01HZZZZZZZZZZZZZZZZZZZZZZZ']);
+    expect(r.kinds('session.inject').filter((p) => p.channel === 'permission')).toHaveLength(3);
+  }, 30_000);
+
+  it('a kernel verb can ask again whether its pass still holds: ok, then the card, then a deny', async () => {
+    const asks: Array<() => string> = [];
+    const workCheck = { steerLine: (_c: unknown, s: { stillAllowed: () => string }) => (asks.push(s.stillAllowed), null), tools: () => [], suspended: () => false, closeSession: async () => undefined, suspendForGateClass: async () => undefined };
+    const r = sessionRig({ workCheck });
+    await r.log('approval.mode.set', { scope: { repo: r.repo }, from: 'auto-edits', to: 'auto-work', presence: 'fresh' });
+    // strictness L0 is not wired in this rig, so auto-work reads through its ceiling as auto-edits: give the view a level
+    const view = r.control.view.bind(r.control);
+    r.control.view = (h, k) => ({ ...view(h, k), effective: view(h, k).chosen, ceiling: 'auto-work' });
+    await r.open([r.req('late', 'Bash', { command: 'make all' })]);
+    expect(await answered(r)).toBe(true);
+    expect(asks[0]!()).toBe('ok');
+    await r.control.request(ASK_GUI, { repo: r.repo, to: 'auto-edits' });
+    expect(asks[0]!()).toBe('card');
+    await r.control.request(ASK_GUI, { repo: r.repo, to: 'manual' });
+    expect(asks[0]!()).toBe('deny');
   }, 30_000);
 
   it('Aegis M3: a session in the user\'s home cannot open or loosen to auto-edits', async () => {

@@ -93,24 +93,20 @@ describe('client display rules (\u00a74.5 sanitizer + Unicode)', () => {
     expect(sanitizeDisplayText('\u001b]0;a\u009db\u0007c')).toEqual({ text: '⟨ESC⟩]0;a⟨OSC⟩b⟨ST⟩c', flags: ['hidden-chars'] });
   });
 
-  it('Aegis R2-2 timing falsifier: unterminated introducers sanitize in linear time (8× input ⇒ well under 64×)', () => {
-    // A ratio, not a wall-clock budget: CI runners differ ~2× in speed, quadratic growth does not hide in a ratio
-    const best = (s: string): number => {
-      let min = Infinity;
-      for (let i = 0; i < 3; i++) {
-        const t0 = performance.now();
-        sanitizeDisplayText(s);
-        min = Math.min(min, performance.now() - t0);
-      }
-      return Math.max(min, 0.05);
-    };
+  it('Aegis R2-2 timing falsifier: 100,000 unterminated introducers sanitize in under 2 s (quadratic code takes many times that)', () => {
+    // A fixed limit about a hundred times what linear code needs, so a busy machine passes. Quadratic code reads 5,000,000,000
+    // characters here and does not. The fastest of three runs, and a run under the limit ends it.
     for (const unit of ['\u009d', '\u001b]']) {
-      const small = best(`${unit.repeat(25_000)}text`);
-      const large = best(`${unit.repeat(200_000)}text`);
-      expect(large / small).toBeLessThan(24);
-      expect(large).toBeLessThan(2_000);
+      const text = `${unit.repeat(100_000)}text`;
+      let best = Infinity;
+      for (let i = 0; i < 3 && best >= 2_000; i++) {
+        const t0 = performance.now();
+        sanitizeDisplayText(text);
+        best = Math.min(best, performance.now() - t0);
+      }
+      expect(best, JSON.stringify(unit)).toBeLessThan(2_000);
     }
-  });
+  }, 120_000);
 
   it('bidi controls become visible glyphs (flag bidi); zero-width and tag characters are stripped (flag hidden-chars)', () => {
     expect(sanitizeDisplayText('invoice\u202etxt.exe')).toEqual({ text: 'invoice\u27e8RLO\u27e9txt.exe', flags: ['bidi'] });

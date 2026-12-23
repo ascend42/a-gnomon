@@ -2,7 +2,7 @@
  * #offer-router goldens (TD-2026-10-20-812, S1, Aegis D1/D3): the fold over committed rows and the two human requests.
  */
 import { describe, expect, it } from 'vitest';
-import { OfferRouter, deskRepoScope, openText, type CommittedRow, type OfferAsker, type RouterRow } from '../src/kernel/desk/offer-router.js';
+import { hasOfferFence, OfferRouter, deskRepoScope, openText, type CommittedRow, type OfferAsker, type RouterRow } from '../src/kernel/desk/offer-router.js';
 import { serverNameOf, type DeskMod } from '../src/kernel/desk/mcp-passthrough.js';
 import { HSID, HSID2, HUMAN, KERNEL, assistantLine, assistantLineOf, deskMod, messageDeltaLine, messageStartLine, messageStopLine, offerReply, toolResultLine, toolUseLine } from './desk-fixtures.js';
 
@@ -771,5 +771,18 @@ describe('#offer-router: a Stop-hook continuation replaces the evaluation (revie
     expect(rows[0]!.payload.replyTurnId).toBe(`turn:${HSID}/4`);
     expect(t.commit(resultOf(4))).toEqual([]);
     expect(t.suppressed).toEqual([]);
+  });
+});
+
+describe('#offer-router: is there an ```offer fence line (Aegis row 12)', () => {
+  it('a fence line with blanks or a CR after it, and nothing else on it', () => {
+    for (const l of ['```offer', '```offer ', '```offer\t \r']) expect(hasOfferFence(`x\n${l}\ny`), JSON.stringify(l)).toBe(true);
+    for (const l of [' ```offer', '```offers', '```offer x', '````offer', '``offer']) expect(hasOfferFence(`x\n${l}\ny`), JSON.stringify(l)).toBe(false);
+  });
+  it.each([' ', '\t', '\r', ' \n'])('1 MB of %j is read in under 2 s', (unit) => {
+    const text = `${unit.repeat(Math.ceil((1024 * 1024) / unit.length))}x`;
+    const t0 = performance.now();
+    expect([hasOfferFence(text), hasOfferFence(`\`\`\`offer${text}`)]).toEqual([false, unit === ' \n']);
+    expect(performance.now() - t0).toBeLessThan(2_000);
   });
 });

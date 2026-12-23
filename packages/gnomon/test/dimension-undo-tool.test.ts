@@ -410,7 +410,7 @@ describe('#dimension-mod E2: the bridge (M1 allowlist, M2 loop refusal)', () => 
       allow,
       currentPin: () => true,
     });
-    const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: A, principal: `p:${w.r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${A}/1`, surface: 'bridge', held: null, rate: newBridgeRate(), running: () => true, ...o });
+    const session = (o: Partial<BridgeSession> = {}): BridgeSession => ({ hsid: A, principal: `p:${w.r.auth.ns}/s-01hzzzzz`, agent: 'claude', turn: `turn:${A}/1`, surface: 'bridge', held: null, heldNow: () => null, rate: newBridgeRate(), running: () => true, ...o });
     const call = (name: string, args: unknown) => ({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } });
     type Ans = { result?: { content?: Array<{ text: string }>; isError?: boolean } };
     const rows = w.opRows().length;

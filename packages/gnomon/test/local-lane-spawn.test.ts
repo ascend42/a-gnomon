@@ -100,10 +100,12 @@ describe('LocalLane spawn (fake endpoint, unsandboxed test seam)', () => {
       config: { endpoints: [{ id: 'fake', base: srv.base, model: 'fake-qwen-7b-q4', compat: 'llama.cpp' }], runner: pinOf(path.dirname(CLI), 'cli.js') },
       launchPlan: (i) => ({ command: i.binaryReal, args: i.argv, sandbox: 'partial', profile: 'test-unsandboxed', profileHash: 'sha256:test' }),
     });
-    const s = await lane.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd, model: 'local' }, async () => {
+    const s = await lane.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd, model: 'local', runMode: 'manual' }, async () => {
       throw new Error('claude must not be opened');
     });
     expect(s).toMatchObject({ backend: 'local', model: 'fake-qwen-7b-q4', state: 'running' });
+    // T-2026-12-23-003: a local session opened with its own run mode keeps it (this rig folds no modes)
+    expect(rows.find((r) => r.kind === 'session.open')!.payload.runMode).toBe('manual');
     const hsid = s!.hsid;
     await lane.send(HUMAN, { hsid, text: 'write out.txt' });
     expect(await waitFor(() => rows.some((r) => r.kind === 'turn.result'), 15_000)).toBe(true);

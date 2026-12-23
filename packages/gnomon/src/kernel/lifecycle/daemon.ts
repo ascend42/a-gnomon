@@ -900,15 +900,15 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   };
   // #approval-broker + #budget-fuse (M1.6). Production: no presence prompt, no approvals key and no keystore
   // until the signed helper (M1.3), so every presence-taking decision and every api-token activation refuses.
-  const brokerLog = (kind: string, payload: Record<string, unknown>, ids: { connId?: string; session?: string } = {}): Promise<void> =>
-    log.append({ kind, principal: kernelPrincipal, payload, ...(ids.connId ? { connId: ids.connId } : {}) }).then(() => undefined);
+  const brokerLog = (kind: string, payload: Record<string, unknown>, ids: { connId?: string; session?: string } = {}): Promise<number> =>
+    log.append({ kind, principal: kernelPrincipal, payload, ...(ids.connId ? { connId: ids.connId } : {}) }).then((r) => r.seq);
   // S4 (#click-approvals, TD-2026-11-29-496): Touch ID off on macOS. Only a helper-held approvals key that is NOT the
   // Windows click-class key and speaks click.open; the helper version gate (click.sign 1.11.1) is checked at start.
   const ak0 = opts.approvalsKey as (ApprovalsKey & Partial<ClickHelperPort> & { helperVersion?: () => Promise<string | null> }) | undefined;
   const clickHelper: ClickHelperPort | null = ak0 && ak0.clickClass !== true && typeof ak0.clickOpen === 'function' && typeof ak0.clickSign === 'function' && typeof ak0.presenceMode === 'function' && typeof ak0.presenceModeOn === 'function' && typeof ak0.provePresence === 'function' ? (ak0 as ClickHelperPort) : null;
   const clickMode = new ClickMode({
     helper: clickHelper,
-    log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}),
+    log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}).then(() => undefined),
     minVersionOk: async () => versionAtLeast((await ak0?.helperVersion?.().catch(() => null)) ?? null, '1.11.1'),
     // the kernel's OWN log: the root-decided off card whose signed row hashes to the helper's rowHash, no mode-on after
     findOffRow: (rowHash) => {
@@ -932,7 +932,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   void broker.refreshHelperBatch(); // Q2: status.helper.batch from the start (re-probed before every root decision)
   // S4: read the helper's switch and check its signed row in this log (fail closed: unproved off goes back on)
   const clickStarted = clickMode.start().catch(() => undefined);
-  const presenceModeRequests = new PresenceModeRequests({ click: clickMode, home, log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}), broker, beginRootDecision, mintCardId: () => mintId('card') });
+  const presenceModeRequests = new PresenceModeRequests({ click: clickMode, home, log: (kind, payload, ids) => brokerLog(kind, payload, ids ?? {}).then(() => undefined), broker, beginRootDecision, mintCardId: () => mintId('card') });
   /**
    * #kernel-custody + #log-anchor (TD-2026-10-29-746 S2): the two root cards, raised after daemon.start.
    *   - the one-time migration card (grant, action kernel-custody) while this start holds a cert and no seal names its
@@ -1145,8 +1145,8 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   // slice C5'a1: the one tools/list cache (LocalLane's sessions list into it; request.mcp.trust reads its newest per id)
   const mcpListCache = new McpListCache();
   // P8-D86/D87 run modes: folded from KERNEL-signed approval.mode.set / session.open{runMode} rows (a repo's mode
-  // persists across sessions and restarts); strictness levels are not built (no level source ⇒ the ceiling permits
-  // every mode). The control is the request.mode.set handler (dispatcher `requests`) and the session port's runMode.
+  // persists across sessions and restarts); the ceiling is the repo's strictness level (wired
+  // below, default L0). The control is the request.mode.set handler (dispatcher `requests`) and the session port's runMode.
   const modeBook = new RunModeBook({ principal: kernelPrincipal, isKernelKey: (k, seq) => log.isKernelKey(k, seq) });
   const syncModeBook = (): RunModeBook => {
     catchUp(modeBook, modeSourceOf(log));
@@ -1372,13 +1372,13 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
   const kernelRows = (kinds: readonly string[]): ResetLogRow[] => {
     const out: ResetLogRow[] = [];
     for (const v of log.read({ reader: { class: 'human' }, kinds })) {
-      if (v.view === 'full' && kernelPrincipals.includes(v.event.principal)) out.push({ kind: v.event.kind, at: v.event.at, payload: v.event.payload });
+      if (v.view === 'full' && kernelPrincipals.includes(v.event.principal)) out.push({ seq: v.event.seq, kind: v.event.kind, at: v.event.at, payload: v.event.payload });
     }
     return out;
   };
   /**
-   * Luna A4: one press. The session-reset card bound to the hash the human saw (seedHash for a checkpoint, sinceHash for
-   * a rewind) is raised and decided with the asker's own connection: the cached unlock carries it, else the helper asks
+   * Luna A4: one press. The session-reset card bound to the hash (seedHash for a checkpoint: the seed the human reviewed;
+   * sinceHash for a rewind: the since list as last built, which the human first sees after the rewind) is raised and decided with the asker's own connection: the cached unlock carries it, else the helper asks
    * for presence now. A refusal expires the card and refuses the reset.
    */
   const resetConfirm = async (decide: Parameters<typeof broker.approve>[0], c: { hsid: string; seedHash: string; lines: string[]; requestedBy: string; via: 'rewind' | 'checkpoint' }): Promise<{ cardId: string }> => {
@@ -1696,7 +1696,7 @@ async function startDaemonWith(opts: DaemonOptions, seams: DaemonSeams): Promise
     // the attended trial's 0600 file for the voice client: written ONLY from the kernel's own trial view (its word and
     // its expiry on the kernel clock, Aegis L-2), present only while the trial is listening
     onTrialChange: (t) => writeTrialWord(home, t ? { text: t.word } : null, t?.until ?? 0),
-    // pieces is refused at strictness L2 or above (the session's repo level; null while levels are unbuilt)
+    // pieces is refused at strictness L2 or above (the session's repo level; null for a session that is not live)
     strictnessLevel: (hsid) => {
       const sc = supervisor.scopeOf(hsid);
       return sc ? runModes.repoView(sc.repoKey, sc.cwd).level : null;

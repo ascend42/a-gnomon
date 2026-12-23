@@ -153,6 +153,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { GLOB_ANY, GLOB_STAR, matchGlob, type GlobPart } from '../manifest/glob-match.js';
 
 /* ── AST ──────────────────────────────────────────────────────────────────── */
 
@@ -667,6 +668,8 @@ export const PROTECTED_ABS_PATHS = Object.freeze(['/Library/Keychains']);
 export const SYSTEM_READ_ROOTS = Object.freeze(['/usr', '/opt/homebrew', '/etc', '/tmp', '/private/tmp', '/private/etc']);
 /** Aegis H2: a glob (or a loop's value list, or a word's expansions) that yields more is refused. */
 export const MAX_EXPANSIONS = 200;
+/** One command's globs are matched against at most this many names in all (a long name with a long pattern counts more); past it, it asks. */
+export const MAX_GLOB_NAMES = 500_000;
 /** Aegis C1: a `for` value is one safe file-name-ish token: no space, glob, quote, `$` or backslash (so `$f` never splits or globs again). */
 const LOOP_VALUE = /^[A-Za-z0-9._+,:@%=/-]+$/;
 
@@ -679,8 +682,9 @@ interface Arg { lit: string | null; sub: boolean; proc: boolean; exp: boolean }
 /**
  * `cwd`: the one directory this walk assumes (a top-level list walks each item once per POSSIBLE cwd, cwdSet).
  * `taint`: local variables assigned (`name=$(…)` / `name=lit`) earlier in an enclosing list — TEXT, never a path.
+ * `globs`: how many more names this command's globs may be matched against (one count for the whole command).
  */
-interface Env { ctx: ReadOnlyContext; cwd: string | null; vars: ReadonlyMap<string, readonly string[]>; taint: ReadonlySet<string>; prot: string[]; allow: string[]; fold: (s: string) => string; pp: typeof path; native: boolean }
+interface Env { ctx: ReadOnlyContext; cwd: string | null; vars: ReadonlyMap<string, readonly string[]>; taint: ReadonlySet<string>; prot: string[]; allow: string[]; fold: (s: string) => string; pp: typeof path; native: boolean; globs: { left: number } }
 /** A top-level list tracks at most this many possible cwds (after `;` / `||` a cd may or may not have happened). */
 export const MAX_CWDS = 8;
 
@@ -732,7 +736,7 @@ export function classifyReadOnly(command: string, ctx: ReadOnlyContext): ReadOnl
     if (r && !prot.includes(r)) prot.push(r);
   }
   if (ctx.roots.length === 0) return { ok: false, why: 'no-root' };
-  const env: Env = { ctx, cwd: ctx.cwd ?? null, vars: new Map(), taint: new Set(), prot, allow: [], fold, pp, native: pp === (process.platform === 'win32' ? path.win32 : path.posix) };
+  const env: Env = { ctx, cwd: ctx.cwd ?? null, vars: new Map(), taint: new Set(), prot, allow: [], fold, pp, native: pp === (process.platform === 'win32' ? path.win32 : path.posix), globs: { left: MAX_GLOB_NAMES } };
   try {
     env.allow = rootForms(env);
     if (pp === path.posix) env.allow.push(...(ctx.readRoots ?? SYSTEM_READ_ROOTS).filter((r) => SYSTEM_READ_ROOTS.includes(r)));
@@ -1017,33 +1021,55 @@ function textWord(w: Word, env: Env, bare: boolean): void {
   }
 }
 
-/** One glob segment as a regex that matches a SUPERSET of what bash or zsh would (any case, dotfiles too, every bracket class as one char). */
-function segRegex(seg: string): RegExp {
-  let r = '';
+const escRe = (c: string): string => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+/** Equal in any case, by the regex engine's own `iu` rule (`k` is also the Kelvin sign). */
+function sameAnyCase(): (part: string, char: string) => boolean {
+  const res = new Map<string, RegExp>();
+  return (a, b) => {
+    if (a === b) return true;
+    if (a < '\x80' && b < '\x80') return a.toLowerCase() === b.toLowerCase();
+    let re = res.get(a);
+    if (!re) res.set(a, (re = new RegExp(`^${escRe(a)}$`, 'iu')));
+    return re.test(b);
+  };
+}
+
+/** One glob segment as a test that takes a SUPERSET of what bash or zsh would (any case, dotfiles too, every bracket class as one char). */
+export function globSegment(seg: string): (name: string) => boolean {
+  const parts: GlobPart[] = [];
+  let lit = '';
+  const wild = (p: GlobPart): void => {
+    for (const c of lit) parts.push(c); // by code point
+    lit = '';
+    parts.push(p);
+  };
+  let open = true; // false: no `]` is left, so a `[` is itself
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i]!;
-    if (c === '\\') {
-      r += (seg[++i] ?? '').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-    } else if (c === '*') {
+    if (c === '\\') lit += seg[++i] ?? '';
+    else if (c === '*') {
       if (seg[i + 1] === '*') no('glob: **');
-      r += '[^/]*';
-    } else if (c === '?') r += '[^/]';
-    else if (c === '[') {
+      wild(GLOB_STAR);
+    } else if (c === '?') wild(GLOB_ANY);
+    else if (c === '[' && open) {
       let j = i + 1;
       if (seg[j] === '!' || seg[j] === '^') j++;
       if (seg[j] === ']') j++;
       const k = seg.indexOf(']', j);
       if (k < 0) {
-        r += '\\[';
+        open = seg.indexOf(']', i) >= 0;
+        lit += c;
         continue;
       }
       const body = seg.slice(i + 1, k);
       if (/[[\\/]/.test(body)) no('glob: a bracket class with [ \\ or /');
-      r += '[^/]';
+      wild(GLOB_ANY);
       i = k;
-    } else r += c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    } else lit += c;
   }
-  return new RegExp(`^${r}$`, 'iu');
+  for (const c of lit) parts.push(c);
+  const same = sameAnyCase();
+  return (name) => matchGlob(parts, [...name], { same, wild: (c) => c !== '/' });
 }
 
 /** Expand a pattern against the filesystem (never more than MAX_EXPANSIONS); [] when nothing matches. */
@@ -1062,7 +1088,7 @@ function globExpand(pat: string, env: Env): string[] {
       cur = cur.map(([sh, f]) => [joinSh(sh, s), s === '' ? f : joinFs(f, s)]);
       continue;
     }
-    const re = segRegex(seg);
+    const matches = globSegment(seg);
     const next: Array<[string, string]> = [];
     for (const [sh, f] of cur) {
       let names: string[];
@@ -1073,7 +1099,9 @@ function globExpand(pat: string, env: Env): string[] {
       }
       if (seg.startsWith('.') || seg.startsWith('\\.')) names.push('.', '..');
       for (const n of names) {
-        if (!re.test(n)) continue;
+        env.globs.left -= 1 + ((n.length * seg.length) >> 8);
+        if (env.globs.left < 0) no('glob: too many names to match');
+        if (!matches(n)) continue;
         if (n.includes('\uFFFD')) no('glob: an undecodable file name');
         next.push([joinSh(sh, n), joinFs(f, n)]);
         if (next.length > MAX_EXPANSIONS) no(`glob: more than ${MAX_EXPANSIONS} matches`);

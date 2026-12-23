@@ -94,23 +94,23 @@ export function parseDotenv(text: string): Map<string, string> {
     const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s?(.*)$/.exec(line);
     if (!m) continue;
     const key = m[1]!;
-    let rest = m[2]!.replace(/^\s+/, '');
+    const rest = m[2]!.replace(/^\s+/, '');
     const q = rest[0];
     if (q === '"' || q === "'") {
       // a quoted value: up to the closing quote, across lines when it does not close on this one
-      let body = rest.slice(1);
-      let close = closingQuote(body, q);
+      // each line is looked at once: a `\` that ends a line escapes the line break, never the next line's first character
+      const body = [rest.slice(1)];
+      let close = closingQuote(body[0]!, q);
       while (close < 0 && i + 1 < lines.length) {
-        body += `\n${lines[++i]!}`;
-        close = closingQuote(body, q);
+        body.push(lines[++i]!);
+        close = closingQuote(lines[i]!, q);
       }
       if (close < 0) continue; // never closed: not a value
-      const raw = body.slice(0, close);
+      const raw = [...body.slice(0, -1), body[body.length - 1]!.slice(0, close)].join('\n');
       out.set(key, q === "'" ? raw : raw.replace(/\\([nrt"\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c)));
       continue;
     }
-    rest = rest.replace(/\s+#.*$/, '');
-    out.set(key, rest.trim());
+    out.set(key, rest.replace(/\s#.*$/, '').trim()); // `\s+#` would read a long run of spaces again from each of them
   }
   return out;
 }

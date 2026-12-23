@@ -6,6 +6,8 @@
  * gnomon_checkpoint once; request.session.reset previews and commits; the new session starts clean from the reviewed
  * seed and the old one stops. Back returns to the choice. An ended session resets from its log. Never the real claude.
  */
+import { modesOver } from './run-mode-helpers.js';
+import { repoKeyOf } from '../src/kernel/supervisor/repo-hooks.js';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -74,7 +76,7 @@ function rig(o: Partial<ConstructorParameters<typeof SessionSupervisor>[0]> = {}
   const deps: SessionResetDeps = {
     ownerOf: (hsid) => sup.ownerOf(hsid) ?? (rows.some((r) => r.kind === 'session.open' && r.payload.hsid === hsid) ? HUMAN : undefined),
     live: (hsid) => sup.resetStateOf(hsid),
-    rows: () => rows.map((r): ResetLogRow => ({ kind: r.kind, at: r.at, payload: r.payload })),
+    rows: () => rows.map((r, n): ResetLogRow => ({ seq: n + 1, kind: r.kind, at: r.at, payload: r.payload })),
     readDraft: (hsid) => readDraft(path.join(w.home, 'sessions', hsidShort(hsid))),
     git: async () => git,
     append: (kind, payload) => log(kind, payload),
@@ -117,6 +119,60 @@ async function toCheckpoint(r: ReturnType<typeof rig>, turn2: unknown[]) {
   await r.approve(r.pending('outside-text')[0]!.cardId, 'checkpoint');
   return s;
 }
+
+/** S1 (T-2026-12-23-003): a rig whose run modes are folded from its own rows; `set` writes the human's mode row */
+function modeRig(o: { configDefault?: () => 'auto-edits' } = {}) {
+  const box: { rows: Array<{ kind: string; payload: Record<string, unknown> }>; scope: (h: string) => never } = { rows: [], scope: () => null as never };
+  const control = modesOver(() => box.rows, (h) => box.scope(h), o);
+  const r = rig({ runMode: (h, k) => control.view(h, k) });
+  box.rows = r.rows;
+  box.scope = (h) => r.sup.scopeOf(h) as never;
+  const repo = repoKeyOf([w.cwd]);
+  const set = (to: string, hsid?: string) => void r.rows.push({ kind: 'approval.mode.set', at: new Date().toISOString(), payload: { scope: { repo, ...(hsid ? { hsid } : {}) }, from: 'ask', to } });
+  const after = () => {
+    const to = String(r.rows.find((x) => x.kind === 'session.reset')!.payload.toHsid);
+    return { mode: control.view(to, repo).effective, onRow: r.of('session.open', to)[0]!.payload.runMode ?? null };
+  };
+  return { ...r, set, after };
+}
+/** repo mode, the old session's own mode, what the new session must run at, and the runMode its open row carries */
+const CARRY: Array<[string, string, string | null, string, string | null]> = [
+  ['a stricter own mode is carried', 'auto-edits', 'manual', 'manual', 'manual'],
+  ['a looser own mode never is', 'ask', 'auto-edits', 'ask', null],
+  ['no own mode: the repo\'s', 'auto-edits', null, 'auto-edits', null],
+];
+
+describe.skipIf(!SANDBOX_OK)('S1 (T-2026-12-23-003): a session reset from its checkpoint keeps the run mode the human set for it', () => {
+  const commit = async (r: ReturnType<typeof modeRig>, hsid: string, notes: Record<string, string>) => {
+    const v = (await r.reset({ hsid, via: 'checkpoint', notes })) as Record<string, any>;
+    await r.reset({ hsid, via: 'checkpoint', notes, shownHash: v.seedHash });
+  };
+  it.each(CARRY)('live, %s', async (_n, repo, own, mode, onRow) => {
+    const r = modeRig();
+    const s = await toCheckpoint(r, [req('p-ck', 'mcp__gnomon__gnomon_checkpoint', NOTES, 'toolu_ck'), mcp('m-ck', 1, NOTES)]);
+    expect(await waitFor(() => r.sup.resetStateOf(s.hsid)?.phase === 'ready', 15_000)).toBe(true);
+    r.set(repo);
+    if (own) r.set(own, s.hsid);
+    await commit(r, s.hsid, NOTES);
+    expect(r.after()).toEqual({ mode, onRow });
+  }, 60_000);
+
+  it.each(CARRY)('ended, %s', async (_n, repo, own, mode, onRow) => {
+    const r = modeRig();
+    setMode(w, { permissionAsk: { steps: [toolUse('toolu_w1', 'WebFetch', { url: 'https://docs.stripe.com/a' }), toolResult('toolu_w1')] } });
+    const s = await r.sup.open({ principal: HUMAN, principalClass: 'human', attended: true, cwd: w.cwd });
+    await r.sup.send(HUMAN, { hsid: s.hsid, text: 'Totals are off by a cent' });
+    expect(await waitFor(() => r.pending('outside-text').length === 1)).toBe(true);
+    await r.approve(r.pending('outside-text')[0]!.cardId, 'continue');
+    r.set(repo);
+    if (own) r.set(own, s.hsid);
+    await r.sup.stop(HUMAN, { hsid: s.hsid });
+    expect(await waitFor(() => r.sup.resetStateOf(s.hsid) === undefined, 15_000)).toBe(true);
+    r.rows.push({ kind: 'session.exited', at: new Date().toISOString(), payload: { hsid: s.hsid } });
+    await commit(r, s.hsid, { goal: 'Fix the cent rounding' });
+    expect(r.after()).toEqual({ mode, onRow });
+  }, 60_000);
+});
 
 describe.skipIf(!SANDBOX_OK)('#reset-checkpoint / #session-reset through a session (G-TNT-18/19/20/21)', () => {
   it('G-TNT-18: the kernel turn asks; gnomon_checkpoint is allowed once; every other tool is denied; the text stays on sensitive rows', async () => {
