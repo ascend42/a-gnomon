@@ -1,0 +1,34 @@
+id: TD-2026-12-23-164
+timestamp: '2026-12-23T00:58:27.901Z'
+title: >-
+  The push secret scan reads the new git objects, and the auto-work check drops PATH folders its profile cannot execute
+  from
+decision: >-
+  Before the linked-sessions release (founder, 2026-12-22): (A) Gnomon's push and gnomon_repo_create scan the objects
+  that would be sent (commits, trees, blobs), not a diff. Any failure, limit or timeout is incomplete: the card says so
+  and no standing rule passes. Only what is new to the remote is reported. (B) The auto-work check gets a PATH with only
+  the folders its sandbox profile lets it execute from, as real paths; the profile does not change; an empty result
+  refuses.
+rationale: >-
+  A diff depends on attributes, merge mode, name quoting and line structure: four of five test keys were missed. Objects
+  are exactly what is sent. For the check, Node's PATH search stops at the sandbox's EPERM; allowing one macOS folder
+  would widen the sandbox and fix one case only.
+participants:
+  - id: security
+    role: agent
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Parse the diff with --text and --diff-merges=separate
+    rejected_because: still misses messages and names, and reports all of main again on a merge
+  - option: Allow /System/Cryptexes in the work-check profile
+    rejected_because: widens read and exec, and fixes one folder only
+symbols_affected:
+  - '#git-verbs'
+  - '#work-check'
+status: active
+tags:
+  - security
+  - linked-sessions

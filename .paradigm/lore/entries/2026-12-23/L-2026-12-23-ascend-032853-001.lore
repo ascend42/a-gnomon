@@ -1,0 +1,53 @@
+id: L-2026-12-23-ascend-032853-001
+type: milestone
+timestamp: '2026-12-23T03:28:53.045Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Two old bugs before the release became a safety pass: push scan, tightening, freezes, clean sessions'
+summary: 'The founder asked to fix the push secret scan and the auto-work check before the linked-sessions release. Building and reviewing them uncovered more: tightening a repo could miss a session, a reset or rewind dropped a session''s manual mode, short agent text could freeze the kernel (a glob with five stars took 69 s), and a clean session could receive text its human was not shown. All fixed in 74ba9802, each part reviewed by Aegis before the gate, except B3, which was built to its written change.'
+symbols_touched:
+  - '#git-verbs'
+  - '#work-check'
+  - '#approval-broker'
+  - '#supervisor'
+  - '#session-rewind'
+  - '#session-reset'
+  - '#shell-readonly'
+  - '#loop-registry'
+  - '#gui'
+learnings:
+  - 'A diff is not what a push sends: scan the git objects.'
+  - A flaky test led to a real safety bug (tightening) and another to a wrong list (rewind). Find the cause of every flake before calling it one.
+  - A sweep of regex literals missed the worst pattern because it was built with new RegExp at run time.
+  - 'A reviewer''s fix can be wrong: Aegis''s 4,096-character cut would have named the wrong host, and the builder''s tests showed it.'
+  - Agent text that enters a clean session must be readable by the human first, on one line and quoted, never beside the kernel's own words.
+  - 'Builders need their own mktemp folders: one deleted the other''s falsifier copy and its run had to be repeated.'
+verification:
+  status: pass
+  details:
+    kernel: 6718 passed, 0 failed (second run; the first had 4 test-only failures, fixed)
+    gui_chrome: 2873 passed
+    contracts: 985 passed
+    local: 246 passed
+    voice: 177 passed
+    mod_sdk: 3 passed
+    rehearsal: 111 passed
+    gate: to be run on this commit
+tags:
+  - arc:linked-sessions
+  - security
+linked_tasks:
+  - T-2026-12-22-003
+  - T-2026-12-09-001
+  - T-2026-12-23-003
+  - T-2026-12-23-006
+  - T-2026-12-23-009
+  - T-2026-12-23-010
+linked_commits:
+  - 74ba9802
+git_context:
+  ref: 74ba98029fcf5e2515e5eb6a033e07abbf4aa831
+  branch: feat/linked-sessions
+  dirty: true

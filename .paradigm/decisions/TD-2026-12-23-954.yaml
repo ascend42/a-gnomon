@@ -1,0 +1,27 @@
+id: TD-2026-12-23-954
+timestamp: '2026-12-23T03:11:46.493Z'
+title: Context between sessions is a universal leaf format; Paradigm lore is one place to keep it, never a requirement
+decision: >-
+  Founder, 2026-12-22: what sessions share is akin to lore, a record of the project's history, sent as small "leaves".
+  Gnomon defines one universal format and does not enforce Paradigm; users decide in their own systems how their
+  sessions use it. Not every leaf is stored: some are throwaway, others are kept on the ledger during cleanup, above all
+  when several sessions touch the same repo.
+rationale: >-
+  Paradigm does not always make sense for a session or a user. Keeping the format apart from the store lets any system
+  use it, and keeps the ledger free of short-lived coordination notes. Extends TD-2026-12-23-792 (context, never
+  commands).
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+symbols_affected:
+  - '#repo-room'
+  - '#peer-link'
+status: active
+tags:
+  - linked-sessions
+  - lore
+  - founder-ruling

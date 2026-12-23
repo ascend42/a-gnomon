@@ -1,0 +1,31 @@
+id: TD-2026-12-23-792
+timestamp: '2026-12-23T03:04:32.113Z'
+title: Sessions share context, never commands
+decision: >-
+  Founder, 2026-12-22: one session never commands another. What may move between sessions is context, in whatever form,
+  through one secure, sanitized and uniform format, which the receiver reads as information to be weighed, not followed.
+  Applies to every path between sessions: the room, #peer-link, handoff briefs and anything built later.
+rationale: >-
+  Two reasons of equal weight besides injection: authority does not transfer between sessions (each has the human's own
+  task and permissions), and an agent can be sincerely wrong in a confident tone. A label alone cannot guarantee that a
+  model does not follow text, so the kernel's permissions must hold even when it does.
+participants:
+  - id: founder
+    role: human
+    stance: proposed
+  - id: claude
+    role: agent
+    stance: supported
+alternatives_considered:
+  - option: Let sessions send each other instructions, as SendMessage between agents does
+    rejected_because: >-
+      the founder never wants a session to command another; it would also carry authority and injected text across
+      sessions
+symbols_affected:
+  - '#repo-room'
+  - '#peer-link'
+status: active
+tags:
+  - linked-sessions
+  - security
+  - founder-ruling
