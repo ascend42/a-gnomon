@@ -1,0 +1,37 @@
+id: L-2026-12-23-ascend-140450-001
+type: milestone
+timestamp: '2026-12-23T14:04:50.005Z'
+author: ascend
+agent:
+  provider: anthropic
+  model: claude-opus-4-6
+title: 'Gnomon 8.3.0 released: linked sessions and the safety pass'
+summary: 'PR #8 merged at 01fb34e8 and @a-company/gnomon and @a-company/gnomon-darwin-arm64 8.3.0 are live on npm. The integrity of both equals the gated tarballs, a fresh install audits at 0 vulnerabilities, and the packaged app is signed, notarized, stapled and accepted by macOS. The founder published and approved.'
+symbols_touched:
+  - '#gnomon-npm-packaging'
+  - '#repo-room'
+  - '#publish-gnomon'
+  - '#release-darwin'
+learnings:
+  - 'GitHub cancelled macOS jobs that never got a runner twice on the release commit (15 minutes, zero steps). gh run watch --exit-status still returned 0 the first time: read every job''s conclusion before a merge, never the watcher''s exit code.'
+  - 'A clean copy for test runs must not sit under /private/tmp: test/mod-mcp-sandbox.test.ts needs a folder outside the shared temp paths.'
+  - 'Until the new app is built, launcher.test.ts and pack-roundtrip.test.ts fail on the release Mac after a version bump: the installed platform package and the packaged zip are still the old version. npm ci and the release build clear both.'
+  - The gated tarballs in .cache/gnomon-release/<version>/tarballs can be published interactively as the fallback for T-2026-12-15-001; they are the bytes the gate checked.
+verification:
+  status: pass
+  details:
+    npm: integrity equal for both packages
+    fresh_install: 0 vulnerabilities, registry signatures verified
+    app: codesign, spctl and stapler pass
+    ci_main: all macOS jobs passed on 01fb34e8
+tags:
+  - arc:linked-sessions
+  - release
+linked_commits:
+  - 74ba9802
+  - bb45967b
+  - 01fb34e8
+git_context:
+  ref: 01fb34e83c113ed81951099cb288754b279c8a49
+  branch: main
+  dirty: true
