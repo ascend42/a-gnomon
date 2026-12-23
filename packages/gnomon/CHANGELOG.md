@@ -2,6 +2,37 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Since 8.2.6 Gnomon is released from [ascend42/a-gnomon](https://github.com/ascend42/a-gnomon); earlier history was recorded on a-paradigm's `feat/gnomon` without version headings (the "Earlier" section below).
 
+## [8.3.0] — 2026-12-22
+
+Linked sessions: several Claude sessions in one repository see each other, and one can hold folders so that the others stay out of them. The wire format gained the room calls, so `clientApiId` moved. After updating, an Update card for the Dimension mod (1.2.2) is expected: it embeds the shared secret patterns.
+
+### Added
+
+- **Rooms and leases (`#repo-room`).** Sessions in one repository join a room: who is there, in which checkout, on which branch, and a short status each. A session can lease paths; a lease is advisory until the human enforces it. An enforced lease denies the other sessions' file edits there. It does not stop a Bash command: that card says so, and under an Always rule the command runs with no card. Text from another session is always shown to Claude as fenced data, never as instructions.
+- **The desk groups sessions by location**, starts one from a group, and has a room panel; `gnomon room ls` shows the same. Display preferences survive a kernel restart.
+- Claude Code's own cross-session messaging is closed in the sessions Gnomon starts.
+
+### Changed
+
+- **Run with network** names the files not yet reviewed on the face of the card, above the command.
+- Run with network, Restart and Review all always say Touch ID, because the kernel never takes one click for them.
+- File names with hidden characters, or with repeated or unusual spaces, always ask under auto-edits.
+
+### Fixed
+
+- **The auto-work check passes with the Mac's own PATH** (T-2026-12-09-001): it exited 255 when a macOS system folder came before `/usr/bin`.
+- Rewind's list of what happened since no longer misses a file written in the same millisecond.
+- Restart and Back on the checkpoint page are clickable over their whole area.
+
+### Security
+
+- **A push is scanned by the git objects it sends, not by a diff** (T-2026-12-22-003): file content could hide a secret from the old scan. A scan that could not read everything says so and never passes an Always rule.
+- **A write is judged on the file macOS would open**: links, aliases and other spellings of a protected or leased file are denied like the file itself.
+- **Tightening a repo's run mode reaches every session**, also ones that are opening or resumed, and withdraws older cards that would loosen it. Reset and Rewind keep a session's own stricter mode.
+- **A restarted session is sent only what the review page showed.**
+- **Text an agent chose can never pass for a line the kernel wrote on a card.**
+- **Short text from an agent can no longer hold the kernel for seconds to minutes** in the secret patterns, globs, search queries, check output and workspace files.
+
 ## [8.2.7] — 2026-12-14
 
 The package's one command is the launcher. No change to the launcher's files, the GUI, the wire format or `clientApiId`.
