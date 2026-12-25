@@ -43,7 +43,7 @@ export const SESSION_TAINTS = ['none', 'peer', 'peer-teammate'] as const;
  * Why the kernel marked a session tainted (session-long, no clear in 8.2.4, F7); one row per cause per session.
  *   web-fetch          a WebFetch tool_result reached the session (subagents' included; an error body counts)
  *   web-search         a WebSearch tool_result reached the session
- *   peer-handoff       a peer principal (or origin peer) sent into the session
+ *   peer-handoff       reserved for text from a peer (session.send from a peer is refused, T-2026-12-23-022)
  *   loop-origin        the session was spawned by a loop
  *   inherited          a resume or fork of a conversation uuid that already had a session.tainted row
  *   local-tool-result  a local-lane brokered tool result carrying outside content
@@ -1005,7 +1005,7 @@ export type NetClass = (typeof NET_CLASSES)[number];
  *   mcp     {kind, server, tool}           the session's MCP server name and the tool
  *   bash    {kind, class, host?}           a NET_CLASSES value and, when the classifier found one, the host
  *   skill   {kind, plugin, skill}          a third-party plugin's skill
- *   peer    {kind, from}                   the peer principal that sent into the session
+ *   peer    {kind, from}                   the peer principal the text came from (reserved with peer-handoff)
  *   file    {kind, repo, path, markHash, via, fromHsid?}  (8.2.4 D4) a read of a live mark: the repo key, the
  *           repo-relative path (never content), the mark's postHash, how it was read (FILE_INTAKE_VIAS), and the writer
  *           {kind, repo, op, id, via:'paradigm', fromHsid?}  (8.2.4 gaps) a read that named a live tainted Paradigm

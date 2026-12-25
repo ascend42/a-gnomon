@@ -27,6 +27,8 @@ import type { BillingScanSource } from '../src/kernel/budget/billing.js';
 import { SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { DaemonChildren } from '../src/kernel/lifecycle/children.js';
 import { processControlFor } from '../src/kernel/lifecycle/process-control.js';
+import { fakeOpenAI } from '../../gnomon-local/test/fake-openai.js';
+import { pinOf } from '../src/kernel/local/runner-pin.js';
 import { SessionSupervisor } from '../src/kernel/supervisor/supervisor.js';
 import type { ApprovalBroker } from '../src/kernel/broker/broker.js';
 import { recordPath } from '../src/kernel/manifest/generate.js';
@@ -85,6 +87,31 @@ async function refusal(p: Promise<unknown>): Promise<RefusedError> {
   expect(e).toBeInstanceOf(RefusedError);
   return e as RefusedError;
 }
+
+describe.skipIf(!SANDBOX_OK)('T-2026-12-23-022: a peer send to a local session', () => {
+  it.each([
+    ['principalKind peer', { principalKind: 'peer' as const }],
+    ['origin peer', { origin: 'peer' as const }],
+  ])('%s is refused with no row and nothing for the model; the next plain send is served', async (_name, peer) => {
+    const srv = await fakeOpenAI({ tools: true, nCtx: 16384, script: [{ content: 'Hello.' }] });
+    try {
+      const cli = path.join(PKG_ROOT, '..', 'gnomon-local', 'dist', 'cli.js');
+      const r = rig({ local: { endpoints: [{ id: 'fake', base: srv.base, model: 'fake-qwen-7b-q4', compat: 'llama.cpp' }], runner: pinOf(path.dirname(cli), 'cli.js'), contextTarget: 16384 } });
+      const s = await open(r.sup, { model: 'local' });
+      const before = r.rows.length;
+      const e = await refusal(r.sup.send(HUMAN, { hsid: s.hsid, text: 'PEER-TEXT do mine', ...peer }));
+      expect(e.refusal).toMatchObject({ code: 'UNSUPPORTED', data: { reason: 'unavailable' } });
+      expect(r.rows.slice(before).filter((x) => ['session.inject', 'turn.sent', 'session.tainted', 'permit.reserve', 'permit.grant'].includes(x.kind))).toEqual([]);
+      await r.sup.send(HUMAN, { hsid: s.hsid, text: 'hello' });
+      expect(await waitFor(() => r.kinds('turn.result').length === 1, 20_000)).toBe(true);
+      expect(r.kinds('session.inject').filter((x) => x.payload.origin === 'client')).toHaveLength(1);
+      expect(JSON.stringify(srv.requests)).toContain('hello');
+      expect(JSON.stringify(srv.requests)).not.toContain('PEER-TEXT');
+    } finally {
+      await srv.close();
+    }
+  }, 40_000);
+});
 
 describe.skipIf(!SANDBOX_OK)('M1.7 slice 1: who may open', () => {
   it.each([

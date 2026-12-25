@@ -11,7 +11,7 @@
  *                            result counts: its body can carry page text. F5: only these two tools (MCP web tools are a
  *                            residual).
  *   loop-origin              a session a loop opened
- *   peer-handoff             a send from a peer principal (no such path exists yet; the seam is in send())
+ *   peer-handoff             text from a peer. No path sets it today: send() refuses a peer (T-2026-12-23-022)
  *   inherited                a resume of a conversation uuid that already has a session.tainted row
  *   local-tool-result / skill-template   the local lane's existing injection pause (local-session.ts)
  *

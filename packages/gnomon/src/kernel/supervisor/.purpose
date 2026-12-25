@@ -988,9 +988,11 @@ components:
       the first cause kept, one row per cause) and taintedUuidsOf (the
       daemon's inheritance fold, SupervisorOptions.priorTaint). The
       supervisor taints a Claude session on a WebFetch/WebSearch tool_result
-      in #onLine (a subagent's included), at spawn for a loop origin or a
-      resume of a tainted uuid (inherited), and in send() for a peer
-      (origin peer or principalKind peer) before any await; it emits
+      in #onLine (a subagent's included) and at spawn for a loop origin or a
+      resume of a tainted uuid (inherited). send() refuses a peer (origin peer
+      or principalKind peer) in both lanes before any row or permit
+      (T-2026-12-23-022): sessions share context, never turns. The supervisor
+      emits
       !session.tainted{hsid, uuid, cause, tool?, toolUseId?} once per cause.
       Tainted: the first-party and outside-read passes are skipped,
       alwaysFresh is set on every card (standingMayCover in

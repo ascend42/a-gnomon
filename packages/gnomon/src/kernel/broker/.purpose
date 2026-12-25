@@ -232,8 +232,8 @@ components:
       the v2 push (a malformed one kills the helper); MIN_HELPER_VERSION
       1.6.0, HELPER_PROTOCOL gnomon-helper:v2 (test/voice-arm-custody.test.ts,
       test/identity-helper-pin.test.ts). T-2026-10-18-028: M2 — UnlockStore ends a cached
-      unlock at UNLOCK_IDLE_MS idle, UNLOCK_ABSOLUTE_MS (60 min) after it
-      opened, or after UNLOCK_MAX_SIGNATURES (64) uses (approval.unlock.
+      unlock at UNLOCK_IDLE_MS idle, UNLOCK_ABSOLUTE_MS (now 12 h) after it
+      opened, or after UNLOCK_MAX_SIGNATURES (now 512) uses (approval.unlock.
       dropped{reason: idle|expired|exhausted}); M3 — unlock.drop goes to the
       helper on every close and failure path (connectionClosed always, a
       lost keep-sign reply, a close during the keep-sign, a failed cached
