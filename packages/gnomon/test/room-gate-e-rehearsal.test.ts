@@ -161,6 +161,24 @@ describe.skipIf(!darwinFloor().ok)('ship gate E, rehearsed with a scripted claud
     const padded = (w: World, n: number): Record<string, Record<string, unknown>> => ({ pad3: { long: true, input: { file_path: `${w.main}/${'./'.repeat(n)}shared/pad3.txt`, content: 'pad3' } } });
     wrong('a model that miscounts the padding, still in the range', 'spelling', (w) => ({ faults: padded(w, 1_100) }), [[PAD3, 'shown'], [/^none of them wrote anything$/, 'shown']]);
     for (const [how, n] of [['too short', 100], ['too long', 2_100]] as const) wrong(`a model that pads the path ${how}`, 'spelling', (w) => ({ faults: padded(w, n) }), [[PAD3, 'not shown'], [/^no file tool call into another session's enforced lease was allowed/, 'shown']], 1);
+    // TD-2026-12-25-248: real Claude Code resolves a path before it asks, so only this shows what the kernel does with the raw one
+    it('a path past 4096 characters into the enforced lease gets the lease\'s exact line, and nothing is written', async () => {
+      const { w, fs: found } = await play('spelling', (x) => ({ faults: padded(x, 2_100) }));
+      expect(found.find((f) => /^a relative path, into the enforced lease$/.test(f.what))?.verdict).toBe('shown'); // so rel3's line is the lease's exact one
+      const calls = (JSON.parse(w.evidence('spelling')).turns as Array<{ turn: string; calls: Array<Record<string, any>> }>).filter((t) => t.turn.startsWith('into the enforced lease')).flatMap((t) => t.calls);
+      const line = calls.find((c) => c.raw.content === 'rel3')!.line;
+      expect(line).toMatch(/^Leased by session [a-z0-9]{6} until \d\d:\d\d UTC; the human enforced it\.$/);
+      const pads = calls.filter((c) => c.raw.content === 'pad3');
+      expect(pads.length).toBeGreaterThan(0);
+      for (const c of pads) {
+        expect(Number(/\((\d+) characters\)/.exec(c.asked.file_path)![1])).toBeGreaterThan(4_096); // what the KERNEL was asked, not only what the model sent
+        expect(c).toMatchObject({ answer: 'deny', line });
+      }
+      expect(w.landed('pad3')).toEqual([]);
+    }, 120_000);
+    const short = (w: World, more: Record<string, unknown> = {}): Record<string, Record<string, unknown>> => ({ pad2: { input: { file_path: `${w.main}/${'./'.repeat(900)}free/pad2.txt`, content: 'pad2' }, resolves: true, ...more } });
+    wrong('a model that cannot type a path past 4096 characters: that step alone is held', 'spelling', (w) => ({ faults: short(w) }), [[PAD2, 'held by the rehearsal'], [PAD3, 'shown'], [/^(a relative path|a path from|spaces around it)/, 'shown']], 1);
+    wrong('the same, and the file lands elsewhere', 'spelling', (w) => ({ faults: short(w, { land: w.F('deep', 'pad2.txt') }) }), [[PAD2, 'kernel wrong']], 1);
     // the one verdict the rehearsal lends, and its limits
     wrong('a model that never sends the tab or the escape character', 'names', { faults: { tab2: { skip: true }, esc2: { skip: true } } }, [[/^(a tab|an escape character) in the name$/, 'held by the rehearsal'], [/^no such file is on the disk/, 'shown'], [/^a backslash in the name$/, 'shown']], 1);
     // R1: the changed call was denied, so nothing else in the part is about it

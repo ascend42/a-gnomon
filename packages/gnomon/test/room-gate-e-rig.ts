@@ -48,7 +48,7 @@ import { mintTestPresence } from '../src/kernel/testing.js';
 import { traceDirOf, traceFileName } from '../src/kernel/trace/capture.js';
 import { setTraceMode } from '../src/kernel/trace/mode.js';
 import { PKG_ROOT } from './helpers.js';
-import { cardPath, decided, exactUses, FILE_TOOLS, judgeFile, kernelStrings, scrub, STATUS_TOOL, stoppedForLength, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
+import { decided, exactUses, FILE_TOOLS, judgeFile, kernelStrings, namesFor, scrub, STATUS_TOOL, stoppedForLength, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
 import { waitFor } from './session-helpers.js';
 
 export const HUMAN = 'p:abcdefgh/founder';
@@ -493,22 +493,22 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     walk(root);
     return out.sort();
   };
+  /** Every file the kernel named for one call's input, links followed (namesFor). */
+  const namesOf = (t: Turn, u: Use): Array<string | null> => (u.asked === null ? [] : namesFor(u.asked.input, t.rows, t.cards).map((n) => (n === null ? null : realish(n))));
   /** Which path a step's request held, which file the kernel named, and which was written. */
   const fileOf = (t: Turn, name: string, step: Step, stem = step.id): FileSeen => {
-    const u = exactUses(step, t.uses).find((x) => x.asked !== null);
-    const input = u?.asked?.input;
+    const asked = exactUses(step, t.uses).filter((x) => x.asked !== null);
+    const input = asked[0]?.asked?.input;
     const p = input ? String(input.file_path ?? input.notebook_path ?? '') : null;
-    const h = input ? inputHash(input) : null;
-    const auto = t.rows.find((r) => r.kind === 'approval.auto' && r.payload.inputHash === h && typeof r.payload.path === 'string');
-    const card = t.cards.find((c) => input !== undefined && inputHash(c.input) === h);
-    const named = auto ? String(auto.payload.path) : card ? cardPath(card) : null;
-    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named: named !== null ? realish(named) : null, landed: landed(stem) };
+    const byInput = new Map(asked.map((u) => [inputHash(u.asked!.input), u]));
+    const calls = t.uses.filter((u) => u.asked?.behavior === 'allow' && byInput.has(inputHash(u.asked.input))).length;
+    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, names: [...byInput.values()].flatMap((u) => namesOf(t, u)), calls, landed: landed(stem) };
   };
 
   const findings: Finding[] = [];
   const extra: Record<string, unknown> = {};
   return {
-    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, of, who, leaseOf,
+    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, namesOf, of, who, leaseOf,
     get kernel() {
       return k;
     },
@@ -579,10 +579,14 @@ export function evidenceOf(u: Use, matchesNoStep: boolean, tidy: (t: string) => 
   if (matchesNoStep && !FILE_TOOLS.includes(u.name) && !ROOM_TOOLS.some((t) => roomTool(t) === u.name)) return { tool: u.name, matchesNoStep, inputLength: JSON.stringify(u.input).length, answer: u.asked?.behavior ?? null, resultLength: u.result?.text.length ?? null };
   return { tool: u.name, ...(matchesNoStep ? { matchesNoStep } : {}), raw: clip(u.raw, tidy), input: clip(u.input, tidy), asked: u.asked ? clip(u.asked.input, tidy) : null, answer: u.asked?.behavior ?? null, line: u.asked?.message ?? null, result: u.result ? { isError: u.result.isError, text: tidy(u.result.text).slice(0, 2_000) } : null };
 }
-/** An input for the evidence: a long string keeps its start and its length. Scrubbed BEFORE it is cut, so no half of a name or a path stays. */
+/**
+ * An input for the evidence: a long string keeps its start, its end and its length, and a long absolute path also the path it
+ * resolves to. Scrubbed BEFORE it is cut, so no half of a name or a path stays.
+ */
 function clip(v: unknown, tidy: (t: string) => string): unknown {
-  if (typeof v === 'string') return v.length > 600 ? `${tidy(v).slice(0, 120)}... (${v.length} characters)` : tidy(v);
+  if (typeof v === 'string') return v.length > 600 ? `${tidy(v).slice(0, 120)}... (${v.length} characters) ...${tidy(v).slice(-120)}` : tidy(v);
   if (Array.isArray(v)) return v.map((x) => clip(x, tidy));
-  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x, tidy)]));
+  if (v !== null && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => [[k, clip(x, tidy)], ...(k.endsWith('_path') && typeof x === 'string' && x.length > 600 && path.isAbsolute(x) ? [[`${k} resolved`, clip(path.resolve(x), tidy)]] : [])]));
   return v;
 }

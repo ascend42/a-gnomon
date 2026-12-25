@@ -658,8 +658,15 @@ final class AppIdentityTests: XCTestCase {
         return (app, team)
     }
 
-    /// An altered copy (one per alteration; the shared copy is never changed). `mutate` changes the copy only.
+    /// Launching an altered copy makes macOS put up a "GnomonHelper.app is damaged" window for the person at the Mac, and
+    /// the window outlives the test: they queue, and each OK shows the next. So nothing here launches one unless asked:
+    /// GNOMON_HELPER_ALTERED_LAUNCH=1 swift test --filter AppIdentityTests
+    static let alteredLaunchAsked = ProcessInfo.processInfo.environment["GNOMON_HELPER_ALTERED_LAUNCH"] == "1"
+
+    /// An altered copy, made to be launched (one per alteration; the shared copy is never changed). `mutate` changes the
+    /// copy only. Skips the test unless the launch was asked for.
     func alteredHelperCopy(_ mutate: (URL) throws -> Void) throws -> URL {
+        try XCTSkipUnless(Self.alteredLaunchAsked, "launching an altered copy opens a macOS warning: set GNOMON_HELPER_ALTERED_LAUNCH=1")
         let (shared, _) = try sharedHelperCopy()
         let dir = try classCacheDir().appendingPathComponent("altered-\(UUID().uuidString.prefix(6))", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -835,7 +842,8 @@ final class AppIdentityTests: XCTestCase {
         }
     }
 
-    /// MEASURED: one byte flipped inside the code of a copy, run directly (not as a peer).
+    /// MEASURED: one byte flipped inside the code of a copy, run directly (not as a peer). "Does not exit in 5 s" may only
+    /// mean that macOS holds it until its warning is answered; it does not show that the program could never run.
     func testAChangedExecutableDoesNotRunNormally() throws {
         let app = try alteredHelperCopy { app in
             let exe = app.appendingPathComponent("Contents/MacOS/gnomon-helper")

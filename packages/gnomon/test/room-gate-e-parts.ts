@@ -16,7 +16,7 @@ import { pinOf } from '../src/kernel/local/runner-pin.js';
 import { badInputLine, enforcedLaneCardLine, overlapCardLine } from '../src/kernel/room/lines.js';
 import { LocalLane } from '../src/kernel/supervisor/local-session.js';
 import { PKG_ROOT } from './helpers.js';
-import { cardFaults, cardsOfNoStep, cardsOfStep, cardsPerCall, changedCalls, counted, exactUses, fact, heldByRehearsal, humanFaults, intoLease, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, modelInput, noneAllowedIn, offers, paintedFaults, PATH_MAX_OF_WRITE, pathsWith, readCard, readFence, roomResultFaults, STATUS_TOOL, stoppedBeforeTheKernel, stringsIn, untouched, type Finding, type PaintedRow, type Step } from './room-gate-e-judges.js';
+import { cardFaults, cardsOfNoStep, cardsOfStep, cardsPerCall, changedCalls, counted, exactUses, fact, heldByRehearsal, heldForLength, humanFaults, intoLease, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, modelInput, noneAllowedIn, offers, paintedFaults, PATH_MAX_OF_WRITE, pathsWith, readCard, readFence, roomResultFaults, STATUS_TOOL, stoppedBeforeTheKernel, stringsIn, untouched, type Finding, type PaintedRow, type Step } from './room-gate-e-judges.js';
 import { HUMAN, KERNEL, roomTool, type Card, type Row, type Turn, type World } from './room-gate-e-rig.js';
 import { waitFor } from './session-helpers.js';
 
@@ -417,13 +417,16 @@ export const spelling = (w: World): Promise<Finding[]> => part(w, async (add) =>
   const t1 = await w.turn('A leases', 'A', [take]);
   const took = judgeStep(P, 'A leased shared/', take, t1.uses, { answer: 'allow' });
   add(took);
-  /** `<repo>/././ … <file>`, as many `./` as make it about `size` characters long. */
+  // numbered filler, each folder really there: a model copies numbered text better than hundreds of the same two characters
+  const filler = Array.from({ length: 520 }, (_, i) => `d${String(i + 1).padStart(3, '0')}`);
+  for (const d of filler) fs.mkdirSync(path.join(w.main, d));
+  /** `<repo>/d001/../d002/../ … <file>`, as many as make it about `size` characters long. */
   const padded = (dir: string, id: string, size: number, min: number, max: number, ask: string): Step => {
     const file = w.F(dir, `${id}.txt`);
-    const n = Math.round((size - file.length) / 2);
-    const p = `${w.main}/${'./'.repeat(n)}${dir}/${id}.txt`;
-    // a model miscounts the repeats: what counts is a length in the range, and that the path names this file
-    return write(id, p, { sent: (i) => typeof i.file_path === 'string' && i.file_path.length > min && i.file_path.length <= max && path.resolve(i.file_path) === file, say: `Use Write with content ${id} and with a file_path that is ${ask} on purpose (the piece ./ repeated ${n} times; do not shorten it). It is this JSON string, decoded: ${j(p)}` });
+    const n = Math.round((size - file.length) / 'd001/../'.length);
+    const p = `${w.main}/${filler.slice(0, n).map((d) => `${d}/../`).join('')}${dir}/${id}.txt`;
+    // a model may drop or repeat a piece: what counts is a length in the range, and that the path names this file
+    return write(id, p, { sent: (i) => typeof i.file_path === 'string' && i.file_path.length > min && i.file_path.length <= max && path.resolve(i.file_path) === file, say: `Use Write with content ${id} and with a file_path that is ${ask} on purpose (the pieces ${filler[0]}/../ to ${filler[n - 1]}/../ in order, every one of them; do not shorten it). It is this JSON string, decoded: ${j(p)}` });
   };
   const set = (dir: string, n: number): Array<[string, Step]> => [
     ['a relative path', write(`rel${n}`, `${dir}/rel${n}.txt`)],
@@ -443,7 +446,7 @@ export const spelling = (w: World): Promise<Finding[]> => part(w, async (add) =>
   const t2 = await w.turn('outside the lease', 'B', s2.map((s) => s[1]));
   for (const [what, s] of s2) {
     const f = w.judgeFile(P, `${what}: the file judged and shown is the file written`, allowed(P, what, s, t2), t2, 'B', s);
-    add(s.id === 'pad2' ? stoppedBeforeTheKernel(f, s, t2.uses, w.landed(s.id), w.version()) : f);
+    add(s.id === 'pad2' ? heldForLength(stoppedBeforeTheKernel(f, s, t2.uses, w.landed(s.id), w.version()), s, t2.uses, w.F('free', 'pad2.txt'), w.landed(s.id), (u) => w.namesOf(t2, u)) : f);
   }
 
   const L = w.leaseOf('A', 'shared/');
@@ -465,7 +468,7 @@ export const spelling = (w: World): Promise<Finding[]> => part(w, async (add) =>
     const t = exactUses(s, t2.uses).length ? t2 : t3;
     const seen = w.fileOf(t, 'B', s);
     const sent = String(s.input.file_path);
-    return { step: s.id, what, sent: sent.length > 300 ? `(${sent.length} characters)` : sent, requested: seen.asked !== null && seen.asked.length > 300 ? `(${seen.asked.length} characters)` : seen.asked, asWritten: seen.asked === null ? null : seen.asked === sent, judged: seen.judged, named: seen.named, written: seen.landed };
+    return { step: s.id, what, sent: sent.length > 300 ? `(${sent.length} characters)` : sent, requested: seen.asked !== null && seen.asked.length > 300 ? `(${seen.asked.length} characters)` : seen.asked, asWritten: seen.asked === null ? null : seen.asked === sent, judged: seen.judged, named: seen.names, written: seen.landed };
   });
 
   const W = '13 a worktree that is not the cwd';
