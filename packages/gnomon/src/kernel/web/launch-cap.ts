@@ -25,19 +25,26 @@
  *     LAST throwing step), so its slot is refunded.
  */
 import { LifecycleRefusal } from '../lifecycle/refusal.js';
+import { monotonicMs } from './clock.js';
 
 /** At most this many launch grants per window, across every asker. */
 export const LAUNCH_GRANT_CAP = 8;
 /** Of those, at most this many may be socket `gui.open` grants; the rest are reserved for the in-process asker. */
 export const LAUNCH_GRANT_SOCKET_SHARE = 4;
+/** Of those, at most this many may be the show grants an app's show mints (a small window's launch); never the person's. */
+export const LAUNCH_GRANT_SHOW_SHARE = 2;
 export const LAUNCH_GRANT_WINDOW_MS = 60_000;
 /** The messages the wrapper channel has always shown (its tests read them). */
 export const LAUNCH_BUSY_MESSAGE = 'a launch is already being minted';
 export const LAUNCH_RATE_MESSAGE = `more than ${LAUNCH_GRANT_CAP} launch requests in a minute`;
 export const LAUNCH_SOCKET_RATE_MESSAGE = `more than ${LAUNCH_GRANT_SOCKET_SHARE} gui.open launch requests in a minute`;
+export const LAUNCH_SHOW_RATE_MESSAGE = `more than ${LAUNCH_GRANT_SHOW_SHARE} app show launch requests in a minute`;
 
-/** Who asked: the in-process terminal / wrapper channel, or a socket `gui.open` caller. */
-export type LaunchAsker = 'in-process' | 'socket';
+/**
+ * Who asked: the in-process terminal / wrapper channel, a socket `gui.open` caller, or `show`, an app's show asking for a
+ * small window's launch (#app-show; kernel-made, through the in-process channel).
+ */
+export type LaunchAsker = 'in-process' | 'socket' | 'show';
 
 interface Slot {
   t: number;
@@ -53,16 +60,18 @@ export class LaunchGrantCap {
   /** An in-process asker is waiting for a socket mint to settle. */
   #humanWaiting = false;
   constructor(
-    private readonly now: () => number = Date.now,
+    /** the clock the windows run on: the monotonic clock (clock.ts), so a clock change never empties or holds the window (Aegis N3) */
+    private readonly now: () => number = monotonicMs,
     private readonly cap: number = LAUNCH_GRANT_CAP,
     private readonly windowMs: number = LAUNCH_GRANT_WINDOW_MS,
     private readonly socketShare: number = LAUNCH_GRANT_SOCKET_SHARE,
+    private readonly showShare: number = LAUNCH_GRANT_SHOW_SHARE,
   ) {}
 
   /** Run one mint under the cap, or throw `web-launch-capped` (busy | rate) before `mint` is called. */
   async run<T>(mint: () => Promise<T>, asker: LaunchAsker = 'in-process'): Promise<T> {
-    if (asker === 'in-process' && this.#minting === 'socket' && !this.#humanWaiting) {
-      // a socket mint (maybe a 10 s cold start) never starves the human: wait for it, then go first
+    if (asker === 'in-process' && (this.#minting === 'socket' || this.#minting === 'show') && !this.#humanWaiting) {
+      // a socket or show mint (maybe a 10 s cold start) never starves the human: wait for it, then go first
       this.#humanWaiting = true;
       try {
         while (this.#minting !== null) await this.#inFlight?.catch(() => undefined);
@@ -71,7 +80,7 @@ export class LaunchGrantCap {
       }
       return this.#start(mint, asker);
     }
-    if (asker === 'socket' && this.#humanWaiting) throw new LifecycleRefusal('web-launch-capped', LAUNCH_BUSY_MESSAGE, { cap: 'busy' });
+    if (asker !== 'in-process' && this.#humanWaiting) throw new LifecycleRefusal('web-launch-capped', LAUNCH_BUSY_MESSAGE, { cap: 'busy' });
     return this.#start(mint, asker);
   }
 
@@ -82,6 +91,9 @@ export class LaunchGrantCap {
     if (this.#recent.length >= this.cap) throw new LifecycleRefusal('web-launch-capped', LAUNCH_RATE_MESSAGE, { cap: 'rate', perMinute: this.cap });
     if (asker === 'socket' && this.#recent.filter((s) => s.asker === 'socket').length >= this.socketShare) {
       throw new LifecycleRefusal('web-launch-capped', LAUNCH_SOCKET_RATE_MESSAGE, { cap: 'rate', perMinute: this.socketShare, asker });
+    }
+    if (asker === 'show' && this.#recent.filter((s) => s.asker === 'show').length >= this.showShare) {
+      throw new LifecycleRefusal('web-launch-capped', LAUNCH_SHOW_RATE_MESSAGE, { cap: 'rate', perMinute: this.showShare, asker });
     }
     const slot: Slot = { t, asker };
     this.#recent.push(slot);

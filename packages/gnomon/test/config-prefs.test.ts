@@ -279,7 +279,7 @@ function dispatchRig() {
           return { ok: true, credential: 'read-token', principal: HUMAN, tokenId: 'rtk:T', expiresAt: new Date(Date.now() + 60_000).toISOString() };
         }
         const deviceId = p.who.deviceId === null ? undefined : (p.who.deviceId ?? DEV_A);
-        Object.assign(s, { principalKind: p.who.kind, credential: p.who.credential ?? 'device', features: p.who.features ?? ['prefs'] }, deviceId ? { deviceId } : {});
+        Object.assign(s, { principalKind: p.who.kind, credential: p.who.credential ?? 'device', features: p.who.features ?? ['prefs'], ...(p.who.credential === 'gui' ? { openedByApp: false } : {}) }, deviceId ? { deviceId } : {});
         if (p.who.credential === 'gui') return { ok: true, credential: 'gui', principal: HUMAN, deviceId, via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         return { ok: true, credential: 'device', principal: HUMAN, principalKind: p.who.kind, deviceId, keyId: 'k' };
       },
@@ -394,7 +394,7 @@ function kernelRig(home: string, signer: SoftwareEd25519Signer, resume?: { token
       // as the daemon wires it: the fold's second reader, for the launch grant of the device's own launch
       launchLook: (deviceId) => prefs.lookHint(deviceId),
       // #gui-resume: the page that was open across the restart reattaches once with its resume token, as its device
-      ...(resume ? { resume: new ResumeGate({ record: resumeRecordOf(resume.token, { principal: HUMAN, deviceId: resume.deviceId, ns: 'abcdefgh' }, Date.now()), ns: 'abcdefgh', isHumanDevice: (p, d) => p === HUMAN && d === resume.deviceId }) } : {}),
+      ...(resume ? { resume: new ResumeGate({ record: resumeRecordOf(resume.token, { principal: HUMAN, deviceId: resume.deviceId, ns: 'abcdefgh', openedByApp: false }, Date.now()), ns: 'abcdefgh', isHumanDevice: (p, d) => p === HUMAN && d === resume.deviceId }) } : {}),
       dispatcher: (endpointPath, web) =>
         createKernelDispatcher({
           authenticator: new SocketAuthenticator({ home, endpointPath, kernelSigner: signer, trust }),

@@ -799,6 +799,35 @@
       "why": "an app grant row names its log"
     },
     {
+      "name": "a log id whose first character is 8",
+      "row": {
+        "schemaVersion": "gnomon-app-grant:v1",
+        "appId": "app:01J0000000000000000000000A",
+        "publicKey": "BCoqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=",
+        "binding": {
+          "kind": "code-signature",
+          "teamId": "ABCDE12345",
+          "identifier": "com.example.app",
+          "profile": "developer-id"
+        },
+        "transport": "local",
+        "scopes": [
+          "show",
+          "view"
+        ],
+        "names": [
+          "branch",
+          "project",
+          "title"
+        ],
+        "until": "2027-01-31T00:00:00.000Z",
+        "cardId": "card:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+        "createdAt": "2026-12-25T12:00:00.000Z",
+        "logId": "log:8000000000000000000000000A"
+      },
+      "why": "an app grant row names its log"
+    },
+    {
       "name": "a missing log id",
       "row": {
         "schemaVersion": "gnomon-app-grant:v1",

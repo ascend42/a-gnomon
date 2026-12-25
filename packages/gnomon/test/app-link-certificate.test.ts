@@ -131,6 +131,15 @@ describe('#app-link-certificate: renewal', () => {
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(APP_CERT_TRY_GAP_MS);
   });
 
+  it('an expired certificate is tried again every check (a minute), not every 30 minutes: the try gap is chosen by what is left (Kernel 3)', async () => {
+    const r = rig({ failAfterFirst: true });
+    r.cert.start();
+    await r.advance(LIFE_MS + 2 * HOUR);
+    const afterEnd = r.tries.filter((t) => t >= T0 + LIFE_MS);
+    expect(afterEnd.length).toBeGreaterThan(10);
+    for (let i = 1; i < afterEnd.length; i += 1) expect(afterEnd[i]! - afterEnd[i - 1]!).toBeLessThanOrEqual(APP_CERT_CHECK_MS);
+  });
+
   it('answers nothing once its own end has passed', async () => {
     const r = rig({ failAfterFirst: true });
     r.cert.start();
@@ -175,5 +184,38 @@ describe('#app-link-certificate: renewal', () => {
     await flush();
     expect(cert.identity()).toBeNull();
     now += 1;
+  });
+});
+
+describe('#app-link-certificate: a clock set back is due (review 4)', () => {
+  it('a renewal try is not held back for the length of a backwards step', async () => {
+    const r = rig({ failTries: true });
+    r.cert.start();
+    await flush();
+    expect(r.tries).toHaveLength(1);
+    r.jump(-60 * 60 * 1000); // the clock goes back an hour: the try gap is not measured from the future
+    await r.cert.check();
+    expect(r.tries.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('#app-link-certificate: the first try and a sleep (review 8)', () => {
+  it('when no certificate is held yet, a failed first try is tried again within a minute, not after the renewal gap', async () => {
+    const r = rig({ failTries: true });
+    r.cert.start();
+    await flush();
+    expect(r.tries).toHaveLength(1);
+    await r.advance(90 * 1000);
+    expect(r.tries.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a gap between checks (a sleep) does not renew a certificate that has plenty of time left', async () => {
+    const r = rig();
+    r.cert.start();
+    await flush();
+    expect(r.tries).toHaveLength(1);
+    r.jump(40 * 60 * 1000); // the Mac slept forty minutes (past the try gap): a day of validity is still left
+    await r.cert.check();
+    expect(r.tries).toHaveLength(1);
   });
 });

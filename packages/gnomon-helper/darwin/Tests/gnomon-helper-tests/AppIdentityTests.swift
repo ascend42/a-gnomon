@@ -262,6 +262,21 @@ final class AppIdentityTests: XCTestCase {
 
     // MARK: the grant row (shared vectors)
 
+    /// The log id is a ULID, so its first character is 0 to 7 (ids.ts). AppIdentity.swift allowed any first character before.
+    func testTheGrantLogIdFirstCharacterIsZeroToSeven() throws {
+        let cases = try XCTUnwrap(try appVectors()["rowCases"] as? [Json])
+        var row = try XCTUnwrap(cases.first?["row"] as? Json)
+        XCTAssertNil(appGrantRowRefusal(row))
+        for first in ["0", "7"] {
+            row["logId"] = "log:" + first + String(repeating: "0", count: 24) + "A"
+            XCTAssertNil(appGrantRowRefusal(row), first)
+        }
+        for first in ["8", "9", "A", "Z"] {
+            row["logId"] = "log:" + first + String(repeating: "0", count: 24) + "A"
+            XCTAssertEqual(appGrantRowRefusal(row), "an app grant row names its log", first)
+        }
+    }
+
     func testTheSharedGrantRowsAreCheckedTheSameWay() throws {
         for c in try XCTUnwrap(try appVectors()["rowCases"] as? [Json]) {
             let name = c["name"] as? String ?? "?"

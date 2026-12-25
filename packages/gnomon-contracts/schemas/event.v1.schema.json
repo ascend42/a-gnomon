@@ -213,6 +213,7 @@
     "permit.reattributed",
     "permit.release",
     "permit.reserve",
+    "request.app.notice",
     "request.app.pair",
     "request.app.revoke",
     "request.app.settings",
@@ -466,6 +467,7 @@
     "paradigm.reviewed": "8.2.4:approvals",
     "paradigm.written": "8.2.4:approvals",
     "permit.reattributed": "8.0:P8-D98",
+    "request.app.notice": "8.4:app-link",
     "request.app.pair": "8.4:app-link",
     "request.app.revoke": "8.4:app-link",
     "request.app.settings": "8.4:app-link",
@@ -1575,6 +1577,9 @@
       "hsid",
       "showId",
       "cardId"
+    ],
+    "request.app.notice": [
+      "seen"
     ],
     "config.prefs": [
       "principal",

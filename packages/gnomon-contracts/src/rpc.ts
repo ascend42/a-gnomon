@@ -40,7 +40,7 @@ export interface VerbDescriptor {
     voice: Access;
     readToken: Access;
     peer: Access;
-    /** 8.4:app-link: a paired app's kind; every verb refuses it (`false`) until the app asks are served */
+    /** 8.4:app-link: a paired app's kind; every verb refuses it (`false`): an app asks only through the app socket's own requests */
     app: Access;
   };
 }
@@ -207,7 +207,7 @@ export const CLIENT_METHODS = Object.freeze([...VERB_NAMES, ...HUMAN_DEVICE_VERB
 
 /**
  * hello feature names reserved by P8-D98 (§2.4 rule 11, §5): per-client gates negotiated in the signed hello.
- * The kernel advertises none of them until it builds them (socket/auth.ts SERVER_FEATURES stays []); a client
+ * The kernel advertises each of them only once it builds it (socket/auth.ts SERVER_FEATURES); a client
  * that needs one and does not get it refuses the dependent operation, never degrades it.
  * 8.3:linked-sessions: `rooms` (#repo-room: status.rooms, the room rows and the lease asks; a kernel without it gets
  * location groups and no room key) and `prefs` (#config-prefs: the auth result's prefs and request.config.prefs).

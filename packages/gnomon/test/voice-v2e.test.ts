@@ -302,6 +302,7 @@ function drig() {
           return { ok: true, credential: 'read-token', principal: 'p:abcdefgh/x', tokenId: 'rtk:T', expiresAt: new Date(Date.now() + 60_000).toISOString() };
         }
         Object.assign(s, { principalKind: p.who.kind, deviceId: 'dev:abcdefgh/mac', credential: p.who.credential ?? 'device' });
+        if (p.who.credential === 'gui') Object.assign(s, { openedByApp: false }); // a page the person opened
         if (p.who.credential === 'gui') return { ok: true, credential: 'gui', principal: 'p:abcdefgh/x', deviceId: 'dev:abcdefgh/mac', via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         return { ok: true, credential: 'device', principal: 'p:abcdefgh/x', principalKind: p.who.kind, deviceId: 'dev:abcdefgh/mac', keyId: 'k' };
       },

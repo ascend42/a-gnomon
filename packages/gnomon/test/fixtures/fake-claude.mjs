@@ -28,7 +28,8 @@ const dir = path.dirname(path.dirname(process.argv[2] ?? process.argv[1])); // t
 const self = process.argv[3];
 const args = process.argv.slice(4);
 let mode = {};
-try { mode = JSON.parse(readFileSync(path.join(dir, 'mode.json'), 'utf8')); } catch { mode = {}; }
+let badMode = null;
+try { mode = JSON.parse(readFileSync(path.join(dir, 'mode.json'), 'utf8')); } catch (e) { mode = {}; if (e?.code !== 'ENOENT') badMode = String(e?.message); } // no file: the defaults; an unreadable one is traced below
 const trace = (o) => { try { appendFileSync(path.join(dir, 'trace.jsonl'), `${JSON.stringify(o)}\n`); } catch { /* sandboxed away */ } };
 const out = (o) => process.stdout.write(`${typeof o === 'string' ? o : JSON.stringify(o)}\n`);
 
@@ -46,6 +47,7 @@ if (args[0] === 'auth') {
 if (mode.ignoreTerm) process.on('SIGTERM', () => trace({ t: 'sigterm-ignored' })); // first: before any startup work
 // identity values (never secrets) so the session-env tests can check they came from the OS, not the daemon
 const ident = Object.fromEntries(['USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'PATH'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+if (badMode !== null) trace({ t: 'bad-mode', error: badMode });
 trace({ t: 'argv', args, self, home: process.env.HOME, envKeys: Object.keys(process.env).sort(), ident, pid: process.pid });
 // P8-D94: emulate Claude's SessionStart command hooks — from --settings, and from the repo's project/local
 // layers ONLY when --setting-sources names them (the semantics the audited mode relies on)

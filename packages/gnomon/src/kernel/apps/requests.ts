@@ -27,16 +27,20 @@ export interface AppRequestAsker extends AppWindowConnection {
   readonly principal: string | undefined;
   readonly principalClass: string;
   readonly credential: string | undefined;
-  readonly surface?: string | null;
+  readonly surface: string | null;
 }
 
 export interface AppRequests {
   pair(asker: AppRequestAsker, payload: unknown): Promise<unknown>;
   settings(asker: AppRequestAsker, payload: unknown): Promise<unknown>;
+  notice(asker: AppRequestAsker, payload: unknown): Promise<unknown>;
 }
 
 const PAIR_KEYS = ['op', 'names', 'show', 'until'] as const;
 const SETTINGS_KEYS = ['scope', 'base', 'set', 'keepWider'] as const;
+const NOTICE_KEYS = ['seen'] as const;
+/** The one notice the person can check: the pending-revoke store was damaged (contracts APP_NOTICE_VALUES). */
+const NOTICE_SEEN = 'revokes-damaged';
 const MS_PER_MINUTE = 60_000;
 const MS_PER_SECOND = 1_000;
 
@@ -71,7 +75,12 @@ export function createAppRequests(get: () => AppHost | null, now: () => number =
         return {};
       }
       if (p.op !== 'open') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.app.pair takes op open or close');
-      const avail = h.status().available;
+      let avail = h.status().available;
+      // a link whose listen failed is tried now, not at its next retry (Kernel 1): the pairing is refused only if it still fails
+      if (avail.available === false && avail.why === 'not-listening') {
+        await h.refresh();
+        avail = h.status().available;
+      }
       if (avail.available === false) throw refusalOf('app-unavailable', { why: avail.why });
       // R1: opening pairing widens what an app can do, so only Gnomon's own window may open it
       if (!appWindowMayWiden(appWindowFacts(asker), home)) throw refusalOf('app-window', { why: 'widen-needs-gnomon-window' });
@@ -94,6 +103,18 @@ export function createAppRequests(get: () => AppHost | null, now: () => number =
         if (r.why === 'bad-params') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'the pairing window takes valid limits, names and until');
         throw refusalOf(r.why);
       }
+      return {};
+    },
+
+    /**
+     * request.app.notice{seen}: the person says they checked the damaged list. No row; the answer is {}. The mark ends
+     * here or at the next disconnect of an app (AppHost.noticeChecked). Only the person's own gui or device page reaches it
+     * (the dispatcher's window gate refuses a page an app opened).
+     */
+    async notice(_asker, payload) {
+      const p = bodyOf(payload, NOTICE_KEYS, 'request.app.notice takes {seen}');
+      if (p.seen !== NOTICE_SEEN) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `request.app.notice takes seen: ${NOTICE_SEEN}`);
+      hostOf(get).noticeChecked();
       return {};
     },
 

@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mintId } from '@a-company/gnomon-contracts';
 import { AppClient } from '../src/kernel/apps/channel.js';
+import { REQUIREMENT_RECORD_AFTER_MS, RequirementWatch } from '../src/kernel/apps/requirement-watch.js';
 import { encodeRequest, parseFromGnomon, type AppFromGnomon } from '../src/kernel/apps/protocol.js';
 import type { AppCheckAOutcome } from '../src/kernel/identity/app-identity.js';
 import {
@@ -205,6 +206,71 @@ describe('#app-socket: the 13 rules for step 2e', () => {
     const run = await connectAuth(h, mintId('app'), makeAppKey());
     expect(errorOf(await read(run))).toEqual({ code: 'UNAVAILABLE', reason: 'unavailable', next: 'retry' });
     expect(await run.wire.next()).toBeNull();
+  });
+
+  it('an app mid-update (a requirement-failed check A) is not recorded as wrong-program, and is answered next: retry (Aegis wiring finding 9)', async () => {
+    h = await makeHarness();
+    await listen(h);
+    const key = makeAppKey();
+    const appId = mintId('app');
+    foldGrant(h, appId, key.pk);
+    h.autoA = { ok: false, kind: 'refused', why: 'requirement-failed', pid: PEER.pid, pidVersion: PEER.pidVersion };
+    const run = await connectAuth(h, appId, key);
+    await stepTwoAndThree(run);
+    expect(errorOf(await read(run))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    expect(h.events.some((e) => (e as { kind: string }).kind === 'app.refused')).toBe(false);
+  });
+
+  it('L3: an app whose requirement check fails again minutes later is recorded as wrong-program; the first failure is not', async () => {
+    // a watch that counts any repeat as due (the gap is covered by requirement-watch.test.ts)
+    h = await makeHarness({ requirementWatch: new RequirementWatch(() => Date.now(), 0) });
+    await listen(h);
+    const key = makeAppKey();
+    const appId = mintId('app');
+    foldGrant(h, appId, key.pk);
+    h.autoA = { ok: false, kind: 'refused', why: 'requirement-failed', pid: PEER.pid, pidVersion: PEER.pidVersion };
+    const first = await connectAuth(h, appId, key);
+    await stepTwoAndThree(first);
+    expect(errorOf(await read(first))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    expect(h.events.some((e) => (e as { kind: string }).kind === 'app.refused')).toBe(false);
+    const again = await connectAuth(h, appId, key);
+    await stepTwoAndThree(again);
+    expect(errorOf(await read(again))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    expect(h.events).toContainEqual({ kind: 'app.refused', payload: { appId, why: 'wrong-program' } });
+  });
+
+  it('Aegis N1: an app that signs in forgets its first requirement failure, so a failure days later is a first one (no row); a failure minutes after that is a row', async () => {
+    let clock = 1_000_000;
+    h = await makeHarness({ requirementWatch: new RequirementWatch(() => clock, REQUIREMENT_RECORD_AFTER_MS) });
+    await listen(h);
+    const key = makeAppKey();
+    const appId = mintId('app');
+    foldGrant(h, appId, key.pk);
+    const refusedRows = () => h.events.filter((e) => (e as { kind: string }).kind === 'app.refused');
+    // the update's first failure: answered retry, no row
+    h.autoA = { ok: false, kind: 'refused', why: 'requirement-failed', pid: PEER.pid, pidVersion: PEER.pidVersion };
+    const first = await connectAuth(h, appId, key);
+    await stepTwoAndThree(first);
+    expect(errorOf(await read(first))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    // the app then signs in normally: the first failure is forgotten
+    h.autoA = { ok: true, peer: PEER };
+    const signed = await connectAuth(h, appId, key);
+    await stepTwoAndThree(signed);
+    expect(await read(signed)).toMatchObject({ kind: 'result', result: { appId } });
+    signed.wire.end();
+    // days later the app fails once more: a first failure again, so no row
+    clock += 3 * 24 * 60 * 60 * 1000;
+    h.autoA = { ok: false, kind: 'refused', why: 'requirement-failed', pid: PEER.pid, pidVersion: PEER.pidVersion };
+    const later = await connectAuth(h, appId, key);
+    await stepTwoAndThree(later);
+    expect(errorOf(await read(later))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    expect(refusedRows()).toHaveLength(0);
+    // a failure more than a few minutes after that first one is a repeat: its row is written
+    clock += REQUIREMENT_RECORD_AFTER_MS;
+    const repeat = await connectAuth(h, appId, key);
+    await stepTwoAndThree(repeat);
+    expect(errorOf(await read(repeat))).toEqual({ code: 'AUTH', reason: 'refused', next: 'retry' });
+    expect(h.events).toContainEqual({ kind: 'app.refused', payload: { appId, why: 'wrong-program' } });
   });
 
   it('rule 3: after check B the peer must match the grant binding; a team change is identity-changed and the grant stands', async () => {

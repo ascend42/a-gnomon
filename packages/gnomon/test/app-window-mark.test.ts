@@ -9,7 +9,7 @@ import { RefusedError } from '@a-company/gnomon-contracts';
 import { appWindowFacts, appWindowMayWiden } from '../src/kernel/apps/window-facts.js';
 import { windowMarkOf } from '../src/kernel/socket/dispatch.js';
 import { GuiAccess } from '../src/kernel/web/launch.js';
-import { ResumeGate, parseResumeRecord, resumeRecordOf, mintResumeToken } from '../src/kernel/web/resume.js';
+import { ResumeGate, parseResumeRecord, resumeRecordOf, mintResumeToken, type ResumeRecord } from '../src/kernel/web/resume.js';
 import { ApprovalBroker, approvalsKeyFrom, type PresenceProvider } from '../src/kernel/broker/index.js';
 import { approveMessage, KeyRing, signaturePreimage, SoftwareEd25519Signer } from '../src/kernel/log/signer.js';
 import { mintTestPresence } from '../src/kernel/testing.js';
@@ -94,21 +94,23 @@ describe('#app-window: the mark at the launch and in the resume record', () => {
     if (x.kind === 'fresh') expect(appWindowFacts({ credential: 'gui', surface: 'browser', ...(x.binding.openedByApp !== undefined ? { openedByApp: x.binding.openedByApp } : {}) }).openedByApp).toBe(true);
   });
 
-  it('a resume keeps the mark of the page it resumes; a record without the mark counts as opened by an app', () => {
+  it('a resume keeps the mark of the page it resumes; a record without the mark is not resumable at all', () => {
     const now = Date.UTC(2026, 11, 25, 12);
     const token = mintResumeToken();
     const marked = resumeRecordOf(token, { principal: HUMAN, deviceId: 'dev-1', ns: 'ns-1', openedByApp: true }, now);
     const gate = new ResumeGate({ record: marked, ns: 'ns-1', isHumanDevice: () => true, now: () => now });
     expect(gate.exchange(token)).toMatchObject({ kind: 'fresh', binding: { openedByApp: true } });
+    const own = resumeRecordOf(token, { principal: HUMAN, deviceId: 'dev-1', ns: 'ns-1', openedByApp: false }, now);
+    expect(new ResumeGate({ record: own, ns: 'ns-1', isHumanDevice: () => true, now: () => now }).exchange(token)).toMatchObject({ kind: 'fresh', binding: { openedByApp: false } });
 
-    const unmarked = parseResumeRecord({ schemaVersion: 'gnomon-gui-resume:v1', digest: marked.digest, principal: HUMAN, deviceId: 'dev-1', ns: 'ns-1', mintedAt: now, expiresAt: now + 1000 }, now);
-    expect(unmarked).not.toBeNull();
-    expect(unmarked!.openedByApp).toBeUndefined();
-    const gate2 = new ResumeGate({ record: unmarked, ns: 'ns-1', isHumanDevice: () => true, now: () => now });
-    const x = gate2.exchange(token);
-    expect(x.kind).toBe('fresh');
-    if (x.kind === 'fresh') expect(x.binding.openedByApp).toBeUndefined();
-    expect(appWindowFacts({ credential: 'gui', surface: 'browser', ...(x.kind === 'fresh' && x.binding.openedByApp !== undefined ? { openedByApp: x.binding.openedByApp } : {}) }).openedByApp).toBe(true);
+    // a record an older Gnomon wrote (no mark) is refused when it is handed over: the page gets the unknown-token answer
+    const unmarkedRaw = { schemaVersion: 'gnomon-gui-resume:v1', digest: marked.digest, principal: HUMAN, deviceId: 'dev-1', ns: 'ns-1', mintedAt: now, expiresAt: now + 1000 };
+    expect(parseResumeRecord(unmarkedRaw, now)).toBeNull();
+    const none = new ResumeGate({ record: parseResumeRecord(unmarkedRaw, now), ns: 'ns-1', isHumanDevice: () => true, now: () => now });
+    expect(none.exchange(token)).toEqual({ kind: 'unknown' });
+    // and a record that reaches the gate without a mark (a caller that skipped the parse) is still not resumed
+    const bypass = new ResumeGate({ record: { ...unmarkedRaw, openedByApp: undefined } as unknown as ResumeRecord, ns: 'ns-1', isHumanDevice: () => true, now: () => now });
+    expect(bypass.exchange(token)).toEqual({ kind: 'unknown' });
     expect(parseResumeRecord({ ...marked, openedByApp: 'yes' } as unknown as Record<string, unknown>, now)).toBeNull();
   });
 });
@@ -203,7 +205,7 @@ describe('#app-window: which decisions a page an app opened may make (every kind
 });
 
 describe('#app-window: who may widen, by home and by the page', () => {
-  const page = (o: { credential?: string; surface?: string; appBound?: boolean; openedByApp?: boolean }) => appWindowFacts(o);
+  const page = (o: { credential?: string; surface?: string; appBound?: boolean; openedByApp?: boolean }) => appWindowFacts({ ...o, surface: o.surface ?? null });
   const cases: Array<[string, ReturnType<typeof page>, boolean, boolean]> = [
     // [name, facts, may widen in a normal home, may widen in a development home]
     ['own wrapper window (app-bound, not opened by an app)', page({ credential: 'gui', surface: 'wrapper', appBound: true, openedByApp: false }), true, true],
@@ -224,10 +226,15 @@ describe('#app-window: who may widen, by home and by the page', () => {
   }
 });
 
-describe('#app-window: the development marker the daemon reads', () => {
-  it('the daemon\'s file name is the CLI\'s DEV-ONLY marker', async () => {
-    const { DEV_HOME_MARKER } = await import('../src/cli/dev-home.js');
-    const src = (await import('node:fs')).readFileSync(new URL('../src/kernel/lifecycle/daemon.ts', import.meta.url), 'utf8');
-    expect(src).toContain(`const DEV_HOME_MARKER_FILE = '${DEV_HOME_MARKER}';`);
+describe('#app-window: the development rule comes only from the start options (Aegis wiring finding 2)', () => {
+  it('the kernel never reads the marker file: a real start with the marker present refuses to widen, and only gnomon dev up passes developmentHome', async () => {
+    const fs = await import('node:fs');
+    const daemon = fs.readFileSync(new URL('../src/kernel/lifecycle/daemon.ts', import.meta.url), 'utf8');
+    expect(daemon).not.toContain('DEV_HOME_MARKER_FILE');
+    expect(daemon).not.toContain('existsSync(path.join(home, DEV');
+    expect(daemon).toContain('createAppRequests(() => appHost, undefined, { developmentHome: opts.developmentHome === true })');
+    expect(daemon).toMatch(/developmentHome\?: boolean/);
+    const dev = fs.readFileSync(new URL('../src/cli/dev-cli.ts', import.meta.url), 'utf8');
+    expect(dev).toContain('developmentHome: true');
   });
 });

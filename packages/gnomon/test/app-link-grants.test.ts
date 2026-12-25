@@ -250,6 +250,14 @@ describe('newest per identity: pairing again leaves one key', () => {
     expect(b.live(T0)).toHaveLength(0);
   });
 
+  it('the newest is the one with the higher log position, whatever order the rows arrive in (Aegis N2)', () => {
+    const b = book();
+    // the newer pairing's row lands first; the older one's row resolves later, so it must not take over
+    b.fold(grantAt(2, APP_B, CARD_B));
+    b.fold(grantAt(1, APP_A, CARD_A));
+    expect(b.live(T0).map((g) => g.appId)).toEqual([APP_B]);
+  });
+
   it('a different identifier is a different key', () => {
     const b = book();
     b.fold(grantAt(1, APP_A, CARD_A));

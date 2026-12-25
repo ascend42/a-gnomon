@@ -7,7 +7,9 @@
  *
  *   - Uses only node:crypto and the byte layouts of @a-company/gnomon-contracts (app.ts). No sockets, no grants, no
  *     clock of its own (the caller passes `now`), and no logging: the socket (step 2e) drives it.
- *   - Every failure throws AppChannelError and closes the object. Nothing here answers a request.
+ *   - Every failure throws AppChannelError. A frame that fails (its size, its count, its bytes) closes the channel; a refused
+ *     answer() throws. The connection that holds the object answers the app with a plain error and closes it, so a
+ *     refused object is never asked again. Nothing here answers a request.
  *   - The key the kernel signs with, the certificate, and the app's keychain signer are all injected.
  *
  * Which method the kernel socket calls, in order (step 2e):
@@ -45,6 +47,7 @@ export type AppMode = 'auth' | 'pair';
 /** Why a handshake step or a frame was refused. Each refusal closes the object that raised it. */
 export type AppChannelReason =
   | 'bad-message'
+  | 'sign-failed'
   | 'no-shared-protocol'
   | 'bad-point'
   | 'no-certificate'
@@ -72,12 +75,12 @@ export class AppChannelError extends Error {
   }
 }
 
-/** The app's first line (step 1). */
-export interface AppHello {
+/** The app's first line (step 1). A type alias, so an object spread of it is a plain request params record. */
+export type AppHello = {
   readonly protocols: readonly string[];
   readonly mode: AppMode;
   readonly commit: string;
-}
+};
 
 /** The kernel's certificate form of `server` (step 2): base64 signed bytes, base64 DER signature, base64 X9.63 key. */
 export interface AppCertificateShape {
@@ -605,7 +608,20 @@ export class AppClient {
       });
       if (!ed25519Verify(ed25519Key(publicKeyText), Buffer.from(serverPreimage, 'utf8'), serverSigBytes)) fail('bad-server-sig');
       const a = appClientPreimage(this.#options.mode, serverPreimage, this.#clientEphemeral, this.#subject);
-      const sigBytes = this.#options.sign(Buffer.from(a, 'utf8'));
+      let sigBytes: Uint8Array;
+      try {
+        sigBytes = this.#options.sign(Buffer.from(a, 'utf8'));
+      } catch {
+        // the app's keychain refused (locked, cancelled, no key): its own reason, with no detail of the key or the error
+        fail('sign-failed');
+      }
+      // a signer that answers later (a Promise) or with no bytes is the same refusal: an empty signature is never sent
+      const signed: unknown = sigBytes;
+      if (signed instanceof Promise) {
+        signed.catch(() => undefined);
+        fail('sign-failed');
+      }
+      if (!(signed instanceof Uint8Array) || signed.length === 0) fail('sign-failed');
       if (this.#ecdh === undefined) fail('wrong-state');
       const shared = this.#ecdh.computeSecret(serverRaw);
       this.#ecdh = undefined; // the ECDH key is used once

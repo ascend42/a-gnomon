@@ -102,7 +102,7 @@ export async function attachInProcess(handle: DaemonHandle, o: { home: string; c
       client,
       launch: () => handle.requestWebLaunch(client.connId!),
       launchAppBound: () => handle.requestWebLaunch(client.connId!, 'in-process', { appBound: true }),
-      launchShow: () => handle.requestWebLaunch(client.connId!, 'in-process', { openedByApp: true }),
+      launchShow: () => handle.requestWebLaunch(client.connId!, 'show', { openedByApp: true }),
       wrapperWindows: handle.wrapperWindows,
       stop: async () => {
         await client.close().catch(() => undefined);

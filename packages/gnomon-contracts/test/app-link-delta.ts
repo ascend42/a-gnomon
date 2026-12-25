@@ -19,7 +19,7 @@ export const APP_TAG = '8.4:app-link';
 
 export const APP_NEW_KINDS: readonly string[] = Object.freeze([
   'grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings',
-  'request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window',
+  'request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window', 'request.app.notice',
 ]);
 export const APP_NEW_OPTIONAL_KINDS: readonly string[] = Object.freeze(['app.connected', 'app.settings', 'request.app.pair', 'request.app.settings', 'request.app.window']);
 export const APP_NEW_REFUSAL_REASONS: readonly string[] = Object.freeze(['app-not-client', 'app-pairing-busy', 'app-limit', 'app-above-grant', 'app-unavailable', 'app-window']);

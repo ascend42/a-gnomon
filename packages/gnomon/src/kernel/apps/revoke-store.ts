@@ -19,7 +19,7 @@ export const PENDING_REVOKES_FILE = 'app-pending-revokes.json';
 export const PENDING_REVOKES_FORMAT = 'gnomon-app-pending-revokes:v1';
 
 const APP_ID = /^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
-const REASONS: readonly string[] = ['human', 'replaced'];
+const REASONS: readonly string[] = ['human', 'replaced', 'not-delivered'];
 const O_NOFOLLOW: number = (fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 

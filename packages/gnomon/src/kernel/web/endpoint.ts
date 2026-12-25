@@ -88,6 +88,7 @@ import { PRE_AUTH_MAX_FRAME_BYTES } from '../socket/server.js';
 import { gateRunningChild } from '../lifecycle/sea.js';
 import { GUI_BUNDLE_HASH, materializeGuiBundle } from './gui-pin.js';
 import { GuiAccess, type GuiSession, type LaunchBinding } from './launch.js';
+import { monotonicMs } from './clock.js';
 import type { ResumeGate } from './resume.js';
 import { LaunchGrantCap, type LaunchAsker } from './launch-cap.js';
 import {
@@ -146,7 +147,10 @@ export interface WebEndpointOptions {
   blobs?: BlobSource;
   /** The child entry; default: dist/transport/gnomon-web.js of this package. */
   scriptPath?: string;
+  /** the wall clock (the shown expiresAt, the sessions' times); default Date.now */
   now?: () => number;
+  /** the monotonic clock of the launch cap, the attempt limit and a token's age (clock.ts); default monotonicMs (a test seam) */
+  mono?: () => number;
   lingerMs?: number;
   authDeadlineMs?: number;
   maxConnections?: number;
@@ -250,6 +254,7 @@ export class WebEndpoint {
   readonly #launcher: (input: TransportLaunchInput) => ChildLaunchPlan;
   readonly #bundle: { dir: string; hash: string };
   readonly #now: () => number;
+  readonly #mono: () => number;
   readonly access: GuiAccess;
   /** The ONE launch-grant cap (launch-cap.ts): terminal Enter, the wrapper channel and gui.open all draw on it. */
   readonly launchCap: LaunchGrantCap;
@@ -289,8 +294,9 @@ export class WebEndpoint {
   private constructor(opts: WebEndpointOptions, seams: WebEndpointSeams) {
     this.#o = opts;
     this.#now = opts.now ?? Date.now;
-    this.access = new GuiAccess(this.#now);
-    this.launchCap = new LaunchGrantCap(this.#now);
+    this.#mono = opts.mono ?? monotonicMs;
+    this.access = new GuiAccess(this.#now, this.#mono);
+    this.launchCap = new LaunchGrantCap(this.#mono);
     const platform = opts.platform ?? process.platform;
     this.#launcher = seams.launcher ?? ((input) => transportLaunchPlan(input, platform));
     this.#bundle = seams.bundle ?? { dir: '', hash: GUI_BUNDLE_HASH };
@@ -347,8 +353,12 @@ export class WebEndpoint {
     // `via` is the asker class (socket gui.open draws only its own share — launch-cap.ts, Aegis M2)
     // S4 B1: only the in-process wrapper channel mints an app-bound token (gui.open is via 'socket' and never does)
     const appBound = o.appBound === true && via === 'in-process';
-    // #app-window (design 2.8): only the in-process wrapper channel asks for a small window's page (a show), so the mark is kernel-set
-    const openedByApp = o.openedByApp === true && via === 'in-process';
+    // #app-window (design 2.8, Aegis wiring finding 1): the mark follows the class and nothing else. A show is always an
+    // app's, so it is always marked; only a show may be marked. Refused here, before any slot is taken, so a show can never
+    // open the person's own page and the person's launches are never marked.
+    const openedByApp = via === 'show';
+    if (openedByApp && o.openedByApp !== true) throw new LifecycleRefusal('web-launch-refused', 'an app show launch is marked opened by an app: a show carries the mark', { connId: asker.connId });
+    if (!openedByApp && o.openedByApp === true) throw new LifecycleRefusal('web-launch-refused', 'only an app show launch is marked opened by an app', { connId: asker.connId });
     return this.launchCap.run(() => this.#mintLaunch(asker as Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound, openedByApp), via);
   }
 
@@ -1035,8 +1045,8 @@ export class WebEndpoint {
       if (want === 'hello') c.state.phase = 'pre-auth';
       // rule 8. Defence in depth: today every failed auth closes the connection and a second auth on an
       // authenticated one is refused and closes too, so at most one attempt per connection can arrive.
-      if (want === 'auth' && !c.limiter.attempt(this.#now())) return this.#closeConn(c, WS_CLOSE_POLICY);
-    } else if (req.method === 'auth' && !c.limiter.attempt(this.#now())) return this.#closeConn(c, WS_CLOSE_POLICY);
+      if (want === 'auth' && !c.limiter.attempt(this.#mono())) return this.#closeConn(c, WS_CLOSE_POLICY);
+    } else if (req.method === 'auth' && !c.limiter.attempt(this.#mono())) return this.#closeConn(c, WS_CLOSE_POLICY);
     const isNotification = !Object.hasOwn(req, 'id');
     this.#enqueue(c, async () => {
       if (c.closing || c.closed) return;
@@ -1071,14 +1081,23 @@ export class WebEndpoint {
       .finally(() => void c.queued--);
   }
 
-  /** A page's auth is final: the linger timer re-arms, then the owner hears the page (its mark is already set). */
+  /**
+   * A page's auth is final: the linger timer re-arms, then the owner hears the page (its mark is already set). The owner
+   * runs after this connection's auth reply is written (ctx.afterReply, run once the reply is sent): a page adds its
+   * notification listener only when it reads the reply, so a notification the owner sends at once is dropped.
+   */
   #committed(conn: ConnAuthState): void {
     this.#lingerCheck();
-    try {
-      this.#o.onAuthed?.(conn);
-    } catch {
-      /* the owner's hook is its own; a throw there never ends a page's auth */
-    }
+    const hear = (): void => {
+      try {
+        this.#o.onAuthed?.(conn);
+      } catch {
+        /* the owner's hook is its own; a throw there never ends a page's auth */
+      }
+    };
+    const c = [...this.#ws.values()].find((x) => x.connId === conn.connId);
+    if (c && !c.closing && !c.closed) c.afterReply.push(hear);
+    else hear();
   }
 
   /* ── auth {launchToken} / {reconnect} ──────────────────────────────── */
@@ -1112,8 +1131,8 @@ export class WebEndpoint {
         case 'replay':
           return fail('replayed-transcript', 'this resume token was already used', { replay: true, logPayload: { form: 'resume', surface } });
         case 'fresh': {
-          // #app-window: the resumed page keeps its mark; a record without one counts as opened by an app
-          conn.openedByApp = r.binding.openedByApp !== false;
+          // #app-window: the resumed page keeps its mark (the record always names one: a record without one is never resumable)
+          conn.openedByApp = r.binding.openedByApp;
           const { guiToken } = this.access.issue({ connId: conn.connId, deviceId: r.binding.deviceId, principal: r.binding.principal, surface, via: 'resume', openedByApp: conn.openedByApp });
           conn.phase = 'authenticated';
           conn.credential = 'gui';

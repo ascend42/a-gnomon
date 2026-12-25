@@ -161,8 +161,8 @@ const LOCAL_LANE = '8.0:local-lane' as const;
 const LINKED = '8.3:linked-sessions' as const;
 /**
  * #app-link (spec §3.11, TD-2026-12-25-833; the arc's ONE clientApiId move, contracts first): the paired-app rows
- * (grant.app, app.revoked, app.connected, app.refused, app.shown, app.settings) and the human's four asks
- * (request.app.pair, request.app.revoke, request.app.settings, request.app.window). Closed, in app.ts. The three
+ * (grant.app, app.revoked, app.connected, app.refused, app.shown, app.settings) and the human's five asks
+ * (request.app.pair, request.app.revoke, request.app.settings, request.app.window) and the damaged-list acknowledgement (request.app.notice). Closed, in app.ts. The three
  * phase 2 names room.post, room.read and request.room.post are retired by this move (section 1.5 of the design).
  */
 const APP_LINK = '8.4:app-link' as const;
@@ -479,9 +479,9 @@ const TABLE: Row[] = [
   // app.revoked, app.connected, app.refused and app.shown are the kernel's; app.settings is the whole settings object of a scope.
   ['grant', 'kernel', 'app', APP_LINK],
   ['app', 'kernel', 'revoked connected refused shown settings', APP_LINK],
-  // request.app.pair / .revoke / .settings / .window: the human's asks (a gui or device credential; no presence); unserved
-  // until the app socket and the kernel's grant step are built.
-  ['request', 'kernel', 'app.pair app.revoke app.settings app.window', APP_LINK],
+  // request.app.pair / .revoke / .settings / .window / .notice: the human's asks (a gui or device credential; no presence);
+  // .notice writes no row (the kernel answers {} and clears the damaged-list notice)
+  ['request', 'kernel', 'app.pair app.revoke app.settings app.window app.notice', APP_LINK],
 ];
 
 /** Per-kind sensitivity overrides from §9.1's last column. */

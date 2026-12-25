@@ -45,6 +45,14 @@ components:
     tags: [gnomon, kernel, socket, rules, paradigm-8]
     signals: ["!approval.rule.disabled", "!approval.rule.enabled"]
   socket:
+    app-link-step3: >-
+      Step 3 (8.4:app-link; Aegis findings 5 and 6 and the notice ask). request.app.notice{seen} is routed to the apps port
+      for a gui or device human, after the window gate; the port answers {} and writes no row (test/app-notice-ask.test.ts).
+      The approve press's isLive re-reads windowStillAllows after the presence prompt, so a window that lost its right while
+      the prompt waited refuses ENGINE gone and decides nothing (test/app-window-prompt-gone.test.ts). The apps port's
+      `notice` is optional, like pair and settings: absent, the request is refused like any unserved kind.
+      A press refused after the password prompt says why: `window` (the window lost its right to approve: the words say so)
+      or `closed` (the connection closed), both reason gone (broker goneWhy; test/app-window-prompt-gone.test.ts).
     windows-pipe: >-
       BUILT (Windows parity W3, docs/plans/gnomon-windows.md; spec §16 Kernel endpoint, G-WIN-01, probe P03).
       On win32 selectSocketPath returns the named pipe gnomon-<32 hex> (windowsPipePath: sha256 of the case-folded

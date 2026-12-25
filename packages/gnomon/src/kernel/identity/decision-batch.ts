@@ -194,6 +194,8 @@ export function presenceModeRowRefusal(r: Row): string | null {
 }
 
 const LOG_ID = /^log:[0-9A-HJKMNP-TV-Z]{26}$/;
+/** an app grant row's log: a ULID, so its first character is 0 to 7 (the helper's pattern, AppIdentity.swift; Aegis N4) */
+const APP_GRANT_LOG_ID = /^log:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const APP_ID = /^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const TEAM_ID = /^[A-Z0-9]{10}$/;
 const APP_IDENTIFIER = /^[A-Za-z0-9.-]{1,128}$/;
@@ -231,7 +233,7 @@ export function appGrantRowRefusal(r: Row): string | null {
   if (!(r.until === null || (typeof r.until === 'string' && APP_UNTIL.test(r.until)))) return "an app grant row's until is an ISO time or null";
   if (typeof r.cardId !== 'string' || r.cardId.length === 0 || r.cardId.length > 128) return 'an app grant row names its card';
   if (typeof r.createdAt !== 'string' || r.createdAt.length === 0 || r.createdAt.length > 64) return 'an app grant row names when it was made';
-  if (typeof r.logId !== 'string' || !LOG_ID.test(r.logId)) return 'an app grant row names its log';
+  if (typeof r.logId !== 'string' || !APP_GRANT_LOG_ID.test(r.logId)) return 'an app grant row names its log';
   return null;
 }
 

@@ -472,3 +472,50 @@ describe('#app-channel: the four cases of C7', () => {
     expect(client.pin).toBe(d.expectedPin);
   });
 });
+
+describe('#app-channel: a keychain that refuses to sign is its own reason (review kit minor)', () => {
+  it('a sign() that throws is sign-failed, not bad-message, and the message names no key', () => {
+    const client = new AppClient({
+      mode: 'auth',
+      appId: V.inputs.appId,
+      sign: () => {
+        throw new Error('the keychain item is locked: key 0xDEADBEEF');
+      },
+      expectedPin: V.inputs.pin,
+      now: () => NOW,
+      ephemeralPrivateKey: hex(V.inputs.clientEphemeralPrivate),
+    });
+    const result = serverFor().answer(client.hello());
+    let thrown: unknown;
+    try {
+      client.respond(result);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(AppChannelError);
+    expect((thrown as AppChannelError).reason).toBe('sign-failed');
+    expect(String((thrown as Error).message)).not.toMatch(/DEADBEEF|locked/);
+  });
+
+  it('a sign() that answers with a Promise, or with no bytes, is sign-failed too: no empty signature is sent (review kit minor)', () => {
+    for (const sign of [() => Promise.resolve(new Uint8Array(64)), () => new Uint8Array(0)]) {
+      const client = new AppClient({
+        mode: 'auth',
+        appId: V.inputs.appId,
+        sign: sign as never,
+        expectedPin: V.inputs.pin,
+        now: () => NOW,
+        ephemeralPrivateKey: hex(V.inputs.clientEphemeralPrivate),
+      });
+      const result = serverFor().answer(client.hello());
+      let thrown: unknown;
+      try {
+        client.respond(result);
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(AppChannelError);
+      expect((thrown as AppChannelError).reason).toBe('sign-failed');
+    }
+  });
+});

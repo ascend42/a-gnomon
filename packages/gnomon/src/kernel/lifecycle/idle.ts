@@ -14,7 +14,7 @@
  */
 export const DEFAULT_IDLE_EXIT_MS = 10 * 60_000;
 
-export type IdleHolderKind = 'connection' | 'session' | 'subscriber' | 'timer' | 'loop';
+export type IdleHolderKind = 'connection' | 'session' | 'subscriber' | 'timer' | 'loop' | 'app';
 
 export interface IdleMonitorOptions {
   idleMs: number;

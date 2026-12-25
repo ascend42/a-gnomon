@@ -620,3 +620,25 @@ describe('LP8: the GUI against broker-shaped loop cards and the budget op', () =
     expect(() => r.runner.start(r.key('flow-health-checkout'), { type: 'manual' })).toThrow(/3 runs today/);
   });
 });
+
+describe('#loop-runner: shutdown drains the runs in flight (Aegis pass, loops.close)', () => {
+  it('a run in flight when the runner is aborted writes its end row before settled() resolves', async () => {
+    const root = repo([exampleA()]);
+    // the check runs until the abort reaches it, as a check child does at shutdown
+    const r = rig(root, { check: (i) => new Promise((res) => i.abort.addEventListener('abort', () => res(ok('error', 1)))) });
+    r.trust('flow-health-checkout');
+    const started = r.runner.start(r.key('flow-health-checkout'), { type: 'manual', by: HUMAN });
+    if (!('done' in started)) throw new Error(`not started: ${JSON.stringify(started)}`);
+    await new Promise((res) => setTimeout(res, 20));
+    r.runner.abortAll();
+    await r.runner.settled();
+    expect(r.of(started.runId, 'loop.run.ended')).toHaveLength(1);
+  });
+
+  it('with nothing in flight, settled() resolves at once', async () => {
+    const r = rig(repo([exampleA()]));
+    const t0 = Date.now();
+    await r.runner.settled();
+    expect(Date.now() - t0).toBeLessThan(50);
+  });
+});

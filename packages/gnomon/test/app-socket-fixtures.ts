@@ -16,6 +16,7 @@ import type { AppCardRaised, AppCheckLike, AppShowOutcome, AppSocketRow, AppServ
 import type { AppCheckAOutcome, AppCheckBOutcome, AppPeer } from '../src/kernel/identity/app-identity.js';
 import type { AppViewRow, AppViewSettings } from '../src/kernel/apps/view.js';
 import { liveViewStateOf } from '../src/kernel/supervisor/local-session.js';
+import type { RequirementWatch } from '../src/kernel/apps/requirement-watch.js';
 import { privateTmpRoot } from './daemon-helpers.js';
 import { HUMAN, IDENT, KEY_K, KERNEL, LOG, TEAM, grantPayload, grantRow, root, row, trust } from './app-link-fixtures.js';
 
@@ -179,6 +180,7 @@ export interface HarnessOptions {
   ownTeamId?: string;
   limits?: Partial<AppSocketLimits>;
   createServer?: (handler: (conn: net.Socket) => void) => net.Server;
+  requirementWatch?: RequirementWatch;
 }
 
 /** The fixed settings a test starts from: the sign-in time, and the caps. Other settings keep their defaults. */
@@ -236,6 +238,7 @@ export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
     socketPath,
     limits: o.limits,
     createServer: o.createServer,
+    ...(o.requirementWatch !== undefined ? { requirementWatch: o.requirementWatch } : {}),
     ownTeamId: h.ownTeamId,
     gnomonVersion: '0.0.0-test',
     aliasKey: Buffer.alloc(32, 9),

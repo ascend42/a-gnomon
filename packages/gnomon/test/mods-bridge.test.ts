@@ -833,7 +833,7 @@ describe('#mod-tool-bridge: source facts that hold on every platform (G-MOD-19; 
  * production starts pass no seams; and the internal test entry is no export or bin target (its import closure:
  * test/seams-fence.test.ts).
  */
-describe('S1.4 P5 test seams: sessionSipStub, loopOriginFor and modBridge.currentPin are reachable only from DaemonSeams', () => {
+describe('S1.4 P5 test seams: sessionSipStub, loopOriginFor, modBridge.currentPin and appStartCheck are reachable only from DaemonSeams', () => {
   const SRC = path.join(PKG_ROOT, 'src');
   const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : /\.(ts|mts|mjs|js)$/.test(e.name) ? [path.join(dir, e.name)] : []));
   const code = (f: string): string => fs.readFileSync(f, 'utf8').replace(/\/\*[^]*?\*\/|\/\/.*$/gm, '');
@@ -847,6 +847,8 @@ describe('S1.4 P5 test seams: sessionSipStub, loopOriginFor and modBridge.curren
     currentPin: ['kernel/lifecycle/daemon.ts', 'kernel/modhost/mcp-bridge.ts'],
     // daemon.ts: the DaemonSeams field (passed through the supervisor seams); supervisor.ts: the option and its one read at open
     loopOriginFor: ['kernel/lifecycle/daemon.ts', 'kernel/supervisor/supervisor.ts'],
+    // #app-link (step 3): daemon.ts only, the DaemonSeams field and its two reads (the seam, then the default check)
+    appStartCheck: ['kernel/lifecycle/daemon.ts'],
   };
 
   it('each token names only its allowed files, and no line naming it reads process.env, process.argv or a config', () => {
@@ -870,6 +872,8 @@ describe('S1.4 P5 test seams: sessionSipStub, loopOriginFor and modBridge.curren
     expect(d).toMatch(/seams\.modBridge\?\.currentPin \? \{ currentPin: seams\.modBridge\.currentPin \}/);
     expect(d.match(/\bcurrentPin\b/g)?.length).toBe(3);
     expect(d.match(/\bloopOriginFor\b/g)?.length).toBe(1); // the DaemonSeams field only: it reaches the supervisor in the seams.supervisor spread
+    expect(d.match(/\bappStartCheck\b/g)?.length).toBe(3); // the DaemonSeams field, the test check's presence test and its call: never the production options
+    expect(d).toMatch(/if \(seams\.appStartCheck !== undefined\) return seams\.appStartCheck\(socket, signal\);/);
     const sup = code(path.join(SRC, 'kernel', 'supervisor', 'supervisor.ts'));
     expect(sup.match(/\bloopOriginFor\b/g)?.length).toBe(2);
     // the one read: at open, onto the real Session (never a stub of bridgeHeld); D3: a respawn (g) carries its

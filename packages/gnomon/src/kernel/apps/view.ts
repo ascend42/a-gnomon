@@ -176,7 +176,10 @@ function build(rows: readonly AppViewRow[], settings: AppViewSettings, now: numb
   for (const r of rows) {
     if (r.owner !== settings.principal) continue;
     const rs = repoOf(r.repoKey);
-    if (r.viewState === 'ended' && now - r.viewStateAt >= Math.max(0, rs.endedKeepMs)) continue;
+    // an ended row is dropped once the clock says its keep period has passed. A clock set back does not drop it at the step
+    // (that made the list flicker): it is kept until the clock reaches its stamp plus the keep period (Kernel 7)
+    const since = now - r.viewStateAt;
+    if (r.viewState === 'ended' && since >= Math.max(0, rs.endedKeepMs)) continue;
     inAnswer.push(r);
     if (!rs.shown) held.push({ r, why: 'repo-hidden' });
     else if (r.loop && !rs.includeLoops) held.push({ r, why: 'loop' });
@@ -274,7 +277,9 @@ export class AppView {
         return { kind: 'reset' };
       }
     }
-    if (now - this.#sentAt < Math.max(0, settings.batchMs)) return null;
+    // a clock set back counts as due: the pace is held only for a step forward that has not yet passed
+    const sinceSent = now - this.#sentAt;
+    if (sinceSent >= 0 && sinceSent < Math.max(0, settings.batchMs)) return null;
     const set: AppViewSession[] = [];
     const setJson: string[] = [];
     const setRepo: string[] = [];

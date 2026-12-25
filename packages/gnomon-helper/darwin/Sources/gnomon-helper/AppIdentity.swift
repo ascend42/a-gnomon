@@ -330,7 +330,8 @@ let appGrantFields: Set<String> = ["schemaVersion", "appId", "publicKey", "bindi
 let appGrantBindingFields: Set<String> = ["kind", "teamId", "identifier", "profile"]
 let appGrantNames = ["branch", "project", "title"]
 let appGrantPrefix = "^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$"
-let appGrantLogPattern = "^log:[0-9A-HJKMNP-TV-Z]{26}$"
+// the log id is a ULID: its first character is 0 to 7 (packages/gnomon-contracts/src/ids.ts, the ULID pattern)
+let appGrantLogPattern = "^log:[0-7][0-9A-HJKMNP-TV-Z]{25}$"
 let appGrantUntilPattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{3})?Z$"
 
 /// The grant row's closed check (mirror of appGrantRowRefusal in decision-batch.ts). nil = allowed.

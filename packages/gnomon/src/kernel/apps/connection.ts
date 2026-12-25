@@ -19,6 +19,7 @@
  *   - Every outside effect comes in through AppConnectionDeps. Nothing here logs, and an error in any handler closes this
  *     connection only (guard).
  */
+import type { RequirementWatch } from './requirement-watch.js';
 import type * as net from 'node:net';
 import {
   APP_ALIAS_PATTERN,
@@ -116,6 +117,8 @@ export const APP_SOCKET_LIMITS: AppSocketLimits = Object.freeze({
 export interface AppConnectionDeps {
   /** Gnomon's own team id, or null when unknown (then no app is the same team). */
   readonly ownTeamId: string | null;
+  /** Aegis L3: the repeats of a requirement-failed check (absent: none is recorded for a repeat). */
+  readonly requirementWatch?: RequirementWatch;
   readonly gnomonVersion: string;
   /** The 32-byte alias key (alias.ts). */
   readonly aliasKey: Buffer;
@@ -209,6 +212,8 @@ export class AppConnection {
   #peer: AppPeer | undefined;
   /** check A refused an auth connection: step 3 still runs, so the app's key can be proved (security rule 2) */
   #refusedA = false;
+  /** check A refused for requirement-failed (an app mid-update): answered retry, and recorded only as a repeat (Aegis L3: see requirement-watch.ts) */
+  #retryA = false;
   #subject = '';
   #appPublicKey = '';
   /** the six-digit code, kept from step 3 until the card is admitted */
@@ -458,6 +463,7 @@ export class AppConnection {
       if (this.#mode === 'pair') return this.#failPlain(this.#reqId, 'AUTH', 'refused', 'none');
       // a refused auth connection still runs step 3 (security rule 2), but only briefly, and only a few may exist at once
       this.#refusedA = true;
+      this.#retryA = o.why === 'requirement-failed';
       this.#rearmSignin(Math.min(this.#d.limits.refusedStepMs, this.#host.signinMs));
       this.#host.refusedCreated(this);
     }
@@ -505,6 +511,12 @@ export class AppConnection {
     this.#subject = acc.subject;
     this.#appPublicKey = acc.appPublicKey;
     this.#code = acc.pairingCode;
+    if (this.#refusedA && this.#retryA) {
+      // an app whose requirement check failed mid-update: told to retry, and recorded only when the same app fails again
+      // minutes after its first failure (Aegis L3: not an update any more)
+      if (this.#d.requirementWatch?.failed(acc.subject) === true) this.#d.onEvent({ kind: 'app.refused', payload: { appId: acc.subject, why: 'wrong-program' } });
+      return this.#failPlain(req.id, 'AUTH', 'refused', 'retry');
+    }
     if (this.#refusedA) {
       // a valid signature from the app's own key, used from another program: recorded, then refused
       this.#d.onEvent({ kind: 'app.refused', payload: { appId: acc.subject, why: 'wrong-program' } });
@@ -575,6 +587,8 @@ export class AppConnection {
     const line = this.#channel!.seal(encodeResult(this.#reqId!, 'auth', authed));
     this.#d.onEvent({ kind: 'app.connected', payload: { appId, cdhash: peer.cdhash, ...(peer.version !== null ? { version: peer.version } : {}) } });
     this.#batchMs = eff.pace as number;
+    // Aegis N1: a sign-in forgets the app's first requirement failure, so a later update starts from a first failure
+    this.#d.requirementWatch?.forget(appId);
     this.#open(line);
   }
 

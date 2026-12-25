@@ -170,6 +170,7 @@ components:
       once). Kernel mirror: src/kernel/identity/app-identity.ts. The app-pair card signs exactly one gnomon-app-grant:v1
       row through decision.sign, after one fresh presence, from the verified kernel only (appGrantRowRefusal,
       appGrantRowShown, "connect [development] app ..."). A click never approves a root card (H3, shared vectors).
+      The grant row's logId is a ULID: its first character is 0 to 7 (appGrantLogPattern, as ids.ts; tested in AppIdentityTests).
       Shared vectors: test-vectors/app-grant-vectors.json (packages/gnomon/scripts/gen-app-grant-vectors.ts).
     path: darwin/Sources/gnomon-helper/AppIdentity.swift
     type: feature

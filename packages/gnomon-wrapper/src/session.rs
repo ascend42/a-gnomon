@@ -1,5 +1,5 @@
 //! #gnomon-wrapper small session window (design 4b, `app-key-design-2026-12-25.md` 2.8 and 5). The kernel asks for a
-//! session to be shown with a `show` line; the window is created once, hidden, and then only ever RAISED by a
+//! session to be shown with a `show` line; the window is built hidden (again, after its page was replaced), and only ever RAISED by a
 //! `raise` line the kernel sends after the page answered `shown`. Nothing here reads a page or answers one: the page
 //! decides whether it is in use (`in-use`), and the kernel decides which window and which session.
 //!
@@ -7,6 +7,7 @@
 //! page. The Tauri calls (build, show, destroy) are in main.rs, and the macOS front-without-key call is
 //! [`order_front_without_key`].
 use crate::contract::{AppWindow, RaiseLine};
+use std::time::Duration;
 
 /// The Tauri label of the small session window (one per wrapper run).
 pub const SESSION_LABEL: &str = "session";
@@ -14,12 +15,34 @@ pub const SESSION_LABEL: &str = "session";
 pub const MAIN_LABEL: &str = "main";
 /// The small window's size (screen F: 480 by 600).
 pub const SESSION_SIZE: (f64, f64) = (480.0, 600.0);
+/// Aegis L6 (review S2): how long a replacement waits for its old window's label to be freed. Tauri's destroy only queues
+/// the close on the main loop, and a build under the same label before it runs fails; two seconds is many loop turns.
+pub const REPLACE_FREE_WAIT: Duration = Duration::from_secs(2);
+/// The poll step of that wait: short enough that a free label is built at once, long enough not to spin.
+pub const REPLACE_FREE_STEP: Duration = Duration::from_millis(20);
+
+/// Polls `still_there` until it is false or `bound` has passed. True when the label is free within the bound. Called off
+/// the UI thread (the channel reader), never by the main loop.
+pub fn wait_until_free(mut still_there: impl FnMut() -> bool, bound: Duration, step: Duration) -> bool {
+    let end = std::time::Instant::now() + bound;
+    loop {
+        if !still_there() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+}
 
 /// What a `show` line asks the wrapper to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShowAction {
     /// build the small window (hidden), with the grant the line carries
     Create,
+    /// the small window is open but its page is gone: destroy it, then build it (hidden) with the grant the line carries
+    Replace,
     /// nothing to build: the page already has the window, and gets the show on its own socket. Never a navigation.
     Reuse,
     /// the line cannot be carried out; the kernel's two-second wait answers `no-window`
@@ -27,13 +50,14 @@ pub enum ShowAction {
 }
 
 /// The show decision. `open` is whether the small window exists in this run; `has_launch` is whether the line carries
-/// a launch grant. The main window never takes one, and an open small window is never navigated, so a window in use
-/// is never swapped under the person.
+/// a launch grant. The kernel sends a launch only when the small window has no live page (not open, or its page died),
+/// so a launch for an open window means its page is gone and it is replaced. The main window never takes one, and an
+/// open small window without a launch is never navigated, so a window in use is never swapped under the person.
 pub fn show_action(window: AppWindow, open: bool, has_launch: bool) -> ShowAction {
     match (window, open, has_launch) {
         (AppWindow::Main, _, true) => ShowAction::Refuse("the main window takes no launch"),
         (AppWindow::Main, _, false) => ShowAction::Reuse,
-        (AppWindow::Small, true, true) => ShowAction::Refuse("the small window is open: a show never carries a launch to it"),
+        (AppWindow::Small, true, true) => ShowAction::Replace,
         (AppWindow::Small, true, false) => ShowAction::Reuse,
         (AppWindow::Small, false, true) => ShowAction::Create,
         (AppWindow::Small, false, false) => ShowAction::Refuse("no small window is open and the show carries no launch"),
@@ -197,12 +221,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_destroyed_label_is_waited_for_within_the_bound_and_no_longer() {
+        // the label is freed a few polls later: the wait returns true, and the build may run
+        let mut polls = 0;
+        assert!(wait_until_free(|| { polls += 1; polls < 4 }, Duration::from_secs(2), Duration::from_millis(1)));
+        assert_eq!(polls, 4);
+        // a label that never frees: the wait gives up at the bound, false
+        assert!(!wait_until_free(|| true, Duration::from_millis(20), Duration::from_millis(1)));
+        // a free label is free at once, with no sleep
+        assert!(wait_until_free(|| false, Duration::ZERO, Duration::from_secs(60)));
+    }
+
+    #[test]
     fn a_show_opens_the_small_window_only_with_a_grant_and_never_navigates_an_open_one() {
         assert_eq!(show_action(AppWindow::Small, false, true), ShowAction::Create);
         assert!(matches!(show_action(AppWindow::Small, false, false), ShowAction::Refuse(_)));
         assert_eq!(show_action(AppWindow::Small, true, false), ShowAction::Reuse);
-        // an open window is never navigated: a grant for it is refused, not used to swap the session under the person
-        assert!(matches!(show_action(AppWindow::Small, true, true), ShowAction::Refuse(_)));
+    }
+
+    #[test]
+    fn an_open_small_window_is_replaced_only_by_a_show_that_carries_a_fresh_launch() {
+        // the kernel sends a launch only when no live page is connected: that window's page is gone, so it is replaced
+        assert_eq!(show_action(AppWindow::Small, true, true), ShowAction::Replace);
+        // with no launch an open window is reused, never navigated (a window in use keeps its page)
+        assert_eq!(show_action(AppWindow::Small, true, false), ShowAction::Reuse);
     }
 
     #[test]

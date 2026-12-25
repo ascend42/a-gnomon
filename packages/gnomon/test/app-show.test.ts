@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppGrant } from '../src/kernel/apps/grants.js';
+import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { ShowRouter, OPEN_MAIN_HOLD_MS, SHOW_OPEN_WINDOW_MS, SHOW_PAGE_ANSWER_MS, SHOW_RAISE_ANSWER_MS, type ShowLaunch, type ShowSettings } from '../src/kernel/apps/show.js';
 
 const APP = 'app:01ARZ3NDEKTSV4RRFFQ69G5FAW';
@@ -26,7 +27,7 @@ interface Rig {
   readonly router: ShowRouter;
   readonly wrapper: Array<Record<string, unknown>>;
   readonly notes: Array<{ connId: string; method: string; params: Record<string, unknown> }>;
-  readonly st: { live: AppGrant | null; pw: boolean; visible: boolean; notifyOk: boolean; eff: Partial<ShowSettings>; cards: Set<string>; launches: number; launchFails: boolean; withdrawn: string[] };
+  readonly st: { live: AppGrant | null; pw: boolean; visible: boolean; notifyOk: boolean; refuse: Set<string>; eff: Partial<ShowSettings>; cards: Set<string>; launches: number; launchFails: boolean; launchError: Error | null; withdrawn: string[] };
   detach(): void;
   chan: { send(l: Record<string, unknown>): void; launch(): Promise<ShowLaunch>; withdraw(t: string): boolean };
 }
@@ -34,7 +35,7 @@ interface Rig {
 function rig(): Rig {
   const wrapper: Array<Record<string, unknown>> = [];
   const notes: Array<{ connId: string; method: string; params: Record<string, unknown> }> = [];
-  const st = { live: GRANT as AppGrant | null, pw: false, visible: true, notifyOk: true, eff: {} as Partial<ShowSettings>, cards: new Set<string>(), launches: 0, launchFails: false, withdrawn: [] as string[] };
+  const st = { live: GRANT as AppGrant | null, pw: false, visible: true, notifyOk: true, refuse: new Set<string>(), eff: {} as Partial<ShowSettings>, cards: new Set<string>(), launches: 0, launchFails: false, launchError: null as Error | null, withdrawn: [] as string[] };
   const router = new ShowRouter({
     now: () => Date.UTC(2026, 11, 25, 12),
     newId: () => SHOW_ID,
@@ -44,7 +45,7 @@ function rig(): Rig {
     visible: () => st.visible,
     notify: (connId, method, params) => {
       notes.push({ connId, method, params });
-      return st.notifyOk;
+      return st.notifyOk && !st.refuse.has(connId);
     },
     cardInSession: (cardId) => st.cards.has(cardId),
   });
@@ -52,6 +53,7 @@ function rig(): Rig {
     send: (l: Record<string, unknown>) => void wrapper.push(l),
     launch: async (): Promise<ShowLaunch> => {
       st.launches += 1;
+      if (st.launchError !== null) throw st.launchError;
       if (st.launchFails) throw new Error('no launch');
       return LAUNCH;
     },
@@ -114,6 +116,19 @@ describe('#app-show: a show to a small window that is not open', () => {
     expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'no-window' });
     expect(r.wrapper).toEqual([]);
   });
+
+  it('a launch refused by the show share is rate-limited (the person may send the request again), not no-window (review 11)', async () => {
+    const r = rig();
+    r.st.launchError = new LifecycleRefusal('web-launch-capped', 'more than 2 app show launch requests in a minute', { cap: 'rate', perMinute: 2, asker: 'show' });
+    expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'rate-limited' });
+    expect(r.wrapper).toEqual([]);
+  });
+
+  it('a launch refused because the mint is busy stays no-window', async () => {
+    const r = rig();
+    r.st.launchError = new LifecycleRefusal('web-launch-capped', 'busy', { cap: 'busy' });
+    expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'no-window' });
+  });
 });
 
 describe('#app-show: a show to a small window that is open', () => {
@@ -164,6 +179,109 @@ describe('#app-show: a show to a small window that is open', () => {
   });
 });
 
+describe('#app-show: a show that ends during its launch mint (Aegis wiring finding 6)', () => {
+  it('the minted token is withdrawn when the wrapper goes away during the mint', async () => {
+    const r = rig();
+    let finish!: (l: ShowLaunch) => void;
+    r.chan.launch = () => new Promise<ShowLaunch>((res) => (finish = res));
+    const p = r.router.show(GRANT, HSID);
+    await flush();
+    r.detach();
+    finish(LAUNCH);
+    expect(await p).toEqual({ ok: false, why: 'no-window' });
+    await flush();
+    expect(r.st.withdrawn).toEqual([LAUNCH.launchToken]);
+    expect(r.wrapper).toEqual([]);
+  });
+});
+
+describe('#app-show: a small window that is open with no live page', () => {
+  it('the show carries a fresh launch, and the page that connects with it is told gui.show and binds', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    const p = r.router.show(GRANT, HSID);
+    await flush();
+    expect(r.st.launches).toBe(1);
+    expect(r.wrapper).toEqual([{ t: 'show', window: 'small', showId: SHOW_ID, hsid: HSID, keyboard: false, ...LAUNCH }]);
+    expect(r.notes).toEqual([]);
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    expect(r.notes).toHaveLength(1);
+    expect(r.notes[0]).toMatchObject({ connId: PAGE, method: 'gui.show', params: { showId: SHOW_ID, window: 'small' } });
+    expect(r.router.request(page(PAGE, SMALL_PAGE), { op: 'shown', hsid: HSID, showId: SHOW_ID })).toEqual({ ok: true });
+    r.router.receive({ v: 1, t: 'raised', window: 'small', showId: SHOW_ID, ok: true });
+    expect(await p).toEqual({ ok: true });
+    expect(r.router.sessionOf(PAGE)).toBe(HSID);
+  });
+
+  it('after its page closed and no page came back in time, the next show launches the open window again', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    r.router.pageClosed(PAGE);
+    const p = r.router.show(GRANT, HSID);
+    await flush(); // a dropped page is not waited for: the launch is at once
+    expect(r.st.launches).toBe(1);
+    expect(r.wrapper[0]).toMatchObject({ t: 'show', window: 'small', launchToken: LAUNCH.launchToken });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    r.router.request(page(PAGE, SMALL_PAGE), { op: 'shown', hsid: HSID, showId: SHOW_ID });
+    r.router.receive({ v: 1, t: 'raised', window: 'small', showId: SHOW_ID, ok: true });
+    expect(await p).toEqual({ ok: true });
+  });
+
+  it('a page that just dropped is not waited for: a dropped page cannot sign in again in this kernel run, so the show launches at once (review kit/Kernel 4)', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    r.router.pageClosed(PAGE);
+    void r.router.show(GRANT, HSID);
+    await flush();
+    expect(r.st.launches).toBe(1);
+    expect(r.wrapper[0]).toMatchObject({ t: 'show', window: 'small', showId: SHOW_ID, hsid: HSID });
+    expect(r.wrapper[0]).toHaveProperty('launchToken');
+  });
+
+  it('the wrapper says the replacement window did not build (open false): a show waiting on it ends no-window at once (review S2)', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    r.router.pageClosed(PAGE);
+    const p = r.router.show(GRANT, HSID);
+    await new Promise((res) => setTimeout(res, 10)); // the launch is minted and the show line sent
+    expect(r.wrapper.at(-1)).toMatchObject({ t: 'show', window: 'small', launchToken: LAUNCH.launchToken });
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: false });
+    // the show ends now, not at the eight-second wait for a page
+    const first = await Promise.race([p, new Promise<'late'>((res) => setTimeout(() => res('late'), 500))]);
+    expect(first).toEqual({ ok: false, why: 'no-window' });
+  });
+
+  it('a window whose page is connected is never given a launch, and the show goes to that page', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    void r.router.show(GRANT, HSID);
+    await flush();
+    expect(r.st.launches).toBe(0);
+    expect(r.wrapper[0]).not.toHaveProperty('launchToken');
+  });
+
+  it('a launch the wrapper cannot mint for the open window is no-window, and no show line is sent', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.st.launchFails = true;
+    expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'no-window' });
+    expect(r.wrapper).toEqual([]);
+  });
+
+  it('a second show while the replacing page loads is in-use before any launch', async () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    void r.router.show(GRANT, HSID);
+    await flush();
+    expect(await r.router.show(GRANT, OTHER_HSID)).toEqual({ ok: false, why: 'in-use' });
+    expect(r.st.launches).toBe(1);
+  });
+});
+
 describe('#app-show: the main window', () => {
   it('the main page gets gui.show; shown raises main with the show id; raised ok ends it with shown', async () => {
     const r = rig();
@@ -184,6 +302,51 @@ describe('#app-show: the main window', () => {
     r.st.eff = { showWindow: 'main' };
     expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'no-window' });
     expect(r.wrapper).toEqual([]);
+  });
+});
+
+describe('#app-show: Open in Gnomon tries the next landing page (review L5)', () => {
+  it('the first landing page does not take the notice: the next connected one gets it at once, and the window comes forward', () => {
+    const r = rig();
+    r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+    r.router.pageAuthed(PAGE, SMALL_PAGE);
+    void r.router.show(GRANT, HSID);
+    r.router.request(page(PAGE, SMALL_PAGE), { op: 'shown', hsid: HSID, showId: SHOW_ID });
+    r.st.refuse.add(MAIN);
+    r.router.pageAuthed(MAIN, MAIN_PAGE);
+    r.router.pageAuthed('conn:other-landing', { ownWindow: false, openedByApp: false, known: false, landing: true } as never);
+    expect(r.router.request(page(PAGE, SMALL_PAGE), { op: 'open-main', hsid: HSID })).toEqual({ ok: true });
+    expect(r.notes.at(-1)).toEqual({ connId: 'conn:other-landing', method: 'gui.open', params: { hsid: HSID } });
+    expect(r.wrapper.at(-1)).toEqual({ t: 'raise', window: 'main', keyboard: true });
+  });
+});
+
+describe('#app-show: wrapper landing pages, the app-bound one preferred (Aegis wiring finding 8)', () => {
+  it('a second landing page that closes never loses the real main window', async () => {
+    const r = rig();
+    r.st.eff = { showWindow: 'main' };
+    r.router.pageAuthed(MAIN, MAIN_PAGE);
+    r.router.pageAuthed('conn:other-landing', { ownWindow: false, openedByApp: false, known: false, landing: true } as never);
+    r.router.pageClosed('conn:other-landing');
+    void r.router.show(GRANT, HSID);
+    await flush();
+    expect(r.notes.at(-1)).toMatchObject({ connId: MAIN, method: 'gui.show' });
+  });
+  it('the app-bound landing page is the main window even when another landing page connected after it', async () => {
+    const r = rig();
+    r.st.eff = { showWindow: 'main' };
+    r.router.pageAuthed('conn:other-landing', { ownWindow: false, openedByApp: false, known: false, landing: true } as never);
+    r.router.pageAuthed(MAIN, MAIN_PAGE);
+    void r.router.show(GRANT, HSID);
+    await flush();
+    expect(r.notes.at(-1)).toMatchObject({ connId: MAIN });
+  });
+  it('when the only landing page closes, the main window is gone (no-window)', async () => {
+    const r = rig();
+    r.st.eff = { showWindow: 'main' };
+    r.router.pageAuthed(MAIN, MAIN_PAGE);
+    r.router.pageClosed(MAIN);
+    expect(await r.router.show(GRANT, HSID)).toEqual({ ok: false, why: 'no-window' });
   });
 });
 

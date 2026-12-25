@@ -36,6 +36,12 @@ describe('the file store', () => {
     expect(s.load()).toEqual({ entries: [], damaged: false });
   });
 
+  it('a not-delivered revoke (by nobody) round-trips, and an appId the book does not know is accepted', () => {
+    const s = fileRevokeStore(home);
+    s.save([{ appId: APP_A, reason: 'not-delivered', by: null }]);
+    expect(s.load()).toEqual({ entries: [{ appId: APP_A, reason: 'not-delivered', by: null }], damaged: false });
+  });
+
   it('a malformed file is damaged; a bad entry beside good ones keeps the good ones', () => {
     writeFileSync(pendingRevokesPath(home), '{not json');
     expect(fileRevokeStore(home).load()).toEqual({ entries: [], damaged: true });

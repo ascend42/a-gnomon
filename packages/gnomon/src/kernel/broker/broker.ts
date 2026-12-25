@@ -344,6 +344,12 @@ export interface DecideContext {
   /** Is the connection still open? Checked before an unlock opens and before approval.decide (default: live). */
   isLive?: () => boolean;
   /**
+   * Why isLive is false, for the refusal's words: `window` when the connection is open but its window lost the right to
+   * approve (appWindowApprove off, or the window moved to another session) while the prompt waited; `closed` otherwise.
+   * Only the words change; the refusal's reason is `gone` either way.
+   */
+  goneWhy?: () => 'closed' | 'window';
+  /**
    * S4 B1 (TD-2026-11-29-496 (1)): the connection's launch token was minted on the wrapper channel and loaded by the
    * wrapper (web/endpoint.ts). Kernel-set from the token binding, never a client value; only such a connection may arm
    * click mode or hold a click key.
@@ -1010,7 +1016,10 @@ export class ApprovalBroker {
     const isCli = ctx.credential !== 'gui'; // Aegis C1: the credential decides, never the self-declared surface
     const uk = unlockKeyOf(ctx); // F5: the GUI device's unlock (the connId for anything else)
     const live = (): void => {
-      if (ctx.isLive && !ctx.isLive()) throw fail('ENGINE', 'gone', 'the connection closed during the decision', { cardId });
+      if (ctx.isLive && !ctx.isLive()) {
+        if (ctx.goneWhy?.() === 'window') throw fail('ENGINE', 'gone', 'the window lost its right to approve while the password prompt was open, so nothing was decided', { cardId });
+        throw fail('ENGINE', 'gone', 'the connection closed during the decision', { cardId });
+      }
     };
     let presence: string;
     let token: PresenceToken | null = null;

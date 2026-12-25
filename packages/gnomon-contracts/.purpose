@@ -161,10 +161,12 @@ components:
     app-link-contract: >-
       8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
       sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
-      sha256:a0d5d098b40a5242062eac87ac035e8438d4bfe8da8d1eff0d63bcd438f23e31; kitId and modAbiId
-      unchanged; the protocol's APP_API_ID sha256:2b116027746b9bd7b036170ee3ae271e08b8d8ba366fc44d2b6f79e1eb70f02e
+      sha256:56c5620fe2a69a091a71192caa6e4498ce9079878e389f3cca59c075833f6077; kitId and modAbiId
+      unchanged; the protocol's APP_API_ID sha256:c4951eb76962d3ed5b6752f4f875a025200ef6c7e6178c76603273961a96347b
       is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
-      asks (app.ts; event.ts TABLE spreads), card kind app-pair (hand-only), principal kind app, id
+      asks (app.ts; event.ts TABLE spreads; step 3 adds request.app.notice{seen: revokes-damaged}, answered {} with no row,
+      noticeAsk in the descriptor, and the app.revoked reason not-delivered with by null: a grant whose row landed but whose app
+      was not told, or whose append reported failure), card kind app-pair (hand-only), principal kind app, id
       prefix app:, the app column of every verb (false), refusal reasons app-not-client and the five
       section 1.4 reasons, hello feature apps, status.apps, descriptor apps. The retired names
       room.post, room.read, request.room.post, gnomon_room_post and gnomon_room_read are gone from

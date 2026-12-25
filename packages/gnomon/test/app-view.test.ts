@@ -169,6 +169,15 @@ describe('#app-link view: loops and ended sessions, per repo', () => {
   });
 });
 
+describe('#app-link view: an ended session across a clock set back (review 4, Kernel 7, view.ts)', () => {
+  it('an ended session stamped after the clock went back is kept, not dropped at the step (no flicker), until the clock is due', () => {
+    const rows = [row(1, { state: 'exited', repoKey: RA, at: T0 + 60 * MIN })];
+    const cfg = settings({ repos: { [RA]: { endedKeepMs: 60 * MIN } } });
+    expect(new AppView(aliases()).snapshot(rows, cfg, T0).sessions).toHaveLength(1);
+    expect(new AppView(aliases()).snapshot(rows, cfg, T0 + 120 * MIN).sessions).toHaveLength(0); // due: its stamp plus the keep period
+  });
+});
+
 describe('#app-link view: the no-trace rules', () => {
   it('hidden sessions move no rev, no count and no truncated flag', () => {
     const v = new AppView(aliases());
@@ -604,5 +613,14 @@ describe('#app-link view: the branch, read from HEAD for visible sessions', () =
     f2.register(LIVE('ses-off', g2.main));
     const rows2 = f2.rows([RUNNING('ses-off')], T0).rows.map((r) => ({ ...r, typedName: null, removed: false }) as AppViewRow);
     expect(new AppView(aliases()).snapshot(rows2, settings({ repos: { [rows2[0]!.repoKey]: { names: ['project'] } } }), T0).sessions[0]).not.toHaveProperty('branch');
+  });
+});
+
+describe('#app-link view: a clock set back is due (review 4)', () => {
+  it('a change is not held for the length of a backwards step: the pace counts as passed', () => {
+    const v = new AppView(aliases());
+    v.snapshot([row(1)], settings(), T0 + 10 * MIN);
+    // the clock moves back an hour: no view is held until the clock catches up
+    expect(v.next([row(1, { turnInFlight: true })], settings(), T0 + 10 * MIN - 60 * MIN, true)).not.toBeNull();
   });
 });

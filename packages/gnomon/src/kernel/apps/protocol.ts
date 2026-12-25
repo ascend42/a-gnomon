@@ -371,8 +371,10 @@ export function parseRequest(line: string): AppRequest {
 }
 
 /**
- * The app's reading of a Gnomon line. Tolerant: extra fields are ignored, but every field the app reads is checked, and
- * the tag and version are required. Returns a result (for a request it sent), an error, or a notification.
+ * The app's reading of a Gnomon line. Tolerant: extra fields are ignored. Checked here: the envelope (closed keys, the
+ * JSON-RPC version and the tag), an error's shape and code, a result's id and that its result is an object, and a
+ * notification's method with every key its closed list names (NOTIFICATION_KEYS). Not checked here: the keys of a result
+ * (the app checks the ones it reads, see requiredResultKeys). Returns a result, an error, or a notification.
  */
 export function parseFromGnomon(line: string): AppFromGnomon {
   const o = parseLine(line, APP_LINE_LIMITS.toApp);

@@ -17,11 +17,15 @@
 export interface AppWindowConnection {
   /** the connection's credential: only `gui` is a page */
   readonly credential?: string | undefined;
-  /** the hello client.surface (browser | wrapper), display only; ownWindow needs the wrapper */
-  readonly surface?: string | null | undefined;
+  /**
+   * the page's hello surface (browser | wrapper), REQUIRED: it is what makes a page Gnomon's landing or own window. The
+   * connection keeps it at client.surface, so every caller passes `surface: c.client?.surface ?? null` explicitly; an absent
+   * field here would read undefined and silently make no page the main window (Aegis finding, app-daemon-show).
+   */
+  readonly surface: string | null;
   /** the launch token was minted on the wrapper channel and loaded by the wrapper (web/endpoint.ts) */
   readonly appBound?: boolean | undefined;
-  /** the launch or resume binding's mark: false only for a page the person opened (absent counts as opened by an app) */
+  /** the launch or resume binding's mark: false only for a page the person opened (absent counts as opened by an app; a resume record always names one) */
   readonly openedByApp?: boolean | undefined;
 }
 
@@ -46,7 +50,7 @@ export function appWindowFacts(c: AppWindowConnection): AppWindowFacts {
   return { ownWindow, openedByApp, known, landing };
 }
 
-/** What the home is: a development home (the DEV-ONLY marker) lets a plain known page widen; no other home does. */
+/** What the home is: a development home (the `developmentHome` start option, set by `gnomon dev`) lets a plain known page widen; no other home does. */
 export interface AppWindowHome {
   readonly developmentHome: boolean;
 }

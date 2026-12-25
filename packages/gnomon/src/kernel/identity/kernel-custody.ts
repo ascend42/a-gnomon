@@ -319,6 +319,14 @@ export interface KernelCustodyStatus {
   certDetail?: string;
 }
 
+/**
+ * The custody cert after a renewal (the app socket's certificate, renewed by the helper): the renewed cert when the helper
+ * issued one, else the cert in force (it stays valid until its own end, and the status must not drop it for a failed try).
+ */
+export function renewedCustodyCert(held: KernelCertResult, renewed: KernelCertResult): KernelCertResult {
+  return renewed.cert !== null ? renewed : held;
+}
+
 /** The custody verdict from its three inputs. */
 export function custodyOf(cert: KernelCertResult, seal: SealRead, anchorQuarantined: boolean, tampered?: string, o: { anchorState?: string; now?: number } = {}): Pick<KernelCustodyStatus, 'custody' | 'partialBecause'> {
   const because: string[] = [];

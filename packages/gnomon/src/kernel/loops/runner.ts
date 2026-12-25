@@ -1228,8 +1228,18 @@ export class LoopRunner {
   }
 
   /**
+   * Resolves once every run in flight has ended (its end row is written, or its write was refused). Nothing waits on a run
+   * that is not there: with no run in flight it resolves at once. Shutdown waits on it, bounded (wire.ts drained).
+   */
+  settled(): Promise<void> {
+    return Promise.allSettled([...this.#active.values()].map((a) => a.done)).then(() => undefined);
+  }
+
+  /**
    * Daemon exit: abort every run NOW (check-exec SIGKILLs each check's process group synchronously), so no check
-   * outlives the kernel. No row is written; the next boot's recover() closes the runs `daemon-restart`.
+   * outlives the kernel. Each aborted run still writes its end row through the log while it is open (shutdown waits for
+   * that, bounded: settled()); a run whose row lands after the seal is refused, and the next boot's recover() closes it
+   * `daemon-restart`.
    */
   abortAll(): void {
     this.#queue.splice(0);

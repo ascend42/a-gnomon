@@ -59,6 +59,7 @@ export const WINDOW_KIND_RULES: Readonly<Record<string, WindowRule>> = Object.fr
  * conscious choice: the walk test fails until it is in WINDOW_KIND_RULES or here.
  */
 export const WINDOW_REFUSED_KINDS: readonly string[] = Object.freeze([
+  'request.app.notice',
   'request.app.settings',
   'request.brief.send',
   'request.cowork.allow',

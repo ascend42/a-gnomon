@@ -97,9 +97,10 @@ export const SERVER_CLIENT_APIS: readonly string[] = Object.freeze([GNOMON_RPC_V
  * kernel resumed after an upgrade (supervisor/port.ts); a client that does not offer it is refused, never degraded.
  * `prefs` (8.3:linked-sessions, #config-prefs, spec §11.3): the `auth` result's `prefs{rev, values}` and
  * `request.config.prefs`; a client that does not offer it gets the auth result it always got (no `prefs` field).
- * Every name is in RESERVED_HELLO_FEATURES, so advertising them moves no contract id. `rooms` is not built.
+ * `apps` (#app-link, step 3): status.apps, to a human gui or device connection only (dispatch.ts); the app socket is
+ * a separate protocol. Every name is in RESERVED_HELLO_FEATURES, so advertising them moves no contract id. `rooms` is not built.
  */
-export const SERVER_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs', 'rooms']);
+export const SERVER_FEATURES: readonly string[] = Object.freeze(['journal.cursor', 'session.resume', 'prefs', 'rooms', 'apps']);
 /** Bound on client-supplied strings that reach the log (name, version, surface). */
 export const MAX_CLIENT_FIELD = 128;
 /** Accepted transcripts remembered for replay detection. */

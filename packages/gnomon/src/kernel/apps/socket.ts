@@ -2,8 +2,8 @@
  * @symbol #app-socket
  *
  * #app-socket (design §2.1, §2.2, §2.6, §2.9; security rules for 2e; step 2e): the socket a paired Mac app connects to,
- * `<home>/app.sock`, and the set of its connections. Nothing here is wired into the daemon, the status or the GUI (step
- * 3 does that). It owns the listener, the caps and the named limits, and it routes the kernel's decisions to connections.
+ * `<home>/app.sock`, and the set of its connections. The app host (link.ts) owns it and the daemon boots that host; nothing
+ * here reads the status or the GUI. It owns the listener, the caps and the named limits, and it routes the kernel's decisions to connections.
  *
  *   - listen(): binds the way listenSocket does (private name under umask 0177, chmod 0600, read back, then published
  *     with link() so no existing name is replaced without a dead-holder proof). Owner-only directory required.
@@ -46,6 +46,8 @@ export interface AppSocketOptions extends Omit<AppConnectionDeps, 'limits'> {
   readonly limits?: Partial<AppSocketLimits>;
   /** Test seam: builds the net server from the connection handler (default net.createServer). */
   readonly createServer?: (handler: (conn: net.Socket) => void) => net.Server;
+  /** Called when the number of open (signed-in) connections changes: keepRunning's hold follows it. Its throw is its own. */
+  readonly onOpenChange?: () => void;
 }
 
 /** The mode the socket's public name holds after it is published: its inode, pinned while the listener is bound. */
@@ -84,6 +86,7 @@ export class AppSocket implements AppConnectionHost {
   readonly #shows = new Map<string, number[]>();
   readonly #unsubscribe: () => void;
   #published: Published | null = null;
+  #onOpenChange: (() => void) | null = null;
   #stopped = false;
   #stopping: Promise<void> | undefined;
 
@@ -102,7 +105,7 @@ export class AppSocket implements AppConnectionHost {
   static async listen(o: AppSocketOptions): Promise<AppSocket> {
     assertPrivateDir(path.dirname(o.socketPath));
     const limits: AppSocketLimits = { ...APP_SOCKET_LIMITS, ...o.limits };
-    const { socketPath, holderProbeMs, limits: _limits, createServer, ...rest } = o;
+    const { socketPath, holderProbeMs, limits: _limits, createServer, onOpenChange, ...rest } = o;
     void _limits;
     const deps: AppConnectionDeps = { ...rest, limits };
     const bindPath = privateBindName(socketPath);
@@ -134,6 +137,7 @@ export class AppSocket implements AppConnectionHost {
       });
     });
     const sock = new AppSocket(deps, limits, socketPath, server);
+    sock.#onOpenChange = onOpenChange ?? null;
     holder.self = sock;
     try {
       fs.chmodSync(bindPath, SOCKET_MODE);
@@ -186,19 +190,32 @@ export class AppSocket implements AppConnectionHost {
     this.#openCount += 1;
     this.#dropIdentity(conn);
     this.#handshake.delete(conn);
+    this.#changed();
     return true;
+  }
+
+  /** The open pool changed: its owner hears it (keepRunning). A throw there is the owner's own. */
+  #changed(): void {
+    try {
+      this.#onOpenChange?.();
+    } catch {
+      /* the owner's hook never changes a connection */
+    }
   }
 
   /** Called by a connection when it ends. */
   leave(conn: AppConnection): void {
     this.#handshake.delete(conn);
     this.#dropIdentity(conn);
+    let closed = false;
     for (const [appId, set] of this.#byApp) {
       if (set.delete(conn)) {
         this.#openCount -= 1;
+        closed = true;
         if (set.size === 0) this.#byApp.delete(appId);
       }
     }
+    if (closed) this.#changed();
   }
 
   /** Whether one more check child may start (running cap and hello rate); counts the start when it may. */

@@ -7,10 +7,12 @@
  *
  *   - identity() is the certificate the handshake signs with, or null when there is none that is still valid. The
  *     socket answers nothing that needs a certificate while identity() is null (AppConnection answers UNAVAILABLE).
- *   - A renewal starts when less than APP_CERT_RENEW_LEFT_MS remains, and at most one try is made per
- *     APP_CERT_TRY_GAP_MS. A try that fails leaves the old certificate in place until its own end.
- *   - A check runs every APP_CERT_CHECK_MS. A gap between two checks much longer than that is a sleep: the next check
- *     runs at once (still under the try gap), so a Mac that woke with less than the renew window left is renewed.
+ *   - A renewal starts when less than APP_CERT_RENEW_LEFT_MS remains, and at most one try is made per try gap:
+ *     APP_CERT_TRY_GAP_MS, or APP_CERT_FIRST_TRY_GAP_MS while no certificate is held at all. A try that fails leaves the
+ *     old certificate in place until its own end.
+ *   - A check runs every APP_CERT_CHECK_MS. A gap between two checks much longer than that is a sleep, and is not a
+ *     reason to renew by itself: the renew window is read again after it, so a Mac that woke with less than the window
+ *     left is renewed, and one with plenty of validity left is not.
  *   - The expiry is read from the signed bytes' own `expiresAt`, never from the local clock or the helper's reply.
  *
  * Pure apart from the injected clock, schedule and fetch. Nothing here logs.
@@ -22,6 +24,12 @@ import type { AppServerIdentity } from './channel.js';
 export const APP_CERT_RENEW_LEFT_MS = 6 * 60 * 60 * 1000;
 /** At most one renewal try per this span (a failing helper is not asked in a loop). */
 export const APP_CERT_TRY_GAP_MS = 30 * 60 * 1000;
+/**
+ * The gap while no certificate is held, or the one held has ended (the first try, or every try since a start failed, or
+ * the tries after the end): the pairing waits on it, so it is the periodic check's own span, not the 30-minute renewal
+ * gap. A failing helper is still asked at most once a minute.
+ */
+export const APP_CERT_FIRST_TRY_GAP_MS = 60 * 1000;
 /** The periodic check; a longer gap between two checks is taken as a sleep. */
 export const APP_CERT_CHECK_MS = 60 * 1000;
 
@@ -63,7 +71,6 @@ export class AppCertificate {
   readonly #schedule: (fn: () => void, ms: number) => { cancel(): void };
   #current: { grant: AppCertificateGrant; endMs: number } | null = null;
   #lastTryAt = Number.NEGATIVE_INFINITY;
-  #lastCheckAt: number;
   #timer: { cancel(): void } | null = null;
   #trying = false;
   #stopped = false;
@@ -71,7 +78,6 @@ export class AppCertificate {
   constructor(o: AppCertificateOptions) {
     this.#o = o;
     this.#schedule = o.schedule ?? defaultSchedule;
-    this.#lastCheckAt = o.now();
   }
 
   /** The certificate the handshake signs with now, or null. Never the one past its own end. */
@@ -103,14 +109,15 @@ export class AppCertificate {
     if (this.#stopped) return;
     this.#timer?.cancel();
     const now = this.#o.now();
-    const gap = now - this.#lastCheckAt;
-    this.#lastCheckAt = now;
-    const sleptAt = gap > APP_CERT_CHECK_MS * 2;
     const left = this.#current ? this.#current.endMs - now : -1;
-    const due = this.#current === null || left < APP_CERT_RENEW_LEFT_MS || sleptAt;
+    const due = this.#current === null || left < APP_CERT_RENEW_LEFT_MS;
     // the next check is set before any renewal, so its timing never depends on how long the helper takes
     this.#timer = this.#schedule(() => void this.check(), APP_CERT_CHECK_MS);
-    if (due && !this.#trying && now - this.#lastTryAt >= APP_CERT_TRY_GAP_MS) await this.#renew(now);
+    // a clock set back counts as due: the try gap holds a try only for a step forward that has not yet passed
+    const sinceTry = now - this.#lastTryAt;
+    // the gap is chosen by what is left: a certificate that has ended (left <= 0, or none held) is tried at the first-try gap
+    const tryGap = left <= 0 ? APP_CERT_FIRST_TRY_GAP_MS : APP_CERT_TRY_GAP_MS;
+    if (due && !this.#trying && (sinceTry < 0 || sinceTry >= tryGap)) await this.#renew(now);
   }
 
   async #renew(now: number): Promise<void> {

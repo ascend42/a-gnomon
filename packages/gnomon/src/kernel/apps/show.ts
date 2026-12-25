@@ -7,7 +7,9 @@
  *   show(grant, hsid)  Reserves the window for this show at once (a second show for the same window is in-use, before any
  *                      wait, so two shows never both launch). Checks the password prompt, the live grant, appShow and that
  *                      the session is still in the app's view, and again just before the window opens. A small window
- *                      that is not open gets a launch (the wrapper's show line carries it); the page is told gui.show
+ *                      with no live page (not open, or its page died) gets a fresh launch that the wrapper uses to replace that
+ *                      window's page; a window with a connected page never gets one, so a window in use is never replaced. The
+ *                      page is told gui.show
  *                      when it connects. A page answers request.app.window shown or in-use; the answer is taken only from
  *                      the page the show went to, once. shown binds the window to this app and session, and raises it
  *                      (raise line); the wrapper answers raised ok or not. Every show ends within a named limit with one
@@ -34,6 +36,7 @@ import { ulid, validateGuiShow, APP_WINDOW_OPS, HSID_PATTERN, ULID_PATTERN } fro
 import type { AppShowOutcome, AppShowRefusal } from './connection.js';
 import type { AppGrant } from './grants.js';
 import { appWindowFacts, type AppWindowConnection, type AppWindowFacts } from './window-facts.js';
+import { LifecycleRefusal } from '../lifecycle/refusal.js';
 
 /** A small window that is not open yet: the page loads, authenticates and answers within this (design 2.8 says 2 s for a page already up). */
 export const SHOW_OPEN_WINDOW_MS = 8_000;
@@ -44,7 +47,7 @@ export const SHOW_RAISE_ANSWER_MS = 2_000;
 /** "Open in Gnomon" with no main window connected: the press is held this long for one to connect. */
 export const OPEN_MAIN_HOLD_MS = 10_000;
 
-/** The launch a small window needs when it is not open yet (the wrapper channel's launch, minted with the opened-by-app mark). */
+/** The launch a small window needs when it has no live page (the wrapper channel's launch, minted with the opened-by-app mark). */
 export interface ShowLaunch {
   readonly port: number;
   readonly launchToken: string;
@@ -136,6 +139,14 @@ type Check = { ok: true; grant: AppGrant; eff: ShowSettings } | { ok: false; why
 
 const NO_WINDOW: AppShowOutcome = { ok: false, why: 'no-window' };
 
+/**
+ * What a refused launch means to the app (review 11): the show share or the shared launch cap refusing is `rate-limited`
+ * (the app sends the request again); any other refusal, a busy mint or a broken channel, is no-window.
+ */
+function launchRefused(e: unknown): AppShowOutcome {
+  return e instanceof LifecycleRefusal && e.detail.cap === 'rate' ? { ok: false, why: 'rate-limited' } : NO_WINDOW;
+}
+
 function later(fn: () => void, ms: number): NodeJS.Timeout {
   const t = setTimeout(fn, ms);
   t.unref();
@@ -149,7 +160,24 @@ export class ShowRouter {
   /** the small window is open in the wrapper (its `window` line said so) */
   #smallOpen = false;
   /** the landing page: Gnomon's main window, a wrapper page no app opened */
-  #mainConn: string | null = null;
+  #landing = new Map<string, boolean>();
+
+  /** The landing page that is Gnomon's main window: the app-bound one when there is one, else any landing page still connected. */
+  #mainConn(): string | null {
+    let any: string | null = null;
+    for (const [connId, appBound] of this.#landing) {
+      if (appBound) return connId;
+      any ??= connId;
+    }
+    return any;
+  }
+
+  /** The connected landing pages, the app-bound one first (the order #mainConn picks from). */
+  #landingOrder(): string[] {
+    const bound = [...this.#landing].filter(([, appBound]) => appBound).map(([connId]) => connId);
+    const rest = [...this.#landing].filter(([, appBound]) => !appBound).map(([connId]) => connId);
+    return [...bound, ...rest];
+  }
   #small: SmallWindow = { connId: null, appId: null, hsid: null };
   /** one reserved or running show per window */
   readonly #pending = new Map<WindowName, PendingShow>();
@@ -191,8 +219,13 @@ export class ShowRouter {
     if (v.v !== 1) return;
     if (v.t === 'window' && v.window === 'small' && typeof v.open === 'boolean') {
       this.#smallOpen = v.open;
-      // a window that closed is bound to nothing; the next show opens it again
-      if (!v.open) this.#small = { connId: null, appId: null, hsid: null };
+      // a window that closed is bound to nothing; the next show opens it again. A show waiting on a window that did not
+      // come up (its replacement did not build) ends now, not at its wait (review S2)
+      if (!v.open) {
+        this.#small = { connId: null, appId: null, hsid: null };
+        const waiting = this.#pending.get('small');
+        if (waiting !== undefined) this.#finish(waiting, NO_WINDOW);
+      }
       return;
     }
     if (v.t === 'raised' && (v.window === 'small' || v.window === 'main') && typeof v.ok === 'boolean') {
@@ -207,13 +240,13 @@ export class ShowRouter {
   /** A page authenticated (web/endpoint.ts onAuthed, after its facts are set). */
   pageAuthed(connId: string, facts: AppWindowFacts): void {
     if (facts.landing) {
-      this.#mainConn = connId;
+      this.#landing.set(connId, facts.ownWindow);
       const h = this.#hold;
       if (h !== null) {
         this.#hold = null;
         clearTimeout(h.timer);
         if (this.#notifyOpen(connId, h)) this.#raiseMain();
-        else this.#mainConn = null;
+        else this.#landing.delete(connId);
       }
       return;
     }
@@ -232,8 +265,10 @@ export class ShowRouter {
 
   /** A page's connection ended: its binding ends with it (the session it last showed stays for a resume). */
   pageClosed(connId: string): void {
-    if (this.#small.connId === connId) this.#small = { connId: null, appId: null, hsid: this.#small.hsid };
-    if (this.#mainConn === connId) this.#mainConn = null;
+    if (this.#small.connId === connId) {
+      this.#small = { connId: null, appId: null, hsid: this.#small.hsid };
+    }
+    this.#landing.delete(connId);
   }
 
   /** The session the window of this connection shows, or null (the dispatcher's window gate reads it). */
@@ -257,28 +292,31 @@ export class ShowRouter {
     const win: WindowName = first.eff.showWindow === 'main' ? 'main' : 'small';
     // reserved before anything waits: the slot is taken here, so a second show for this window is in-use at once
     if (this.#pending.has(win)) return Promise.resolve({ ok: false, why: 'in-use' });
-    if (win === 'main' && this.#mainConn === null) return Promise.resolve(NO_WINDOW);
+    if (win === 'main' && this.#mainConn() === null) return Promise.resolve(NO_WINDOW);
     const showId = this.#newId();
     const params = this.#paramsOf(first.grant, hsid, showId, first.eff, win);
     if (params === null) return Promise.resolve(NO_WINDOW);
     return new Promise<AppShowOutcome>((resolve) => {
       const p: PendingShow = { showId, window: win, appId: grant.appId, hsid, params, chan, launch: undefined, fresh: false, connId: null, answered: false, timer: undefined, resolve, done: false };
       this.#pending.set(win, p);
-      void this.#go(p);
+      // a throw in the show's own steps ends the show (its slot is freed); it never leaves the slot taken or unhandled
+      this.#go(p).catch(() => this.#finish(p, NO_WINDOW));
     });
   }
 
   /** The launch (when the small window is not open), the checks again, the show line, and the page's notice. */
   async #go(p: PendingShow): Promise<void> {
-    if (p.window === 'small' && !this.#smallOpen) {
+    // a small window with no live page (not open, or its page died) gets a fresh launch; one with a connected page never does
+    if (p.window === 'small' && (!this.#smallOpen || this.#small.connId === null)) {
       let launch: ShowLaunch;
       try {
         launch = await p.chan.launch();
-      } catch {
-        return this.#finish(p, NO_WINDOW);
+      } catch (e) {
+        return this.#finish(p, launchRefused(e));
       }
       p.launch = launch;
-      if (p.done) return; // ended while the launch was minted: #finish has withdrawn it
+      // ended while the launch was minted: #finish ran before the token was known, so it is withdrawn here
+      if (p.done) return void p.chan.withdraw(launch.launchToken);
       if (this.#chan !== p.chan) return this.#finish(p, NO_WINDOW);
       p.fresh = true;
       this.#sendShow(p, launch);
@@ -289,7 +327,7 @@ export class ShowRouter {
     if (p.done) return;
     this.#sendShow(p, undefined);
     if (p.done) return;
-    const to = p.window === 'small' ? this.#small.connId : this.#mainConn;
+    const to = p.window === 'small' ? this.#small.connId : this.#mainConn();
     if (to === null || !this.#d.notify(to, 'gui.show', p.params)) return this.#finish(p, NO_WINDOW);
     p.connId = to;
     p.timer = later(() => this.#finish(p, NO_WINDOW), SHOW_PAGE_ANSWER_MS);
@@ -335,7 +373,7 @@ export class ShowRouter {
     }
     // shown: the window is bound to this page, app and session now (not when the line was sent)
     if (hit.window === 'small') this.#small = { connId: asker.connId, appId: hit.appId, hsid: hit.hsid };
-    void this.#raise(hit);
+    this.#raise(hit).catch(() => this.#finish(hit, NO_WINDOW));
     return { ok: true };
   }
 
@@ -374,12 +412,14 @@ export class ShowRouter {
   }
 
   #openMain(hsid: string, cardId: string | undefined): void {
-    const main = this.#mainConn;
-    if (main !== null && this.#notifyOpen(main, { hsid, ...(cardId !== undefined ? { cardId } : {}) })) {
-      this.#raiseMain();
-      return;
+    // the landing pages in order (app-bound first): a page that does not take the notice is passed over for the next (review L5)
+    for (const connId of this.#landingOrder()) {
+      if (this.#notifyOpen(connId, { hsid, ...(cardId !== undefined ? { cardId } : {}) })) {
+        this.#raiseMain();
+        return;
+      }
+      this.#landing.delete(connId);
     }
-    this.#mainConn = null;
     if (this.#hold !== null) clearTimeout(this.#hold.timer);
     // a held press that runs out still brings the main window forward when the wrapper has one (it is not lost)
     const timer = later(() => {

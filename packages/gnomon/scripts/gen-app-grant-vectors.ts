@@ -73,6 +73,8 @@ addRow('an unknown name', grant({ names: ['branch', 'secret'] }));
 addRow('a date without zone', grant({ until: '2027-01-31T00:00:00' }));
 addRow('an empty card id', grant({ cardId: '' }));
 addRow('a log that is not a log id', grant({ logId: 'log:short' }));
+// Aegis N4: a ULID's first character is 0 to 7 (the helper refuses 8 to Z for an app grant row, and the kernel now does too)
+addRow('a log id whose first character is 8', grant({ logId: 'log:8' + '0'.repeat(24) + 'A' }));
 addRow('a missing log id', grant({ logId: undefined }));
 
 const shownCases: Array<{ name: string; row: R; line: string | null }> = [];

@@ -30,6 +30,7 @@
  * digest only and is the `X-Gnomon-Token` credential of `/diag` and `/blob`.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { monotonicMs } from './clock.js';
 
 export const LAUNCH_TOKEN_TTL_MS = 60_000;
 export const GUI_SESSION_MAX_MS = 12 * 60 * 60_000;
@@ -60,9 +61,13 @@ export interface LaunchBinding {
 }
 
 interface LaunchRecord extends LaunchBinding {
+  /** wall time of the mint (what the age is also checked on: a Mac that slept) */
   mintedAt: number;
+  /** monotonic time of the mint (the age a wall-clock step cannot change) */
+  monoAt: number;
   consumedBy?: string;
   consumedAt?: number;
+  consumedMono?: number;
 }
 
 export type LaunchClass =
@@ -89,7 +94,19 @@ export interface GuiSession {
 export class GuiAccess {
   readonly #launch = new Map<string, LaunchRecord>(); // digest → record (insertion = mint order)
   readonly #sessions = new Map<string, GuiSession & { tokenDigest: Buffer }>(); // connId → session
-  constructor(readonly now: () => number = Date.now) {}
+  /**
+   * `now` is the wall clock (the expiresAt that is shown, and the age a Mac that slept is checked on); `mono` is the
+   * monotonic clock the age is also checked on (clock.ts). A token is expired when either says its TTL has passed.
+   */
+  constructor(
+    readonly now: () => number = Date.now,
+    readonly mono: () => number = monotonicMs,
+  ) {}
+
+  /** Whether a record is young: both its ages are within the TTL (a negative wall age, after a step back, is not old). */
+  #young(r: LaunchRecord, now: number, mono: number): boolean {
+    return mono - r.monoAt <= LAUNCH_TOKEN_TTL_MS && now - r.mintedAt <= LAUNCH_TOKEN_TTL_MS;
+  }
 
   /** Mint a launch token for an authenticated human device connection. */
   mint(binding: LaunchBinding): { launchToken: string; expiresAt: number } {
@@ -104,7 +121,7 @@ export class GuiAccess {
     }
     const launchToken = mintToken();
     const mintedAt = this.now();
-    this.#launch.set(digest(launchToken), { ...binding, mintedAt });
+    this.#launch.set(digest(launchToken), { ...binding, mintedAt, monoAt: this.mono() });
     return { launchToken, expiresAt: mintedAt + LAUNCH_TOKEN_TTL_MS };
   }
 
@@ -127,11 +144,13 @@ export class GuiAccess {
     const r = this.#launch.get(digest(token));
     if (!r) return { kind: 'unknown' };
     const now = this.now();
-    const inTtl = now - r.mintedAt <= LAUNCH_TOKEN_TTL_MS;
+    const mono = this.mono();
+    const inTtl = this.#young(r, now, mono);
     if (r.consumedBy !== undefined) return inTtl ? { kind: 'theft', consumedBy: r.consumedBy } : { kind: 'replay', consumedBy: r.consumedBy };
     if (!inTtl) return { kind: 'expired' };
     r.consumedBy = connId;
     r.consumedAt = now;
+    r.consumedMono = mono;
     return { kind: 'fresh', binding: { deviceId: r.deviceId, principal: r.principal, askedBy: r.askedBy, ...(r.appBound === true ? { appBound: true as const } : {}), ...(r.openedByApp !== undefined ? { openedByApp: r.openedByApp } : {}) } };
   }
 
@@ -177,14 +196,19 @@ export class GuiAccess {
   /** Unconsumed launch tokens still inside their TTL. */
   pendingLaunches(): number {
     const now = this.now();
-    return [...this.#launch.values()].filter((r) => r.consumedBy === undefined && now - r.mintedAt <= LAUNCH_TOKEN_TTL_MS).length;
+    const mono = this.mono();
+    return [...this.#launch.values()].filter((r) => r.consumedBy === undefined && this.#young(r, now, mono)).length;
   }
 
   #prune(): void {
     const now = this.now();
+    const mono = this.mono();
     for (const [k, r] of this.#launch) {
-      const dead = r.consumedBy === undefined ? now - r.mintedAt > LAUNCH_TOKEN_TTL_MS * 2 : now - (r.consumedAt ?? r.mintedAt) > CONSUMED_RETENTION_MS;
-      if (dead) this.#launch.delete(k);
+      // a record is kept while both clocks say it is young; a record older than its limit on either clock is gone
+      const wallSince = now - (r.consumedAt ?? r.mintedAt);
+      const monoSince = mono - (r.consumedMono ?? r.monoAt);
+      const limit = r.consumedBy === undefined ? LAUNCH_TOKEN_TTL_MS * 2 : CONSUMED_RETENTION_MS;
+      if (wallSince > limit || monoSince > limit) this.#launch.delete(k);
     }
     while (this.#launch.size > CONSUMED_MAX) this.#launch.delete(this.#launch.keys().next().value!);
   }

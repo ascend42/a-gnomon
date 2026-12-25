@@ -9,6 +9,7 @@
  * an append that fails, a window that cannot listen, a stopped host, an app that leaves). Plus the settings requests:
  * a stale base, an unknown scope, a clear with null, two requests at once, and a widening from a window an app opened.
  */
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,6 +19,7 @@ import { AppHost, type AppHostOptions } from '../src/kernel/apps/link.js';
 import { AppCertificate, type AppCertificateGrant } from '../src/kernel/apps/certificate.js';
 import { encodeRequest, parseFromGnomon, type AppFromGnomon } from '../src/kernel/apps/protocol.js';
 import { raisePairCard } from '../src/kernel/apps/pair-card.js';
+import { AppSocket, type AppSocketOptions } from '../src/kernel/apps/socket.js';
 import { appServerIdentity } from '../src/kernel/apps/server-identity.js';
 import { createAppRequests, type AppRequestAsker, type AppRequests } from '../src/kernel/apps/requests.js';
 import type { PairCardRaise } from '../src/kernel/apps/pair-card.js';
@@ -82,8 +84,20 @@ interface RigOptions {
   log?: AppRow[];
   /** make the next grant.app append fail (the row is not written) */
   failGrantAppend?: boolean;
+  /** with failGrantAppend: the row lands in the log and the append still reports failure (the kernel log's anchor-failed) */
+  grantLandsThenFails?: boolean;
+  /** every app.revoked append fails: a revoke is kept in the pending store */
+  refuseRevokeRows?: boolean;
+  /** the grant.app append waits for this before it lands: the app can leave while the row is written */
+  grantGate?: Promise<void>;
   /** make the socket's listen fail */
   failListen?: boolean;
+  /** the socket's listen fails for this many calls, then works (a cause that clears) */
+  listenFails?: number;
+  /** the first wait after a failed listen (default: the host's) */
+  listenRetryMs?: number;
+  /** the grant.app append lands, but the row it returns is not one the book folds: the grant is not live after its commit */
+  grantNotFolded?: boolean;
   /** the broker's expiry of a card: recorded */
   expired?: Array<{ cardId: string; why: string }>;
   /** the real approval broker (brokerRig): the cards go through it, and its root verifies the grant */
@@ -93,6 +107,16 @@ interface RigOptions {
 /** Test seams for the log: fail the app.settings append after this many more successful ones (null = never). */
 interface Faults {
   failSettingsAfter: number | null;
+}
+
+/** A listen that fails for its first `fails` calls, then is the real one (a cause that clears). */
+function listenAfter(fails: number): (x: AppSocketOptions) => Promise<AppSocket> {
+  let calls = 0;
+  return async (x) => {
+    calls += 1;
+    if (calls <= fails) throw new Error('listen refused');
+    return AppSocket.listen(x);
+  };
 }
 
 async function rig(o: RigOptions, prior?: Rig): Promise<Rig> {
@@ -119,10 +143,13 @@ async function rig(o: RigOptions, prior?: Rig): Promise<Rig> {
     isKernelKey: trust.isKernelKey,
     root: o.broker?.root ?? root,
     append: async (kind, payload) => {
+      if (kind === 'grant.app' && o.grantGate) await o.grantGate;
       if (kind === 'grant.app' && failGrant) {
         failGrant = false;
+        if (o.grantLandsThenFails) log.push({ seq: log.length + 1, kind, principal: KERNEL, keyId: KEY_K, at: new Date(clock.now).toISOString(), payload });
         throw new Error('the log refused the row');
       }
+      if (kind === 'app.revoked' && o.refuseRevokeRows) throw new Error('the log refused the revoke row');
       if (kind === 'app.settings' && faults.failSettingsAfter !== null) {
         if (faults.failSettingsAfter === 0) {
           faults.failSettingsAfter = null;
@@ -132,6 +159,8 @@ async function rig(o: RigOptions, prior?: Rig): Promise<Rig> {
       }
       const r: AppRow = { seq: log.length + 1, kind, principal: KERNEL, keyId: KEY_K, at: new Date(clock.now).toISOString(), payload };
       log.push(r);
+      // the returned row is what the host folds: a row of another principal is not folded, so the grant is not live
+      if (kind === 'grant.app' && o.grantNotFolded) return { ...r, principal: 'p:not-the-kernel' };
       return r;
     },
     now: () => clock.now,
@@ -168,6 +197,8 @@ async function rig(o: RigOptions, prior?: Rig): Promise<Rig> {
     ...(o.failListen
       ? { listen: async () => Promise.reject(new Error('listen refused')) }
       : {}),
+    ...(o.listenFails !== undefined ? { listen: listenAfter(o.listenFails) } : {}),
+    ...(o.listenRetryMs !== undefined ? { listenRetryMs: o.listenRetryMs } : {}),
   };
   const host = await AppHost.boot(opts, log);
   return {
@@ -363,7 +394,8 @@ describe('#app-pairing: a pairing and its settings, end to end with the real soc
   it('a root signature that does not verify ends the pairing as failed, with no grant', async () => {
     const r = await track(await rig({ home: home('app-badsig-') }));
     const p = await pairTo(r, makeAppKey());
-    await p.card.onAccept({ signer: ROOT, sig: Buffer.from('not the row').toString('base64') }, HUMAN);
+    // a refused commit throws, so the broker records approval.effect.failed (Aegis wiring finding 4)
+    await expect(p.card.onAccept({ signer: ROOT, sig: Buffer.from('not the row').toString('base64') }, HUMAN)).rejects.toThrow('was not committed');
     expect(await nextFrame(p)).toMatchObject({ kind: 'notification', method: 'pair.ended', params: { why: 'failed' } });
     expect(r.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
     expect(r.host.grants.live(T0, undefined)).toEqual([]);
@@ -374,12 +406,75 @@ describe('#app-pairing: a pairing and its settings, end to end with the real soc
   it('an append that fails after the window connected: failed, no grant, and the app is told failed', async () => {
     const r = await track(await rig({ home: home('app-append-fail-'), failGrantAppend: true }));
     const p = await pairTo(r, makeAppKey());
-    await accept(p.card);
+    // a failed append throws (approval.effect.failed) and expires the card, so the card never reads accepted
+    await expect(accept(p.card)).rejects.toThrow('did not land');
+    expect(r.expired.map((e) => e.cardId)).toContain(p.card.cardId);
     expect(await nextFrame(p)).toMatchObject({ kind: 'notification', method: 'pair.ended', params: { why: 'failed' } });
     expect(r.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
     expect(r.host.grants.live(T0, undefined)).toEqual([]);
     expect(r.log).toEqual([]);
     p.wire.end();
+  });
+
+  it('a grant row that landed though its append reported failure is ended at the next start, before the socket opens', async () => {
+    const h = home('app-landed-fail-');
+    const r1 = await track(await rig({ home: h, failGrantAppend: true, grantLandsThenFails: true, refuseRevokeRows: true }));
+    const p = await pairTo(r1, makeAppKey());
+    await expect(accept(p.card)).rejects.toThrow('did not land');
+    const appId = (r1.log[0]!.payload as { appId: string }).appId;
+    expect(r1.log.map((x) => x.kind)).toEqual(['grant.app']); // the row did land
+    expect(r1.host.grants.live(T0, undefined)).toEqual([]); // and this process does not serve it
+    expect(r1.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
+    expect(JSON.parse(fs.readFileSync(path.join(h, 'app-pending-revokes.json'), 'utf8')).revokes).toEqual([{ appId, reason: 'not-delivered', by: null }]);
+    p.wire.end();
+    await r1.host.stop('stopping');
+    hosts.splice(hosts.indexOf(r1), 1);
+    const r2 = await track(await rig({ home: h, log: r1.log }, r1));
+    expect(r2.host.grants.live(T0, undefined)).toEqual([]);
+    expect(r2.host.socket).toBeNull();
+    expect(r2.log.at(-1)).toMatchObject({ kind: 'app.revoked', payload: { appId, reason: 'not-delivered', by: null } });
+  });
+
+  it('the app leaves while its grant row is being written: the grant ends not-delivered, by nobody, and the window says failed', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = await track(await rig({ home: home('app-left-mid-'), grantGate: gate }));
+    const p = await pairTo(r, makeAppKey());
+    const landed = accept(p.card);
+    p.wire.end();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // between the commit and the grant row: no window and no grant, and the socket stays wanted while the accept runs
+    expect(r.host.pairing.status()).toBeNull();
+    expect(r.host.grants.live(T0, undefined)).toEqual([]);
+    expect(r.host.wanted(T0)).toBe(true);
+    release();
+    await landed;
+    expect(r.log.map((x) => x.kind)).toEqual(['grant.app', 'app.revoked']);
+    expect(r.log.at(-1)).toMatchObject({ kind: 'app.revoked', payload: { reason: 'not-delivered', by: null } });
+    expect(r.host.grants.live(T0, undefined)).toEqual([]);
+    expect(r.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
+  });
+
+  it('the grant row lands but is not live after its commit: the app is not told paired, the grant ends not-delivered (kept until the next start when the book does not hold it), and the window says failed (Aegis wiring rule)', async () => {
+    const h = home('app-not-live-');
+    const r1 = await track(await rig({ home: h, grantNotFolded: true }));
+    const p = await pairTo(r1, makeAppKey());
+    await accept(p.card);
+    const appId = (r1.log[0]!.payload as { appId: string }).appId;
+    expect(r1.log.map((x) => x.kind)).toEqual(['grant.app']);
+    expect(r1.host.grants.live(T0, undefined)).toEqual([]);
+    expect(r1.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
+    // the book does not hold the grant, so the revoke is kept for the next start, and nothing serves it now
+    expect(JSON.parse(fs.readFileSync(path.join(h, 'app-pending-revokes.json'), 'utf8')).revokes).toEqual([{ appId, reason: 'not-delivered', by: null }]);
+    // what the app hears next is never `paired`
+    const next = await p.wire.next(3_000);
+    if (next !== null) expect(next.startsWith('{') ? next : p.client.channel!.open(next)).not.toMatch(/"paired"/);
+    p.wire.end();
+    await r1.host.stop('stopping');
+    hosts.splice(hosts.indexOf(r1), 1);
+    const r2 = await track(await rig({ home: h, log: r1.log }, r1));
+    expect(r2.host.grants.live(T0, undefined)).toEqual([]);
+    expect(r2.log.at(-1)).toMatchObject({ kind: 'app.revoked', payload: { appId, reason: 'not-delivered', by: null } });
   });
 
   it('a window whose socket cannot listen ends as failed, and the person is told', async () => {
@@ -389,6 +484,24 @@ describe('#app-pairing: a pairing and its settings, end to end with the real soc
     expect(r.host.socket).toBeNull();
     expect(r.host.pairing.status()).toBeNull();
     expect(r.host.pairing.lastPairing()).toMatchObject({ why: 'failed' });
+  });
+
+  it('pairing after a long failure: a link whose listen failed and whose retry is far away is brought up by the next pairing (Kernel 1)', async () => {
+    const h = home('app-pair-after-fail-');
+    const r1 = await track(await rig({ home: h }));
+    const key = makeAppKey();
+    const p = await pairTo(r1, key);
+    await accept(p.card);
+    p.wire.end();
+    await r1.host.stop('restarting');
+    hosts.splice(hosts.indexOf(r1), 1);
+    // the next start: the grant is live, its listen fails once, and the retry is an hour away (the cause clears at once)
+    const r2 = await track(await rig({ home: h, log: r1.log, listenFails: 1, listenRetryMs: 60 * 60 * 1000 }, r1));
+    expect(r2.host.status().available).toEqual({ available: false, why: 'not-listening' });
+    // a pairing tries the socket at once, so it is not refused app-unavailable
+    expect(await r2.requests.pair(WINDOW, { op: 'open' })).toEqual({});
+    expect(r2.host.socket).not.toBeNull();
+    expect(r2.host.status().available).toEqual({ available: true });
   });
 
   it('the window runs out with its card open: the card is told expired, and the broker card is ended', async () => {

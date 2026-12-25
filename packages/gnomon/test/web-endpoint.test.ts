@@ -68,7 +68,7 @@ async function rig(o: { launchLook?: (deviceId: string) => 'day' | 'night' | nul
       ...(o.authDeadlineMs !== undefined ? { authDeadlineMs: o.authDeadlineMs } : {}),
       ...(o.maxConnections !== undefined ? { maxConnections: o.maxConnections } : {}),
       ...(o.blobs ? { blobs: o.blobs } : {}),
-      ...(o.now ? { now: () => o.now!.t } : {}),
+      ...(o.now ? { now: () => o.now!.t, mono: () => o.now!.t } : {}),
       dispatcher: (endpointPath, web) =>
         createKernelDispatcher({
           authenticator: new SocketAuthenticator({ home: t.home, endpointPath, kernelSigner: kernel, trust }),

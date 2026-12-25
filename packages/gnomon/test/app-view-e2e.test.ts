@@ -75,7 +75,9 @@ function liveRow(n: number, repoKey: string, state: 'running' | 'exited' = 'runn
     turnInFlight: false,
     pendingCards: 0,
     viewState: liveViewStateOf(facts),
-    viewStateAt: T0,
+    // an ended row is stamped on the real clock the connection reads (the pace test's clock), a second back: a stamp after it
+    // would read as a clock set back and be dropped (view.ts)
+    viewStateAt: state === 'exited' ? Date.now() - 1000 : T0,
   };
 }
 
@@ -113,8 +115,9 @@ describe('#app-view end to end: an app sees its list, its changes, and the setti
     // the live rows the test moves: two repos to begin with
     const live: LiveViewRow[] = [liveRow(1, RA), liveRow(2, RB)];
     const names = new Map<string, string>([[H(1), 'first typed name']]);
+    // the fixture's clock (the host's too): the rows are stamped from T0, so the view must not read a real clock behind it
     const views = new AppViewSources({
-      now: () => Date.now(),
+      now: () => T0,
       liveRows: () => live,
       names: { nameOf: (hsid) => names.get(hsid) ?? null, isHidden: () => false },
       settings: () => host!.settings,

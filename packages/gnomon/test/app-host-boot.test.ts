@@ -73,6 +73,15 @@ function opts(r: Omit<Rig, 'host' | 'cleanup'>, extra: Partial<AppHostOptions> &
   } as AppHostOptions;
 }
 
+/** Waits until a condition holds, or fails after `ms`. */
+async function until(what: string, ok: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((res) => setTimeout(res, 5));
+  }
+}
+
 function seqRows(...rs: Array<[string, unknown, { keyId?: string | null; principal?: string }?]>): AppRow[] {
   return rs.map(([kind, payload, o], i) => row(i + 1, kind, payload, o ?? {}));
 }
@@ -138,6 +147,21 @@ describe('#app-host boot and socket', () => {
     expect(r.host.grants.get(id, T0)).toBeNull();
     expect(r.host.socket).toBeNull();
     expect(r.appended.map((a) => a.kind)).toContain('app.revoked');
+  });
+
+  it('request.app.notice (noticeChecked) ends the damaged mark with no row, and it stays ended after a restart', async () => {
+    const id = 'app:01HZZZZZZZZZZZZZZZZZZZZZA5';
+    fs.writeFileSync(path.join(r.home, 'app-pending-revokes.json'), '{not json');
+    r.host = await AppHost.boot(opts(r), seqRows(grantRowFor(id)));
+    expect(r.host.status().notice).toBe('revokes-damaged');
+    const rows = r.appended.length;
+    r.host.noticeChecked();
+    expect(r.host.status().notice).toBeUndefined();
+    expect(r.appended.length).toBe(rows);
+    expect(r.host.socket).not.toBeNull(); // the live app's socket is not touched by the check
+    await r.host.stop('stopping');
+    r.host = await AppHost.boot(opts(r), seqRows(grantRowFor(id)));
+    expect(r.host.status().notice).toBeUndefined();
   });
 
   it('tells the person when the pending-revoke store was damaged, and still serves its valid entries', async () => {
@@ -251,5 +275,126 @@ describe('#app-host boot and socket', () => {
     const atStop = calls.length;
     await new Promise((res) => setTimeout(res, 80));
     expect(calls.length).toBe(atStop);
+  });
+});
+
+/* #app-link step 3, review 3: the rows the socket reports are folded into the book when they land, and a failed
+ * app.connected write may be tried again in the same run. */
+describe('#app-host: the rows the socket reports', () => {
+  let r: Rig;
+  let clean: () => void;
+  beforeEach(() => {
+    const h = tempHome('app-host-rows-');
+    clean = h.cleanup;
+    mkdirSync(h.home, { recursive: true, mode: 0o700 });
+    r = { host: null, appended: [], notices: [], clock: { t: T0 }, home: h.home, socketPath: path.join(h.home, 'app.sock'), cleanup: h.cleanup };
+  });
+  afterEach(async () => {
+    if (r.host) await r.host.stop('stopping');
+    clean();
+  });
+
+  const APP = 'app:01HZZZZZZZZZZZZZZZZZZZZZA5';
+  const CONNECTED = { kind: 'app.connected' as const, payload: { appId: APP, cdhash: 'c'.repeat(40), version: '1.0' } };
+  const flush = () => new Promise((res) => setTimeout(res, 20));
+
+  it('last seen follows the row once it is written, not before', async () => {
+    const landed: Array<{ kind: string; at: string }> = [];
+    r.host = await AppHost.boot(
+      opts(r, {
+        append: async (kind, payload) => {
+          const at = new Date(T0 + 60_000 * (landed.length + 1)).toISOString();
+          landed.push({ kind, at });
+          return row(100 + landed.length, kind, payload, { at });
+        },
+      }),
+      [],
+    );
+    expect(r.host.grants.lastSeen(APP)).toBeUndefined();
+    r.host.onEvent(CONNECTED);
+    await flush();
+    expect(r.host.grants.lastSeen(APP)).toBe(landed[0]!.at);
+  });
+
+  it('a failed app.connected write is tried again in the same run', async () => {
+    let calls = 0;
+    r.host = await AppHost.boot(
+      opts(r, {
+        append: async (kind, payload) => {
+          calls++;
+          if (calls === 1) throw new Error('disk gone');
+          return row(200 + calls, kind, payload, { at: new Date(T0 + calls * 1000).toISOString() });
+        },
+      }),
+      [],
+    );
+    r.host.onEvent(CONNECTED);
+    await flush();
+    r.host.onEvent(CONNECTED);
+    await flush();
+    expect(calls).toBe(2);
+    expect(r.notices.some((n) => n.what === 'row-lost')).toBe(true);
+  });
+
+  it('a refusal row is not held back for the length of a backwards clock step (review 4)', async () => {
+    let writes = 0;
+    r.host = await AppHost.boot(
+      opts(r, {
+        append: async (kind, payload) => {
+          writes++;
+          return row(300 + writes, kind, payload, { at: new Date(T0 + writes * 1000).toISOString() });
+        },
+      }),
+      [],
+    );
+    const refused = { kind: 'app.refused' as const, payload: { appId: APP, why: 'wrong-program' as const } };
+    r.host.onEvent(refused);
+    await flush();
+    r.clock.t -= 60 * 60 * 1000; // the clock goes back an hour
+    r.host.onEvent(refused);
+    await flush();
+    expect(writes).toBe(2);
+  });
+
+  it('a failed listen is tried again with backoff while the socket is wanted (review 6)', async () => {
+    let calls = 0;
+    const socket = { refresh: () => undefined, busyAttempts: () => false, connectedAppIds: () => new Set<string>(), connections: () => ({ handshaking: 0, open: 0 }), stop: async () => undefined, notifyPaired: () => false, notifyPairEnded: () => false } as never;
+    const g = grantRow({ appId: APP, cardId: `card:${APP.slice(4)}`, until: null, names: [], createdAt: new Date(T0).toISOString() });
+    const rows = seqRows(['grant.app', grantPayload(g), undefined]);
+    r.host = await AppHost.boot(
+      opts(r, {
+        listenRetryMs: 1,
+        listen: async () => {
+          calls++;
+          if (calls <= 2) throw new Error('an old holder');
+          return socket;
+        },
+      }),
+      rows,
+    );
+    // while the listen is failing and wanted, status says so (not-listening), not that the link is available
+    expect(r.host!.status().available).toEqual({ available: false, why: 'not-listening' });
+    await until('the third listen', () => r.host!.socket !== null);
+    expect(calls).toBe(3);
+    expect(r.host!.status().available).toEqual({ available: true });
+  });
+
+  it('a listen that keeps failing is tried again for as long as the socket is wanted: no try limit (Kernel 1)', async () => {
+    let calls = 0;
+    const g = grantRow({ appId: APP, cardId: `card:${APP.slice(4)}`, until: null, names: [], createdAt: new Date(T0).toISOString() });
+    r.host = await AppHost.boot(
+      opts(r, {
+        listenRetryMs: 1,
+        listen: async () => {
+          calls++;
+          throw new Error('never');
+        },
+      }),
+      seqRows(['grant.app', grantPayload(g), undefined]),
+    );
+    // the retries go on past the tenth try (the wait doubles, capped at a minute, so this is a few seconds here)
+    await until('the retries to go past ten', () => calls >= 12, 8000);
+    expect(r.host.socket).toBeNull();
+    expect(r.host.status().available).toEqual({ available: false, why: 'not-listening' });
   });
 });

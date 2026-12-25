@@ -531,6 +531,8 @@ export interface HumanRequestPort {
     settings?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined; surface?: string | null; appBound?: boolean }, payload: unknown): Promise<unknown>;
     /** #app-link (2d): request.app.view{appId}: the human's read of what one app is sent (no row, nothing changes) */
     view?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
+    /** #app-link (step 3, item 5): request.app.notice{seen}: the person checked the damaged-list notice (no row; answers {}) */
+    notice?(asker: { connId: string; principal: string | undefined; principalClass: string; credential: string | undefined }, payload: unknown): Promise<unknown>;
   };
   /**
    * #app-window (design 2.8): request.app.window from a gui page (its show answer, or Open in Gnomon), and the effective
@@ -687,9 +689,16 @@ export interface KernelDispatcher {
 export interface AppWindowAskerOf {
   readonly connId: string;
   readonly credential?: string;
-  readonly surface?: string | null;
+  /** the page's hello surface, required (window-facts.ts): the main window and landing are read from it */
+  readonly surface: string | null;
   readonly appBound?: boolean;
   readonly openedByApp?: boolean;
+}
+
+/** The window gate, read again (Aegis wiring finding 5): a press that waits on a password prompt still needs its window to allow it. */
+export function windowStillAllows(s: { credential?: string | undefined; openedByApp?: boolean | undefined; connId: string }, verb: string, params: unknown, deps: WindowGateDeps | null): boolean {
+  if (s.credential !== 'gui' || s.openedByApp === false) return true;
+  return windowGateRefusal(s.connId, verb, params, deps) === null;
 }
 
 /**
@@ -1027,7 +1036,7 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
       if (cls === 'voice') throw asRpcRefusal(voiceApproveRefusal()); // every form, before any port (G-ABI-02 voice row)
       if (cls === 'human' && o.approvals) {
         try {
-          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), ...windowMarkOf(s, o.requests?.appWindow), isLive: () => !ctx.closed && conns.get(s.connId) === s }, frame.params);
+          return await o.approvals.approve({ connId: s.connId, principal: s.principal!, principalClass: cls, surface: s.client?.surface ?? null, credential: s.credential ?? 'device', ...(s.deviceId ? { deviceId: s.deviceId } : {}), ...(s.appBound === true && s.credential === 'gui' ? { appBound: true } : {}), ...windowMarkOf(s, o.requests?.appWindow), isLive: () => !ctx.closed && conns.get(s.connId) === s && windowStillAllows(s, 'approve', frame.params, o.requests?.appWindow?.gateDeps ?? null), goneWhy: () => (!ctx.closed && conns.get(s.connId) === s ? 'window' : 'closed') }, frame.params);
         } catch (err) {
           throw asRpcRefusal(err);
         }
@@ -1352,6 +1361,16 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
         if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
         try {
           return await o.requests.apps.revoke({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
+        } catch (err) {
+          throw asRpcRefusal(err);
+        }
+      }
+      // #app-link (step 3, item 5): request.app.notice{seen}, gui or device human only; no row (the port ends the damaged mark)
+      if (pa?.kind === 'request.app.notice' && cls === 'human' && (s.credential === 'gui' || s.credential === 'device') && o.requests?.apps?.notice) {
+        const extra = Object.keys(pa).filter((k) => k !== 'kind' && k !== 'payload');
+        if (extra.length) throw new RpcRefusal('BAD_REQUEST', 'bad-params', `log.append takes {kind, payload} for ${String(pa.kind)} (unknown: ${extra.slice(0, 4).join(', ')})`);
+        try {
+          return await o.requests.apps.notice({ connId: s.connId, principal: s.principal, principalClass: cls, credential: s.credential }, pa.payload);
         } catch (err) {
           throw asRpcRefusal(err);
         }

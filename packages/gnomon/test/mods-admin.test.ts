@@ -331,7 +331,7 @@ describe('#mcp-setup through #mods-admin (8.2 fixes item 1)', () => {
         authenticate: (s: Record<string, unknown>) => {
           s.phase = 'authenticated';
           s.principal = HUMAN;
-          Object.assign(s, { principalKind: 'human', deviceId: 'dev:local/mac', credential: 'gui' });
+          Object.assign(s, { principalKind: 'human', deviceId: 'dev:local/mac', credential: 'gui', openedByApp: false }); // a page the person opened
           return { ok: true, credential: 'gui', principal: HUMAN, deviceId: 'dev:local/mac', via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         },
       } as never,

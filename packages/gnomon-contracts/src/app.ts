@@ -1,7 +1,7 @@
 /**
  * #app-link (spec §3.11, TD-2026-12-25-833; reservation 8.4:app-link, the arc's ONE clientApiId move, contracts first):
  * a paired local app sees Gnomon's live sessions and may ask Gnomon to show one. This file is contracts
- * only: the kernel-owned rows and the human's four asks, the closed settings table with its ranges and narrowing, the
+ * only: the kernel-owned rows and the human's five asks, the closed settings table with its ranges and narrowing, the
  * closed refusal reasons, and the protocol gnomon-app:v1 (its messages, patterns, byte layouts and vectors).
  *
  *   - APP_API_ID is hashed from APP_API_DESCRIPTOR alone (`sha256:` + hex of canonicalJson), pinned in
@@ -9,7 +9,7 @@
  *   - The byte layouts are pure functions returning strings or bytes. This package never calls node:crypto (ids.ts):
  *     the hashing it needs is internal.ts's sha256, and the ECDH, HKDF, AES and signatures live in the kernel and the
  *     app's channel code (design §2.4).
- *   - Nothing here serves a request. The door stays shut until the kernel's grant and channel steps.
+ *   - Nothing here serves a request: the kernel's app host (kernel/apps/link.ts) does; this file holds the shapes.
  *
  * Platform-neutral like the rest of the package: no node:*.
  */
@@ -24,7 +24,7 @@ import { ANY_PRINCIPAL_PATTERN } from './principal.js';
 export const APP_PROTOCOL = 'gnomon-app:v1' as const;
 /** The root-signed grant's schema name (closed keys, section 1.3). */
 export const APP_GRANT_SCHEMA = 'gnomon-app-grant:v1' as const;
-/** The hello feature a kernel that serves apps advertises. Reserved: no kernel advertises it in step 1. */
+/** The hello feature a kernel that serves apps advertises (socket/auth.ts SERVER_FEATURES): status.apps to a human gui or device connection that negotiated it. */
 export const APP_HELLO_FEATURE = 'apps' as const;
 /** The kernel socket, relative to the Gnomon home (`~/.gnomon/app.sock`). */
 export const APP_SOCKET_NAME = 'app.sock' as const;
@@ -61,10 +61,11 @@ export const APP_SCOPE_KINDS = ['all', 'app', 'repo'] as const;
 
 /** The kernel-owned rows of #app-link. `grant.app` is the row a pairing writes. */
 export const APP_ROW_KINDS = ['grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings'] as const;
-/** The human's four asks (a gui or device credential, no presence). */
-export const APP_REQUEST_KINDS = ['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window'] as const;
+/** The human's five asks (a gui or device credential, no presence). request.app.notice writes no row (see noticeAsk). */
+export const APP_REQUEST_KINDS = ['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window', 'request.app.notice'] as const;
 
-export const APP_REVOKE_REASONS = ['human', 'replaced'] as const;
+/** human: the person revoked it; replaced: a re-pairing ended it (by null); not-delivered: its grant row landed but the app could not be told, so it is ended with by null, and nobody revoked it. */
+export const APP_REVOKE_REASONS = ['human', 'replaced', 'not-delivered'] as const;
 export const APP_REFUSED_WHYS = ['wrong-program', 'program-changed', 'development'] as const;
 export const APP_PAIR_OPS = ['open', 'close'] as const;
 export const APP_WINDOW_OPS = ['shown', 'in-use', 'open-main'] as const;
@@ -199,8 +200,7 @@ export const APP_SETTING_CLASS_MEANING = Object.freeze({
   global: 'one scope only (all); no app or repo value',
 });
 
-/** pairLife's closed values: whole days from 1 to APP_PAIR_DAYS_MAX, then until-disconnected, then never (narrowest first). */
-/** pairLife's values besides whole days: until-disconnected is the only one (no `never`: it meant the same; grant.until is a date or null). */
+/** pairLife's closed values: until-disconnected is the only one (no `never`: it meant the same; grant.until is a date or null). */
 export const APP_PAIR_LIFE_VALUES = ['until-disconnected'] as const;
 export const APP_PAIR_DAYS_MAX = 365 as const;
 
@@ -299,8 +299,8 @@ export function appNoSharedProtocolNext(offered: readonly string[], spoken: read
 /** The closed error codes of the protocol (section 2.9); each carries `reason` and `next`. */
 export const APP_ERROR_CODES = ['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED', 'UNAVAILABLE'] as const;
 export const APP_ERROR_NEXT = ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const;
-/** status.apps.available's why, when the link cannot be offered (section 1.3). */
-export const APP_STATUS_WHYS = ['helper-too-old', 'no-root', 'no-certificate', 'platform'] as const;
+/** status.apps.available's why, when the link cannot be offered (section 1.3). `not-listening`: the socket could not open and is being tried again. */
+export const APP_STATUS_WHYS = ['helper-too-old', 'no-root', 'no-certificate', 'platform', 'not-listening'] as const;
 /** status.apps.lastPairing.why: how the last pairing ended. Optional in status: absent until one has ended. */
 export const APP_LAST_PAIRING_WHYS = ['connected', 'expired', 'cancelled', 'declined', 'failed', 'tries'] as const;
 /** request.app.view's answer: `view` is the snapshot the app gets; `projects` and `sessions` sit beside it, never inside. */
@@ -552,7 +552,7 @@ export function appFrameLine(sealed: Uint8Array): string {
 
 /* ── row checks (section 1.3) ─────────────────────────────────────────────────────────────────────────────────── */
 
-/** Payload keys of the app rows and the four asks (event.ts publishes both tables). */
+/** Payload keys of the app rows and the five asks (event.ts publishes both tables). */
 export const APP_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'grant.app': Object.freeze(['appId', 'grant', 'sig', 'by']),
   'app.revoked': Object.freeze(['appId', 'reason', 'by']),
@@ -564,6 +564,7 @@ export const APP_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Ob
   'request.app.revoke': Object.freeze(['appId']),
   'request.app.settings': Object.freeze(['scope', 'base', 'set', 'keepWider']),
   'request.app.window': Object.freeze(['op', 'hsid', 'showId', 'cardId']),
+  'request.app.notice': Object.freeze(['seen']),
 });
 export const APP_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'app.connected': Object.freeze(['version']),
@@ -695,6 +696,7 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
       if ('reason' in v) c.closedEnum('reason', v.reason, APP_REVOKE_REASONS);
       if ('by' in v) {
         if (v.reason === 'replaced' && v.by !== null) c.fail('by', 'is null when reason is replaced');
+        else if (v.reason === 'not-delivered' && v.by !== null) c.fail('by', 'is null when reason is not-delivered');
         else if (v.reason === 'human') c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id');
         else if (v.by !== null) c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id, or null');
       }
@@ -737,6 +739,10 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
       return true;
     case 'request.app.revoke':
       if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      return true;
+    case 'request.app.notice':
+      // the one value the person's check can name (APP_NOTICE_VALUES); the answer is {} and writes no row
+      if ('seen' in v) c.closedEnum('seen', v.seen, APP_NOTICE_VALUES);
       return true;
     case 'request.app.settings':
       if ('scope' in v) checkAppScope(c, 'scope', v.scope);
@@ -789,7 +795,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     socket: APP_SOCKET_NAME,
     socketMode: '0600',
     homeMode: '0700',
-    framing: 'one JSON-RPC 2.0 object per line; the handshake lines carry "rpc": "gnomon-app:v1"',
+    framing: 'one JSON-RPC 2.0 object per line; every line carries "rpc": "gnomon-app:v1", the handshake, view, show and notifications alike (the encrypted ones in their plaintext)',
     methods: {
       requests: [...APP_REQUEST_METHODS],
       notifications: [...APP_NOTIFICATION_METHODS],
@@ -800,7 +806,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     unsentHold: APP_LINE_LIMITS.unsentHold,
   },
   handshake: {
-    steps: ['hello', 'result', 'auth-or-pair', 'result-encrypted', 'check-b'],
+    steps: ['hello', 'result', 'auth-or-pair', 'check-b', 'result-encrypted'],
     protocolsEntry: { pattern: APP_PROTOCOL_NAME_PATTERN.source, example: APP_PROTOCOL },
     modes: [...APP_PAIR_MODES],
     commitDomain: APP_DOMAINS.commit,
@@ -889,7 +895,7 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
     settings: { keys: ['scope', 'rev', 'values', 'caps'], optional: ['caps'], every: 'every stored scope, with its rev; values are the trusted stored values (only keys that are set); caps are the untrusted narrowing values, absent when none', check: 'validateAppsSettings' },
     busy: { field: 'busy', optional: true, values: [...APP_BUSY_VALUES], meaning: 'too many connection attempts; new connections may be refused', check: 'validateAppsBusy' },
-    notice: { field: 'notice', optional: true, values: [...APP_NOTICE_VALUES], meaning: 'the pending-revoke store was damaged: a disconnect may have been forgotten; it clears when the person next disconnects an app', check: 'validateAppsNotice' },
+    notice: { field: 'notice', optional: true, values: [...APP_NOTICE_VALUES], meaning: 'the pending-revoke store was damaged: a disconnect may have been forgotten; it clears when the person says they checked the list (request.app.notice) or next disconnects an app', check: 'validateAppsNotice' },
     lastPairing: { optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], whys: [...APP_LAST_PAIRING_WHYS], check: 'validateAppLastPairing' },
   },
   card: { kind: 'app-pair', detailKeys: [...APP_PAIR_DETAIL_KEYS], detailCheck: 'validateAppPairDetail' },
@@ -929,6 +935,14 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     answer: 'none: request.app.settings is an ask with no answer shape in the contracts; the cleared scopes are not published',
   },
   refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
+  noticeAsk: {
+    request: 'request.app.notice',
+    seen: [...APP_NOTICE_VALUES],
+    answer: {},
+    writes: 'no row',
+    refusedTo: 'an app, and a human page an app opened (the window gate)',
+    clears: 'status.apps.notice is absent once the person says they checked the list (this ask) or the next time the person disconnects an app (a dropped connection does not clear it)',
+  },
   openNotification: {
     method: 'gui.open',
     params: [...APP_GUI_OPEN_KEYS],

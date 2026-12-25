@@ -119,7 +119,19 @@ export interface WiredLoops {
   /** TD-2026-10-22-769: a local config applied; start refusals whose cause cleared are dropped (their alerts clear) */
   localConfigApplied(): void;
   close(): void;
+  /**
+   * Shutdown: resolves once the runs close() aborted have ended (their end rows written while the log is open), or after
+   * `bound` ms, whichever is first; then nothing more is appended by the loops. With no run in flight it resolves at once.
+   */
+  drained(bound: number): Promise<void>;
 }
+
+/**
+ * The longest shutdown waits for aborted runs to write their end rows. A check child is killed on abort, so this is a
+ * bound on a stuck one, not a wait in the normal case. Two seconds leaves the daemon's own shutdown room inside the
+ * wrapper's kill (a constant, not a setting: the daemon's exit is not the person's).
+ */
+export const LOOPS_DRAIN_MS = 2_000;
 
 /**
  * The paradigm CLI loop builtins run through, pinned ONCE (the first builtin check after boot) and then fixed for the
@@ -143,7 +155,7 @@ export function paradigmCliResolver(resolve: () => string = () => createRequire(
 }
 
 /** What the daemon uses of the loops; the disabled stub carries exactly this. */
-export type LoopsHandle = Pick<WiredLoops, 'recovered' | 'port' | 'brake' | 'localConfigApplied' | 'close'>;
+export type LoopsHandle = Pick<WiredLoops, 'recovered' | 'port' | 'brake' | 'localConfigApplied' | 'close' | 'drained'>;
 
 /** #loops-gate: the stub wired as requests.loops when loops are off. Constructs nothing; every ask is refused. */
 export function disabledLoops(): LoopsHandle {
@@ -160,6 +172,7 @@ export function disabledLoops(): LoopsHandle {
     brake: async () => 0,
     localConfigApplied: () => undefined,
     close: () => undefined,
+    drained: () => Promise.resolve(),
   };
 }
 
@@ -168,8 +181,12 @@ export function wireLoops(o: WireLoopsOptions & { enabled?: true }): WiredLoops;
 export function wireLoops(o: WireLoopsOptions): WiredLoops | LoopsHandle;
 export function wireLoops(o: WireLoopsOptions): WiredLoops | LoopsHandle {
   if (o.enabled === false) return disabledLoops();
-  const append = (kind: string, payload: Record<string, unknown>, connId?: string): Promise<void> =>
-    o.log.append({ kind, principal: o.kernelPrincipal, payload: { ...payload }, ...(connId ? { connId } : {}) }).then(() => undefined);
+  // after drained(): no row is attempted at all (a run that outlived the bound must not reach a closing log)
+  let sealed = false;
+  const append = (kind: string, payload: Record<string, unknown>, connId?: string): Promise<void> => {
+    if (sealed) return Promise.reject(new Error('loops are sealed: the log is closing'));
+    return o.log.append({ kind, principal: o.kernelPrincipal, payload: { ...payload }, ...(connId ? { connId } : {}) }).then(() => undefined);
+  };
   const registry = new LoopRegistry({
     home: o.home,
     kernelPrincipal: o.kernelPrincipal,
@@ -331,6 +348,18 @@ export function wireLoops(o: WireLoopsOptions): WiredLoops | LoopsHandle {
       timers?.close();
       runner.abortAll();
       registry.close();
+    },
+    drained: async (bound: number) => {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, bound);
+      });
+      try {
+        await Promise.race([runner.settled(), late]);
+      } finally {
+        clearTimeout(timer);
+        sealed = true;
+      }
     },
   };
 }

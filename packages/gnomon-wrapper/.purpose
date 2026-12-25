@@ -162,9 +162,9 @@ components:
     description: >-
       Design 4b, the wrapper small session window (app-key-design-2026-12-25.md 2.8, 5 row 4b; the R3
       rule of the Aegis re-check). contract.rs: the kernel show line ({window small|main, showId,
-      hsid, keyboard, launch fields only when the small window is not open}) and raise line ({window,
+      hsid, keyboard, launch fields only when the kernel has no live page for the small window: an open window with a launch is replaced, its page destroyed and built again}) and raise line ({window,
       keyboard, showId, required for small}); hsid_ok is the contract HSID_PATTERN. session.rs (PURE):
-      show_action; raise_script (one fixed hook, gnomonRaised, with three values the wrapper made);
+      show_action (Create, Replace for an open window given a launch, Reuse, Refuse); raise_script (one fixed hook, gnomonRaised, with three values the wrapper made);
       label_of; front_plan (the steps that bring a window forward: without keyboard only
       UnhideAppWithoutActivation, Deminiaturize and OrderFrontRegardless, never an activating call;
       with keyboard UnhideApp, Unminimise, Show, Focus). Native helpers, macOS:
@@ -175,8 +175,10 @@ components:
       origin, the same origin lock as the main window, popups denied, close hides); raise_window
       ORDER: the page hook (gnomonRaised) runs FIRST so its press guard starts before the window can
       take a press, THEN front_window runs the plan; a window not built is logged and dropped; a
-      failing step is logged as "raise <label> failed: <reason>" and nothing is sent to the kernel
-      (the kernel is not told yet; a proposed raise-failed line is in the report). A window line tells
+      failing step is logged as "raise <label> failed: <reason>" and the kernel is told `raised` with
+      ok false (the answer is written off the UI thread). A replacement destroys the old window, waits
+      for its label to be freed (bounded, session.rs wait_until_free, off the UI thread), then builds;
+      if the label is still taken the kernel is told open false, so its show ends at once. A window line tells
       the kernel the small window is open; the channel end destroys it. Only the kernel stdout lines
       can create or raise a window.
     path: src/session.rs
@@ -188,8 +190,10 @@ components:
       - design-4b
     traps:
       - >-
-        A show never navigates a window that is open: the wrapper refuses a grant for it, and the page
-        decides whether it is in use (in-use).
+        A show without a launch never navigates an open window: the page decides whether it is in use
+        (in-use). A show with a launch for an open window replaces it (show_action Replace): the old
+        window is destroyed and its label waited for before the new one is built, so a page is never
+        built under a label still held (Aegis L6).
       - >-
         The small window comes up only after a raise line the kernel sends after the page shown
         answer. Building it does not raise it: it is built hidden and never key.
@@ -208,6 +212,9 @@ components:
       - >-
         The show and raise lines are validated before use: a window name, a showId (ULID), an hsid in
         the kernel closed form, a bool keyboard; the launch fields keep the redacted Debug.
+      - >-
+        The raise answer and the label wait never run on the UI thread: the answer is sent from its own
+        thread, and the replacement wait runs on the channel reader (review minor, S2).
       - >-
         Cargo.lock changes only by the objc2 edge of gnomon-wrapper (objc2 =0.6.5, macOS only). Other
         pins are unchanged.

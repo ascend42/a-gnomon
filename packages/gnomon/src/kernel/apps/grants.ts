@@ -20,8 +20,8 @@
  *
  * Revoke (`revoke`): the grant ends in memory first, the connection listeners are told (so connections drop), and the
  * row is written. A failed write is retried with backoff and shows as `revokePending` in status until it lands. A
- * revoke still pending when the kernel stops is lost with the process: the row was never written, so the grant is
- * live again at the next start. That is the one gap in this book and is reported to the coordinator.
+ * revoke still pending when the kernel stops is kept in the pending-revoke store (revoke-store.ts): the next start honours
+ * it before anything is served, and writes its row. A damaged store is reported (`notice`), never silently ignored.
  */
 import { validateKindPayload, type AppScopeKind } from '@a-company/gnomon-contracts';
 import { isNarrowingRow } from '../log/narrowing.js';
@@ -49,7 +49,8 @@ export interface AppRootVerifier {
   verifyRow: (signer: string, row: unknown, sigB64: string) => boolean;
 }
 
-export type AppRevokeReason = 'human' | 'replaced';
+/** human: the person; replaced: a re-pairing; not-delivered: the grant row landed but the app was never told (by null). */
+export type AppRevokeReason = 'human' | 'replaced' | 'not-delivered';
 /** status.apps.lastPairing.why (the contract's APP_LAST_PAIRING_WHYS). */
 export type PairLastWhy = 'connected' | 'expired' | 'cancelled' | 'declined' | 'failed' | 'tries';
 /** status.apps.lastPairing: how the last pairing window's attempt ended. */
@@ -147,17 +148,21 @@ const identityKey = (teamId: string, identifier: string): string => `${teamId}/$
 /** Milliseconds since the epoch of an ISO time, or NaN. */
 const timeOf = (iso: string): number => Date.parse(iso);
 
+/** The row kinds the grant book folds (the settings book folds app.settings). */
+const BOOK_KINDS: ReadonlySet<string> = new Set(['grant.app', 'app.revoked', 'app.connected', 'app.refused']);
+
 export class AppGrantBook {
   readonly #o: AppBookOptions;
   readonly #grants = new Map<string, AppGrant>();
   /** appId → the reason it was revoked, for ids with no grant in this book too (a grant that comes later is refused) */
   readonly #revoked = new Map<string, AppRevokeReason>();
   readonly #usedCards = new Set<string>();
-  /** identity key → the appId of its newest valid grant */
+  /** identity key → the appId of its newest valid grant (the higher log position) */
   readonly #newest = new Map<string, string>();
-  /** appId → the last `app.connected` and `app.refused` rows the kernel wrote for it */
-  readonly #seen = new Map<string, string>();
-  readonly #refused = new Map<string, { at: string | null; why: string }>();
+  /** appId → the last `app.connected` row the kernel wrote for it (by log position: a row that lands late does not win) */
+  readonly #seen = new Map<string, { at: string; seq: number }>();
+  /** appId → the last `app.refused` row the kernel wrote for it (by log position) */
+  readonly #refused = new Map<string, { at: string | null; why: string; seq: number }>();
   readonly #listeners = new Set<AppRevokeListener>();
   /** a revoke ended in memory whose row is not written yet */
   readonly #pending = new Map<string, { reason: AppRevokeReason; by: string | null; attempts: number }>();
@@ -165,7 +170,8 @@ export class AppGrantBook {
   readonly #keys = new Map<string, string>();
   #saveFailed = false;
   #storeDamaged = false;
-  #lastSeq = 0;
+  /** the log positions folded so far: a replay of one is ignored, a row that lands late is not */
+  readonly #folded = new Set<number>();
 
   constructor(o: AppBookOptions) {
     this.#o = o;
@@ -175,7 +181,7 @@ export class AppGrantBook {
       const loaded = o.pending.load();
       this.#storeDamaged = loaded.damaged;
       for (const e of loaded.entries) {
-        if (typeof e.appId !== 'string' || (e.reason !== 'human' && e.reason !== 'replaced')) continue;
+        if (typeof e.appId !== 'string' || (e.reason !== 'human' && e.reason !== 'replaced' && e.reason !== 'not-delivered')) continue;
         this.#revoked.set(e.appId, e.reason);
         this.#pending.set(e.appId, { reason: e.reason, by: e.by ?? null, attempts: 0 });
       }
@@ -233,12 +239,14 @@ export class AppGrantBook {
   }
 
   /**
-   * Fold one committed row. Rows must come in log order; a row whose seq is not above the last one folded is ignored,
-   * so a replay is idempotent.
+   * Fold one committed row. Rows may land out of log order (an append resolves after a later row was folded), so the
+   * book keeps the positions it has folded: a replay of one is ignored, and a row of a kind the book does not use never
+   * touches that record. Order matters where it counts: a revoke leaves a tombstone, and the times keep the newest row.
    */
   fold(row: AppRow): void {
-    if (typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq) || row.seq <= this.#lastSeq) return;
-    this.#lastSeq = row.seq;
+    if (!BOOK_KINDS.has(row.kind)) return;
+    if (typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq) || this.#folded.has(row.seq)) return;
+    this.#folded.add(row.seq);
     if (row.principal !== this.#o.trust.principal || typeof row.keyId !== 'string') return;
     const kernelKey = this.#o.trust.isKernelKey(row.keyId, row.seq);
     if (row.kind === 'app.revoked') {
@@ -251,9 +259,15 @@ export class AppGrantBook {
     if (!kernelKey) return;
     if (row.kind === 'grant.app') this.#grant(row);
     else if (row.kind === 'app.connected' && isObj(row.payload) && typeof row.payload.appId === 'string') {
-      if (validateKindPayload('app.connected', row.payload).length === 0 && row.at) this.#seen.set(row.payload.appId, row.at);
+      const seen = this.#seen.get(row.payload.appId);
+      if (validateKindPayload('app.connected', row.payload).length === 0 && row.at && (seen === undefined || row.seq > seen.seq)) {
+        this.#seen.set(row.payload.appId, { at: row.at, seq: row.seq });
+      }
     } else if (row.kind === 'app.refused' && isObj(row.payload) && typeof row.payload.appId === 'string') {
-      if (validateKindPayload('app.refused', row.payload).length === 0) this.#refused.set(row.payload.appId, { at: row.at ?? null, why: String(row.payload.why) });
+      const refused = this.#refused.get(row.payload.appId);
+      if (validateKindPayload('app.refused', row.payload).length === 0 && (refused === undefined || row.seq > refused.seq)) {
+        this.#refused.set(row.payload.appId, { at: row.at ?? null, why: String(row.payload.why), seq: row.seq });
+      }
     }
   }
 
@@ -294,7 +308,11 @@ export class AppGrantBook {
     };
     this.#usedCards.add(g.cardId);
     this.#grants.set(p.appId, grant);
-    this.#newest.set(identityKey(binding.teamId, binding.identifier), p.appId);
+    // the newest is the grant with the higher log position, not the one that arrived last (Aegis N2)
+    const key = identityKey(binding.teamId, binding.identifier);
+    const held = this.#newest.get(key);
+    const heldSeq = held === undefined ? -1 : (this.#grants.get(held)?.seq ?? -1);
+    if (held === undefined || row.seq > heldSeq) this.#newest.set(key, p.appId);
   }
 
   /**
@@ -346,6 +364,21 @@ export class AppGrantBook {
     this.#cut(appId, by.reason, false);
     this.#persist();
     return this.#write(appId).then((written) => ({ ok: true as const, pending: !written, changed: true }));
+  }
+
+  /**
+   * A grant whose append reported failure may still have landed: the kernel log can reject a critical append after its row
+   * committed (ENGINE anchor-failed). The log marks such a row, and log.read never returns it, so it does not count. The app
+   * is ended in memory as not-delivered, by nobody, and the revoke is saved to the pending store (never dropped). Its row is
+   * written when the revoke is retried, or by resumePending at the next start. Accepts an appId the book does not know; it
+   * writes no row now.
+   */
+  endUndelivered(appId: string): void {
+    const g = this.#grants.get(appId);
+    if (g?.revoked) return;
+    this.#pending.set(appId, { reason: 'not-delivered', by: null, attempts: 0 });
+    this.#cut(appId, 'not-delivered', false);
+    this.#persist();
   }
 
   /** Try the row write; on failure schedule the next try with backoff, until the row lands. */
@@ -428,13 +461,13 @@ export class AppGrantBook {
 
   /** The last `app.connected` time the kernel wrote for an app, or undefined. */
   lastSeen(appId: string): string | undefined {
-    return this.#seen.get(appId);
+    return this.#seen.get(appId)?.at;
   }
 
   /** The last `app.refused` the kernel wrote for an app, or undefined. */
   lastRefused(appId: string): { at: string | null; why: string } | undefined {
     const r = this.#refused.get(appId);
-    return r ? { ...r } : undefined;
+    return r ? { at: r.at, why: r.why } : undefined;
   }
 }
 
@@ -449,7 +482,7 @@ function defaultSchedule(fn: () => void, ms: number): void {
 
 /* ── status (design §1.3 status.apps) ───────────────────────────────────────────────────────────────────────────── */
 
-export type AppsAvailable = { available: true } | { available: false; why: 'helper-too-old' | 'no-root' | 'no-certificate' | 'platform' };
+export type AppsAvailable = { available: true } | { available: false; why: 'helper-too-old' | 'no-root' | 'no-certificate' | 'platform' | 'not-listening' };
 
 export interface AppsPairingStatus {
   /** ISO time the window ends */

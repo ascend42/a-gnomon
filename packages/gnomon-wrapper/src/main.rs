@@ -32,7 +32,7 @@ use gnomon_wrapper::contract::{parse_line, raised_line, read_line_capped, Channe
 use gnomon_wrapper::kernel::{check_trust_root, child_command, cli_command, close_channel, parse_cli, sea_child_command, sea_cli_command, spawn_on_channel, BUILD_MODE};
 use gnomon_wrapper::loopback::{preflight, setup_preflight};
 use gnomon_wrapper::nav::{navigation_allowed, Phase, APP_ORIGIN};
-use gnomon_wrapper::session::{app_is_hidden, deminiaturize, front_plan, label_of, raise_script, show_action, unhide_app, FrontStep, ShowAction, SESSION_LABEL, SESSION_SIZE};
+use gnomon_wrapper::session::{app_is_hidden, deminiaturize, front_plan, label_of, raise_script, show_action, unhide_app, wait_until_free, FrontStep, ShowAction, REPLACE_FREE_STEP, REPLACE_FREE_WAIT, SESSION_LABEL, SESSION_SIZE};
 #[cfg(target_os = "macos")]
 use gnomon_wrapper::session::order_front_without_key;
 use gnomon_wrapper::surface::{IPC_DISABLED_SCRIPT, SURFACE_SCRIPT};
@@ -251,27 +251,55 @@ fn build_session_window(app: &AppHandle, url: Url, port: u16) -> tauri::Result<(
     Ok(())
 }
 
-/// design 4b, one `show` line from the kernel. The decision is `show_action`: a window that is open is never navigated
-/// (the page gets the show on its own socket and answers `in-use` or `shown` itself); a missing small window is built
-/// hidden on the grant after the same native preflight as the main window; anything else is logged and left to the
-/// kernel's no-window wait. Building a window does not raise it: only a `raise` line does.
+/// design 4b, one `show` line from the kernel. The decision is `show_action`: a window that is open and has a connected
+/// page is never navigated (the page gets the show on its own socket and answers `in-use` or `shown` itself). The kernel
+/// sends a launch only when the small window has no live page, so a launch for an open window replaces its page: the old
+/// window is destroyed, its label is waited for (bounded), and it is built again hidden on the grant after the same native
+/// preflight as the main window. A missing
+/// small window is built the same way; anything else is logged and left to the kernel's no-window wait. Building a window
+/// does not raise it: only a `raise` line does.
 fn show_session(app: &AppHandle, sh: &Shared, s: ShowLine) {
     let open = app.get_webview_window(SESSION_LABEL).is_some();
     match show_action(s.window, open, s.launch.is_some()) {
         ShowAction::Reuse => sh.log(&format!("show {}: window in place, the page answers", label_of(s.window))),
         ShowAction::Refuse(why) => sh.log(&format!("show refused: {why}")),
-        ShowAction::Create => {
+        ShowAction::Create | ShowAction::Replace => {
             let Some(g) = s.launch else { return };
             if let Err(e) = preflight(g.port, &g.kernel_public_key, &g.bundle_hash, PIN) {
                 return sh.log(&format!("show refused: the session window's preflight failed: {e}"));
             }
             let Ok(url) = Url::parse(&g.url_session(&s.hsid)) else { return sh.log("show refused: the session URL did not parse") };
+            // a replaced window's page is gone (the kernel saw no live page): it is destroyed before its label is built again.
+            // Tauri only queues the close, and the label is freed when the main loop runs it, so the build waits for that,
+            // bounded; this runs on the channel reader's thread, never on the UI thread (Aegis L6, review S2)
+            let replaced = if open {
+                match app.get_webview_window(SESSION_LABEL).map(|w| w.destroy()) {
+                    Some(Ok(())) => {
+                        if !wait_until_free(|| app.get_webview_window(SESSION_LABEL).is_some(), REPLACE_FREE_WAIT, REPLACE_FREE_STEP) {
+                            // the old window is still there: the kernel is told it is not open, so its show ends at once
+                            send(sh, r#"{"v":1,"t":"window","window":"small","open":false}"#);
+                            return sh.log("show refused: the session window did not close in time for its replacement");
+                        }
+                        true
+                    }
+                    Some(Err(e)) => return sh.log(&format!("show refused: the session window did not close for its replacement: {e}")),
+                    None => false,
+                }
+            } else {
+                false
+            };
             match build_session_window(app, url, g.port) {
                 Ok(()) => {
-                    sh.log(&format!("session window built on port {} (hidden; raised by the kernel only)", g.port));
+                    sh.log(&format!("session window {} on port {} (hidden; raised by the kernel only)", if replaced { "replaced" } else { "built" }, g.port));
                     send(sh, r#"{"v":1,"t":"window","window":"small","open":true}"#);
                 }
-                Err(e) => sh.log(&format!("show refused: the session window did not build: {e}")),
+                Err(e) => {
+                    // the window is gone now: the kernel is told it is closed, so its next show launches it again
+                    if replaced {
+                        send(sh, r#"{"v":1,"t":"window","window":"small","open":false}"#);
+                    }
+                    sh.log(&format!("show refused: the session window did not build: {e}"));
+                }
             }
         }
     }
@@ -280,7 +308,8 @@ fn show_session(app: &AppHandle, sh: &Shared, s: ShowLine) {
 /// design 4b, one `raise` line from the kernel: the kernel has the page's answer (`shown`, or an open-main press) and
 /// brings the named window in front. ORDER: the page's hook (`gnomonRaised`) runs FIRST, so its press guard is started
 /// before the window can take a press; only then is the window fronted (session.rs `front_plan`). A guard with no raise
-/// is harmless. A window that is not built is dropped; a raise that fails is logged here (the kernel is not told yet).
+/// is harmless. A window that is not built is dropped, and a raise that fails is logged here; either way the kernel gets
+/// its `raised` answer (ok false unless the window came forward).
 fn raise_window(app: &AppHandle, sh: &Arc<Shared>, r: RaiseLine) {
     let label = label_of(r.window);
     let script = raise_script(&r);
@@ -310,7 +339,10 @@ fn raise_window(app: &AppHandle, sh: &Arc<Shared>, r: RaiseLine) {
                 }
             }
         };
-        send(&log_sh, &raised_line(window, show_id.as_deref(), ok));
+        // the answer is written off the UI thread: a kernel that stopped reading must not freeze the window (review minor)
+        let line = raised_line(window, show_id.as_deref(), ok);
+        let answer = log_sh.clone();
+        std::thread::spawn(move || send(&answer, &line));
     });
     if queued.is_err() {
         send(&answer_sh, &raised_line(window, answer_id.as_deref(), false));

@@ -826,8 +826,8 @@ describe('G-SOCK-04 log.append of a kernel-owned kind ⇒ FORBIDDEN for every cl
         } else if (cls === 'human' && (kind === 'request.app.pair' || kind === 'request.app.settings')) {
           // #app-link (step 3): served for the human's own device (requests.ts); a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
-        } else if (cls === 'human' && kind === 'request.app.revoke') {
-          // #app-link (step 3): served for the human's own device (a narrowing, no password); a bad payload is BAD_REQUEST and appends nothing
+        } else if (cls === 'human' && (kind === 'request.app.revoke' || kind === 'request.app.notice')) {
+          // #app-link (step 3): served for the human's own device (a narrowing, no password; request.app.notice answers {} and writes no row); a bad payload is BAD_REQUEST and appends nothing
           expect(e, kind).toMatchObject({ c: 'BAD_REQUEST', reason: 'bad-params' });
         } else if (cls === 'human' && kind.startsWith('request.loop.')) {
           // 8.0:loops (#loop-registry, #loop-runner): served for the human's own device; a bad payload is BAD_REQUEST and appends nothing

@@ -196,6 +196,8 @@ describe('#app-show end to end: the app, the page and the wrapper', () => {
 /** The small window shows the session: its show is accepted (the window is open, so the page is told gui.show). */
 function startSmallShow(r: Rig): void {
   r.router.receive({ v: 1, t: 'window', window: 'small', open: true });
+  // the window is open with its page connected: the show goes to that page, with no launch
+  r.router.pageAuthed(PAGE, SMALL);
   void r.router.show(r.h.grants.get(r.appId, Date.now())!, r.h.viewRows[0]!.hsid);
   // the page answers shown: the window is bound to this app and session from that answer
   const showId = r.wrapper.at(-1)!.showId as string;

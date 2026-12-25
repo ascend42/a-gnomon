@@ -130,6 +130,7 @@ const GOOD: Record<string, Record<string, unknown>> = {
   'request.app.revoke': { appId: APP },
   'request.app.settings': { scope: { kind: 'app', teamId: TEAM, identifier: 'com.example.app' }, base: 2, set: { connect: 'off' } },
   'request.app.window': { op: 'shown', hsid: HSID, showId: SHOW },
+  'request.app.notice': { seen: 'revokes-damaged' },
 };
 const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).toEqual([]);
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
@@ -137,8 +138,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:a0d5d098…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:a0d5d098b40a5242062eac87ac035e8438d4bfe8da8d1eff0d63bcd438f23e31');
+  it('pins: clientApiId moved to sha256:c09fceb4…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:56c5620fe2a69a091a71192caa6e4498ce9079878e389f3cca59c075833f6077');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -146,8 +147,8 @@ describe('8.4:app-link: the pins and the one move', () => {
     expect(RESERVED_HELLO_FEATURES).toContain('apps');
     expect(STATUS_RESERVED_FIELDS).toHaveProperty('apps');
   });
-  it('pins: the protocol id is sha256:2b116027…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
-    expect(APP_API_ID).toBe('sha256:2b116027746b9bd7b036170ee3ae271e08b8d8ba366fc44d2b6f79e1eb70f02e');
+  it('pins: the protocol id is sha256:62641be0…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
+    expect(APP_API_ID).toBe('sha256:c4951eb76962d3ed5b6752f4f875a025200ef6c7e6178c76603273961a96347b');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'app-api.ids.json'), 'utf8'))).toEqual({ appApiId: APP_API_ID });
     expect(APP_PROTOCOL).toBe('gnomon-app:v1');
     expect(CLIENT_API_DESCRIPTOR.apps).toEqual(APP_CLIENT_DESCRIPTOR);
@@ -200,7 +201,9 @@ describe('8.4:app-link: the kinds, the closed doors and the names', () => {
   it('the descriptor names the protocol, the rows, the asks and the gui.show notification', () => {
     expect(APP_CLIENT_DESCRIPTOR).toMatchObject({ protocol: 'gnomon-app:v1', feature: 'apps', card: { kind: 'app-pair' }, notification: { method: 'gui.show', params: ['showId', 'hsid', 'window', 'openedAt', 'keyboard', 'showWait', 'appWindowApprove', 'app'] } });
     expect(APP_CLIENT_DESCRIPTOR.rows).toEqual(['grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings']);
-    expect(APP_CLIENT_DESCRIPTOR.requests).toEqual(['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window']);
+    expect(APP_CLIENT_DESCRIPTOR.requests).toEqual(['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window', 'request.app.notice']);
+    expect(APP_CLIENT_DESCRIPTOR.revokeReasons).toEqual(['human', 'replaced', 'not-delivered']);
+    expect(APP_CLIENT_DESCRIPTOR.noticeAsk).toMatchObject({ request: 'request.app.notice', seen: ['revokes-damaged'], writes: 'no row', answer: {} });
     expect(APP_PROTOCOL_DESCRIPTOR.frame).toMatchObject({ nonceBytes: 12, tagBytes: 16, maxFrames: 2 ** 24, maxBytes: 64 * 2 ** 30 });
   });
 });
@@ -245,6 +248,8 @@ describe('8.4:app-link: the rows (section 1.3)', () => {
   });
   it('app.revoked: replaced has by null; human names a principal; reason is closed', () => {
     ok('app.revoked', { appId: APP, reason: 'replaced', by: null });
+    ok('app.revoked', { appId: APP, reason: 'not-delivered', by: null }); // the pairing's grant row landed but the app was not told: revoked, nobody did it
+    bad('app.revoked', { appId: APP, reason: 'not-delivered', by: PRINCIPAL });
     bad('app.revoked', { appId: APP, reason: 'replaced', by: PRINCIPAL });
     bad('app.revoked', { appId: APP, reason: 'human', by: null });
     bad('app.revoked', { appId: APP, reason: 'expired', by: PRINCIPAL });
@@ -297,6 +302,12 @@ describe('8.4:app-link: the rows (section 1.3)', () => {
     bad('request.app.settings', { scope: { kind: 'all' }, base: -1, set: {} });
     bad('request.app.settings', { scope: { kind: 'app', teamId: TEAM, identifier: 'x' }, base: 0, set: { keepRunning: 'on' } }); // keepRunning is global only
     bad('request.app.settings', { scope: { kind: 'app', teamId: 'bad', identifier: 'x' }, base: 0, set: {} });
+  });
+  it('request.app.notice: the one value is revokes-damaged, closed; no other key', () => {
+    ok('request.app.notice', { seen: 'revokes-damaged' });
+    bad('request.app.notice', { seen: 'something-else' });
+    bad('request.app.notice', {});
+    bad('request.app.notice', { seen: 'revokes-damaged', by: PRINCIPAL });
   });
   it('request.app.window: an answer names its show; open-main names none; the op is closed', () => {
     ok('request.app.window', { op: 'in-use', hsid: HSID, showId: SHOW });
@@ -502,7 +513,7 @@ describe('8.4:app-link: status.apps is published as design section 1.3 lists it'
     const st = APP_CLIENT_DESCRIPTOR.status;
     expect(st.field).toBe('status.apps');
     expect(st.humanOnly).toBe(true);
-    expect(st.available.unavailable.whys).toEqual(['helper-too-old', 'no-root', 'no-certificate', 'platform']);
+    expect(st.available.unavailable.whys).toEqual(['helper-too-old', 'no-root', 'no-certificate', 'platform', 'not-listening']);
     expect(st.pairing.keys).toEqual(['until', 'triesLeft', 'cardId']);
     expect(st.pairing.optional).toEqual(['cardId']);
     expect(st.apps.keys).toEqual(['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending']);
@@ -839,6 +850,6 @@ describe('8.4:app-link: status.apps.notice (the damaged pending-revoke store)', 
     expect(validateAppsNotice(null).length).toBeGreaterThan(0);
     expect(APP_CLIENT_DESCRIPTOR.status.notice).toMatchObject({ field: 'notice', optional: true, values: ['revokes-damaged'], check: 'validateAppsNotice' });
     expect(APP_CLIENT_DESCRIPTOR.status.notice.meaning).toMatch(/a disconnect may have been forgotten/);
-    expect(APP_CLIENT_DESCRIPTOR.status.notice.meaning).toMatch(/clears when the person next disconnects an app/);
+    expect(APP_CLIENT_DESCRIPTOR.status.notice.meaning).toMatch(/clears when the person says they checked the list \(request\.app\.notice\) or next disconnects an app/);
   });
 });
