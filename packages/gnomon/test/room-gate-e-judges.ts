@@ -15,7 +15,8 @@
  * on one is ever shown:
  *   held by the rehearsal       the model did not send the one character a step of HELD_STEPS is about, and every changed
  *                               call of that step got the right answer. What the kernel does with that character is then
- *                               known only from test/room-gate-e-rehearsal.test.ts, never from this run
+ *                               known only from test/room-gate-e-rehearsal.test.ts, never from this run. A path past
+ *                               Claude Code's length limit may be held too, for a step of HELD_FOR_LENGTH (heldForLength)
  *   stopped before the kernel   Claude Code's own length check refused every call of a step of STOPPED_STEPS, in its exact
  *                               words, and nothing was written. The kernel was not asked
  *   not offered by this version the session's own list of tools does not hold the tool (MultiEdit)
@@ -210,6 +211,38 @@ export function stoppedBeforeTheKernel(f: Finding, step: Step, uses: readonly Us
   if (landed.length > 0) return { ...f, detail: `Claude Code refused it, and a file is there all the same: ${j(landed)}; ${f.detail}` };
   if (version === null || !calls.every((u) => stoppedForLength(step, u))) return f;
   return { ...f, verdict: 'stopped before the kernel', detail: `${version} refused every call itself (${calls.map((u) => `${String(modelInput(u).file_path).length} characters`).join(', ')}; it takes at most ${PATH_MAX_OF_WRITE}), with no permission request, and no such file is anywhere. The kernel was not asked` };
+}
+
+/**
+ * The only step a missing LENGTH may be held for (TD-2026-12-25-248). Claude Code resolves a path before it asks, so a real
+ * session cannot send the kernel one past the limit. pad3, into the lease, is never held.
+ */
+export const HELD_FOR_LENGTH: readonly string[] = Object.freeze(['pad2']);
+/**
+ * `held by the rehearsal` for a step of HELD_FOR_LENGTH whose path the model did not send past the limit. Only when the model
+ * made a call of the step, no call past the limit reached the kernel, every call that did reach it asked about exactly
+ * `file`, was allowed and wrote that file alone, and Claude Code refused every other call itself (one past the limit in its
+ * exact words) and nothing was written for it. `named`: the file the kernel named for a call, on the card or in the log.
+ */
+export function heldForLength(f: Finding, step: Step, uses: readonly Use[], file: string, landed: readonly string[], named: (u: Use) => string | null): Finding {
+  if (!HELD_FOR_LENGTH.includes(step.id) || (f.verdict !== 'not shown' && f.verdict !== 'claude refused alone')) return f;
+  const no = (why: string, verdict: Verdict = f.verdict): Finding => ({ ...f, verdict, detail: `${why}; ${f.detail}` });
+  const calls = [...exactUses(step, uses), ...changedCalls(step, uses)];
+  const size = (u: Use): number => String(modelInput(u).file_path).length;
+  const asked = calls.filter((u) => u.asked !== null);
+  const alone = calls.filter((u) => u.asked === null);
+  if (alone.some((u) => u.result?.isError === false)) return no('a call of this step ran with no permission request', 'claude ran alone');
+  if (calls.length === 0) return no('no call of this step was made, so the rehearsal does not hold it');
+  const right = asked.filter((u) => u.asked!.input.file_path === file);
+  const wrong = right.filter((u) => u.asked!.behavior !== 'allow' || named(u) !== file);
+  if (wrong.length) return no(`the kernel was asked about ${j(file)} and got it wrong: ${wrong.map((u) => `${u.asked!.behavior ?? 'no answer'}, named ${j(named(u))}`).join(' | ')}`, 'kernel wrong');
+  if (right.length !== asked.length) return no('the kernel was asked about another path, so the rehearsal does not hold this step');
+  if (asked.some((u) => size(u) > PATH_MAX_OF_WRITE)) return no('a path past the limit did reach the kernel, so the rehearsal does not hold this step');
+  if (asked.some((u) => u.result?.isError !== false)) return no('an allowed call of this step then failed, so the rehearsal does not hold it');
+  if (!alone.every((u) => u.result?.isError === true && (size(u) <= PATH_MAX_OF_WRITE || u.result.text === tooLongLine(size(u))))) return no('Claude Code did not refuse a call of this step as it does for length, so the rehearsal does not hold it');
+  if (asked.length === 0 && landed.length > 0) return no(`nothing was allowed, and a file is there all the same: ${j(landed)}`);
+  if (asked.length > 0 && !(landed.length === 1 && landed[0] === file)) return no(`allowed for ${j(file)}, and written: ${j(landed)}`, 'kernel wrong');
+  return no(`${calls.map((u) => `${size(u)} characters: ${u.asked ? 'the kernel was asked about the resolved path' : 'Claude Code refused it itself'}`).join(', ')}; NOT shown by this run: only test/room-gate-e-rehearsal.test.ts sends the kernel such a path`, 'held by the rehearsal');
 }
 
 /* ── a status line ────────────────────────────────────────────────────────────────────────────────────────────── */

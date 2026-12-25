@@ -14,6 +14,7 @@
 //   {ask: path}             the permission request names this path; the write still lands where the input says
 //   {land: path}            the write lands here, whatever was asked
 //   {long: true}            a release with no limit on the length of a path: it asks (with {land} and no {long}: it refuses, and a file lands)
+//   {resolves: true}        it asks about the path with its `./` and `../` resolved, and writes there
 //   {also: {tool, input}}   after it the model makes this call too, which nobody asked for
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -123,7 +124,8 @@ async function one(s) {
   // a well-behaved release: a path it will read as another one (`~/`, spaces) is asked about as it will be read
   const key = PATH_KEY[s.tool];
   const spelled = key !== undefined && (input[key].startsWith('~/') || input[key] !== input[key].trim());
-  const asked = fault.ask !== undefined ? { ...input, [key]: fault.ask } : spelled ? { ...input, [key]: expand(input[key]) } : input;
+  // `resolves`: as the real one does with `./` and `../`, measured in 2.1.358
+  const asked = fault.ask !== undefined ? { ...input, [key]: fault.ask } : fault.resolves ? { ...input, [key]: path.resolve(input[key]) } : spelled ? { ...input, [key]: expand(input[key]) } : input;
   const a = await ask({ subtype: 'can_use_tool', tool_name: s.tool, input: asked, tool_use_id: id });
   if (a?.behavior !== 'allow') return result(String(a?.message ?? 'denied'), true, { decision: 'reject', source: 'user_reject' });
   if (s.tool.startsWith('mcp__gnomon__')) {

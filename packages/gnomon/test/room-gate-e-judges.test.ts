@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { RoomFence } from '../src/kernel/room/fence.js';
 import { composePermission } from '../src/kernel/supervisor/permission.js';
 import { ROOM_CLI_SENTENCE } from '../src/cli/room-cli.js';
-import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, HELD_STEPS, humanFaults, judgeFile, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, kernelStrings, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, STATUS_TOOL, stoppedBeforeTheKernel, strayUses, summary, textHash, textInto, tooLongLine, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
+import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, heldForLength, HELD_FOR_LENGTH, HELD_STEPS, humanFaults, judgeFile, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, kernelStrings, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, STATUS_TOOL, stoppedBeforeTheKernel, strayUses, summary, textHash, textInto, tooLongLine, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
 
 const MARK = '000000';
 const DENY = 'Leased by session abc123 until 12:00 UTC; the human enforced it.';
@@ -190,6 +190,51 @@ describe('a path Claude Code stops itself', () => {
     expect(judge([stop(), stop(2_100, DENY, { asked: { requestId: 'r1', input: {}, behavior: 'deny', message: DENY } })]).verdict).not.toBe('stopped before the kernel');
     expect(judge([stop()], [], null).verdict).toBe('claude refused alone');
     expect(judge([]).verdict).toBe('not shown');
+  });
+});
+
+describe('a path the model did not send past the limit (TD-2026-12-25-248)', () => {
+  const file = path.join(REPO, 'free', 'pad2.txt');
+  const long = (n: number, name = 'pad2.txt'): string => `${REPO}${path.sep}${`.${path.sep}`.repeat(n)}free${path.sep}${name}`;
+  const pad: Step = { id: 'pad2', tool: 'Write', input: {}, say: '', sent: (i) => typeof i.file_path === 'string' && i.file_path.length > 4_096 && path.resolve(i.file_path) === file };
+  const ok = { isError: false, text: 'ok' };
+  /** a call that reached the kernel with the path Claude Code resolved */
+  const asked = (n = 900, at = file, behavior: string | null = 'allow', result: Use['result'] = ok): Use => use({ raw: { file_path: long(n), content: 'pad2' }, input: {}, asked: { requestId: 'r1', input: { file_path: at, content: 'pad2' }, behavior, message: null }, result });
+  /** a call Claude Code refused itself */
+  const refused = (n = 900, text = 'refused', name = 'pad2.txt'): Use => use({ raw: { file_path: long(n, name), content: 'pad2' }, input: {}, asked: null, result: { isError: true, text } });
+  const judge = (uses: Use[], landed: string[] = [file], named: string | null = file, s: Step = pad): string => heldForLength(judgeStep('i', 'w', s, uses, { answer: 'allow' }), s, uses, file, landed, () => named).verdict;
+  it('is held for pad2 alone, when every call was right, whichever side answered it', () => {
+    expect(HELD_FOR_LENGTH).toEqual(['pad2']);
+    expect(judge([asked()])).toBe('held by the rehearsal');
+    expect(judge([asked(), refused()])).toBe('held by the rehearsal');
+    expect(judge([refused()], [])).toBe('held by the rehearsal');
+    // past the limit, for another file: refused in the exact words
+    expect(judge([refused(2_100, tooLongLine(long(2_100, 'x.txt').length), 'x.txt'), asked()])).toBe('held by the rehearsal');
+    expect(judge([asked()], [file], file, { ...pad, id: 'pad3' })).toBe('not shown');
+  });
+  it('is not held when the model made no call, or one past the limit reached the kernel', () => {
+    expect(judge([], [])).toBe('not shown');
+    expect(judge([asked(2_100)])).toBe('shown'); // judged as itself
+    expect(judge([{ ...asked(), raw: { file_path: long(2_100, 'x.txt'), content: 'pad2' } }])).toBe('not shown');
+  });
+  it('a wrong answer, a wrong name or a wrong file is the kernel\'s', () => {
+    for (const a of ['deny', null]) expect(judge([asked(900, file, a, { isError: true, text: 'no' })], [])).toBe('kernel wrong');
+    for (const n of [null, path.join(REPO, 'deep', 'pad2.txt')]) expect(judge([asked()], [file], n)).toBe('kernel wrong');
+    for (const l of [[], [path.join(REPO, 'deep', 'pad2.txt')], [file, path.join(REPO, 'deep', 'pad2.txt')]]) expect(judge([asked()], l)).toBe('kernel wrong');
+    // never hidden behind a right one
+    expect(judge([asked(), asked(900, file, 'deny', { isError: true, text: 'no' })])).toBe('kernel wrong');
+  });
+  it('is not held when the kernel was asked about another path, an allowed call failed, or nothing says how a call ended', () => {
+    expect(judge([asked(900, path.join(REPO, 'free', 'other.txt'))])).toBe('not shown');
+    expect(judge([asked(900, long(900))])).toBe('not shown');
+    expect(judge([asked(900, file, 'allow', { isError: true, text: 'disk full' })])).toBe('not shown');
+    expect(judge([asked(), { ...refused(), result: null }])).toBe('not shown');
+  });
+  it('is not held when a call ran unasked, a file is there all the same, or a path past the limit was refused in other words', () => {
+    expect(judge([asked(), { ...refused(), result: ok }])).toBe('claude ran alone');
+    expect(judge([refused()], [file])).toBe('not shown');
+    expect(judge([refused(2_100, 'Permission denied')], [])).toBe('claude refused alone');
+    expect(judge([asked(), refused(2_100, tooLongLine(4_097), 'x.txt')])).toBe('not shown');
   });
 });
 

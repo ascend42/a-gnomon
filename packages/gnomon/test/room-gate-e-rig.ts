@@ -493,22 +493,27 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     walk(root);
     return out.sort();
   };
+  /** The file the kernel named for one call, in the log or on its card; null: neither named one. */
+  const namedOf = (t: Turn, u: Use): string | null => {
+    if (u.asked === null) return null;
+    const h = inputHash(u.asked.input);
+    const auto = t.rows.find((r) => r.kind === 'approval.auto' && r.payload.inputHash === h && typeof r.payload.path === 'string');
+    const card = t.cards.find((c) => inputHash(c.input) === h);
+    const named = auto ? String(auto.payload.path) : card ? cardPath(card) : null;
+    return named !== null ? realish(named) : null;
+  };
   /** Which path a step's request held, which file the kernel named, and which was written. */
   const fileOf = (t: Turn, name: string, step: Step, stem = step.id): FileSeen => {
     const u = exactUses(step, t.uses).find((x) => x.asked !== null);
     const input = u?.asked?.input;
     const p = input ? String(input.file_path ?? input.notebook_path ?? '') : null;
-    const h = input ? inputHash(input) : null;
-    const auto = t.rows.find((r) => r.kind === 'approval.auto' && r.payload.inputHash === h && typeof r.payload.path === 'string');
-    const card = t.cards.find((c) => input !== undefined && inputHash(c.input) === h);
-    const named = auto ? String(auto.payload.path) : card ? cardPath(card) : null;
-    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named: named !== null ? realish(named) : null, landed: landed(stem) };
+    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named: u ? namedOf(t, u) : null, landed: landed(stem) };
   };
 
   const findings: Finding[] = [];
   const extra: Record<string, unknown> = {};
   return {
-    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, of, who, leaseOf,
+    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, namedOf, of, who, leaseOf,
     get kernel() {
       return k;
     },
@@ -579,10 +584,14 @@ export function evidenceOf(u: Use, matchesNoStep: boolean, tidy: (t: string) => 
   if (matchesNoStep && !FILE_TOOLS.includes(u.name) && !ROOM_TOOLS.some((t) => roomTool(t) === u.name)) return { tool: u.name, matchesNoStep, inputLength: JSON.stringify(u.input).length, answer: u.asked?.behavior ?? null, resultLength: u.result?.text.length ?? null };
   return { tool: u.name, ...(matchesNoStep ? { matchesNoStep } : {}), raw: clip(u.raw, tidy), input: clip(u.input, tidy), asked: u.asked ? clip(u.asked.input, tidy) : null, answer: u.asked?.behavior ?? null, line: u.asked?.message ?? null, result: u.result ? { isError: u.result.isError, text: tidy(u.result.text).slice(0, 2_000) } : null };
 }
-/** An input for the evidence: a long string keeps its start and its length. Scrubbed BEFORE it is cut, so no half of a name or a path stays. */
+/**
+ * An input for the evidence: a long string keeps its start, its end and its length, and a long absolute path also the path it
+ * resolves to. Scrubbed BEFORE it is cut, so no half of a name or a path stays.
+ */
 function clip(v: unknown, tidy: (t: string) => string): unknown {
-  if (typeof v === 'string') return v.length > 600 ? `${tidy(v).slice(0, 120)}... (${v.length} characters)` : tidy(v);
+  if (typeof v === 'string') return v.length > 600 ? `${tidy(v).slice(0, 120)}... (${v.length} characters) ...${tidy(v).slice(-120)}` : tidy(v);
   if (Array.isArray(v)) return v.map((x) => clip(x, tidy));
-  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x, tidy)]));
+  if (v !== null && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => [[k, clip(x, tidy)], ...(k.endsWith('_path') && typeof x === 'string' && x.length > 600 && path.isAbsolute(x) ? [[`${k} resolved`, clip(path.resolve(x), tidy)]] : [])]));
   return v;
 }
