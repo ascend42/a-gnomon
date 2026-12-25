@@ -264,6 +264,8 @@ foundations:
       reading: 13.5      # replies, card titles, reply choices, body, section heads, night titles
       title: 17          # wordmark, sheet and pane titles, chat title, empty and setup titles, the setup digest
     weights: { card-title: 600, settings-head: 600, from: { session: 2026-10-21-design-systems, board: gnomon-type-scale, note: "Mika approved: the card title and settings section head carry their rank by weight at 13.5" } }
+    exceptions:
+      - { size: 34, token: --ca-fs-code, only: "the six digits of component app-pair-card", why: "compared by eye across two windows", status: proposed, decided_by: none, from: { session: 2026-12-25-gnomon-connected-apps } }
     line_height: { body: 1.6, card-title: 1.45, tight: 1.3 }
     measure: 80ch
     night_titles: "mono, uppercase, letter-spacing .08em (wordmark .1em), 13.5"
@@ -2093,6 +2095,104 @@ components:
     specimen: "specimen-board.html#trace"
     status: proposed
     from: { pass: "E-design final", date: 2026-11-26, by: luna, decided_by: none, review: "s1.4-e-design-mika-review.md Q-a", plan: ".paradigm/research/gnomon-canvas/s1.4-e-design-rulings.md" }
+  # ── Connected apps and the window an app opens (session 2026-12-25-gnomon-connected-apps). Built and reviewed; no board was
+  # put to the founder, so every entry stays proposed. Copy says "an app": examples use an invented identifier.
+  app-pair-card:
+    role: "The card that connects another app: a question, six digits to compare, then the facts it signs."
+    extends: card
+    anatomy: [head, "title question (does the app show this code?)", "six digits in two groups of three, standing on the graduated edge between two ink rules", "what to do if they differ ('If not, press Not now.')", "development build line (only when true)", facts, keys, time left, contentHash]
+    keys: "Not now first, then 'The codes match · password'. Neither is filled. A press counts 500 ms after the card arrives."
+    place: "Drawn in Settings where the wait was, and whole in the stack: no card lies over its code, it lies over none, and it has no tilt."
+    never: ["an Enter default", "a letter or a voice phrase", "the app's own claimed name", "a cut identifier", "a filled accept key"]
+    states: [default, not-ready, focus, busy, refused]
+    tokens: { code: "34px, weight 600, tabular (foundations.type.exceptions)", rules: "2px --ink", facts: "11.5, labels 10.5 --sec", development: --warn-ink, focus: "2px solid --key-edge, 2px out" }
+    source: "packages/gnomon-gui/src/ui/apps-panel.ts; packages/gnomon-gui/static/styles.css (.ca-pair, .ca-code)"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  graduated-edge:
+    role: "The board rail's graduations laid flat: under the pairing code, and as the time left while waiting. The feature's one device."
+    variants:
+      code: "ticks 1px --sec, 4px tall, every 8px, on a 2px --ink rule"
+      wait: "the same ticks, and a 10px tick every 32px (twelve across 384px, one for every ten seconds of a two-minute wait); time left is a 2px --ink line, time gone the 1px --rule under it"
+    never: ["a progress bar", "a hue", "the only sign of the time left: the time is always in words beside it"]
+    states: [code, wait]
+    source: "packages/gnomon-gui/static/styles.css (.ca-code-r, .ca-wait-r)"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  app-row:
+    role: "One connected app as a ruled row, never a card: mark, full verified identifier, state line, What it sees ▸, Disconnect."
+    anatomy: ["state mark (appLine in core/apps.ts)", "identifier, its last part in ink weight 600, never cut", "state line (10.5): connected now · team", "What it sees ▸ (opens sent-list under the row)", "Disconnect"]
+    states: [connected, not-connected, open, busy, failed, warned, expired, unsaved]
+    behaviour: "A failed Disconnect says so under its own row and in the live region; the row stays."
+    tokens: { rule: "1px --rule above", name: "11.5", state-line: "10.5 --sec", warned: --warn-ink }
+    source: "packages/gnomon-gui/static/styles.css (.ca-app)"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  sent-list:
+    role: "What an app receives, drawn as the live list with the keys that hide it. Ink is what the app gets; grey is only for the person."
+    never: ["a grey name whose 'not sent' is only visual (it is also in the accessible text)", "a separate list of switches for the same projects"]
+    states: [default, hidden, names-off, empty]
+    tokens: { sent: "--ink and --ink2", only-you: "--sec, weight 400, with 'not sent' in the accessible text", edge: "2px --ink at the left of the opened row" }
+    source: "packages/gnomon-gui/static/styles.css (.ca-open, .ca-proj, .ca-ses, .ca-mine)"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  setting-group:
+    role: "A fold whose closed line reads its own values; for settings rarely changed."
+    anatomy: ["▸ / ▾", "name (11.5, 600)", "its values in words, joined with ' · ' (10.5)"]
+    warned: "A warned value opens a question under its own row before it is saved; in force, it keeps an amber line and a way back."
+    states: [closed, hover, focus, open, warned]
+    tokens: { rule: "1px --rule above", hover: --fold, focus: "2px solid --key-edge, inside", warned: --warn-ink }
+    source: "packages/gnomon-gui/static/styles.css (.ca-grp, .ca-set, .ca-ask)"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  section-notice:
+    role: "An amber line (◆ and words) that leads a settings section when something there may be wrong. A quiet key ends it when the person must confirm."
+    anatomy: ["◆ what happened, what it may mean, what to do", "one quiet key ('I checked'), only when the person ends it", "a refusal, under the key"]
+    behaviour: "Said once through the section's one live region when it appears, never again on a repaint; the visible line is not itself live. Success removes the line, says so, and moves focus to the section heading. A refusal is shown and said, and focus stays on the key."
+    never: ["role=status or role=alert on the line (a repaint would say it again)", "a promise of when it goes, when a key ends it"]
+    states: [shown, refused, cleared]
+    tokens: { text: "--warn-ink, 10.5, weight 500", key: "key.quiet" }
+    source: "packages/gnomon-gui/src/ui/apps-panel.ts (noticeLine, busy line); packages/gnomon-gui/src/ui/apps-press.ts"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  held-window:
+    role: "A window an app opened or changed: readable at once. The first press only wakes it; presses count after the person's wait (500 ms unless they change it)."
+    applies_to: ["the small session window", "the main window, when a show opens it"]
+    live_while_held: [scrolling, Tab, "Open in Gnomon", "Space on the strip (wakes it)"]
+    in_use: "The window has focus, any strip is passed, and since the last show the person pressed, typed or scrolled in it, or came by Open in Gnomon. A raise does not end it. A window in use, or with a draft, stays as it is and the app is told so. A window nobody has touched since it opened may change."
+    landing: "Open in Gnomon always lands: an earlier strip, the palette and Settings give way (Settings with unsaved rules stays open). The card takes focus, never its Allow, and keeps it when another card arrives."
+    commands: "The small window lists only the commands it runs. One it does not run is never sent to the agent: the text stays, and a toast says 'This command opens in Gnomon’s own window.' Any other text that starts with a slash is sent."
+    never: ["Enter wakes it", "the waking press acts on what is under it", "a show swaps a window in use or with a draft", "a key moves under the pointer during a press"]
+    states: [held, waiting, live, in-use]
+    source: "packages/gnomon-gui/src/ui/session-window.ts; packages/gnomon-gui/src/core/session-window.ts; packages/gnomon-gui/src/ui/app.ts"
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  held-strip:
+    role: "One full-width button above the composer: what to do, then which app opened the window and when."
+    anatomy: ["title: 'Click to use this window', 'You can use this window now', 'This session has ended' or 'Not connected to Gnomon'", "'<app identifier, or An app> opened it at HH:MM'"]
+    behaviour: "The same size in every state: only colour, rule and weight change. In the small window it keeps its place. In the main window it leaves after the first counted click is delivered, or on a key other than Tab, and everything it changed goes back (read-only, title, placeholder, marks)."
+    never: ["leaving on pointer down (the key under the pointer moves and the press is lost)", "a second line of advice", "the app's claimed name"]
+    states: [held, live, ended, not-connected, focus]
+    tokens: { held: "--fold fill, 2px --ink top rule, --ink 11.5 weight 600", live: "no fill, --rule top rule, --sec weight 400", meta: "10.5 --sec", focus: "2px solid --key-edge, inside" }
+    source: "packages/gnomon-gui/static/styles.css (.sw-win-strip)"
+    examples:
+      held: '<button class="sw-win-strip" type="button" data-state="held"><span class="sw-win-strip-title">Click to use this window</span><span class="sw-win-strip-meta">com.example.app opened it at 09:06</span></button>'
+      live: '<button class="sw-win-strip" type="button" data-state="live"><span class="sw-win-strip-title">You can use this window now</span><span class="sw-win-strip-meta">com.example.app opened it at 09:06</span></button>'
+      focus: '<button class="sw-win-strip" type="button" data-state="held" data-focus-visible><span class="sw-win-strip-title">Click to use this window</span><span class="sw-win-strip-meta">An app opened it at 09:06</span></button>'
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
+  held-key:
+    role: "Any key whose press does not count yet: while a window is held, during a raise's wait, or while the stack settles after one."
+    extends: key
+    behaviour: "Exactly the disabled look of key, the same for a filled key and a plain one, with no fill of its own. It is aria-disabled and stays focusable. One writer sets and clears the marks, for the pinned cards and the stack together. The composer's edge softens with it while a strip holds the window."
+    never: ["a look of its own", "a live look on a key that would refuse the press", "Open in Gnomon held"]
+    states: [held]
+    tokens: { text: --sec, edge: --rule, fill: --sheet, shadow: none, composer-edge: --rule }
+    source: "packages/gnomon-gui/static/styles.css ([data-sw-held], [data-sw-live]); packages/gnomon-gui/src/ui/session-window.ts (markHeld)"
+    examples:
+      held: '<button class="key pri" type="button" data-decision="allow" aria-disabled="true" data-sw-held>Allow</button>'
+    status: proposed
+    from: { session: 2026-12-25-gnomon-connected-apps, by: luna, decided_by: none, review: "atelier-mika 2026-12-25: rendered in day and night, built and approved; the founder may overrule any part" }
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # Content palette (PROPOSED 2026-11-23, session 2026-11-23-gnomon-board-medium). The colours of what is drawn on a
@@ -2342,6 +2442,9 @@ content:
       protected files: "the GUI word for gate-class files (package.json, .claude, CLAUDE*.md, .git, …)"
       paused: "said of auto-work after protected files changed: contained checks ask first until you resume ('auto-work · paused ▾', 'resume auto-work'). For loops see kernel pause and Pause all"
       recent folders: "the folders past sessions opened in, newest first (at most six in New session)"
+      connected app: "another app on this Mac that may see which sessions are running (proposed, session 2026-12-25-gnomon-connected-apps). Never 'paired', 'client', 'integration' or 'grant' in GUI copy"
+      names: "project, session and branch names, as a connected app may see them (proposed, same session)"
+      development build: "an app build other programs can control (proposed, same session)"
       no network: "luna 824 D9: a session restarted so its commands can't reach the network after outside text came in ('outside text · no network ▾'). Never 'guarded', 'sandboxed', 'offline'"
       restarting without network: "luna 824 D9: the arming state ('outside text · restarting ▾'). Never 'arming', 'respawn'"
       run with network: "luna 824 D9: one command a no-network session asks to run with network; the card 'Run with network', every time, never an Always"
@@ -2721,6 +2824,19 @@ overrides:
     note: "Not in force. S1 builds nothing that depends on it. Accepting it now only reserves the steps; refusing it leaves live nodes with the words alone."
     from: { session: 2026-11-23-gnomon-board-medium, board: pin-and-shadow, origin: ".paradigm/research/gnomon-canvas/synthesis.md 'Look'" }
 
+  - rule: four-type-steps
+    status: proposed
+    scope: "the six digits of the pairing card only (34px, --ca-fs-code)"
+    reason: "The code is compared across two windows, so it is large. One token puts it back to 17."
+    by: none
+    from: { session: 2026-12-25-gnomon-connected-apps }
+  - rule: form-says-where-the-card-is
+    status: proposed
+    scope: "Connect an app only: the pairing card is drawn in the sheet where the wait was, so there is no 'card waiting' line"
+    reason: "Keeps connecting to three presses."
+    by: none
+    from: { session: 2026-12-25-gnomon-connected-apps }
+
 decisions:
   - { session: 2026-10-15-gnomon-aesthetic, board: world, choice: shadow-instrument, superseded_by: style }
   - { session: 2026-10-15-gnomon-aesthetic, board: iconography, choice: "cap-gnomon, alive (Workshop mod)" }
@@ -2766,6 +2882,7 @@ decisions:
   - { pass: "S1.4 P4-design, final", date: 2026-11-25, by: luna, rulings: [mika-R1-to-R10, mika-four-questions, aegis-three-rulings-bound, palette-contrast-rule], choice: null, status: "proposed, pending the founder. Mika's ten changes: R1 to R5, R7 and R9 applied; R6 applied with a fixed side; R8 ruled as hover and selection in P4a with keyboard focus struck; R10 ruled as 'a failed end leads' with the 600 weight withdrawn. One low item overruled by Aegis's focus condition. Three engine facts are pending the P4a proof, each with its fallback (components.author-seal.luna_final_s14.pending_engine_proof)", review: ".paradigm/research/gnomon-canvas/s1.4-p4-design-mika-review.md", plan: ".paradigm/research/gnomon-canvas/s1.4-p4-design-rulings.md" }
   - { pass: "design-foot", date: 2026-11-25, by: luna, rulings: [R4-heights-measured, L1-fold-under-230, S1-tight-keeps-graduations, S2-guest-brings-no-tick, L6-too-short-shows-the-board, L2-check-gives-way-whole, L3-check-in-words, L4-keep-words, L5-dimension-list, L7-leaf-at-303, S4-menus-show-half-a-row], choice: null, status: "proposed by Luna while the founder was away, who asked the team to keep building; the build goes ahead on these and the founder may overrule any of them. On Mika's rendered review of the P4b-3 build. One recommendation of hers is not taken and is recorded as a choice (components.board-leaf.check.chose: the check's second home is the Dimensions row, not the hands menu). One builder question is open (components.board-leaf.keep_words.what_next). Mika has not reviewed section 10 rendered; Aegis has the check's words to confirm", specimen: ".atelier/systems/gnomon/specimen-board.html#foot-pass", note: ".paradigm/research/gnomon-canvas/s1.3-p4b3-design-rulings.md" }
   - { pass: "design-foot, final", date: 2026-11-25, by: luna, rulings: [mika-C1-C2, mika-D1-to-D6, mika-H1-H2-B1, mika-three-questions, aegis-C1-to-C4-bound, mismatch-sign, unchecked-sign, keep-line-precedence], choice: null, status: "proposed, pending the founder. Mika (rendered, 'buildable with changes'): every required change applied; one should-fix changed (k counts every row kind, by Aegis C1.2, not mark rows only). She withdrew the hands menu. Aegis: all four accepted with conditions, each bound as a test under an `aegis` key; the record conflict he found (draw keys while too short) is resolved in hands_foot.link_down. Two signs ruled: a mismatch's fact in the failed colour, and 'not checked yet · ' leading the line under the head. One builder question is still open (keep_words.what_next). This final redraw has not been reviewed rendered", specimen: ".atelier/systems/gnomon/specimen-board.html#foot-pass", note: ".paradigm/research/gnomon-canvas/s1.3-p4b3-design-rulings.md" }
+  - { session: 2026-12-25-gnomon-connected-apps, date: 2026-12-25, by: luna, choice: null, status: "proposed; no board was put to the founder. Built, and reviewed by atelier-mika 2026-12-25 (rendered, day and night; approved). Components app-pair-card, graduated-edge, app-row, sent-list, setting-group, section-notice, held-window, held-strip, held-key" }
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # Migration: every change to existing UI the system makes. Batched by zone or component; each batch goes through the

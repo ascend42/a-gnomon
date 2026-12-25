@@ -58,6 +58,22 @@ export interface RulesPress {
   escape(): boolean;
 }
 
+/** #gui-connected-apps: what the sheet hands to ui/apps-press.ts AppsPress. */
+export interface AppsPressPath {
+  press(act: string, value: string | null, trusted: boolean): void;
+  input(at: string, text: string): void;
+  commit(at: string, enter: boolean): void;
+  /** Enter on the card's accept key: it accepts nothing, and the card says so */
+  enter(cardId: string): void;
+  escape(field: string | null): boolean;
+  afterPaint(): void;
+  /** the accepted card is fading: hold the repaint until it is gone */
+  holding(): boolean;
+  headline(): boolean;
+  sheetOpened(): void;
+  sheetClosed(): void;
+}
+
 export interface SettingsDeps {
   model: () => SettingsSection[];
   run: (id: string) => void;
@@ -67,6 +83,8 @@ export interface SettingsDeps {
   rules?: RulesPress;
   /** #gui-mcp-servers: a press on an `mcp:` key (ui/mcp-servers.ts) */
   mcp?: { press(act: string, value: string | null, trusted: boolean): void; escape?(): boolean; sheetClosed?(): void };
+  /** #gui-connected-apps: presses on `app:` keys, its number fields (`data-app-field`), and its place after a paint */
+  apps?: AppsPressPath;
   /** #gui-capability-browser (C6'b1): a press on a `kept:` key (Local model › Kept memory; ui/tools-drawer.ts KeptFlow) */
   kept?: { press(act: string, value: string | null, trusted: boolean): void; escape(): boolean };
   /** called each time the sheet opens (Kept memory reads request.session.memory.list then) */
@@ -145,6 +163,7 @@ function formEl(doc: MiniDoc, f: FormView): MiniEl {
 
 /** One row of a section (exported for #gui-capability-browser's drawer). */
 export function rowEl(doc: MiniDoc, r: SettingRow): MiniEl {
+  if (r.kind === 'drawn') return h(doc, 'div', { class: 'settings-drawn', 'data-row': r.id }, ...r.draw(doc));
   if (r.kind === 'rules') return rulesBlockEl(doc, r.view);
   if (r.kind === 'term') return h(doc, 'div', { class: 'settings-row sf-term', 'data-row': r.id }, h(doc, 'span', { class: 'settings-label' }), h(doc, 'p', { class: 'meta settings-how' }, r.text, h(doc, 'code', null, r.code)));
   const head = h(doc, 'span', { class: 'settings-label' }, r.label);
@@ -222,7 +241,7 @@ export function sectionEl(doc: MiniDoc, s: SettingsSection, focused = false): Mi
  * Mika: no repaint while an IME composition is active in the sheet (a repaint replaces the field and ends the
  * composition mid-word). A repaint asked for meanwhile is owed and runs once the composition ends.
  */
-export function compositionGate(): { start(): void; end(): boolean; hold(): boolean } {
+export function compositionGate(): { start(): void; end(): boolean; hold(): boolean; on(): boolean } {
   let composing = false;
   let owed = false;
   return {
@@ -234,9 +253,34 @@ export function compositionGate(): { start(): void; end(): boolean; hold(): bool
       owed = false;
       return o;
     },
+    on: () => composing,
     /** true while composing (the repaint is skipped and owed) */
     hold: () => (composing ? (owed = true) : false),
   };
+}
+
+/**
+ * #gui-connected-apps: the keys its rows and its card take themselves, in Settings and in the stack. Arrow keys move
+ * inside an On/Off pair and choose nothing; Enter (and a held key) never presses the card's accept key: Space or a
+ * pointer does (`onEnter` says so on the card, once per press). True = handled.
+ */
+export function appsKey(e: KeyboardEvent, onEnter?: (cardId: string) => void): boolean {
+  const t = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-lm-act]');
+  if (!t) return false;
+  if (t.dataset.lmAct === 'app:accept' && (e.key === 'Enter' || (e.key === ' ' && e.repeat))) {
+    e.preventDefault();
+    if (e.key === 'Enter' && !e.repeat && e.isTrusted) onEnter?.(t.dataset.lmValue ?? '');
+    return true;
+  }
+  const group = t.closest('[data-ca-radios]');
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!group || !step) return false;
+  e.preventDefault();
+  const all = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const to = all[(all.indexOf(t) + step + all.length) % all.length];
+  for (const b of all) b.setAttribute('tabindex', b === to ? '0' : '-1');
+  to?.focus();
+  return true;
 }
 
 export function mountSettings(document: Document, d: SettingsDeps): SettingsSheet {
@@ -246,18 +290,24 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
   let focused: SectionId | null = null;
   let painting = false;
   const ime = compositionGate();
+  const pointer = compositionGate(); // the same gate, for a pointer that is down
+  const left = new Set<string>(); // #gui-connected-apps: number fields left while the pointer was down
   const repaint = (): void => {
     if (overlay.hidden) return;
+    if (d.apps?.holding()) return; // #gui-connected-apps: it repaints when the card is gone
+    if (pointer.hold()) return; // a press is under way: a rebuilt key would lose its click
     if (ime.hold()) return; // an IME composition is active: repaint once it ends
     // a repaint keeps focus (and the caret in a field) on the same control
     const a = document.activeElement as HTMLElement | null;
     const inBody = !!a && body.contains(a);
     const field = inBody ? a!.getAttribute('data-lm-field') : null;
+    const appField = inBody ? a!.getAttribute('data-app-field') : null;
     const ruleKey = inBody && a!.dataset.ruleAct ? `[data-rule-act="${CSS.escape(a!.dataset.ruleAct)}"][data-rule-id="${CSS.escape(a!.dataset.ruleId ?? '')}"]${a!.dataset.ruleValue ? `[data-rule-value="${CSS.escape(a!.dataset.ruleValue)}"]` : ''}` : inBody && a!.dataset.ruleFilter !== undefined ? '[data-rule-filter]' : null;
-    const sel = field || a?.dataset.ffTyped !== undefined || a?.dataset.ruleFilter !== undefined ? [(a as HTMLInputElement).selectionStart, (a as HTMLInputElement).selectionEnd] : null;
-    const keep = !inBody ? null : ruleKey ? ruleKey : field ? `[data-lm-field="${CSS.escape(field)}"]` : a!.dataset.ffTyped !== undefined ? '[data-ff-typed]' : a!.dataset.ffAct ? `[data-ff-act="${CSS.escape(a!.dataset.ffAct)}"]` : a!.dataset.lmAct ? `[data-lm-act="${CSS.escape(a!.dataset.lmAct)}"]${a!.dataset.lmValue !== undefined ? `[data-lm-value="${CSS.escape(a!.dataset.lmValue)}"]` : ''}` : a!.dataset.settingsRun ? `[data-settings-run="${CSS.escape(a!.dataset.settingsRun)}"]` : a!.id ? `#${CSS.escape(a!.id)}` : a!.tagName === 'SUMMARY' ? '.sf-adv > summary' : null;
+    const sel = field || appField !== null || a?.dataset.ffTyped !== undefined || a?.dataset.ruleFilter !== undefined ? [(a as HTMLInputElement).selectionStart, (a as HTMLInputElement).selectionEnd] : null;
+    const keep = !inBody ? null : appField !== null ? `[data-app-field="${CSS.escape(appField)}"]` : a!.dataset.caName !== undefined ? `[data-ca-name="${CSS.escape(a!.dataset.caName)}"]` : a!.classList.contains('ca-pair') ? '.ca-pair' : ruleKey ? ruleKey : field ? `[data-lm-field="${CSS.escape(field)}"]` : a!.dataset.ffTyped !== undefined ? '[data-ff-typed]' : a!.dataset.ffAct ? `[data-ff-act="${CSS.escape(a!.dataset.ffAct)}"]` : a!.dataset.lmAct ? `[data-lm-act="${CSS.escape(a!.dataset.lmAct)}"]${a!.dataset.lmValue !== undefined ? `[data-lm-value="${CSS.escape(a!.dataset.lmValue)}"]` : ''}` : a!.dataset.settingsRun ? `[data-settings-run="${CSS.escape(a!.dataset.settingsRun)}"]` : a!.id ? `#${CSS.escape(a!.id)}` : a!.tagName === 'SUMMARY' ? '.sf-adv > summary' : null;
     // a repaint keeps the reader where they were: emptying the body clamps its scroll to the top (the Rules filter
     // re-paints on every key, and the field being typed in must not scroll away; Mika 2026-10-23)
+    const inSec = inBody ? (a!.closest<HTMLElement>('[data-section]')?.dataset.section ?? null) : null; // its own section, when the control is gone
     const top = body.scrollTop;
     // C5'b: a live line must persist to be announced: keep the old nodes and carry the new text into them
     const lives = new Map([...body.querySelectorAll<HTMLElement>('[data-live]')].map((n) => [n.dataset.live!, n] as const));
@@ -278,10 +328,13 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     } else if (el || (inBody && keep)) {
       // the pressed key went disabled while busy (Checking…, Turning off…): focus stays in its section, on the
       // heading, never dropped to the page body; the press's own outcome then moves it on
-      const sec = (el ?? body).closest?.('[data-section]') ?? body.querySelector('[data-section="local-model"]');
+      const sec = (el ?? body).closest?.('[data-section]') ?? body.querySelector(`[data-section="${CSS.escape(inSec ?? 'local-model')}"]`);
       (sec?.querySelector('h3') as HTMLElement | null)?.focus({ preventScroll: true });
     }
     d.local?.afterPaint?.(body);
+    const note = document.getElementById('settings-note');
+    if (note) note.hidden = !d.apps?.headline();
+    d.apps?.afterPaint();
   };
   const close = (): void => {
     if (overlay.hidden) return;
@@ -295,8 +348,11 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     }
     overlay.hidden = true;
     focused = null;
+    pointer.end(); // no press outlives the sheet
+    left.clear();
     d.local?.sheetClosed();
     d.mcp?.sheetClosed?.();
+    d.apps?.sheetClosed();
     back?.focus();
     back = null;
   };
@@ -306,6 +362,7 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     focused = section ?? null;
     d.onOpen?.();
     repaint();
+    d.apps?.sheetOpened();
     const heading = section ? (body.querySelector(`#settings-h-${CSS.escape(section)}`) as HTMLElement | null) : null;
     if (heading) {
       heading.scrollIntoView({ block: 'start' });
@@ -353,6 +410,11 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
       // the submit key presses through the form's submit (Enter in a field presses it too)
       if (lm.disabled || lm.type === 'submit') return;
       if (lm.dataset.lmAct!.startsWith('mcp:')) return d.mcp?.press(lm.dataset.lmAct!, lm.dataset.lmValue ?? null, e.isTrusted);
+      if (lm.dataset.lmAct!.startsWith('app:')) {
+        if (lm.tagName === 'SUMMARY') e.preventDefault(); // the fold is the model's, never the element's own
+        if (lm.getAttribute('aria-disabled') === 'true' || lm.getAttribute('aria-busy') === 'true') return;
+        return d.apps?.press(lm.dataset.lmAct!, lm.dataset.lmValue ?? null, e.isTrusted);
+      }
       if (lm.dataset.lmAct!.startsWith('kept:')) {
         if (lm.getAttribute('aria-disabled') === 'true') return; // it keeps its focus; its press does nothing
         return d.kept?.press(lm.dataset.lmAct!, lm.dataset.lmValue ?? null, e.isTrusted);
@@ -377,7 +439,40 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     if (name) d.local?.input(name, f.value);
     if (f.dataset?.ffTyped !== undefined) d.local?.folderInput?.(f.value);
     if (f.dataset?.ruleFilter !== undefined) d.rules?.filter(f.value);
+    if (f.dataset?.appField !== undefined && e.isTrusted) d.apps?.input(f.dataset.appField, f.value);
   });
+  // #gui-connected-apps: a number is saved on Enter or on leaving its field; arrows move inside an On/Off pair (they never
+  // choose); Enter never accepts the pairing card
+  body.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement;
+    if (appsKey(e, (id) => d.apps?.enter(id)) || !e.isTrusted) return;
+    if (e.key === 'Enter' && !e.isComposing && t.dataset.appField !== undefined) {
+      e.preventDefault();
+      d.apps?.commit(t.dataset.appField, true);
+    }
+  });
+  body.addEventListener('focusout', (e) => {
+    const at = (e.target as HTMLElement).dataset?.appField;
+    if (at === undefined || painting || !e.isTrusted || !document.hasFocus()) return;
+    if (pointer.on()) left.add(at); // the press that took the focus is handled first
+    else d.apps?.commit(at, false);
+  });
+  // only a press that makes a click: a second button's release can go to a menu and never come back here
+  body.addEventListener('pointerdown', (e) => void (e.isPrimary && e.button === 0 && !e.ctrlKey && pointer.start()), true);
+  const lift = (): void => {
+    if (!pointer.on()) return;
+    // after the click this release makes
+    setTimeout(() => {
+      const owed = pointer.end();
+      for (const at of [...left]) d.apps?.commit(at, false);
+      left.clear();
+      if (owed) repaint();
+    }, 0);
+  };
+  document.addEventListener('pointerup', lift, true);
+  document.addEventListener('pointercancel', lift, true);
+  document.addEventListener('contextmenu', lift, true);
+  window.addEventListener('blur', lift);
   body.addEventListener('compositionstart', () => ime.start());
   body.addEventListener('compositionend', (e) => {
     // the composed text (some engines send their last input before this event, some after)
@@ -400,6 +495,7 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     true,
   );
   document.getElementById('settings-close')?.addEventListener('click', close);
+  document.getElementById('settings-compare')?.addEventListener('click', (e) => e.isTrusted && d.apps?.press('app:compare', null, true));
   // Mika (C5'b review): the sheet is aria-modal, so Tab stays inside it (the shared trapTab, never a copy)
   const dialog = (overlay.querySelector('[role="dialog"]') as HTMLElement | null) ?? overlay;
   overlay.addEventListener('keydown', (e) => {
@@ -416,6 +512,8 @@ export function mountSettings(document: Document, d: SettingsDeps): SettingsShee
     escape: () => {
       if (d.rules?.escape()) return; // #gui-rules-view: an open Turn off ▾ folds first, focus back on its key
       if (d.mcp?.escape?.()) return; // C5'b: an open trust preview closes first, focus back on its Trust… key
+      // #gui-connected-apps: a typed number, a question, the open row or fold; then the sheet
+      if (d.apps?.escape((document.activeElement as HTMLElement | null)?.dataset?.appField ?? null)) return;
       if (d.kept?.escape()) return; // C6'b1: an open Kept memory confirm closes first, focus back on its Delete
       if (!d.local?.escape()) close();
     },

@@ -9,11 +9,12 @@
  * log.read path runs. When the fixture is painted it sets
  * <html data-preview="ready"> for the screenshot script.
  */
+import { FakeApps, type AppsScenario } from './apps-kernel.js';
 import { PREVIEW } from './env.js'; // FIRST: stubs matchMedia and the surface before app.ts evaluates
 import { PIN_KEY } from '../core/launch.js';
-import { devArmOfferOnce, devBoard, devOpenMods, devRulesState, main } from '../ui/app.js';
+import { devArmOfferOnce, devBoard, devOpenMods, devRulesState, main, windowRaised } from '../ui/app.js';
 import { FakeKernel, fakeWebSocketClass, previewKey, signRows, type PreviewKey } from './fake-kernel.js';
-import { FIXTURES, PREVIEW_LOG_ID } from './fixtures.js';
+import { BILLING, FIXTURES, PREVIEW_LOG_ID } from './fixtures.js';
 import { PREVIEW_DIM_REPO, PreviewDimMod } from './dim-mod.js';
 import { followLog, GnomonClient } from '../core/client.js';
 import { keepStateLine, noticeLine, removedLine } from '../core/board-leaf.js';
@@ -256,9 +257,11 @@ async function boot(): Promise<void> {
     document.body.textContent = `no fixture named "${PREVIEW.fixture}": known fixtures are ${Object.keys(FIXTURES).join(', ')}`;
     return;
   }
-  // a fresh key per page: no pin or restart marker from an earlier preview load may apply
-  localStorage.removeItem(PIN_KEY);
-  sessionStorage.clear();
+  // a fresh key per page: no pin or restart marker from an earlier preview load may apply. `reload=1` is a reload of a
+  // small window: the tab's storage stays (its session record keeps the window in session mode) and there is no launch
+  const reloaded = new URLSearchParams(location.search).get('reload') === '1';
+  if (!reloaded) localStorage.removeItem(PIN_KEY);
+  if (!reloaded) sessionStorage.clear();
   // #gui-settings: the stored theme choice is the fixture's (none: auto, which follows ?theme= as the OS)
   if (fx.choice) localStorage.setItem(THEME_KEY, fx.choice);
   else localStorage.removeItem(THEME_KEY);
@@ -277,11 +280,32 @@ async function boot(): Promise<void> {
     if (dimMod && kernel) return kernel.reopen(), kernel;
     kernel = new FakeKernel(fx, rows, key, url);
     kernel.dim = dimMod;
+    if (fx.apps) wireApps(kernel, fx.apps);
     if (dimMod) (globalThis as { gnomonPreviewApp?: unknown }).gnomonPreviewApp = { kernel, mod: dimMod, board: devBoard(), down: (): void => kernel!.close() };
     return kernel;
   });
   if (fx.open === 'offer-armed') devArmOfferOnce(); // #gui-offer-slip DEV ONLY: the slip as a first trusted press leaves it
-  main(`#launch=cHJldmlldy1sYXVuY2g&k=${key.spki}`);
+  // #gui-session-window: `?window=session&hsid=…` is the small window of that session, launched as the kernel launches it
+  // (the fragment's session form); the hooks let a test show a session, raise the window, or drop the link
+  const q = new URLSearchParams(location.search);
+  const swHsid = q.get('window') === 'session' ? (q.get('hsid') ?? BILLING) : null;
+  (globalThis as { gnomonRaised?: (d: unknown) => void }).gnomonRaised = windowRaised; // the wrapper's hook, as src/main.ts installs it
+  main(reloaded ? '' : `#launch=cHJldmlldy1sYXVuY2g&k=${key.spki}${swHsid ? `&window=session&hsid=${swHsid}` : ''}`);
+  if (reloaded) {
+    (globalThis as { gnomonPreviewSW?: unknown }).gnomonPreviewSW = { kernel: (): FakeKernel | null => kernel, show: (): void => undefined, raise: (): void => undefined, down: (): void => undefined };
+    document.documentElement.dataset.preview = 'ready';
+    return; // no launch and no token: the page waits at Reconnect, as a reloaded page does (the record keeps it small)
+  }
+  {
+    // every page the preview runs has the hooks: a small window shows and goes down; the main window takes gui.open
+    (globalThis as { gnomonPreviewSW?: unknown }).gnomonPreviewSW = {
+      kernel: (): FakeKernel | null => kernel,
+      show: (p: unknown): void => kernel?.notify('gui.show', p),
+      open: (p: unknown): void => kernel?.notify('gui.open', p),
+      raise: (d: unknown): void => (globalThis as { gnomonRaised?: (x: unknown) => void }).gnomonRaised?.(d),
+      down: (): void => kernel?.close(),
+    };
+  }
   for (let i = 0; i < 200 && !kernel; i++) await frames(1);
   if (!kernel) return;
   const k = kernel as FakeKernel;
@@ -336,9 +360,27 @@ async function boot(): Promise<void> {
     hd?.scrollIntoView({ block: 'start' });
     hd?.focus({ preventScroll: true });
   }
+  // #gui-connected-apps: Settings at its section; an open row is the connected fixture's first app
+  if (fx.open === 'apps') {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true }));
+    await frames(2);
+    const hd = document.getElementById('settings-h-connected-apps');
+    hd?.scrollIntoView({ block: 'start' });
+    hd?.focus({ preventScroll: true });
+  }
   if (fx.open === 'board') await openBoardFixture(key);
   await frames(3);
   document.documentElement.dataset.preview = 'ready';
+}
+
+/** #gui-connected-apps: the stand-in's books behind this kernel; tests reach it as `gnomonPreviewApps`. */
+function wireApps(k: FakeKernel, s: AppsScenario): void {
+  const apps = new FakeApps(s);
+  k.apps = apps;
+  apps.onRow = (kind, payload) => void k.append(kind, payload);
+  apps.onCard = (card) => void k.raise(card);
+  if (apps.card()) void k.raise(apps.card()!);
+  (globalThis as { gnomonPreviewApps?: unknown }).gnomonPreviewApps = apps;
 }
 
 void boot();

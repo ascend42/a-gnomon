@@ -4,13 +4,18 @@
  * #gui bundle entry (app.js). The launch fragment was already read and
  * cleared by static/boot.js, the first script on the page (§11.2 rule 2).
  * A `#setup=` fragment (#gui-setup, from the #setup-endpoint) runs the
- * setup screens instead of the app; anything else goes to the app.
+ * setup screens instead of the app; anything else goes to the app. A
+ * small session window (`window=session`, or the session record of its
+ * reload) is the app in session mode (ui/app.ts main, #gui-session-window).
  */
 import { hostSurface, parseSetupFragment } from './core/launch.js';
 import { GnomonClient, webSocketTransport } from './core/client.js';
 import { SetupFlow } from './setup/route.js';
 import { renderSetup, type SDoc, type SEl } from './setup/screens.js';
-import { main } from './ui/app.js';
+import { main, windowRaised } from './ui/app.js';
+
+// The wrapper's raise hook (packages/gnomon-wrapper/src/session.rs raise_script): see windowRaised in ui/app.ts.
+(globalThis as { gnomonRaised?: (d: unknown) => void }).gnomonRaised = windowRaised;
 
 const take = (globalThis as { gnomonTakeLaunch?: () => string }).gnomonTakeLaunch;
 const raw = take ? take() : '';

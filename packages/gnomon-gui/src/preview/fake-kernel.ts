@@ -22,6 +22,7 @@ import { CLIENT_API_ID, authServerPreimage, utf8, type HelloResult, type LogRow 
 import { GUI_FEATURES, RPC, type Transport } from '../core/client.js';
 import { bytesToBase64Url, CARD_ACTION_DOMAIN, keyIdOfSpki } from '../core/server-sig.js';
 import { HUMAN_PRINCIPAL, KERNEL_PRINCIPAL, PREVIEW_LOG_ID, type Fixture } from './fixtures.js';
+import type { FakeApps } from './apps-kernel.js';
 import { PREVIEW_DIM_REPO, type PreviewDimMod } from './dim-mod.js';
 import { PARADIGM_CONTEXT_MOD, PARADIGM_CONTEXT_VIEW, paradigmContextView } from './paradigm-context.js';
 
@@ -29,7 +30,7 @@ import { PARADIGM_CONTEXT_MOD, PARADIGM_CONTEXT_VIEW, paradigmContextView } from
 export const PREVIEW_MARKER = 'gnomon-preview:fake-kernel:v1';
 
 /** Every method the preview kernel answers (test/preview.test.ts checks app.ts calls nothing else). */
-export const PREVIEW_METHODS: readonly string[] = Object.freeze(['hello', 'auth', 'status', 'log.read', 'approve', 'log.append', 'session.send', 'session.open', 'session.stop', 'mod.view', 'mod.command']);
+export const PREVIEW_METHODS: readonly string[] = Object.freeze(['hello', 'auth', 'status', 'log.read', 'approve', 'log.append', 'session.send', 'session.open', 'session.stop', 'mod.view', 'mod.command', 'request.app.window']);
 
 export interface PreviewKey {
   subtle: SubtleCrypto;
@@ -98,6 +99,15 @@ export class FakeKernel implements Transport {
   readonly #rowListeners = new Set<(r: LogRow) => void>();
   /** the dimension mod this kernel relays to, when the page gave one (the board's live fixture) */
   dim: PreviewDimMod | null = null;
+  /** #gui-connected-apps: the stand-in for the kernel's connected-apps books, when the fixture has one */
+  apps: FakeApps | null = null;
+  /** Raise a card after load, its actions signed as the broker signs them. */
+  async raise(card: Record<string, unknown>, session?: string, scope?: Record<string, unknown>): Promise<void> {
+    const c = card as { cardId: string; contentHash: string; actions: Array<Record<string, unknown>> };
+    c.actions = await Promise.all(c.actions.map(async (a) => ({ decision: a.decision, keyId: this.#key.keyId, sig: await sign(this.#key, `${CARD_ACTION_DOMAIN}\n${c.cardId}\n${String(a.decision)}\n${c.contentHash}`) })));
+    // a session's card carries its session and repo scope, as the kernel's rows do (the page files the card by its repo)
+    this.append('approval.request', { card: c, flags: [] }, session, scope ? { scope } : {});
+  }
   /** DEV test hook (boards S1.3 P4b-3): who the NEXT connection authenticates as (a test signs in as someone else after the link went). Preview only. */
   principal: string = HUMAN_PRINCIPAL;
   /** the gesture stamp last seen on this connection, and how many commands rode it (the kernel's own rule: fan-out 4) */
@@ -146,6 +156,14 @@ export class FakeKernel implements Transport {
     this.#rowListeners.add(fn);
   }
 
+  /** DEV (the small window's tests): every request the page sent, in order */
+  readonly sent: { method: string; params: Record<string, unknown> }[] = [];
+
+  /** DEV (the small window's tests): a notification the kernel sends this page, e.g. gui.show */
+  notify(method: string, params: unknown): void {
+    this.#emit({ jsonrpc: '2.0', rpc: RPC, method, params });
+  }
+
   send(text: string): void {
     let f: { id?: number; method?: string; params?: Record<string, unknown> };
     try {
@@ -153,6 +171,7 @@ export class FakeKernel implements Transport {
     } catch {
       return;
     }
+    if (typeof f.method === 'string') this.sent.push({ method: f.method, params: f.params ?? {} });
     if (typeof f.method !== 'string' || typeof f.id !== 'number') return;
     const id = f.id;
     void this.#answer(f.method, f.params ?? {}).then(
@@ -249,6 +268,7 @@ export class FakeKernel implements Transport {
         // #gui-prefs: a fixture that names prefs is a kernel that holds this device's preferences (the auth result's `prefs`)
         return { guiToken: 'preview-gui-token', principal: this.principal, connId: this.connId, ...(this.#prefs ? { prefs: structuredClone(this.#prefs) } : {}) };
       case 'status':
+        if (this.apps) return { ...structuredClone(this.#status), apps: this.apps.status() };
         // #gui-folder-field: the kernel opens the chooser (a shot sets __ffPreview.chooser false for no-chooser)
         // founder report 2026-10-23 (dictation at the caret): a shot may show live words (__vxPreview.capture: status.voice.capture)
         // #gui-session-hide: a fixture that names sessionsHidden gets the live set, as of the head (status.log.seq)
@@ -270,10 +290,25 @@ export class FakeKernel implements Transport {
         const cardId = String(p.cardId ?? '');
         const req = this.rows.find((r) => r.view === 'full' && r.event.kind === 'approval.request' && (r.event.payload as { card?: { cardId?: string } }).card?.cardId === cardId);
         if (!req || req.view !== 'full') throw refusal('NOT_FOUND', 'unknown-card', 'no pending card with that id (preview)');
+        if (this.apps?.card()?.cardId === cardId) {
+          await new Promise((r) => setTimeout(r, 700)); // the Mac asks for the password
+          this.apps.accept();
+        }
         this.append('approval.decide', { cardId, decision: String(p.decision ?? ''), presence: 'fresh', via: 'gui' }, req.event.session);
         return { cardId, decided: true };
       }
       case 'log.append': {
+        if (this.apps && typeof p.kind === 'string' && p.kind.startsWith('request.app.')) {
+          try {
+            return this.apps.request(p.kind, (p.payload ?? {}) as Record<string, unknown>);
+          } catch (e) {
+            const r = (e as { refusal?: { code: string; reason: string; message: string; data: Record<string, unknown> } }).refusal;
+            if (!r) return new Promise(() => undefined);
+            const out = refusal(r.code, r.reason, r.message);
+            Object.assign(out.data.data as Record<string, unknown>, r.data);
+            throw out;
+          }
+        }
         // #gui-session-hide (8.2:session-hide): owner rules are the kernel's; the preview refuses a live session like it
         if (p.kind === 'request.session.hide') {
           const pl = (p.payload ?? {}) as { hsid?: unknown; hidden?: unknown };
@@ -355,6 +390,9 @@ export class FakeKernel implements Transport {
       case 'session.send':
         // founder report 2026-10-23: a shot may refuse the send the way the kernel refuses an unverified voice draft (__vxPreview.send)
         if (previewVoice().send) throw previewVoice().send!;
+        return { ok: true };
+      case 'request.app.window':
+        // #gui-session-window: the small window's answer to a show, or its open-main (recorded in `sent`)
         return { ok: true };
       case 'mod.view': {
         if (this.#paradigm && p.name === PARADIGM_CONTEXT_MOD && p.viewId === PARADIGM_CONTEXT_VIEW) return paradigmContextView(this.#paradigm, p);
