@@ -156,6 +156,11 @@ export class AppSocket implements AppConnectionHost {
     return { handshaking: this.#handshake.size, open: this.#openCount };
   }
 
+  /** The app ids with at least one open (signed-in) connection now. */
+  connectedAppIds(): Set<string> {
+    return new Set(this.#byApp.keys());
+  }
+
   /** The sign-in time in ms (settings: signinTime), read now. Each connection takes it at accept. */
   get signinMs(): number {
     return Number(this.#deps.settings.effective({}).signinTime) * 1000;

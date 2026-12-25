@@ -89,6 +89,12 @@
     { "symbol": "#app-identity", "reason": "sub-component of #app-link, spec §3.11 (helper 1.13.0 app-check and packages/gnomon/src/kernel/identity/app-identity.ts: which signed program holds a connection)" },
     { "symbol": "#app-pair-row", "reason": "sub-component of #app-link, spec §3.11 (the root-signed gnomon-app-grant:v1 row of an app-pair card)" },
     { "symbol": "#app-view-rows", "reason": "sub-component of #app-link, spec §3.11 (the read-only session rows the supervisor and the local lane give #app-view; never on the permission path)" },
-    { "symbol": "#gnomon-app-package", "reason": "packages/gnomon-app: the kit an app connects with (clients, schemas, vectors, replay); a published client of spec §3.11, not a kernel node, so Appendix A has none" }
+    { "symbol": "#gnomon-app-package", "reason": "packages/gnomon-app: the kit an app connects with (clients, schemas, vectors, replay); a published client of spec §3.11, not a kernel node, so Appendix A has none" },
+    { "symbol": "#app-host", "reason": "step 3 of the paired-app link: the kernel's one owner of the app books, socket, certificate and log wiring (apps/link.ts); part of #app-link, spec §3.11" },
+    { "symbol": "#app-link-certificate", "reason": "the in-memory renewal of the kernel certificate for the app socket (apps/certificate.ts); part of #app-socket, spec §3.11" },
+    { "symbol": "#app-server-sign", "reason": "the kernel's signature over the app handshake, one domain and no raw signing (apps/server-identity.ts); part of #app-channel, spec §3.11" },
+    { "symbol": "#gui-connected-apps", "reason": "Settings, Connected apps: the page side of #app-link, spec §3.11 (packages/gnomon-gui)" },
+    { "symbol": "#gui-session-window", "reason": "the small session window and the main window's strip: the page side of a show, spec §3.11 (packages/gnomon-gui)" },
+    { "symbol": "#wrapper-session-window", "reason": "the wrapper side of the small session window, spec §3.11 (packages/gnomon-wrapper)" }
   ]
 }

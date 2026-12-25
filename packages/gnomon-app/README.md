@@ -162,7 +162,7 @@ With `RunAsNode` off, `child_process.fork` fails, because the child would start 
 - the exact frame lines in both directions, which are JSON-RPC envelopes;
 - 44 refusals with the reason each must give: a changed field, a bad point, a commit that does not match, an expired certificate, a wrong pin, a server key that does not match `serverKeyId`, the four non-canonical base64 forms on the result, the step and a frame, a reused, skipped or reflected frame, a newline inside a frame, and protocol names of the wrong form or a version Gnomon does not speak.
 
-Besides the refusals, the file holds 2 `accepted` outcomes (the certificate at `expiresAt` minus 1 ms, and a successful development form), a full pair handshake whose shared secret starts with a zero byte (`zeroSecret`), and a successful development handshake (`development`).
+Besides the refusals, the file holds 2 `accepted` outcomes (the certificate one tick before `expiresAt`, and a successful development form), a full pair handshake whose shared secret starts with a zero byte (`zeroSecret`), and a successful development handshake (`development`).
 
 ECDSA signatures are randomised, so the recorded `sig` values are verified, not compared. Ed25519 `serverSig` is also verified rather than compared where an implementation signs with randomised Ed25519 (CryptoKit does).
 

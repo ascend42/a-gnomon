@@ -57,7 +57,7 @@ components:
       - 'Layouts come from the contracts. A layout change moves the vectors: regenerate them with packages/gnomon-app/scripts/make-vectors.ts and keep the Swift side in step.'
       - 'Ed25519 signing may be randomised by the implementation (CryptoKit is): verify rather than compare a serverSig.'
       - A development identity (no certificate) is refused unless the app opts in with allowKernelPin; a release app never opts in.
-      - 'The canonical base64 rule is decode, encode, compare on Node''s codec. Do not replace it with a regex: the contracts'' version takes about 200 ms on a 4 MiB line.'
+      - 'The canonical base64 rule is decode, encode, compare on Node''s codec. Do not replace it with a regex: the contracts'' version is far slower on a 4 MiB line (it checks one character at a time).'
     checks:
       - packages/gnomon/test/app-channel.test.ts
       - packages/gnomon-app/test/gnomon-app.test.ts
@@ -97,3 +97,26 @@ components:
       - 'A clock that goes back is never a reason to hold: a view counts as due, and the unread, held-show and hello-rate timers restart rather than fire or drop.'
       - stop() may end a backed-up peer after limits.flushMs; the wait is bounded by that, and a second call returns the same promise.
       - Every limit is a named constant (APP_SOCKET_LIMITS) overridable through AppSocketOptions.limits; the per-app caps are the settings book's (connsPerApp, appsMax, showRate, signinTime, devBuilds).
+  app-host:
+    description: '#app-host (step 3, wiring; link.ts). Owns the paired-app books, the app socket and the certificate for the running kernel. boot() folds the log''s app rows in log order, honours pending revokes (resumePending) and reports a damaged store before the socket can open; the socket is open only while a live grant, a pairing window or the revoke grace (APP_REVOKE_GRACE_MS) holds, with grant-end and window-end timers; syncs are serialised; stop(why) ends the socket first, then retries pending revokes. onEvent never throws; app.connected follows recordConnections and is written once per build and run; app.refused at most once a minute per app (APP_REFUSED_ROW_GAP_MS); app.shown follows recordShow. requestRevoke is the narrowing request: no password, unknown ids are not-found. Not yet wired: pairing requests, settings requests, the view, show, the pairing card and the window mark (see the step 3 report).'
+    file: packages/gnomon/src/kernel/apps/link.ts
+    tests:
+      - packages/gnomon/test/app-host-boot.test.ts
+    traps:
+      - The socket opens at boot only from folded rows: a revoke row or a pending revoke at boot keeps the grant out of the live set, so boot must fold before listen.
+      - The grace after a revoke is measured on the host clock; a frozen clock keeps the socket open until it moves.
+      - app.connected is deduplicated per app and build for one kernel run; it is not a count of connections.
+  app-server-sign:
+    description: '#app-server-sign (step 3; server-identity.ts). The kernel''s signature over the app handshake: the kernel key''s appServer domain, whose line is the first line of the signed text, so the signed bytes are exactly that text. Anything that begins with another line is refused, and no other key class may sign it.'
+    file: packages/gnomon/src/kernel/apps/server-identity.ts
+    tests:
+      - packages/gnomon/test/app-server-signature.test.ts
+      - packages/gnomon/test/app-host-handshake.test.ts
+  app-link-certificate:
+    description: '#app-link-certificate (step 3, Aegis rule 8; certificate.ts). Holds the kernel certificate for the app socket in memory: renewal when less than 6 hours is left, at most one try per 30 minutes, a check after sleep (a gap over two check periods), and no use past the certificate''s own signed expiresAt. Pure apart from the injected clock, timer and fetch.'
+    file: packages/gnomon/src/kernel/apps/certificate.ts
+    tests:
+      - packages/gnomon/test/app-link-certificate.test.ts
+    traps:
+      - The expiry comes from the signed bytes, never from the helper's reply or the local clock.
+      - The next check is scheduled before a renewal starts, so the timing does not depend on helper latency.
