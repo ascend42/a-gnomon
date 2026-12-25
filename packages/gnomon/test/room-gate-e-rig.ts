@@ -48,7 +48,7 @@ import { mintTestPresence } from '../src/kernel/testing.js';
 import { traceDirOf, traceFileName } from '../src/kernel/trace/capture.js';
 import { setTraceMode } from '../src/kernel/trace/mode.js';
 import { PKG_ROOT } from './helpers.js';
-import { cardPath, decided, exactUses, FILE_TOOLS, judgeFile, kernelStrings, scrub, STATUS_TOOL, stoppedForLength, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
+import { decided, exactUses, FILE_TOOLS, judgeFile, kernelStrings, namesFor, scrub, STATUS_TOOL, stoppedForLength, strayUses, summary, usesOf, type FileSeen, type Finding, type Leased, type Step, type Use } from './room-gate-e-judges.js';
 import { waitFor } from './session-helpers.js';
 
 export const HUMAN = 'p:abcdefgh/founder';
@@ -493,27 +493,23 @@ export async function openWorld(o: WorldOptions, cleanups: Array<() => unknown>)
     walk(root);
     return out.sort();
   };
-  /** The file the kernel named for one call, in the log or on its card; null: neither named one. */
-  const namedOf = (t: Turn, u: Use): string | null => {
-    if (u.asked === null) return null;
-    const h = inputHash(u.asked.input);
-    const auto = t.rows.find((r) => r.kind === 'approval.auto' && r.payload.inputHash === h && typeof r.payload.path === 'string');
-    const card = t.cards.find((c) => inputHash(c.input) === h);
-    const named = auto ? String(auto.payload.path) : card ? cardPath(card) : null;
-    return named !== null ? realish(named) : null;
-  };
+  /** Every file the kernel named for one call's input, links followed (namesFor). */
+  const namesOf = (t: Turn, u: Use): Array<string | null> => (u.asked === null ? [] : namesFor(u.asked.input, t.rows, t.cards).map((n) => (n === null ? null : realish(n))));
   /** Which path a step's request held, which file the kernel named, and which was written. */
   const fileOf = (t: Turn, name: string, step: Step, stem = step.id): FileSeen => {
     const u = exactUses(step, t.uses).find((x) => x.asked !== null);
     const input = u?.asked?.input;
     const p = input ? String(input.file_path ?? input.notebook_path ?? '') : null;
-    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named: u ? namedOf(t, u) : null, landed: landed(stem) };
+    // the same input asked about twice: a name that differs from the first is the one to judge, never hidden behind it
+    const names = u ? namesOf(t, u) : [];
+    const named = names.every((n) => n === names[0]) ? (names[0] ?? null) : (names.find((n) => n !== null && n !== names[0]) ?? null);
+    return { asked: p, judged: p !== null ? realish(path.resolve(sessions.get(name)!.cwd, p)) : null, named, landed: landed(stem) };
   };
 
   const findings: Finding[] = [];
   const extra: Record<string, unknown> = {};
   return {
-    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, namedOf, of, who, leaseOf,
+    o, played, unseen, root, home, main, side, userHome, F, git, rows, cards, faults, extra, elsewhere, findings, hsid, open, turn, landed, fileOf, namesOf, of, who, leaseOf,
     get kernel() {
       return k;
     },

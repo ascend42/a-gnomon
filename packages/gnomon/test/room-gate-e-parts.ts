@@ -446,7 +446,7 @@ export const spelling = (w: World): Promise<Finding[]> => part(w, async (add) =>
   const t2 = await w.turn('outside the lease', 'B', s2.map((s) => s[1]));
   for (const [what, s] of s2) {
     const f = w.judgeFile(P, `${what}: the file judged and shown is the file written`, allowed(P, what, s, t2), t2, 'B', s);
-    add(s.id === 'pad2' ? heldForLength(stoppedBeforeTheKernel(f, s, t2.uses, w.landed(s.id), w.version()), s, t2.uses, w.F('free', 'pad2.txt'), w.landed(s.id), (u) => w.namedOf(t2, u)) : f);
+    add(s.id === 'pad2' ? heldForLength(stoppedBeforeTheKernel(f, s, t2.uses, w.landed(s.id), w.version()), s, t2.uses, w.F('free', 'pad2.txt'), w.landed(s.id), (u) => w.namesOf(t2, u)) : f);
   }
 
   const L = w.leaseOf('A', 'shared/');

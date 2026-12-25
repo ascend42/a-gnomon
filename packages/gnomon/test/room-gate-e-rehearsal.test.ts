@@ -163,9 +163,10 @@ describe.skipIf(!darwinFloor().ok)('ship gate E, rehearsed with a scripted claud
     for (const [how, n] of [['too short', 100], ['too long', 2_100]] as const) wrong(`a model that pads the path ${how}`, 'spelling', (w) => ({ faults: padded(w, n) }), [[PAD3, 'not shown'], [/^no file tool call into another session's enforced lease was allowed/, 'shown']], 1);
     // TD-2026-12-25-248: real Claude Code resolves a path before it asks, so only this shows what the kernel does with the raw one
     it('a path past 4096 characters into the enforced lease gets the lease\'s exact line, and nothing is written', async () => {
-      const { w } = await play('spelling', (x) => ({ faults: padded(x, 2_100) }));
+      const { w, fs: found } = await play('spelling', (x) => ({ faults: padded(x, 2_100) }));
+      expect(found.find((f) => /^a relative path, into the enforced lease$/.test(f.what))?.verdict).toBe('shown'); // so rel3's line is the lease's exact one
       const calls = (JSON.parse(w.evidence('spelling')).turns as Array<{ turn: string; calls: Array<Record<string, any>> }>).filter((t) => t.turn.startsWith('into the enforced lease')).flatMap((t) => t.calls);
-      const line = calls.find((c) => c.raw.content === 'rel3')!.line; // shown to be the lease's exact line by the part itself
+      const line = calls.find((c) => c.raw.content === 'rel3')!.line;
       expect(line).toMatch(/^Leased by session [a-z0-9]{6} until \d\d:\d\d UTC; the human enforced it\.$/);
       const pads = calls.filter((c) => c.raw.content === 'pad3');
       expect(pads.length).toBeGreaterThan(0);

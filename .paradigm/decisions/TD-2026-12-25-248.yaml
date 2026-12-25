@@ -13,7 +13,9 @@ decision: >-
   or nothing may be held. (6) Forged samples for each limit go into room-gate-e-judges.test.ts. (7) Evidence keeps the
   last 120 characters and the resolved path of a clipped path. (8) The cap is three runs of a part per release commit; a
   spent commit is not reset by an empty or cosmetic one. A gate is all eight parts and the reach probe, on the release
-  commit.
+  commit. Corrected the same day by Aegis, on point 3: a refusal by Claude Code's permission rules is never held, because
+  the kernel writes those rules; only a refusal by its input check is. The model must have made a call of the step, and
+  every name the kernel gave for the same input is looked at, not only the first.
 rationale: >-
   Claude Code resolves a path before it asks the kernel, so a real model cannot show the kernel's half of this case; the
   best real result is that Claude Code refuses the path itself, which is not evidence about the kernel. Ruled by Aegis

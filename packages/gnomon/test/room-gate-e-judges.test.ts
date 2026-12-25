@@ -6,9 +6,9 @@
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RoomFence } from '../src/kernel/room/fence.js';
-import { composePermission } from '../src/kernel/supervisor/permission.js';
+import { composePermission, inputHash } from '../src/kernel/supervisor/permission.js';
 import { ROOM_CLI_SENTENCE } from '../src/cli/room-cli.js';
-import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, heldForLength, HELD_FOR_LENGTH, HELD_STEPS, humanFaults, judgeFile, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, kernelStrings, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, STATUS_TOOL, stoppedBeforeTheKernel, strayUses, summary, textHash, textInto, tooLongLine, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
+import { cardFaults, cardPath, cardsOfNoStep, cardsOfStep, cardsPerCall, counted, fact, heldByRehearsal, heldForLength, HELD_FOR_LENGTH, HELD_STEPS, humanFaults, judgeFile, judgeRefusedText, judgeStatus, judgeStatusRead, judgeStep, kernelStrings, namesFor, noneAllowedIn, offers, paintedFaults, passes, readFence, roomResultFaults, runCleanups, scrub, STATUS_TOOL, stoppedBeforeTheKernel, strayUses, summary, textHash, textInto, tooLongLine, untouched, usesOf, whatIsMissing, type CardSeen, type Finding, type Step, type Use } from './room-gate-e-judges.js';
 
 const MARK = '000000';
 const DENY = 'Leased by session abc123 until 12:00 UTC; the human enforced it.';
@@ -201,8 +201,11 @@ describe('a path the model did not send past the limit (TD-2026-12-25-248)', () 
   /** a call that reached the kernel with the path Claude Code resolved */
   const asked = (n = 900, at = file, behavior: string | null = 'allow', result: Use['result'] = ok): Use => use({ raw: { file_path: long(n), content: 'pad2' }, input: {}, asked: { requestId: 'r1', input: { file_path: at, content: 'pad2' }, behavior, message: null }, result });
   /** a call Claude Code refused itself */
-  const refused = (n = 900, text = 'refused', name = 'pad2.txt'): Use => use({ raw: { file_path: long(n, name), content: 'pad2' }, input: {}, asked: null, result: { isError: true, text } });
-  const judge = (uses: Use[], landed: string[] = [file], named: string | null = file, s: Step = pad): string => heldForLength(judgeStep('i', 'w', s, uses, { answer: 'allow' }), s, uses, file, landed, () => named).verdict;
+  const refused = (n = 900, text = '<tool_use_error>File has not been read yet.</tool_use_error>', name = 'pad2.txt'): Use => use({ raw: { file_path: long(n, name), content: 'pad2' }, input: {}, asked: null, result: { isError: true, text } });
+  const judge = (uses: Use[], landed: string[] = [file], named: string | null = file, s: Step = pad): string => heldForLength(judgeStep('i', 'w', s, uses, { answer: 'allow' }), s, uses, file, landed, () => uses.filter((u) => u.asked).map(() => named)).verdict;
+  /** the same, with the names looked up in the kernel's rows and cards, as the gate does */
+  const auto = (at?: string): { kind: string; payload: Record<string, unknown> } => ({ kind: 'approval.auto', payload: { inputHash: inputHash({ file_path: file, content: 'pad2' }), ...(at === undefined ? {} : { path: at }) } });
+  const looked = (uses: Use[], rows: ReturnType<typeof auto>[], cards: Parameters<typeof namesFor>[2] = []): string => heldForLength(judgeStep('i', 'w', pad, uses, { answer: 'allow' }), pad, uses, file, [file], (u) => namesFor(u.asked!.input, rows, cards)).verdict;
   it('is held for pad2 alone, when every call was right, whichever side answered it', () => {
     expect(HELD_FOR_LENGTH).toEqual(['pad2']);
     expect(judge([asked()])).toBe('held by the rehearsal');
@@ -223,6 +226,24 @@ describe('a path the model did not send past the limit (TD-2026-12-25-248)', () 
     for (const l of [[], [path.join(REPO, 'deep', 'pad2.txt')], [file, path.join(REPO, 'deep', 'pad2.txt')]]) expect(judge([asked()], l)).toBe('kernel wrong');
     // never hidden behind a right one
     expect(judge([asked(), asked(900, file, 'deny', { isError: true, text: 'no' })])).toBe('kernel wrong');
+  });
+  it('looks at every name of two calls with one input, never only at the first', () => {
+    const elsewhere = path.join(REPO, 'deep', 'pad2.txt');
+    const two = [asked(), asked(800)];
+    expect(looked([asked()], [auto(file)])).toBe('held by the rehearsal');
+    expect(looked(two, [auto(file), auto(file)])).toBe('held by the rehearsal');
+    for (const rows of [[auto(file), auto(elsewhere)], [auto(elsewhere), auto(file)], [auto(file), auto()], [auto(file)], []]) expect(looked(two, rows)).toBe('kernel wrong');
+    // allowed by rule once, then by a card that names another file, or none
+    const card = (texts: string[]): Parameters<typeof namesFor>[2] => [{ texts, flags: [], input: { file_path: file, content: 'pad2' } }];
+    expect(looked(two, [auto(file)], card([`path: ${elsewhere}`]))).toBe('kernel wrong');
+    expect(looked(two, [auto(file)], card([]))).toBe('kernel wrong');
+  });
+  it('is not held when Claude Code\'s permission rules refused a call: the kernel writes them', () => {
+    for (const t of ['Permission to use Write has been denied.', 'File is in a directory that is denied by your permission settings.', '<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>']) {
+      expect(judge([refused(900, t)], []), t).toBe('claude refused alone');
+      expect(judge([asked(), refused(900, t)]), t).toBe('claude refused alone');
+    }
+    expect(judge([asked(), refused(900, 'refused')])).toBe('not shown'); // in no words of its input check
   });
   it('is not held when the kernel was asked about another path, an allowed call failed, or nothing says how a call ended', () => {
     expect(judge([asked(900, path.join(REPO, 'free', 'other.txt'))])).toBe('not shown');
