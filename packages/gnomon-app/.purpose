@@ -1,0 +1,19 @@
+version: 1.0.0
+description: '@a-company/gnomon-app: the app side of gnomon-app:v1, for any app. Its own version (1.0.0), outside the Gnomon lockstep; zero runtime dependencies; not private and not published (the founder publishes).'
+components:
+  gnomon-app-package:
+    description: '#gnomon-app-package (design 6; package.json). The packaged app side of gnomon-app:v1: the kernel''s #app-channel and #app-protocol bundled from their one source (never copied); validators and TypeScript types generated from the contracts (src/generated/messages.ts, schemas/); vectors and recorded fixtures; gnomon-app-replay (a throwaway-keyed Gnomon on a socket path the caller gives, refusing ~/.gnomon in any letter case or through a symlink); and a CryptoKit-only Swift implementation with the live peer. The declarations (dist/index.d.ts) import no contract package. The file list is an allowlist (pack.test.ts).'
+    file: packages/gnomon-app/package.json
+    tests:
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - packages/gnomon-app/test/pack.test.ts
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon/test/app-protocol.test.ts
+    traps:
+      - 'The channel and the protocol are bundled from packages/gnomon/src/kernel/apps: edit them there, never in a copy. Run npm run build after any change, or the bundle and the schemas are stale.'
+      - 'Vectors, fixtures and schemas are generated: regenerate them after a contract change, and keep the Swift package in step.'
+      - 'Do not publish: the founder publishes. A packed file for an app under development is made with npm pack, and its allowlist is in pack.test.ts.'
+      - Never set allowKernelPin in a release build of an app.
+    checks:
+      - npm run test:gnomon-app (repo root)
+      - packages/gnomon-app/test/pack.test.ts

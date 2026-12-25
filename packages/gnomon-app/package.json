@@ -1,0 +1,64 @@
+{
+  "name": "@a-company/gnomon-app",
+  "version": "1.0.0",
+  "description": "The app side of gnomon-app:v1: the encrypted handshake and channel for a local app paired with Gnomon, the vectors both implementations must pass, the validators, and gnomon-app-replay. Zero runtime dependencies. Its own version, outside the Gnomon lockstep.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "gnomon-app-replay": "dist/replay.js"
+  },
+  "files": [
+    "dist",
+    "schemas",
+    "vectors",
+    "fixtures",
+    "swift/Package.swift",
+    "swift/Sources",
+    "swift/Tests",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "vectors": "tsx scripts/make-vectors.ts",
+    "fixtures": "tsx scripts/make-fixtures.ts",
+    "test": "vitest run --maxWorkers=2",
+    "test:swift": "node scripts/swift-test.mjs"
+  },
+  "devDependencies": {
+    "@a-company/gnomon-contracts": "1.1.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.5"
+  },
+  "author": "ascend42",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ascend42/a-gnomon.git",
+    "directory": "packages/gnomon-app"
+  },
+  "bugs": {
+    "url": "https://github.com/ascend42/a-gnomon/issues"
+  },
+  "homepage": "https://github.com/ascend42/a-gnomon#readme",
+  "keywords": [
+    "gnomon",
+    "app",
+    "handshake",
+    "channel"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

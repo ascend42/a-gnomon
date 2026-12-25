@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "paired",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "appId"
+  ],
+  "properties": {
+    "appId": {
+      "type": "string",
+      "pattern": "^app:[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    }
+  }
+}

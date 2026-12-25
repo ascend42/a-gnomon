@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "error",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "reason",
+    "next"
+  ],
+  "properties": {
+    "code": {
+      "type": "string",
+      "enum": [
+        "BAD_REQUEST",
+        "UNSUPPORTED",
+        "AUTH",
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "RATE_LIMITED",
+        "UNAVAILABLE"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "no-shared-protocol",
+        "identity-changed",
+        "development-off",
+        "not-paired",
+        "pairing-closed",
+        "busy",
+        "expired",
+        "refused",
+        "unavailable",
+        "not-found",
+        "not-allowed",
+        "in-use",
+        "rate-limited",
+        "password-open",
+        "no-window",
+        "app-pairing-busy",
+        "app-limit",
+        "app-above-grant",
+        "app-unavailable",
+        "app-window"
+      ]
+    },
+    "next": {
+      "type": "string",
+      "enum": [
+        "retry",
+        "pair",
+        "update-app",
+        "update-gnomon",
+        "none"
+      ]
+    },
+    "retryAfterMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "protocols": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
+    }
+  }
+}

@@ -1,0 +1,229 @@
+{
+  "situation": "ten-sessions-changing",
+  "description": "Ten sessions, then changes arrive in order on the same connection.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "auth",
+        "result": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+          "scopes": [
+            "show",
+            "view"
+          ],
+          "names": [
+            "branch",
+            "project",
+            "title"
+          ],
+          "limits": {
+            "batchMs": 250,
+            "showPerMinute": 6,
+            "maxSessions": 256
+          },
+          "gnomonVersion": "8.3.0"
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "view",
+        "result": {
+          "rev": 1,
+          "at": "2026-12-25T10:00:00.000Z",
+          "truncated": false,
+          "sessions": [
+            {
+              "alias": "s_00000000000000000000000001",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 1",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000002",
+              "project": {
+                "alias": "p_00000000000000000000000002",
+                "label": "project 2"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 2",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000003",
+              "project": {
+                "alias": "p_00000000000000000000000000",
+                "label": "project 0"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 3",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000004",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 4",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000005",
+              "project": {
+                "alias": "p_00000000000000000000000002",
+                "label": "project 2"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 5",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000006",
+              "project": {
+                "alias": "p_00000000000000000000000000",
+                "label": "project 0"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 6",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000007",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 7",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000008",
+              "project": {
+                "alias": "p_00000000000000000000000002",
+                "label": "project 2"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 8",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000009",
+              "project": {
+                "alias": "p_00000000000000000000000000",
+                "label": "project 0"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 9",
+              "branch": "feat/example"
+            },
+            {
+              "alias": "s_00000000000000000000000010",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 10",
+              "branch": "feat/example"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "view.changed",
+        "params": {
+          "base": 1,
+          "rev": 2,
+          "truncated": false,
+          "set": [
+            {
+              "alias": "s_00000000000000000000000003",
+              "project": {
+                "alias": "p_00000000000000000000000000",
+                "label": "project 0"
+              },
+              "agent": "claude",
+              "state": "working",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 3",
+              "branch": "feat/example"
+            }
+          ],
+          "gone": []
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "view.changed",
+        "params": {
+          "base": 2,
+          "rev": 3,
+          "truncated": false,
+          "set": [
+            {
+              "alias": "s_00000000000000000000000004",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "waiting",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 4",
+              "branch": "feat/example"
+            }
+          ],
+          "gone": []
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "view.changed",
+        "params": {
+          "base": 3,
+          "rev": 4,
+          "truncated": false,
+          "set": [],
+          "gone": [
+            "s_00000000000000000000000005"
+          ]
+        }
+      }
+    }
+  ],
+  "after": "keep"
+}

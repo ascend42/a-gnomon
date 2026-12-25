@@ -1,0 +1,90 @@
+{
+  "situation": "show-and-refusals",
+  "description": "A show answered as shown, then each refusal the contract names.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "auth",
+        "result": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+          "scopes": [
+            "show",
+            "view"
+          ],
+          "names": [
+            "branch",
+            "project",
+            "title"
+          ],
+          "limits": {
+            "batchMs": 250,
+            "showPerMinute": 6,
+            "maxSessions": 256
+          },
+          "gnomonVersion": "8.3.0"
+        }
+      }
+    },
+    {
+      "reply": {
+        "method": "show",
+        "result": {
+          "shown": true
+        }
+      }
+    },
+    {
+      "error": {
+        "code": "NOT_FOUND",
+        "reason": "not-found",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "not-allowed",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "in-use",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "RATE_LIMITED",
+        "reason": "rate-limited",
+        "next": "retry",
+        "retryAfterMs": 4000
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "password-open",
+        "next": "none"
+      },
+      "to": "next"
+    },
+    {
+      "error": {
+        "code": "UNAVAILABLE",
+        "reason": "no-window",
+        "next": "retry"
+      },
+      "to": "next"
+    }
+  ],
+  "after": "keep"
+}

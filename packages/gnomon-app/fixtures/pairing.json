@@ -1,0 +1,26 @@
+{
+  "situation": "pairing",
+  "description": "A new app is paired: the waiting result, then paired. The app then connects again with auth (see reconnect).",
+  "handshake": "pair",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "reply": {
+        "method": "pair",
+        "result": {
+          "state": "waiting"
+        }
+      }
+    },
+    {
+      "notify": {
+        "method": "paired",
+        "params": {
+          "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ"
+        }
+      }
+    }
+  ],
+  "after": "close"
+}

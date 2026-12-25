@@ -1,0 +1,21 @@
+{
+  "situation": "version-mismatch",
+  "description": "The app speaks another protocol: a plain error in place of the hello result, naming what Gnomon speaks.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "error": {
+        "code": "UNSUPPORTED",
+        "reason": "no-shared-protocol",
+        "next": "update-app",
+        "protocols": [
+          "gnomon-app:v1"
+        ]
+      },
+      "to": "hello"
+    }
+  ],
+  "after": "close"
+}

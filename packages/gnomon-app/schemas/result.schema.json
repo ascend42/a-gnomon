@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "serverEphemeral",
+    "serverKeyId",
+    "server",
+    "serverSig"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "gnomon-app:v1"
+    },
+    "serverEphemeral": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "serverKeyId": {
+      "type": "string",
+      "pattern": "^gkey:v1:[0-9a-f]{64}$"
+    },
+    "server": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cert",
+            "sig",
+            "certKey"
+          ],
+          "properties": {
+            "cert": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+            },
+            "sig": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+            },
+            "certKey": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "publicKey"
+          ],
+          "properties": {
+            "publicKey": {
+              "type": "string",
+              "pattern": "^-----BEGIN PUBLIC KEY-----\\n[A-Za-z0-9+/=\\n]+-----END PUBLIC KEY-----$"
+            }
+          }
+        }
+      ]
+    },
+    "serverSig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    }
+  }
+}
