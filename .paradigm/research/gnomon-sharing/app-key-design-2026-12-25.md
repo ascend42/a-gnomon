@@ -1,4 +1,4 @@
-(Proposed 2026-12-25 by Arky, with Aegis's review folded in. Waits for Aegis's re-check of section 2, then the founder's signature on step 1.)
+(Proposed 2026-12-25 by Arky, reviewed twice by Aegis. The section "Changes from Aegis's re-check" wins. Waits for the founder's approval of step 1.)
 
 # The app key: build design
 
@@ -540,6 +540,29 @@ Signing step 1 also approves the contract move, the fixed list in section 3 and 
 - **Wide reach.** Direct and total dependents: `#gnomon-contracts` 130/204, `#supervisor` 37/174, `#identity` 35/195, `#approval-broker` 35/157, `#socket` 30/180. Step 1 needs the full suite.
 - **The protocol freezes before a-space has used it.** Building a-space's fixture view before the release would catch mistakes cheaply.
 
+# Changes from Aegis's re-check (these win over the text above)
+
+Source: `aegis-app-key-recheck-2026-12-25.md`. Verdict: sign once these are in; review the channel code and vectors before publishing.
+
+**Before the signature**
+1. **R1, who may widen.** Only Gnomon's own app window (app-bound, not opened by another app) may widen a setting or open pairing. Any human connection may narrow, close or disconnect. A development home may accept a plain `gui` connection. This joins the fixed list.
+2. **R2, which setting wins.** For access settings, app and repo each fall back to global when unset, and the narrower of the two applies. For pace and window choices the most specific wins.
+3. **R3, "Open in Gnomon".** After `open-main` the main window ignores presses for 500 ms (the same setting) and refuses the second press of a double click.
+4. **R4, the grant** gains `logId`. A grant for another log is refused; a replaced log needs pairing again.
+5. **R5, the app's check of Gnomon, exact.** `serverKeyId` equals `gkey:v1:` plus the SHA-256 of the key text; `serverSig` is checked with that key, which is `pub` in the certificate; `pin` comes from the certificate key's 65 raw bytes; all base64 must be canonical (decode, encode again, compare). Each rule has bad-case vectors.
+
+**Rules**
+- `app.settings` rows are ordered by log position, and a row from an untrusted key never raises `rev`. "Narrower" compares the effective value.
+- The first **valid** `grant.app` row counts: a kernel key and a good root signature. `app.revoked` joins both the narrowing list and the anchor-at-once list.
+- On `auth`, a program that fails check A still reaches step 3; if the key's signature is good, write `app.refused`, then refuse. Wording: "another program tried to use this app's connection".
+- Check B reads the peer token again from the socket. A's result must match the whole `binding`. If the check cannot run, answer `UNAVAILABLE`.
+- The app keeps its key and id after `not-paired` until the person reconnects.
+- Reconnect at 2^24 frames or 64 GiB, not 2^32 frames.
+- The code is in the card's hashed detail.
+- Certificate: renew when 6 hours remain, at most one try every 30 minutes, check again after sleep, and update the custody status. An expired one answers `UNAVAILABLE`, which the app retries; a wrong pin stops and offers to connect again.
+- The page-resume record carries the opened-by-an-app mark; a record without it counts as opened by an app.
+- With "Show may take the keyboard" on, Enter also waits for a press.
+
 # Probe results (2026-12-25, macOS 15.7.3)
 
 **P1, peer identity: works, with one trap.** 24 connections through Node 26.0.0 and a small C check reading `LOCAL_PEERTOKEN` on fd 3.
@@ -558,3 +581,5 @@ Signing step 1 also approves the contract move, the fixed list in section 3 and 
 - A handshake after start took 7 ms (33 ms the first time), both sides together. Encrypting a made-up 256-session view (58 KB) took 0.4 ms.
 - A strict `codesign` check took 0.2 to 0.7 s on Gnomon.app (308 MB) and 0.01 to 0.02 s on a-space's current small app. **So check A may miss the 300 ms target if a-space ships a large bundle.** The helper checks running code through another call, which was not timed.
 - **Certificate renewal, by reading only:** the helper issues `kernel.cert` with no presence, for one kernel key per helper process, at most 4 per boot-hour (`KernelCert.swift:14-15`, `Server.swift:375-378`). Its own header plans for renewal within a run. No second certificate was requested on a live Gnomon.
+
+**P5, edge cases** (`app-channel-probe/edge.*`). Shared secrets starting with a zero byte: 5 of 5 agree. A point off the curve: both refuse. Non-canonical base64: Node accepted all four bad forms and Swift accepted one, so R5's decode, encode and compare rule is needed; it refused all four.
