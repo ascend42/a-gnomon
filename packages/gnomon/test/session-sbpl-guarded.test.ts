@@ -11,7 +11,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildSessionPolicy } from '../src/kernel/manifest/policy.js';
-import { carveLinkDenySbpl, FETCH_COURIER_MACH_SERVICES, GUARD_DENIED_MACH_SERVICES, guardSbpl, messagingSocketDenySbpl, SbplError, scrubCarvedLinks, sessionProfileSbpl, SESSION_PROFILE_VERSION, URL_OPEN_MACH_SERVICES, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
+import { appSocketDenySbpl, carveLinkDenySbpl, FETCH_COURIER_MACH_SERVICES, GUARD_DENIED_MACH_SERVICES, guardSbpl, messagingSocketDenySbpl, SbplError, scrubCarvedLinks, sessionProfileSbpl, SESSION_PROFILE_VERSION, URL_OPEN_MACH_SERVICES, type SessionGuard } from '../src/platform/darwin/session-sbpl.js';
 import { NETWORK_EGRESS_PARTIAL, sessionLaunchPlan } from '../src/kernel/sandbox/session.js';
 import { LifecycleRefusal } from '../src/kernel/lifecycle/refusal.js';
 import { GOLDEN_EXTRAS, GOLDEN_INPUT } from './fixtures/session-golden-input.js';
@@ -23,18 +23,18 @@ const lines = (sb: string): string[] => sb.split('\n');
 
 describe('#net-guard the guarded session profile (text)', () => {
   it('v14 (v13 + the p-tasks-writes tasks carve); the un-guarded profile carries no guard rule and no marker', () => {
-    expect(SESSION_PROFILE_VERSION).toBe(17);
+    expect(SESSION_PROFILE_VERSION).toBe(18);
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS);
     expect(sb).not.toContain('(deny network-outbound)\n');
     expect(sb).not.toContain('nsurlsessiond');
     expect(sb).not.toContain('file-read-data');
-    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v17 \(spec/);
+    expect(lines(sb)[0]).toMatch(/^;; gnomon session profile v18 \(spec/);
   });
 
   it('the only outbound allows are the proxy port and the kernel socket, after every other network line', () => {
     const sb = sessionProfileSbpl(policy, GOLDEN_EXTRAS, guard);
     const L = lines(sb);
-    expect(L[0]).toMatch(/^;; gnomon session profile v17 guarded /);
+    expect(L[0]).toMatch(/^;; gnomon session profile v18 guarded /);
     const allows = L.filter((l) => l.startsWith('(allow network'));
     expect(allows).toEqual([`(allow network-outbound (remote ip "localhost:51234"))`, `(allow network-outbound (remote unix-socket (path-literal "${guard.kernelSock}")))`]);
     const blanket = L.indexOf('(deny network-outbound)');
@@ -46,11 +46,15 @@ describe('#net-guard the guarded session profile (text)', () => {
     // every other network-outbound line (tmux, screen) comes before the blanket; the credential denies after it
     // (the #messaging-closure cc-socks deny is the exception: it is rendered after every allow, see below)
     const ccSocks = messagingSocketDenySbpl();
-    for (const [i, l] of L.entries()) if (l.startsWith('(deny network-outbound (remote unix-socket') && !l.includes('com\\.apple\\.launchd') && !ccSocks.includes(l)) expect(i).toBeLessThan(blanket);
+    const appSock = appSocketDenySbpl(policy);
+    for (const [i, l] of L.entries()) if (l.startsWith('(deny network-outbound (remote unix-socket') && !l.includes('com\\.apple\\.launchd') && !ccSocks.includes(l) && l !== appSock) expect(i).toBeLessThan(blanket);
     // G-MSG-03 (v17): the three cc-socks denies follow every allow of the guarded profile (the kernel-socket allow
     // included) and sit right before the helper denies, so nothing re-opens them
     const lastAllow = L.reduce((a, l, i) => (l.startsWith('(allow') ? i : a), -1);
     expect(ccSocks).toHaveLength(3);
+    // #app-link (v18): the app.sock deny follows every allow too, right before them
+    expect(L.indexOf(appSock)).toBeGreaterThan(lastAllow);
+    expect(L.indexOf(appSock)).toBe(L.indexOf(ccSocks[0]!) - 1);
     expect(L.indexOf(ccSocks[0]!)).toBeGreaterThan(lastAllow);
     expect(L.slice(L.indexOf(ccSocks[0]!), L.indexOf(ccSocks[0]!) + 3)).toEqual(ccSocks);
     expect(L.filter((l) => ccSocks.includes(l))).toEqual(ccSocks);
@@ -119,6 +123,8 @@ describe('#net-guard the guarded session profile (text)', () => {
     expect(() => guardSbpl({ ...guard, proxyPort: 70000 })).toThrow(SbplError);
     expect(() => guardSbpl({ ...guard, kernelSock: '/tmp/a"b.sock' })).toThrow(SbplError);
     expect(() => sessionProfileSbpl(policy, GOLDEN_EXTRAS, { ...guard, markerPath: '' })).toThrow(SbplError);
+    // #app-link: a policy that names no Gnomon home cannot close app.sock, so it is refused
+    expect(() => sessionProfileSbpl({ ...policy, denyRead: policy.denyRead.filter((d) => d.class !== 'gnomon-home') }, GOLDEN_EXTRAS)).toThrow(/names no Gnomon home/);
   });
 
   // the plan needs /usr/bin/sandbox-exec on the host (the backend checks it); the text cases above run anywhere

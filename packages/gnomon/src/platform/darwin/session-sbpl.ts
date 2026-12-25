@@ -83,6 +83,8 @@
  * rendered last-but-helper so no allow re-opens it.
  * #messaging-closure (v17, G-MSG-03): ALWAYS, on every variant, no unix-socket bind, no unix-socket connect and no
  * file write on any path with a `cc-socks` component (messagingSocketDenySbpl), rendered right before the helper denies.
+ * #app-link (v18, TD-2026-12-25-833): ALWAYS, on every variant, no connect to `<gnomon home>/app.sock` (appSocketDenySbpl),
+ * after the guarded rules and before the cc-socks denies, whether or not the socket exists yet.
  * Not realised here (reported by sessionDenyCoverage): the helper's XPC
  * service name (`ipc:helper-service` — no XPC service yet).
  */
@@ -90,7 +92,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { realpathHost, type PolicyPath, type SessionPolicy } from '../../kernel/manifest/policy.js';
 
-export const SESSION_PROFILE_VERSION = 17; // 17: #messaging-closure (linked sessions phase 0, T-2026-12-15-002, G-MSG-03) — every profile, un-guarded and guarded, denies unix-socket bind, unix-socket connect and file writes on any path with a `cc-socks` component, any letter case (messagingSocketDenySbpl: Claude Code's cross-session inbox dir, measured at /tmp/cc-socks by probe p-cross-session); 16: Aegis 824 H5 — the guarded variant also denies the URL-open couriers (LaunchServices, quarantine resolver, Apple Events + appleevent-send) and the trustd/ocspd fetch couriers (probe p-guard-sbpl H5); un-guarded bytes unchanged but for the header; // 15: Aegis 824 H2 — no symlink and no hard link may be CREATED in the carve-backs (probe p-guard-sbpl symlink step, macOS 15.7.3);  // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
+export const SESSION_PROFILE_VERSION = 18; // 18: #app-link (TD-2026-12-25-833) — every profile denies connecting to the Gnomon home's app.sock (appSocketDenySbpl). 17: #messaging-closure (linked sessions phase 0, T-2026-12-15-002, G-MSG-03) — every profile, un-guarded and guarded, denies unix-socket bind, unix-socket connect and file writes on any path with a `cc-socks` component, any letter case (messagingSocketDenySbpl: Claude Code's cross-session inbox dir, measured at /tmp/cc-socks by probe p-cross-session); 16: Aegis 824 H5 — the guarded variant also denies the URL-open couriers (LaunchServices, quarantine resolver, Apple Events + appleevent-send) and the trustd/ocspd fetch couriers (probe p-guard-sbpl H5); un-guarded bytes unchanged but for the header; // 15: Aegis 824 H2 — no symlink and no hard link may be CREATED in the carve-backs (probe p-guard-sbpl symlink step, macOS 15.7.3);  // 14: probe p-tasks-writes (Claude Code 2.1.333: TaskCreate/TaskUpdate/TaskList replace TodoWrite) — this session's ~/.claude/tasks/<uuid>/** is carved back (claudeTasks), with tasks and tasks/<uuid> literal re-denied (a sibling session's task list stays write-denied); 13: T-2026-10-21-013 (probe p-projects-writes) — the transcript carve is scoped to the session: projects/<enc>/<uuid>.jsonl (literal), <enc>/<uuid>/** and the shared <enc>/memory/** only, with projects, <enc>, <uuid> and memory literal re-denied (a sibling session's transcript is write-denied); 12: 8.2.4 D4 chunk D2 — the guarded variant (sessionProfileSbpl's `guard`: outbound only to the egress proxy port and the kernel socket, every IP bind denied, nsurlsessiond denied, the per-spawn marker read-denied) and the optional per-spawn marker on every profile; 11: 8.2.4 chunk B0 — PERSISTENCE_PATHS gains the package-manager and fetch-tool configs (~/.npmrc, ~/.yarnrc(.yml), ~/.bunfig.toml, ~/.cargo/config(.toml), ~/.config/pip, ~/.pip, ~/.gemrc, ~/.curlrc, ~/.wgetrc, ~/.config/direnv); 10: T-2026-11-28-004 (Aegis review I2 + round 2) nested repos' git control files (worktrees included) below every root write-denied, and the root's own worktree git dirs always guarded; 9: 9: T-2026-10-23-004 deny-by-default writes (policy.writeAllow); 8: 8: Aegis H1/M1 — the session-env carve-back is scoped to session-env/<uuid> (both dirs literal-denied); 7: ~/.claude/session-env write carve-back; 4: T-2026-10-18-028 M5 helper exec/read denies; 5: TD-2026-10-19-814 transcript write carve-back; 6: its root literal-denied (Aegis M1) and the steering regex re-rooted inside it (Aegis L3)
 
 /** macOS major from which a relocated Apple platform binary is SIGKILLed (launch constraints; observed 15 yes, 14 no). */
 export const COPIED_PLATFORM_BINARY_KILLED_FROM_MACOS = 15;
@@ -154,6 +156,21 @@ export const MESSAGING_SOCKET_DIR = 'cc-socks';
 export function messagingSocketDenySbpl(): string[] {
   const rx = `(regex #"/${ci(MESSAGING_SOCKET_DIR)}(/|$)")`;
   return [`(deny network-bind (local unix-socket ${rx}))`, `(deny network-outbound (remote unix-socket ${rx}))`, `(deny file-write* ${rx})`];
+}
+
+/** #app-link: the socket paired Mac apps connect to, inside the Gnomon home. Sessions keep gnomon.sock, never this one. */
+export const APP_SOCKET_FILE = 'app.sock';
+
+/**
+ * #app-link (TD-2026-12-25-833): no session connects to the app socket. Rendered ALWAYS, also while no app is paired, so
+ * a session started before a pairing is closed too. The home comes from the policy's own `gnomon-home` read deny; a policy
+ * without one is refused (fail closed). SBPL matches the resolved path in any letter case, and the home's read and write
+ * denies refuse a hard link to it (measured macOS 15.7.3: direct, APP.SOCK, symlink and link are EPERM).
+ */
+export function appSocketDenySbpl(policy: Pick<SessionPolicy, 'denyRead'>): string {
+  const homes = [...new Set(policy.denyRead.filter((p) => p.class === 'gnomon-home' && p.match === 'subpath').map((p) => realpathHost(p.path)))];
+  if (homes.length === 0) throw new SbplError('the session policy names no Gnomon home: the app socket cannot be denied');
+  return `(deny network-outbound ${homes.map((h) => `(remote unix-socket (path-literal ${q(path.join(h, APP_SOCKET_FILE))}))`).join(' ')})`;
 }
 
 export interface DarwinSessionExtras {
@@ -458,6 +475,8 @@ export function sessionProfileSbpl(policy: SessionPolicy, x: DarwinSessionExtras
   // #net-guard: the per-spawn marker, after every read allow (no later allow re-opens it). The realpath is the path the
   // kernel's sandbox_check asks about, so both sides name the same file
   if (marker) lines.push(`(deny file-read-data (literal ${q(realpathHost(marker))}))`);
+  // #app-link: after the guarded kernel-socket allow, so nothing re-opens it
+  lines.push(appSocketDenySbpl(policy));
   // #messaging-closure (G-MSG-03): Claude Code's cross-session inbox dir, after every allow above (the guarded
   // kernel-socket allow included), so nothing re-opens it
   lines.push(...messagingSocketDenySbpl());
