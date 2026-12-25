@@ -3,7 +3,7 @@
 Env (tests only): LEAF_CLAUDE=<stub>, LEAF_PATHS="a b" (a partial snapshot), LEAF_OUT=<dir>, LEAF_MIN_MB."""
 import json,os,re,random,shutil,statistics as st,subprocess as sp,sys,tempfile,uuid
 from concurrent.futures import ThreadPoolExecutor
-H=os.path.dirname(os.path.abspath(__file__)); REPO='/Users/ascend/Documents/GitHub/a-gnomon'
+H=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.abspath(os.path.join(H,'../../../..'))
 OUT=os.environ.get('LEAF_OUT',H+'/out'); CL=os.environ.get('LEAF_CLAUDE','claude'); SEED=20261225
 C=json.load(open(H+'/tasks.json')); BASE=C['base_commit']; J=os.path.join
 os.makedirs(OUT,exist_ok=True)

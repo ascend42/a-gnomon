@@ -4,7 +4,7 @@
 
 Four high findings block the signature as written. All have small fixes, and none needs a redesign. I read code and ran nothing. "Inferred" marks what no probe or line shows.
 
-K/ = packages/gnomon/src/kernel/, D/ = packages/gnomon/src/platform/darwin/, G/ = packages/gnomon-gui/src/, all under /Users/ascend/Documents/GitHub/a-gnomon. "Design L…" is the design file.
+K/ = packages/gnomon/src/kernel/, D/ = packages/gnomon/src/platform/darwin/, G/ = packages/gnomon-gui/src/, all under the repo root. "Design L…" is the design file.
 
 ## Your two P1 questions
 

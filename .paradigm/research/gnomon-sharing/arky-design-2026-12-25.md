@@ -6,7 +6,7 @@
 
 **Recommendation:** build both on one contract move, but first run Loid's comparison by hand. If leaves show no gain, sign only the app half. Normal use of leaves asks nothing. Pairing the app costs one password, once.
 
-[code] and [spec] mean I read it there. [inferred] is my judgement. I ran nothing. Speed figures are targets, not measurements. K/ = `/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon/src/kernel/`, C/ = `/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon-contracts/src/`.
+[code] and [spec] mean I read it there. [inferred] is my judgement. I ran nothing. Speed figures are targets, not measurements. K/ = `packages/gnomon/src/kernel/`, C/ = `packages/gnomon-contracts/src/`.
 
 ## Rulings
 
@@ -61,7 +61,7 @@
 - **Pairing:** starts in Gnomon ("Connect an app", open for two minutes), so no app can cause a prompt unasked. The card shows the verified team and app identifier. One password.
 - **Grant:** `grant.app {appId, publicKey, binding, transport, scopes, names, until}`.
 - **Each connection:** key signature plus code signature.
-- **Development builds of the app:** the helper's current kernel rule requires Developer ID (`/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon-helper/darwin/Sources/gnomon-helper/Caller.swift:23`). The app rule should also accept a team-signed development build, labelled as one. Ad-hoc builds use recorded fixtures instead.
+- **Development builds of the app:** the helper's current kernel rule requires Developer ID (`packages/gnomon-helper/darwin/Sources/gnomon-helper/Caller.swift:23`). The app rule should also accept a team-signed development build, labelled as one. Ad-hoc builds use recorded fixtures instead.
 - **Revoke:** `request.app.revoke`, no prompt. The row is permanent and connections drop at once.
 - **Reserved for the phone, refused until built:** `hardware-key`, `bridge`, expiry, `^bridge-paired`.
 
@@ -147,7 +147,7 @@ The outside-text card can need a password when no unlock is cached (`cached`, K/
 
 ## 8. Spec and decision changes
 
-In `/Users/ascend/Documents/GitHub/a-gnomon/docs/specs/gnomon.md`:
+In `docs/specs/gnomon.md`:
 - **New §3.11 `#leaf`** and **§3.12 `#app-link`**, with falsifiers `G-LEAF-*` and `G-APP-*`.
 - **:1093, :1099-1102:** `instructions` becomes a leaf; the human types the new session's task.
 - **:1105:** remove "no taint"; a drafted brief carries its drafter's mark.

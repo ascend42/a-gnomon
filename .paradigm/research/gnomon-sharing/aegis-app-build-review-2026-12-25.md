@@ -6,7 +6,7 @@
 - **Do not wire settings before S1, and do not publish the package before C1 and C2.**
 - I read code only and ran nothing. "Not measured" marks anything that needs a run. I did not review `view.ts` or `alias.ts`.
 
-Paths are under `/Users/ascend/Documents/GitHub/a-gnomon/packages/`. K = `gnomon/src/kernel`, H = `gnomon-helper/darwin/Sources/gnomon-helper`, SW = `gnomon-app/swift/Sources/GnomonAppChannel/AppChannel.swift`.
+Paths are under `packages/`. K = `gnomon/src/kernel`, H = `gnomon-helper/darwin/Sources/gnomon-helper`, SW = `gnomon-app/swift/Sources/GnomonAppChannel/AppChannel.swift`.
 
 ## Findings, ranked
 
@@ -149,3 +149,29 @@ More rules for step 3:
 12. `onEvent` handles append failures itself, async rejections included, and reports a lost `app.shown`.
 13. Pass the abort signal through to `AppCheck.startAsync`.
 14. Status says "too many connection attempts" when the hello cap is refusing, so the person knows why an app cannot connect.
+
+## Step 3, switched on: the final verdicts (2026-12-25)
+
+| Review | Rounds | Verdict |
+|---|---|---|
+| Aegis, security (the wiring, clocks, not-delivered grants, listen retries) | 3 | PASS. The two lows of the last round are fixed with tests |
+| Kernel, independent | 2 | Approved; every should-fix and minor item is fixed |
+| App kit, independent | 5 | An outside developer may receive it |
+| Page code, independent | 3 | Approved for merge |
+| Mika, the screens | 4 | Approved in both themes |
+
+What only the real kernel showed, after the page had passed against a stand-in:
+
+- The page called a method that does not exist for its window answers, and never asked for the `apps` feature.
+- The first show arrived before the page listened.
+- `status.apps.settings` had no values, so a changed setting looked unchanged. The daemon test rig now holds every status it reads to the contract.
+
+What the kit reviews found: after the handshake the client still took plain lines as Gnomon's (TypeScript, then a narrower case in Swift). Both now read one shared list of bad lines.
+
+Not proved by any test here, and needed before a release:
+
+1. A real signed app and the signed helper: pair, sign in, show. The tests stand in for the check of which app is calling, and for the password.
+2. On a Mac window: hide Gnomon with Cmd-H, have an app show a session, and see the app in use keep the keyboard; then end the small window's page and show again.
+3. A sandboxed app over a running Gnomon. The sandbox exception was tested against a plain socket only.
+
+Open: one failure of the gate E rehearsal ("a model that changes its name") in a full run, never seen again, cause unknown (T-2026-12-25-003).

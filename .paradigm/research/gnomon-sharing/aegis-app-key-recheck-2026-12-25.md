@@ -4,7 +4,7 @@
 
 I found no practical way to break pairing or sign-in by relay, borrowed connection, offline key search or repeated tries. Five changes remain before the signature. All are small, and none adds a password. I read code and ran nothing.
 
-K/ = packages/gnomon/src/kernel/, H/ = packages/gnomon-helper/darwin/Sources/gnomon-helper/, both under /Users/ascend/Documents/GitHub/a-gnomon. "L…" is a line in the design file.
+K/ = packages/gnomon/src/kernel/, H/ = packages/gnomon-helper/darwin/Sources/gnomon-helper/, both under the repo root. "L…" is a line in the design file.
 
 ## Blocking
 
