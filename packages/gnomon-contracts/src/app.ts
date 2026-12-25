@@ -563,14 +563,14 @@ export const APP_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Ob
   'request.app.pair': Object.freeze(['op', 'names', 'show', 'until']),
   'request.app.revoke': Object.freeze(['appId']),
   'request.app.settings': Object.freeze(['scope', 'base', 'set', 'keepWider']),
-  'request.app.window': Object.freeze(['op', 'hsid', 'showId']),
+  'request.app.window': Object.freeze(['op', 'hsid', 'showId', 'cardId']),
 });
 export const APP_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'app.connected': Object.freeze(['version']),
   'request.app.pair': Object.freeze(['names', 'show', 'until']),
   'app.settings': Object.freeze(['caps']),
   'request.app.settings': Object.freeze(['keepWider']),
-  'request.app.window': Object.freeze(['showId']),
+  'request.app.window': Object.freeze(['showId', 'cardId']),
 });
 
 /** The grant's closed keys (section 1.3, plus R4's logId). */
@@ -754,6 +754,11 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
       if (typeof v.op === 'string' && (APP_WINDOW_ANSWER_OPS as readonly string[]).includes(v.op) && !('showId' in v)) c.fail('showId', 'answers a show and names it');
       if (v.op === 'open-main' && 'showId' in v) c.fail('showId', 'is absent for open-main');
       if ('showId' in v) c.str('showId', v.showId, ULID_PATTERN, 'the showId of the gui.show notification (a ULID)');
+      // open-main may name the card to focus on the main page (never its Allow); shown and in-use never do
+      if ('cardId' in v) {
+        if (v.op !== 'open-main') c.fail('cardId', 'is only for open-main');
+        else c.str('cardId', v.cardId, ID_PATTERNS.card, 'card:<ULID>');
+      }
       return true;
     default:
       return false;
@@ -843,10 +848,28 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
 /** The protocol's id: `sha256:` and the hex of SHA-256 over canonicalJson of the descriptor. */
 export const APP_API_ID: string = `sha256:${hex(sha256(canonicalJson(APP_PROTOCOL_DESCRIPTOR)))}`;
 
-/** What the client API descriptor publishes of #app-link (client-api.ts `apps`): the rows, asks, settings and reasons. */
+/** gui.open's closed keys: the main page moves to the session and focuses the card; it approves nothing (validateGuiOpen). */
+export const APP_GUI_OPEN_KEYS = ['hsid', 'cardId'] as const;
+export function validateGuiOpen(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, APP_GUI_OPEN_KEYS);
+  c.required('', value, ['hsid']);
+  if ('hsid' in value) c.str('hsid', value.hsid, HSID_PATTERN, 'an hsid');
+  if ('cardId' in value) c.str('cardId', value.cardId, ID_PATTERNS.card, 'card:<ULID>');
+  return c.errors;
+}
+/** status.apps.busy's values: attempts, when the hello cap is refusing too many connection attempts. Absent otherwise. */
+export const APP_BUSY_VALUES = ['attempts'] as const;
+export function validateAppsBusy(value: unknown): string[] {
+  const c = new Checker('strict');
+  c.closedEnum('busy', value, APP_BUSY_VALUES);
+  return c.errors;
+}
 /** gui.show's closed keys (the page's values, see validateGuiShow). */
 export const APP_GUI_SHOW_KEYS = ['showId', 'hsid', 'window', 'openedAt', 'keyboard', 'showWait', 'appWindowApprove', 'app'] as const;
 export const APP_GUI_SHOW_APP_KEYS = ['appId', 'identifier'] as const;
+/** What the client API descriptor publishes of #app-link (client-api.ts `apps`): the rows, asks, settings and reasons. */
 export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
   protocol: APP_PROTOCOL,
   feature: APP_HELLO_FEATURE,
@@ -858,6 +881,7 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     pairing: { nullWhenClosed: true, keys: ['until', 'triesLeft', 'cardId'], optional: ['cardId'] },
     apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
     settings: { keys: ['scope', 'rev', 'values', 'caps'], optional: ['caps'], every: 'every stored scope, with its rev; values are the trusted stored values (only keys that are set); caps are the untrusted narrowing values, absent when none', check: 'validateAppsSettings' },
+    busy: { field: 'busy', optional: true, values: [...APP_BUSY_VALUES], meaning: 'too many connection attempts; new connections may be refused', check: 'validateAppsBusy' },
     lastPairing: { optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], whys: [...APP_LAST_PAIRING_WHYS], check: 'validateAppLastPairing' },
   },
   card: { kind: 'app-pair', detailKeys: [...APP_PAIR_DETAIL_KEYS], detailCheck: 'validateAppPairDetail' },
@@ -897,6 +921,14 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     answer: 'none: request.app.settings is an ask with no answer shape in the contracts; the cleared scopes are not published',
   },
   refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
+  openNotification: {
+    method: 'gui.open',
+    params: [...APP_GUI_OPEN_KEYS],
+    optional: ['cardId'],
+    check: 'validateGuiOpen',
+    sentTo: "Gnomon's own main window only, after an open-main press",
+    informs: 'the page moves to the session and focuses that card, never its approving key; it approves nothing',
+  },
   notification: {
     method: 'gui.show',
     params: [...APP_GUI_SHOW_KEYS],

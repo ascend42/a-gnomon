@@ -25,6 +25,8 @@ import {
   validateAppView,
   validateAppViewRequest,
   validateAppsSettings,
+  validateGuiOpen,
+  validateAppsBusy,
   validateGuiShow,
   APP_PROTOCOL_NAME_PATTERN,
   APP_REQUEST_METHODS,
@@ -134,8 +136,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:35716875…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d');
+  it('pins: clientApiId moved to sha256:4adac1d9…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:4adac1d9c2a91831396e6a329622df38f98c84cea575a07d2514138dd705bcd6');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -794,5 +796,37 @@ describe('8.4:app-link: paused, the governing error reasons, and no-shared-proto
     expect(appNoSharedProtocolNext([], ['gnomon-app:v1'])).toBe('update-app');
     expect(APP_PROTOCOL_DESCRIPTOR.errors).toBeDefined();
     expect((APP_PROTOCOL_DESCRIPTOR.errors as { noSharedProtocolNext?: string }).noSharedProtocolNext).toMatch(/update-gnomon/);
+  });
+});
+
+describe('8.4:app-link: open-main carries the card to focus; gui.open moves the page there; status.apps.busy', () => {
+  const CARD_ID = `card:${U('M')}`;
+  it('request.app.window: open-main may carry a cardId; shown and in-use refuse it; showId stays refused on open-main', () => {
+    ok('request.app.window', { op: 'open-main', hsid: HSID, cardId: CARD_ID });
+    ok('request.app.window', { op: 'open-main', hsid: HSID });
+    bad('request.app.window', { op: 'shown', hsid: HSID, showId: SHOW_ID, cardId: CARD_ID });
+    bad('request.app.window', { op: 'in-use', hsid: HSID, showId: SHOW_ID, cardId: CARD_ID });
+    bad('request.app.window', { op: 'open-main', hsid: HSID, cardId: 'card:x' });
+    bad('request.app.window', { op: 'open-main', hsid: HSID, showId: SHOW_ID, cardId: CARD_ID });
+  });
+  it('gui.open {hsid, cardId?}: closed, validated, and published beside gui.show without touching it', () => {
+    expect(validateGuiOpen({ hsid: HSID })).toEqual([]);
+    expect(validateGuiOpen({ hsid: HSID, cardId: CARD_ID })).toEqual([]);
+    expect(validateGuiOpen({ cardId: CARD_ID }).length).toBeGreaterThan(0);
+    expect(validateGuiOpen({ hsid: 'hsid:v9:x' }).length).toBeGreaterThan(0);
+    expect(validateGuiOpen({ hsid: HSID, cardId: 'card:x' }).length).toBeGreaterThan(0);
+    expect(validateGuiOpen({ hsid: HSID, approve: true }).length).toBeGreaterThan(0);
+    expect(APP_CLIENT_DESCRIPTOR.openNotification).toMatchObject({ method: 'gui.open', params: ['hsid', 'cardId'], optional: ['cardId'], check: 'validateGuiOpen' });
+    expect(APP_CLIENT_DESCRIPTOR.openNotification.informs).toMatch(/never its approving key/);
+    expect(APP_CLIENT_DESCRIPTOR.openNotification.informs).toMatch(/approves nothing/);
+    expect(APP_CLIENT_DESCRIPTOR.notification.method).toBe('gui.show');
+    expect(APP_CLIENT_DESCRIPTOR.notification.params).toContain('window');
+  });
+  it('status.apps.busy: optional; attempts is the only value; meaning published', () => {
+    expect(validateAppsBusy('attempts')).toEqual([]);
+    expect(validateAppsBusy('full').length).toBeGreaterThan(0);
+    expect(validateAppsBusy(null).length).toBeGreaterThan(0);
+    expect(APP_CLIENT_DESCRIPTOR.status.busy).toMatchObject({ field: 'busy', optional: true, values: ['attempts'], check: 'validateAppsBusy' });
+    expect(APP_CLIENT_DESCRIPTOR.status.busy.meaning).toMatch(/too many connection attempts; new connections may be refused/);
   });
 });

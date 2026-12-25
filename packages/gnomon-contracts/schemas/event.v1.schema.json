@@ -1573,7 +1573,8 @@
     "request.app.window": [
       "op",
       "hsid",
-      "showId"
+      "showId",
+      "cardId"
     ],
     "config.prefs": [
       "principal",

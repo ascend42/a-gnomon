@@ -311,7 +311,7 @@ describe('8.2:session-hide: the one id move, inverted (Aegis N-5)', () => {
     const en = d.schemas['refusal.v1.schema.json'].properties.data.properties.reason;
     en.enum = drop(en.enum);
     expect(c.computeClientApiId(d)).toBe('sha256:e21ffbb2ca618808d3692028d0457a8bf1010f23698e56bd1dd3c115d60142ea');
-    expect(c.CLIENT_API_ID).toBe('sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d');
+    expect(c.CLIENT_API_ID).toBe('sha256:4adac1d9c2a91831396e6a329622df38f98c84cea575a07d2514138dd705bcd6');
     expect(c.MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
     expect(ABI_ID).toBe('sha256:5603a16e4f6cb441db7cfdaef3b0153b6a78498183e22c127094b1244ca4e3e3');
   });

@@ -161,7 +161,7 @@ components:
     app-link-contract: >-
       8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
       sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
-      sha256:35716875337c5a1f23135d6d7041351e2e493732d7ed3cbb270dac1bce56de0d; kitId and modAbiId
+      sha256:4adac1d9c2a91831396e6a329622df38f98c84cea575a07d2514138dd705bcd6; kitId and modAbiId
       unchanged; the protocol's APP_API_ID sha256:2b116027746b9bd7b036170ee3ae271e08b8d8ba366fc44d2b6f79e1eb70f02e
       is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
       asks (app.ts; event.ts TABLE spreads), card kind app-pair (hand-only), principal kind app, id
@@ -1203,6 +1203,8 @@ components:
       has no answer shape, so no list of cleared scopes is published.
       bye{why: paused} (APP_BYE_WHYS, APP_PAUSED_RETRY_MS 60 s); the error reasons are the union APP_ERROR_REASONS
       the encoder reads (app-limit included); no-shared-protocol's next (appNoSharedProtocolNext).
+      request.app.window's open-main may carry cardId (card:<ULID>); gui.open{hsid, cardId?} (validateGuiOpen,
+      the main page only, never an approval); status.apps.busy = attempts (validateAppsBusy).
       Every APP_SETTINGS row has a class (access | choice | global; appSettingClassOf, the descriptor's
       settings.classes), equal to kernel/apps/settings.ts APP_SETTING_CLASS (tested in the kernel). gui.show's params
       (validateGuiShow): they inform the page; the kernel enforces the mark. On an encrypted
