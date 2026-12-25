@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en" data-theme="day" data-motion="full">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gnomon: Connected apps, screens A to G</title>
+<!-- The real stylesheet, unchanged. Everything new is in the ca-* block below; the build moves that block into styles.css. -->
+<link rel="stylesheet" href="../../../packages/gnomon-gui/static/styles.css">
+<style>
+/* ── NEW: ca-* (the build copies this block) ─────────────────────────────────────────────── */
+/* the code: six digits standing on the graduated edge (component board-rail's graduations, laid flat) */
+.ca-code { margin: 10px 0 8px; padding: 14px 0 0; border-top: 2px solid var(--ink); }
+.ca-code-n { display: grid; grid-template-columns: repeat(3, 1fr) 20px repeat(3, 1fr); padding: 0 6px; font-size: var(--ca-fs-code); line-height: 1; font-weight: 600; color: var(--ink); text-align: center; font-variant-numeric: tabular-nums; }
+.ca-code-r { height: 8px; margin-top: 12px; border-bottom: 2px solid var(--ink); background: repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 8px) left bottom / 100% 4px no-repeat; }
+:root { --ca-fs-code: 34px; } /* the one size outside the four steps: this code and nothing else */
+.ca-tell { margin: 0 0 8px; font-size: var(--fs-control); color: var(--ink); font-weight: 500; }
+.ca-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--rule); font-size: var(--fs-control); }
+.ca-facts dt { font-size: var(--fs-label); line-height: 18px; color: var(--sec); }
+.ca-facts dd { margin: 0; line-height: 18px; color: var(--ink2); overflow-wrap: anywhere; }
+.ca-warn { margin: 6px 0 0; font-size: var(--fs-label); font-weight: 500; color: var(--warn-ink); overflow-wrap: anywhere; }
+.ca-id b { font-weight: 600; color: var(--ink); }
+.ca-id { color: var(--sec); overflow-wrap: anywhere; }
+.card.ca-pair .card-keys { margin-top: 12px; }
+.card.ca-pair { --r: 0deg; }
+/* the wait: the same graduated edge, one long tick every ten seconds; the time that is gone is drawn faint */
+.ca-wait-r { --left: 100%; height: 10px; max-width: 384px; border-bottom: 1px solid var(--rule); background:
+  linear-gradient(var(--ink), var(--ink)) left bottom / var(--left) 2px no-repeat,
+  repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 32px) left bottom / 100% 10px no-repeat,
+  repeating-linear-gradient(to right, var(--sec) 0 1px, transparent 1px 8px) left bottom / 100% 4px no-repeat; }
+.ca-wait { margin: 0; font-size: var(--fs-reading); font-weight: 600; color: var(--ink); }
+.ca-time { font-variant-numeric: tabular-nums; }
+/* one app: a ruled row, never a card */
+.ca-app { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; padding: 10px 0; border-top: 1px solid var(--rule); align-items: start; }
+.ca-app-m { font-size: var(--fs-control); line-height: 28px; font-weight: 600; }
+.ca-app-n { margin: 0; font-size: var(--fs-control); line-height: 18px; padding: 5px 0; font-weight: 400; }
+.ca-app-k { display: flex; gap: 6px; }
+.ca-app > .meta, .ca-app > .ca-warn { grid-column: 2 / -1; margin: 0; font-size: var(--fs-label); }
+.ca-open { grid-column: 2 / -1; margin: 8px 0 4px; padding: 2px 0 2px 12px; border-left: 2px solid var(--ink); }
+.ca-h { margin: 0 0 2px; font-size: var(--fs-control); font-weight: 600; color: var(--ink); }
+.ca-h + .meta { margin: 0 0 8px; font-size: var(--fs-label); }
+.ca-h:not(:first-child) { margin-top: 18px; }
+/* the live list: ink is what the app gets, grey is only for you */
+.ca-proj { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; min-height: 28px; font-size: var(--fs-control); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.ca-proj:not(:first-of-type) { margin-top: 8px; }
+.ca-proj .sf-keys { flex-wrap: nowrap; }
+.ca-mine, .ca-proj .ca-mine { color: var(--sec); font-weight: 400; }
+.ca-ses { display: grid; grid-template-columns: 14px 9ch minmax(0, 1fr) max-content; gap: 0 6px; padding: 2px 0; font-size: var(--fs-control); line-height: 18px; color: var(--ink2); overflow-wrap: anywhere; }
+.ca-ses > :last-child { font-size: var(--fs-label); }
+/* one setting: name | control | its range or its reason */
+.ca-set { display: grid; grid-template-columns: minmax(0, 220px) max-content minmax(0, 1fr); gap: 2px 12px; align-items: center; padding: 4px 0; font-size: var(--fs-control); color: var(--ink2); }
+.ca-set > .meta { font-size: var(--fs-label); overflow-wrap: anywhere; }
+.ca-set .field { width: 7ch; text-align: right; font-size: var(--fs-control); min-height: 28px; font-variant-numeric: tabular-nums; }
+.ca-set > .ca-ask { grid-column: 2 / -1; padding: 2px 0 6px; }
+.ca-ask p { margin: 0 0 6px; font-size: var(--fs-control); color: var(--ink); max-width: 60ch; }
+.ca-ask .mk { color: var(--warn-ink); font-weight: 600; }
+.ca-ask .sf-keys { margin-top: 0; }
+.ca-set.two { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); padding: 0; }
+.ca-set.two > .sf-note { grid-column: 1 / -1; }
+.ca-unit { color: var(--sec); font-size: var(--fs-label); }
+/* a group of limits: one line that reads its own values, folded */
+.ca-grp { border-top: 1px solid var(--rule); }
+.ca-grp > summary { display: grid; grid-template-columns: 14px 232px minmax(0, 1fr); column-gap: 0; align-items: baseline; min-height: 32px; line-height: 32px; list-style: none; cursor: pointer; font-size: var(--fs-control); font-weight: 600; color: var(--ink); }
+.ca-grp > summary::-webkit-details-marker { display: none; }
+.ca-grp > summary::before { content: "▸"; color: var(--sec); font-weight: 400; }
+.ca-grp[open] > summary::before { content: "▾"; }
+.ca-grp > summary:hover { background: var(--fold); }
+.ca-grp > summary:focus-visible { outline: 2px solid var(--key-edge); outline-offset: -2px; }
+.ca-grp > summary .meta { font-size: var(--fs-label); font-weight: 400; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ca-past { color: var(--warn-ink); }
+.ca-grp > div { padding: 0 0 10px 14px; }
+/* the small window */
+.ca-win { display: flex; flex-direction: column; width: 480px; height: 600px; background: var(--ground); border: 1px solid var(--key-edge); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+.ca-win .pinned { max-height: none; }
+.ca-hold { display: block; flex: none; width: 100%; padding: 8px 20px; font: inherit; font-size: var(--fs-control); font-weight: 600; text-align: left; color: var(--ink); background: var(--fold); border: 0; border-top: 2px solid var(--ink); cursor: pointer; }
+.ca-hold .meta { display: block; font-size: var(--fs-label); font-weight: 400; }
+.ca-hold.used { background: transparent; border-top: 2px solid var(--rule); font-weight: 400; color: var(--sec); cursor: default; }
+.ca-win.held .composer .field { border-color: var(--rule); color: var(--sec); }
+/* ── page furniture of this mock only ─────────────────────────────────────────────────────── */
+html, body { height: auto; }
+body { padding: 24px 28px 64px; }
+.m-top { display: flex; gap: 12px; align-items: baseline; max-width: 1180px; }
+.m-top h1 { margin: 0; white-space: nowrap; font-size: var(--fs-title); }
+.m-b { margin: 40px 0 0; max-width: 1180px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.m-b > h2 { margin: 0 0 2px; font-size: var(--fs-title); }
+.m-b > p { margin: 0 0 16px; font-size: var(--fs-control); color: var(--sec); max-width: 90ch; }
+.m-row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.m-cap { margin: 0 0 6px; font-size: var(--fs-label); color: var(--sec); }
+.m-sheet { width: 720px; background: var(--sheet); border: 1px solid var(--key-edge); border-radius: var(--radius); box-shadow: var(--shadow); padding: 4px 14px; }
+.m-sheet + .m-cap, .m-row > div > .m-cap:not(:first-child) { margin-top: 20px; }
+.m-stack { width: 308px; }
+.m-win .trow { position: static; }
+.m-title { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: var(--fs-label); color: var(--sec); border-bottom: 1px solid var(--rule); flex: none; }
+.m-title i { width: 10px; height: 10px; border: 1px solid var(--sec); border-radius: 50%; }
+.m-win .m-say { flex: 1; min-height: 0; overflow: hidden; }
+</style>
+</head>
+<body>
+<header class="m-top"><h1 class="title">Connected apps</h1><span class="meta">screens A to G · example names only · digits, times and ids are made up</span><span class="spacer"></span>
+<span class="seg" role="group" aria-label="Theme"><button class="key quiet seg-key" type="button" data-t="day">Day</button><button class="key quiet seg-key" type="button" data-t="night">Night</button></span></header>
+
+<section class="m-b" id="A"><h2 class="title">A. Nothing connected</h2><p>One sentence and one key. When Gnomon can’t offer it, one sentence and no key.</p>
+<div class="m-row"><div>
+<p class="m-cap">offered</p>
+<div class="m-sheet"><section class="settings-sec" data-kernel-owned="true"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<p class="settings-intro">Let another app on this Mac see which sessions are running. It can’t read messages, send text or approve anything.</p>
+<div class="settings-row settings-form"><span class="settings-label"></span><button class="key pri" type="button">Connect an app</button></div></section></div>
+<p class="m-cap">not offered (one of seven reasons)</p>
+<div class="m-sheet"><section class="settings-sec" data-kernel-owned="true"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<p class="settings-intro">Let another app on this Mac see which sessions are running. It can’t read messages, send text or approve anything.</p>
+<div class="settings-row settings-readonly"><span class="settings-label"></span><span class="settings-value">Update Gnomon to connect apps. Its helper is too old for this.</span></div></section></div>
+</div></div></section>
+
+<section class="m-b" id="B"><h2 class="title">B. Connect an app</h2><p>The press on “Connect an app” already starts the wait, so the two choices cost nothing. The graduated edge has one long tick every ten seconds.</p>
+<div class="m-row"><div>
+<p class="m-cap">waiting</p>
+<div class="m-sheet"><section class="settings-sec"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<div class="settings-row settings-form"><span class="settings-label">Connect an app</span><div class="set-form">
+<p class="ca-wait">In the other app, choose Connect to Gnomon.</p>
+<div><div class="ca-wait-r" style="--left:85%"></div><p class="sf-note" style="margin-top:4px"><span class="ca-time">1:42</span> left · the code to compare shows here</p></div>
+<div class="ca-set two"><span>Include names</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span><p class="sf-note">Project, session and branch names. They can reveal client work; you can turn them off now or later.</p></div>
+<div class="ca-set two"><span>Let it ask Gnomon to show a session</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span></div>
+<div class="sf-keys"><button class="key quiet">Cancel</button></div></div></div></section></div>
+<p class="m-cap">timed out · cancelled · declined · too many tries</p>
+<div class="m-sheet"><section class="settings-sec">
+<div class="settings-row settings-form"><span class="settings-label"></span><button class="key pri" style="justify-self:start">Connect an app</button><p class="sf-result"><strong>No app connected</strong> in 2 minutes. Nothing changed.</p></div>
+<div class="settings-row settings-form"><span class="settings-label"></span><button class="key pri" style="justify-self:start">Connect an app</button><p class="sf-result"><strong>Cancelled.</strong> Nothing changed.</p></div>
+<div class="settings-row settings-form"><span class="settings-label"></span><button class="key pri" style="justify-self:start">Connect an app</button><p class="sf-result"><strong>Not connected.</strong> The app was told no.</p></div>
+<div class="settings-row settings-form"><span class="settings-label"></span><button class="key pri" style="justify-self:start">Connect an app</button><p class="ca-warn" style="grid-column:2">◆ Stopped after 5 tries. If that wasn’t you, another program may be trying to connect. Nothing was connected.</p></div>
+</section></div>
+<p class="m-cap">connected (its row opens by itself below this line) · in a browser tab</p>
+<div class="m-sheet"><section class="settings-sec">
+<div class="settings-row settings-form"><span class="settings-label"></span><p class="sf-result"><strong>Connected.</strong> This is what com.example.tideboard sees now. You can hide any of it.</p></div>
+<div class="settings-row settings-form"><span class="settings-label"></span><p class="settings-how meta">Here you can turn things off and disconnect apps. To connect one or allow more, use the Gnomon app’s own window.</p></div>
+</section></div>
+</div></div></section>
+
+<section class="m-b" id="C"><h2 class="title">C. The card</h2><p>The title is the question, the code is the only large thing, and the safe key sits where Allow sits on every other card. Neither key is filled.</p>
+<div class="m-row"><div>
+<p class="m-cap">in Settings, where the wait was (520 wide at most)</p>
+<div class="m-sheet"><section class="settings-sec"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<div style="max-width:520px;margin:8px 0 12px">
+<section class="card ca-pair" role="group"><header class="card-head k"><span class="fam">⊙ gnomon</span> · <span class="card-kind">connect an app</span> <span class="chip">hand only</span></header>
+<p class="card-title wraps">Does the other app show this code?</p>
+<div class="ca-code"><div class="ca-code-n"><span>4</span><span>8</span><span>1</span><i></i><span>9</span><span>0</span><span>2</span></div><div class="ca-code-r"></div></div>
+<p class="ca-tell">If not, press Not now.</p>
+<dl class="ca-facts"><dt>app</dt><dd class="ca-id">com.example.<b>tideboard</b></dd><dt>signed by</dt><dd>team EX4MPLE123</dd><dt>can see</dt><dd>which sessions are running and their state, with project, session and branch names</dd><dt>can ask</dt><dd>Gnomon to show a session</dd><dt>can’t</dt><dd>read messages, send text or approve anything</dd><dt>lasts</dt><dd>until you disconnect it</dd></dl>
+<div class="card-keys"><button class="key key-words">Not now</button><button class="key key-words">The codes match · password</button></div>
+<div class="lt-presence"><span class="ca-time">1:12</span> left · your Mac then asks for your password and names this app</div>
+<small class="meta content-hash">contentHash 5c1e07ab44d2f9e0…</small></section></div></section></div>
+<p class="m-cap">its keys while the Mac asks for the password · after the password was cancelled</p>
+<div class="m-sheet" style="padding:12px 14px"><section class="card ca-pair" style="max-width:520px"><div class="card-keys" style="margin:0"><button class="key key-words">Not now</button><button class="key key-words" aria-disabled="true" aria-busy="true">Waiting for your password…</button></div></section>
+<section class="card ca-pair" style="max-width:520px;margin-top:12px"><div class="card-keys" style="margin:0"><button class="key key-words">Not now</button><button class="key key-words">The codes match · password</button></div><p class="sf-result"><strong>Not connected yet.</strong> The password wasn’t entered.</p></section></div></div>
+<div><p class="m-cap">in the stack (308 wide) · development build · same team · names off · expires</p>
+<div class="m-stack"><section class="card ca-pair" role="group"><header class="card-head k"><span class="fam">⊙ gnomon</span> · <span class="card-kind">connect an app</span> <span class="chip">hand only</span></header>
+<p class="card-title wraps">Does the other app show this code?</p>
+<div class="ca-code"><div class="ca-code-n"><span>0</span><span>7</span><span>3</span><i></i><span>6</span><span>1</span><span>8</span></div><div class="ca-code-r"></div></div>
+<p class="ca-tell">If not, press Not now.</p>
+<p class="ca-warn" style="margin:0 0 8px">◆ Development build: other programs on this Mac can control it.</p>
+<dl class="ca-facts"><dt>app</dt><dd class="ca-id">org.example.very-long-publisher-name.internal-tools.desktop.<b>session-overview-for-large-displays</b></dd><dt>signed by</dt><dd>team EX4MPLE123, the same team as Gnomon</dd><dt>can see</dt><dd>which sessions are running and their state, without names</dd><dt>can’t</dt><dd>read messages, send text or approve anything</dd><dt>lasts</dt><dd>until Jan 24 14:06</dd></dl>
+<div class="card-keys"><button class="key key-words">Not now</button><button class="key key-words">The codes match · password</button></div>
+<div class="lt-presence"><span class="ca-time">0:38</span> left · your Mac then asks for your password and names this app</div>
+<small class="meta content-hash">contentHash 91be20c7d3a8f514…</small></section></div></div></div></section>
+
+<section class="m-b" id="D"><h2 class="title">D. Connected apps</h2><p>Ruled rows. The mark says connected (filled) or not (hollow); the words say it too.</p>
+<div class="m-row"><div>
+<p class="m-cap">connected · not running, with a refused program · disconnected but not saved · just disconnected</p>
+<div class="m-sheet"><section class="settings-sec"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<div class="ca-app"><span class="ca-app-m">●</span><h4 class="ca-app-n ca-id">com.example.<b>tideboard</b></h4><span class="ca-app-k"><button class="key quiet">What it sees ▸</button><button class="key quiet">Disconnect</button></span><p class="meta">connected now · team EX4MPLE123</p></div>
+<div class="ca-app"><span class="ca-app-m">○</span><h4 class="ca-app-n ca-id">org.example.very-long-publisher-name.internal-tools.<b>session-overview-for-large-displays</b></h4><span class="ca-app-k"><button class="key quiet">What it sees ▸</button><button class="key quiet">Disconnect</button></span><p class="meta">last seen Dec 24 18:20 · team EX4MPLE123 · development build</p><p class="ca-warn">◆ Another program tried to use this app’s connection at 13:52. Gnomon refused it. If you didn’t expect that, disconnect this app and connect it again.</p></div>
+<div class="ca-app"><span class="ca-app-m">○</span><h4 class="ca-app-n ca-id">com.example.<b>harborlight</b></h4><span class="ca-app-k"></span><p class="meta"><b style="color:var(--ink);font-weight:600">Disconnected, not saved yet.</b> It can’t connect now. Gnomon keeps trying to save this; if Gnomon restarts first, check this list again.</p></div>
+<div class="ca-app"><span class="ca-app-m"></span><p class="sf-result" style="grid-column:2/-1;margin:0"><strong>Disconnected</strong> com.example.lanternroom. Connecting it again takes your password.</p></div>
+<div class="ca-app" style="grid-template-columns:auto"><button class="key" style="justify-self:start">Connect another app</button></div>
+<div class="ca-set"><span>Apps may connect</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span><span class="meta">Off cuts every app at once and keeps them listed</span></div>
+<div class="ca-set"><span>New projects</span><span class="seg"><button class="key quiet seg-key current">Shown</button><button class="key quiet seg-key">Hidden</button></span><span class="meta">whether a new project appears by itself</span></div>
+<div style="margin-top:6px"><button class="key quiet">Limits and timing ▸</button></div>
+</section></div></div></div></section>
+
+<section class="m-b" id="E"><h2 class="title">E. What an app can see</h2><p>The list is the control: hide a project where you see it. Ink is what the app gets; grey is only for you.</p>
+<div class="m-row"><div>
+<p class="m-cap">open under its row</p>
+<div class="m-sheet"><section class="settings-sec"><h3 class="title settings-h">Connected apps <span class="sec-owner">· kernel-owned</span></h3>
+<div class="ca-app"><span class="ca-app-m">●</span><h4 class="ca-app-n ca-id">com.example.<b>tideboard</b></h4><span class="ca-app-k"><button class="key quiet">What it sees ▾</button><button class="key quiet">Disconnect</button></span><p class="meta">connected now · team EX4MPLE123</p>
+<div class="ca-open">
+<h5 class="ca-h">It sees 5 sessions now</h5><p class="meta">Ink is what the app gets. Grey is only for you. Hiding a project hides it from every app.</p>
+<div class="ca-proj"><span>storefront</span><span class="sf-keys"><button class="key quiet">Hide names</button><button class="key quiet">Hide</button></span></div>
+<div class="ca-ses"><span>●</span><span>working</span><span>Checkout rounding · claude · fix/rounding</span><span>3m</span></div>
+<div class="ca-ses"><span>◆</span><span>waiting</span><span>Tax tables for the spring price list, second attempt with the corrected regional rates and the older rounding rule · claude · main</span><span>12m</span></div>
+<div class="ca-ses"><span>○</span><span>idle</span><span>claude · main <span class="ca-mine">· no name of its own, so none is sent</span></span><span>1h</span></div>
+<div class="ca-proj"><span class="ca-mine">harbor-notes · names not sent</span><span class="sf-keys"><button class="key quiet">Send names</button><button class="key quiet">Hide</button></span></div>
+<div class="ca-ses"><span>●</span><span>working</span><span>local <span class="ca-mine">· Tide chart import · main</span></span><span>1m</span></div>
+<div class="ca-ses"><span>–</span><span>ended</span><span>claude <span class="ca-mine">· Index cleanup · main</span></span><span>22m</span></div>
+<div class="ca-proj"><span class="ca-mine">Not sent: ledger-tools</span><span class="sf-keys"><button class="key quiet">Show</button></span></div>
+<h5 class="ca-h">What you let it have</h5>
+<div class="ca-set"><span>Names</span><span class="seg"><button class="key quiet seg-key current">Project</button><button class="key quiet seg-key current">Session</button><button class="key quiet seg-key current">Branch</button></span></div>
+<div class="ca-set"><span>May ask to show a session</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span></div>
+<div class="ca-set"><span>May connect</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span><span class="meta">Off pauses it without disconnecting</span></div>
+<div style="margin-top:6px"><button class="key quiet">Limits for this app ▸</button></div>
+</div></div></section></div>
+<p class="m-cap">nothing to show · connected without names</p>
+<div class="m-sheet"><div class="ca-open" style="margin:10px 0"><h5 class="ca-h">Nothing to show it now</h5><p class="meta">Sessions appear here as you start them.</p>
+<h5 class="ca-h">What you let it have</h5>
+<div class="ca-set"><span>Names</span><span class="seg"><button class="key quiet seg-key" aria-disabled="true">Project</button><button class="key quiet seg-key" aria-disabled="true">Session</button><button class="key quiet seg-key" aria-disabled="true">Branch</button></span></div>
+<div class="ca-set"><span></span><span class="meta" style="grid-column:2/-1">You connected it without names. To send them, connect it again; its settings stay.</span><span class="ca-ask" style="padding-top:4px"><button class="key">Connect again · password</button></span></div></div></div>
+</div></div></section>
+
+<section class="m-b" id="L"><h2 class="title">Limits and timing</h2><p>22 settings as four lines that read their own values. One opens at a time.</p>
+<div class="m-row"><div>
+<p class="m-cap">one group open · a warned value asking · a warned value in force</p>
+<div class="m-sheet" style="padding-bottom:14px"><div style="margin:10px 0 6px"><button class="key quiet">Limits and timing ▾</button></div>
+<p class="settings-intro">For every app, unless you set one app or one project tighter.</p>
+<details class="ca-grp"><summary>What is sent <span class="meta">all names · ended for 60 min · up to 256 sessions</span></summary></details>
+<details class="ca-grp" open><summary>Showing a session <span class="meta">small window · 120 a minute · <span class="ca-past">◆ 1 past the usual range</span></span></summary><div>
+<div class="ca-set"><span>Apps may ask to show one</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span></div>
+<div class="ca-set"><span>It opens in</span><span class="seg"><button class="key quiet seg-key current">Small window</button><button class="key quiet seg-key">Main window</button></span></div>
+<div class="ca-set"><span>It may take the keyboard</span><span class="seg"><button class="key quiet seg-key current">Off</button><button class="key quiet seg-key" aria-expanded="true">On</button></span>
+<div class="ca-ask" role="group"><p><span class="mk">◆</span> What you’re typing in another app could land in Gnomon when a session is shown.</p><div class="sf-keys"><button class="key">Turn it on anyway</button><button class="key quiet">Keep it off</button></div></div></div>
+<div class="ca-set"><span>Approve in that window</span><span class="seg"><button class="key quiet seg-key current">Off</button><button class="key quiet seg-key">On</button></span></div>
+<div class="ca-set"><span>Presses count after</span><span><input class="field" value="500" aria-label="Presses count after, milliseconds"> <span class="ca-unit">ms</span></span><span class="meta">500 to 3 000</span></div>
+<div class="ca-set"><span>Requests a minute, each app</span><span><input class="field" value="120" aria-label="Requests a minute"></span><span class="meta" style="color:var(--warn-ink)">◆ past the usual 1 to 30 · <button class="key quiet in-text" style="all:unset;cursor:pointer;color:var(--ink);text-decoration:underline;text-underline-offset:3px">back to 6</button></span></div>
+</div></details>
+<details class="ca-grp"><summary>Connecting <span class="meta">2 min to connect · 5 tries · up to 8 apps</span></summary></details>
+<details class="ca-grp" style="border-bottom:1px solid var(--rule)"><summary>What is recorded <span class="meta">each show · daily connections</span></summary></details>
+</div></div></div></section>
+
+<section class="m-b" id="F"><h2 class="title">F. The small session window</h2><p>480 by 600. Held: you can read, one strip takes the first press, and Open in Gnomon already works. After the press the keys get their edges and nothing moves: the strip keeps its place and its height.</p>
+<div class="m-row m-win">
+<div><p class="m-cap">before the first press</p><div class="ca-win held"><div class="m-title"><i></i><i></i><i></i> Gnomon</div>
+<div class="pane-head chead"><span class="chead-l"><span id="transcript-title" class="title">Checkout rounding</span></span><span class="head-right"><button class="key quiet" aria-disabled="true">Stop</button></span></div>
+<div class="m-say"><div class="trow role-user"><div class="who">you 14:02</div><div class="body">Run the billing tests and fix what fails.</div></div><div class="trow role-assistant"><div class="who">claude 14:03</div><div class="body">Two rounding tests fail. I’ll run the suite again after the change.</div></div></div>
+<div class="pinned"><section class="card kind-permission pe-h1"><header class="card-head k"><span class="card-project">■ storefront</span> · <span class="card-kind">permission</span> · <span>by claude</span></header><p class="card-title composed">Allow Bash npm test</p><div class="card-keys"><button class="key key-words">Open in Gnomon</button><button class="key" aria-disabled="true">Deny</button></div><div class="lt-presence">Approve it in Gnomon’s own window: another app opened this one.</div></section></div>
+<div style="height:10px;flex:none"></div>
+<button class="ca-hold" type="button">Click to use this window<span class="meta">com.example.tideboard opened it at 14:06</span></button>
+<form class="composer"><div class="composer-main"><textarea class="field" rows="1" placeholder="Reply…" readonly></textarea></div><div class="composer-foot"><span></span><button class="key pri" type="button" aria-disabled="true">send</button></div></form></div></div>
+<div><p class="m-cap">after it</p><div class="ca-win"><div class="m-title"><i></i><i></i><i></i> Gnomon</div>
+<div class="pane-head chead"><span class="chead-l"><span id="transcript-title" class="title">Checkout rounding</span></span><span class="head-right"><button class="key quiet">Stop</button></span></div>
+<div class="m-say"><div class="trow role-user"><div class="who">you 14:02</div><div class="body">Run the billing tests and fix what fails.</div></div><div class="trow role-assistant"><div class="who">claude 14:03</div><div class="body">Two rounding tests fail. I’ll run the suite again after the change.</div></div></div>
+<div class="pinned"><section class="card kind-permission pe-h1"><header class="card-head k"><span class="card-project">■ storefront</span> · <span class="card-kind">permission</span> · <span>by claude</span></header><p class="card-title composed">Allow Bash npm test</p><div class="card-keys"><button class="key key-words">Open in Gnomon</button><button class="key">Deny</button></div><div class="lt-presence">Approve it in Gnomon’s own window: another app opened this one.</div></section></div>
+<div style="height:10px;flex:none"></div>
+<div class="ca-hold used">You can use this window now<span class="meta">com.example.tideboard opened it at 14:06</span></div>
+<form class="composer"><div class="composer-main"><textarea class="field" rows="1" placeholder="Reply…"></textarea></div><div class="composer-foot"><span></span><button class="key pri" type="button">send</button></div></form></div></div>
+</div></section>
+
+<section class="m-b" id="G"><h2 class="title">G. In a project’s settings</h2><p>Settings › Permissions already holds the focused folder’s own setting (its run mode). The two switches go straight under it.</p>
+<div class="m-row"><div><div class="m-sheet"><section class="settings-sec"><h3 class="title settings-h">Permissions</h3>
+<div class="settings-row"><span class="settings-label">Run mode · this folder (storefront)</span><span class="seg"><button class="key quiet seg-key">manual</button><button class="key quiet seg-key current">ask</button><button class="key quiet seg-key">auto-edits</button></span><p class="meta settings-note">new sessions in this folder start in it</p></div>
+<div class="settings-row"><span class="settings-label">Shown in connected apps</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span></div>
+<div class="settings-row"><span class="settings-label">Include names</span><span class="seg"><button class="key quiet seg-key current">On</button><button class="key quiet seg-key">Off</button></span><p class="meta settings-note">Project, session and branch names, for every connected app</p></div>
+</section></div></div></div></section>
+
+<script>
+const set = (t) => { document.documentElement.dataset.theme = t; for (const b of document.querySelectorAll('[data-t]')) b.classList.toggle('current', b.dataset.t === t); };
+for (const b of document.querySelectorAll('[data-t]')) b.addEventListener('click', () => set(b.dataset.t));
+// #night, #day, or #night,C to show one section
+set(location.hash.includes('night') ? 'night' : 'day');
+const only = location.hash.split(',')[1];
+if (only) for (const b of document.querySelectorAll('.m-b')) b.hidden = b.id !== only;
+</script>
+</body>
+</html>
