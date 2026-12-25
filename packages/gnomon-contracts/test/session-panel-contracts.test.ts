@@ -27,7 +27,7 @@ describe('8.2:session-panel: the reservations', () => {
 
 describe('8.2:session-panel: folded into the one 8.2.3 clientApiId move', () => {
   it('pins: clientApiId is sha256:61119c09…; kitId did not move; the ids file agrees', () => {
-    expect(CLIENT_API_ID).toBe('sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d');
+    expect(CLIENT_API_ID).toBe('sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1');
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'client-api.ids.json'), 'utf8'))).toEqual({ kitId: KIT_ID, clientApiId: CLIENT_API_ID });
   });

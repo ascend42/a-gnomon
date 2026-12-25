@@ -52,8 +52,6 @@ export const APP_RESERVED_GATES = ['^bridge-paired'] as const;
 export const APP_NAMES = ['branch', 'project', 'title'] as const;
 /** The grant's two scope lists, exactly (design §1.3). */
 export const APP_GRANT_SCOPES = [['view'], ['show', 'view']] as const;
-export const APP_SCOPE_VIEW = 'view' as const;
-export const APP_SCOPE_SHOW = 'show' as const;
 
 /** The three kinds of settings scope (section 1.3 `app.settings.scope`). */
 export const APP_SCOPE_KINDS = ['all', 'app', 'repo'] as const;
@@ -92,12 +90,6 @@ export const APP_FRAME = Object.freeze({
   /** reconnect at this many bytes (64 GiB) */
   maxBytes: 64 * 2 ** 30,
 });
-export const APP_CERT = Object.freeze({
-  /** a certificate lasts 24 hours (H/KernelCert.swift:23); renew when this much remains */
-  renewWhenLeftMs: 6 * 60 * 60 * 1000,
-  /** at most one renewal try in this window */
-  tryEveryMs: 30 * 60 * 1000,
-});
 
 /* ── the settings table (section 3) ───────────────────────────────────────────────────────────────────────────── */
 
@@ -124,7 +116,7 @@ export type AppSettingRow =
       scopes: readonly AppScopeKind[];
       default: number;
       /** the unit the values count in (documentation; the values are plain integers) */
-      unit: 'ms' | 's' | 'min' | 'hours' | 'count' | 'minutes-of-day';
+      unit: 'ms' | 's' | 'min' | 'count';
       narrower: 'low' | 'high';
       normalMin: number;
       normalMax: number;
@@ -274,6 +266,8 @@ export const APP_PROTOCOL_REASONS = ['no-shared-protocol', 'identity-changed', '
 /** The closed error codes of the protocol (section 2.9); each carries `reason` and `next`. */
 export const APP_ERROR_CODES = ['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED', 'UNAVAILABLE'] as const;
 export const APP_ERROR_NEXT = ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const;
+/** status.apps.available's why, when the link cannot be offered (section 1.3). */
+export const APP_STATUS_WHYS = ['helper-too-old', 'no-root', 'no-certificate', 'platform'] as const;
 /** The `bye` and `pair.ended` closed values (sections 2.6, 2.9). */
 export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired'] as const;
 export const APP_PAIR_ENDED_WHYS = ['declined', 'cancelled', 'expired', 'failed'] as const;
@@ -300,23 +294,32 @@ export const APP_KEY_INFO = Object.freeze({
 });
 
 export const APP_MESSAGES = Object.freeze({
-  hello: { from: 'app', fields: ['protocols', 'mode', 'commit'] },
-  result: { from: 'gnomon', fields: ['protocol', 'serverEphemeral', 'serverKeyId', 'server', 'serverSig'] },
-  authStep: { from: 'app', fields: ['clientEphemeral', 'sig', 'appId'] },
-  pairStep: { from: 'app', fields: ['clientEphemeral', 'sig', 'publicKey'] },
+  // before step 4 (the handshake's result) every message is plain JSON, one line each
+  hello: { from: 'app', encrypted: false, fields: ['protocols', 'mode', 'commit'] },
+  result: { from: 'gnomon', encrypted: false, fields: ['protocol', 'serverEphemeral', 'serverKeyId', 'server', 'serverSig'] },
+  authStep: { from: 'app', encrypted: false, fields: ['clientEphemeral', 'sig', 'appId'] },
+  pairStep: { from: 'app', encrypted: false, fields: ['clientEphemeral', 'sig', 'publicKey'] },
+  // from step 4 on, every message is an encrypted frame (section 2.3)
   authed: { from: 'gnomon', encrypted: true, fields: ['appId', 'scopes', 'names', 'limits', 'gnomonVersion'] },
   waiting: { from: 'gnomon', encrypted: true, fields: ['state'] },
   paired: { from: 'gnomon', encrypted: true, fields: ['appId'] },
   pairEnded: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_PAIR_ENDED_WHYS },
   bye: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_BYE_WHYS },
-  notPaired: { from: 'gnomon', fields: [] as const },
-  view: { from: 'app', fields: [] as const },
+  // the app acts only on an encrypted not-paired: it forgets its id on that one, never on a plain one
+  notPaired: { from: 'gnomon', encrypted: true, fields: [] as const },
+  view: { from: 'app', encrypted: true, fields: [] as const },
   viewSnapshot: { from: 'gnomon', encrypted: true, fields: ['rev', 'at', 'truncated', 'sessions'] },
   viewChanged: { from: 'gnomon', encrypted: true, fields: ['base', 'rev', 'truncated', 'set', 'gone'] },
   viewReset: { from: 'gnomon', encrypted: true, fields: [] as const },
   show: { from: 'app', encrypted: true, fields: ['alias'] },
   showed: { from: 'gnomon', encrypted: true, fields: ['shown'] },
-  error: { from: 'gnomon', fields: ['code', 'reason', 'next'] },
+  // errors are plain before step 4 (they prove nothing and change no stored state) and encrypted after it
+  error: {
+    from: 'gnomon',
+    encrypted: 'from step 4 on; plain before',
+    fields: ['code', 'reason', 'next'],
+    optionalFields: { retryAfterMs: 'rate-limited', protocols: 'no-shared-protocol' },
+  },
 });
 
 /** The app's view of one session (section 2.7). Titles, labels and branches are untrusted text. */
@@ -337,6 +340,28 @@ export const APP_VIEW_KEYS = Object.freeze({
 
 /** The limits an `auth` result carries (section 2.2 step 4). */
 export const APP_AUTH_LIMIT_KEYS = Object.freeze(['batchMs', 'showPerMinute', 'maxSessions'] as const);
+
+/**
+ * The `server` field of the handshake's result (section 2.2), closed. The certificate form is the kernel's own
+ * kernel.cert reply, recorded as kernel-custody.ts records it: `cert` is base64 of the signed bytes (the domain, then the
+ * canonical JSON of the cert row), `sig` is base64 DER ECDSA P-256 with SHA-256 over those bytes, made by the cert key,
+ * and `certKey` is base64 X9.63 (65 bytes, 0x04 first). The development form (no certificate) gives the kernel's Ed25519
+ * public key PEM, the text serverKeyId hashes. The app checks serverSig with the key the cert row names (`pub`), or with
+ * the development key.
+ */
+export const APP_SERVER_SHAPES = Object.freeze({
+  certificate: { keys: ['cert', 'sig', 'certKey'] as const, cert: 'base64 of the signed bytes', sig: 'base64 DER ECDSA P-256 SHA-256', certKey: 'base64 X9.63 65 bytes' },
+  development: { keys: ['publicKey'] as const, publicKey: 'the Ed25519 public key PEM, trailing newlines removed' },
+  certRow: {
+    domain: 'gnomon:kernel-cert:v1\n',
+    schemaVersion: 'gnomon-kernel-cert:v1',
+    keys: ['boot', 'callerCdhash', 'expiresAt', 'issuedAt', 'kernelKeyId', 'logId', 'pid', 'pidVersion', 'pub', 'schemaVersion', 'startedAt'] as const,
+    canonical: 'canonical JSON, keys sorted, no whitespace',
+  },
+  serverKeyIdText: 'the Ed25519 public key PEM with trailing newlines removed, UTF-8 (the kernel ed25519KeyId text)',
+  certPin: 'cert:sha256: and the hex SHA-256 of the 65 raw certKey bytes',
+  kernelPin: 'kernel: and the serverKeyId, without a certificate',
+});
 
 /** The app's check of Gnomon (R5): the key id's prefix and the pin's prefix. */
 export const APP_SERVER_KEY_ID_PREFIX = 'gkey:v1:' as const;
@@ -410,9 +435,12 @@ export function appCertPin(certKeyRaw: Uint8Array): string {
 export function appKernelPin(serverKeyId: string): string {
   return `${APP_KERNEL_PIN_PREFIX}${serverKeyId}`;
 }
-/** `serverKeyId` (R5): `gkey:v1:` and the hex SHA-256 of the key's text. */
-export function appServerKeyId(keyText: string): string {
-  return `${APP_SERVER_KEY_ID_PREFIX}${hex(sha256(utf8(keyText)))}`;
+/**
+ * `serverKeyId` (R5): `gkey:v1:` and the hex SHA-256 of the kernel's Ed25519 public key PEM with its trailing newlines
+ * removed, UTF-8. The same text the kernel hashes in ed25519KeyId (log/signer.ts), so the two ids agree (tested there).
+ */
+export function appServerKeyId(publicKeyPem: string): string {
+  return `${APP_SERVER_KEY_ID_PREFIX}${hex(sha256(utf8(publicKeyPem.replace(/\n+$/, ''))))}`;
 }
 
 /** `S`, the preimage Gnomon's `serverSig` signs (section 2.2): the fixed domain, then eight lines. */
@@ -427,11 +455,6 @@ export function appServerPreimage(p: { protocol: string; offered: readonly strin
 export function appClientPreimage(mode: AppMode, serverPreimage: string, clientEphemeral: string, subject: string): string {
   const domain = mode === 'pair' ? APP_DOMAINS.pair : APP_DOMAINS.auth;
   return [domain, hex(sha256(serverPreimage)), clientEphemeral, subject].join('\n');
-}
-
-/** The salt of the channel's HKDF: SHA-256 of `A`'s bytes (section 2.3). */
-export function appSalt(clientPreimage: string): Uint8Array {
-  return sha256(clientPreimage);
 }
 
 /**
@@ -568,6 +591,22 @@ export function checkAppSettingValues(c: Checker, p: string, scope: AppScopeKind
   }
 }
 
+/**
+ * A request's `set` (request.app.settings only): each key the scope may store, with a value in its range or null. A null
+ * puts the setting back to unset, so it falls back to global (the app.settings row never carries a null: an omitted key
+ * is unset). An empty set is refused.
+ */
+function checkAppSetValues(c: Checker, p: string, scope: AppScopeKind, set: unknown): void {
+  if (!c.obj(p, set)) return;
+  if (Object.keys(set).length === 0) c.fail(p, 'is not empty (a request changes at least one setting)');
+  c.closed(p, set, appSettingKeysFor(scope));
+  for (const k of Object.keys(set)) {
+    const row = appSettingRow(k);
+    if (!row) continue;
+    if (set[k] !== null && !appSettingAllowed(row, set[k])) c.fail(`${p}.${k}`, `is null (unset) or a value of ${k} in its normal or warned range`);
+  }
+}
+
 /** The app's checks of one row or ask. Returns false for a kind that is not an app row. */
 export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, unknown>): boolean {
   switch (kind) {
@@ -628,7 +667,7 @@ export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, 
     case 'request.app.settings':
       if ('scope' in v) checkAppScope(c, 'scope', v.scope);
       if ('base' in v) c.int('base', v.base, 0);
-      if ('set' in v && isScopeKind(v.scope)) checkAppSettingValues(c, 'set', v.scope.kind, v.set);
+      if ('set' in v && isScopeKind(v.scope)) checkAppSetValues(c, 'set', v.scope.kind, v.set);
       return true;
     case 'request.app.window':
       if ('op' in v) c.closedEnum('op', v.op, APP_WINDOW_OPS);
@@ -687,6 +726,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     kdf: 'HKDF-SHA256',
     aead: 'AES-256-GCM',
     pinForms: [APP_SERVER_PIN_PREFIX, APP_KERNEL_PIN_PREFIX],
+    server: APP_SERVER_SHAPES,
     serverKeyIdPrefix: APP_SERVER_KEY_ID_PREFIX,
     pairingCodeDigits: 6,
     pairingCodeBytes: 8,
@@ -703,7 +743,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     cdhash: APP_CDHASH_PATTERN.source,
   },
   session: { fields: APP_SESSION_FIELDS, viewKeys: APP_VIEW_KEYS, authLimitKeys: APP_AUTH_LIMIT_KEYS },
-  errors: { codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
+  errors: { encryption: { beforeStep4: 'plain: a line the app may show; it never changes stored state because of one', fromStep4: 'encrypted' }, optionalFields: APP_MESSAGES.error.optionalFields, codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
   vectors: {
     commit: { preimage: APP_VECTOR_PREIMAGE_HELLO, commit: appCommit('auth', VECTOR_EPHEMERAL, VECTOR_APP_ID) },
     server: { preimage: APP_VECTOR_SERVER_PRE },
@@ -720,7 +760,15 @@ export const APP_API_ID: string = `sha256:${hex(sha256(canonicalJson(APP_PROTOCO
 export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
   protocol: APP_PROTOCOL,
   feature: APP_HELLO_FEATURE,
-  status: { field: 'status.apps', humanOnly: true },
+  status: {
+    field: 'status.apps',
+    humanOnly: true,
+    // available is true, or {available: false, why}
+    available: { value: true, unavailable: { available: false, whys: [...APP_STATUS_WHYS] } },
+    pairing: { nullWhenClosed: true, keys: ['until', 'triesLeft', 'cardId'], optional: ['cardId'] },
+    apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
+    settings: { keys: ['scope', 'rev'], every: 'every stored scope, with its rev' },
+  },
   card: 'app-pair',
   rows: [...APP_ROW_KINDS],
   requests: [...APP_REQUEST_KINDS],
@@ -753,8 +801,3 @@ function deepFreezeLocal<T>(v: T): T {
   return v;
 }
 
-/** Retired names of 8.4:app-link (section 1.5): none is served or written, and the names are no longer reserved. */
-export const APP_RETIRED_NAMES = Object.freeze({
-  kinds: ['room.post', 'room.read', 'request.room.post'] as const,
-  tools: ['gnomon_room_post', 'gnomon_room_read'] as const,
-});

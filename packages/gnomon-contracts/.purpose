@@ -161,8 +161,8 @@ components:
     app-link-contract: >-
       8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
       sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
-      sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d; kitId and modAbiId
-      unchanged; the protocol's APP_API_ID sha256:6979f16683d4846bd2068dc8a344d1535b0bd235cb438b43f7b2a10f042dfee8
+      sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1; kitId and modAbiId
+      unchanged; the protocol's APP_API_ID sha256:7445cb87576d3a0b6af8dde0f861bb18aa4f6178caeefe3e6d1418a6f4c2aa70
       is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
       asks (app.ts; event.ts TABLE spreads), card kind app-pair (hand-only), principal kind app, id
       prefix app:, the app column of every verb (false), refusal reasons app-not-client and the five

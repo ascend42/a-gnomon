@@ -19,6 +19,8 @@ import {
   APP_REFUSAL_CODES,
   APP_SETTINGS,
   APP_SETTING_KEYS,
+  APP_CLIENT_DESCRIPTOR,
+  appServerKeyId,
   appBase64,
   appClientPreimage,
   appCommit,
@@ -115,8 +117,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:85c851c5…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d');
+  it('pins: clientApiId moved to sha256:2cfb1acb…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -124,8 +126,8 @@ describe('8.4:app-link: the pins and the one move', () => {
     expect(RESERVED_HELLO_FEATURES).toContain('apps');
     expect(STATUS_RESERVED_FIELDS).toHaveProperty('apps');
   });
-  it('pins: the protocol id is sha256:6979f166…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
-    expect(APP_API_ID).toBe('sha256:6979f16683d4846bd2068dc8a344d1535b0bd235cb438b43f7b2a10f042dfee8');
+  it('pins: the protocol id is sha256:7445cb87…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
+    expect(APP_API_ID).toBe('sha256:7445cb87576d3a0b6af8dde0f861bb18aa4f6178caeefe3e6d1418a6f4c2aa70');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'app-api.ids.json'), 'utf8'))).toEqual({ appApiId: APP_API_ID });
     expect(APP_PROTOCOL).toBe('gnomon-app:v1');
     expect(CLIENT_API_DESCRIPTOR.apps).toEqual(APP_CLIENT_DESCRIPTOR);
@@ -426,5 +428,68 @@ describe('8.4:app-link: the protocol is closed, and the client descriptor has wh
   it('an app id other than the one paired validates the same way', () => {
     expect(isId('app', OTHER_APP)).toBe(true);
     expect(validateKindPayload('request.app.revoke', { appId: OTHER_APP })).toEqual([]);
+  });
+});
+
+describe('8.4:app-link: a setting is clearable by a request, never stored as null', () => {
+  it('request.app.settings: null clears a key the scope may store, and a value stays in range', () => {
+    ok('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { pace: null, names: null, connect: 'off' } });
+    ok('request.app.settings', { scope: { kind: 'repo', repoKey: `sha256:${'b'.repeat(64)}` }, base: 1, set: { endedKeep: null } });
+    bad('request.app.settings', { scope: { kind: 'all' }, base: 1, set: { pace: null, showWait: 'x' } });
+    bad('request.app.settings', { scope: { kind: 'app', teamId: TEAM, identifier: 'x' }, base: 1, set: { keepRunning: null } }); // global only
+    bad('request.app.settings', { scope: { kind: 'all' }, base: 1, set: {} }); // an empty set is refused
+  });
+  it('app.settings (the whole object) never carries a null: an omitted key is unset', () => {
+    bad('app.settings', withField('app.settings', { values: { connect: null } }));
+    bad('app.settings', withField('app.settings', { values: { names: null } }));
+    ok('app.settings', withField('app.settings', { values: {} }));
+  });
+});
+
+describe('8.4:app-link: the server shapes and the key id text', () => {
+  it('the certificate form and the development form are closed, with their encodings in the descriptor', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.server.certificate.keys).toEqual(['cert', 'sig', 'certKey']);
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.server.development.keys).toEqual(['publicKey']);
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.server.certRow.domain).toBe('gnomon:kernel-cert:v1\n');
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.server.certRow.schemaVersion).toBe('gnomon-kernel-cert:v1');
+    expect([...APP_PROTOCOL_DESCRIPTOR.handshake.server.certRow.keys]).toEqual([...APP_PROTOCOL_DESCRIPTOR.handshake.server.certRow.keys].slice().sort());
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.server.certificate).toBeDefined();
+  });
+  it('appServerKeyId hashes the PEM with its trailing newlines removed', () => {
+    const pem = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAA=\n-----END PUBLIC KEY-----';
+    expect(appServerKeyId(pem)).toBe(appServerKeyId(`${pem}\n\n`));
+    expect(appServerKeyId(pem)).toMatch(KEY_ID_PATTERN);
+  });
+});
+
+describe('8.4:app-link: which messages are encrypted, and the error fields', () => {
+  it('view and not-paired are encrypted; the handshake steps before step 4 are plain', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.view.encrypted).toBe(true);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.notPaired.encrypted).toBe(true);
+    for (const m of ['hello', 'result', 'authStep', 'pairStep'] as const) expect(APP_PROTOCOL_DESCRIPTOR.messages[m].encrypted, m).toBe(false);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.authed.encrypted).toBe(true);
+  });
+  it('error: retryAfterMs for rate-limited, protocols for no-shared-protocol, plain before step 4 and encrypted after', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.error.optionalFields).toEqual({ retryAfterMs: 'rate-limited', protocols: 'no-shared-protocol' });
+    expect(APP_PROTOCOL_DESCRIPTOR.errors.encryption).toMatchObject({ fromStep4: 'encrypted' });
+    expect(APP_PROTOCOL_DESCRIPTOR.errors.encryption.beforeStep4).toMatch(/^plain/);
+    expect(APP_PROTOCOL_DESCRIPTOR.errors.optionalFields).toEqual(APP_PROTOCOL_DESCRIPTOR.messages.error.optionalFields);
+  });
+});
+
+describe('8.4:app-link: status.apps is published as design section 1.3 lists it', () => {
+  it('the available whys, the pairing and apps[] keys with their optional ones, and settings', () => {
+    const st = APP_CLIENT_DESCRIPTOR.status;
+    expect(st.field).toBe('status.apps');
+    expect(st.humanOnly).toBe(true);
+    expect(st.available.unavailable.whys).toEqual(['helper-too-old', 'no-root', 'no-certificate', 'platform']);
+    expect(st.pairing.keys).toEqual(['until', 'triesLeft', 'cardId']);
+    expect(st.pairing.optional).toEqual(['cardId']);
+    expect(st.apps.keys).toEqual(['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending']);
+    expect(st.apps.optional).toEqual(['lastSeenAt', 'lastRefused', 'revokePending']);
+    expect(st.settings.keys).toEqual(['scope', 'rev']);
+  });
+  it('the settings units are the closed set in use (no minutes-of-day)', () => {
+    expect(new Set(APP_SETTINGS.filter((r) => r.type === 'int').map((r) => (r as { unit: string }).unit))).toEqual(new Set(['ms', 's', 'min', 'count']));
   });
 });
