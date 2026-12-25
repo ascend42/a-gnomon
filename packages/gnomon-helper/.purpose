@@ -157,14 +157,14 @@ components:
       THAT team), profile (developer-id, or development on an injection entitlement including
       disable-executable-page-protection, or a team-signed build that fails the developer-id rules; allow-jit stays
       allowed), cdhash, and the version from the signed Info.plist. Refusals are only signature facts: ad-hoc, no-team,
-      bad-team, bad-identifier, requirement-failed (the strict team requirement failed with -67045, -67050, -67055,
-      -67057, -67058, -67061 or -67062). Everything else that cannot be checked is the protocol error unavailable
+      bad-team, bad-identifier, requirement-failed (the strict team requirement failed with -67030, -67045, -67050,
+      -67054, -67055, -67057, -67058, -67061, -67062 or -67063). Everything else that cannot be checked is the protocol error unavailable
       (the process is gone, -67065; no socket or token; signing information unreadable; any other status). Check B
       (second) reads the peer token again, checks that the kernel is the one A saw (parent pid and stdin peer's pid and
       pidversion, KernelWitness, H5), and returns pid and pidversion; the helper exits after it. Measured on copies of
       Developer ID GnomonHelper.app (README): a sealed profile changed before launch is NOT caught by check A (it passes
-      with the original cdhash); an Info.plist change stops the copy from starting; a change made while running is
-      never a refusal: a moved program is tested with a tiny unsigned peer, below the verdict (the lookup steps are found or
+      with the original cdhash); an Info.plist change stops the copy from starting; a change made while running may
+      be refused or unavailable and never passes as different code (a refusal must not end a pairing); a moved program is tested with a tiny unsigned peer, below the verdict (the lookup steps are found or
       unavailable, never a requirement status); accepted departure from the design's "unavailable". app.asar is sealed but check A does not check the
       seal; an app must enforce asar integrity itself (README). Rules: AppIdentity.swift appCheckVerdict (pure, in AppIdentityTests) and AppCheckSession (A once, then B
       once). Kernel mirror: src/kernel/identity/app-identity.ts. The app-pair card signs exactly one gnomon-app-grant:v1

@@ -21,9 +21,10 @@
 // UNAVAILABLE (the protocol error `unavailable`; the kernel answers UNAVAILABLE and never AUTH refused): any other status,
 //   so: the peer's code cannot be found (-67065 no such code, the process is gone), the signing information cannot be read,
 //   a requirement the helper cannot build (-67052), any other status from Security. Also no app socket, no peer token,
-//   and a cdhash that cannot be read. An app that is moved or changed while it runs is never a refusal. Its outcome is
-//   one of two: the same running code passes, or it is unavailable (the process was killed, or its code can no longer be
-//   looked up). Which one depends on whether the process survives (testAPeerMovedAwayWhileRunningIsNeverARefusal).
+//   and a cdhash that cannot be read. A move while running was not seen to cause a signature refusal
+//   (testAPeerMovedAwayWhileRunningIsNeverARefusal, an ad-hoc stand-in below the verdict). An app changed while it runs,
+//   during an update for example, may be refused or unavailable; it never passes as different code. So the kernel must
+//   not end a pairing because of requirement-failed: the app tries again.
 // The developer-id profile: strict validity, Developer ID leaf, hardened runtime, no get-task-allow and none of the
 //   injection entitlements (appForbiddenEntitlements). A team-signed program that is strictly valid and fails only those
 //   rules is `development`; the kernel applies the person's setting. allow-jit stays allowed (Electron needs it).
@@ -34,7 +35,7 @@
 //     to a sealed file made BEFORE launch (the embedded provisioning profile, which codesign --verify --strict rejects) is
 //     NOT caught: check A passes, with the same cdhash as the original. A change to Info.plist before launch stops the copy
 //     from starting. So check A does not prove that the files on disk are intact. A strict static check of the bundle on
-//     disk (codesign-equivalent, 4.7 ms on the helper, 146 to 156 ms on Gnomon.app) would catch it; it is not run here.
+//     disk (codesign-equivalent, a few ms on the helper, 146 to 188 ms on Gnomon.app over separate runs) would catch it; it is not run here.
 //   - A change made while the program runs cannot be made in place (macOS refuses the write). Moving the running app away
 //     is tested with a tiny unsigned peer (testAPeerMovedAwayWhileRunningIsNeverARefusal, no window server, no bundle):
 //     it is ad-hoc, so the verdict refuses it before the move, and after the move the lookup steps are checked below the
