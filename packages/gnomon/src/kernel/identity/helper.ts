@@ -76,6 +76,9 @@ export const HELPER_OP_MIN: Readonly<Record<string, string>> = Object.freeze({
   'anchor.genesis': '1.11.1',
   // 8.2.4 (TD-2026-11-30-560, #wrapper-identity): the helper checks the code identity of the wrapper over fd 3
   'wrapper.identity': '1.12.0',
+  // app key (app key build design, section 2.5 and 5 "Helper (2a)", #app-link): `app-check` is the one-shot child that
+  // answers the app's check A and check B (app-identity.ts); an older helper has no such child, so an app never connects
+  'app-check': '1.13.0',
 });
 export const MIN_HELPER_VERSION = '1.6.0'; // 1.6.0: protocol v2, voice arms (own store), approve-voice under an arm only, lock/sleep observer push; 1.5.0: root fresh signs return `shown` (setup's helper-line check), decisionSig v2 prompt line; 1.4.0: presence.available
 // was 1.3.0: // 1.3.0: T-2026-10-18-028 M2 (absolute unlock TTL + signature cap in the helper)
@@ -294,7 +297,7 @@ export function releaseHelperSha256(pins: ReleasePins, arch: string = process.ar
 }
 
 /** The env a helper runs with: nothing of the kernel's (no GNOMON_*, no NODE_OPTIONS). */
-function helperEnv(): NodeJS.ProcessEnv {
+export function helperEnv(): NodeJS.ProcessEnv {
   return { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', ...(process.env.HOME ? { HOME: process.env.HOME } : {}), LANG: 'C' };
 }
 
