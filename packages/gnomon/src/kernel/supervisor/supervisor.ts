@@ -135,7 +135,7 @@ import { claudeTasksInput, ensureTranscriptScope } from './transcript-dir.js';
 import { answerFor, deniedWrite, formsUnresolved, PATH_UNRESOLVED_LINE, tooLongToOpen, writeForms, askNoteCap, ASK_USER_TIMEOUT_MS, composePermission, EDIT_SCOPE_KINDS, inputHash, withEditScopes, MAX_ATTACHED_PLAN_CHARS, MAX_PENDING_PERMISSIONS, parseAskAnswer, PLAN_FILE, type AskQuestion, type CardKindP } from './permission.js';
 import { claudeCodePlatform, type ClaudeCodePlatformRow } from '../../platform/claude-code.js';
 import { scrubCarvedLinks, type DarwinSessionExtras } from '../../platform/darwin/session-sbpl.js';
-import { LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
+import { LiveViewFacts, LocalLane, SESSION_SKILL_RUN_REQUEST, SESSION_SKILLS_LIST_REQUEST, permitIssuedMs, ulidTimeMs, type LiveViewRow, type LocalLaneOptions, type LoopOpenRequest, type LoopSessionHandle, type LocalSessionAsker, type SkillRunStatus } from './local-session.js';
 import { CLAUDE_SKILL_TOKEN_LIMIT, listSkills, nativeSkillText, skillArgsRefusal, skillRunTemplate, SlashSkillsProbe, stagedSkillForRun, type SlashProbeRun, type StagedSkills } from './skill-run.js';
 import { sendTokens } from '../local/result-policy.js';
 import type { LocalProbeSink } from '../local/config-request.js';
@@ -1197,6 +1197,8 @@ export class SessionSupervisor {
    */
   readonly #starting = new Map<string, { cwd: string; worktree?: string }>();
   readonly #history: Array<Record<string, unknown>> = [];
+  /** #app-link (2d): the per-run memory of the app view's rows (see viewRows) */
+  readonly #viewFacts = new LiveViewFacts();
   /** #session-taint: conversation uuids this process wrote a session.tainted row for (a drain → resume inherits it) */
   readonly #taintedUuids = new Set<string>();
   readonly #usedTurnPermits = new Set<string>();
@@ -1889,6 +1891,7 @@ export class SessionSupervisor {
       // #intake: a resumed conversation keeps its ledger and its frozen anchor (folded from the log; a kernel restart loses neither)
       if (r && !g) this.#seedOutside(s);
       this.#sessions.set(hsid, s);
+      this.#viewFacts.register({ hsid, backend: 'claude', owner: s.owner, loop: s.loopOrigin !== undefined, cwd: s.cwd, ...(s.worktree ? { worktree: s.worktree } : {}) });
       live = s;
       this.#wire(s); // round 3: wired BEFORE any further await — a failing row below still cleans up through the exit path
       await this.#o.log('session.sandbox', {
@@ -2046,6 +2049,7 @@ export class SessionSupervisor {
   async #onExit(s: Session): Promise<void> {
     if (s.state === 'exited') return;
     s.state = 'exited';
+    this.#viewFacts.exited(s.hsid, Date.now());
     if (this.#o.exitHold) await this.#o.exitHold().catch(() => undefined);
     // Aegis 824 H2: scrub links out of this session's carved dirs first (so the row says what was planted), then empty
     // session-env (Aegis M-B: every exit path, links never followed)
@@ -4875,5 +4879,33 @@ export class SessionSupervisor {
     if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state;
     if (this.#starting.has(hsid)) return 'starting';
     return this.#history.some((h) => h.hsid === hsid) ? 'exited' : this.#local.liveStateOf(hsid);
+  }
+
+  /**
+   * #app-link (2d): the live Claude sessions and this run's ended ones, read only, for the app view (kernel/apps/view.ts).
+   * Never on the permission path. A session still starting (not yet registered) is not listed until it is.
+   */
+  viewRows(now: number): { gen: number; rows: LiveViewRow[] } {
+    const cards = this.#o.broker?.cards?.();
+    const waiting = new Map<string, number>();
+    const oldest = new Map<string, number>();
+    for (const c of cards ?? []) {
+      if (c.state !== 'pending' || !c.hsid) continue;
+      waiting.set(c.hsid, (waiting.get(c.hsid) ?? 0) + 1);
+      const t = c.cardId ? ulidTimeMs(c.cardId) : null;
+      if (t !== null) oldest.set(c.hsid, Math.min(oldest.get(c.hsid) ?? t, t));
+    }
+    return this.#viewFacts.rows(
+      [...this.#sessions.values()].map((s) => ({
+        hsid: s.hsid,
+        state: s.state,
+        turnInFlight: s.turnPermits.length > 0,
+        pendingCards: cards ? (waiting.get(s.hsid) ?? 0) : s.pending.size,
+        turnStartedAt: s.turnPermits[0] !== undefined ? permitIssuedMs(this.#o.fuse, s.turnPermits[0]) : null,
+        lastTurnEndAt: s.lastTurnEndAt ?? null,
+        oldestCardAt: oldest.get(s.hsid) ?? null,
+      })),
+      now,
+    );
   }
 }

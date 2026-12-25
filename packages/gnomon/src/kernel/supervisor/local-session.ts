@@ -127,6 +127,7 @@ import { KERNEL_MCP_SERVER } from '../git/verbs.js';
 import { kernelVerbs, type KernelVerbSet } from './kernel-mcp.js';
 import type { RoomLive, RoomService } from '../room/service.js';
 import { repoKeyOf } from './repo-hooks.js';
+import { gitCommonDirOf, ruleRepoKeyOf } from './repo-identity.js';
 import { inputHash } from './permission.js';
 import { prepareRunner, verifyNode, type LocalRunnerPin } from '../local/runner-pin.js';
 import { readParadigmPin, recheckStaged } from '../local/paradigm-stage.js';
@@ -702,6 +703,8 @@ function loopReplyOf(line: string): string | null {
 export class LocalLane {
   readonly #o: LocalLaneOptions;
   readonly #sessions = new Map<string, LocalSession>();
+  /** #app-link (2d): the per-run memory of the app view's rows (see viewRows) */
+  readonly #viewFacts = new LiveViewFacts();
   /** 8.2:session-hide (Aegis I-1): hsids between their session.open row and their registration (or refusal) */
   readonly #starting = new Set<string>();
   /** slice C2': each MCP server's last tools/list per launch + repo (a hit spawns nothing until the first call) */
@@ -1581,6 +1584,7 @@ export class LocalLane {
         s.writeCheck = { ok: undefined, seen, settle, turn: newWriteCheckTurn(), allows: new Map(), run: 0, ended: 0 };
       }
       this.#sessions.set(hsid, s);
+      this.#viewFacts.register({ hsid, backend: 'local', owner: s.owner, loop: s.loop !== undefined, cwd: s.cwd, ...(s.roots.worktree ? { worktree: s.roots.worktree } : {}) });
       live = s;
       // slice C6'a1: one session.mcp row per server the launch check refused
       for (const r of s.mcpLaunch?.refused ?? []) await this.#mcpRow(s, serverLabel(r.name), 'refused', { fit: r.fit });
@@ -3084,6 +3088,7 @@ export class LocalLane {
   async #onExit(s: LocalSession): Promise<void> {
     if (s.state === 'exited') return;
     s.state = 'exited';
+    this.#viewFacts.exited(s.hsid, Date.now());
     appendLedger(this.#o.home, { kind: 'close', hsid: s.hsid, at: Date.now() });
     // slice C1: calls in flight are cancelled (their cards expire, no target runs) and the session's verb cards expire
     s.tools?.cancelAll();
@@ -3417,6 +3422,266 @@ export class LocalLane {
     if (s) return s.child.exitCode !== null || s.child.signalCode !== null ? 'exited' : s.state; // Aegis I-2
     if (this.#starting.has(hsid)) return 'starting'; // Aegis I-1
     return this.#history.some((h) => h.hsid === hsid) ? 'exited' : null;
+  }
+
+  /**
+   * #app-link (2d): the live local sessions and this run's ended ones, read only, for the app view (kernel/apps/view.ts).
+   * Never on the permission path. A session still starting is not listed until it is registered.
+   */
+  viewRows(now: number): { gen: number; rows: LiveViewRow[] } {
+    const cards = this.#o.broker?.cards?.();
+    const waiting = new Map<string, number>();
+    const oldest = new Map<string, number>();
+    for (const c of cards ?? []) {
+      if (c.state !== 'pending' || !c.hsid) continue;
+      waiting.set(c.hsid, (waiting.get(c.hsid) ?? 0) + 1);
+      const t = c.cardId ? ulidTimeMs(c.cardId) : null;
+      if (t !== null) oldest.set(c.hsid, Math.min(oldest.get(c.hsid) ?? t, t));
+    }
+    return this.#viewFacts.rows(
+      [...this.#sessions.values()].map((s) => ({
+        hsid: s.hsid,
+        state: s.state,
+        turnInFlight: s.turnPermits.length > 0,
+        pendingCards: cards ? (waiting.get(s.hsid) ?? 0) : 0,
+        turnStartedAt: s.turnPermits[0] !== undefined ? permitIssuedMs(this.#o.fuse, s.turnPermits[0]) : null,
+        lastTurnEndAt: s.lastTurnEndAt ?? null,
+        oldestCardAt: oldest.get(s.hsid) ?? null,
+      })),
+      now,
+    );
+  }
+}
+
+/** #app-link (2d): the 2.7 view states, the same words as the contract's session states. */
+export type LiveViewState = 'waiting' | 'working' | 'idle' | 'ended';
+
+/**
+ * #app-link (2d): the 2.7 state from the kernel's facts. A card waiting beats a running turn; starting and stopping read
+ * as working. The view and the list use this one function.
+ */
+export function liveViewStateOf(f: { state: 'running' | 'stopping' | 'exited'; turnInFlight: boolean; pendingCards: number }): LiveViewState {
+  if (f.state === 'exited') return 'ended';
+  if (f.pendingCards > 0) return 'waiting';
+  if (f.state !== 'running' || f.turnInFlight) return 'working';
+  return 'idle';
+}
+
+/** #app-link (2d): ended sessions kept in memory for this run; the oldest beyond this are forgotten. */
+export const LIVE_VIEW_ENDED_CAP = 512;
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/**
+ * #app-link (2d): the time a card was raised, read from its id. A card id is `card:` plus a ULID, whose first ten characters
+ * are the milliseconds since the epoch. Null when the id carries no ULID (nothing is written to read it).
+ */
+export function ulidTimeMs(id: string): number | null {
+  const m = /^[a-z]+:([0-9A-HJKMNP-TV-Z]{26})$/.exec(id);
+  if (!m) return null;
+  let t = 0;
+  for (const ch of m[1]!.slice(0, 10)) t = t * 32 + CROCKFORD.indexOf(ch);
+  return t > 0 ? t : null;
+}
+
+/** #app-link (2d): when a turn permit was issued, which is when its turn was reserved at send; null when the permit is unknown. */
+export function permitIssuedMs(fuse: { permit(permitId: string): { issuedAt: string } | undefined }, permitId: string): number | null {
+  const p = fuse.permit(permitId);
+  const t = p ? Date.parse(p.issuedAt) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+/** #app-link (2d): what a session's registration records (on the open path, never on the permission path). */
+export interface LiveViewRegister {
+  hsid: string;
+  backend: 'claude' | 'local';
+  owner: string;
+  loop: boolean;
+  cwd: string;
+  worktree?: string;
+}
+
+/**
+ * #app-link (2d): a live session's facts, read by the owner at each list call. The three times come from what the kernel
+ * already keeps: the turn permit's issue time, the end of the last turn, and the raise time in each waiting card's id.
+ */
+export interface LiveViewInput {
+  hsid: string;
+  state: 'running' | 'stopping' | 'exited';
+  turnInFlight: boolean;
+  pendingCards: number;
+  /** when the turn in flight started (its permit's issue time), or null */
+  turnStartedAt?: number | null;
+  /** when the last turn ended (kernel clock), or null when none has ended */
+  lastTurnEndAt?: number | null;
+  /** when the oldest card now waiting was raised (from its id), or null */
+  oldestCardAt?: number | null;
+}
+
+/**
+ * #app-link (2d): one session as the app view reads it. Nothing here is sent as it is: the view builds what the app may
+ * see. `gitRoot` (where HEAD is read) and `cwd` stay inside the kernel; `folder` is the repo folder's name, not a path.
+ */
+export interface LiveViewRow {
+  hsid: string;
+  backend: 'claude' | 'local';
+  /** the principal that opened the session */
+  owner: string;
+  loop: boolean;
+  cwd: string;
+  worktree?: string;
+  /** the folder HEAD is read from: the worktree, else the git top of cwd, else cwd */
+  gitRoot: string;
+  /** the project key: ruleRepoKeyOf over the roots (one per repo across its worktrees and subfolders) */
+  repoKey: string;
+  /** the project label: the repo folder's own name (the main checkout's for a worktree), else the spawn folder's name */
+  folder: string;
+  state: 'running' | 'stopping' | 'exited';
+  /** a model turn is in flight (a turn permit is held) */
+  turnInFlight: boolean;
+  /** cards waiting on the human for this session */
+  pendingCards: number;
+  /** the 2.7 state, from liveViewStateOf */
+  viewState: LiveViewState;
+  /** kernel clock (ms) when viewState began: waiting since the oldest card, working since the turn's start, idle since the
+   * last turn ended (or the open), ended at the real end time */
+  viewStateAt: number;
+}
+
+interface LiveViewMeta {
+  backend: 'claude' | 'local';
+  owner: string;
+  loop: boolean;
+  cwd: string;
+  worktree?: string;
+  gitRoot: string;
+  repoKey: string;
+  folder: string;
+  /** kernel clock (ms) when the session registered: idle since then until a turn ends */
+  openedAt: number;
+}
+
+/** The nearest folder at or above `dir` that holds a `.git` entry (lstat, never followed); null outside a repo. */
+export function gitTopOf(dir: string): string | null {
+  let cur = path.resolve(dir);
+  for (let i = 0; i < 64; i += 1) {
+    try {
+      fs.lstatSync(path.join(cur, '.git'));
+      return cur;
+    } catch {
+      // not here: look in the parent
+    }
+    const up = path.dirname(cur);
+    if (up === cur) return null;
+    cur = up;
+  }
+  return null;
+}
+
+/** The repo folder's own name from its common git dir: the main checkout's folder, also for a linked worktree. */
+function repoFolderOf(commonDir: string, cwd: string): string {
+  const base = path.basename(commonDir) === '.git' ? path.dirname(commonDir) : commonDir;
+  return path.basename(base) || path.basename(cwd);
+}
+
+/** The time a live session's 2.7 state began, from the facts the kernel keeps (no state is remembered here). */
+function sinceOf(viewState: LiveViewState, s: LiveViewInput, m: LiveViewMeta, endedAt: number): number {
+  switch (viewState) {
+    case 'ended':
+      return endedAt;
+    case 'waiting':
+      return s.oldestCardAt ?? s.lastTurnEndAt ?? m.openedAt;
+    case 'working':
+      return s.turnStartedAt ?? s.lastTurnEndAt ?? m.openedAt;
+    case 'idle':
+      return s.lastTurnEndAt ?? m.openedAt;
+  }
+}
+
+/**
+ * #app-link (2d): the per-run facts the app view reads. A session is recorded when it registers (its repo key, folder,
+ * git root and open time are read here, on the open path) and when it exits (its real end time). A list call reads the
+ * live sessions and the recorded ended ones, so nothing needs polling for a session to be listed. Each state's start time
+ * is read from the kernel's own facts, so every app gets the same changedAt, whenever it asks.
+ */
+export class LiveViewFacts {
+  readonly #meta = new Map<string, LiveViewMeta>();
+  /** ended sessions, hsid to real end time, in exit order (bounded by LIVE_VIEW_ENDED_CAP) */
+  readonly #ended = new Map<string, number>();
+  #listed = new Map<string, LiveViewState>();
+  #gen = 0;
+
+  /** A session registered (or re-registered by a respawn that reuses its hsid): its facts are recorded once. */
+  register(s: LiveViewRegister, now: number = Date.now()): void {
+    this.#ended.delete(s.hsid);
+    if (this.#meta.has(s.hsid)) return;
+    const roots = [s.cwd, ...(s.worktree ? [s.worktree] : [])];
+    const base = { backend: s.backend, owner: s.owner, loop: s.loop, cwd: s.cwd, openedAt: now, ...(s.worktree ? { worktree: s.worktree } : {}) };
+    try {
+      const common = gitCommonDirOf(s.cwd, roots);
+      this.#meta.set(s.hsid, { ...base, gitRoot: s.worktree ?? gitTopOf(s.cwd) ?? s.cwd, repoKey: ruleRepoKeyOf(roots), folder: common ? repoFolderOf(common, s.cwd) : path.basename(s.cwd) });
+    } catch {
+      // a read that fails never fails the open: the folder's own key and name stand in
+      this.#meta.set(s.hsid, { ...base, gitRoot: s.worktree ?? s.cwd, repoKey: repoKeyOf(roots), folder: path.basename(s.cwd) });
+    }
+  }
+
+  /** A session exited: its real end time is kept (constant work, on the exit path). */
+  exited(hsid: string, now: number): void {
+    if (this.#meta.has(hsid)) this.#end(hsid, now);
+  }
+
+  #end(hsid: string, at: number): void {
+    this.#ended.delete(hsid);
+    this.#ended.set(hsid, at);
+    while (this.#ended.size > LIVE_VIEW_ENDED_CAP) {
+      const old = this.#ended.keys().next().value as string;
+      this.#ended.delete(old);
+      this.#meta.delete(old);
+    }
+  }
+
+  /**
+   * The rows for the live sessions and the recorded ended ones. `gen` moves only when a session joins or leaves the list,
+   * or a listed session's 2.7 state changes: a cheap change signal.
+   */
+  rows(live: readonly LiveViewInput[], now: number): { gen: number; rows: LiveViewRow[] } {
+    const out: LiveViewRow[] = [];
+    const seen = new Set<string>();
+    for (const s of live) {
+      const m = this.#meta.get(s.hsid);
+      if (!m || seen.has(s.hsid)) continue;
+      seen.add(s.hsid);
+      if (s.state === 'exited' && !this.#ended.has(s.hsid)) this.#end(s.hsid, now); // the exit path was not seen: now
+      out.push(this.#row(s.hsid, m, s, now));
+    }
+    for (const hsid of this.#ended.keys()) {
+      const m = this.#meta.get(hsid);
+      if (!m || seen.has(hsid)) continue;
+      out.push(this.#row(hsid, m, { hsid, state: 'exited', turnInFlight: false, pendingCards: 0 }, now));
+    }
+    const listed = new Map<string, LiveViewState>();
+    for (const r of out) listed.set(r.hsid, r.viewState);
+    let changed = listed.size !== this.#listed.size;
+    if (!changed) {
+      for (const [h, v] of listed) {
+        if (this.#listed.get(h) !== v) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) this.#gen += 1;
+    this.#listed = listed;
+    // a session that left without its exit being seen is forgotten, so memory stays bounded by the live sessions
+    for (const h of [...this.#meta.keys()]) if (!seen.has(h) && !this.#ended.has(h)) this.#meta.delete(h);
+    return { gen: this.#gen, rows: out };
+  }
+
+  #row(hsid: string, m: LiveViewMeta, s: LiveViewInput, now: number): LiveViewRow {
+    const viewState = liveViewStateOf({ state: s.state, turnInFlight: s.turnInFlight, pendingCards: s.pendingCards });
+    const endedAt = this.#ended.get(hsid) ?? now;
+    return { hsid, backend: m.backend, owner: m.owner, loop: m.loop, cwd: m.cwd, ...(m.worktree ? { worktree: m.worktree } : {}), gitRoot: m.gitRoot, repoKey: m.repoKey, folder: m.folder, state: s.state, turnInFlight: s.turnInFlight, pendingCards: s.pendingCards, viewState, viewStateAt: sinceOf(viewState, s, m, endedAt) };
   }
 }
 
