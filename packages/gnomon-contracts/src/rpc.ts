@@ -40,65 +40,67 @@ export interface VerbDescriptor {
     voice: Access;
     readToken: Access;
     peer: Access;
+    /** 8.4:app-link: a paired app's kind; every verb refuses it (`false`) until the app asks are served */
+    app: Access;
   };
 }
 
 export const VERBS: readonly VerbDescriptor[] = deepFreeze([
   {
     n: 1, verb: 'status', params: [], result: 'self-description', refusals: ['AUTH'], humanOnly: false,
-    access: { human: 'yes', agent: 'yes', session: 'yes', mod: 'own view', voice: 'yes', readToken: 'yes', peer: false },
+    access: { human: 'yes', agent: 'yes', session: 'yes', mod: 'own view', voice: 'yes', readToken: 'yes', peer: false, app: false },
   },
   {
     n: 2, verb: 'session.open',
     params: ['backend?', 'model', 'cwd', 'mode?', 'runMode?', 'as?', 'goal?', 'contract?', 'alias?', 'derived?', 'permitId?', 'systemPrompt?', 'attended', 'brief?'],
     result: '{hsid, principalId, backend, state}',
     refusals: ['PERMIT_REQUIRED', 'BUDGET_DENIED', 'BILLING_REFUSED', 'MODEL_UNAVAILABLE', 'UNSUPPORTED', 'FORBIDDEN'], humanOnly: false,
-    access: { human: 'yes', agent: 'permit', session: 'permit', mod: false, voice: false, readToken: false, peer: false },
+    access: { human: 'yes', agent: 'permit', session: 'permit', mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 3, verb: 'session.send', params: ['hsid', 'content', 'permitId', 'steer?', 'source?'], result: '{turn}',
     refusals: ['PERMIT_REQUIRED', 'BUDGET_DENIED', 'NOT_FOUND', 'BAD_REQUEST'], humanOnly: false,
-    access: { human: 'yes', agent: 'own subtree', session: 'own subtree', mod: 'via kernel.call with caller hsid, same scope', voice: 'attached session, source: voice forced', readToken: false, peer: false },
+    access: { human: 'yes', agent: 'own subtree', session: 'own subtree', mod: 'via kernel.call with caller hsid, same scope', voice: 'attached session, source: voice forced', readToken: false, peer: false, app: false },
   },
   {
     n: 4, verb: 'session.stop', params: ['hsid', 'interrupt?'], result: '{signals[], exited}', refusals: ['NOT_FOUND', 'FORBIDDEN'], humanOnly: false,
-    access: { human: 'yes', agent: 'own subtree', session: 'own subtree', mod: false, voice: 'interrupt only', readToken: false, peer: false },
+    access: { human: 'yes', agent: 'own subtree', session: 'own subtree', mod: false, voice: 'interrupt only', readToken: false, peer: false, app: false },
   },
   {
     n: 5, verb: 'log.append', params: ['kind', 'payload?', 'ref?', 'causes?', 'scope?', 'idem?', 'audience?', 'sensitivity?'], result: '{id, seq, hash}',
     refusals: ['FORBIDDEN', 'BAD_REQUEST', 'ENGINE'], humanOnly: false,
-    access: { human: 'granted kinds + request.* (first-party human-class connections)', agent: 'granted kinds', session: false, mod: 'modns.<name>.* only', voice: 'voice.* + request.voice.arm', readToken: false, peer: false },
+    access: { human: 'granted kinds + request.* (first-party human-class connections)', agent: 'granted kinds', session: false, mod: 'modns.<name>.* only', voice: 'voice.* + request.voice.arm', readToken: false, peer: false, app: false },
   },
   {
     n: 6, verb: 'log.read', params: ['since?', 'kinds?', 'scope?', 'follow?'], result: 'backlog + stream', refusals: ['AUTH', 'BAD_REQUEST'], humanOnly: false,
-    access: { human: 'full', agent: 'redacted', session: 'own scope', mod: 'granted kinds, own modns', voice: 'own session + voice.*', readToken: 'redacted', peer: false },
+    access: { human: 'full', agent: 'redacted', session: 'own scope', mod: 'granted kinds, own modns', voice: 'own session + voice.*', readToken: 'redacted', peer: false, app: false },
   },
   {
     n: 7, verb: 'permit.reserve', params: ['kind', 'scope', 'backend?', 'model?', 'limits?', 'tool?', 'input?', 'op?', 'permitId?'], result: 'permit:v1',
     refusals: ['BUDGET_DENIED', 'BILLING_REFUSED', 'FORBIDDEN'], humanOnly: false,
-    access: { human: 'yes', agent: 'yes', session: 'own scope', mod: false, voice: false, readToken: false, peer: false },
+    access: { human: 'yes', agent: 'yes', session: 'own scope', mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 8, verb: 'approve', params: ['cardId?', 'decision', 'note?', 'decisionSig?', 'via?', 'voice?', 'scope?'], result: 'card:v1',
     refusals: ['FORBIDDEN', 'NOT_FOUND', 'AUTH'], humanOnly: true,
-    access: { human: 'presence per class; root key for use-api-token, install; withdraw on held cards with no presence', agent: false, session: false, mod: false, voice: 'intent form only, supervised child inside a live arm', readToken: false, peer: false },
+    access: { human: 'presence per class; root key for use-api-token, install; withdraw on held cards with no presence', agent: false, session: false, mod: false, voice: 'intent form only, supervised child inside a live arm', readToken: false, peer: false, app: false },
   },
   {
     n: 9, verb: 'contract.register', params: ['contract'], result: '{contractId, nodes}', refusals: ['BAD_REQUEST', 'FORBIDDEN'], humanOnly: false,
-    access: { human: 'yes', agent: 'yes', session: false, mod: false, voice: false, readToken: false, peer: false },
+    access: { human: 'yes', agent: 'yes', session: false, mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 10, verb: 'contract.claim', params: ['contractId', 'nodeId', 'op', 'ttl?', 'expect?', 'note?', 'responses?'], result: '{nodeId, status, by, seq, expiresAt?}',
     refusals: ['CAS_LOST', 'NOT_FOUND', 'BAD_REQUEST'], humanOnly: false,
-    access: { human: 'yes', agent: 'yes', session: 'yes', mod: false, voice: false, readToken: false, peer: false },
+    access: { human: 'yes', agent: 'yes', session: 'yes', mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 11, verb: 'oracle.run', params: ['contractId', 'nodeId', 'oracle'], result: 'oracle:v1', refusals: ['PERMIT_REQUIRED', 'UNSUPPORTED', 'ENGINE', 'FORBIDDEN'], humanOnly: false,
-    access: { human: 'yes', agent: 'requests', session: 'requests', mod: false, voice: false, readToken: false, peer: false },
+    access: { human: 'yes', agent: 'requests', session: 'requests', mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 12, verb: 'ref.resolve', params: ['ref'], result: '{target, hash?}', refusals: ['BAD_REQUEST', 'UNSUPPORTED', 'NOT_FOUND'], humanOnly: false,
-    access: { human: 'yes', agent: 'yes', session: 'yes', mod: 'yes', voice: 'yes', readToken: 'yes', peer: false },
+    access: { human: 'yes', agent: 'yes', session: 'yes', mod: 'yes', voice: 'yes', readToken: 'yes', peer: false, app: false },
   },
 ] satisfies VerbDescriptor[]);
 
@@ -120,15 +122,15 @@ export const HUMAN_DEVICE_ACCESS = 'verified human device' as const;
 export const HUMAN_DEVICE_VERBS: readonly VerbDescriptor[] = deepFreeze([
   {
     n: 13, verb: 'gui.open', params: ['cwdHint?'], result: '{url, expiresAt}', refusals: ['FORBIDDEN', 'BAD_REQUEST', 'ENGINE'], humanOnly: true,
-    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false },
+    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 14, verb: 'rules.revoke', params: ['ruleId'], result: '{ruleId, revoked}', refusals: ['FORBIDDEN', 'NOT_FOUND', 'BAD_REQUEST', 'ENGINE'], humanOnly: true,
-    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false },
+    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false, app: false },
   },
   {
     n: 15, verb: 'daemon.stop', params: ['reason?'], result: '{cardId, state}', refusals: ['FORBIDDEN', 'BAD_REQUEST', 'ENGINE'], humanOnly: true,
-    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false },
+    access: { human: HUMAN_DEVICE_ACCESS, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false, app: false },
   },
 ] satisfies VerbDescriptor[]);
 export const HUMAN_DEVICE_VERB_NAMES = Object.freeze(HUMAN_DEVICE_VERBS.map((v) => v.verb)) as readonly string[];
@@ -196,6 +198,8 @@ export const STATUS_RESERVED_FIELDS = deepFreeze({
   // 8.3:linked-sessions: status.voice.liabilityAck = {at}, the time of this human's voice.liability.ack row for the
   // current acknowledgement text (absent: not acknowledged)
   'voice.liabilityAck': { reserved: '8.3:linked-sessions', section: '§11.3' },
+  // 8.4:app-link (#app-link): status.apps, the human class only (section 1.3 of the design)
+  apps: { reserved: '8.4:app-link', section: '§3.11' },
 });
 
 /** The client-callable surface: 12 kernel verbs + 3 human-device verbs + 2 relays (§5, P8-D98). */
@@ -207,8 +211,9 @@ export const CLIENT_METHODS = Object.freeze([...VERB_NAMES, ...HUMAN_DEVICE_VERB
  * that needs one and does not get it refuses the dependent operation, never degrades it.
  * 8.3:linked-sessions: `rooms` (#repo-room: status.rooms, the room rows and the lease asks; a kernel without it gets
  * location groups and no room key) and `prefs` (#config-prefs: the auth result's prefs and request.config.prefs).
+ * 8.4:app-link: `apps` (#app-link: status.apps, the app asks; the gnomon-app:v1 socket is a separate protocol).
  */
-export const RESERVED_HELLO_FEATURES = Object.freeze(['journal.cursor', 'session.resume', 'rooms', 'prefs'] as const);
+export const RESERVED_HELLO_FEATURES = Object.freeze(['journal.cursor', 'session.resume', 'rooms', 'prefs', 'apps'] as const);
 
 /** The `log.read` cursor (§5, TD-2026-10-19-648 item 8): a seq is only meaningful inside one log. */
 export interface LogReadCursor {

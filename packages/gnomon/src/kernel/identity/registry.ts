@@ -98,7 +98,8 @@ function checkRow(row: unknown, ns: string): string | null {
     if (RESERVED_PRINCIPAL_NAMES.includes(p.name)) return 'principal-reserved';
     if (!(PRINCIPAL_KINDS as readonly unknown[]).includes(row.principalKind)) return 'principalKind';
     // §4.9 / S32-01: peers are not clients; a kernel never authenticates as a device.
-    if (row.principalKind === 'peer' || row.principalKind === 'kernel') return 'principalKind';
+    // #app-link (8.4): an app is never a device row; its key is paired by a root-signed grant.app row, not a device row
+    if (row.principalKind === 'peer' || row.principalKind === 'kernel' || row.principalKind === 'app') return 'principalKind';
   }
   return null;
 }

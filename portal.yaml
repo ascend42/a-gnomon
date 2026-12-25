@@ -159,6 +159,24 @@ gates:
     location: packages/gnomon/src/kernel/room/leases.ts and verbs.ts (#repo-room; the human's release and enforce requests are served by packages/gnomon/src/kernel/room/requests.ts through packages/gnomon/src/kernel/socket/dispatch.ts; the shapes are in packages/gnomon-contracts/src/room.ts)
     check: 'release: the caller is the lease''s holder, or a human on a gui or device credential (request.lease.release); enforce: a human on a gui or device credential (request.lease.enforce) for a path lease; a known resource lease is enforced at grant only when its holder is not tainted'
     prizes: []
+  app-paired:
+    description: 'Gnomon app link (#app-link, spec §3.11, TD-2026-12-25-833): a paired local app (first: a-space) may see the live sessions only with this gate. NOT YET SERVED: reserved with the 8.4:app-link contract move; the kernel builds it with the app grant and the channel (kernel/apps/, no route), and the step 3 wiring serves it.'
+    type: capability
+    location: packages/gnomon/src/kernel/apps/ (not yet built; the shapes are in packages/gnomon-contracts/src/app.ts)
+    check: 'a root-signed, unrevoked, unexpired grant.app row for the app (a kernel key, a good root signature, the current logId); both handshake signatures good; checks A and B agree with the grant''s binding; the channel is open'
+    prizes: []
+  app-scope:
+    description: 'Gnomon app link (#app-link, spec §3.11, TD-2026-12-25-833): the grant holds the scope asked for (view, or show), and no setting has narrowed it away. NOT YET SERVED: reserved with the 8.4:app-link contract move; built with the settings (kernel/apps/, no route).'
+    type: access
+    location: packages/gnomon/src/kernel/apps/ (not yet built; the settings table is in packages/gnomon-contracts/src/app.ts)
+    check: 'the grant''s scopes include the scope asked for, and the effective value of each setting that the request needs is inside the grant (a repo or app setting falls back to global; the narrower of app and repo applies)'
+    prizes: []
+  app-window:
+    description: 'Gnomon app link (#app-link, spec §3.11, TD-2026-12-25-833): a page an app opened (a small session window) may not approve, change a setting or open pairing, unless the person allowed it in settings. NOT YET SERVED: reserved with the 8.4:app-link contract move; the kernel marks the launch and refuses app-window (kernel/web/, no route).'
+    type: access
+    location: packages/gnomon/src/kernel/web/ (the opened-by-an-app mark; not yet built; the refusal reason is in packages/gnomon-contracts/src/app.ts)
+    check: 'the page''s launch carries the opened-by-an-app mark (a record without it counts as opened by an app); any card decision or request other than show, send, stop and deny is refused app-window, unless app-window approval is on'
+    prizes: []
   web-loopback-origin:
     description: 'Gnomon kernel web endpoint (#web-endpoint, spec §11.2 rules 3-7, G-WEB-01..08): the kernel listens on the 127.0.0.1 literal only (an OS-chosen or inherited port) and the gnomon-web transport child parses bytes only; the kernel decides every request in rules.ts. Host must be exactly 127.0.0.1:<port> else 421 before routing. On /rpc, /diag, /blob/<sha> and every WebSocket upgrade the Origin must be exactly http://127.0.0.1:<port> else 403; a present Sec-Fetch-Site must be same-origin or none else 403 (an absent one passes only an upgrade and the token-gated /diag and /blob). /diag and /blob are POST only: any other method gets 405, after the Origin check, so a same-origin GET (which carries no Origin) gets 403; a POST needs a live GUI token in X-Gnomon-Token (403 otherwise, logged gui-token); HTTP /rpc is 426 (no HTTP RPC). A WebSocket must hello and authenticate within WEB_AUTH_DEADLINE_MS (5 s) else 1008; read tokens never authenticate here. No cookies, no ACAO; the rule-6 security headers on every response. In setup mode #setup-endpoint serves the same routes under the same rules; no GUI token exists there, so /diag and /blob fail closed (403), and ^setup-token in place of the GUI auth covers the WebSocket only.'
     type: network

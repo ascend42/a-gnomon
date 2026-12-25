@@ -266,7 +266,7 @@ const COVERAGE: Record<string, Entry> = {
 // Moved again by 8.0:local-lane (TD-2026-10-27-833 slice C6'a1: session.mcp, descriptor sessionMcp): was sha256:f2b45e1b…156a.
 // Moved again by 8.0:local-lane (Aegis C6'a1 L1: session.mcp fit disabled): was sha256:58e12025…e405.
 // Moved again by 8.0:local-lane (TD-2026-10-28-956 / -969 slice C6'a2-3: tool.result.sent policy once, descriptor toolResult.sentPolicies): was sha256:ef710386…e6c3.
-const PINNED_CLIENT_API_ID = 'sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179';
+const PINNED_CLIENT_API_ID = 'sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d';
 
 const EXPECTED_GAPS = ['permit.log', 'brief:v1', 'cowork.msg:v1', 'gnomon-link:v1', 'linkApiId'];
 
@@ -521,7 +521,7 @@ describe('kernel socket reasons (M1.4 addendum) are reserved and routed', () => 
     const requested = [
       'unauthenticated', 'not-implemented', 'matrix', 'hello-params', 'hello-repeated', 'no-shared-client-api', 'unknown-device',
       'bad-signature', 'principal-mismatch', 'foreign-principal', 'root-unprovisioned', 'nonce-expired', 'nonce-used',
-      'already-authenticated', 'replayed-transcript', 'no-hello', 'auth-params', 'token-not-implemented', 'web-auth-not-implemented',
+      'already-authenticated', 'app-not-client', 'replayed-transcript', 'no-hello', 'auth-params', 'token-not-implemented', 'web-auth-not-implemented',
       'log-write-failed', 'unknown-verb', 'rpc-tag', 'jsonrpc-version', 'frame-too-large',
       'malformed-utf8', 'malformed-json', 'malformed-not-object',
     ];

@@ -37,8 +37,8 @@ const ok = (kind: string, v: unknown) => expect(validateKindPayload(kind, v)).to
 const bad = (kind: string, v: unknown) => expect(validateKindPayload(kind, v).length).toBeGreaterThan(0);
 
 describe('8.2.4 taint arc: folded into the 8.2.4:approvals move', () => {
-  it('pins: clientApiId is sha256:ce3c510f…', () => {
-    expect(CLIENT_API_ID).toBe('sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179');
+  it('pins: clientApiId is sha256:85c851c5…', () => {
+    expect(CLIENT_API_ID).toBe('sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
   });
   it('INVERSE: removing exactly the taint arc gives back the pre-taint 8.2.4 id (sha256:cb783a06…)', () => {

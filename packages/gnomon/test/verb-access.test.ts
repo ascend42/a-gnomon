@@ -18,7 +18,7 @@ import {
   type MethodTiers,
 } from '../src/kernel/socket/index.js';
 
-const ALL_DENY: MethodTiers = { human: false, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false };
+const ALL_DENY: MethodTiers = { human: false, agent: false, session: false, mod: false, voice: false, readToken: false, peer: false, app: false };
 
 function dispatcher(methods?: MethodRegistry) {
   return createKernelDispatcher({

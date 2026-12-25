@@ -15,8 +15,8 @@ import { KIND_DECISIONS } from '../src/kernel/broker/classes.js';
 // 8.0:loops: loop-trust is never by voice, deny included (gnomon-loops.md §3.1, §7)
 // session-reset (8.2.4 C6): Restart and Back are the human's hand only (contracts VOICE_ALLOWLIST row({}, []))
 const FULLY_HAND_ONLY: readonly string[] = ['incident', 'daemon-stop', 'loop-trust', 'session-reset', 'file-review', 'netguard-resume'];
-const GOLDEN_ABI_ID = 'sha256:f54aa03625d414234bce961059fb6584a9acc31ea8b97b3dc28b9afa0db26a35';
-const GOLDEN_CLIENT_API_ID = 'sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179';
+const GOLDEN_ABI_ID = 'sha256:5603a16e4f6cb441db7cfdaef3b0153b6a78498183e22c127094b1244ca4e3e3';
+const GOLDEN_CLIENT_API_ID = 'sha256:85c851c536e67190622e5025bb722f6a03d69d867ccb9570bdc0bcf8db15a93d';
 
 describe('voice golden: abiId and clientApiId are unchanged by every voice slice', () => {
   it('ABI_ID and CLIENT_API_ID equal the pre-voice literals', () => {

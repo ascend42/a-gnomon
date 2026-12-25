@@ -9,7 +9,8 @@
  *     lease.enforced, lease.released, lease.refused, request.lease.release and request.lease.enforce (registry, payload
  *     keys, optional entries), status.rooms, the refusal reasons leased, lease-conflict, lease-cap, lease-cooldown and
  *     bad-target, loop.land.waiting{reason:'leased'}, git.verb{why:'leased'}, the hello feature rooms, descriptor
- *     `rooms`, and the phase 2 names room.post, room.read and request.room.post (reserved only),
+ *     `rooms`, and the phase 2 names room.post, room.read and request.room.post (reserved only; 8.4:app-link retires them,
+ *     and its inverse puts them back for this one to remove),
  *   - (#config-prefs) config.prefs's closed payload (payload keys and reservation), the hello feature prefs and
  *     descriptor `prefs`,
  *   - the voice liability acknowledgement: the kinds request.voice.liability.ack and voice.liability.ack,
@@ -17,6 +18,8 @@
  * Removing it gives back the 8.2.5:auto-work id (sha256:acd79d92…), so this delta is the move and nothing else.
  * Every older inverse strips it first (withoutAutoWork825Delta, the innermost earlier inverse, calls it).
  */
+import { withoutAppLinkDelta } from './app-link-delta.js';
+
 const TAG = '8.3:linked-sessions';
 
 export const LINKED_NEW_KINDS: readonly string[] = Object.freeze([
@@ -38,6 +41,8 @@ const without = (xs: string[] | undefined, drop: readonly string[]): string[] | 
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function withoutLinkedSessionsDelta(d: any): any {
+  // 8.4:app-link is the newer move: its inverse goes first (and puts the phase 2 names back, which this one removes)
+  withoutAppLinkDelta(d);
   // idempotent, and safe on a copy an earlier inverse already trimmed
   for (const k of LINKED_NEW_DESCRIPTOR_KEYS) delete d[k];
   const ev = d.schemas['event.v1.schema.json'];

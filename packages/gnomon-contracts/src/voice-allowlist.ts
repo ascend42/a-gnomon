@@ -56,6 +56,9 @@ const row = (approve: VoiceAllowRow['approve'], deny: readonly CardDecision[]): 
  */
 export const VOICE_ALLOWLIST: Readonly<Record<CardKind, VoiceAllowRow>> = Object.freeze({
   // toggle 1 (D58, §14.7 Toggles)
+  // 8.4:app-link: a pairing is accepted by hand only (the code is read off the app, and one password is typed); the
+  // deny-direction reject is named as the D66 rule asks (handoff's pattern)
+  'app-pair': row({}, ['reject']),
   permission: row({ reversible: ['allow', 'deny'] }, ['deny']), // `always` never by voice (§14.7 Never)
   // Aegis L1 (2026-10-24, #gui-ask-card): voice never answers a question (broker #approve refuses voice); ask-user
   // takes no deny-direction decision, so the row is empty: hand only

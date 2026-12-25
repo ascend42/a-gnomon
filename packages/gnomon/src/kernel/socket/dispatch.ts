@@ -217,6 +217,7 @@ export function matrixClass(kind: PrincipalKind): MatrixClass {
     case 'session':
     case 'mod':
     case 'voice':
+    case 'app':
       return kind;
     default:
       return 'peer'; // kernel and peer are never socket clients: refused everywhere
@@ -931,6 +932,8 @@ export function createKernelDispatcher(o: DispatcherOptions): KernelDispatcher {
 
   const serve = async (s: ConnAuthState, m: string, frame: RpcRequestFrame, ctx: ConnectionContext): Promise<unknown> => {
     const cls = matrixClassOf(s);
+    // #app-link (8.4): an app's kind is refused on this socket whatever the verb (its protocol is gnomon-app:v1 on app.sock)
+    if (cls === 'app') throw new RpcRefusal('AUTH', 'app-not-client', 'apps are not clients on this socket (#app-link)', { verb: m }, { closeAfter: true });
     const access: Access = accessOf_(m, cls);
     // default deny: only a declared non-empty tier passes (an undefined permission is never "no restriction")
     if (typeof access !== 'string' || access.length === 0) throw new RpcRefusal('FORBIDDEN', 'matrix', `${m} is not callable by a ${cls} principal (§5)`, { verb: m, principalClass: cls });

@@ -50,3 +50,4 @@ export * from './taint-consequence.js';
 export * from './rewind-note.js';
 export * from './room.js';
 export * from './prefs.js';
+export * from './app.js';

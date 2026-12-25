@@ -349,6 +349,8 @@ export class SocketAuthenticator {
     if (!dev) return fail('unknown-device', 'device is not in the root-signed registry', ids);
     if (dev.principalId !== principal) return fail('principal-mismatch', 'device is registered to another principal', ids);
     if (dev.principalKind === 'peer') return fail('peer-not-client', 'peers are not clients (S32-01)', ids);
+    // #app-link (8.4): an app connects on app.sock with its own protocol, never on the main socket
+    if (dev.principalKind === 'app') return fail('app-not-client', 'apps are not clients on this socket (#app-link)', ids);
     const ring = new KeyRing();
     ring.addEd25519(dev.publicKeyPem);
     const msg = clientAuthMessage(nonce, this.serverKeyId, principal as string, deviceId as string, this.#o.endpointPath, conn.clientApi!, conn.features ?? []);

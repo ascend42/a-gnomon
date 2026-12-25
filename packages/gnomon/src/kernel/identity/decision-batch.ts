@@ -210,7 +210,7 @@ export function logQuarantineRowRefusal(r: Row): string | null {
 export const CLICK_APPROVE_DOMAIN = 'gnomon:approve:v2\n';
 export const CLICK_KEY_PREFIX = 'click:';
 /** The root card kinds, named in the refusal text only (the rule is the allowlist below). */
-export const CLICK_ROOT_KINDS: readonly string[] = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'grant', 'loop-trust', 'local.config', 'presence.mode', 'kernel-custody', 'log.quarantine', 'repin', 'root-grant']);
+export const CLICK_ROOT_KINDS: readonly string[] = Object.freeze(['install', 'uninstall', 'voice.enrol', 'mod.mcp.config', 'api-token', 'peer-pair', 'app-pair', 'grant', 'loop-trust', 'local.config', 'presence.mode', 'kernel-custody', 'log.quarantine', 'repin', 'root-grant']);
 /**
  * Aegis S2 M-3 (helper 1.11.1, ClickKey.swift clickApprovableKinds): the card kinds a click may approve, an ALLOWLIST.
  * A kind not listed (a root kind, voice-arm, a kind added later, a typo) is never a click. TD-2026-10-29-894: every

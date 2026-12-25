@@ -178,7 +178,7 @@ describe('G-MOD-12: a mod-supplied relayedFor or causes on an append is replaced
 
 describe('G-MOD-14: only a human-class caller earns a surface; a row without principal, surface or a tool agent folds as the unknown hand', () => {
   it('relaySurfaceOf: human gets gui or cli; agent, session, mod, voice, read token and peer get none, on any credential', () => {
-    expect(MATRIX_CLASSES).toEqual(['human', 'agent', 'session', 'mod', 'voice', 'readToken', 'peer']);
+    expect(MATRIX_CLASSES).toEqual(['human', 'agent', 'session', 'mod', 'voice', 'readToken', 'peer', 'app']);
     for (const cls of MATRIX_CLASSES) {
       for (const cred of ['gui', 'device', 'token', 'session', 'read-token', null, undefined]) {
         const want = cls !== 'human' ? undefined : cred === 'gui' ? 'gui' : 'cli';

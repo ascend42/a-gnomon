@@ -27,11 +27,10 @@ export const LEASE_REQUEST_KINDS = ['request.lease.release', 'request.lease.enfo
 export const ROOM_TOOLS = ['gnomon_room', 'gnomon_lease', 'gnomon_lease_release', 'gnomon_room_status'] as const;
 
 /**
- * Phase 2 names, RESERVED ONLY (spec §3.10, the Phase 2 paragraph): the kinds are registered so the names cannot be
- * taken, they have no payload check (so the kernel cannot append one), and neither tool is ever in a tools list.
+ * 8.4:app-link (section 1.5 of the design, TD-2026-12-25-833): the phase 2 names room.post, room.read,
+ * request.room.post, gnomon_room_post and gnomon_room_read are RETIRED. They were held for leaves, which are not built,
+ * so nothing registers, serves or writes them. ROOM_RESERVED_KINDS and ROOM_RESERVED_TOOLS are gone with them.
  */
-export const ROOM_RESERVED_KINDS = ['room.post', 'room.read', 'request.room.post'] as const;
-export const ROOM_RESERVED_TOOLS = ['gnomon_room_post', 'gnomon_room_read'] as const;
 
 /** A lane: the main checkout, or a linked worktree (`wt`, with its name). */
 export const ROOM_LANE_KINDS = ['main', 'wt'] as const;
@@ -453,7 +452,6 @@ export const ROOMS_DESCRIPTOR = Object.freeze({
   rows: [...ROOM_ROW_KINDS],
   requests: [...LEASE_REQUEST_KINDS],
   tools: [...ROOM_TOOLS],
-  reserved: { kinds: [...ROOM_RESERVED_KINDS], tools: [...ROOM_RESERVED_TOOLS] },
   laneKinds: [...ROOM_LANE_KINDS],
   views: [...ROOM_VIEWS],
   participantStates: [...ROOM_PARTICIPANT_STATES],

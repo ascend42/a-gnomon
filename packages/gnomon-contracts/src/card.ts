@@ -64,6 +64,9 @@ export const CARD_KINDS = [
   //              reads it as the session's reset card.
   'file-review',
   'netguard-resume',
+  // ── 8.4:app-link (#app-link, spec §3.11): the pairing card for a local app. accept (root, one password) or reject;
+  //    hand-only by voice, never standing. The code and the verified identity ride the card's hashed detail.
+  'app-pair',
 ] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 

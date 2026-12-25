@@ -75,6 +75,12 @@ components:
       file has a registry row (sibling or n/a reason), and the registry test
       proves per platform that the excluded set equals the rows that omit it,
       and that each row's platforms equal its file's marker.
+      #app-link (8.4, spec §3.11) closed doors, in this step: the card kind app-pair takes accept by root
+      and reject by cached presence (broker/classes.ts), never standing (standing-grant.ts) and never a
+      click (decision-batch.ts CLICK_ROOT_KINDS); a device row of kind app or peer or kernel is refused
+      (identity/registry.ts); a sign-in as an app on the main socket is refused app-not-client
+      (socket/auth.ts, socket/dispatch.ts serve, socket/methods.ts relay tiers). Nothing serves
+      gnomon-app:v1 yet: its grant, channel and socket are later steps.
     cli-map: >-
       src/cli/ by file (2026-10-27 symbol audit). The bins: gnomon.ts (the
       `gnomon` bin: routes each verb to its *-cli.ts module; --version and an

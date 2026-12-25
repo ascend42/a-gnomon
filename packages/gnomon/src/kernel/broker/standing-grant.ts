@@ -48,6 +48,8 @@ const DEVICE_KEY = /^udev:[0-9a-f]{40}$/;
 /** Card kinds a standing grant never covers (defence in depth: no tuple names them either). */
 export const NEVER_STANDING_KINDS: ReadonlySet<string> = new Set([
   'install', 'gate-class', 'fallback', 'declassify', 'peer-pair', 'api-token', 'grant', 'handoff',
+  // #app-link (8.4): a pairing is never covered by a standing grant
+  'app-pair',
   // ── 8.0:loops (gnomon-loops.md §3.1): trusting a loop is never standing; a loop-choice (continue is
   // hand-only fresh presence) is never standing either (defence in depth, Aegis LP1 review) ──
   'loop-trust',

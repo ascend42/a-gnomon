@@ -43,6 +43,8 @@ export const KIND_DECISIONS: Readonly<Record<CardKind, Readonly<Partial<Record<C
   handoff: { accept: 'fresh', reject: 'cached' },
   declassify: { accept: 'fresh', reject: 'fresh' },
   'peer-pair': { accept: 'root', reject: 'fresh' },
+  // #app-link (8.4): accepting a pairing writes the root-signed grant (one password); reject is cached presence (§1.1)
+  'app-pair': { accept: 'root', reject: 'cached' },
   reconsider: { extend: 'fresh', restart: 'fresh', reject: 'cached' },
   // TD-2026-10-19-298 (Aegis V2a L2): a `strictness` card is raised for detail.op 'mode.loosen' (run-mode.ts) AND
   // 'voice.widen' (#gnomon-voice); a consumer that reads strictness cards must branch on detail.op — voice.widen is

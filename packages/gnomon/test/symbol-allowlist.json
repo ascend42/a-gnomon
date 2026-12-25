@@ -77,6 +77,7 @@
     { "symbol": "#work-check-linker", "reason": "8.2.5 B2 sub-module of #work-check (packages/gnomon/src/platform/darwin/work-check-linker.ts: the cargo family's pinned developer dir, Aegis 825 §3); spec §15.5's work-check row and G-AWK-26 name it under #work-check (its file header tags #work-check), so Appendix A has no node for it" },
     { "symbol": "#contract-repo-room", "reason": "contract sub-component of #gnomon-contracts; spec has no node (packages/gnomon-contracts/src/room.ts: the closed shapes of #repo-room, spec §3.10, 8.3:linked-sessions)" },
     { "symbol": "#contract-config-prefs", "reason": "contract sub-component of #gnomon-contracts; spec has no node (packages/gnomon-contracts/src/prefs.ts: the closed preference keys of #config-prefs, spec §11.3, 8.3:linked-sessions)" },
+    { "symbol": "#contract-app-link", "reason": "contract sub-component of #gnomon-contracts; spec §3.11 (#app-link) is the node that covers it; packages/gnomon-contracts/src/app.ts holds the closed shapes of the paired-app rows, asks, settings and gnomon-app:v1 layouts (step 1: nothing served)" },
     { "symbol": "#card-text", "reason": "sub-component of #approval-broker; spec §3.4 describes the rule in prose and has no node (packages/gnomon/src/kernel/broker/card-text.ts: agent text on a kernel card line)" },
     { "symbol": "#gui-card-lines", "reason": "sub-component of #gui; spec §3.4 describes the rule in prose and has no node (packages/gnomon-gui/src/core/card-lines.ts: the lines of a card's Text nodes)" }
   ]

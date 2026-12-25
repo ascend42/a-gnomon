@@ -1,0 +1,760 @@
+/**
+ * #app-link (spec §3.11, TD-2026-12-25-833; reservation 8.4:app-link, the arc's ONE clientApiId move, contracts first):
+ * a paired local app (first: a-space) sees Gnomon's live sessions and may ask Gnomon to show one. This file is contracts
+ * only: the kernel-owned rows and the human's four asks, the closed settings table with its ranges and narrowing, the
+ * closed refusal reasons, and the protocol gnomon-app:v1 (its messages, patterns, byte layouts and vectors).
+ *
+ *   - APP_API_ID is hashed from APP_API_DESCRIPTOR alone (`sha256:` + hex of canonicalJson), pinned in
+ *     schemas/app-api.ids.json. Later protocol changes move that id, not clientApiId.
+ *   - The byte layouts are pure functions returning strings or bytes. This package never calls node:crypto (ids.ts):
+ *     the hashing it needs is internal.ts's sha256, and the ECDH, HKDF, AES and signatures live in the kernel and the
+ *     app's channel code (design §2.4).
+ *   - Nothing here serves a request. The door stays shut until the kernel's grant and channel steps.
+ *
+ * Platform-neutral like the rest of the package: no node:*.
+ */
+import { Checker, ISO_DATE_TIME, SHA256_TAGGED, canonicalJson, hex, sha256, utf8 } from './internal.js';
+import { HSID_PATTERN, ID_PATTERNS, ROOT_KEY_ID_PATTERN, ULID_PATTERN } from './ids.js';
+import { ANY_PRINCIPAL_PATTERN } from './principal.js';
+
+/* ── names and ids ────────────────────────────────────────────────────────────────────────────────────────────── */
+
+/** The protocol's name: the handshake's `protocols` entry, the descriptor's `protocol`, the client-API name. */
+export const APP_PROTOCOL = 'gnomon-app:v1' as const;
+/** The root-signed grant's schema name (closed keys, section 1.3). */
+export const APP_GRANT_SCHEMA = 'gnomon-app-grant:v1' as const;
+/** The hello feature a kernel that serves apps advertises. Reserved: no kernel advertises it in step 1. */
+export const APP_HELLO_FEATURE = 'apps' as const;
+/** The kernel socket, relative to the Gnomon home (`~/.gnomon/app.sock`). */
+export const APP_SOCKET_NAME = 'app.sock' as const;
+
+export const APP_ID_PATTERN = ID_PATTERNS.app;
+/** A session alias for the app: `s_` and 26 characters (design §2.7). The alphabet is this package's choice (lowercase Crockford, as hsid-short). */
+export const APP_ALIAS_PATTERN = /^s_[0-9a-hjkmnp-tv-z]{26}$/;
+export const APP_TEAM_PATTERN = /^[A-Z0-9]{10}$/;
+export const APP_IDENTIFIER_PATTERN = /^[A-Za-z0-9.-]{1,128}$/;
+/** A P-256 public key in X9.63 (65 bytes, 0x04 first), standard base64 with padding: 88 characters. */
+export const APP_PUBLIC_KEY_BYTES = 65 as const;
+export const APP_PUBLIC_KEY_PATTERN = /^[A-Za-z0-9+/]{87}=$/;
+/** A code directory hash: SHA-1 (40) or SHA-256 (64) lowercase hex. */
+export const APP_CDHASH_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export const APP_PROFILES = ['developer-id', 'development'] as const;
+export const APP_BINDING_KINDS = ['code-signature'] as const;
+/** Reserved and refused until built (design §1.3). */
+export const APP_RESERVED_BINDING_KINDS = ['hardware-key'] as const;
+export const APP_TRANSPORTS = ['local'] as const;
+/** Reserved and refused until built (design §1.3). */
+export const APP_RESERVED_TRANSPORTS = ['bridge'] as const;
+/** The gate name reserved for the hardware key path (refused until built, design §1.3). */
+export const APP_RESERVED_GATES = ['^bridge-paired'] as const;
+
+export const APP_NAMES = ['branch', 'project', 'title'] as const;
+/** The grant's two scope lists, exactly (design §1.3). */
+export const APP_GRANT_SCOPES = [['view'], ['show', 'view']] as const;
+export const APP_SCOPE_VIEW = 'view' as const;
+export const APP_SCOPE_SHOW = 'show' as const;
+
+/** The three kinds of settings scope (section 1.3 `app.settings.scope`). */
+export const APP_SCOPE_KINDS = ['all', 'app', 'repo'] as const;
+
+/* ── the rows (section 1.3) ───────────────────────────────────────────────────────────────────────────────────── */
+
+/** The kernel-owned rows of #app-link. `grant.app` is the row a pairing writes. */
+export const APP_ROW_KINDS = ['grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings'] as const;
+/** The human's four asks (a gui or device credential, no presence). */
+export const APP_REQUEST_KINDS = ['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window'] as const;
+
+export const APP_REVOKE_REASONS = ['human', 'replaced'] as const;
+export const APP_REFUSED_WHYS = ['wrong-program', 'program-changed', 'development'] as const;
+export const APP_PAIR_OPS = ['open', 'close'] as const;
+export const APP_WINDOW_OPS = ['shown', 'in-use', 'open-main'] as const;
+/** The ops that answer a show and so carry its showId. */
+export const APP_WINDOW_ANSWER_OPS = ['shown', 'in-use'] as const;
+
+/* ── the channel's limits (design §2.1, §2.3, §2.2 and the R-rules) ───────────────────────────────────────────── */
+
+export const APP_LINE_LIMITS = Object.freeze({
+  /** bytes per line sent to Gnomon */
+  toGnomon: 16 * 1024,
+  /** bytes per line sent to the app */
+  toApp: 4 * 1024 * 1024,
+  /** unsent bytes before Gnomon holds updates and later sends one merged change */
+  unsentHold: 256 * 1024,
+});
+export const APP_FRAME = Object.freeze({
+  /** nonce bytes: four zeros, then an 8-byte big-endian counter */
+  nonceBytes: 12,
+  counterBytes: 8,
+  tagBytes: 16,
+  /** reconnect at this many frames (R-rules: not 2^32) */
+  maxFrames: 2 ** 24,
+  /** reconnect at this many bytes (64 GiB) */
+  maxBytes: 64 * 2 ** 30,
+});
+export const APP_CERT = Object.freeze({
+  /** a certificate lasts 24 hours (H/KernelCert.swift:23); renew when this much remains */
+  renewWhenLeftMs: 6 * 60 * 60 * 1000,
+  /** at most one renewal try in this window */
+  tryEveryMs: 30 * 60 * 1000,
+});
+
+/* ── the settings table (section 3) ───────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * One row of section 3's table. `scopes` says where the setting may be stored: `all` (global), `app` (per paired app)
+ * and `repo` (per repository). `narrower` is the direction in which a setting gives less access: `low` or `high` for a
+ * number, `order` for an enum (narrowest first), `subset` for the names set, `lifetime` for a pairing's length.
+ */
+export type AppScopeKind = (typeof APP_SCOPE_KINDS)[number];
+export type AppSettingRow =
+  | {
+      key: string;
+      type: 'enum';
+      scopes: readonly AppScopeKind[];
+      default: string;
+      order: readonly string[];
+      /** the values in the normal range; the others below are warned */
+      normal: readonly string[];
+      warned: readonly string[];
+    }
+  | {
+      key: string;
+      type: 'int';
+      scopes: readonly AppScopeKind[];
+      default: number;
+      /** the unit the values count in (documentation; the values are plain integers) */
+      unit: 'ms' | 's' | 'min' | 'hours' | 'count' | 'minutes-of-day';
+      narrower: 'low' | 'high';
+      normalMin: number;
+      normalMax: number;
+      /** the warned extension, outside the normal range; null when none */
+      warnedMin: number | null;
+      warnedMax: number | null;
+    }
+  | {
+      key: string;
+      type: 'names';
+      scopes: readonly AppScopeKind[];
+      default: readonly string[];
+    }
+  | {
+      key: string;
+      type: 'lifetime';
+      scopes: readonly AppScopeKind[];
+      default: 'until-disconnected';
+    };
+
+const ALL: readonly AppScopeKind[] = ['all'];
+const ALL_APP: readonly AppScopeKind[] = ['all', 'app'];
+const ALL_APP_REPO: readonly AppScopeKind[] = ['all', 'app', 'repo'];
+const ALL_REPO: readonly AppScopeKind[] = ['all', 'repo'];
+
+/**
+ * Section 3's table, row by row. A value that is not in `normal` or the warned extension is refused by the contract.
+ * `order` runs narrowest first, so `recordShow` lists `on` first (logging on is narrower).
+ */
+export const APP_SETTINGS: readonly AppSettingRow[] = Object.freeze([
+  { key: 'connect', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'repoShown', type: 'enum', scopes: ALL_REPO, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'names', type: 'names', scopes: ALL_APP_REPO, default: ['branch', 'project', 'title'] },
+  { key: 'loopSessions', type: 'enum', scopes: ALL_REPO, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'removedSessions', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'appShow', type: 'enum', scopes: ALL_APP, default: 'on', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'showWindow', type: 'enum', scopes: ALL_APP, default: 'small', order: ['small', 'main'], normal: ['small'], warned: ['main'] },
+  { key: 'showKeyboard', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'appWindowApprove', type: 'enum', scopes: ALL_APP, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'showWait', type: 'int', scopes: ALL, default: 500, unit: 'ms', narrower: 'high', normalMin: 500, normalMax: 3000, warnedMin: 200, warnedMax: null },
+  { key: 'showRate', type: 'int', scopes: ALL_APP, default: 6, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 30, warnedMin: null, warnedMax: 600 },
+  { key: 'endedKeep', type: 'int', scopes: ALL_APP_REPO, default: 60, unit: 'min', narrower: 'low', normalMin: 0, normalMax: 24 * 60, warnedMin: null, warnedMax: 7 * 24 * 60 },
+  { key: 'pace', type: 'int', scopes: ALL_APP, default: 250, unit: 'ms', narrower: 'high', normalMin: 100, normalMax: 5000, warnedMin: 16, warnedMax: null },
+  { key: 'sessionsMax', type: 'int', scopes: ALL_APP, default: 256, unit: 'count', narrower: 'low', normalMin: 16, normalMax: 1024, warnedMin: null, warnedMax: 4096 },
+  { key: 'pairLife', type: 'lifetime', scopes: ALL_APP, default: 'until-disconnected' },
+  { key: 'pairWindow', type: 'int', scopes: ALL, default: 2, unit: 'min', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: 60 },
+  { key: 'pairTries', type: 'int', scopes: ALL, default: 5, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 10, warnedMin: null, warnedMax: null },
+  { key: 'appsMax', type: 'int', scopes: ALL, default: 8, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 32, warnedMin: null, warnedMax: 256 },
+  { key: 'connsPerApp', type: 'int', scopes: ALL, default: 2, unit: 'count', narrower: 'low', normalMin: 1, normalMax: 8, warnedMin: null, warnedMax: 64 },
+  { key: 'signinTime', type: 'int', scopes: ALL, default: 5, unit: 's', narrower: 'low', normalMin: 2, normalMax: 30, warnedMin: null, warnedMax: 120 },
+  { key: 'keepRunning', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['on', 'off'], warned: [] },
+  { key: 'devBuilds', type: 'enum', scopes: ALL, default: 'off', order: ['off', 'on'], normal: ['off'], warned: ['on'] },
+  { key: 'recordShow', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
+  { key: 'recordConnections', type: 'enum', scopes: ALL, default: 'on', order: ['on', 'off'], normal: ['on'], warned: ['off'] },
+]);
+
+/** The setting keys, and the keys each scope may store (section 3's Global, App and Repo columns). */
+export const APP_SETTING_KEYS: readonly string[] = Object.freeze(APP_SETTINGS.map((s) => s.key));
+export function appSettingKeysFor(scope: AppScopeKind): readonly string[] {
+  return APP_SETTINGS.filter((s) => s.scopes.includes(scope)).map((s) => s.key);
+}
+export function appSettingRow(key: string): AppSettingRow | undefined {
+  return APP_SETTINGS.find((s) => s.key === key);
+}
+
+/** pairLife's closed values: whole days from 1 to APP_PAIR_DAYS_MAX, then until-disconnected, then never (narrowest first). */
+export const APP_PAIR_LIFE_VALUES = ['until-disconnected', 'never'] as const;
+export const APP_PAIR_DAYS_MAX = 365 as const;
+
+/** One enum or int value's allowed domain for a setting (normal and warned together). */
+export function appSettingAllowed(row: AppSettingRow, value: unknown): boolean {
+  switch (row.type) {
+    case 'enum':
+      return typeof value === 'string' && (row.normal.includes(value) || row.warned.includes(value));
+    case 'int':
+      return typeof value === 'number' && Number.isSafeInteger(value) && value >= (row.warnedMin ?? row.normalMin) && value <= (row.warnedMax ?? row.normalMax);
+    case 'names':
+      return isSortedNameSet(value);
+    case 'lifetime':
+      return isPairLife(value);
+  }
+}
+
+/** Whether a value is in the warned extension (the screen states the risk and asks for one more press). */
+export function appSettingWarned(row: AppSettingRow, value: unknown): boolean {
+  switch (row.type) {
+    case 'enum':
+      return typeof value === 'string' && row.warned.includes(value);
+    case 'int':
+      return typeof value === 'number' && (value < row.normalMin || value > row.normalMax);
+    case 'names':
+    case 'lifetime':
+      return false;
+  }
+}
+
+function isSortedNameSet(v: unknown): v is string[] {
+  if (!Array.isArray(v)) return false;
+  if (!v.every((x) => typeof x === 'string' && (APP_NAMES as readonly string[]).includes(x))) return false;
+  return [...v].sort().join(',') === v.join(',') && new Set(v).size === v.length;
+}
+
+function isPairLife(v: unknown): boolean {
+  if (typeof v === 'string') return (APP_PAIR_LIFE_VALUES as readonly string[]).includes(v);
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 && v <= APP_PAIR_DAYS_MAX;
+}
+
+/**
+ * Whether `a` gives no more access than `b` for this setting: the narrowing rule of section 1.3 ("less access, a
+ * smaller number, a slower pace, a longer press delay, or logging on"). Equal values narrow each other.
+ */
+export function appSettingNoWider(key: string, a: unknown, b: unknown): boolean {
+  const row = appSettingRow(key);
+  if (!row) return false;
+  switch (row.type) {
+    case 'enum': {
+      const ia = row.order.indexOf(String(a));
+      const ib = row.order.indexOf(String(b));
+      return ia >= 0 && ib >= 0 && ia <= ib;
+    }
+    case 'int':
+      return typeof a === 'number' && typeof b === 'number' && (row.narrower === 'low' ? a <= b : a >= b);
+    case 'names':
+      return Array.isArray(a) && Array.isArray(b) && a.every((x) => b.includes(x));
+    case 'lifetime': {
+      const rank = (x: unknown): number => (typeof x === 'number' ? x : x === 'until-disconnected' ? APP_PAIR_DAYS_MAX + 1 : APP_PAIR_DAYS_MAX + 2);
+      return rank(a) <= rank(b);
+    }
+  }
+}
+
+/* ── refusals (section 1.4 and the show and protocol reasons of sections 2.8 and 2.9) ─────────────────────────── */
+
+/** Section 1.4: refusals on the human's side, with their codes. `bad-params`, `stale-base`, `not-found` and `matrix` cover the rest. */
+export const APP_REFUSAL_CODES: Readonly<Record<string, 'BAD_REQUEST' | 'FORBIDDEN' | 'UNSUPPORTED'>> = Object.freeze({
+  'app-pairing-busy': 'BAD_REQUEST',
+  'app-limit': 'BAD_REQUEST',
+  'app-above-grant': 'FORBIDDEN',
+  'app-unavailable': 'UNSUPPORTED',
+  'app-window': 'FORBIDDEN',
+});
+export const APP_REFUSAL_REASONS: readonly string[] = Object.freeze(Object.keys(APP_REFUSAL_CODES));
+/** Section 2.8: what a show answers with on the app socket. */
+export const APP_SHOW_REFUSALS = ['not-found', 'not-allowed', 'in-use', 'rate-limited', 'password-open', 'no-window'] as const;
+/** Sections 2.6 and 2.9: the protocol's own reasons on the app socket. */
+export const APP_PROTOCOL_REASONS = ['no-shared-protocol', 'identity-changed', 'development-off', 'not-paired', 'pairing-closed', 'busy', 'expired', 'refused', 'unavailable'] as const;
+/** The closed error codes of the protocol (section 2.9); each carries `reason` and `next`. */
+export const APP_ERROR_CODES = ['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED', 'UNAVAILABLE'] as const;
+export const APP_ERROR_NEXT = ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const;
+/** The `bye` and `pair.ended` closed values (sections 2.6, 2.9). */
+export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired'] as const;
+export const APP_PAIR_ENDED_WHYS = ['declined', 'cancelled', 'expired', 'failed'] as const;
+/** The handshake's two modes (section 2.2). */
+export const APP_PAIR_MODES = ['auth', 'pair'] as const;
+export const APP_SERVER_PIN_PREFIX = 'cert:sha256:' as const;
+export const APP_KERNEL_PIN_PREFIX = 'kernel:' as const;
+
+/* ── the protocol's messages and patterns (section 2) ─────────────────────────────────────────────────────────── */
+
+/** The domains that open each signed preimage and each key derivation (section 2.2, 2.3). */
+export const APP_DOMAINS = Object.freeze({
+  commit: 'gnomon:app-commit:v1',
+  server: 'gnomon:app-server:v1',
+  auth: 'gnomon:app-auth:v1',
+  pair: 'gnomon:app-pair:v1',
+  keys: 'gnomon:app-keys:v1',
+});
+/** HKDF info strings (section 2.3). */
+export const APP_KEY_INFO = Object.freeze({
+  appToGnomon: `${APP_DOMAINS.keys}\napp-to-gnomon`,
+  gnomonToApp: `${APP_DOMAINS.keys}\ngnomon-to-app`,
+  code: `${APP_DOMAINS.keys}\ncode`,
+});
+
+export const APP_MESSAGES = Object.freeze({
+  hello: { from: 'app', fields: ['protocols', 'mode', 'commit'] },
+  result: { from: 'gnomon', fields: ['protocol', 'serverEphemeral', 'serverKeyId', 'server', 'serverSig'] },
+  authStep: { from: 'app', fields: ['clientEphemeral', 'sig', 'appId'] },
+  pairStep: { from: 'app', fields: ['clientEphemeral', 'sig', 'publicKey'] },
+  authed: { from: 'gnomon', encrypted: true, fields: ['appId', 'scopes', 'names', 'limits', 'gnomonVersion'] },
+  waiting: { from: 'gnomon', encrypted: true, fields: ['state'] },
+  paired: { from: 'gnomon', encrypted: true, fields: ['appId'] },
+  pairEnded: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_PAIR_ENDED_WHYS },
+  bye: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_BYE_WHYS },
+  notPaired: { from: 'gnomon', fields: [] as const },
+  view: { from: 'app', fields: [] as const },
+  viewSnapshot: { from: 'gnomon', encrypted: true, fields: ['rev', 'at', 'truncated', 'sessions'] },
+  viewChanged: { from: 'gnomon', encrypted: true, fields: ['base', 'rev', 'truncated', 'set', 'gone'] },
+  viewReset: { from: 'gnomon', encrypted: true, fields: [] as const },
+  show: { from: 'app', encrypted: true, fields: ['alias'] },
+  showed: { from: 'gnomon', encrypted: true, fields: ['shown'] },
+  error: { from: 'gnomon', fields: ['code', 'reason', 'next'] },
+});
+
+/** The app's view of one session (section 2.7). Titles, labels and branches are untrusted text. */
+export const APP_SESSION_FIELDS = Object.freeze({
+  required: ['alias', 'project', 'agent', 'state', 'changedAt'] as const,
+  optional: ['title', 'branch'] as const,
+  projectFields: ['alias', 'label'] as const,
+  agents: ['claude', 'local'] as const,
+  states: ['working', 'waiting', 'idle', 'ended'] as const,
+  labelMax: 80,
+});
+
+/** The `view` snapshot's and change's closed keys. */
+export const APP_VIEW_KEYS = Object.freeze({
+  snapshot: ['rev', 'at', 'truncated', 'sessions'] as const,
+  changed: ['base', 'rev', 'truncated', 'set', 'gone'] as const,
+});
+
+/** The limits an `auth` result carries (section 2.2 step 4). */
+export const APP_AUTH_LIMIT_KEYS = Object.freeze(['batchMs', 'showPerMinute', 'maxSessions'] as const);
+
+/** The app's check of Gnomon (R5): the key id's prefix and the pin's prefix. */
+export const APP_SERVER_KEY_ID_PREFIX = 'gkey:v1:' as const;
+
+/** The fixed byte-layout vectors' inputs. Changing a layout changes these strings, so it moves APP_API_ID. */
+const VECTOR_EPHEMERAL = 'BBBB';
+const VECTOR_SERVER_EPHEMERAL = 'CCCC';
+const VECTOR_APP_ID = 'app:01HZZZZZZZZZZZZZZZZZZZZZZZ';
+const VECTOR_HELLO_COMMIT = 'DDDD';
+
+/* ── base64 (standard alphabet, padded) ───────────────────────────────────────────────────────────────────────── */
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Standard base64 with padding. */
+export function appBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!;
+    const b1 = i + 1 < bytes.length ? bytes[i + 1]! : undefined;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2]! : undefined;
+    const n = (b0 << 16) | ((b1 ?? 0) << 8) | (b2 ?? 0);
+    out += B64[(n >> 18) & 63]! + B64[(n >> 12) & 63]! + (b1 === undefined ? '=' : B64[(n >> 6) & 63]!) + (b2 === undefined ? '=' : B64[n & 63]!);
+  }
+  return out;
+}
+
+/** Decodes standard padded base64, or undefined when the text is not well-formed. It does not require canonical bits. */
+export function appUnbase64(text: string): Uint8Array | undefined {
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*(?:==|=)?$/.test(text)) return undefined;
+  const pad = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  const out = new Uint8Array((text.length / 4) * 3 - pad);
+  let o = 0;
+  for (let i = 0; i < text.length; i += 4) {
+    const v = [0, 1, 2, 3].map((k) => (text[i + k] === '=' ? 0 : B64.indexOf(text[i + k]!)));
+    const n = (v[0]! << 18) | (v[1]! << 12) | (v[2]! << 6) | v[3]!;
+    const bytes = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    for (let k = 0; k < 3 && o < out.length; k++) out[o++] = bytes[k]!;
+  }
+  return out;
+}
+
+/**
+ * R5: a base64 field is canonical when decoding and encoding it again gives the same text. Node accepts some
+ * non-canonical forms that Swift refuses, so every field the protocol reads is checked this way.
+ */
+export function isCanonicalAppBase64(text: unknown): text is string {
+  if (typeof text !== 'string') return false;
+  const bytes = appUnbase64(text);
+  return bytes !== undefined && appBase64(bytes) === text;
+}
+
+/* ── pure byte layouts (section 2.2 and 2.3) ──────────────────────────────────────────────────────────────────── */
+
+export type AppMode = (typeof APP_PAIR_MODES)[number];
+
+/** `commit`'s preimage: the domain, mode, clientEphemeral and subject, joined by "\n" with no final newline (section 2.2). */
+export function appCommitPreimage(mode: AppMode, clientEphemeral: string, subject: string): string {
+  return [APP_DOMAINS.commit, mode, clientEphemeral, subject].join('\n');
+}
+/** `commit`: base64 of SHA-256 of the preimage. */
+export function appCommit(mode: AppMode, clientEphemeral: string, subject: string): string {
+  return appBase64(sha256(appCommitPreimage(mode, clientEphemeral, subject)));
+}
+
+/** `pin` of a certificate: `cert:sha256:` and the hex of SHA-256 of the certificate key's 65 raw bytes (R5). */
+export function appCertPin(certKeyRaw: Uint8Array): string {
+  return `${APP_SERVER_PIN_PREFIX}${hex(sha256(certKeyRaw))}`;
+}
+/** `pin` without a certificate (a development home): `kernel:` and the server key id. */
+export function appKernelPin(serverKeyId: string): string {
+  return `${APP_KERNEL_PIN_PREFIX}${serverKeyId}`;
+}
+/** `serverKeyId` (R5): `gkey:v1:` and the hex SHA-256 of the key's text. */
+export function appServerKeyId(keyText: string): string {
+  return `${APP_SERVER_KEY_ID_PREFIX}${hex(sha256(utf8(keyText)))}`;
+}
+
+/** `S`, the preimage Gnomon's `serverSig` signs (section 2.2): the fixed domain, then eight lines. */
+export function appServerPreimage(p: { protocol: string; offered: readonly string[]; mode: AppMode; commit: string; serverEphemeral: string; serverKeyId: string; pin: string }): string {
+  return [APP_DOMAINS.server, p.protocol, p.offered.join(','), p.mode, p.commit, p.serverEphemeral, p.serverKeyId, p.pin].join('\n');
+}
+
+/**
+ * `A`, the preimage the app's `sig` signs: the auth or pair domain, the hex SHA-256 of `S`, the clientEphemeral and the
+ * subject (the appId for auth, the base64 publicKey for pair).
+ */
+export function appClientPreimage(mode: AppMode, serverPreimage: string, clientEphemeral: string, subject: string): string {
+  const domain = mode === 'pair' ? APP_DOMAINS.pair : APP_DOMAINS.auth;
+  return [domain, hex(sha256(serverPreimage)), clientEphemeral, subject].join('\n');
+}
+
+/** The salt of the channel's HKDF: SHA-256 of `A`'s bytes (section 2.3). */
+export function appSalt(clientPreimage: string): Uint8Array {
+  return sha256(clientPreimage);
+}
+
+/**
+ * The pairing code (section 2.3): eight HKDF bytes read as a big-endian number, modulo 1,000,000, shown as six digits.
+ * The HKDF output is the caller's; this only reads the bytes.
+ */
+export function appPairingCode(hkdfBytes: Uint8Array): string {
+  if (hkdfBytes.length !== 8) throw new RangeError('the pairing code reads 8 HKDF bytes');
+  let n = 0n;
+  for (const b of hkdfBytes) n = (n << 8n) | BigInt(b);
+  return (n % 1000000n).toString().padStart(6, '0');
+}
+
+/** The 12-byte nonce of frame `counter` (four zero bytes, then the counter as 8 big-endian bytes; never sent). */
+export function appFrameNonce(counter: number): Uint8Array {
+  if (!Number.isSafeInteger(counter) || counter < 0 || counter >= APP_FRAME.maxFrames) throw new RangeError('frame counter out of range');
+  const out = new Uint8Array(APP_FRAME.nonceBytes);
+  let n = BigInt(counter);
+  for (let i = APP_FRAME.nonceBytes - 1; i >= 4; i--) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
+  return out;
+}
+
+/** One sealed frame on the wire: base64 of the ciphertext and its 16-byte tag, then a newline. */
+export function appFrameLine(sealed: Uint8Array): string {
+  if (sealed.length < APP_FRAME.tagBytes) throw new RangeError('a sealed frame holds at least its tag');
+  return `${appBase64(sealed)}\n`;
+}
+
+/* ── row checks (section 1.3) ─────────────────────────────────────────────────────────────────────────────────── */
+
+/** Payload keys of the app rows and the four asks (event.ts publishes both tables). */
+export const APP_KIND_PAYLOADS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'grant.app': Object.freeze(['appId', 'grant', 'sig', 'by']),
+  'app.revoked': Object.freeze(['appId', 'reason', 'by']),
+  'app.connected': Object.freeze(['appId', 'cdhash', 'version']),
+  'app.refused': Object.freeze(['appId', 'why']),
+  'app.shown': Object.freeze(['appId', 'hsid']),
+  'app.settings': Object.freeze(['scope', 'rev', 'values', 'by']),
+  'request.app.pair': Object.freeze(['op', 'names', 'show', 'until']),
+  'request.app.revoke': Object.freeze(['appId']),
+  'request.app.settings': Object.freeze(['scope', 'base', 'set']),
+  'request.app.window': Object.freeze(['op', 'hsid', 'showId']),
+});
+export const APP_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'app.connected': Object.freeze(['version']),
+  'request.app.pair': Object.freeze(['names', 'show', 'until']),
+  'request.app.window': Object.freeze(['showId']),
+});
+
+/** The grant's closed keys (section 1.3, plus R4's logId). */
+export const APP_GRANT_KEYS = Object.freeze(['appId', 'publicKey', 'binding', 'transport', 'scopes', 'names', 'until', 'cardId', 'createdAt', 'logId'] as const);
+export const APP_BINDING_KEYS = Object.freeze(['kind', 'teamId', 'identifier', 'profile'] as const);
+export const APP_SIG_KEYS = Object.freeze(['signer', 'sig'] as const);
+export const APP_SCOPE_OBJECT_KEYS = Object.freeze({ all: [] as const, app: ['teamId', 'identifier'] as const, repo: ['repoKey'] as const });
+
+/** A grant: the exact root-signed row. Checks shape and closed values; the signature is the caller's. */
+export function checkAppGrant(c: Checker, p: string, g: unknown): void {
+  if (!c.obj(p, g)) return;
+  c.closed(p, g, APP_GRANT_KEYS);
+  c.required(p, g, APP_GRANT_KEYS);
+  if ('appId' in g) c.str(`${p}.appId`, g.appId, APP_ID_PATTERN, 'app:<ULID>');
+  if ('publicKey' in g) checkAppPublicKey(c, `${p}.publicKey`, g.publicKey);
+  if ('binding' in g) checkAppBinding(c, `${p}.binding`, g.binding);
+  if ('transport' in g) {
+    if (typeof g.transport === 'string' && (APP_RESERVED_TRANSPORTS as readonly string[]).includes(g.transport)) c.fail(`${p}.transport`, 'is reserved until built');
+    else c.closedEnum(`${p}.transport`, g.transport, APP_TRANSPORTS);
+  }
+  if ('scopes' in g) {
+    const ok = APP_GRANT_SCOPES.some((s) => JSON.stringify(s) === JSON.stringify(g.scopes));
+    if (!ok) c.fail(`${p}.scopes`, 'is ["view"] or ["show","view"]');
+  }
+  if ('names' in g && c.arr(`${p}.names`, g.names)) {
+    g.names.forEach((x, i) => c.closedEnum(`${p}.names[${i}]`, x, APP_NAMES));
+    if (!isSortedNameSet(g.names)) c.fail(`${p}.names`, 'is a sorted set of branch, project and title');
+  }
+  if ('until' in g && g.until !== null) c.str(`${p}.until`, g.until, ISO_DATE_TIME, 'an ISO date-time, or null for never');
+  if ('cardId' in g) c.str(`${p}.cardId`, g.cardId, ID_PATTERNS.card, 'card:<ULID>');
+  if ('createdAt' in g) c.str(`${p}.createdAt`, g.createdAt, ISO_DATE_TIME, 'an ISO date-time');
+  if ('logId' in g) c.str(`${p}.logId`, g.logId, ID_PATTERNS.log, 'log:<ULID> (the log the grant was made in)');
+}
+
+export function checkAppPublicKey(c: Checker, p: string, v: unknown): void {
+  if (!c.str(p, v, APP_PUBLIC_KEY_PATTERN, 'a P-256 public key: 65 bytes, base64 (88 characters)')) return;
+  const bytes = appUnbase64(v);
+  if (!bytes || bytes.length !== APP_PUBLIC_KEY_BYTES || bytes[0] !== 0x04) c.fail(p, 'is an X9.63 uncompressed P-256 point (65 bytes, 0x04 first)');
+  else if (!isCanonicalAppBase64(v)) c.fail(p, 'is canonical base64');
+}
+
+function checkAppBinding(c: Checker, p: string, b: unknown): void {
+  if (!c.obj(p, b)) return;
+  c.closed(p, b, APP_BINDING_KEYS);
+  c.required(p, b, APP_BINDING_KEYS);
+  if ('kind' in b) {
+    if (typeof b.kind === 'string' && (APP_RESERVED_BINDING_KINDS as readonly string[]).includes(b.kind)) c.fail(`${p}.kind`, 'is reserved until built');
+    else c.closedEnum(`${p}.kind`, b.kind, APP_BINDING_KINDS);
+  }
+  if ('teamId' in b) c.str(`${p}.teamId`, b.teamId, APP_TEAM_PATTERN, '10 characters of A-Z and 0-9');
+  if ('identifier' in b) c.str(`${p}.identifier`, b.identifier, APP_IDENTIFIER_PATTERN, '1 to 128 of A-Z, a-z, 0-9, "." and "-"');
+  if ('profile' in b) c.closedEnum(`${p}.profile`, b.profile, APP_PROFILES);
+}
+
+/** A settings scope: all, app {teamId, identifier} or repo {repoKey}. */
+export function checkAppScope(c: Checker, p: string, s: unknown): void {
+  if (!c.obj(p, s)) return;
+  if (!('kind' in s)) {
+    c.fail(`${p}.kind`, 'is required');
+    return;
+  }
+  c.closedEnum(`${p}.kind`, s.kind, APP_SCOPE_KINDS);
+  const kind = s.kind as AppScopeKind;
+  if (!(APP_SCOPE_KINDS as readonly string[]).includes(kind)) return;
+  const keys = ['kind', ...APP_SCOPE_OBJECT_KEYS[kind]];
+  c.closed(p, s, keys);
+  c.required(p, s, keys);
+  if (kind === 'app') {
+    if ('teamId' in s) c.str(`${p}.teamId`, s.teamId, APP_TEAM_PATTERN, '10 characters of A-Z and 0-9');
+    if ('identifier' in s) c.str(`${p}.identifier`, s.identifier, APP_IDENTIFIER_PATTERN, '1 to 128 of A-Z, a-z, 0-9, "." and "-"');
+  }
+  if (kind === 'repo' && 'repoKey' in s) c.str(`${p}.repoKey`, s.repoKey, SHA256_TAGGED, 'sha256:<hex> (the repo key)');
+}
+
+/** A settings object (a scope's values): closed to the keys that scope may store; each value in its range. */
+export function checkAppSettingValues(c: Checker, p: string, scope: AppScopeKind, values: unknown): void {
+  if (!c.obj(p, values)) return;
+  const allowed = appSettingKeysFor(scope);
+  c.closed(p, values, allowed);
+  for (const k of Object.keys(values)) {
+    const row = appSettingRow(k);
+    if (!row) continue;
+    if (!appSettingAllowed(row, values[k])) c.fail(`${p}.${k}`, `is a value of ${k} in its normal or warned range`);
+  }
+}
+
+/** The app's checks of one row or ask. Returns false for a kind that is not an app row. */
+export function checkAppKindPayload(c: Checker, kind: string, v: Record<string, unknown>): boolean {
+  switch (kind) {
+    case 'grant.app':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      if ('grant' in v) checkAppGrant(c, 'grant', v.grant);
+      if ('sig' in v && c.obj('sig', v.sig)) {
+        c.closed('sig', v.sig, APP_SIG_KEYS);
+        c.required('sig', v.sig, APP_SIG_KEYS);
+        if ('signer' in v.sig) c.str('sig.signer', v.sig.signer, ROOT_KEY_ID_PATTERN, 'the root key id (gkey-p256:v1)');
+        if ('sig' in v.sig && !isCanonicalAppBase64(v.sig.sig)) c.fail('sig.sig', 'is canonical base64');
+      }
+      if ('by' in v) c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id');
+      return true;
+    case 'app.revoked':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      if ('reason' in v) c.closedEnum('reason', v.reason, APP_REVOKE_REASONS);
+      if ('by' in v) {
+        if (v.reason === 'replaced' && v.by !== null) c.fail('by', 'is null when reason is replaced');
+        else if (v.reason === 'human') c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id');
+        else if (v.by !== null) c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id, or null');
+      }
+      return true;
+    case 'app.connected':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      if ('cdhash' in v) c.str('cdhash', v.cdhash, APP_CDHASH_PATTERN, 'a code directory hash (40 or 64 lowercase hex)');
+      if ('version' in v && (typeof v.version !== 'string' || v.version.length === 0 || v.version.length > 64 || /[\u0000-\u001f\u007f]/.test(v.version))) {
+        c.fail('version', 'is single-line text of 1 to 64 characters');
+      }
+      return true;
+    case 'app.refused':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      if ('why' in v) c.closedEnum('why', v.why, APP_REFUSED_WHYS);
+      return true;
+    case 'app.shown':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      return true;
+    case 'app.settings':
+      if ('scope' in v) checkAppScope(c, 'scope', v.scope);
+      if ('rev' in v) c.int('rev', v.rev, 0);
+      if ('values' in v && isScopeKind(v.scope)) checkAppSettingValues(c, 'values', v.scope.kind, v.values);
+      if ('by' in v) c.str('by', v.by, ANY_PRINCIPAL_PATTERN, 'a principal id');
+      return true;
+    case 'request.app.pair':
+      if ('op' in v) c.closedEnum('op', v.op, APP_PAIR_OPS);
+      if (v.op === 'close' && ('names' in v || 'show' in v || 'until' in v)) c.fail('op', 'close takes no names, show or until');
+      if ('names' in v && c.arr('names', v.names)) {
+        v.names.forEach((x, i) => c.closedEnum(`names[${i}]`, x, APP_NAMES));
+        if (!isSortedNameSet(v.names)) c.fail('names', 'is a sorted set of branch, project and title');
+      }
+      if ('show' in v) c.bool('show', v.show);
+      if ('until' in v && v.until !== null) c.str('until', v.until, ISO_DATE_TIME, 'an ISO date-time, or null for never');
+      return true;
+    case 'request.app.revoke':
+      if ('appId' in v) c.str('appId', v.appId, APP_ID_PATTERN, 'app:<ULID>');
+      return true;
+    case 'request.app.settings':
+      if ('scope' in v) checkAppScope(c, 'scope', v.scope);
+      if ('base' in v) c.int('base', v.base, 0);
+      if ('set' in v && isScopeKind(v.scope)) checkAppSettingValues(c, 'set', v.scope.kind, v.set);
+      return true;
+    case 'request.app.window':
+      if ('op' in v) c.closedEnum('op', v.op, APP_WINDOW_OPS);
+      if ('hsid' in v) c.str('hsid', v.hsid, HSID_PATTERN, 'an hsid');
+      if (typeof v.op === 'string' && (APP_WINDOW_ANSWER_OPS as readonly string[]).includes(v.op) && !('showId' in v)) c.fail('showId', 'answers a show and names it');
+      if (v.op === 'open-main' && 'showId' in v) c.fail('showId', 'is absent for open-main');
+      if ('showId' in v) c.str('showId', v.showId, ULID_PATTERN, 'the showId of the gui.show notification (a ULID)');
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isScopeKind(s: unknown): s is { kind: AppScopeKind } {
+  return typeof s === 'object' && s !== null && (APP_SCOPE_KINDS as readonly string[]).includes((s as { kind?: string }).kind ?? '');
+}
+
+/* ── the protocol descriptor (APP_API_ID, pinned in schemas/app-api.ids.json) ─────────────────────────────────── */
+
+/** Fixed inputs and the exact strings every layout produces for them. A changed layout changes these, so it moves APP_API_ID. */
+const APP_VECTOR_PREIMAGE_HELLO = appCommitPreimage('auth', VECTOR_EPHEMERAL, VECTOR_APP_ID);
+const APP_VECTOR_SERVER_PRE = appServerPreimage({
+  protocol: APP_PROTOCOL,
+  offered: [APP_PROTOCOL],
+  mode: 'auth',
+  commit: VECTOR_HELLO_COMMIT,
+  serverEphemeral: VECTOR_SERVER_EPHEMERAL,
+  serverKeyId: appServerKeyId('vector-key'),
+  pin: appCertPin(new Uint8Array(APP_PUBLIC_KEY_BYTES).fill(7)),
+});
+
+export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
+  protocol: APP_PROTOCOL,
+  transport: {
+    socket: APP_SOCKET_NAME,
+    socketMode: '0600',
+    homeMode: '0700',
+    framing: 'one JSON-RPC 2.0 object per line; the handshake lines carry "rpc": "gnomon-app:v1"',
+    frames: 'one encrypted frame per line after the handshake',
+    lineLimits: APP_LINE_LIMITS,
+    unsentHold: APP_LINE_LIMITS.unsentHold,
+  },
+  handshake: {
+    steps: ['hello', 'result', 'auth-or-pair', 'result-encrypted', 'check-b'],
+    modes: [...APP_PAIR_MODES],
+    commitDomain: APP_DOMAINS.commit,
+    serverDomain: APP_DOMAINS.server,
+    authDomain: APP_DOMAINS.auth,
+    pairDomain: APP_DOMAINS.pair,
+    keyInfo: APP_KEY_INFO,
+    ecdh: 'P-256',
+    ephemeralKeys: 'X9.63, standard base64 with padding; one new pair per side per connection',
+    serverSignature: 'Ed25519 over S by the kernel key',
+    clientSignature: 'ECDSA P-256 with SHA-256, DER, over A by the app key',
+    hash: 'SHA-256',
+    kdf: 'HKDF-SHA256',
+    aead: 'AES-256-GCM',
+    pinForms: [APP_SERVER_PIN_PREFIX, APP_KERNEL_PIN_PREFIX],
+    serverKeyIdPrefix: APP_SERVER_KEY_ID_PREFIX,
+    pairingCodeDigits: 6,
+    pairingCodeBytes: 8,
+    pairingCodeModulus: 1000000,
+  },
+  frame: { ...APP_FRAME, nonce: 'four zero bytes, then an 8-byte big-endian counter', noAad: true, nonceNeverSent: true },
+  messages: APP_MESSAGES,
+  patterns: {
+    appId: APP_ID_PATTERN.source,
+    alias: APP_ALIAS_PATTERN.source,
+    team: APP_TEAM_PATTERN.source,
+    identifier: APP_IDENTIFIER_PATTERN.source,
+    publicKey: APP_PUBLIC_KEY_PATTERN.source,
+    cdhash: APP_CDHASH_PATTERN.source,
+  },
+  session: { fields: APP_SESSION_FIELDS, viewKeys: APP_VIEW_KEYS, authLimitKeys: APP_AUTH_LIMIT_KEYS },
+  errors: { codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
+  vectors: {
+    commit: { preimage: APP_VECTOR_PREIMAGE_HELLO, commit: appCommit('auth', VECTOR_EPHEMERAL, VECTOR_APP_ID) },
+    server: { preimage: APP_VECTOR_SERVER_PRE },
+    client: { preimage: appClientPreimage('auth', APP_VECTOR_SERVER_PRE, VECTOR_EPHEMERAL, VECTOR_APP_ID) },
+    pairingCode: { hkdfBytes: [0, 0, 0, 0, 0, 0, 1, 2], code: appPairingCode(Uint8Array.from([0, 0, 0, 0, 0, 0, 1, 2])) },
+    frameNonce: { counter: 5, nonce: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5] },
+  },
+});
+
+/** The protocol's id: `sha256:` and the hex of SHA-256 over canonicalJson of the descriptor. */
+export const APP_API_ID: string = `sha256:${hex(sha256(canonicalJson(APP_PROTOCOL_DESCRIPTOR)))}`;
+
+/** What the client API descriptor publishes of #app-link (client-api.ts `apps`): the rows, asks, settings and reasons. */
+export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
+  protocol: APP_PROTOCOL,
+  feature: APP_HELLO_FEATURE,
+  status: { field: 'status.apps', humanOnly: true },
+  card: 'app-pair',
+  rows: [...APP_ROW_KINDS],
+  requests: [...APP_REQUEST_KINDS],
+  payloadKeys: APP_KIND_PAYLOADS,
+  optionalKeys: APP_KIND_PAYLOAD_OPTIONAL,
+  grant: { schema: APP_GRANT_SCHEMA, keys: [...APP_GRANT_KEYS], bindingKeys: [...APP_BINDING_KEYS], bindingKinds: [...APP_BINDING_KINDS], reservedBindingKinds: [...APP_RESERVED_BINDING_KINDS], transports: [...APP_TRANSPORTS], reservedTransports: [...APP_RESERVED_TRANSPORTS], reservedGates: [...APP_RESERVED_GATES], profiles: [...APP_PROFILES], scopes: APP_GRANT_SCOPES.map((s) => [...s]), names: [...APP_NAMES] },
+  revokeReasons: [...APP_REVOKE_REASONS],
+  refusedWhys: [...APP_REFUSED_WHYS],
+  pairOps: [...APP_PAIR_OPS],
+  windowOps: [...APP_WINDOW_OPS],
+  settings: {
+    scopeKinds: [...APP_SCOPE_KINDS],
+    rows: APP_SETTINGS.map((s) => ({ ...s, scopes: [...s.scopes] })),
+    pairLife: { values: [...APP_PAIR_LIFE_VALUES], daysMax: APP_PAIR_DAYS_MAX },
+  },
+  refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
+  notification: { method: 'gui.show', params: ['showId', 'hsid'] },
+});
+
+/** Deep-freezes a descriptor (the frozen clientApiId inputs). */
+function deepFreezeLocal<T>(v: T): T {
+  const seen = new Set<unknown>();
+  const walk = (x: unknown): void => {
+    if (!x || typeof x !== 'object' || seen.has(x)) return;
+    seen.add(x);
+    Object.freeze(x);
+    for (const y of Object.values(x as Record<string, unknown>)) walk(y);
+  };
+  walk(v);
+  return v;
+}
+
+/** Retired names of 8.4:app-link (section 1.5): none is served or written, and the names are no longer reserved. */
+export const APP_RETIRED_NAMES = Object.freeze({
+  kinds: ['room.post', 'room.read', 'request.room.post'] as const,
+  tools: ['gnomon_room_post', 'gnomon_room_read'] as const,
+});

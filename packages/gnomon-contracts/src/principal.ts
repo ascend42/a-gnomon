@@ -13,7 +13,8 @@
 import { crockford, sha256 } from './internal.js';
 import { ROOT_KEY_ID_PATTERN, keyId8 } from './ids.js';
 
-export const PRINCIPAL_KINDS = ['human', 'agent', 'session', 'kernel', 'mod', 'voice', 'peer'] as const;
+/** `app` (#app-link, spec §3.11): a paired local app. A device row can never carry it (registry.ts refuses it). */
+export const PRINCIPAL_KINDS = ['human', 'agent', 'session', 'kernel', 'mod', 'voice', 'peer', 'app'] as const;
 export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
 
 /** ns alphabet: lowercase Crockford base32 (matches the spec example `a1b2c3d4`). */

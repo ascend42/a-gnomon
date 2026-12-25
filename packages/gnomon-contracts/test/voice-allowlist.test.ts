@@ -61,6 +61,8 @@ const EXPECTED: Record<string, Record<Cls, string[]>> = {
   'session-reset': { reversible: [], gate: [], judgment: [] },
   'file-review': { reversible: [], gate: [], judgment: [] },
   'netguard-resume': { reversible: [], gate: [], judgment: [] },
+  // 8.4:app-link: a pairing is hand-only (no voice, either direction)
+  'app-pair': { reversible: ['reject'], gate: ['reject'], judgment: ['reject'] },
 };
 
 /** Approving decisions take the hold; deny-direction and withdraw do not (§14.7 Hold, echo, undo; D66). */

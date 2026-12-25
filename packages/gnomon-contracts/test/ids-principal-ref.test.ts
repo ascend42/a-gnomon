@@ -134,7 +134,7 @@ describe('principals: compare by full rootKeyId, never ns (G-ID-08 contract half
   const rootB = `gkey-p256:v1:${'b'.repeat(64)}`;
 
   it('kinds include peer', () => {
-    expect(PRINCIPAL_KINDS).toEqual(['human', 'agent', 'session', 'kernel', 'mod', 'voice', 'peer']);
+    expect(PRINCIPAL_KINDS).toEqual(['human', 'agent', 'session', 'kernel', 'mod', 'voice', 'peer', 'app']);
   });
   it('same ns, different root ⇒ different principals (ground ns collision)', () => {
     expect(samePrincipal({ principalId: 'p:a1b2c3d4/ascend', rootKeyId: rootA }, { principalId: 'p:a1b2c3d4/ascend', rootKeyId: rootB })).toBe(false);

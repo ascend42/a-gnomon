@@ -128,6 +128,8 @@ export const ID_PREFIXES = {
   dim: 'dim:',
   /** the Desk (TD-2026-10-20-812): one offer.shown row and the decision on it */
   offer: 'offer:',
+  /** #app-link (spec §3.11): a paired app's id, `app:<ULID>`, minted when a pairing writes its grant */
+  app: 'app:',
 } as const;
 export type IdKind = keyof typeof ID_PREFIXES;
 
