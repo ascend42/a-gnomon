@@ -289,6 +289,18 @@ export const APP_PROJECT_ALIAS_PATTERN = /^p_[0-9a-hjkmnp-tv-z]{26}$/;
 /** The `bye` and `pair.ended` closed values (sections 2.6, 2.9). */
 export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired'] as const;
 export const APP_PAIR_ENDED_WHYS = ['declined', 'cancelled', 'expired', 'failed'] as const;
+/** Each `protocols` entry of hello has this form: name:vN (the channel refuses any other, channel.ts PROTOCOL_NAME). */
+export const APP_PROTOCOL_NAME_PATTERN = /^[a-z][a-z0-9-]*:v[0-9]+$/;
+/** The app's requests and Gnomon's notifications, by method name (the kernel's protocol.ts holds the same lists). */
+export const APP_REQUEST_METHODS = ['hello', 'auth', 'pair', 'view', 'show'] as const;
+export const APP_NOTIFICATION_METHODS = ['paired', 'pair.ended', 'view.changed', 'view.reset', 'bye', 'not-paired'] as const;
+/** JSON-RPC's server-range code for an error; the closed error code rides in message and data.code. */
+export const APP_RPC_ERROR_CODE = -32000 as const;
+/** session.agent is open for readers: the kernel sends only these, and an app must accept any other value of at most APP_AGENT_MAX characters. */
+export const APP_AGENT_KNOWN = ['claude', 'local'] as const;
+export const APP_AGENT_MAX = 32 as const;
+/** The windows a show opens (gui.show's window). */
+export const APP_SHOW_WINDOWS = ['small', 'main'] as const;
 /** The handshake's two modes (section 2.2). */
 export const APP_PAIR_MODES = ['auth', 'pair'] as const;
 export const APP_SERVER_PIN_PREFIX = 'cert:sha256:' as const;
@@ -323,8 +335,8 @@ export const APP_MESSAGES = Object.freeze({
   paired: { from: 'gnomon', encrypted: true, fields: ['appId'] },
   pairEnded: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_PAIR_ENDED_WHYS },
   bye: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_BYE_WHYS },
-  // the app acts only on an encrypted not-paired: it forgets its id on that one, never on a plain one
-  notPaired: { from: 'gnomon', encrypted: true, fields: [] as const },
+  // only an encrypted not-paired counts: on it the app KEEPS its key and id until the person reconnects; it only stops retrying
+  notPaired: { from: 'gnomon', encrypted: true, fields: [] as const, effect: 'keeps its key and id until the person reconnects; stops retrying' },
   view: { from: 'app', encrypted: true, fields: [] as const },
   viewSnapshot: { from: 'gnomon', encrypted: true, fields: ['rev', 'at', 'truncated', 'sessions'] },
   viewChanged: { from: 'gnomon', encrypted: true, fields: ['base', 'rev', 'truncated', 'set', 'gone'] },
@@ -727,12 +739,18 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     socketMode: '0600',
     homeMode: '0700',
     framing: 'one JSON-RPC 2.0 object per line; the handshake lines carry "rpc": "gnomon-app:v1"',
+    methods: {
+      requests: [...APP_REQUEST_METHODS],
+      notifications: [...APP_NOTIFICATION_METHODS],
+      error: { code: APP_RPC_ERROR_CODE, message: 'the closed error code (errors.codes)', data: { code: 'the closed error code', reason: 'the closed reason', next: 'the closed next (errors.next)' } },
+    },
     frames: 'one encrypted frame per line after the handshake',
     lineLimits: APP_LINE_LIMITS,
     unsentHold: APP_LINE_LIMITS.unsentHold,
   },
   handshake: {
     steps: ['hello', 'result', 'auth-or-pair', 'result-encrypted', 'check-b'],
+    protocolsEntry: { pattern: APP_PROTOCOL_NAME_PATTERN.source, example: APP_PROTOCOL },
     modes: [...APP_PAIR_MODES],
     commitDomain: APP_DOMAINS.commit,
     serverDomain: APP_DOMAINS.server,
@@ -758,13 +776,14 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
   patterns: {
     appId: APP_ID_PATTERN.source,
     alias: APP_ALIAS_PATTERN.source,
+    protocolName: APP_PROTOCOL_NAME_PATTERN.source,
     projectAlias: APP_PROJECT_ALIAS_PATTERN.source,
     team: APP_TEAM_PATTERN.source,
     identifier: APP_IDENTIFIER_PATTERN.source,
     publicKey: APP_PUBLIC_KEY_PATTERN.source,
     cdhash: APP_CDHASH_PATTERN.source,
   },
-  session: { fields: APP_SESSION_FIELDS, viewKeys: APP_VIEW_KEYS, authLimitKeys: APP_AUTH_LIMIT_KEYS },
+  session: { agent: { known: [...APP_AGENT_KNOWN], maxLength: APP_AGENT_MAX, kernelSends: 'only the known values', readers: 'an app must accept any other value of at most 32 characters' }, fields: APP_SESSION_FIELDS, viewKeys: APP_VIEW_KEYS, authLimitKeys: APP_AUTH_LIMIT_KEYS },
   errors: { encryption: { beforeStep4: 'plain: a line the app may show; it never changes stored state because of one', fromStep4: 'encrypted' }, optionalFields: APP_MESSAGES.error.optionalFields, codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
   vectors: {
     commit: { preimage: APP_VECTOR_PREIMAGE_HELLO, commit: appCommit('auth', VECTOR_EPHEMERAL, VECTOR_APP_ID) },
@@ -779,6 +798,9 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
 export const APP_API_ID: string = `sha256:${hex(sha256(canonicalJson(APP_PROTOCOL_DESCRIPTOR)))}`;
 
 /** What the client API descriptor publishes of #app-link (client-api.ts `apps`): the rows, asks, settings and reasons. */
+/** gui.show's closed keys (the page's values, see validateGuiShow). */
+export const APP_GUI_SHOW_KEYS = ['showId', 'hsid', 'window', 'openedAt', 'keyboard', 'showWait', 'appWindowApprove', 'app'] as const;
+export const APP_GUI_SHOW_APP_KEYS = ['appId', 'identifier'] as const;
 export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
   protocol: APP_PROTOCOL,
   feature: APP_HELLO_FEATURE,
@@ -789,7 +811,7 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     available: { value: true, unavailable: { available: false, whys: [...APP_STATUS_WHYS] } },
     pairing: { nullWhenClosed: true, keys: ['until', 'triesLeft', 'cardId'], optional: ['cardId'] },
     apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
-    settings: { keys: ['scope', 'rev'], every: 'every stored scope, with its rev' },
+    settings: { keys: ['scope', 'rev', 'values', 'caps'], optional: ['caps'], every: 'every stored scope, with its rev; values are the trusted stored values (only keys that are set); caps are the untrusted narrowing values, absent when none', check: 'validateAppsSettings' },
     lastPairing: { optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], whys: [...APP_LAST_PAIRING_WHYS], check: 'validateAppLastPairing' },
   },
   card: { kind: 'app-pair', detailKeys: [...APP_PAIR_DETAIL_KEYS], detailCheck: 'validateAppPairDetail' },
@@ -822,7 +844,14 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     pairLife: { values: [...APP_PAIR_LIFE_VALUES], daysMax: APP_PAIR_DAYS_MAX },
   },
   refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
-  notification: { method: 'gui.show', params: ['showId', 'hsid'] },
+  notification: {
+    method: 'gui.show',
+    params: [...APP_GUI_SHOW_KEYS],
+    app: [...APP_GUI_SHOW_APP_KEYS],
+    check: 'validateGuiShow',
+    sentTo: 'a small window right after it connects, and an already open window for a new show',
+    informs: 'the page only: window, keyboard, showWait and appWindowApprove inform the page; the kernel enforces the mark (the opened-by-an-app launch). No cards ride this notification: the page gets cards from the feed as always.',
+  },
 });
 
 /* ── the human's read and the other published shapes (checked, returning the errors) ─────────────────────────── */
@@ -866,6 +895,56 @@ export function validateAppViewRequest(value: unknown): string[] {
   c.closed('', value, ['appId']);
   c.required('', value, ['appId']);
   if ('appId' in value) c.str('appId', value.appId, APP_ID_PATTERN, 'app:<ULID>');
+  return c.errors;
+}
+
+/** status.apps.settings: one entry per stored scope, { scope, rev, values, caps? }. values are the scope's trusted stored
+ * values (only the keys that are set); caps are the untrusted narrowing values, absent when there are none. Both use the
+ * settings table for keys and domains (no null: an unset key is absent). Returns the errors; [] = valid. */
+export function validateAppsSettings(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.arr('', value)) return c.errors;
+  value.forEach((x, i) => {
+    const p = `[${i}]`;
+    if (!c.obj(p, x)) return;
+    c.closed(p, x, ['scope', 'rev', 'values', 'caps']);
+    c.required(p, x, ['scope', 'rev', 'values']);
+    if ('scope' in x) checkAppScope(c, `${p}.scope`, x.scope);
+    if ('rev' in x) c.int(`${p}.rev`, x.rev, 0);
+    const kind = isScopeKind(x.scope) ? x.scope.kind : null;
+    if ('values' in x && kind) checkAppSettingValues(c, `${p}.values`, kind, x.values);
+    if ('caps' in x) {
+      if (!isNonEmptyObject(x.caps)) c.fail(`${p}.caps`, 'is absent when there are no caps (never null or empty)');
+      else if (kind) checkAppSettingValues(c, `${p}.caps`, kind, x.caps);
+    }
+  });
+  return c.errors;
+}
+
+function isNonEmptyObject(v: unknown): boolean {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length > 0;
+}
+
+/** gui.show{showId, hsid, window, openedAt, keyboard, showWait, appWindowApprove, app: {appId, identifier}}: the values
+ * inform the page only; the kernel enforces the mark. Returns the errors; [] = valid. */
+export function validateGuiShow(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, APP_GUI_SHOW_KEYS);
+  c.required('', value, APP_GUI_SHOW_KEYS);
+  if ('showId' in value) c.str('showId', value.showId, ULID_PATTERN, 'a ULID');
+  if ('hsid' in value) c.str('hsid', value.hsid, HSID_PATTERN, 'an hsid');
+  if ('window' in value) c.closedEnum('window', value.window, APP_SHOW_WINDOWS);
+  if ('openedAt' in value) c.str('openedAt', value.openedAt, ISO_DATE_TIME, "the kernel's clock when the show was accepted (an ISO date-time)");
+  if ('keyboard' in value) c.bool('keyboard', value.keyboard);
+  if ('showWait' in value && !appSettingAllowed(appSettingRow('showWait')!, value.showWait)) c.fail('showWait', 'is a showWait value in its normal or warned range (ms)');
+  if ('appWindowApprove' in value) c.bool('appWindowApprove', value.appWindowApprove);
+  if ('app' in value && c.obj('app', value.app)) {
+    c.closed('app', value.app, APP_GUI_SHOW_APP_KEYS);
+    c.required('app', value.app, APP_GUI_SHOW_APP_KEYS);
+    if ('appId' in value.app) c.str('app.appId', value.app.appId, APP_ID_PATTERN, 'app:<ULID>');
+    if ('identifier' in value.app) c.str('app.identifier', value.app.identifier, APP_IDENTIFIER_PATTERN, 'the verified identifier from the grant');
+  }
   return c.errors;
 }
 

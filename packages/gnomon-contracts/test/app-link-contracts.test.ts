@@ -23,6 +23,12 @@ import {
   APP_VIEW_LIMITS,
   validateAppView,
   validateAppViewRequest,
+  validateAppsSettings,
+  validateGuiShow,
+  APP_PROTOCOL_NAME_PATTERN,
+  APP_REQUEST_METHODS,
+  APP_NOTIFICATION_METHODS,
+  APP_RPC_ERROR_CODE,
   validateAppLastPairing,
   validateAppPairDetail,
   appServerKeyId,
@@ -83,6 +89,7 @@ const VECTOR_APP = 'app:01HZZZZZZZZZZZZZZZZZZZZZZZ';
 const PRINCIPAL = 'p:0123456a/founder';
 const ROOT = `gkey-p256:v1:${'a'.repeat(64)}`;
 const AT = '2026-12-25T10:00:00.000Z';
+const SHOW_ID = U('J');
 const CDHASH = 'c'.repeat(40);
 const TEAM = 'ABCDE12345';
 const pk = (() => {
@@ -123,8 +130,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:cb26b762…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:cb26b7629aff2efd71b83ad01af295566c948a103d0815133bca1e6271e39e01');
+  it('pins: clientApiId moved to sha256:75b36d14…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:75b36d1447c19bd23c355c6d8ba9af6f47debe0a596913bfa877b33e95372959');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -132,8 +139,8 @@ describe('8.4:app-link: the pins and the one move', () => {
     expect(RESERVED_HELLO_FEATURES).toContain('apps');
     expect(STATUS_RESERVED_FIELDS).toHaveProperty('apps');
   });
-  it('pins: the protocol id is sha256:d52561f3…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
-    expect(APP_API_ID).toBe('sha256:d52561f38eee3c5b0651f7cef540705315ea872be23b763a95368c6489db3410');
+  it('pins: the protocol id is sha256:30bc6a86…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
+    expect(APP_API_ID).toBe('sha256:30bc6a866e056599f8084496c6136fba3676fd4af90c1c6d8dffdbf3efca05eb');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'app-api.ids.json'), 'utf8'))).toEqual({ appApiId: APP_API_ID });
     expect(APP_PROTOCOL).toBe('gnomon-app:v1');
     expect(CLIENT_API_DESCRIPTOR.apps).toEqual(APP_CLIENT_DESCRIPTOR);
@@ -184,7 +191,7 @@ describe('8.4:app-link: the kinds, the closed doors and the names', () => {
     for (const k of APP_RETIRED_KINDS) expect(EVENT_KINDS[k]).toBeUndefined();
   });
   it('the descriptor names the protocol, the rows, the asks and the gui.show notification', () => {
-    expect(APP_CLIENT_DESCRIPTOR).toMatchObject({ protocol: 'gnomon-app:v1', feature: 'apps', card: { kind: 'app-pair' }, notification: { method: 'gui.show', params: ['showId', 'hsid'] } });
+    expect(APP_CLIENT_DESCRIPTOR).toMatchObject({ protocol: 'gnomon-app:v1', feature: 'apps', card: { kind: 'app-pair' }, notification: { method: 'gui.show', params: ['showId', 'hsid', 'window', 'openedAt', 'keyboard', 'showWait', 'appWindowApprove', 'app'] } });
     expect(APP_CLIENT_DESCRIPTOR.rows).toEqual(['grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings']);
     expect(APP_CLIENT_DESCRIPTOR.requests).toEqual(['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window']);
     expect(APP_PROTOCOL_DESCRIPTOR.frame).toMatchObject({ nonceBytes: 12, tagBytes: 16, maxFrames: 2 ** 24, maxBytes: 64 * 2 ** 30 });
@@ -493,7 +500,8 @@ describe('8.4:app-link: status.apps is published as design section 1.3 lists it'
     expect(st.pairing.optional).toEqual(['cardId']);
     expect(st.apps.keys).toEqual(['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending']);
     expect(st.apps.optional).toEqual(['lastSeenAt', 'lastRefused', 'revokePending']);
-    expect(st.settings.keys).toEqual(['scope', 'rev']);
+    expect(st.settings.keys).toEqual(['scope', 'rev', 'values', 'caps']);
+    expect(st.settings.optional).toEqual(['caps']);
   });
   it('the settings units are the closed set in use (no minutes-of-day)', () => {
     expect(new Set(APP_SETTINGS.filter((r) => r.type === 'int').map((r) => (r as { unit: string }).unit))).toEqual(new Set(['ms', 's', 'min', 'count']));
@@ -612,5 +620,85 @@ describe('8.4:app-link: the grant row, checked against the helper\'s vectors', (
   it('the protocol descriptor states the project alias pattern beside the session alias', () => {
     expect(APP_PROTOCOL_DESCRIPTOR.patterns.projectAlias).toBe(`^p_[0-9a-hjkmnp-tv-z]{26}$`);
     expect(APP_PROTOCOL_DESCRIPTOR.patterns.alias).toBe(`^s_[0-9a-hjkmnp-tv-z]{26}$`);
+  });
+});
+
+describe('8.4:app-link: the protocol names, methods and error shape', () => {
+  it('each hello protocols entry has the form name:vN; gnomon-app:v1 is one', () => {
+    expect(APP_PROTOCOL_NAME_PATTERN.test(APP_PROTOCOL)).toBe(true);
+    for (const ok of ['gnomon-app:v1', 'a:v0', 'x-y-z:v12']) expect(APP_PROTOCOL_NAME_PATTERN.test(ok), ok).toBe(true);
+    for (const bad of ['gnomon-app', 'Gnomon:v1', 'gnomon-app:1', 'gnomon-app:v1 ', '1app:v1', 'gnomon-app:vx']) expect(APP_PROTOCOL_NAME_PATTERN.test(bad), bad).toBe(false);
+    expect(APP_PROTOCOL_DESCRIPTOR.transport.methods).toBeDefined();
+    expect(APP_PROTOCOL_DESCRIPTOR.handshake.protocolsEntry.pattern).toBe(APP_PROTOCOL_NAME_PATTERN.source);
+  });
+  it('the request and notification methods, and -32000 with the closed code in message and data.code', () => {
+    expect([...APP_REQUEST_METHODS]).toEqual(['hello', 'auth', 'pair', 'view', 'show']);
+    expect([...APP_NOTIFICATION_METHODS]).toEqual(['paired', 'pair.ended', 'view.changed', 'view.reset', 'bye', 'not-paired']);
+    expect(APP_RPC_ERROR_CODE).toBe(-32000);
+    expect(APP_PROTOCOL_DESCRIPTOR.transport.methods.requests).toEqual([...APP_REQUEST_METHODS]);
+    expect(APP_PROTOCOL_DESCRIPTOR.transport.methods.notifications).toEqual([...APP_NOTIFICATION_METHODS]);
+    expect(APP_PROTOCOL_DESCRIPTOR.transport.methods.error.code).toBe(-32000);
+  });
+  it('not-paired: on the encrypted one the app keeps its key and id until the person reconnects', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.notPaired.effect).toMatch(/keeps its key and id until the person reconnects/);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.notPaired.encrypted).toBe(true);
+  });
+  it('the session agent is open for readers: claude and local known, at most 32 characters', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.session.agent).toMatchObject({ known: ['claude', 'local'], maxLength: 32 });
+  });
+});
+
+describe('8.4:app-link: status.apps.settings entries, checked on the settings table', () => {
+  it('a good entry: scope, rev and the stored values; caps only when there are some', () => {
+    expect(validateAppsSettings([{ scope: { kind: 'all' }, rev: 2, values: { connect: 'off', names: ['project'] } }])).toEqual([]);
+    expect(validateAppsSettings([{ scope: { kind: 'repo', repoKey: `sha256:${'b'.repeat(64)}` }, rev: 0, values: {}, caps: { endedKeep: 0 } }])).toEqual([]);
+    expect(validateAppsSettings([])).toEqual([]);
+  });
+  it('refused: caps empty or null, null values, a key outside the scope, a value outside its domain, extra keys', () => {
+    const base = { scope: { kind: 'all' }, rev: 1, values: {} };
+    expect(validateAppsSettings([{ ...base, caps: {} }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, caps: null }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, values: { connect: null } }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ scope: { kind: 'repo', repoKey: `sha256:${'b'.repeat(64)}` }, rev: 1, values: { connect: 'on' } }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, values: { pace: 5 } }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, caps: { sessionsMax: 99999 } }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, extra: 1 }]).length).toBeGreaterThan(0);
+    expect(validateAppsSettings([{ ...base, rev: -1 }]).length).toBeGreaterThan(0);
+  });
+});
+
+describe('8.4:app-link: gui.show, checked and published (the page is told, the kernel enforces)', () => {
+  const SHOW = { showId: SHOW_ID, hsid: HSID, window: 'small', openedAt: AT, keyboard: false, showWait: 500, appWindowApprove: false, app: { appId: APP, identifier: 'com.example.app' } };
+  it('a good show: every value from the table, the verified identifier', () => {
+    expect(validateGuiShow(SHOW)).toEqual([]);
+    expect(validateGuiShow({ ...SHOW, window: 'main', showWait: 200, keyboard: true, appWindowApprove: true })).toEqual([]);
+  });
+  it('refused: a missing value, a closed window, a showWait outside its domain, a bad identifier, an extra key', () => {
+    const { app: _a, ...noApp } = SHOW;
+    void _a;
+    expect(validateGuiShow(noApp).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, window: 'big' }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, showWait: 100 }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, showWait: 3001 }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, app: { appId: APP, identifier: 'bad id' } }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, app: { appId: APP, identifier: 'x', teamId: 'ABCDE12345' } }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, openedAt: '2026-12-25T10:00:00' }).length).toBeGreaterThan(0);
+    expect(validateGuiShow({ ...SHOW, extra: 1 }).length).toBeGreaterThan(0);
+  });
+  it('the descriptor publishes the page values, the check and that the kernel enforces the mark', () => {
+    expect(APP_CLIENT_DESCRIPTOR.notification).toMatchObject({ method: 'gui.show', check: 'validateGuiShow' });
+    expect(APP_CLIENT_DESCRIPTOR.notification.informs).toMatch(/the kernel enforces the mark/);
+    expect(APP_CLIENT_DESCRIPTOR.notification.informs).toMatch(/No cards/);
+  });
+});
+
+describe('8.4:app-link: request.app.window says everything the page answers', () => {
+  it('shown and in-use name their show; open-main names none; each takes the hsid', () => {
+    ok('request.app.window', { op: 'shown', hsid: HSID, showId: SHOW_ID });
+    ok('request.app.window', { op: 'in-use', hsid: HSID, showId: SHOW_ID });
+    ok('request.app.window', { op: 'open-main', hsid: HSID });
+    bad('request.app.window', { op: 'open-main', showId: SHOW_ID });
+    bad('request.app.window', { op: 'open-main' });
+    bad('request.app.window', { op: 'shown', showId: SHOW_ID });
   });
 });

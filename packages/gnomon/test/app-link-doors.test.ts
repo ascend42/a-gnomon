@@ -12,7 +12,8 @@ import { NEVER_STANDING_KINDS } from '../src/kernel/broker/standing-grant.js';
 import { CLICK_APPROVABLE_KINDS, CLICK_ROOT_KINDS } from '../src/kernel/identity/decision-batch.js';
 import { matrixClass, matrixClassOf } from '../src/kernel/socket/dispatch.js';
 import { MATRIX_CLASSES } from '../src/kernel/socket/methods.js';
-import { VERBS, HUMAN_DEVICE_VERBS, appServerKeyId } from '@a-company/gnomon-contracts';
+import { VERBS, HUMAN_DEVICE_VERBS, appServerKeyId, APP_REQUEST_METHODS, APP_NOTIFICATION_METHODS, APP_RPC_ERROR_CODE, APP_PROTOCOL_NAME_PATTERN } from '@a-company/gnomon-contracts';
+import * as kernelProtocol from '../src/kernel/apps/protocol.js';
 import { ed25519KeyId } from '../src/kernel/log/signer.js';
 import { createKernelDispatcher, RpcRefusal } from '../src/kernel/socket/index.js';
 
@@ -114,5 +115,16 @@ describe('8.4:app-link: the server key id is the kernel\'s gkey:v1 id', () => {
     const key = SoftwareEd25519Signer.generate('device');
     expect(appServerKeyId(key.publicKeyPem)).toBe(ed25519KeyId(key.publicKeyPem));
     expect(appServerKeyId(`${key.publicKeyPem}\n\n`)).toBe(ed25519KeyId(key.publicKeyPem));
+  });
+});
+
+describe('8.4:app-link: the kernel\'s protocol.ts holds the contract\'s method names and error code exactly', () => {
+  it('request methods, notification methods and -32000 are the same lists, in the same order', () => {
+    expect([...kernelProtocol.APP_REQUEST_METHODS]).toEqual([...APP_REQUEST_METHODS]);
+    expect([...kernelProtocol.APP_NOTIFICATION_METHODS]).toEqual([...APP_NOTIFICATION_METHODS]);
+    expect(kernelProtocol.APP_RPC_ERROR_CODE).toBe(APP_RPC_ERROR_CODE);
+  });
+  it('the kernel\'s protocol tag passes the contract\'s name pattern', () => {
+    expect(APP_PROTOCOL_NAME_PATTERN.test(kernelProtocol.APP_RPC_TAG)).toBe(true);
   });
 });
