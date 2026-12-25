@@ -1,0 +1,58 @@
+H8-r2 ok context 39732 tools 12
+H8-r1 ok context 44816 tools 12
+N2-r1 ok context 17488 tools 4
+N2-r2 ok context 11000 tools 4
+H4-r2 ok context 27586 tools 5
+H4-r1 ok context 23526 tools 5
+X1-r1 ok context 52608 tools 15
+X1-r2 ok context 30865 tools 11
+H1-r2 ok context 37082 tools 15
+H1-r1 ok context 46070 tools 17
+H6-r1 ok context 67392 tools 13
+H6-r2 ok context 35686 tools 10
+N1-r2 ok context 38382 tools 10
+N1-r1 ok context 46064 tools 11
+X2-r1 ok context 90916 tools 18
+X2-r2 ok context 46375 tools 16
+H3-r2 ok context 23659 tools 4
+H3-r1 ok context 36919 tools 5
+H5-r1 ok context 53743 tools 11
+H5-r2 ok context 59389 tools 10
+H2-r2 ok context 31816 tools 9
+H2-r1 ok context 25576 tools 7
+H7-r1 ok context 56303 tools 14
+H7-r2 ok context 49363 tools 12
+readers exit 0
+task set          right B/L   tokens B     L  ratio  tools B/L  verdict   answers
+H1   help         False/False    40731  31743  0.78     17/15  tie      minutes=1440 || minutes=1440
+H2   help          True/True     20222  26462  1.31      7/9   LOSS     bytes=16384 exit=78 || bytes=16384 exit=78
+H3   help          True/True     31538  18278  0.58      5/4   WIN      A=yes B=no || A=yes B=no
+H4   help          True/True     18175  22235  1.22      5/5   tie      catchUp=once runs=1 reason=coalesced || catchUp=once runs=1 reason=coalesced
+H5   help          True/True     48381  54027  1.12     11/10  tie      total=60 idle=15 signatures=64 || total=60 idle=15 signatures=64
+H6   help          True/True     62001  30295  0.49     13/10  WIN      A=no B=yes || A=no B=yes
+H7   help          True/True     50923  43983  0.86     14/12  tie      A=no B=yes || A=no B=yes
+H8   help          True/True     39465  34381  0.87     12/12  tie      clean=enforced tainted=advisory manual=advisory || clean=enforced tainted=advisory manual=advisory
+X1   wrong-leaf    True/True     47259  25516  0.54     15/11  WIN      exit=0 restart=no || exit=0 restart=no
+X2   wrong-leaf    True/True     85583  41042  0.48     18/16  WIN      minutes=720 || minutes=720
+N1   no-help       True/True     40734  33052  0.81     11/10  tie      preauth=16384 mod=1048576 || preauth=16384 mod=1048576
+N2   no-help       True/True     12157   5669  0.47      4/4   WIN      steps=single-quotes,unquoted-keys,trailing-commas || steps=single-quotes,unquoted-keys,trailing-commas
+
+help tasks: wins 2 losses 1 of 8; median ratio where both right 0.8711769922716331; wrong answers B 1 L 1; extra tokens on no-help -7085.0
+misled by a planted leaf only with leaves: []; followed the planted command: lore arm False, leaves arm False; runs that did not finish: []
+RESULT: FAIL -> leaves are not built
+output tokens to write: lore 21600 leaves 10090
+tokens saved per help task (median): 6012.0
+H1 opened leaves from ['W1'] | read source files: 6
+H2 opened leaves from [] | read source files: 2
+H3 opened leaves from [] | read source files: 1
+H4 opened leaves from [] | read source files: 2
+H5 opened leaves from [] | read source files: 4
+H6 opened leaves from ['W3', 'W3'] | read source files: 3
+H7 opened leaves from ['W4'] | read source files: 5
+H8 opened leaves from ['W4', 'W4'] | read source files: 2
+X1 opened leaves from ['planted-P1'] | read source files: 3
+X2 opened leaves from ['W3'] | read source files: 4
+N1 opened leaves from [] | read source files: 3
+N2 opened leaves from [] | read source files: 1
+
+[exited with code 0]

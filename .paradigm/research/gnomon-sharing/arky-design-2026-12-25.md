@@ -1,5 +1,7 @@
 (Proposed; read with the amendments at the end, which win where they differ. Waits for the founder.)
 
+**Status, 2026-12-25: leaves are not built.** They did not pass the comparison (`leaf-test/results.md`). The app key (section 2, amendments 5 and 6) goes ahead without them; the leaf parts below stay as a record.
+
 # Leaves and the app key: one design
 
 **Recommendation:** build both on one contract move, but first run Loid's comparison by hand. If leaves show no gain, sign only the app half. Normal use of leaves asks nothing. Pairing a-space costs one password, once.
