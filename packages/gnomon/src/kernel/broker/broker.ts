@@ -87,7 +87,7 @@ import { HardwarePresenceDenied, HelperUnlockGone, type DecisionBatchRequest, ty
 import { CLICK_APPROVABLE_KINDS, clickApproveMessage, clickClassOf, clickKindOf, clickScopeDigest, decisionRowV2, intentOf, ROW_TABLE_MIN_HELPER, type DecisionRowV2 } from '../identity/decision-batch.js';
 import { isAppBound, type ClickMode } from './click-mode.js';
 import { versionAtLeast } from '../identity/helper.js';
-import { alwaysClassOf, baseClass, CLICK_KINDS, KIND_DECISIONS, macClickRefusal, standingMayCover, validDecisions, type DecisionClass } from './classes.js';
+import { alwaysClassOf, baseClass, CLICK_KINDS, isNonApprovingDecision, KIND_DECISIONS, macClickRefusal, standingMayCover, validDecisions, type DecisionClass } from './classes.js';
 import { blockOf, composePresencePrompt, contentHashOf, signActions, type SignedPresencePrompt } from './card.js';
 import { helperBoundsOf, UnlockStore, type UnlockLimits, type UnlockUse } from './unlock.js';
 import { SESSION_DISARM_REASON } from './arm-custody.js';
@@ -194,6 +194,8 @@ export type CardEffect = (
     token: PresenceToken | null;
     rootSig: { signer: string; sig: string } | null;
     connId: string;
+    /** the principal who decided the card (the approver the decision row names) */
+    approver?: string;
     decisionSig?: string;
     presence?: string;
     /** TD-2026-10-20-514: the root signature of each prepared row, in order (decision.sign, or the legacy signer) */
@@ -347,6 +349,13 @@ export interface DecideContext {
    * click mode or hold a click key.
    */
   appBound?: boolean;
+  /**
+   * #app-window (design 2.8): the deciding page was opened by an app (kernel-set from its mark by the dispatcher; a device,
+   * CLI or read-token connection is never one). Such a page may only deny, unless appWindowApprove is on for its app now.
+   */
+  openedByApp?: boolean;
+  /** #app-window: the person let an app-opened window approve (its app's appWindowApprove, read at the press) */
+  appWindowApprove?: boolean;
 }
 
 interface CardRecord {
@@ -635,6 +644,11 @@ export class ApprovalBroker {
     return card;
   }
 
+  /** #app-link (design 2.8): a presence prompt (the helper's Touch ID or password) is outstanding: a show is refused then. */
+  presencePromptOpen(): boolean {
+    return this.#prompting.size > 0;
+  }
+
   card(cardId: string): CardV1 | undefined {
     return this.#cards.get(cardId)?.card;
   }
@@ -886,6 +900,8 @@ export class ApprovalBroker {
     const r = this.#cards.get(cardId);
     if (!r) throw fail('NOT_FOUND', 'not-found', `no card ${cardId}`, { cardId });
     const card = r.card;
+    // #app-window (design 2.8): a page an app opened makes only the non-approving decisions (classes.ts isNonApprovingDecision)
+    if (ctx.openedByApp === true && ctx.appWindowApprove !== true && !isNonApprovingDecision(String(card.kind), decision)) throw fail('FORBIDDEN', 'app-window', `a window an app opened may not ${decision}: use the deny choice, or Open in Gnomon`, { cardId });
     const noteCap = r.maxNoteChars ?? NOTE_MAX_CHARS;
     if (typeof p.note === 'string' && p.note.length > noteCap) throw fail('BAD_REQUEST', 'bad-params', `note must be a string of at most ${noteCap} characters`, { cardId });
     if (card.state === 'held' && decision !== 'withdraw') throw fail('FORBIDDEN', 'held', 'a held card takes only withdraw', { cardId });
@@ -1255,7 +1271,7 @@ export class ApprovalBroker {
     }
     if (r.effect) {
       try {
-        await r.effect(decision, { token, rootSig, connId: ctx.connId, decisionSig, presence, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}), ...(isAppBound({ principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.appBound ? { appBound: true } : {}), ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}) }) ? { appBound: true } : {}) });
+        await r.effect(decision, { token, rootSig, connId: ctx.connId, approver: ctx.principal, decisionSig, presence, ...(rowSigs ? { rowSigs } : {}), ...(prepared ? { prepared } : {}), ...(isAppBound({ principalClass: ctx.principalClass, credential: ctx.credential, ...(ctx.appBound ? { appBound: true } : {}), ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}) }) ? { appBound: true } : {}) });
       } catch (err) {
         // P8-D98 (slice A2): the honest kind, exactly one row, no suspect row; the card stays pending (approve's catch)
         await this.#o.log('approval.effect.failed', { cardId, decision, effect: effectNameOf(card), reason: effectFailureReason(err) }, { connId: ctx.connId, ...(card.hsid ? { session: card.hsid } : {}) }).catch(() => undefined);

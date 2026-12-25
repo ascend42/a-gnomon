@@ -28,10 +28,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gnomon_wrapper::bundle::PIN;
-use gnomon_wrapper::contract::{parse_line, read_line_capped, ChannelLine, LineRead, MAX_LINE};
+use gnomon_wrapper::contract::{parse_line, raised_line, read_line_capped, ChannelLine, LineRead, RaiseLine, ShowLine, MAX_LINE};
 use gnomon_wrapper::kernel::{check_trust_root, child_command, cli_command, close_channel, parse_cli, sea_child_command, sea_cli_command, spawn_on_channel, BUILD_MODE};
 use gnomon_wrapper::loopback::{preflight, setup_preflight};
 use gnomon_wrapper::nav::{navigation_allowed, Phase, APP_ORIGIN};
+use gnomon_wrapper::session::{app_is_hidden, deminiaturize, front_plan, label_of, raise_script, show_action, unhide_app, FrontStep, ShowAction, SESSION_LABEL, SESSION_SIZE};
+#[cfg(target_os = "macos")]
+use gnomon_wrapper::session::order_front_without_key;
 use gnomon_wrapper::surface::{IPC_DISABLED_SCRIPT, SURFACE_SCRIPT};
 use serde_json::json;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
@@ -188,6 +191,8 @@ fn start_kernel(app: AppHandle, sh: Arc<Shared>) {
                 Err(e) => show_status(&app, &sh, "Gnomon refused to open the page", &e.to_string(), true),
             },
             Ok(ChannelLine::LaunchFailed { message }) => show_status(&app, &sh, "the kernel could not open its GUI endpoint", &message, true),
+            Ok(ChannelLine::Show(s)) => show_session(&app, &sh, s),
+            Ok(ChannelLine::Raise(r)) => raise_window(&app, &sh, r),
             Ok(ChannelLine::Refused { code, reason, message, next }) => {
                 saw_terminal = true;
                 let (h, d) = refusal_text(&code, &reason, &message, &next);
@@ -204,6 +209,13 @@ fn start_kernel(app: AppHandle, sh: Arc<Shared>) {
     }
     // stdout hit EOF: the kernel page is dead from this moment, so the origin lock closes NOW
     *sh.phase.lock().unwrap() = Phase::Status;
+    // the small session window belongs to this kernel run only: its page is dead with the kernel
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = h.get_webview_window(SESSION_LABEL) {
+            let _ = w.destroy();
+        }
+    });
     // the Child leaves the mutex before wait(): stop_kernel never blocks on a lock held across a wait
     let child = sh.child.lock().unwrap().take();
     let status = child.map(|mut c| c.wait().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()));
@@ -213,6 +225,120 @@ fn start_kernel(app: AppHandle, sh: Arc<Shared>) {
         let head = if saw_up { "the kernel exited unexpectedly" } else { "the kernel exited before starting" };
         show_status(&app, &sh, head, &format!("exit: {status}\n\nSee ~/Library/Logs/Gnomon/kernel.log. Quit and reopen Gnomon to start it again."), true);
     }
+}
+
+/// Build the small session window: hidden, never key, on the kernel origin the grant named. Its navigation is the
+/// same origin lock as the main window's kernel phase, and its popups are denied. Closing it hides it (screen F:
+/// closing changes nothing). Called from the channel reader's thread; Tauri runs the build on the main thread.
+fn build_session_window(app: &AppHandle, url: Url, port: u16) -> tauri::Result<()> {
+    let w = WebviewWindowBuilder::new(app, SESSION_LABEL, WebviewUrl::External(url))
+        .title("Gnomon")
+        .inner_size(SESSION_SIZE.0, SESSION_SIZE.1)
+        .visible(false)
+        .focused(false)
+        .initialization_script(SURFACE_SCRIPT)
+        .devtools(cfg!(debug_assertions))
+        .on_navigation(move |u| navigation_allowed(u.as_str(), Phase::Kernel { port }))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    let hide = w.clone();
+    w.on_window_event(move |e| {
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = hide.hide();
+        }
+    });
+    Ok(())
+}
+
+/// design 4b, one `show` line from the kernel. The decision is `show_action`: a window that is open is never navigated
+/// (the page gets the show on its own socket and answers `in-use` or `shown` itself); a missing small window is built
+/// hidden on the grant after the same native preflight as the main window; anything else is logged and left to the
+/// kernel's no-window wait. Building a window does not raise it: only a `raise` line does.
+fn show_session(app: &AppHandle, sh: &Shared, s: ShowLine) {
+    let open = app.get_webview_window(SESSION_LABEL).is_some();
+    match show_action(s.window, open, s.launch.is_some()) {
+        ShowAction::Reuse => sh.log(&format!("show {}: window in place, the page answers", label_of(s.window))),
+        ShowAction::Refuse(why) => sh.log(&format!("show refused: {why}")),
+        ShowAction::Create => {
+            let Some(g) = s.launch else { return };
+            if let Err(e) = preflight(g.port, &g.kernel_public_key, &g.bundle_hash, PIN) {
+                return sh.log(&format!("show refused: the session window's preflight failed: {e}"));
+            }
+            let Ok(url) = Url::parse(&g.url_session(&s.hsid)) else { return sh.log("show refused: the session URL did not parse") };
+            match build_session_window(app, url, g.port) {
+                Ok(()) => {
+                    sh.log(&format!("session window built on port {} (hidden; raised by the kernel only)", g.port));
+                    send(sh, r#"{"v":1,"t":"window","window":"small","open":true}"#);
+                }
+                Err(e) => sh.log(&format!("show refused: the session window did not build: {e}")),
+            }
+        }
+    }
+}
+
+/// design 4b, one `raise` line from the kernel: the kernel has the page's answer (`shown`, or an open-main press) and
+/// brings the named window in front. ORDER: the page's hook (`gnomonRaised`) runs FIRST, so its press guard is started
+/// before the window can take a press; only then is the window fronted (session.rs `front_plan`). A guard with no raise
+/// is harmless. A window that is not built is dropped; a raise that fails is logged here (the kernel is not told yet).
+fn raise_window(app: &AppHandle, sh: &Arc<Shared>, r: RaiseLine) {
+    let label = label_of(r.window);
+    let script = raise_script(&r);
+    let keyboard = r.keyboard;
+    let window = r.window;
+    let show_id = r.show_id.clone();
+    let h = app.clone();
+    let log_sh = sh.clone();
+    let answer_sh = sh.clone();
+    let answer_id = show_id.clone();
+    // Aegis rule 10: every raise is answered on the channel, `raised` ok true only when the window came forward. A raise
+    // that never reaches the main thread is answered false here; the kernel's own wait covers the rest.
+    let queued = app.run_on_main_thread(move || {
+        let ok = match h.get_webview_window(label) {
+            None => {
+                log_sh.log(&format!("raise {label} dropped: that window is not built"));
+                false
+            }
+            Some(w) => {
+                let _ = w.eval(script);
+                match front_window(&w, keyboard) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log_sh.log(&format!("raise {label} failed: {e}"));
+                        false
+                    }
+                }
+            }
+        };
+        send(&log_sh, &raised_line(window, show_id.as_deref(), ok));
+    });
+    if queued.is_err() {
+        send(&answer_sh, &raised_line(window, answer_id.as_deref(), false));
+    }
+}
+
+/// Bring a window forward by the plan (`front_plan`): each step is one native call, and the first failing step is
+/// the error. Without keyboard nothing activates; the app in use keeps the keyboard.
+fn front_window(w: &tauri::WebviewWindow, keyboard: bool) -> Result<(), String> {
+    let minimised = w.is_minimized().map_err(|e| e.to_string())?;
+    let hidden = app_is_hidden();
+    for step in front_plan(keyboard, minimised, hidden) {
+        match step {
+            FrontStep::UnhideAppWithoutActivation => unhide_app(false)?,
+            FrontStep::UnhideApp => unhide_app(true)?,
+            FrontStep::Deminiaturize => deminiaturize(w)?,
+            FrontStep::Unminimise => w.unminimize().map_err(|e| e.to_string())?,
+            FrontStep::OrderFrontRegardless => {
+                #[cfg(target_os = "macos")]
+                order_front_without_key(w)?;
+                #[cfg(not(target_os = "macos"))]
+                w.show().map_err(|e| e.to_string())?;
+            }
+            FrontStep::Show => w.show().map_err(|e| e.to_string())?,
+            FrontStep::Focus => w.set_focus().map_err(|e| e.to_string())?,
+        }
+    }
+    Ok(())
 }
 
 /// Cmd-Q, OFF the event loop: `quit` on the channel, close stdin (EOF also quits),

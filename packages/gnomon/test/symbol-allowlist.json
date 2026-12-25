@@ -82,6 +82,7 @@
     { "symbol": "#gui-card-lines", "reason": "sub-component of #gui; spec §3.4 describes the rule in prose and has no node (packages/gnomon-gui/src/core/card-lines.ts: the lines of a card's Text nodes)" },
     { "symbol": "#app-link", "reason": "spec §3.11 is the node's section (the paired apps' books: grants, settings, the pairing window, revokes); Appendix A row with the next compile71 regeneration" },
     { "symbol": "#app-view", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/view.ts: the session list one app receives)" },
+    { "symbol": "#app-view-source", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/view-source.ts: the one reader of an app's view inputs, for the connection's view and for request.app.view)" },
     { "symbol": "#app-alias", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/alias.ts: per-app aliases, never a real id)" },
     { "symbol": "#app-channel", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/channel.ts: the encrypted channel of gnomon-app:v1)" },
     { "symbol": "#app-protocol", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/protocol.ts: the messages of gnomon-app:v1)" },
@@ -92,9 +93,14 @@
     { "symbol": "#gnomon-app-package", "reason": "packages/gnomon-app: the kit an app connects with (clients, schemas, vectors, replay); a published client of spec §3.11, not a kernel node, so Appendix A has none" },
     { "symbol": "#app-host", "reason": "step 3 of the paired-app link: the kernel's one owner of the app books, socket, certificate and log wiring (apps/link.ts); part of #app-link, spec §3.11" },
     { "symbol": "#app-link-certificate", "reason": "the in-memory renewal of the kernel certificate for the app socket (apps/certificate.ts); part of #app-socket, spec §3.11" },
+    { "symbol": "#app-show", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/show.ts): the show router, its wrapper window lines and the page answers" },
+    { "symbol": "#app-window-gate", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/window-gate.ts): the allowlist the dispatcher applies to a page an app opened" },
+    { "symbol": "#app-window", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/window-facts.ts): the opened-by-an-app mark of a GUI page and the one widen rule" },
     { "symbol": "#app-server-sign", "reason": "the kernel's signature over the app handshake, one domain and no raw signing (apps/server-identity.ts); part of #app-channel, spec §3.11" },
     { "symbol": "#gui-connected-apps", "reason": "Settings, Connected apps: the page side of #app-link, spec §3.11 (packages/gnomon-gui)" },
     { "symbol": "#gui-session-window", "reason": "the small session window and the main window's strip: the page side of a show, spec §3.11 (packages/gnomon-gui)" },
-    { "symbol": "#wrapper-session-window", "reason": "the wrapper side of the small session window, spec §3.11 (packages/gnomon-wrapper)" }
+    { "symbol": "#wrapper-session-window", "reason": "the wrapper side of the small session window, spec §3.11 (packages/gnomon-wrapper)" },
+    { "symbol": "#app-pair", "reason": "step 3 of the app key build (app key design 1.1, 2.6): the app-pair card on the broker's root path (kernel/apps/pair-card.ts); a sub-part of #app-link, spec has no node" },
+    { "symbol": "#app-requests", "reason": "step 3 of the app key build (app key design 1.3, 1.4): the human's request.app.pair and request.app.settings (kernel/apps/requests.ts); a sub-part of #app-link, spec has no node" }
   ]
 }

@@ -34,6 +34,8 @@ import { SOCKET_MODE, assertPrivateDir, privateBindName, publishSocket, verifySo
 
 /** The hello rate is counted over one second; limits.hellosPerSecond is the number admitted within it. */
 const ONE_SECOND_MS = 1_000;
+/** status.apps.busy holds this long after the last hello the rate cap refused, so the status does not flicker. */
+export const APP_BUSY_HOLD_MS = 5_000;
 
 export interface AppSocketOptions extends Omit<AppConnectionDeps, 'limits'> {
   /** `<home>/app.sock`: the public name. Its directory must be owner-only (0700). */
@@ -76,6 +78,8 @@ export class AppSocket implements AppConnectionHost {
   readonly #identityOf = new Map<AppConnection, string>();
   /** when valid hellos started a check child, within the last second */
   #hellos: number[] = [];
+  /** when the hello cap last refused a valid hello (for status.apps.busy); undefined before any refusal */
+  #helloRefusedAt: number | undefined;
   /** when each app's shows arrived, within the show window */
   readonly #shows = new Map<string, number[]>();
   readonly #unsubscribe: () => void;
@@ -204,11 +208,24 @@ export class AppSocket implements AppConnectionHost {
       const d = now - t;
       return d >= 0 && d < ONE_SECOND_MS;
     });
-    if (this.#hellos.length >= this.#limits.hellosPerSecond) return false;
+    if (this.#hellos.length >= this.#limits.hellosPerSecond) {
+      this.#helloRefusedAt = now;
+      return false;
+    }
     const running = [...this.#handshake].filter((c) => c.checkBusy).length;
     if (running >= this.#limits.runningChecks) return false;
     this.#hellos.push(now);
     return true;
+  }
+
+  /**
+   * status.apps.busy: true while the hello cap has refused a valid hello within APP_BUSY_HOLD_MS. A clock that goes back is
+   * never a reason to hold: the hold ends there (a fresh refusal sets it again).
+   */
+  busyAttempts(now: number = this.#deps.clock()): boolean {
+    if (this.#helloRefusedAt === undefined) return false;
+    const d = now - this.#helloRefusedAt;
+    return d >= 0 && d < APP_BUSY_HOLD_MS;
   }
 
   /** After check A passes: connsPerApp handshakes at once per team and identifier. */

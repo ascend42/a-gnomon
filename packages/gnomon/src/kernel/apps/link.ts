@@ -21,8 +21,9 @@
  * settings book. Nothing here logs: a failure is a notice (the daemon's diagnostics) or a row.
  */
 import { AppGrantBook, appsStatus, type AppRow, type AppRootVerifier, type AppsAvailable, type AppsStatus } from './grants.js';
-import { AppSettingsBook } from './settings.js';
-import { PairingWindow } from './pairing.js';
+import { AppSettingsBook, normalizeScope, type AppSettingScope, type AppSettingsCeiling, type AppSettingsPlan, type AppSettingsPlanInput } from './settings.js';
+import { PairingWindow, pairEndedOf, type PairEnd, type PairOpenInput, type PairOpenResult } from './pairing.js';
+import type { PairCardRaise } from './pair-card.js';
 import { AppSocket, type AppSocketOptions } from './socket.js';
 import { type AppCardRaised, type AppCheckStarter, type AppConnectionDeps, type AppSocketLimits, type AppSocketRow, type AppShowOutcome, type AppViewSource, type AppServerSource } from './connection.js';
 import { fileRevokeStore } from './revoke-store.js';
@@ -33,8 +34,24 @@ import type { AppGrant } from './grants.js';
 export const APP_REVOKE_GRACE_MS = 5_000;
 /** At most one app.refused row a minute per app (design section 1.3). */
 export const APP_REFUSED_ROW_GAP_MS = 60_000;
+/** A change of the session rows reaches the connected apps this long after it, however many rows change in that time. */
+export const APP_VIEW_COALESCE_MS = 100;
 /** The longest delay one timer may hold (the platform's 32-bit limit). */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** request.app.settings: a row could not be written. `saved` rows before it were written and folded. */
+export class AppSettingsWriteFailed extends Error {
+  constructor(readonly saved: number) {
+    super(`${saved} app.settings row(s) written before a write failed`);
+    this.name = 'AppSettingsWriteFailed';
+  }
+}
+
+/** The broker's side of an app-pair card: raise it (its decision comes back through the host), or expire it. */
+export interface AppPairCards {
+  raise(input: PairCardRaise): Promise<void>;
+  expire(cardId: string, why: string): Promise<unknown>;
+}
 
 /** What the person is told, when the kernel cannot keep a promise silently. */
 export type AppHostNotice = 'store-damaged' | 'row-lost' | 'listen-failed';
@@ -49,8 +66,10 @@ export interface AppHostOptions {
   readonly isKernelKey: (keyId: string, seq?: number) => boolean;
   /** the root authority: rootKeyId and verifyRow (what a grant row is checked with) */
   readonly root: AppRootVerifier;
-  /** appends one kernel row; resolves when the row is in the log */
-  readonly append: (kind: string, payload: Record<string, unknown>) => Promise<void>;
+  /** appends one kernel row; resolves with the row as the log holds it (seq, key and principal), so it can be folded */
+  readonly append: (kind: string, payload: Record<string, unknown>) => Promise<AppRow | void>;
+  /** the app-pair card: raised and expired through the approval broker (pair-card.ts, daemon wiring) */
+  readonly pairCards: AppPairCards;
   readonly now: () => number;
   /** the log's last time (ms), undefined before any row */
   readonly logLastMs: () => number | undefined;
@@ -85,7 +104,11 @@ export class AppHost {
   #stopped = false;
   #stopping: Promise<void> | undefined;
   #graceUntil = Number.NEGATIVE_INFINITY;
+  /** the settings requests run one after another: a plan is always appended before the next is planned */
+  #settingsChain: Promise<unknown> = Promise.resolve();
   #timers: NodeJS.Timeout[] = [];
+  /** the one pending view refresh (viewChanged coalesces every change into it) */
+  #viewTimer: NodeJS.Timeout | undefined;
   /** the retries of revoke rows that failed to write: stop() cancels them, so none writes after the log closes */
   readonly #retries = new Set<NodeJS.Timeout>();
   readonly #unsubscribe: () => void;
@@ -102,7 +125,9 @@ export class AppHost {
       trust,
       root: o.root,
       revoke: {
-        append: (kind, payload) => o.append(kind, { ...payload }),
+        append: async (kind, payload) => {
+          await o.append(kind, { ...payload });
+        },
         ...(o.revokeRetryMs !== undefined ? { retryBaseMs: o.revokeRetryMs } : {}),
         schedule: (fn, ms) => this.#retry(fn, ms),
       },
@@ -116,6 +141,7 @@ export class AppHost {
       now: o.now,
       logLastMs: () => o.logLastMs() ?? 0,
       ids: o.ids,
+      onEnd: (e) => this.#pairEnded(e),
     });
     this.#unsubscribe = this.#grants.onRevoke(() => {
       this.#graceUntil = this.#o.now() + (this.#o.revokeGraceMs ?? APP_REVOKE_GRACE_MS);
@@ -161,20 +187,39 @@ export class AppHost {
     return this.#socket;
   }
 
-  /** status.apps (the human's view): the books, the connected apps and the window. */
+  /** status.apps (the human's view): the books, the connected apps, the window, and the busy and notice facts. */
   status(): AppsStatus {
     const now = this.#o.now();
     const logLast = this.#o.logLastMs();
-    return appsStatus({
-      available: this.#o.available(),
-      pairing: this.#pairing.status(),
-      grants: this.#grants,
-      settings: this.#settings,
-      connected: this.#socket?.connectedAppIds() ?? new Set<string>(),
-      now,
-      ...(logLast !== undefined ? { logLastMs: logLast } : {}),
-      lastPairing: this.#pairing.lastPairing(),
-    });
+    const busy = this.#socket?.busyAttempts(now) === true;
+    return {
+      ...appsStatus({
+        available: this.#o.available(),
+        pairing: this.#pairing.status(),
+        grants: this.#grants,
+        settings: this.#settings,
+        connected: this.#socket?.connectedAppIds() ?? new Set<string>(),
+        now,
+        ...(logLast !== undefined ? { logLastMs: logLast } : {}),
+        lastPairing: this.#pairing.lastPairing(),
+      }),
+      ...(busy ? { busy: 'attempts' as const } : {}),
+      ...(this.#grants.storeDamaged() && this.#grants.live(now, logLast).length > 0 ? { notice: 'revokes-damaged' as const } : {}),
+    };
+  }
+
+  /**
+   * The session rows changed (the daemon calls this from the log's commits): the connected apps are re-checked once,
+   * APP_VIEW_COALESCE_MS later, so a burst of rows is one refresh. With no socket open it does nothing at all.
+   */
+  viewChanged(): void {
+    if (this.#stopped || this.#socket === null || this.#viewTimer !== undefined) return;
+    const t = setTimeout(() => {
+      this.#viewTimer = undefined;
+      this.#socket?.refresh();
+    }, APP_VIEW_COALESCE_MS);
+    t.unref();
+    this.#viewTimer = t;
   }
 
   /** Whether the socket should be open now. */
@@ -194,7 +239,70 @@ export class AppHost {
     const r = await this.#grants.revoke(appId, { reason: 'human', by });
     void this.#sync();
     if (!r.ok) return { ok: false, why: 'not-found' };
+    this.#grants.damageSeen();
     return { ok: true, pending: r.pending };
+  }
+
+  /**
+   * request.app.pair open: one window at a time. It opens the socket at once (refresh). The caller has checked that the
+   * request may widen (mayWiden) and that the link is available.
+   */
+  openPairing(input: PairOpenInput): PairOpenResult {
+    const r = this.#pairing.open(input);
+    if (r.ok) void this.refresh();
+    return r;
+  }
+
+  /**
+   * request.app.pair close, with no password: "Not now" on a card declines it; "Cancel" on the waiting screen cancels.
+   * The listener ends the card and tells the connection. Nothing is granted.
+   */
+  closePairing(): { ok: true; ended: 'declined' | 'cancelled' } | { ok: false } {
+    const st = this.#pairing.status();
+    if (st === null) return { ok: false };
+    const why = st.cardId !== undefined ? 'declined' : 'cancelled';
+    const r = this.#pairing.close(why);
+    void this.refresh();
+    return r.ok ? { ok: true, ended: why } : { ok: false };
+  }
+
+  /**
+   * request.app.settings: plan (SettingsBook.plan), then append each row in the order planned, folding each, then refresh
+   * the connections. Requests are serialised: one plan and its appends finish before the next plan reads the book.
+   */
+  changeSettings(input: AppSettingsPlanInput, ctx: { by: string; widenAllowed: boolean }): Promise<AppSettingsPlan> {
+    const run = async (): Promise<AppSettingsPlan> => {
+      const scope = normalizeScope(input.scope);
+      const plan = this.#settings.plan(input, { by: ctx.by, widenAllowed: ctx.widenAllowed, ...(scope?.kind === 'app' ? { ceiling: this.#ceilingOf(scope) } : {}) });
+      if (!plan.ok || !plan.changed) return plan;
+      let saved = 0;
+      try {
+        for (const r of plan.rows) {
+          const row = await this.#o.append('app.settings', { ...r } as unknown as Record<string, unknown>);
+          if (!row) throw new Error('app.settings row not written');
+          this.fold(row);
+          saved++;
+        }
+      } catch {
+        // the rows before this one are in the log and folded: the caller says so, and the page re-reads the settings
+        throw new AppSettingsWriteFailed(saved);
+      } finally {
+        await this.refresh();
+      }
+      return plan;
+    };
+    const next = this.#settingsChain.then(run, run);
+    this.#settingsChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** The grant ceiling of one app scope: its live grant's scopes and names, or null (not paired: the plan refuses). */
+  #ceilingOf(scope: Extract<AppSettingScope, { kind: 'app' }>): AppSettingsCeiling | null {
+    const g = this.#grants.liveFor(scope.teamId, scope.identifier, this.#o.now(), this.#o.logLastMs());
+    return g === null ? null : { scopes: g.scopes, names: g.names };
   }
 
   /** Re-checks the socket and its timers now (after a fold, a setting change or a window end). */
@@ -250,7 +358,7 @@ export class AppHost {
       show: this.#o.show,
       passwordOpen: this.#o.passwordOpen,
       onEvent: (row) => this.onEvent(row),
-      onCard: this.#o.onCard,
+      onCard: (card) => this.#onCard(card),
       limits: { ...(this.#o.limits ?? {}) } as AppSocketLimits,
     };
   }
@@ -286,6 +394,8 @@ export class AppHost {
         this.#socket = await listen({ ...this.#deps(), socketPath: this.#o.socketPath, ...(this.#o.limits ? { limits: this.#o.limits } : {}) } as AppSocketOptions);
       } catch {
         this.#o.notice('listen-failed');
+        // a window that cannot open its socket ends as failed: the person sees it, rather than waiting in silence
+        if (this.#pairing.status() !== null) this.#pairing.abort();
       }
       return;
     }
@@ -294,6 +404,88 @@ export class AppHost {
       this.#socket = null;
       await s.stop('stopping');
     }
+  }
+
+  /** The window's ending: a card the connection holds is told (pair.ended), and the broker's card is ended. Not for connected. */
+  #pairEnded(e: PairEnd): void {
+    if (e.why === 'connected' || e.cardId === undefined) return;
+    const ended = pairEndedOf(e.why);
+    if (ended !== null) this.#socket?.notifyPairEnded(e.cardId, ended);
+    try {
+      void this.#o.pairCards.expire(e.cardId, `app pairing ${e.why}`).catch(() => undefined);
+    } catch {
+      /* the broker refused the expiry: the card stays for the person to see, and the window has ended */
+    }
+  }
+
+  /** A connection admitted its card (after check B): raised on the next turn, so no decision can land inside the connection's call. */
+  #onCard(card: AppCardRaised): void {
+    this.#o.onCard(card);
+    setImmediate(() => void this.#raiseCard(card));
+  }
+
+  async #raiseCard(card: AppCardRaised): Promise<void> {
+    const g = this.#pairing.grantToSign(card.cardId);
+    if (!g.ok) return;
+    try {
+      await this.#o.pairCards.raise({
+        home: this.#o.home,
+        cardId: card.cardId,
+        requestedBy: this.#o.kernelPrincipal,
+        detail: card.detail,
+        grant: g.grant,
+        onAccept: (sig, approver) => this.#accept(card.cardId, sig, approver),
+        onReject: () => this.#reject(card.cardId),
+        onAbandon: () => this.#abandon(card.cardId),
+      });
+    } catch {
+      this.#abandon(card.cardId);
+    }
+  }
+
+  /**
+   * Allow, with the root's signature: commit the pairing (the window is connected), append grant.app, fold it, revoke the
+   * app's replaced grants, then tell the connection. A refused commit or a failed append ends the window as failed, with
+   * no grant. If the connection is gone (notifyPaired false), the new grant is revoked.
+   */
+  async #accept(cardId: string, sig: { signer: string; sig: string }, approver: string | null): Promise<void> {
+    const c = this.#pairing.commit(cardId, sig, approver);
+    if (!c.ok) {
+      if (c.why === 'bad-signature' || c.why === 'bad-params') this.#pairing.abort();
+      return;
+    }
+    const { appId, grant, by } = c.payload;
+    let row: AppRow | void;
+    try {
+      row = await this.#o.append('grant.app', { appId, grant: { ...grant }, sig: { ...c.payload.sig }, by });
+    } catch {
+      row = undefined;
+    }
+    if (!row) {
+      this.#pairing.failedAfterCommit(appId);
+      this.#socket?.notifyPairEnded(cardId, 'failed');
+      void this.refresh();
+      return;
+    }
+    this.fold(row);
+    for (const old of c.replaces) void this.#grants.revoke(old, { reason: 'replaced', by: null });
+    const told = this.#socket?.notifyPaired(cardId, appId) ?? false;
+    if (!told) void this.#grants.revoke(appId, { reason: 'human', by: approver });
+    void this.refresh();
+  }
+
+  /** Not now on the card: the window declines; the listener ends the card. */
+  #reject(cardId: string): void {
+    if (this.#pairing.status()?.cardId !== cardId) return;
+    this.#pairing.close('declined');
+    void this.refresh();
+  }
+
+  /** An accept that did not finish (a wrong or cancelled password, a refused prepare): the window ends failed. */
+  #abandon(cardId: string): void {
+    if (this.#pairing.status()?.cardId !== cardId) return;
+    this.#pairing.abort();
+    void this.refresh();
   }
 
   /** The timers that move the socket's state: the grant ends, the pairing window's end and the revoke grace. */
@@ -327,11 +519,15 @@ export class AppHost {
       this.#stopped = true;
       for (const t of this.#timers) clearTimeout(t);
       this.#timers = [];
+      clearTimeout(this.#viewTimer);
+      this.#viewTimer = undefined;
       for (const t of this.#retries) clearTimeout(t);
       this.#retries.clear();
       this.#unsubscribe();
       this.#o.certificate.stop();
       await this.#chain.catch(() => undefined);
+      // an open window ends first (its card is told, while the socket still holds the connection)
+      if (this.#pairing.status() !== null) this.#pairing.abort();
       if (this.#socket !== null) {
         const s = this.#socket;
         this.#socket = null;

@@ -30,6 +30,7 @@ function rig(humanVerbs?: HumanDeviceVerbPorts, transport?: 'unix' | 'web') {
           return { ok: true, credential: 'read-token', principal: 'p:local/x', tokenId: 'rtk:T', expiresAt: new Date(Date.now() + 60_000).toISOString() };
         }
         Object.assign(s, { principalKind: p.who.kind, deviceId: 'dev:local/mac' }, p.who.credential === 'unset' ? {} : { credential: p.who.credential ?? 'device' });
+        if (p.who?.credential === 'gui') Object.assign(s, { openedByApp: false }); // a page the person opened: the matrix answers, not the app-window gate
         if (p.who.credential === 'gui') return { ok: true, credential: 'gui', principal: 'p:local/x', deviceId: 'dev:local/mac', via: 'launch', guiToken: 'g', commit: () => undefined, abort: () => undefined };
         return { ok: true, credential: 'device', principal: 'p:local/x', principalKind: p.who.kind, deviceId: 'dev:local/mac', keyId: 'k' };
       },

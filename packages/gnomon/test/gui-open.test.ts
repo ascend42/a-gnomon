@@ -84,9 +84,12 @@ async function refusal(p: unknown): Promise<{ code: string; reason: unknown; mes
 describe('gui.open: who may call it (FALSIFIERS)', () => {
   it('an agent connection, a read token, a GUI launch-token connection and an unauthenticated (hello-only) connection are refused; the mint is never reached', async () => {
     const { connect, asked } = rig();
-    for (const who of [{ kind: 'agent' }, { kind: 'readToken' }, { kind: 'human', credential: 'gui' }] as Who[]) {
+    for (const who of [{ kind: 'agent' }, { kind: 'readToken' }] as Who[]) {
       expect(await refusal((await connect(who))({})), JSON.stringify(who)).toMatchObject({ code: 'FORBIDDEN', reason: 'matrix' });
     }
+    // a gui page with no opened-by-app mark counts as opened by an app (design 2.8): the app-window gate refuses it before the
+    // route; a page the person opened (mark false) reaches the route and is refused matrix there. Either way, nothing is minted.
+    expect(await refusal((await connect({ kind: 'human', credential: 'gui' }))({})), 'gui').toMatchObject({ code: 'FORBIDDEN', reason: expect.stringMatching(/^(matrix|app-window)$/) });
     const r = await refusal((await connect(null))({})); // no auth over a verified hello: refused before the matrix even runs
     expect(r.code).not.toBe('ENGINE');
     expect(asked).toEqual([]);

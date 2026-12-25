@@ -4885,6 +4885,11 @@ export class SessionSupervisor {
    * #app-link (2d): the live Claude sessions and this run's ended ones, read only, for the app view (kernel/apps/view.ts).
    * Never on the permission path. A session still starting (not yet registered) is not listed until it is.
    */
+  /** #app-link (2d): the local lane's live and ended rows for the app view (LocalLane.viewRows); read only, never on the permission path. */
+  localViewRows(now: number): { gen: number; rows: LiveViewRow[] } {
+    return this.#local.viewRows(now);
+  }
+
   viewRows(now: number): { gen: number; rows: LiveViewRow[] } {
     const cards = this.#o.broker?.cards?.();
     const waiting = new Map<string, number>();

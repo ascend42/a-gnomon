@@ -157,3 +157,62 @@ components:
     path: src
     type: module
     tags: [gnomon, wrapper, tauri, rust, paradigm-8, M1.13]
+
+  wrapper-session-window:
+    description: >-
+      Design 4b, the wrapper small session window (app-key-design-2026-12-25.md 2.8, 5 row 4b; the R3
+      rule of the Aegis re-check). contract.rs: the kernel show line ({window small|main, showId,
+      hsid, keyboard, launch fields only when the small window is not open}) and raise line ({window,
+      keyboard, showId, required for small}); hsid_ok is the contract HSID_PATTERN. session.rs (PURE):
+      show_action; raise_script (one fixed hook, gnomonRaised, with three values the wrapper made);
+      label_of; front_plan (the steps that bring a window forward: without keyboard only
+      UnhideAppWithoutActivation, Deminiaturize and OrderFrontRegardless, never an activating call;
+      with keyboard UnhideApp, Unminimise, Show, Focus). Native helpers, macOS:
+      order_front_without_key (orderFrontRegardless on the NSWindow, never key; objc2 pinned for that
+      one call), deminiaturize (NSWindow deminiaturize:, no activation), unhide_app (NSApplication
+      unhideWithoutActivation, or unhide: with keyboard), app_is_hidden (NSApplication isHidden).
+      main.rs: show_session builds the small window hidden (preflight first, then its own grant
+      origin, the same origin lock as the main window, popups denied, close hides); raise_window
+      ORDER: the page hook (gnomonRaised) runs FIRST so its press guard starts before the window can
+      take a press, THEN front_window runs the plan; a window not built is logged and dropped; a
+      failing step is logged as "raise <label> failed: <reason>" and nothing is sent to the kernel
+      (the kernel is not told yet; a proposed raise-failed line is in the report). A window line tells
+      the kernel the small window is open; the channel end destroys it. Only the kernel stdout lines
+      can create or raise a window.
+    path: src/session.rs
+    type: module
+    tags:
+      - gnomon
+      - wrapper
+      - session-window
+      - design-4b
+    traps:
+      - >-
+        A show never navigates a window that is open: the wrapper refuses a grant for it, and the page
+        decides whether it is in use (in-use).
+      - >-
+        The small window comes up only after a raise line the kernel sends after the page shown
+        answer. Building it does not raise it: it is built hidden and never key.
+      - >-
+        Raise runs the page hook before fronting the window, so the page guard is started before a
+        press can land. A guard with no raise is harmless.
+      - >-
+        Without keyboard nothing activates: no unhide: call, no show(), no set_focus(). A minimised
+        window is deminiaturized, a hidden app is unhidden with unhideWithoutActivation, and the
+        window is ordered front with orderFrontRegardless. Only the kernel keyboard flag takes the
+        keyboard.
+      - >-
+        Every session window navigation is the kernel origin of its own grant
+        (http://127.0.0.1:<port>); popups are denied; the channel end destroys the window, so a page
+        never outlives its kernel.
+      - >-
+        The show and raise lines are validated before use: a window name, a showId (ULID), an hsid in
+        the kernel closed form, a bool keyboard; the launch fields keep the redacted Debug.
+      - >-
+        Cargo.lock changes only by the objc2 edge of gnomon-wrapper (objc2 =0.6.5, macOS only). Other
+        pins are unchanged.
+    checks:
+      - >-
+        cargo test --locked --lib (src/contract.rs show and raise tests, src/session.rs front_plan and
+        show_action)
+      - tests/live_kernel.rs fails with PinMismatch before and after this change (not caused by it)

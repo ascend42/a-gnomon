@@ -74,6 +74,8 @@ fn native_preflight_against_a_live_dev_kernel() {
                 ChannelLine::LaunchFailed { .. } => "launch-failed",
                 ChannelLine::Refused { .. } => "refused",
                 ChannelLine::Down { .. } => "down",
+                ChannelLine::Show(_) => "show",
+                ChannelLine::Raise(_) => "raise",
             };
             if t == want {
                 return p;

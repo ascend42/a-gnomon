@@ -27,6 +27,7 @@ import * as fs from 'node:fs';
 import * as readline from 'node:readline';
 import { DISABLE_SIGUSR1, isLifecycleRefusal, selectSocketPath, sigusr1Refusal, type DaemonHandle } from '../kernel/lifecycle/index.js';
 import type { LaunchGrant } from '../kernel/web/endpoint.js';
+import type { WrapperWindowChannel } from '../kernel/apps/show.js';
 import { LAUNCH_GRANT_CAP } from '../kernel/web/launch-cap.js';
 import { GnomonClient, type ClientCredential, type KernelKeyPin } from '../clients/ts/index.js';
 import { GNOMON_VERSION } from '../version.js';
@@ -78,6 +79,10 @@ export interface InProcessKernel {
   launch(): Promise<LaunchGrant>;
   /** S4 B1: the wrapper channel's launch, minted app-bound (only serveWrapperChannel calls it). Absent = launch. */
   launchAppBound?(): Promise<LaunchGrant>;
+  /** #app-show (design 2.8): a small window's launch, minted with the opened-by-app mark (only serveWrapperChannel calls it). */
+  launchShow?(): Promise<LaunchGrant>;
+  /** #app-show: the window router of the daemon (attach / receive; the wrapper's lines in and out). */
+  readonly wrapperWindows?: { attach(chan: Omit<WrapperWindowChannel, 'withdraw'>): () => void; receive(line: unknown): void };
   stop(): Promise<void>;
 }
 
@@ -97,6 +102,8 @@ export async function attachInProcess(handle: DaemonHandle, o: { home: string; c
       client,
       launch: () => handle.requestWebLaunch(client.connId!),
       launchAppBound: () => handle.requestWebLaunch(client.connId!, 'in-process', { appBound: true }),
+      launchShow: () => handle.requestWebLaunch(client.connId!, 'in-process', { openedByApp: true }),
+      wrapperWindows: handle.wrapperWindows,
       stop: async () => {
         await client.close().catch(() => undefined);
         await handle.shutdown('signal');
@@ -321,6 +328,11 @@ export async function serveWrapperChannel(k: InProcessKernel, io: LaunchTtyIo, o
   io.stderr.write(`UP  ${o.noun} (in this process, wrapper channel)\n`);
   readout(io.stderr, o.rows);
   channelLine(io.stdout, { t: 'up' });
+  // #app-show: the show and raise lines go out on this channel; the wrapper's `window` and `raised` lines come back on its stdin
+  const detachWindows = k.wrapperWindows?.attach({
+    send: (msg) => channelLine(io.stdout, msg),
+    launch: () => (k.launchShow ? k.launchShow() : Promise.reject(new Error('the kernel has no launch for a small window'))),
+  });
   // repeated `launch` commands are capped by the web endpoint's ONE launch-grant cap (kernel/web/launch-cap.ts:
   // one mint in flight, at most LAUNCH_GRANT_CAP a minute), shared with the terminal and `gui.open`, never added on top
   const mint = async (): Promise<void> => {
@@ -348,11 +360,19 @@ export async function serveWrapperChannel(k: InProcessKernel, io: LaunchTtyIo, o
     const cmd = l.trim();
     if (cmd === 'quit') stop();
     else if (cmd === 'launch') void mint();
-    else io.stderr.write(`  ignored an unknown wrapper command (${cmd.length} chars)\n`);
+    else if (cmd.startsWith('{')) {
+      // #app-show: a JSON line from the wrapper (`window`, `raised`); the router checks its closed forms and ignores the rest
+      try {
+        k.wrapperWindows?.receive(JSON.parse(cmd));
+      } catch {
+        io.stderr.write('  ignored a wrapper line that is not JSON\n');
+      }
+    } else io.stderr.write(`  ignored an unknown wrapper command (${cmd.length} chars)\n`);
   });
   rl.on('close', () => stop()); // EOF: the wrapper went away, so does its kernel
   const reason = await k.handle.exited;
   await stopped;
+  detachWindows?.(); // #app-show: every pending show is no-window once the channel is gone
   rl.close();
   for (const s of STOP_SIGNALS) process.off(s, onSignal);
   io.stderr.write(`DOWN  ${o.noun} (${reason})\n`);

@@ -27,6 +27,7 @@ import {
   validateAppsSettings,
   validateGuiOpen,
   validateAppsBusy,
+  validateAppsNotice,
   validateGuiShow,
   APP_PROTOCOL_NAME_PATTERN,
   APP_REQUEST_METHODS,
@@ -136,8 +137,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:4adac1d9…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:4adac1d9c2a91831396e6a329622df38f98c84cea575a07d2514138dd705bcd6');
+  it('pins: clientApiId moved to sha256:a0d5d098…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:a0d5d098b40a5242062eac87ac035e8438d4bfe8da8d1eff0d63bcd438f23e31');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -828,5 +829,16 @@ describe('8.4:app-link: open-main carries the card to focus; gui.open moves the 
     expect(validateAppsBusy(null).length).toBeGreaterThan(0);
     expect(APP_CLIENT_DESCRIPTOR.status.busy).toMatchObject({ field: 'busy', optional: true, values: ['attempts'], check: 'validateAppsBusy' });
     expect(APP_CLIENT_DESCRIPTOR.status.busy.meaning).toMatch(/too many connection attempts; new connections may be refused/);
+  });
+});
+
+describe('8.4:app-link: status.apps.notice (the damaged pending-revoke store)', () => {
+  it('notice: optional; revokes-damaged is the only value; its meaning is published', () => {
+    expect(validateAppsNotice('revokes-damaged')).toEqual([]);
+    expect(validateAppsNotice('damaged').length).toBeGreaterThan(0);
+    expect(validateAppsNotice(null).length).toBeGreaterThan(0);
+    expect(APP_CLIENT_DESCRIPTOR.status.notice).toMatchObject({ field: 'notice', optional: true, values: ['revokes-damaged'], check: 'validateAppsNotice' });
+    expect(APP_CLIENT_DESCRIPTOR.status.notice.meaning).toMatch(/a disconnect may have been forgotten/);
+    expect(APP_CLIENT_DESCRIPTOR.status.notice.meaning).toMatch(/clears when the person next disconnects an app/);
   });
 });

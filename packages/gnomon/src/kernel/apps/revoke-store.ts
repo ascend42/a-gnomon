@@ -46,7 +46,7 @@ export function fileRevokeStore(home: string): PendingRevokeStore {
       }
       if (!isObj(doc) || doc.format !== PENDING_REVOKES_FORMAT || !Array.isArray(doc.revokes)) return { entries: [], damaged: true };
       const entries: PendingRevoke[] = [];
-      let damaged = false;
+      let damaged = doc.damaged === true;
       for (const e of doc.revokes) {
         if (isObj(e) && typeof e.appId === 'string' && APP_ID.test(e.appId) && typeof e.reason === 'string' && REASONS.includes(e.reason) && (e.by === null || typeof e.by === 'string')) {
           entries.push({ appId: e.appId, reason: e.reason as PendingRevoke['reason'], by: e.by as string | null });
@@ -56,9 +56,9 @@ export function fileRevokeStore(home: string): PendingRevokeStore {
       }
       return { entries, damaged };
     },
-    save(entries: PendingRevoke[]): void {
+    save(entries: PendingRevoke[], damaged = false): void {
       fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-      const doc = { format: PENDING_REVOKES_FORMAT, revokes: entries.map((e) => ({ appId: e.appId, reason: e.reason, by: e.by })) };
+      const doc = { format: PENDING_REVOKES_FORMAT, revokes: entries.map((e) => ({ appId: e.appId, reason: e.reason, by: e.by })), ...(damaged ? { damaged: true } : {}) };
       const tmp = path.join(home, `.${PENDING_REVOKES_FILE}.${randomBytes(6).toString('hex')}.tmp`);
       const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW, 0o600);
       try {

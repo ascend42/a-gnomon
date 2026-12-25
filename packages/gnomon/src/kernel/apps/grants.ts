@@ -111,11 +111,11 @@ export interface PendingRevoke {
   by: string | null;
 }
 
-/** The small store of pending revokes. `load` reports `damaged` when the file was unreadable or malformed (its valid entries are kept). */
+/** The small store of pending revokes. `load` reports `damaged` when the file was unreadable or malformed, or was saved with that mark (its valid entries are kept). */
 export interface PendingRevokeStore {
   load: () => { entries: PendingRevoke[]; damaged: boolean };
   /** replaces the whole set atomically; throws when the write did not land */
-  save: (entries: PendingRevoke[]) => void;
+  save: (entries: PendingRevoke[], damaged: boolean) => void;
 }
 
 /**
@@ -190,9 +190,20 @@ export class AppGrantBook {
     return publicKey === undefined ? null : { appId, publicKey };
   }
 
-  /** Whether the pending-revoke store could not be read at start (its valid entries were still honoured). */
+  /**
+   * Whether the pending-revoke store lost entries: it could not be read at some start (its valid entries were honoured), so
+   * a disconnect may have been forgotten. Every later save keeps the mark, so neither Gnomon's own rewrite nor a restart
+   * ends it: only the person's own disconnect does (damageSeen).
+   */
   storeDamaged(): boolean {
     return this.#storeDamaged;
+  }
+
+  /** The person disconnected an app after the damage: they have seen the list, so the mark ends and the store is saved without it. */
+  damageSeen(): void {
+    if (!this.#storeDamaged) return;
+    this.#storeDamaged = false;
+    this.#persist();
   }
 
   /** False when the last save of the pending-revoke store failed: the revokes are held in memory and shown as not saved. */
@@ -214,7 +225,7 @@ export class AppGrantBook {
     const store = this.#o.pending;
     if (!store) return;
     try {
-      store.save([...this.#pending].map(([appId, p]) => ({ appId, reason: p.reason, by: p.by })));
+      store.save([...this.#pending].map(([appId, p]) => ({ appId, reason: p.reason, by: p.by })), this.#storeDamaged);
       this.#saveFailed = false;
     } catch {
       this.#saveFailed = true;
@@ -472,6 +483,10 @@ export interface AppsStatus {
   apps: AppsStatusRow[];
   settings: AppsSettingsStatusRow[];
   lastPairing?: PairLastPairing;
+  /** 'attempts' while the hello cap is refusing new connections (the host adds it; absent otherwise) */
+  busy?: 'attempts';
+  /** 'revokes-damaged' while the pending-revoke store is damaged (the host adds it; absent otherwise) */
+  notice?: 'revokes-damaged';
 }
 
 /**

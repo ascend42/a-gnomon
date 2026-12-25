@@ -43,9 +43,18 @@
 import { APP_GRANT_SCHEMA, APP_NAMES, APP_PUBLIC_KEY_PATTERN, APP_PROFILES } from '@a-company/gnomon-contracts';
 import type { AppBinding, AppGrantBook, AppRootVerifier, AppsPairingStatus, PairLastPairing, PairLastWhy } from './grants.js';
 
+/** One window ending, for the host: the card (if any) the connection holds and the app it names. */
+export interface PairEnd {
+  why: PairLastWhy;
+  cardId?: string;
+  appId?: string;
+}
+
 export interface PairingOptions {
   /** this log's id, `log:<ULID>`, written into the grant */
   logId: string;
+  /** told once per window ending (connected included), before the caller's next step; the host ends the card from it */
+  onEnd?: (e: PairEnd) => void;
   /** the grant book: its live grants give the app count and the identity's older grants */
   grants: AppGrantBook;
   root: AppRootVerifier;
@@ -189,7 +198,7 @@ export class PairingWindow {
     const now = this.#nowMs();
     if (now >= w.endsAt) {
       const hadCard = w.pending !== null;
-      const why = this.#end('expired', w.pending?.appId);
+      const why = this.#end('expired', w.pending);
       this.#unreported = { why, hadCard };
       return;
     }
@@ -202,18 +211,19 @@ export class PairingWindow {
   #maybeTriesEnd(): PairLastWhy | undefined {
     const w = this.#window;
     if (!w || w.triesLeft > 0 || w.pending || w.ticket) return undefined;
-    return this.#end('tries');
+    return this.#end('tries', null);
   }
 
   /** End the window now and record how it ended. */
-  #end(why: PairLastWhy, appId?: string): PairLastWhy {
+  #end(why: PairLastWhy, pending: Pending | null | undefined): PairLastWhy {
     this.#window = null;
-    this.#record(why, appId);
+    this.#record(why, pending ?? null);
     return why;
   }
 
-  #record(why: PairLastWhy, appId?: string): void {
-    this.#last = { at: ISO(this.#nowMs()), why, ...(appId !== undefined ? { appId } : {}) };
+  #record(why: PairLastWhy, pending: Pending | null): void {
+    this.#last = { at: ISO(this.#nowMs()), why, ...(pending ? { appId: pending.appId } : {}) };
+    this.#o.onEnd?.({ why, ...(pending ? { cardId: pending.cardId, appId: pending.appId } : {}) });
   }
 
   /** The window's ending, once, when it ran out or ran out of tries (the caller's pair.ended, via pairEndedOf). */
@@ -343,7 +353,7 @@ export class PairingWindow {
     const p = w?.pending;
     if (!w || !p || p.cardId !== cardId) return { ok: false, why: 'no-card' };
     w.pending = null;
-    this.#record('cancelled', p.appId);
+    this.#record('cancelled', p);
     const windowEnded = this.#maybeTriesEnd();
     return windowEnded ? { ok: true, ended: 'cancelled', windowEnded } : { ok: true, ended: 'cancelled' };
   }
@@ -393,7 +403,7 @@ export class PairingWindow {
     }
     if (!good) return { ok: false, why: 'bad-signature' };
     if (this.#liveCount(p.binding) >= w.appsMax) {
-      this.#end('failed', p.appId);
+      this.#end('failed', p);
       return { ok: false, why: 'app-limit', ended: 'failed' };
     }
     const replaces = this.#o.grants
@@ -401,7 +411,7 @@ export class PairingWindow {
       .filter((g) => g.binding.teamId === p.binding.teamId && g.binding.identifier === p.binding.identifier)
       .map((g) => g.appId);
     const appId = p.appId;
-    this.#end('connected', appId);
+    this.#end('connected', p);
     return { ok: true, payload: { appId, grant: row, sig: { signer: sig.signer, sig: sig.sig }, by }, replaces, ended: 'connected' };
   }
 
@@ -411,8 +421,28 @@ export class PairingWindow {
     const w = this.#window;
     if (!w) return { ok: false, why: 'pairing-closed' };
     const hadCard = w.pending !== null;
-    this.#end(why, w.pending?.appId);
+    this.#end(why, w.pending);
     return { ok: true, ended: why, hadCard };
+  }
+
+  /** Ends the window as failed, whatever its card (the listener is told). An open window only; a pairing that did not finish. */
+  abort(): { ok: true; hadCard: boolean } | { ok: false; why: 'pairing-closed' } {
+    this.#sweep();
+    const w = this.#window;
+    if (!w) return { ok: false, why: 'pairing-closed' };
+    const hadCard = w.pending !== null;
+    this.#end('failed', w.pending);
+    return { ok: true, hadCard };
+  }
+
+  /**
+   * The grant could not be written after commit marked the window connected: the last pairing reads failed, not connected.
+   * Returns false when the last ending is not this app's connected.
+   */
+  failedAfterCommit(appId: string): boolean {
+    if (this.#last?.why !== 'connected' || this.#last.appId !== appId) return false;
+    this.#last = { at: this.#last.at, why: 'failed', appId };
+    return true;
   }
 
   /** The open window, for status.apps.pairing (null when closed). */

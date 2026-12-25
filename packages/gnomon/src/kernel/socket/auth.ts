@@ -123,6 +123,8 @@ export interface ConnAuthState {
   via?: 'launch' | 'reconnect' | 'resume';
   /** S4 B1 (#click-approvals): a GUI connection from a wrapper-channel launch token loaded by the wrapper (web/endpoint.ts) */
   appBound?: boolean;
+  /** #app-window (design 2.8): the page was opened by an app (a show's launch or its resume). Absent counts as opened by an app. */
+  openedByApp?: boolean;
   deviceId?: string;
   keyId?: string;
   tokenId?: string;

@@ -16,6 +16,7 @@ pub mod layout;
 pub mod logfile;
 pub mod loopback;
 pub mod nav;
+pub mod session;
 pub mod surface;
 pub mod tree;
 pub mod verify;

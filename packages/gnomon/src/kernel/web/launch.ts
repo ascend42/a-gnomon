@@ -52,6 +52,11 @@ export interface LaunchBinding {
    * Only such a token, loaded by a `wrapper` surface, makes an app-bound connection. Never set by gui.open or a terminal.
    */
   appBound?: true;
+  /**
+   * #app-window (design 2.8): the page this token opens was asked for by an app (a show's small window). Set on every
+   * mint: false for the person's own pages, true for an app's show. The exchange hands it back as the connection's mark.
+   */
+  openedByApp?: boolean;
 }
 
 interface LaunchRecord extends LaunchBinding {
@@ -75,6 +80,8 @@ export interface GuiSession {
   principal: string;
   surface: string | null;
   via: GuiVia;
+  /** #app-window: the page's mark (absent counts as opened by an app) */
+  openedByApp?: boolean;
   issuedAt: number;
   expiresAt: number;
 }
@@ -125,7 +132,7 @@ export class GuiAccess {
     if (!inTtl) return { kind: 'expired' };
     r.consumedBy = connId;
     r.consumedAt = now;
-    return { kind: 'fresh', binding: { deviceId: r.deviceId, principal: r.principal, askedBy: r.askedBy, ...(r.appBound === true ? { appBound: true as const } : {}) } };
+    return { kind: 'fresh', binding: { deviceId: r.deviceId, principal: r.principal, askedBy: r.askedBy, ...(r.appBound === true ? { appBound: true as const } : {}), ...(r.openedByApp !== undefined ? { openedByApp: r.openedByApp } : {}) } };
   }
 
   /** Issue a GUI session token for a WebSocket connection. */

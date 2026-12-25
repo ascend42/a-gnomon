@@ -866,6 +866,13 @@ export function validateAppsBusy(value: unknown): string[] {
   c.closedEnum('busy', value, APP_BUSY_VALUES);
   return c.errors;
 }
+/** status.apps.notice's values: revokes-damaged, when the pending-revoke store could not be read at a start, so a disconnect may have been forgotten. Absent otherwise, and while no app is paired. It clears when the person next disconnects an app, never by itself. */
+export const APP_NOTICE_VALUES = ['revokes-damaged'] as const;
+export function validateAppsNotice(value: unknown): string[] {
+  const c = new Checker('strict');
+  c.closedEnum('notice', value, APP_NOTICE_VALUES);
+  return c.errors;
+}
 /** gui.show's closed keys (the page's values, see validateGuiShow). */
 export const APP_GUI_SHOW_KEYS = ['showId', 'hsid', 'window', 'openedAt', 'keyboard', 'showWait', 'appWindowApprove', 'app'] as const;
 export const APP_GUI_SHOW_APP_KEYS = ['appId', 'identifier'] as const;
@@ -882,6 +889,7 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
     settings: { keys: ['scope', 'rev', 'values', 'caps'], optional: ['caps'], every: 'every stored scope, with its rev; values are the trusted stored values (only keys that are set); caps are the untrusted narrowing values, absent when none', check: 'validateAppsSettings' },
     busy: { field: 'busy', optional: true, values: [...APP_BUSY_VALUES], meaning: 'too many connection attempts; new connections may be refused', check: 'validateAppsBusy' },
+    notice: { field: 'notice', optional: true, values: [...APP_NOTICE_VALUES], meaning: 'the pending-revoke store was damaged: a disconnect may have been forgotten; it clears when the person next disconnects an app', check: 'validateAppsNotice' },
     lastPairing: { optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], whys: [...APP_LAST_PAIRING_WHYS], check: 'validateAppLastPairing' },
   },
   card: { kind: 'app-pair', detailKeys: [...APP_PAIR_DETAIL_KEYS], detailCheck: 'validateAppPairDetail' },

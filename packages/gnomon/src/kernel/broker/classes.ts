@@ -126,6 +126,15 @@ export const MAC_CLICK_DECISIONS: Readonly<Record<string, readonly string[]>> = 
 });
 /** The deny-direction decisions: a click even on a card flagged irreversible or peer (Aegis §1). */
 export const CLICK_DENY_DECISIONS: readonly string[] = Object.freeze(['deny', 'reject', 'stop']);
+/**
+ * #app-window (design 2.8): a decision that does NOT approve a card: a deny-direction decision (CLICK_DENY_DECISIONS) or
+ * a decision the table classes as `none` (withdraw, no presence). Everything else approves, and so does every unknown
+ * (kind, decision) pair: a page an app opened may only make a decision this returns true for.
+ */
+export function isNonApprovingDecision(kind: string, decision: string): boolean {
+  if (CLICK_DENY_DECISIONS.includes(decision)) return true;
+  return baseClass(kind, decision) === 'none';
+}
 /** TD-2026-11-29-496 (2): the peer shares the founder kept as clicks, the only non-deny clicks on a peer-flagged card. */
 const PEER_SHARE_CLICKS: Readonly<Record<string, string>> = Object.freeze({ handoff: 'accept', 'voice-share': 'allow', declassify: 'accept' });
 /** The one strictness op whose allow is a click (run-mode loosening); voice.widen and voice.enrol keep presence. */

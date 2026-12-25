@@ -315,7 +315,8 @@ export class AppConnection {
     this.#guard(() => {
       if (this.#phase !== 'open') return;
       if (this.#mode === 'auth') {
-        this.#stillAllowed();
+        // a change of the rows reaches the app now (the pump sends at most one change per pace, and only when ready)
+        if (this.#stillAllowed()) this.#pump();
       } else if (this.#cardId !== undefined && !this.#cardStillNamed()) {
         this.decide({ kind: 'ended', why: 'expired' });
       }

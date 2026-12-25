@@ -43,6 +43,8 @@ export interface ResumeBinding {
   deviceId: string;
   /** the root namespace of the kernel that minted it (a successor on another root refuses it) */
   ns: string;
+  /** #app-window: the page's mark when the record names one; absent counts as opened by an app */
+  openedByApp?: boolean;
 }
 
 export interface ResumeRecord extends ResumeBinding {
@@ -60,7 +62,7 @@ export function mintResumeToken(): string {
 }
 
 export function resumeRecordOf(token: string, b: ResumeBinding, now: number, ttlMs = RESUME_TOKEN_TTL_MS): ResumeRecord {
-  return { schemaVersion: 'gnomon-gui-resume:v1', digest: digestOf(token), principal: b.principal, deviceId: b.deviceId, ns: b.ns, mintedAt: now, expiresAt: now + ttlMs };
+  return { schemaVersion: 'gnomon-gui-resume:v1', digest: digestOf(token), principal: b.principal, deviceId: b.deviceId, ns: b.ns, ...(b.openedByApp !== undefined ? { openedByApp: b.openedByApp } : {}), mintedAt: now, expiresAt: now + ttlMs };
 }
 
 /**
@@ -76,7 +78,9 @@ export function parseResumeRecord(raw: unknown, now: number): ResumeRecord | nul
   if (typeof o.principal !== 'string' || typeof o.deviceId !== 'string' || typeof o.ns !== 'string') return null;
   if (typeof o.mintedAt !== 'number' || typeof o.expiresAt !== 'number') return null;
   if (o.expiresAt - o.mintedAt > RESUME_TOKEN_TTL_MS || o.expiresAt <= now || o.mintedAt > now + 5_000) return null;
-  return { schemaVersion: 'gnomon-gui-resume:v1', digest: o.digest, principal: o.principal, deviceId: o.deviceId, ns: o.ns, mintedAt: o.mintedAt, expiresAt: o.expiresAt };
+  const mark = o.openedByApp;
+  if (mark !== undefined && typeof mark !== 'boolean') return null;
+  return { schemaVersion: 'gnomon-gui-resume:v1', digest: o.digest, principal: o.principal, deviceId: o.deviceId, ns: o.ns, ...(mark !== undefined ? { openedByApp: mark } : {}), mintedAt: o.mintedAt, expiresAt: o.expiresAt };
 }
 
 export type ResumeClass = { kind: 'unknown' } | { kind: 'expired' } | { kind: 'replay' } | { kind: 'principal' } | { kind: 'fresh'; binding: ResumeBinding };
@@ -122,7 +126,7 @@ export class ResumeGate {
     this.#used = true; // single use, whatever the outcome below
     if ((this.#o.now ?? Date.now)() > rec.expiresAt) return { kind: 'expired' };
     if (rec.ns !== this.#o.ns || !this.#o.isHumanDevice(rec.principal, rec.deviceId)) return { kind: 'principal' };
-    return { kind: 'fresh', binding: { principal: rec.principal, deviceId: rec.deviceId, ns: rec.ns } };
+    return { kind: 'fresh', binding: { principal: rec.principal, deviceId: rec.deviceId, ns: rec.ns, ...(rec.openedByApp !== undefined ? { openedByApp: rec.openedByApp } : {}) } };
   }
 
   #miss(): ResumeClass {

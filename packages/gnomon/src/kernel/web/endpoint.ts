@@ -164,6 +164,10 @@ export interface WebEndpointOptions {
   inheritFd?: number;
   /** TD-2026-10-19-063 #gui-resume: the successor's single-use `{resumeToken}` gate (none: the form is refused unknown-token). */
   resume?: ResumeGate;
+  /** #app-window: called once a page has authenticated (launch or resume), after its mark is set. Its own throw never ends the auth. */
+  onAuthed?: (conn: ConnAuthState) => void;
+  /** #app-window: a page's connection ended (its socket is gone). Its own throw never reaches the close. */
+  onClosed?: (connId: string) => void;
   /**
    * The launch look hint (spec §11.2 rule 2, G-PRF-05): the stored theme of the device that asks for a launch, when it
    * is `day` or `night`. Display only: it is called once per mint, before the token exists; a throw or any other
@@ -335,7 +339,7 @@ export class WebEndpoint {
    * `gnomon open`: mint a launch token for an authenticated HUMAN device
    * connection on the unix socket. The token goes back to that caller only.
    */
-  async requestLaunch(asker: Pick<ConnAuthState, 'connId' | 'phase' | 'credential' | 'principalKind' | 'principal' | 'deviceId'>, via: LaunchAsker = 'in-process', o: { appBound?: boolean } = {}): Promise<LaunchGrant> {
+  async requestLaunch(asker: Pick<ConnAuthState, 'connId' | 'phase' | 'credential' | 'principalKind' | 'principal' | 'deviceId'>, via: LaunchAsker = 'in-process', o: { appBound?: boolean; openedByApp?: boolean } = {}): Promise<LaunchGrant> {
     if (asker.phase !== 'authenticated' || asker.credential !== 'device' || asker.principalKind !== 'human' || !asker.deviceId || !asker.principal) {
       throw new LifecycleRefusal('web-launch-refused', 'a launch token is minted only for an authenticated human device connection (§11.2 rule 2)', { connId: asker.connId });
     }
@@ -343,13 +347,15 @@ export class WebEndpoint {
     // `via` is the asker class (socket gui.open draws only its own share — launch-cap.ts, Aegis M2)
     // S4 B1: only the in-process wrapper channel mints an app-bound token (gui.open is via 'socket' and never does)
     const appBound = o.appBound === true && via === 'in-process';
-    return this.launchCap.run(() => this.#mintLaunch(asker as Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound), via);
+    // #app-window (design 2.8): only the in-process wrapper channel asks for a small window's page (a show), so the mark is kernel-set
+    const openedByApp = o.openedByApp === true && via === 'in-process';
+    return this.launchCap.run(() => this.#mintLaunch(asker as Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound, openedByApp), via);
   }
 
-  async #mintLaunch(asker: Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound = false): Promise<LaunchGrant> {
+  async #mintLaunch(asker: Required<Pick<ConnAuthState, 'connId' | 'principal' | 'deviceId'>>, appBound = false, openedByApp = false): Promise<LaunchGrant> {
     await this.ensureListening();
     if (!this.listening) throw new LifecycleRefusal('web-transport-failed', 'the web endpoint stopped while it was starting');
-    const binding: LaunchBinding = { deviceId: asker.deviceId, principal: asker.principal, askedBy: asker.connId, ...(appBound ? { appBound: true as const } : {}) };
+    const binding: LaunchBinding = { deviceId: asker.deviceId, principal: asker.principal, askedBy: asker.connId, ...(appBound ? { appBound: true as const } : {}), openedByApp };
     // everything that can throw comes BEFORE the token exists: the cap refunds the slot of a mint that throws
     const kernelPublicKey = spkiBase64Url(this.#o.kernelPublicKeyPem);
     // the look hint is read BEFORE the mint and can never fail one: a throw, or anything but the two literals, is no
@@ -981,6 +987,11 @@ export class WebEndpoint {
     this.#ws.delete(c.rid);
     if (c.deadline) clearTimeout(c.deadline);
     this.#dispatcher?.onDisconnect(c.ctx);
+    try {
+      this.#o.onClosed?.(c.connId);
+    } catch {
+      /* the owner's hook is its own; a throw there never stops a close */
+    }
     c.release?.();
     if (this.access.end(c.connId)) {
       void this.#o.log('socket.gui.session.ended', { reason }, { connId: c.connId }).catch(() => undefined);
@@ -1060,6 +1071,16 @@ export class WebEndpoint {
       .finally(() => void c.queued--);
   }
 
+  /** A page's auth is final: the linger timer re-arms, then the owner hears the page (its mark is already set). */
+  #committed(conn: ConnAuthState): void {
+    this.#lingerCheck();
+    try {
+      this.#o.onAuthed?.(conn);
+    } catch {
+      /* the owner's hook is its own; a throw there never ends a page's auth */
+    }
+  }
+
   /* ── auth {launchToken} / {reconnect} ──────────────────────────────── */
 
   #webAuth(conn: ConnAuthState, params: Record<string, unknown>): AuthOutcome {
@@ -1091,14 +1112,16 @@ export class WebEndpoint {
         case 'replay':
           return fail('replayed-transcript', 'this resume token was already used', { replay: true, logPayload: { form: 'resume', surface } });
         case 'fresh': {
-          const { guiToken } = this.access.issue({ connId: conn.connId, deviceId: r.binding.deviceId, principal: r.binding.principal, surface, via: 'resume' });
+          // #app-window: the resumed page keeps its mark; a record without one counts as opened by an app
+          conn.openedByApp = r.binding.openedByApp !== false;
+          const { guiToken } = this.access.issue({ connId: conn.connId, deviceId: r.binding.deviceId, principal: r.binding.principal, surface, via: 'resume', openedByApp: conn.openedByApp });
           conn.phase = 'authenticated';
           conn.credential = 'gui';
           conn.principal = r.binding.principal;
           conn.principalKind = 'human';
           conn.deviceId = r.binding.deviceId;
           conn.via = 'resume';
-          return { ok: true, credential: 'gui', principal: r.binding.principal, principalKind: 'human', deviceId: r.binding.deviceId, via: 'resume', guiToken, commit: () => this.#lingerCheck(), abort: () => void this.access.end(conn.connId) };
+          return { ok: true, credential: 'gui', principal: r.binding.principal, principalKind: 'human', deviceId: r.binding.deviceId, via: 'resume', guiToken, commit: () => this.#committed(conn), abort: () => void this.access.end(conn.connId) };
         }
       }
     }
@@ -1117,7 +1140,9 @@ export class WebEndpoint {
         this.#revoke(x.consumedBy, 'theft');
         return fail('replayed-transcript', 'this launch token was already used', { replay: true, logKind: 'socket.auth.theft', logPayload: { revokedConnId: x.consumedBy, surface } });
       case 'fresh': {
-        const { guiToken } = this.access.issue({ connId: conn.connId, deviceId: x.binding.deviceId, principal: x.binding.principal, surface, via: 'launch' });
+        // #app-window: the launch's mark is the page's; a launch with no mark counts as opened by an app
+        conn.openedByApp = x.binding.openedByApp !== false;
+        const { guiToken } = this.access.issue({ connId: conn.connId, deviceId: x.binding.deviceId, principal: x.binding.principal, surface, via: 'launch', openedByApp: conn.openedByApp });
         conn.phase = 'authenticated';
         conn.credential = 'gui';
         conn.principal = x.binding.principal;
@@ -1134,7 +1159,7 @@ export class WebEndpoint {
           deviceId: x.binding.deviceId,
           via: 'launch',
           guiToken,
-          commit: () => this.#lingerCheck(),
+          commit: () => this.#committed(conn),
           abort: () => void this.access.end(conn.connId),
         };
       }
