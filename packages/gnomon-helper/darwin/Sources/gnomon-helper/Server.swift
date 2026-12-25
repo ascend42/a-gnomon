@@ -92,6 +92,9 @@ final class Server {
 
     func handle(_ req: Json) throws -> Json {
         let op = try str(req, "op")
+        // H1 (Aegis): the app-check child answers its two checks and nothing else, before any other op runs. No sign, no
+        // decision, no arm, no key, no read: none of them starts or is reached from this process.
+        if appCheck != nil, op != "app.check.a", op != "app.check.b" { throw bad("app-check answers only app.check.a and app.check.b") }
         switch op {
         case "info":
             let held = custody.sync { (custody.unlocks.count, custody.arms.count) }
@@ -388,9 +391,14 @@ final class Server {
             return ["identity": wrapperIdentityReply(wrapper.facts(kernelPid: who.pid), acceptDev: wrapperAcceptsDev)]
 
         case "app.check.a", "app.check.b":
-            // 1.13.0 (AppIdentity.swift): only in the app-check child, only to the verified kernel that spawned it
+            // 1.13.0 (AppIdentity.swift): only in the app-check child. A runs the kernel's full caller gate; B only checks
+            // that the kernel is still the one A checked (H5, KernelWitness, inside AppCheckSession.answer)
             guard let session = appCheck else { throw bad("unknown op") }
-            _ = try caller.require()
+            if op == "app.check.a" {
+                // the verified kernel's pid and pidversion, as the caller gate returned them, are what A checked
+                let who = try caller.require()
+                return try session.answer(op, checkedKernel: KernelWitness(parent: getppid(), pid: who.pid, pidVersion: who.pidVersion))
+            }
             return try session.answer(op)
 
         case "anchor.read":

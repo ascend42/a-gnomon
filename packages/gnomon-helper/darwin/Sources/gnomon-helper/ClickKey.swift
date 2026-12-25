@@ -26,7 +26,7 @@ import Security
 /// allowlist below. An ordinary permission card is a click when Touch ID is off; its destructive Always is a root
 /// row that only decision.sign (one presence) can sign.
 let clickRootKinds: Set<String> = ["install", "uninstall", "voice.enrol", "mod.mcp.config", "api-token", "peer-pair", "grant", "loop-trust",
-                                   "local.config", "presence.mode", "kernel-custody", "log.quarantine", "repin", "root-grant"]
+                                   "local.config", "presence.mode", "kernel-custody", "log.quarantine", "repin", "root-grant", "app-pair"]
 /// 1.11.1 (Aegis S2 M-3): the card kinds a click may approve, an ALLOWLIST (mirror of CLICK_APPROVABLE_KINDS in
 /// decision-batch.ts; shared click-approve vectors). A kind not listed — a root kind, voice-arm, a kind added later —
 /// is never a click.

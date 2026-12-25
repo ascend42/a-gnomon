@@ -23,7 +23,7 @@ import type * as net from 'node:net';
 import { HELPER_OP_MIN, helperEnv, versionAtLeast, type PinnedHelper } from './helper.js';
 
 /** The helper's `why` for a refused check A (the closed set; AppIdentity.swift AppCheckRefusal). A check that cannot run (an unreadable cdhash included) is never one of these: it is `unavailable`. */
-export const APP_CHECK_REFUSAL_WHYS = ['process-gone', 'ad-hoc', 'no-team', 'bad-team', 'bad-identifier', 'requirement-failed'] as const;
+export const APP_CHECK_REFUSAL_WHYS = ['ad-hoc', 'no-team', 'bad-team', 'bad-identifier', 'requirement-failed'] as const;
 export type AppCheckRefusalWhy = (typeof APP_CHECK_REFUSAL_WHYS)[number];
 /** Why a check could not run (the kernel's UNAVAILABLE). */
 export type AppCheckUnavailableWhy = 'helper-unavailable' | 'spawn' | 'timeout' | 'protocol' | 'exited';

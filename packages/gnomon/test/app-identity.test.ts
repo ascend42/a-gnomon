@@ -26,6 +26,7 @@ const HELPER_DIR = path.resolve(PKG, '..', 'gnomon-helper');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(HELPER_DIR, 'test-vectors', 'app-grant-vectors.json'), 'utf8')) as {
   rowCases: Array<{ name: string; row: Record<string, unknown>; why: string | null }>;
   shownCases: Array<{ name: string; row: Record<string, unknown>; line: string }>;
+  clickCases: Array<{ name: string; approve: string; refused: string | null }>;
   batchCases: Array<{ name: string; approvals: string[]; root: string[]; intent: string; expect: { ok: true; line: string } | { ok: false; code: string; why?: string } }>;
 };
 const REAL_HELPER = path.join(HELPER_DIR, 'darwin', '.build', 'debug', 'gnomon-helper');
@@ -41,7 +42,7 @@ function workdir(): string {
   return d;
 }
 
-type Scenario = { a: 'pass' | 'refused' | 'error' | 'hang' | 'garbage' | 'helper-error-refusal'; bPid?: number; bVersion?: number; aPid?: number; aVersion?: number };
+type Scenario = { a: 'pass' | 'refused' | 'error' | 'hang' | 'garbage' | 'helper-error-refusal' | 'process-gone-refusal'; bPid?: number; bVersion?: number; aPid?: number; aVersion?: number };
 
 /** A fixture helper: answers check A and check B as the scenario says; it reports fd 3 as a socket or not. */
 function fixture(dir: string, s: Scenario): string {
@@ -62,6 +63,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (S.a === 'garbage') return process.stdout.write('not json\\n');
     if (S.a === 'error') return reply({ id: req.id, ok: false, error: 'caller-refused' });
     if (S.a === 'helper-error-refusal') return reply({ id: req.id, ok: true, check: { ok: false, why: 'helper-error', pid: 5150, pidVersion: 9 } });
+    if (S.a === 'process-gone-refusal') return reply({ id: req.id, ok: true, check: { ok: false, why: 'process-gone', pid: 5150, pidVersion: 9 } });
     if (S.a === 'refused') return reply({ id: req.id, ok: true, check: { ok: false, why: 'ad-hoc', pid: S.aPid ?? 5150, pidVersion: S.aVersion ?? 9 } });
     return reply({ id: req.id, ok: true, check: { ok: true, pid: S.aPid ?? 5150, pidVersion: S.aVersion ?? 9, teamId: 'ABCDE12345', identifier: 'com.example.app', profile: 'developer-id', cdhash: 'ab'.repeat(20), version: '2.4.1' } });
   }
@@ -161,8 +163,13 @@ describe('#identity app-check: check A and check B', () => {
     expect(await check!.b()).toEqual({ ok: false, kind: 'program-changed', pid: 78, pidVersion: 3 });
   });
 
-  it('no refusal is kind refused for helper-error: it is not in the closed set', () => {
-    expect((APP_CHECK_REFUSAL_WHYS as readonly string[]).includes('helper-error')).toBe(false);
+  it('only signature and requirement facts are refusals: helper-error and process-gone are not in the closed set', () => {
+    expect([...APP_CHECK_REFUSAL_WHYS]).toEqual(['ad-hoc', 'no-team', 'bad-team', 'bad-identifier', 'requirement-failed']);
+  });
+
+  it('a process that is gone, or a reply naming a read failure, is unavailable, never refused (H6)', async () => {
+    const gone = await startFixture({ a: 'process-gone-refusal' });
+    expect(await gone.check!.a()).toEqual({ ok: false, kind: 'unavailable', why: 'protocol' });
   });
 
   it('a refusal names its why, and keeps the peer it names', async () => {
@@ -269,6 +276,14 @@ describe('#identity app-pair: the shared gnomon-app-grant:v1 vectors', () => {
     expect(got).toBeInstanceOf(BatchRefusal);
     expect((got as BatchRefusal).code).toBe(c.expect.code);
     if (c.expect.why !== undefined) expect((got as BatchRefusal).why).toBe(c.expect.why);
+  });
+
+  it('a click never approves a root card: the shared click vectors, app-pair included (H3)', async () => {
+    const { clickDecisionRefusal } = await import('../src/kernel/identity/decision-batch.js');
+    for (const c of VECTORS.clickCases) {
+      expect(clickDecisionRefusal(Buffer.from(c.approve, 'base64')), c.name).toBe(c.refused);
+    }
+    expect(VECTORS.clickCases.find((c) => c.name === 'a click on a app-pair card')?.refused).toBe('a root card is never approved by a click');
   });
 
   it('the grant row is gnomon-app-grant:v1 and a pairing has exactly one of them', () => {
