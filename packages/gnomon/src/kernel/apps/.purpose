@@ -1,0 +1,19 @@
+version: 1.0.0
+description: 'The paired-app link on the kernel side (#app-link, step 2c): the grant, settings and pairing books, pure and folded from the kernel log.'
+components:
+  app-link:
+    description: '#app-link (design app-key-design §1.3, §2.6, §3; step 2c). The kernel''s pure books for a paired local app, folded from the kernel log and taking no sockets, no crypto and no clock of their own. grants.ts: the paired apps. A grant.app counts only as a kernel-key row from the kernel principal whose root signature covers exactly the grant, its schemaVersion included, and whose logId is this log. The first valid grant per app counts; each card works once; a revoke is final whatever the row order; only the newest grant per team and identifier is live; expiry uses the later of the clock and the log. A revoke ends in memory, tells listeners, then writes; a failed write is retried and shows revokePending until a row lands, and a landed row clears it. settings.ts: the settings, one whole object per scope. A kernel-key row applies whole and only when newer; another key applies only narrowing values, never raises rev, ignores null, and reads unreadable values as narrowest. Access settings take the narrower of app and repo, each falling back to global; connect alone is capped by global off; choices take the most specific value; the grant ceiling clamps names and show settings. forRepo and forApp are the view''s answers, cached per revision. pairing.ts: one window at a time. answerHello spends a try and issues one ticket; busy, closed and app-limit spend nothing; one ticket in flight, freed by drop, admit, or its sign-in time; withdraw ends a card and keeps the window; the window ends tries only when no card and no ticket holds it. The card detail is the contract''s closed set; the app''s key and appId stay out of it and bind to the card through the signed row.'
+    tests:
+      - packages/gnomon/test/app-link-grants.test.ts
+      - packages/gnomon/test/app-link-settings.test.ts
+      - packages/gnomon/test/app-link-pairing.test.ts
+      - packages/gnomon/test/app-link-doors.test.ts
+    traps:
+      - 'A grant row''s root signature covers the whole row including schemaVersion; a row built without it fails the helper mirror (appGrantRowRefusal) and the contract. Test: app-link-pairing.test.ts ''the grant row''.'
+      - A pair hello spends its try when answered, before the server ephemeral is sent. Busy and refusals spend nothing, and a busy answer never ends a window that holds a card or a ticket.
+      - A stalled hello is freed by its sign-in time (signinMs), not by the window, so a stall blocks others for at most tries x signinMs.
+      - 'connect is the only access setting a global value caps: an app''s own on never beats a global off. The other access settings fall back to global (R2).'
+      - An untrusted app.settings row carrying null is ignored; null is a clear only in request.app.settings, and a row never carries null.
+      - A revoke whose append reports failure may still have landed; the landed row clears revokePending and the retry writes nothing.
+      - pairLife has no `never`; its only non-day value is until-disconnected, which reads as no end.
+      - The app's public key and appId are not in the card detail. They bind to the card through the grant row the root signs, which step 3 must put into the card's prepared rows.
