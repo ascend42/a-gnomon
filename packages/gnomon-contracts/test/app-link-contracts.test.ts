@@ -20,6 +20,11 @@ import {
   APP_SETTINGS,
   APP_SETTING_KEYS,
   APP_CLIENT_DESCRIPTOR,
+  APP_VIEW_LIMITS,
+  validateAppView,
+  validateAppViewRequest,
+  validateAppLastPairing,
+  validateAppPairDetail,
   appServerKeyId,
   appBase64,
   appClientPreimage,
@@ -88,6 +93,7 @@ const pk = (() => {
 })();
 const GOOD_BINDING = { kind: 'code-signature', teamId: TEAM, identifier: 'com.example.app', profile: 'developer-id' };
 const GOOD_GRANT = {
+  schemaVersion: 'gnomon-app-grant:v1',
   appId: APP,
   publicKey: pk,
   binding: GOOD_BINDING,
@@ -117,8 +123,8 @@ const withField = (kind: string, patch: Record<string, unknown>) => ({ ...GOOD[k
 const withGrant = (patch: Record<string, unknown>) => ({ ...GOOD['grant.app'], grant: { ...GOOD_GRANT, ...patch } });
 
 describe('8.4:app-link: the pins and the one move', () => {
-  it('pins: clientApiId moved to sha256:2cfb1acb…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
-    expect(CLIENT_API_ID).toBe('sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1');
+  it('pins: clientApiId moved to sha256:cb26b762…; kitId and modAbiId did not; the ids file agrees; apps are reserved', () => {
+    expect(CLIENT_API_ID).toBe('sha256:cb26b7629aff2efd71b83ad01af295566c948a103d0815133bca1e6271e39e01');
     expect(computeClientApiId()).toBe(CLIENT_API_ID);
     expect(KIT_ID).toBe('sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a');
     expect(MOD_ABI_ID).toBe('sha256:fb9bd26ac5577300dee3d6dc9c3dbe1e5927eca0655e976d7f4f372c273d3f66');
@@ -126,8 +132,8 @@ describe('8.4:app-link: the pins and the one move', () => {
     expect(RESERVED_HELLO_FEATURES).toContain('apps');
     expect(STATUS_RESERVED_FIELDS).toHaveProperty('apps');
   });
-  it('pins: the protocol id is sha256:7445cb87…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
-    expect(APP_API_ID).toBe('sha256:7445cb87576d3a0b6af8dde0f861bb18aa4f6178caeefe3e6d1418a6f4c2aa70');
+  it('pins: the protocol id is sha256:d52561f3…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
+    expect(APP_API_ID).toBe('sha256:d52561f38eee3c5b0651f7cef540705315ea872be23b763a95368c6489db3410');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'app-api.ids.json'), 'utf8'))).toEqual({ appApiId: APP_API_ID });
     expect(APP_PROTOCOL).toBe('gnomon-app:v1');
     expect(CLIENT_API_DESCRIPTOR.apps).toEqual(APP_CLIENT_DESCRIPTOR);
@@ -178,7 +184,7 @@ describe('8.4:app-link: the kinds, the closed doors and the names', () => {
     for (const k of APP_RETIRED_KINDS) expect(EVENT_KINDS[k]).toBeUndefined();
   });
   it('the descriptor names the protocol, the rows, the asks and the gui.show notification', () => {
-    expect(APP_CLIENT_DESCRIPTOR).toMatchObject({ protocol: 'gnomon-app:v1', feature: 'apps', card: 'app-pair', notification: { method: 'gui.show', params: ['showId', 'hsid'] } });
+    expect(APP_CLIENT_DESCRIPTOR).toMatchObject({ protocol: 'gnomon-app:v1', feature: 'apps', card: { kind: 'app-pair' }, notification: { method: 'gui.show', params: ['showId', 'hsid'] } });
     expect(APP_CLIENT_DESCRIPTOR.rows).toEqual(['grant.app', 'app.revoked', 'app.connected', 'app.refused', 'app.shown', 'app.settings']);
     expect(APP_CLIENT_DESCRIPTOR.requests).toEqual(['request.app.pair', 'request.app.revoke', 'request.app.settings', 'request.app.window']);
     expect(APP_PROTOCOL_DESCRIPTOR.frame).toMatchObject({ nonceBytes: 12, tagBytes: 16, maxFrames: 2 ** 24, maxBytes: 64 * 2 ** 30 });
@@ -322,8 +328,8 @@ describe('8.4:app-link: the settings table (section 3)', () => {
   });
   it('pair life: whole days from 1 to 365, until-disconnected, or never; nothing else', () => {
     const row = appSettingRow('pairLife')!;
-    for (const v of [1, 365, 'until-disconnected', 'never']) expect(appSettingAllowed(row, v), String(v)).toBe(true);
-    for (const v of [0, 366, 1.5, 'forever', null]) expect(appSettingAllowed(row, v), String(v)).toBe(false);
+    for (const v of [1, 365, 'until-disconnected']) expect(appSettingAllowed(row, v), String(v)).toBe(true);
+    for (const v of [0, 366, 1.5, 'forever', 'never', null]) expect(appSettingAllowed(row, v), String(v)).toBe(false);
   });
   it('narrowing: less access, a smaller number, a slower pace, a longer press delay, logging on', () => {
     expect(appSettingNoWider('connect', 'off', 'on')).toBe(true);
@@ -335,8 +341,8 @@ describe('8.4:app-link: the settings table (section 3)', () => {
     expect(appSettingNoWider('recordShow', 'on', 'off')).toBe(true); // logging on is narrower
     expect(appSettingNoWider('names', ['project'], ['branch', 'project', 'title'])).toBe(true);
     expect(appSettingNoWider('names', ['title'], ['project'])).toBe(false);
-    expect(appSettingNoWider('pairLife', 1, 'never')).toBe(true);
-    expect(appSettingNoWider('pairLife', 'never', 1)).toBe(false);
+    expect(appSettingNoWider('pairLife', 1, 'until-disconnected')).toBe(true);
+    expect(appSettingNoWider('pairLife', 'until-disconnected', 365)).toBe(false);
   });
 });
 
@@ -491,5 +497,120 @@ describe('8.4:app-link: status.apps is published as design section 1.3 lists it'
   });
   it('the settings units are the closed set in use (no minutes-of-day)', () => {
     expect(new Set(APP_SETTINGS.filter((r) => r.type === 'int').map((r) => (r as { unit: string }).unit))).toEqual(new Set(['ms', 's', 'min', 'count']));
+  });
+});
+
+describe('8.4:app-link: request.app.view (the human\'s read of what one app receives), and the lists beside it', () => {
+  const HSID2 = `hsid:v1:${U('K')}`;
+  const REPO = `sha256:${'c'.repeat(64)}`;
+  const PALIAS = `p_${'a'.repeat(26)}`;
+  const SALIAS = `s_${'b'.repeat(26)}`;
+  const snapshot = { rev: 4, at: AT, truncated: false, sessions: [{ alias: SALIAS, project: { alias: PALIAS, label: 'repo' }, agent: 'claude', state: 'working', changedAt: AT }] };
+  const project = { alias: PALIAS, repoKey: REPO, label: 'repo', shown: true, names: ['project'] };
+  const session = { project: REPO, hsid: HSID2, state: 'idle', changedAt: AT, sent: true };
+  const answer = { view: snapshot, projects: [project], sessions: [session] };
+  it('request.app.view takes one app id; it is routed like request.local.probe and is never an event kind', () => {
+    expect(validateAppViewRequest({ appId: APP })).toEqual([]);
+    expect(validateAppViewRequest({ appId: 'app:x' }).length).toBeGreaterThan(0);
+    expect(validateAppViewRequest({ appId: APP, extra: 1 }).length).toBeGreaterThan(0);
+    expect(EVENT_KINDS['request.app.view']).toBeUndefined();
+    expect(KIND_PAYLOADS['request.app.view']).toBeUndefined();
+    expect(APP_CLIENT_DESCRIPTOR.requests).not.toContain('request.app.view');
+    expect(APP_CLIENT_DESCRIPTOR.view.routing).toMatch(/request\.local\.probe/);
+  });
+  it('the answer: view is the snapshot, projects and sessions sit beside it', () => {
+    expect(validateAppView(answer)).toEqual([]);
+    expect(validateAppView({ ...answer, view: { ...snapshot, extra: 1 } }).length).toBeGreaterThan(0);
+    expect(validateAppView({ view: snapshot, projects: [project], sessions: [session], extra: 1 }).length).toBeGreaterThan(0);
+  });
+  it('a held-back session carries a closed why and no alias; a sent one carries no why', () => {
+    expect(validateAppView({ ...answer, sessions: [{ ...session, sent: false, why: 'repo-hidden' }] })).toEqual([]);
+    for (const why of ['repo-hidden', 'loop', 'removed', 'over-limit']) expect(validateAppView({ ...answer, sessions: [{ ...session, sent: false, why }] }), why).toEqual([]);
+    expect(validateAppView({ ...answer, sessions: [{ ...session, sent: false }] }).length).toBeGreaterThan(0); // why required
+    expect(validateAppView({ ...answer, sessions: [{ ...session, sent: false, why: 'gone' }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, sessions: [{ ...session, why: 'loop' }] }).length).toBeGreaterThan(0); // sent with a why
+  });
+  it('a session names a project in the list; projects are closed; names sorted; repoKey tagged', () => {
+    expect(validateAppView({ ...answer, sessions: [{ ...session, project: `sha256:${'d'.repeat(64)}` }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, projects: [{ ...project, names: ['title', 'branch'] }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, projects: [{ ...project, repoKey: 'repo' }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, projects: [{ ...project, extra: 1 }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, projects: [{ repoKey: REPO, label: 'repo', shown: false, names: [] }] })).toEqual([]); // alias optional
+  });
+  it('limits: projects at most 256, sessions at most 4096, and a label, title or branch in plain text', () => {
+    expect(APP_VIEW_LIMITS).toEqual({ projects: 256, sessions: 4096 });
+    expect(validateAppView({ ...answer, projects: Array.from({ length: 257 }, () => project) }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, sessions: Array.from({ length: 4097 }, () => session) }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, projects: [{ ...project, label: 'a\nb' }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, sessions: [{ ...session, branch: '../x' }] }).length).toBeGreaterThan(0);
+    expect(validateAppView({ ...answer, sessions: [{ ...session, title: 'Fix the login' }] })).toEqual([]);
+  });
+  it('the descriptor publishes the view: request, keys, held reasons, limits and the write it makes', () => {
+    expect(APP_CLIENT_DESCRIPTOR.view).toMatchObject({ request: 'request.app.view', heldWhys: ['repo-hidden', 'loop', 'removed', 'over-limit'], limits: { projects: 256, sessions: 4096 }, check: 'validateAppView' });
+    expect(APP_CLIENT_DESCRIPTOR.view.writes).toMatch(/no row at all/);
+  });
+});
+
+describe('8.4:app-link: status.apps.lastPairing and the app-pair card detail', () => {
+  it('lastPairing is optional: {at, why, appId?} with a closed why', () => {
+    expect(validateAppLastPairing({ at: AT, why: 'connected', appId: APP })).toEqual([]);
+    expect(validateAppLastPairing({ at: AT, why: 'tries' })).toEqual([]);
+    for (const why of ['connected', 'expired', 'cancelled', 'declined', 'failed', 'tries']) expect(validateAppLastPairing({ at: AT, why }), why).toEqual([]);
+    expect(validateAppLastPairing({ at: AT, why: 'timeout' }).length).toBeGreaterThan(0);
+    expect(validateAppLastPairing({ at: AT, why: 'failed', extra: 1 }).length).toBeGreaterThan(0);
+    expect(validateAppLastPairing({ why: 'failed' }).length).toBeGreaterThan(0);
+    expect(APP_CLIENT_DESCRIPTOR.status.lastPairing).toMatchObject({ optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], check: 'validateAppLastPairing' });
+  });
+  const DETAIL = { code: '123456', appIdentifier: 'com.example.app', teamId: TEAM, sameTeam: true, profile: 'developer-id', scopes: ['show', 'view'], names: ['project'], until: null };
+  it('the app-pair detail: exactly the closed keys, each checked', () => {
+    expect(validateAppPairDetail(DETAIL)).toEqual([]);
+    expect(validateAppPairDetail({ ...DETAIL, until: AT })).toEqual([]);
+    expect(validateAppPairDetail({ ...DETAIL, extra: 1 }).length).toBeGreaterThan(0);
+    const { sameTeam: _s, ...noSame } = DETAIL;
+    void _s;
+    expect(validateAppPairDetail(noSame).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, code: '12345' }).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, sameTeam: 'yes' }).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, teamId: 'abc' }).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, profile: 'release' }).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, scopes: ['show'] }).length).toBeGreaterThan(0);
+    expect(validateAppPairDetail({ ...DETAIL, names: ['title', 'branch'] }).length).toBeGreaterThan(0);
+  });
+  it('the descriptor publishes the card detail keys and its checker', () => {
+    expect(APP_CLIENT_DESCRIPTOR.card).toEqual({ kind: 'app-pair', detailKeys: ['code', 'appIdentifier', 'teamId', 'sameTeam', 'profile', 'scopes', 'names', 'until'], detailCheck: 'validateAppPairDetail' });
+  });
+});
+
+describe('8.4:app-link: the grant row, checked against the helper\'s vectors', () => {
+  const VECTORS = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'gnomon-helper', 'test-vectors', 'app-grant-vectors.json'), 'utf8')) as {
+    rowCases: Array<{ name: string; row: Record<string, unknown>; why: string | null }>;
+  };
+  const wrap = (row: Record<string, unknown>) => ({ appId: row.appId, grant: row, sig: { signer: ROOT, sig: appBase64(Uint8Array.from([1])) }, by: PRINCIPAL });
+  it('every accepted row in the vectors file passes, and every refused one is refused', () => {
+    expect(VECTORS.rowCases.length).toBeGreaterThan(20);
+    for (const c of VECTORS.rowCases) {
+      const errs = validateKindPayload('grant.app', wrap(c.row));
+      if (c.why === null) expect(errs, c.name).toEqual([]);
+      else expect(errs.length, c.name).toBeGreaterThan(0);
+    }
+  });
+  it('a grant without schemaVersion is refused, and so is any other value of it', () => {
+    const good = VECTORS.rowCases.find((c) => c.why === null)!.row;
+    const { schemaVersion: _v, ...noSchema } = good;
+    void _v;
+    expect(validateKindPayload('grant.app', wrap(noSchema)).length).toBeGreaterThan(0);
+    expect(validateKindPayload('grant.app', wrap({ ...good, schemaVersion: 'gnomon-app-grant:v2' })).length).toBeGreaterThan(0);
+    expect(validateKindPayload('grant.app', wrap({ ...good, schemaVersion: undefined })).length).toBeGreaterThan(0);
+    expect(validateKindPayload('grant.app', wrap(good))).toEqual([]);
+  });
+  it('until is UTC with at most milliseconds (the kernel\'s APP_UNTIL), not any ISO zone', () => {
+    expect(validateKindPayload('grant.app', wrap({ ...GOOD_GRANT, until: '2027-01-31T00:00:00.000Z' }))).toEqual([]);
+    expect(validateKindPayload('grant.app', wrap({ ...GOOD_GRANT, until: '2027-01-31T00:00:00Z' }))).toEqual([]);
+    expect(validateKindPayload('grant.app', wrap({ ...GOOD_GRANT, until: '2027-01-31T00:00:00+09:00' })).length).toBeGreaterThan(0);
+    expect(validateKindPayload('grant.app', wrap({ ...GOOD_GRANT, until: '2027-01-31T00:00:00.123456Z' })).length).toBeGreaterThan(0);
+  });
+  it('the protocol descriptor states the project alias pattern beside the session alias', () => {
+    expect(APP_PROTOCOL_DESCRIPTOR.patterns.projectAlias).toBe(`^p_[0-9a-hjkmnp-tv-z]{26}$`);
+    expect(APP_PROTOCOL_DESCRIPTOR.patterns.alias).toBe(`^s_[0-9a-hjkmnp-tv-z]{26}$`);
   });
 });

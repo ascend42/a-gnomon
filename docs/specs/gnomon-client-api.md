@@ -8,7 +8,7 @@ Everything a community client needs is published by `@a-company/gnomon-contracts
 ## Identity
 
 - clientApi: `gnomon-rpc:v1`
-- clientApiId: `sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1` (pinned in `schemas/client-api.ids.json`)
+- clientApiId: `sha256:cb26b7629aff2efd71b83ad01af295566c948a103d0815133bca1e6271e39e01` (pinned in `schemas/client-api.ids.json`)
 - kitId: `sha256:3d3f917de8f745846f4e7216583bdb6bdef4a966aff62a152c26d730dccecf9a` (`kit:v1`)
 - clientApiId = sha256(canonicalJson(descriptor) + "\n" + kitId); modAbiId is not an input.
 

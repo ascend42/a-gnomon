@@ -161,8 +161,8 @@ components:
     app-link-contract: >-
       8.4:app-link (TD-2026-12-25-833, spec §3.11; the arc's ONE clientApiId move, contracts first:
       sha256:ce3c510fc82db2b28c0af83b722954e1c7fac529bc763be4addf8236a0b36179 ->
-      sha256:2cfb1acb1be74c7e78c8bb33a586633cfe80c2f1ee89b40c4675c2204acd0fc1; kitId and modAbiId
-      unchanged; the protocol's APP_API_ID sha256:7445cb87576d3a0b6af8dde0f861bb18aa4f6178caeefe3e6d1418a6f4c2aa70
+      sha256:cb26b7629aff2efd71b83ad01af295566c948a103d0815133bca1e6271e39e01; kitId and modAbiId
+      unchanged; the protocol's APP_API_ID sha256:d52561f38eee3c5b0651f7cef540705315ea872be23b763a95368c6489db3410
       is pinned in schemas/app-api.ids.json and is not a clientApiId input). The paired-app rows and
       asks (app.ts; event.ts TABLE spreads), card kind app-pair (hand-only), principal kind app, id
       prefix app:, the app column of every verb (false), refusal reasons app-not-client and the five
@@ -1170,20 +1170,30 @@ components:
       The kernel rows grant.app, app.revoked, app.connected, app.refused, app.shown and
       app.settings, and the human asks request.app.pair, request.app.revoke, request.app.settings
       and request.app.window, checked by checkAppKindPayload (event.ts validateKindPayload).
-      The grant is a closed row (appId, publicKey, binding, transport, scopes, names, until,
-      cardId, createdAt, logId: R4's log); the binding kind hardware-key and the transport
-      bridge are reserved and refused; the gate ^bridge-paired is reserved. The settings table
-      of design §3 (APP_SETTINGS): one row per setting with its default, normal and warned
-      ranges, the scopes that may store it and its narrowing; appSettingAllowed,
-      appSettingWarned and appSettingNoWider are the checks. The closed refusal reasons
-      (APP_REFUSAL_CODES). The protocol gnomon-app:v1 (APP_PROTOCOL_DESCRIPTOR: messages,
-      patterns, error codes, frame limits, the vectors), hashed to APP_API_ID. The pure
-      byte layouts: the commit, server and client preimages, the cert and kernel pins, the
-      serverKeyId, the key info strings, the pairing code, the frame nonce and the frame line.
-      Base64 is standard with padding and only canonical forms pass (isCanonicalAppBase64, R5).
-      No node:crypto here (ids.ts): the hashing is internal.ts's sha256, and the ECDH, HKDF,
-      AES and signatures are the kernel's and the app's channel code. Nothing here serves a
-      request; the gates ^app-paired, ^app-scope and ^app-window are not yet served.
+      request.app.view{appId} is the human's read: it is NOT an event kind and writes no row
+      (routed like request.local.probe and the folder picker, answered before any append);
+      validateAppViewRequest checks its payload and validateAppView checks the answer
+      {view, projects, sessions}, with the closed held reasons, limits and project cross-check.
+      The grant is a closed row with a required schemaVersion gnomon-app-grant:v1 (appId,
+      publicKey, binding, transport, scopes, names, until (UTC, at most milliseconds, the
+      kernel's APP_UNTIL), cardId, createdAt, logId: R4's log), checked against the helper's
+      vectors (packages/gnomon-helper/test-vectors/app-grant-vectors.json). The binding kind
+      hardware-key and the transport bridge are reserved and refused; the gate ^bridge-paired
+      is reserved. The settings table of design §3 (APP_SETTINGS): one row per setting with its
+      default, normal and warned ranges, the scopes that may store it and its narrowing;
+      appSettingAllowed, appSettingWarned and appSettingNoWider are the checks; pairLife is
+      whole days 1..365 or until-disconnected (no never). request.app.settings' set takes null
+      to clear a key the scope may store; an empty set is refused. status.apps.lastPairing
+      (validateAppLastPairing) and the app-pair card's hashed detail keys (validateAppPairDetail)
+      are published. The closed refusal reasons (APP_REFUSAL_CODES). The protocol gnomon-app:v1
+      (APP_PROTOCOL_DESCRIPTOR: messages with their encryption, the server shapes, patterns
+      including the project alias p_ and the session alias s_, error codes, frame limits, the
+      vectors), hashed to APP_API_ID. The pure byte layouts: the commit, server and client
+      preimages, the cert and kernel pins, the serverKeyId (the kernel's ed25519KeyId text, tested
+      in packages/gnomon/test/app-link-doors.test.ts), the key info strings, the pairing code, the
+      frame nonce and the frame line. Base64 is standard with padding and only canonical forms
+      pass (isCanonicalAppBase64, R5). No node:crypto here (ids.ts). Nothing here serves a request;
+      the gates ^app-paired, ^app-scope and ^app-window are not yet served.
     path: src/app.ts
     type: module
     tags: [gnomon, contracts, app-link, paradigm-8]

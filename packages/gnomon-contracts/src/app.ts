@@ -1,6 +1,6 @@
 /**
  * #app-link (spec §3.11, TD-2026-12-25-833; reservation 8.4:app-link, the arc's ONE clientApiId move, contracts first):
- * a paired local app (first: a-space) sees Gnomon's live sessions and may ask Gnomon to show one. This file is contracts
+ * a paired local app sees Gnomon's live sessions and may ask Gnomon to show one. This file is contracts
  * only: the kernel-owned rows and the human's four asks, the closed settings table with its ranges and narrowing, the
  * closed refusal reasons, and the protocol gnomon-app:v1 (its messages, patterns, byte layouts and vectors).
  *
@@ -15,6 +15,7 @@
  */
 import { Checker, ISO_DATE_TIME, SHA256_TAGGED, canonicalJson, hex, sha256, utf8 } from './internal.js';
 import { HSID_PATTERN, ID_PATTERNS, ROOT_KEY_ID_PATTERN, ULID_PATTERN } from './ids.js';
+import { isRoomBranch, isRoomText } from './room.js';
 import { ANY_PRINCIPAL_PATTERN } from './principal.js';
 
 /* ── names and ids ────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -183,7 +184,8 @@ export function appSettingRow(key: string): AppSettingRow | undefined {
 }
 
 /** pairLife's closed values: whole days from 1 to APP_PAIR_DAYS_MAX, then until-disconnected, then never (narrowest first). */
-export const APP_PAIR_LIFE_VALUES = ['until-disconnected', 'never'] as const;
+/** pairLife's values besides whole days: until-disconnected is the only one (no `never`: it meant the same; grant.until is a date or null). */
+export const APP_PAIR_LIFE_VALUES = ['until-disconnected'] as const;
 export const APP_PAIR_DAYS_MAX = 365 as const;
 
 /** One enum or int value's allowed domain for a setting (normal and warned together). */
@@ -242,7 +244,7 @@ export function appSettingNoWider(key: string, a: unknown, b: unknown): boolean 
     case 'names':
       return Array.isArray(a) && Array.isArray(b) && a.every((x) => b.includes(x));
     case 'lifetime': {
-      const rank = (x: unknown): number => (typeof x === 'number' ? x : x === 'until-disconnected' ? APP_PAIR_DAYS_MAX + 1 : APP_PAIR_DAYS_MAX + 2);
+      const rank = (x: unknown): number => (typeof x === 'number' ? x : APP_PAIR_DAYS_MAX + 1);
       return rank(a) <= rank(b);
     }
   }
@@ -268,6 +270,22 @@ export const APP_ERROR_CODES = ['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN
 export const APP_ERROR_NEXT = ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const;
 /** status.apps.available's why, when the link cannot be offered (section 1.3). */
 export const APP_STATUS_WHYS = ['helper-too-old', 'no-root', 'no-certificate', 'platform'] as const;
+/** status.apps.lastPairing.why: how the last pairing ended. Optional in status: absent until one has ended. */
+export const APP_LAST_PAIRING_WHYS = ['connected', 'expired', 'cancelled', 'declined', 'failed', 'tries'] as const;
+/** request.app.view's answer: `view` is the snapshot the app gets; `projects` and `sessions` sit beside it, never inside. */
+export const APP_VIEW_ANSWER_KEYS = ['view', 'projects', 'sessions'] as const;
+/** Why a session the app would not get is held back (the person sees the reason). */
+export const APP_HELD_WHYS = ['repo-hidden', 'loop', 'removed', 'over-limit'] as const;
+/** Caps on the answer's lists. The sessions cap is the largest sessionsMax can be (warned range). */
+export const APP_VIEW_LIMITS = Object.freeze({ projects: 256, sessions: 4096 });
+export const APP_VIEW_PROJECT_KEYS = ['alias', 'repoKey', 'label', 'shown', 'names'] as const;
+export const APP_VIEW_PROJECT_OPTIONAL = ['alias'] as const;
+export const APP_VIEW_SESSION_KEYS = ['alias', 'project', 'hsid', 'title', 'branch', 'state', 'changedAt', 'sent', 'why'] as const;
+export const APP_VIEW_SESSION_OPTIONAL = ['alias', 'title', 'branch', 'why'] as const;
+/** The app-pair card's hashed detail: the kernel's facts. sameTeam is the kernel's own comparison, never the app's claim. */
+export const APP_PAIR_DETAIL_KEYS = ['code', 'appIdentifier', 'teamId', 'sameTeam', 'profile', 'scopes', 'names', 'until'] as const;
+/** A project alias: `p_` and 26 characters (the alphabet of APP_ALIAS_PATTERN). */
+export const APP_PROJECT_ALIAS_PATTERN = /^p_[0-9a-hjkmnp-tv-z]{26}$/;
 /** The `bye` and `pair.ended` closed values (sections 2.6, 2.9). */
 export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired'] as const;
 export const APP_PAIR_ENDED_WHYS = ['declined', 'cancelled', 'expired', 'failed'] as const;
@@ -508,7 +526,9 @@ export const APP_KIND_PAYLOAD_OPTIONAL: Readonly<Record<string, readonly string[
 });
 
 /** The grant's closed keys (section 1.3, plus R4's logId). */
-export const APP_GRANT_KEYS = Object.freeze(['appId', 'publicKey', 'binding', 'transport', 'scopes', 'names', 'until', 'cardId', 'createdAt', 'logId'] as const);
+/** The grant's `until`, exactly as the helper and the kernel read it (decision-batch.ts APP_UNTIL): UTC, at most milliseconds. */
+export const APP_GRANT_UNTIL_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z$/;
+export const APP_GRANT_KEYS = Object.freeze(['schemaVersion', 'appId', 'publicKey', 'binding', 'transport', 'scopes', 'names', 'until', 'cardId', 'createdAt', 'logId'] as const);
 export const APP_BINDING_KEYS = Object.freeze(['kind', 'teamId', 'identifier', 'profile'] as const);
 export const APP_SIG_KEYS = Object.freeze(['signer', 'sig'] as const);
 export const APP_SCOPE_OBJECT_KEYS = Object.freeze({ all: [] as const, app: ['teamId', 'identifier'] as const, repo: ['repoKey'] as const });
@@ -518,6 +538,7 @@ export function checkAppGrant(c: Checker, p: string, g: unknown): void {
   if (!c.obj(p, g)) return;
   c.closed(p, g, APP_GRANT_KEYS);
   c.required(p, g, APP_GRANT_KEYS);
+  if ('schemaVersion' in g) c.closedEnum(`${p}.schemaVersion`, g.schemaVersion, [APP_GRANT_SCHEMA]);
   if ('appId' in g) c.str(`${p}.appId`, g.appId, APP_ID_PATTERN, 'app:<ULID>');
   if ('publicKey' in g) checkAppPublicKey(c, `${p}.publicKey`, g.publicKey);
   if ('binding' in g) checkAppBinding(c, `${p}.binding`, g.binding);
@@ -533,7 +554,7 @@ export function checkAppGrant(c: Checker, p: string, g: unknown): void {
     g.names.forEach((x, i) => c.closedEnum(`${p}.names[${i}]`, x, APP_NAMES));
     if (!isSortedNameSet(g.names)) c.fail(`${p}.names`, 'is a sorted set of branch, project and title');
   }
-  if ('until' in g && g.until !== null) c.str(`${p}.until`, g.until, ISO_DATE_TIME, 'an ISO date-time, or null for never');
+  if ('until' in g && g.until !== null) c.str(`${p}.until`, g.until, APP_GRANT_UNTIL_PATTERN, 'a UTC ISO time with at most milliseconds (ending Z), or null for never');
   if ('cardId' in g) c.str(`${p}.cardId`, g.cardId, ID_PATTERNS.card, 'card:<ULID>');
   if ('createdAt' in g) c.str(`${p}.createdAt`, g.createdAt, ISO_DATE_TIME, 'an ISO date-time');
   if ('logId' in g) c.str(`${p}.logId`, g.logId, ID_PATTERNS.log, 'log:<ULID> (the log the grant was made in)');
@@ -737,6 +758,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
   patterns: {
     appId: APP_ID_PATTERN.source,
     alias: APP_ALIAS_PATTERN.source,
+    projectAlias: APP_PROJECT_ALIAS_PATTERN.source,
     team: APP_TEAM_PATTERN.source,
     identifier: APP_IDENTIFIER_PATTERN.source,
     publicKey: APP_PUBLIC_KEY_PATTERN.source,
@@ -768,8 +790,23 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
     pairing: { nullWhenClosed: true, keys: ['until', 'triesLeft', 'cardId'], optional: ['cardId'] },
     apps: { keys: ['appId', 'binding', 'scopes', 'names', 'until', 'pairedAt', 'lastSeenAt', 'connected', 'lastRefused', 'revokePending'], optional: ['lastSeenAt', 'lastRefused', 'revokePending'] },
     settings: { keys: ['scope', 'rev'], every: 'every stored scope, with its rev' },
+    lastPairing: { optional: true, keys: ['at', 'why', 'appId'], optionalKeys: ['appId'], whys: [...APP_LAST_PAIRING_WHYS], check: 'validateAppLastPairing' },
   },
-  card: 'app-pair',
+  card: { kind: 'app-pair', detailKeys: [...APP_PAIR_DETAIL_KEYS], detailCheck: 'validateAppPairDetail' },
+  view: {
+    request: 'request.app.view',
+    routing: 'answered before any append, like request.local.probe and the folder picker (gui or device human only)',
+    answerKeys: [...APP_VIEW_ANSWER_KEYS],
+    snapshotKeys: [...APP_VIEW_KEYS.snapshot],
+    projectKeys: [...APP_VIEW_PROJECT_KEYS],
+    projectOptional: [...APP_VIEW_PROJECT_OPTIONAL],
+    sessionKeys: [...APP_VIEW_SESSION_KEYS],
+    sessionOptional: [...APP_VIEW_SESSION_OPTIONAL],
+    heldWhys: [...APP_HELD_WHYS],
+    limits: { ...APP_VIEW_LIMITS },
+    writes: 'no row at all: a live read, like request.local.probe; the list is never written to the log',
+    check: 'validateAppView',
+  },
   rows: [...APP_ROW_KINDS],
   requests: [...APP_REQUEST_KINDS],
   payloadKeys: APP_KIND_PAYLOADS,
@@ -787,6 +824,138 @@ export const APP_CLIENT_DESCRIPTOR = deepFreezeLocal({
   refusals: { codes: { ...APP_REFUSAL_CODES }, reasons: [...APP_REFUSAL_REASONS] },
   notification: { method: 'gui.show', params: ['showId', 'hsid'] },
 });
+
+/* ── the human's read and the other published shapes (checked, returning the errors) ─────────────────────────── */
+
+function checkAppViewSnapshot(c: Checker, p: string, v: unknown): void {
+  if (!c.obj(p, v)) return;
+  c.closed(p, v, APP_VIEW_KEYS.snapshot);
+  c.required(p, v, APP_VIEW_KEYS.snapshot);
+  if ('rev' in v) c.int(`${p}.rev`, v.rev, 0);
+  if ('at' in v) c.str(`${p}.at`, v.at, ISO_DATE_TIME, 'an ISO date-time');
+  if ('truncated' in v) c.bool(`${p}.truncated`, v.truncated);
+  if ('sessions' in v && c.arr(`${p}.sessions`, v.sessions)) {
+    if (v.sessions.length > APP_VIEW_LIMITS.sessions) c.fail(`${p}.sessions`, `at most ${APP_VIEW_LIMITS.sessions}`);
+    v.sessions.forEach((x, i) => checkAppSnapshotSession(c, `${p}.sessions[${i}]`, x));
+  }
+}
+
+function checkAppSnapshotSession(c: Checker, p: string, x: unknown): void {
+  if (!c.obj(p, x)) return;
+  const keys = [...APP_SESSION_FIELDS.required, ...APP_SESSION_FIELDS.optional];
+  c.closed(p, x, keys);
+  c.required(p, x, [...APP_SESSION_FIELDS.required]);
+  if ('alias' in x) c.str(`${p}.alias`, x.alias, APP_ALIAS_PATTERN, 's_ and 26 characters');
+  if ('agent' in x) c.closedEnum(`${p}.agent`, x.agent, APP_SESSION_FIELDS.agents);
+  if ('state' in x) c.closedEnum(`${p}.state`, x.state, APP_SESSION_FIELDS.states);
+  if ('changedAt' in x) c.str(`${p}.changedAt`, x.changedAt, ISO_DATE_TIME, 'an ISO date-time');
+  if ('title' in x && !isRoomText(x.title, 80)) c.fail(`${p}.title`, 'is single-line text of 1 to 80 characters');
+  if ('branch' in x && !isRoomBranch(x.branch)) c.fail(`${p}.branch`, 'is a plain branch name');
+  if ('project' in x && c.obj(`${p}.project`, x.project)) {
+    c.closed(`${p}.project`, x.project, APP_SESSION_FIELDS.projectFields);
+    c.required(`${p}.project`, x.project, ['alias']);
+    if ('alias' in x.project) c.str(`${p}.project.alias`, x.project.alias, APP_PROJECT_ALIAS_PATTERN, 'p_ and 26 characters');
+    if ('label' in x.project && !isRoomText(x.project.label, APP_SESSION_FIELDS.labelMax)) c.fail(`${p}.project.label`, 'is single-line text of 1 to 80 characters');
+  }
+}
+
+/** request.app.view{appId}: the human's read. It is never an event kind and writes no row: like request.local.probe and the folder picker, the kernel answers it before any append (gui or device human only). */
+export function validateAppViewRequest(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, ['appId']);
+  c.required('', value, ['appId']);
+  if ('appId' in value) c.str('appId', value.appId, APP_ID_PATTERN, 'app:<ULID>');
+  return c.errors;
+}
+
+/** The `view` answer of request.app.view: { view, projects, sessions }, closed and checked. Returns the errors; [] = valid. */
+export function validateAppView(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, APP_VIEW_ANSWER_KEYS);
+  c.required('', value, APP_VIEW_ANSWER_KEYS);
+  if ('view' in value) checkAppViewSnapshot(c, 'view', value.view);
+  const repoKeys = new Set<string>();
+  if ('projects' in value && c.arr('projects', value.projects)) {
+    if (value.projects.length > APP_VIEW_LIMITS.projects) c.fail('projects', `at most ${APP_VIEW_LIMITS.projects}`);
+    value.projects.forEach((x, i) => {
+      const p = `projects[${i}]`;
+      if (!c.obj(p, x)) return;
+      c.closed(p, x, APP_VIEW_PROJECT_KEYS);
+      c.required(p, x, APP_VIEW_PROJECT_KEYS.filter((k) => !(APP_VIEW_PROJECT_OPTIONAL as readonly string[]).includes(k)));
+      if ('alias' in x) c.str(`${p}.alias`, x.alias, APP_PROJECT_ALIAS_PATTERN, 'p_ and 26 characters');
+      if ('repoKey' in x) {
+        c.str(`${p}.repoKey`, x.repoKey, SHA256_TAGGED, 'sha256:<hex> (the repo key)');
+        if (typeof x.repoKey === 'string') repoKeys.add(x.repoKey);
+      }
+      if ('label' in x && !isRoomText(x.label, APP_SESSION_FIELDS.labelMax)) c.fail(`${p}.label`, 'is single-line text of 1 to 80 characters');
+      if ('shown' in x) c.bool(`${p}.shown`, x.shown);
+      if ('names' in x && c.arr(`${p}.names`, x.names)) {
+        x.names.forEach((n, j) => c.closedEnum(`${p}.names[${j}]`, n, APP_NAMES));
+        if (!isSortedNameSet(x.names)) c.fail(`${p}.names`, 'is a sorted set of branch, project and title');
+      }
+    });
+  }
+  if ('sessions' in value && c.arr('sessions', value.sessions)) {
+    if (value.sessions.length > APP_VIEW_LIMITS.sessions) c.fail('sessions', `at most ${APP_VIEW_LIMITS.sessions}`);
+    value.sessions.forEach((x, i) => {
+      const p = `sessions[${i}]`;
+      if (!c.obj(p, x)) return;
+      c.closed(p, x, APP_VIEW_SESSION_KEYS);
+      c.required(p, x, APP_VIEW_SESSION_KEYS.filter((k) => !(APP_VIEW_SESSION_OPTIONAL as readonly string[]).includes(k)));
+      if ('alias' in x) c.str(`${p}.alias`, x.alias, APP_ALIAS_PATTERN, 's_ and 26 characters');
+      if ('project' in x) {
+        if (typeof x.project !== 'string' || !repoKeys.has(x.project)) c.fail(`${p}.project`, 'names a repoKey listed in projects');
+      }
+      if ('hsid' in x) c.str(`${p}.hsid`, x.hsid, HSID_PATTERN, 'an hsid');
+      if ('title' in x && !isRoomText(x.title, 80)) c.fail(`${p}.title`, 'is single-line text of 1 to 80 characters');
+      if ('branch' in x && !isRoomBranch(x.branch)) c.fail(`${p}.branch`, 'is a plain branch name');
+      if ('state' in x) c.closedEnum(`${p}.state`, x.state, APP_SESSION_FIELDS.states);
+      if ('changedAt' in x) c.str(`${p}.changedAt`, x.changedAt, ISO_DATE_TIME, 'an ISO date-time');
+      if ('sent' in x) c.bool(`${p}.sent`, x.sent);
+      // a session the app gets carries no why; a held one carries exactly one of the closed reasons
+      if (x.sent === true && 'why' in x) c.fail(`${p}.why`, 'is absent when sent is true');
+      if (x.sent === false) {
+        if (!('why' in x)) c.fail(`${p}.why`, 'says why a session is held back');
+        else c.closedEnum(`${p}.why`, x.why, APP_HELD_WHYS);
+      }
+    });
+  }
+  return c.errors;
+}
+
+/** status.apps.lastPairing (optional): { at, why, appId? }. Returns the errors; [] = valid. */
+export function validateAppLastPairing(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, ['at', 'why', 'appId']);
+  c.required('', value, ['at', 'why']);
+  if ('at' in value) c.str('at', value.at, ISO_DATE_TIME, 'an ISO date-time');
+  if ('why' in value) c.closedEnum('why', value.why, APP_LAST_PAIRING_WHYS);
+  if ('appId' in value) c.str('appId', value.appId, APP_ID_PATTERN, 'app:<ULID>');
+  return c.errors;
+}
+
+/** The app-pair card's hashed detail. Returns the errors; [] = valid. */
+export function validateAppPairDetail(value: unknown): string[] {
+  const c = new Checker('strict');
+  if (!c.obj('', value)) return c.errors;
+  c.closed('', value, APP_PAIR_DETAIL_KEYS);
+  c.required('', value, APP_PAIR_DETAIL_KEYS);
+  if ('code' in value) c.str('code', value.code, /^\d{6}$/, 'six digits');
+  if ('appIdentifier' in value) c.str('appIdentifier', value.appIdentifier, APP_IDENTIFIER_PATTERN, '1 to 128 of A-Z, a-z, 0-9, "." and "-"');
+  if ('teamId' in value) c.str('teamId', value.teamId, APP_TEAM_PATTERN, '10 characters of A-Z and 0-9');
+  if ('sameTeam' in value) c.bool('sameTeam', value.sameTeam);
+  if ('profile' in value) c.closedEnum('profile', value.profile, APP_PROFILES);
+  if ('scopes' in value && !APP_GRANT_SCOPES.some((x) => JSON.stringify(x) === JSON.stringify(value.scopes))) c.fail('scopes', 'is ["view"] or ["show","view"]');
+  if ('names' in value && c.arr('names', value.names)) {
+    value.names.forEach((n, i) => c.closedEnum(`names[${i}]`, n, APP_NAMES));
+    if (!isSortedNameSet(value.names)) c.fail('names', 'is a sorted set of branch, project and title');
+  }
+  if ('until' in value && value.until !== null) c.str('until', value.until, ISO_DATE_TIME, 'an ISO date-time, or null for never');
+  return c.errors;
+}
 
 /** Deep-freezes a descriptor (the frozen clientApiId inputs). */
 function deepFreezeLocal<T>(v: T): T {
