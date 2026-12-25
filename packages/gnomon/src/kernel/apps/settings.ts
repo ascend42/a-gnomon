@@ -23,7 +23,9 @@
  *              only when the grant has `show`. A null ceiling means no live grant, so the app gets nothing.
  *   widen      a change widens when, for some key, what any app or project sees could rise. It is judged per key against
  *              the scope's own result: the new value, or on a clear the DEFAULT at scope all and the global value at an
- *              app or repo. A change judges only the keys it touches; the caps of a scope are carried forward by plan().
+ *              app or repo. A change judges only the keys it touches. plan() carries the scope's untouched caps in the row's
+ *              `caps` (never in its values), so writing one key never loosens another. An app key cleared at scope all
+ *              falls back to the shared value; see plan() for the row order.
  *              The request may widen only from Gnomon's own window (step 3 passes widenAllowed; design R1).
  *
  * The combined effective value is for display and clamping. Narrowing of an untrusted row is judged against the scope's
@@ -45,39 +47,14 @@ import {
 import type { AppKernelTrust, AppRow, AppsSettingsStatusRow } from './grants.js';
 
 export type AppSettingScope = { kind: 'all' } | { kind: 'app'; teamId: string; identifier: string } | { kind: 'repo'; repoKey: string };
-export type AppSettingClass = 'access' | 'choice' | 'global';
+export type AppSettingClass = AppSettingRow['class'];
 
 /**
- * Section 3's table, classed. `access`: what an app may see or do (narrower of app and repo, each falling back to
- * global). `choice`: pace and window choices (the most specific wins). `global`: one scope, no app or repo value.
- * pairLife is `access` because its app value may only shorten the pairing (the narrower of app and global).
+ * Each setting's class, read from the contract's APP_SETTINGS rows (the `class` field): access (narrower of app and repo,
+ * each falling back to global), choice (most specific wins), global (one scope). Kept as an exported name for the callers
+ * that already import it; the contract is the only table.
  */
-export const APP_SETTING_CLASS: Readonly<Record<string, AppSettingClass>> = Object.freeze({
-  connect: 'access',
-  repoShown: 'access',
-  names: 'access',
-  loopSessions: 'access',
-  removedSessions: 'access',
-  appShow: 'access',
-  appWindowApprove: 'access',
-  showKeyboard: 'access',
-  endedKeep: 'access',
-  sessionsMax: 'access',
-  showRate: 'access',
-  pairLife: 'access',
-  showWindow: 'choice',
-  pace: 'choice',
-  showWait: 'choice',
-  pairWindow: 'global',
-  pairTries: 'global',
-  appsMax: 'global',
-  connsPerApp: 'global',
-  signinTime: 'global',
-  keepRunning: 'global',
-  devBuilds: 'global',
-  recordShow: 'global',
-  recordConnections: 'global',
-});
+export const APP_SETTING_CLASS: Readonly<Record<string, AppSettingClass>> = Object.freeze(Object.fromEntries(APP_SETTINGS.map((r) => [r.key, r.class])));
 
 /** The show settings: with a grant that has no `show` scope they read as narrowest. */
 export const APP_SHOW_SETTINGS: readonly string[] = Object.freeze(['appShow', 'showWindow', 'showKeyboard', 'appWindowApprove', 'showRate']);
@@ -108,6 +85,17 @@ export interface AppSettingsPlanInput {
   base: unknown;
   /** key → value, or null to clear the key (fall back). An empty set is refused. */
   set: unknown;
+  /** true keeps the app and repo values a narrowing at scope all would otherwise clear (only at scope all) */
+  keepWider?: unknown;
+}
+
+/** One kernel app.settings row to append (values; caps only when there are some). Append in the order returned. */
+export interface AppSettingsRow {
+  scope: AppSettingScope;
+  rev: number;
+  values: Record<string, unknown>;
+  caps?: Record<string, unknown>;
+  by: string;
 }
 
 export interface AppSettingsPlanContext {
@@ -119,10 +107,17 @@ export interface AppSettingsPlanContext {
   widenAllowed: boolean;
 }
 
+/**
+ * plan's answer. `rows` are appended in order: the change's own row first, then (for a narrowing at scope all, unless
+ * keepWider) one row per app or repo scope that its wider values were cleared from. The global row goes FIRST: a clear
+ * falls back to the global value of that moment, which can be wider than a kept app value, so clearing first could widen
+ * for a moment. Writing the global row first never widens anything; a stop after it leaves every app as it was, and the
+ * clears follow. `cleared` lists those scopes and their keys (the screen says what was cut).
+ */
 export type AppSettingsPlan =
   | { ok: false; refusal: AppSettingsRefusal }
   | { ok: true; changed: false }
-  | { ok: true; changed: true; row: { scope: AppSettingScope; rev: number; values: Record<string, unknown>; by: string } };
+  | { ok: true; changed: true; rows: AppSettingsRow[]; cleared: Array<{ scope: AppSettingScope; keys: string[] }> };
 
 interface Stored {
   scope: AppSettingScope;
@@ -233,7 +228,16 @@ export class AppSettingsBook {
         if (!setting || !allowed.has(k) || v === null) continue;
         values[k] = appSettingAllowed(setting, v) ? copyValue(v) : narrowestOf(setting);
       }
-      this.#keep(key, { scope, rev: p.rev, values, caps: {} });
+      // the row's optional caps are restored as caps (never as values); a key the row's values set keeps no stale cap
+      const caps: Record<string, unknown> = {};
+      if (isObj(p.caps)) {
+        for (const [k, v] of Object.entries(p.caps)) {
+          const setting = appSettingRow(k);
+          if (!setting || !allowed.has(k) || v === null || values[k] !== undefined) continue;
+          caps[k] = appSettingAllowed(setting, v) ? copyValue(v) : narrowestOf(setting);
+        }
+      }
+      this.#keep(key, { scope, rev: p.rev, values, caps });
       return;
     }
     // any other key in the chain: a narrowing cap, never the scope's own value; rev never rises
@@ -410,6 +414,8 @@ export class AppSettingsBook {
       return refuse('BAD_REQUEST', 'stale-base', { rev });
     }
     if (!isObj(input.set) || Object.keys(input.set).length === 0) return refuse('BAD_REQUEST', 'bad-params', { field: 'set' });
+    // keepWider is only true, and only at scope all (the contract's rule)
+    if (input.keepWider !== undefined && (input.keepWider !== true || scope.kind !== 'all')) return refuse('BAD_REQUEST', 'bad-params', { field: 'keepWider' });
     const set = input.set;
     const allowed = new Set(appSettingKeysFor(scope.kind));
     for (const [k, v] of Object.entries(set)) {
@@ -427,22 +433,63 @@ export class AppSettingsBook {
         }
       }
     }
-    const stored = this.values(scope);
-    const next: Record<string, unknown> = { ...stored };
-    // the row replaces the caps, so every capped key the change does not touch is written at its current result
-    const caps = this.#stored.get(appScopeKey(scope))?.caps ?? {};
-    for (const k of Object.keys(caps)) {
-      if (!Object.prototype.hasOwnProperty.call(set, k)) next[k] = copyValue(this.#scopeEffective(scope, k));
-    }
+    // this scope's row: the change's keys set or cleared; every capped key it does not touch is carried, cap and all
+    const st = this.#stored.get(appScopeKey(scope));
+    const storedValues = this.values(scope);
+    const storedCaps: Record<string, unknown> = { ...(st?.caps ?? {}) };
+    const next: Record<string, unknown> = { ...storedValues };
+    const nextCaps: Record<string, unknown> = { ...storedCaps };
     for (const [k, v] of Object.entries(set)) {
+      delete nextCaps[k];
       if (v === null) delete next[k];
       else next[k] = copyValue(v);
     }
-    const hasCaps = Object.keys(caps).length > 0;
-    if (canonicalJson(next) === canonicalJson(stored) && !hasCaps) return { ok: true, changed: false };
+    if (canonicalJson(next) === canonicalJson(storedValues) && canonicalJson(nextCaps) === canonicalJson(storedCaps)) return { ok: true, changed: false };
     if (this.widens(scope, set) && !ctx.widenAllowed) return refuse('FORBIDDEN', 'app-window', { why: 'widen-needs-gnomon-window' });
-    return { ok: true, changed: true, row: { scope, rev: rev + 1, values: next, by: ctx.by } };
+    const rows: AppSettingsRow[] = [rowOf(scope, rev + 1, next, nextCaps, ctx.by)];
+    const cleared: Array<{ scope: AppSettingScope; keys: string[] }> = [];
+    if (scope.kind === 'all' && input.keepWider !== true) {
+      // "off for all means all": a narrowing at scope all clears the access keys that app and repo scopes hold wider
+      const narrowed = new Map<string, unknown>();
+      for (const [k, v] of Object.entries(set)) {
+        const row = appSettingRow(k) as AppSettingRow;
+        if ((APP_SETTING_CLASS[k] ?? 'global') !== 'access') continue;
+        const after = v === null ? copyValue(row.default) : copyValue(v);
+        const before = this.#scopeEffective(scope, k);
+        if (!canonEqual(after, before) && noWider(k, after, before)) narrowed.set(k, after);
+      }
+      if (narrowed.size > 0) {
+        const holders = [...this.#stored.values()].filter((h) => h.scope.kind !== 'all').sort((a, b) => appScopeKey(a.scope).localeCompare(appScopeKey(b.scope)));
+        for (const h of holders) {
+          const keys: string[] = [];
+          for (const [k, shared] of narrowed) {
+            if (!appSettingKeysFor(h.scope.kind).includes(k) || h.values[k] === undefined) continue;
+            const result = h.caps[k] !== undefined ? narrowerOf(k, h.values[k], h.caps[k]) : h.values[k];
+            if (!noWider(k, result, shared)) keys.push(k);
+          }
+          if (keys.length === 0) continue;
+          const vals: Record<string, unknown> = { ...h.values };
+          const caps: Record<string, unknown> = { ...h.caps };
+          for (const k of keys) {
+            delete vals[k];
+            delete caps[k];
+          }
+          rows.push(rowOf(h.scope, h.rev + 1, vals, caps, ctx.by));
+          cleared.push({ scope: h.scope, keys });
+        }
+      }
+    }
+    return { ok: true, changed: true, rows, cleared };
   }
+}
+
+/** A kernel app.settings row's payload: caps only when there are some (the contract never takes an empty caps). */
+function rowOf(scope: AppSettingScope, rev: number, values: Record<string, unknown>, caps: Record<string, unknown>, by: string): AppSettingsRow {
+  return Object.keys(caps).length > 0 ? { scope, rev, values, caps: { ...caps }, by } : { scope, rev, values, by };
+}
+
+function canonEqual(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 function copyValue(v: unknown): unknown {

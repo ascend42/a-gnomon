@@ -234,7 +234,7 @@ describe('request.app.settings: plan', () => {
     expect(b.widens(APP, { names: null })).toBe(true);
     expect(b.plan(clear, { by, ceiling: SHOW_ALL, widenAllowed: false })).toMatchObject({ ok: false, refusal: { code: 'FORBIDDEN', reason: 'app-window' } });
     const ok = b.plan(clear, { by, ceiling: SHOW_ALL, widenAllowed: true });
-    expect(ok).toEqual({ ok: true, changed: true, row: { scope: APP, rev: 2, values: {}, by } });
+    expect(ok).toEqual({ ok: true, changed: true, rows: [{ scope: APP, rev: 2, values: {}, by }], cleared: [] });
   });
 
   it('narrowing needs no window; a change that leaves the object as it is writes nothing', () => {
@@ -243,7 +243,8 @@ describe('request.app.settings: plan', () => {
     expect(b.plan({ scope: APP, base: 0, set: { names: ['title'] } }, { by, ceiling: SHOW_ALL, widenAllowed: false })).toEqual({
       ok: true,
       changed: true,
-      row: { scope: APP, rev: 1, values: { names: ['title'] }, by },
+      rows: [{ scope: APP, rev: 1, values: { names: ['title'] }, by }],
+      cleared: [],
     });
     b.fold(setting(1, APP, { names: [] }, { rev: 1 }));
     expect(b.plan({ scope: APP, base: 1, set: { names: [] } }, { by, ceiling: SHOW_ALL, widenAllowed: false })).toEqual({ ok: true, changed: false });
@@ -413,28 +414,122 @@ describe('S2: an untrusted narrowing value is a cap, combined with the result, n
   });
 });
 
-describe('caps carried forward: writing one key never loosens another', () => {
-  it('a cap on names, a browser turns appShow off (allowed), names stays narrowed; Gnomon\'s own window widens names again', () => {
+describe('caps ride in the row\'s caps, never in its values; writing one key never loosens another', () => {
+  const by = 'p:abcdefgh/matt';
+
+  it('a cap on names, a browser turns appShow off (allowed); names stays narrowed; Gnomon\'s own window widens it again', () => {
     const b = book();
-    const by = 'p:abcdefgh/matt';
     b.fold(setting(1, APP, { names: ['title'] }, { kernel: false }));
     expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual(['title']);
-    // a browser connection (widenAllowed false) narrows appShow: allowed, and the cap on names rides along
     const off = b.plan({ scope: APP, base: 0, set: { appShow: 'off' } }, { by, ceiling: SHOW_ALL, widenAllowed: false });
-    expect(off).toMatchObject({ ok: true, changed: true, row: { rev: 1, values: { appShow: 'off', names: ['title'] } } });
+    expect(off).toMatchObject({ ok: true, changed: true, rows: [{ rev: 1, values: { appShow: 'off' }, caps: { names: ['title'] } }] });
     if (!off.ok || !off.changed) throw new Error('not planned');
-    b.fold(row(2, 'app.settings', { scope: APP, rev: 1, values: off.row.values, by }, { keyId: KEY_K }));
+    expect(off.rows[0]!.values).not.toHaveProperty('names');
+    b.fold(row(2, 'app.settings', { ...off.rows[0], keyId: undefined }, { keyId: KEY_K }));
     expect(b.effective({ identity: ID, ceiling: SHOW_ALL })).toMatchObject({ appShow: 'off', names: ['title'] });
-    // widening names from a browser is still refused; from Gnomon's own window it is allowed
     expect(b.plan({ scope: APP, base: 1, set: { names: ALL_NAMES } }, { by, ceiling: SHOW_ALL, widenAllowed: false })).toMatchObject({
       ok: false,
       refusal: { reason: 'app-window' },
     });
     const wide = b.plan({ scope: APP, base: 1, set: { names: ALL_NAMES } }, { by, ceiling: SHOW_ALL, widenAllowed: true });
-    expect(wide).toMatchObject({ ok: true, changed: true, row: { rev: 2, values: { appShow: 'off', names: ALL_NAMES } } });
+    expect(wide).toMatchObject({ ok: true, changed: true, rows: [{ rev: 2, values: { appShow: 'off', names: ALL_NAMES } }] });
     if (!wide.ok || !wide.changed) throw new Error('not planned');
-    b.fold(row(3, 'app.settings', { scope: APP, rev: 2, values: wide.row.values, by }, { keyId: KEY_K }));
+    b.fold(row(3, 'app.settings', { ...wide.rows[0], keyId: undefined }, { keyId: KEY_K }));
     expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual(ALL_NAMES);
+  });
+
+  it('a cap on names, edit pace, then names off globally: the app is cut (the cap is not an own value)', () => {
+    const b = book();
+    b.fold(setting(1, APP, { names: ['title'] }, { kernel: false }));
+    const edit = b.plan({ scope: APP, base: 0, set: { pace: 900 } }, { by, ceiling: SHOW_ALL, widenAllowed: false });
+    if (!edit.ok || !edit.changed) throw new Error('not planned');
+    b.fold(row(2, 'app.settings', { ...edit.rows[0], keyId: undefined }, { keyId: KEY_K }));
+    const off = b.plan({ scope: ALL, base: 0, set: { names: [] } }, { by, widenAllowed: false });
+    if (!off.ok || !off.changed) throw new Error('not planned');
+    for (const r of off.rows) b.fold(row(3 + off.rows.indexOf(r), 'app.settings', { ...r, keyId: undefined }, { keyId: KEY_K }));
+    expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual([]);
+  });
+
+  it('the same for a cap strictly narrower than the global: the app follows the global narrowing too', () => {
+    const b = book();
+    b.fold(setting(1, APP, { names: ['project'] }, { kernel: false }));
+    const edit = b.plan({ scope: APP, base: 0, set: { pace: 900 } }, { by, ceiling: SHOW_ALL, widenAllowed: false });
+    if (!edit.ok || !edit.changed) throw new Error('not planned');
+    b.fold(row(2, 'app.settings', { ...edit.rows[0], keyId: undefined }, { keyId: KEY_K }));
+    const g = b.plan({ scope: ALL, base: 0, set: { names: ['title'] } }, { by, widenAllowed: false });
+    if (!g.ok || !g.changed) throw new Error('not planned');
+    for (const r of g.rows) b.fold(row(3 + g.rows.indexOf(r), 'app.settings', { ...r, keyId: undefined }, { keyId: KEY_K }));
+    expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual([]);
   });
 });
 
+describe('off for all means all: a narrowing at scope all clears the wider app and repo values', () => {
+  const by = 'p:abcdefgh/matt';
+
+  function holders(b: AppSettingsBook): void {
+    b.fold(setting(1, APP, { connect: 'on', sessionsMax: 300 }, { rev: 1 }));
+    b.fold(setting(2, REPO, { repoShown: 'on' }, { rev: 1 }));
+    b.fold(setting(3, ALL, { sessionsMax: 512 }, { rev: 1 }));
+  }
+
+  it('the rows: the global row first, then one clear per holder; the cleared scopes and keys are listed', () => {
+    const b = book();
+    holders(b);
+    const p = b.plan({ scope: ALL, base: 1, set: { connect: 'off', repoShown: 'off', sessionsMax: 100 } }, { by, widenAllowed: false });
+    if (!p.ok || !p.changed) throw new Error('not planned');
+    expect(p.rows[0]).toMatchObject({ scope: ALL, rev: 2, values: { connect: 'off', repoShown: 'off', sessionsMax: 100 } });
+    expect(p.cleared).toEqual([
+      { scope: APP, keys: ['connect', 'sessionsMax'] },
+      { scope: REPO, keys: ['repoShown'] },
+    ]);
+    expect(p.rows.slice(1).map((r) => r.scope)).toEqual([APP, REPO]);
+  });
+
+  it('the stop test: after the global row alone nothing is wider than before; after every row, all are narrower', () => {
+    const b = book();
+    holders(b);
+    const before = b.effective({ identity: ID, repoKey: REPO_KEY });
+    const p = b.plan({ scope: ALL, base: 1, set: { connect: 'off', repoShown: 'off', sessionsMax: 100 } }, { by, widenAllowed: false });
+    if (!p.ok || !p.changed) throw new Error('not planned');
+    let seq = 10;
+    b.fold(row(seq++, 'app.settings', { ...p.rows[0], keyId: undefined }, { keyId: KEY_K }));
+    const mid = b.effective({ identity: ID, repoKey: REPO_KEY });
+    expect(mid.sessionsMax).toBe(300); // kept: not wider than before (300 before)
+    expect(mid.sessionsMax as number).toBeLessThanOrEqual(before.sessionsMax as number);
+    for (const r of p.rows.slice(1)) b.fold(row(seq++, 'app.settings', { ...r, keyId: undefined }, { keyId: KEY_K }));
+    const after = b.effective({ identity: ID, repoKey: REPO_KEY });
+    expect(after).toMatchObject({ connect: 'off', sessionsMax: 100, repoShown: 'off' });
+  });
+
+  it('keepWider: true keeps those values: one row, nothing cleared', () => {
+    const b = book();
+    holders(b);
+    const p = b.plan({ scope: ALL, base: 1, set: { connect: 'off', sessionsMax: 100 }, keepWider: true }, { by, widenAllowed: false });
+    if (!p.ok || !p.changed) throw new Error('not planned');
+    expect(p.rows).toHaveLength(1);
+    expect(p.cleared).toEqual([]);
+  });
+
+  it('a narrowing with its clears is still a narrowing: a browser may do it (no window)', () => {
+    const b = book();
+    holders(b);
+    expect(b.plan({ scope: ALL, base: 1, set: { connect: 'off' } }, { by, widenAllowed: false })).toMatchObject({ ok: true, changed: true });
+  });
+
+  it('a clear at app scope writes null, not an own on: the app falls back to the shared value', () => {
+    const b = book();
+    holders(b);
+    const back = b.plan({ scope: APP, base: 1, set: { connect: null } }, { by, ceiling: SHOW_ALL, widenAllowed: false });
+    expect(back).toMatchObject({ ok: true, changed: true, rows: [{ scope: APP, rev: 2, values: { sessionsMax: 300 } }] });
+    if (!back.ok || !back.changed) throw new Error('not planned');
+    expect(back.rows[0]!.values).not.toHaveProperty('connect');
+  });
+
+  it('a widening at scope all clears nothing', () => {
+    const b = book();
+    holders(b);
+    const p = b.plan({ scope: ALL, base: 1, set: { sessionsMax: 1000 } }, { by, widenAllowed: true });
+    if (!p.ok || !p.changed) throw new Error('not planned');
+    expect(p.cleared).toEqual([]);
+  });
+});

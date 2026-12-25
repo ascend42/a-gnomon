@@ -435,3 +435,56 @@ describe('pending revokes survive a stop: the store, honoured before anything is
   });
 });
 
+
+describe('the pending revoke is saved before the append (a stop during the write loses nothing)', () => {
+  it('when the append runs, the store already holds the revoke', async () => {
+    const saved: string[][] = [];
+    let seenAtAppend: string[] = [];
+    const b = new AppGrantBook({
+      logId: LOG,
+      trust,
+      root,
+      revoke: {
+        append: async (_kind, p) => {
+          seenAtAppend = saved.at(-1) ?? [];
+          void p;
+        },
+        schedule: () => undefined,
+      },
+      pending: {
+        load: () => ({ entries: [], damaged: false }),
+        save: (entries) => {
+          saved.push(entries.map((e) => e.appId));
+        },
+      },
+    });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    await b.revoke(APP_A, { reason: 'human', by: HUMAN });
+    expect(seenAtAppend).toEqual([APP_A]);
+  });
+
+  it('a save that cannot land does not delay or block the revoke: the append still runs and the row lands', async () => {
+    let appends = 0;
+    const b = new AppGrantBook({
+      logId: LOG,
+      trust,
+      root,
+      revoke: {
+        append: async () => {
+          appends++;
+        },
+        schedule: () => undefined,
+      },
+      pending: {
+        load: () => ({ entries: [], damaged: false }),
+        save: () => {
+          throw new Error('disk full');
+        },
+      },
+    });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    expect(await b.revoke(APP_A, { reason: 'human', by: HUMAN })).toEqual({ ok: true, pending: false, changed: true });
+    expect(appends).toBe(1);
+    expect(b.pendingSaved()).toBe(false);
+  });
+});

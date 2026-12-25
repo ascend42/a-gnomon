@@ -330,7 +330,10 @@ export class AppGrantBook {
     }
     g.revokePending = true;
     this.#pending.set(appId, { reason: by.reason, by: by.by, attempts: 0 });
+    // the connections end first, so a slow disk never delays a disconnect; then the save, BEFORE the append, so a stop
+    // during the write loses nothing. A failed save never blocks the revoke.
     this.#cut(appId, by.reason, false);
+    this.#persist();
     return this.#write(appId).then((written) => ({ ok: true as const, pending: !written, changed: true }));
   }
 

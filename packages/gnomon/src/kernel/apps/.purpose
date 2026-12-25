@@ -2,20 +2,12 @@ version: 1.0.0
 description: 'The paired-app link on the kernel side (#app-link, step 2c): the grant, settings and pairing books, pure and folded from the kernel log.'
 components:
   app-view:
-    description: >-
-      #app-view (design 2.7, step 2d; view.ts). The session list a paired app receives. Pure: the live rows, the app's
-      settings (app-wide values and a per-repo answer) and the clock in; snapshot, then one change per batch
-      (base, rev, set, gone), or reset when a list-shaping value moved for a repo the app sees now or saw in its last view.
-      build() is the one projection: sessions of another owner and ended ones past their repo's endedKeep are left out
-      entirely; repo-hidden, loop, removed and over-limit sessions are held (appViewAnswer gives the reason). appViewAnswer
-      is the human's request.app.view answer from the same projection, pure, touching no connection's state. The project
-      label is the repo folder's name, the branch is read from HEAD (BranchReader, a 1 s cache) for visible sessions of a
-      repo that sends it. Output carries no hsid, path, card, model or error text; a title only from a typed name.
-    file: packages/gnomon/src/kernel/apps/view.ts
+    description: '#app-view (design 2.7, step 2d; view.ts). The session list a paired app receives. Pure: the live rows, the app''s settings (app-wide values and a per-repo answer) and the clock in; snapshot, then one change per batch (base, rev, set, gone), or reset when a list-shaping value moved for a repo the app sees now or saw in its last view. build() is the one projection: sessions of another owner and ended ones past their repo''s endedKeep are left out entirely; repo-hidden, loop, removed and over-limit sessions are held (appViewAnswer gives the reason). appViewAnswer is the human''s request.app.view answer from the same projection, pure, touching no connection''s state. The project label is the repo folder''s name, the branch is read from HEAD (BranchReader, a 1 s cache) for visible sessions of a repo that sends it. Output carries no hsid, path, card, model or error text; a title only from a typed name.'
     tests:
       - packages/gnomon/test/app-view.test.ts
       - packages/gnomon/test/session-view-rows.test.ts
       - packages/gnomon/test/session-view-rows-local.test.ts
+    file: packages/gnomon/src/kernel/apps/view.ts
     traps:
       - The title is sent only from the typed name (SessionNames.nameOf); the GUI's derived title must never reach it.
       - A change to a hidden, foreign or expired session must produce no output, no rev bump and no truncated change. Filtering comes before rev, truncated and the limit.
@@ -24,39 +16,15 @@ components:
       - sessions[] order is sent: it reveals state and the time the state began, and the alias breaks ties.
       - appViewAnswer must never call next or snapshot on a live connection's AppView; it builds its own result.
   app-alias:
-    description: >-
-      #app-alias (design 2.7, step 2d; alias.ts). HMAC-SHA256 over a length-prefixed domain, kind, team, identifier and real
-      id: 's_' plus 26 base32 characters for a session, 'p_' for a project. The key is 32 random bytes in
-      <home>/keys/app-alias.key, 0600 inside the 0700 keys directory, created once by linking a temp file (never replaced);
-      a wrong mode, owner or size is refused.
-    file: packages/gnomon/src/kernel/apps/alias.ts
+    description: '#app-alias (design 2.7, step 2d; alias.ts). HMAC-SHA256 over a length-prefixed domain, kind, team, identifier and real id: ''s_'' plus 26 base32 characters for a session, ''p_'' for a project. The key is 32 random bytes in <home>/keys/app-alias.key, 0600 inside the 0700 keys directory, created once by linking a temp file (never replaced); a wrong mode, owner or size is refused.'
     tests:
       - packages/gnomon/test/app-alias.test.ts
+    file: packages/gnomon/src/kernel/apps/alias.ts
     traps:
       - Deleting or regenerating the alias key changes every alias for every app; never regenerate it silently.
       - Two apps with different team or identifier get different aliases for the same session; a restart with the same key gives the same ones.
   app-link:
-    description: >-
-      #app-link (design app-key-design 1.3, 2.6, 2.9, 3; step 2c). The kernel's pure books for a paired local app,
-      folded from the kernel log, with no sockets, no crypto and no clock of their own. grants.ts: the paired apps. A
-      grant.app counts only as a kernel-key row from the kernel principal whose root signature covers exactly the grant
-      (schemaVersion included) and whose logId is this log. The first valid grant per app counts, each card once; a
-      revoke is final whatever the row order; only the newest grant per team and identifier is live; expiry uses the
-      later of the clock and the log. known(appId) gives the public key of ANY validly signed grant for this log, whatever
-      its state, as a different type (KnownAppKey) that grants nothing: it lets the socket answer not-paired over an
-      encrypted channel. A revoke ends in memory, tells listeners, then writes; a failed write is saved at once to the
-      pending-revoke store and retried; a row that lands clears both; a revoke still pending at a stop is honoured at the
-      next start, before anything is served (resumePending writes it). revoke-store.ts is that store:
-      <home>/app-pending-revokes.json, 0600, atomic. settings.ts: one whole object per scope. A trusted (kernel-key) row
-      replaces the scope's values and clears its caps. An untrusted row adds CAPS only: narrowing values combined with the
-      scope's result, never its own value, ignoring null. Access settings take the narrower of app and repo, each falling
-      back to global (R2); connect alone is capped by global off. Choices take the most specific value; the grant ceiling
-      clamps names and show settings. widens() is judged per key against the scope's result, a clear at scope all against
-      the DEFAULT, and a trusted row's dropped caps are judged too. forRepo and forApp are the view's answers, cached per
-      revision. pairing.ts: one window at a time. answerHello spends a try and issues one ticket; busy, closed and app-limit
-      spend nothing; one ticket in flight, freed by drop, admit or its sign-in time; withdraw ends a card and keeps the
-      window; the window ends tries only when no card and no ticket holds it. The card detail is the contract's closed set;
-      the app's key and appId bind to the card through the signed grant row. open() normalises an until to UTC ISO.
+    description: '#app-link (design app-key-design 1.3, 2.6, 2.9, 3; step 2c). The kernel''s pure books for a paired local app, folded from the kernel log, with no sockets, no crypto and no clock of their own. grants.ts: the paired apps. A grant.app counts only as a kernel-key row from the kernel principal whose root signature covers exactly the grant (schemaVersion included) and whose logId is this log. The first valid grant per app counts, each card once; a revoke is final whatever the row order; only the newest grant per team and identifier is live; expiry uses the later of the clock and the log. known(appId) gives the public key of ANY validly signed grant for this log, whatever its state, as a different type (KnownAppKey) that grants nothing. A revoke ends in memory, tells listeners, is saved to the pending-revoke store BEFORE its append (a failed save never blocks it), then writes and retries; the landed row clears the store; a revoke still pending at a stop is honoured at the next start, before anything is served (resumePending writes it). revoke-store.ts is that store: <home>/app-pending-revokes.json, 0600, atomic. settings.ts: one whole object per scope. A trusted (kernel-key) row replaces the values and restores its optional caps. An untrusted row adds CAPS only: narrowing values combined with the scope''s result, never its own value, ignoring null. Access settings take the narrower of app and repo, each falling back to global (R2); connect alone is capped by global off. Choices take the most specific value; the grant ceiling clamps names and show settings. widens() is judged per key the change touches, a clear at scope all against the DEFAULT. plan() carries untouched caps in the row''s caps, never in values. A narrowing at scope all clears the app and repo values it leaves wider, unless keepWider; the global row goes first, then the clears, and plan() returns rows in that order plus the cleared scopes. Each setting''s class is read from the contract''s APP_SETTINGS rows. forRepo and forApp are the view''s answers, cached per revision. pairing.ts: one window at a time. answerHello spends a try and issues one ticket; busy, closed and app-limit spend nothing; one ticket in flight, freed by drop, admit or its sign-in time; withdraw ends a card and keeps the window; the window ends tries only when no card and no ticket holds it. The card detail is the contract''s closed set; the app''s key and appId bind to the card through the signed grant row. open() normalises an until to UTC ISO.'
     tests:
       - packages/gnomon/test/app-link-grants.test.ts
       - packages/gnomon/test/app-link-settings.test.ts
@@ -64,14 +32,47 @@ components:
       - packages/gnomon/test/app-link-revoke-store.test.ts
       - packages/gnomon/test/app-link-doors.test.ts
     traps:
-      - 'A grant row''s root signature covers the whole row including schemaVersion; a row built without it fails the helper mirror (appGrantRowRefusal) and the contract.'
+      - A grant row's root signature covers the whole row including schemaVersion; a row built without it fails the helper mirror (appGrantRowRefusal) and the contract.
       - known(appId) grants nothing: never read it as a live grant. Its type is KnownAppKey, not AppGrant, and it has no state.
       - A pending revoke is written to the store at once when its append fails, and honoured at the next start before any grant is folded. Wiring must call resumePending once the log is open, and when storeDamaged() is true it must tell the person before it serves.
-      - A caps-only untrusted narrowing row is combined with the scope's result at every read. A later trusted row for that scope clears its caps, and plan() carries the caps' keys forward at their current result, so writing one key never loosens another.
+      - A caps-only untrusted narrowing row is combined with the scope's result at every read. A trusted row replaces the values and restores its caps; plan() carries every capped key the change does not touch in the row's caps, so writing one key never loosens another.
       - A clear at scope all is judged against the default, not the stored global value. For every key and scope the clear is judged in app-link-settings.test.ts.
+      - Clears at scope all come after the global row, never before: a clear falls back to the old global value, which can be wider than a kept app value, so clearing first could widen for a moment.
       - A pair hello spends its try when answered, before the server ephemeral is sent. Busy and refusals spend nothing, and a busy answer never ends a window that holds a card or a ticket.
       - A stalled hello is freed by its sign-in time (signinMs), not by the window, so a stall blocks others for at most tries x signinMs.
       - connect is the only access setting a global value caps: an app's own on never beats a global off. The other access settings fall back to global (R2).
       - A revoke whose append reports failure may still have landed; the landed row clears revokePending and the retry writes nothing.
       - pairLife has no `never`; its only non-day value is until-disconnected, which reads as no end.
       - The app's public key and appId are not in the card detail. They bind to the card through the grant row the root signs, which step 3 must put into the card's prepared rows.
+  app-channel:
+    description: '#app-channel (design 2.2, 2.3, 2.4, 2.5, R5; channel.ts). The handshake and the encrypted frames of gnomon-app:v1 as a pure state machine. AppServer is Gnomon''s side (answer(hello), accept(step, keyFor)); AppClient is the app''s side (hello(), respond(result), pin, pairingCode, channel). AppChannel seals and opens frames with counters, line and frame limits and a byte limit; it stays closed to seal and open until confirmCheckB() after the socket''s check B. Uses node:crypto and the contracts'' layouts only; no sockets, grants, clock or logging: the caller passes now. Secrets are # private fields, and the ECDH key is dropped after use. The npm package @a-company/gnomon-app bundles this same file.'
+    tests:
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - packages/gnomon-app/test/pack.test.ts
+    file: packages/gnomon/src/kernel/apps/channel.ts
+    traps:
+      - 'Any failure closes the object: a closed channel, or a single-use AppServer or AppClient, must be replaced and never reused. AppClient is one connection: hello and respond refuse a second call.'
+      - accept() returns a channel that seals and opens nothing until confirmCheckB(); call it only after check B passes, and send step 4 only after that.
+      - 'Layouts come from the contracts. A layout change moves the vectors: regenerate them with packages/gnomon-app/scripts/make-vectors.ts and keep the Swift side in step.'
+      - 'Ed25519 signing may be randomised by the implementation (CryptoKit is): verify rather than compare a serverSig.'
+      - A development identity (no certificate) is refused unless the app opts in with allowKernelPin; a release app never opts in.
+      - 'The canonical base64 rule is decode, encode, compare on Node''s codec. Do not replace it with a regex: the contracts'' version takes about 200 ms on a 4 MiB line.'
+    checks:
+      - packages/gnomon/test/app-channel.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+      - swift test in packages/gnomon-app/swift
+  app-protocol:
+    description: '#app-protocol (design 2.1, 2.2; contracts APP_PROTOCOL_DESCRIPTOR.transport; protocol.ts). The messages of gnomon-app:v1 as JSON-RPC 2.0 objects, one per line, every line before and inside encryption, tagged "rpc": "gnomon-app:v1". encodeRequest (app), encodeResult, encodeError and encodeNotification (Gnomon) write only closed keys and values, within 16 KiB toward Gnomon and 4 MiB toward the app; parseRequest is the kernel''s strict reading of an app''s line; parseFromGnomon is the app''s tolerant reading (extra fields ignored). Pure: no sockets, clock or logging. Method names chosen here: hello, auth, pair, view, show; notifications paired, pair.ended, view.changed, view.reset, bye, not-paired; error code -32000 with the contract''s code in message and data.code.'
+    file: packages/gnomon/src/kernel/apps/protocol.ts
+    tests:
+      - packages/gnomon/test/app-protocol.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
+    traps:
+      - parseRequest refuses unknown keys, unknown methods, a wrong tag, a bad value and a line over 16 KiB; keep it strict. The app's reader must stay tolerant of extra fields.
+      - The encoders refuse what they are not allowed to write, so an unclosed object never reaches the socket. A new field needs the contracts first, then these key lists.
+      - Method and notification names are this file's choice (the contracts name payloads, not methods); a rename moves the fixtures, the replay and the README.
+      - 'The declarations of this file must not reference the contracts package (no typeof of contract constants): the published types import nothing.'
+    checks:
+      - packages/gnomon/test/app-protocol.test.ts
+      - packages/gnomon-app/test/gnomon-app.test.ts
