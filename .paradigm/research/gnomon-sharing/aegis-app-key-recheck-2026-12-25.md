@@ -102,7 +102,7 @@ L288 treats "no certificate" and "wrong pin" alike. Split them: the first is tem
 
 Nothing has to move between the lists. Three additions:
 - **Add to the fixed list:** "Only Gnomon's own window can widen what an app may do" (R1).
-- **"Show may take the keyboard":** Enter must also wait for a press, not only buttons. Otherwise a line typed in a-space is sent to a session.
+- **"Show may take the keyboard":** Enter must also wait for a press, not only buttons. Otherwise a line typed in the app is sent to a session.
 - **Pairing tries, 1 to 10:** fine, at most 10 in a million.
 
 ## Verdict: sign after listed changes

@@ -4,7 +4,7 @@
 
 # Leaves and the app key: one design
 
-**Recommendation:** build both on one contract move, but first run Loid's comparison by hand. If leaves show no gain, sign only the app half. Normal use of leaves asks nothing. Pairing a-space costs one password, once.
+**Recommendation:** build both on one contract move, but first run Loid's comparison by hand. If leaves show no gain, sign only the app half. Normal use of leaves asks nothing. Pairing the app costs one password, once.
 
 [code] and [spec] mean I read it there. [inferred] is my judgement. I ran nothing. Speed figures are targets, not measurements. K/ = `/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon/src/kernel/`, C/ = `/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon-contracts/src/`.
 
@@ -46,7 +46,7 @@
 - **Reading order:** kernel facts, basis and reference states, reason, statement, then any dispute.
 - **Cleanup:** when the room empties, and daily. An ended leaf is kept if it is clean, has a found reference, is not replaced, and is a decision or was cited by another session. If a kept leaf is disputed, both are kept. Other text is deleted. The panel says "3 kept, 9 ended".
 - **Keeping outside Gnomon:** opt in per repo, one file per leaf in `.gnomon/leaves/`. Paradigm can import that folder; the kernel never needs to know Paradigm.
-- **Between repos:** the person links a-gnomon to a-space once, one click per direction. Until then the leaf waits in the panel without a card. Two repos may belong to different clients, so I would not make this silent.
+- **Between repos:** the person links a-gnomon to the app once, one click per direction. Until then the leaf waits in the panel without a card. Two repos may belong to different clients, so I would not make this silent.
 - **One format everywhere:** `gnomon-leaf:v1` replaces the planned `peer-envelope:v1`.
   - A brief becomes a leaf plus attachments, without `instructions`.
   - Co-work sends leaves, without the `request` kind.
@@ -61,7 +61,7 @@
 - **Pairing:** starts in Gnomon ("Connect an app", open for two minutes), so no app can cause a prompt unasked. The card shows the verified team and app identifier. One password.
 - **Grant:** `grant.app {appId, publicKey, binding, transport, scopes, names, until}`.
 - **Each connection:** key signature plus code signature.
-- **a-space development builds:** the helper's current kernel rule requires Developer ID (`/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon-helper/darwin/Sources/gnomon-helper/Caller.swift:23`). The app rule should also accept a team-signed development build, labelled as one. Ad-hoc builds use recorded fixtures instead.
+- **Development builds of the app:** the helper's current kernel rule requires Developer ID (`/Users/ascend/Documents/GitHub/a-gnomon/packages/gnomon-helper/darwin/Sources/gnomon-helper/Caller.swift:23`). The app rule should also accept a team-signed development build, labelled as one. Ad-hoc builds use recorded fixtures instead.
 - **Revoke:** `request.app.revoke`, no prompt. The row is permanent and connections drop at once.
 - **Reserved for the phone, refused until built:** `hardware-key`, `bridge`, expiry, `^bridge-paired`.
 
@@ -80,7 +80,7 @@
 | Hello features | `leaves`, `apps` |
 | Room | add both leaf tools; retire the unserved `room.post`, `room.read`, `request.room.post` and their two tool names (C/room.ts:33-34) |
 
-`gnomon-app:v1` freezes in the same release. For a-space, publish only a small `@a-company/gnomon-app` package (types, checks, fixtures), not all of the contracts.
+`gnomon-app:v1` freezes in the same release. For the app, publish only a small `@a-company/gnomon-app` package (types, checks, fixtures), not all of the contracts.
 
 ## 4. Speed
 
@@ -101,11 +101,11 @@
 |---|---|---|
 | 0a | Refuse peer text to Claude sessions, as local ones do (supervisor.ts:4416, 4427) | Safe now, no contract move |
 | 0b | The hand comparison | The signature |
-| 1 | Contracts: new `C/leaf.ts`, `C/app.ts`; edit `event, principal, rpc, card, ids, room, client-api, index`; new `packages/gnomon-app` | Everything; a-space can use fixtures |
+| 1 | Contracts: new `C/leaf.ts`, `C/app.ts`; edit `event, principal, rpc, card, ids, room, client-api, index`; new `packages/gnomon-app` | Everything; the app can use fixtures |
 | 2a | Leaves: new `K/leaves/{store,index,refs,fence,verbs,cleanup}.ts` | Leaves in one repo |
-| 2b | App: new `K/identity/app-grant.ts`, `K/apps/{socket,view}.ts`; helper operation `app.verify` | a-space's live view |
+| 2b | App: new `K/identity/app-grant.ts`, `K/apps/{socket,view}.ts`; helper operation `app.verify` | the app's live view |
 | 3 | Wiring, one owner: `supervisor.ts, host-guidance.ts, K/local/tool-broker.ts, K/room/verbs.ts, K/socket/dispatch.ts, K/lifecycle/daemon.ts` | Both usable |
-| 4a | Leaves panel, repo links, file store (GUI) | a-gnomon to a-space |
+| 4a | Leaves panel, repo links, file store (GUI) | a-gnomon to the app |
 | 4b | Pairing screen and "show" window (GUI, wrapper) | "Show this session" |
 | 5 | Briefs and co-work use leaves, when `#peer-link` is built | Other machines |
 
@@ -192,7 +192,7 @@ END
 2. **Mark at sending.** Before stamping, the kernel finishes all earlier output from that session; if an outside-text tool is still running, the leaf is marked. A sent leaf never changes; an edit is a new leaf.
 3. **Repo links.** The link screen shows both real folders. Only clean leaves cross, with references as text; reference lines, marked leaves and marked pointers never cross. Links do not chain. A crossed leaf is never written into the receiving repo's files automatically.
 4. **Automatic keeping.** `by` is shown as "the sender says"; citations from marked sessions do not count. Kept leaves need a limit too (to set in step 1).
-5. **a-space development builds** (replaces section 2's rule). Release Gnomon accepts only Developer ID builds with hardened runtime and no debug entitlement. Development builds pair only with a development Gnomon; until then a-space uses recorded fixtures.
+5. **Development builds of the app** (replaces section 2's rule). Release Gnomon accepts only Developer ID builds with hardened runtime and no debug entitlement. Development builds pair only with a development Gnomon; until then the app uses recorded fixtures.
 6. **App socket.** One pairing at a time; both signatures pass before any data; unauthenticated connections time out.
 7. **Prompts.** Opening a marked leaf's prose in a clean session: one card, and up to one password when no unlock is cached.
 8. **Defaults, not fixed values (founder, 2026-12-25).** Lifetimes, limits, keeping rules, link behaviour and notices are settings with defaults, global and per repo, built in the same step as the feature. A sent leaf is still corrected by a new leaf.

@@ -1,6 +1,6 @@
 id: TD-2026-12-25-301
 timestamp: '2026-12-25T07:11:35.525Z'
-title: 'Leaves and the a-space key: the design is chosen, and every default can be changed'
+title: 'Leaves and the app key: the design is chosen, and every default can be changed'
 decision: >-
   Founder, 2026-12-25: "yes to all and remmeber things can have defaults but are never immutable". Chosen: leaves live
   in Gnomon's own store and useful ones are kept automatically (option A of
@@ -8,7 +8,7 @@ decision: >-
   one honest reference is accepted and marked "one reference". (2) Leaves outlive their session, up to 14 days, and
   cleanup keeps useful ones without asking. (3) Two repos are linked once, one click per direction. (4) The comparison
   of fresh sessions with nothing extra, with lore and git, and with leaves runs first; if leaves do not clearly beat
-  lore and git, only the a-space key is built. (5) Gnomon refuses raw peer text to a Claude session now. Rule for all of
+  lore and git, only the app key is built. (5) Gnomon refuses raw peer text to a Claude session now. Rule for all of
   it: lifetimes, limits, keeping rules, link behaviour and the like are defaults a person can change, globally and per
   repo, never fixed values in code. Read by Claude: this is about settings; it does not reopen TD-2026-12-23-792
   (context, never commands), and a sent leaf is still corrected by a new leaf, so the history stays honest.
@@ -40,6 +40,6 @@ symbols_affected:
 status: active
 tags:
   - linked-sessions
-  - a-space
+  - app-key
   - founder-ruling
   - defaults

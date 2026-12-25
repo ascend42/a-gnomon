@@ -32,14 +32,14 @@ K/ = packages/gnomon/src/kernel/, D/ = packages/gnomon/src/platform/darwin/, G/ 
 
 ## Blocking
 
-**B1. High: another program can get its own key approved as a-space** (design L158-164, L451).
-- **Attack:** during the pairing window, a program running as the person uses the trick above and sends `pair` with its own key. The card truthfully says "a-space, team X", and the person was expecting that card, so they accept. The real app only gets `busy`.
-- **Fix:** a six-digit code shown in both a-space and the card. Section 9 point 7 is therefore no: team and identifier are not enough.
+**B1. High: another program can get its own key approved as the app** (design L158-164, L451).
+- **Attack:** during the pairing window, a program running as the person uses the trick above and sends `pair` with its own key. The card truthfully says "the app, team X", and the person was expecting that card, so they accept. The real app only gets `busy`.
+- **Fix:** a six-digit code shown in both the app and the card. Section 9 point 7 is therefore no: team and identifier are not enough.
 - The code must not be guessable by trying many keys:
   - `hello` carries only a hash of `clientNonce`, and `pair` or `auth` reveals it.
   - The server signature covers that hash.
   - The code comes from both nonces, the app key and the server key.
-- The card says "Accept only if a-space shows this code". No extra password or press.
+- The card says "Accept only if the app shows this code". No extra password or press.
 
 **B2. High: show can swap the session under the pointer** (design L201, L306).
 - **Attack:** the small window is active on session A. As the person clicks, the app calls `show B`, and the click lands on Allow for B. With Touch ID off, permission allow, always and plan approval are one click there (K/broker/classes.ts:104-107).
@@ -131,7 +131,7 @@ K/ = packages/gnomon/src/kernel/, D/ = packages/gnomon/src/platform/darwin/, G/ 
 ## 4. Privacy
 
 - **Typed names:** only the human can set them, and they are cleaned (K/supervisor/session-names.ts:199-214). They can still contain pasted text.
-- **Branch and folder names: outside text does get through.** A tainted session or a cloned repo can choose them. Branches are limited to plain characters, 80 at most (room.ts:119 in contracts), but can still spell a message. Folder names have no stated rule: clean them and cap at 80. Tell a-space all three are untrusted plain text, never markup and never input to a model. (medium)
+- **Branch and folder names: outside text does get through.** A tainted session or a cloned repo can choose them. Branches are limited to plain characters, 80 at most (room.ts:119 in contracts), but can still spell a message. Folder names have no stated rule: clean them and cap at 80. Tell the app all three are untrusted plain text, never markup and never input to a model. (medium)
 - **Removed sessions:** one the person removed from the sidebar would still show for 60 minutes. Leave it out. (medium)
 - **Learning about hidden sessions:** possible unless these are stated (medium):
   - Filter before counting `maxSessions`, `truncated` and `rev`.
@@ -144,8 +144,8 @@ K/ = packages/gnomon/src/kernel/, D/ = packages/gnomon/src/platform/darwin/, G/ 
 
 - **M1. Medium: relay plus borrowed identity shows the view to another program.** Fix: both sides add a one-time key to the signed handshake and encrypt everything after it. Then a relay or a copied descriptor gets nothing. Do it before the protocol freezes, or record it as accepted. That attacker, running outside the sandbox, can already read Claude's own transcripts.
 - **M2. Medium: covering the window.** An app can call show, then draw its own picture over Gnomon's Allow button. Gnomon cannot reliably detect that. Default: a window opened by an app shows cards with "Open in Gnomon" instead of Allow. That is one more press and no password. The kernel enforces it, and the person can turn it off.
-- **M3. Medium: the App Sandbox advice (L405) is backwards.** Without it, a taken-over a-space can read files directly. Recommend the sandbox with an exception for this one path. Whether that works needs a test.
-- **M4. Medium: a-space's own duties.** Turn off run-as-node, inspect and similar switches. Keep plugins out of the main process. Never use stdin or stdout when they are sockets. Ignore the development socket path in release builds.
+- **M3. Medium: the App Sandbox advice (L405) is backwards.** Without it, a taken-over app can read files directly. Recommend the sandbox with an exception for this one path. Whether that works needs a test.
+- **M4. Medium: The app's own duties.** Turn off run-as-node, inspect and similar switches. Keep plugins out of the main process. Never use stdin or stdout when they are sockets. Ignore the development socket path in release builds.
 
 ## 6. Prompts
 

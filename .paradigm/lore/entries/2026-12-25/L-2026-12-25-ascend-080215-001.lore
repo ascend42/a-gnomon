@@ -6,7 +6,7 @@ agent:
   provider: anthropic
   model: claude-opus-4-6
 title: Peer sends refused in both lanes; leaves tested against lore and dropped
-summary: session.send from a peer (principalKind or origin peer) is refused with UNSUPPORTED before any row, permit or taint, for Claude and local sessions. The leaf comparison (36 Opus 5.6 runs) failed its fixed rule, so leaves are not built and only a-space's app key goes ahead (TD-2026-12-25-085).
+summary: session.send from a peer (principalKind or origin peer) is refused with UNSUPPORTED before any row, permit or taint, for Claude and local sessions. The leaf comparison (36 Opus 5.6 runs) failed its fixed rule, so leaves are not built and only the app key goes ahead (TD-2026-12-25-085).
 symbols_touched:
   - '#session-taint'
   - '#supervisor'

@@ -2,7 +2,7 @@
 
 # The app key: build design
 
-**Goal.** A paired Mac app (first: a-space) sees Gnomon's sessions live and can ask Gnomon to show one. It cannot send text, approve, or read transcripts. Leaves are not built (TD-2026-12-25-085), and nothing here depends on them.
+**Goal.** A paired Mac app (the first one is built elsewhere) sees Gnomon's sessions live and can ask Gnomon to show one. It cannot send text, approve, or read transcripts. Leaves are not built (TD-2026-12-25-085), and nothing here depends on them.
 
 **Cost to the person.** One password to connect an app, once. None after that, including restarts and app updates.
 
@@ -178,7 +178,7 @@ It uses only P-256, Ed25519, SHA-256, HKDF and AES-256-GCM. Node's `crypto` and 
 | Attack | What stops it |
 |---|---|
 | Borrowed connection on `auth`: the attacker writes while the real app holds the socket | It has no app key, so no valid `sig` |
-| Borrowed connection on `pair`, with the attacker's own key | The code. The card shows a code a-space does not |
+| Borrowed connection on `pair`, with the attacker's own key | The code. The card shows a code the app does not |
 | Trying keys until the code matches | `commit` fixes the ephemeral key and the app key before Gnomon answers |
 | Reconnecting until the code matches | Five tries per window: at most a 5 in 1,000,000 chance |
 | Relay during pairing, or a fake Gnomon | The code covers both ephemeral keys, both identities and the pin |
@@ -192,9 +192,9 @@ It uses only P-256, Ed25519, SHA-256, HKDF and AES-256-GCM. Node's `crypto` and 
 
 **Not stopped:**
 - A relay can block traffic and see message sizes and timing.
-- A program can draw a fake a-space window showing its own code.
+- A program can draw a fake window of the app showing its own code.
 - A person can accept without comparing.
-- Code running inside a-space is a-space.
+- Code running inside the app is the app.
 
 **Errors.** Until step 4, errors are plain and prove nothing. The app may show them but never changes stored state because of one. From step 4 they are encrypted. The app forgets its id only on an encrypted `not-paired`.
 
@@ -221,15 +221,15 @@ It uses only P-256, Ed25519, SHA-256, HKDF and AES-256-GCM. Node's `crypto` and 
 ### 2.6 Pairing
 
 1. The person presses "Connect an app". Gnomon opens the socket and a two-minute window.
-2. a-space makes a P-256 key in its keychain and runs the handshake in `pair` mode.
+2. The app makes a P-256 key in its keychain and runs the handshake in `pair` mode.
 3. After check B, Gnomon raises one `app-pair` card and answers `waiting`. Both sides work out the code themselves; it is never sent.
-4. a-space shows the code. The card shows the code, identifier, team, profile, access and expiry.
+4. The app shows the code. The card shows the code, identifier, team, profile, access and expiry.
 5. The person accepts with one password. The macOS dialog names the app, team and access.
-6. Gnomon writes `grant.app`, sends `paired {appId}` and closes. a-space stores the app id and the pin, then reconnects with `auth`.
+6. Gnomon writes `grant.app`, sends `paired {appId}` and closes. The app stores the app id and the pin, then reconnects with `auth`.
 
 - **Tries:** each `pair` hello Gnomon answers uses one. At the limit the window closes and says something else may be trying to connect.
 - **One card at a time.** A second app gets `busy` and shows no code. Cancelling frees the slot at once.
-- **One attempt per press.** a-space never retries pairing by itself.
+- **One attempt per press.** The app never retries pairing by itself.
 - **Outside the window,** `pair` gets `pairing-closed` and no card appears.
 - **Other endings:** `pair.ended {why}` with `declined`, `cancelled`, `expired` or `failed`.
 - **Pairing the same app again** replaces the old grant. Its settings and aliases stay.
@@ -356,15 +356,15 @@ One Settings section, "Connected apps". Confirm the design system with `atelier 
 
 **B. Connect an app.** Opens in place.
 - Two choices, already on: "Include names" and "Let it ask Gnomon to show a session". Names opens to project, session and branch. Under it: "Names can reveal client work. You can turn this off now or later."
-- Then "Waiting for an app. In a-space, choose Connect to Gnomon", with the time left and Cancel.
+- Then "Waiting for an app. In the app, choose Connect to Gnomon", with the time left and Cancel.
 
 **C. The card.**
-- The code, large: "Accept only if a-space shows this code."
+- The code, large: "Accept only if the app shows this code."
 - The verified identifier and signing team, and "Signed by the same team as Gnomon" when true. A development build says "Development build: other programs can control it."
 - "It can see": sessions, their state, and the names included. "It can never": read messages, send text, approve anything.
 - When it expires, if it does. Accept and Not now. The app's own claimed name is not shown.
 
-**D. Connected apps.** One row per app: identifier, connected now or last seen, Disconnect. If its key was used by another program, the row says so and when. Disconnect acts at once: "a-space is disconnected. Connecting it again takes your password."
+**D. Connected apps.** One row per app: identifier, connected now or last seen, Disconnect. If its key was used by another program, the row says so and when. Disconnect acts at once: "The app is disconnected. Connecting it again takes your password."
 
 **E. What an app can see.** The live list exactly as that app receives it, built by the same kernel code. Then its settings, then projects with "shown" and "names" each. Limits sit under "Limits and timing".
 
@@ -374,12 +374,12 @@ One Settings section, "Connected apps". Confirm the design system with `atelier 
 
 | Journey | Presses | Passwords |
 |---|---|---|
-| Connect an app | 3 (Connect in Gnomon, Connect in a-space, Accept) and a glance at the code | 1 |
+| Connect an app | 3 (Connect in Gnomon, Connect in the app, Accept) and a glance at the code | 1 |
 | Cancel, or let it time out | 1 or 0 | 0 |
 | Not now on the card | 1 | 0 |
 | Daily use, restarts, app updates | 0 | 0 |
-| Show a session and type in it | 2 (a-space, then the window) | 0 |
-| Show a session and allow something | 3 (a-space, Open in Gnomon, Allow) | What Allow costs today |
+| Show a session and type in it | 2 (the app, then the window) | 0 |
+| Show a session and allow something | 3 (the app, Open in Gnomon, Allow) | What Allow costs today |
 | Change a setting within the grant | 1 | 0 |
 | Change a warned setting | 2 | 0 |
 | Send names when paired without them | 3 | 1 |
@@ -406,14 +406,14 @@ Every step leaves the suite green. Nothing reaches the person until step 3.
 | 3 | Wiring, one owner | 2a to 2f | |
 | 4a | Screens A to E and G | 3 | |
 | 4b | Small window | 3 | |
-| 5 | Signed release, then real pairing with a-space | all | Founder publishes |
+| 5 | Signed release, then real pairing with the app | all | Founder publishes |
 
-2a, 2b, 2c, 2d and 2f run in parallel; 2e starts once `channel.ts` passes its vectors. 4a and 4b run in parallel. Step 2b alone unblocks a-space.
+2a, 2b, 2c, 2d and 2f run in parallel; 2e starts once `channel.ts` passes its vectors. 4a and 4b run in parallel. Step 2b alone unblocks the app.
 
 **P5, before the signature:**
 - One full handshake and channel between the shipped Node and CryptoKit, both ways, with the bytes saved as the first vectors.
 - A second `kernel.cert` in one run.
-- The time of check A on the real a-space bundle.
+- The time of check A on the real the app bundle.
 
 ### File plan
 
@@ -475,9 +475,9 @@ Every step leaves the suite green. Nothing reaches the person until step 3.
 - Is revoked with a request in flight: no data after the revoke.
 - A fake Gnomon sends a plain `not-paired`: the client keeps its id.
 
-## 6. What a-space needs first
+## 6. What the app needs first
 
-`@a-company/gnomon-app` 1.0.0, from step 2b. It has its own version and no dependencies. The founder publishes it; until then a-space can use a packed file.
+`@a-company/gnomon-app` 1.0.0, from step 2b. It has its own version and no dependencies. The founder publishes it; until then the app can use a packed file.
 
 **Types alone are no longer enough.** The package ships the whole client side of the handshake and channel, working. The app supplies only two things: a function that signs with its keychain key, and the socket.
 
@@ -493,7 +493,7 @@ Every step leaves the suite green. Nothing reaches the person until step 3.
 
 An app in another language writes its own channel and must pass the vectors.
 
-**What a-space must do**
+**What the app must do**
 - Use the package's channel code rather than its own, if its language allows.
 - Connect from its main signed process, and keep plugins out of that process.
 - Turn off switches that let it run other code, such as Electron's run-as-node and inspect.
@@ -503,13 +503,13 @@ An app in another language writes its own channel and must pass the vectors.
 - Treat titles, labels and branches as plain text: never markup, never input to a model.
 - Ignore the development socket path in release builds.
 - Tolerate unknown `agent` values and extra fields.
-- **Use Apple's App Sandbox,** with an exception for this one path. Without it, a taken-over a-space can read files directly. Unconfirmed: that the exception allows this connection. a-space should test it early.
+- **Use Apple's App Sandbox,** with an exception for this one path. Without it, a taken-over app can read files directly. Unconfirmed: that the exception allows this connection. The app should test it early.
 
-a-space can build everything against fixtures. Real pairing needs step 5, or a development Gnomon with a development helper.
+The app can build everything against fixtures. Real pairing needs step 5, or a development Gnomon with a development helper.
 
 ## 7. Questions for the founder
 
-1. **Send names by default?** They make a-space useful but can reveal client work. The connect screen says so and offers off. **Default: on.**
+1. **Send names by default?** They make the app useful but can reveal client work. The connect screen says so and offers off. **Default: on.**
 2. **Should new repos appear in connected apps by themselves?** The alternative is a press for each new repo. **Default: yes.**
 
 Signing step 1 also approves the contract move, the fixed list in section 3 and the retired names in section 1.5.
@@ -535,10 +535,10 @@ Signing step 1 also approves the contract move, the fixed list in section 3 and 
 **Risks**
 - **The channel is our own combination of standard parts.** Aegis re-checks section 2 before the freeze, and two independent implementations must agree.
 - **P5 fails.** A second certificate may need a helper change, which 1.13.0 can carry.
-- **a-space is taken over.** The attacker sees names and states, and can open the small window. It cannot approve.
+- **The app is taken over.** The attacker sees names and states, and can open the small window. It cannot approve.
 - **Settings are not root-signed.** On a home without a seal, a program running as the person could forge one and widen access within the grant, including the warned settings.
 - **Wide reach.** Direct and total dependents: `#gnomon-contracts` 130/204, `#supervisor` 37/174, `#identity` 35/195, `#approval-broker` 35/157, `#socket` 30/180. Step 1 needs the full suite.
-- **The protocol freezes before a-space has used it.** Building a-space's fixture view before the release would catch mistakes cheaply.
+- **The protocol freezes before the app has used it.** Building the app's fixture view before the release would catch mistakes cheaply.
 
 # Changes from Aegis's re-check (these win over the text above)
 
@@ -568,7 +568,7 @@ Source: `aegis-app-key-recheck-2026-12-25.md`. Verdict: sign once these are in; 
 **P1, peer identity: works, with one trap.** 24 connections through Node 26.0.0 and a small C check reading `LOCAL_PEERTOKEN` on fd 3.
 - In all 18 swap attempts (exec, exec then write, fork then write) check B alone reported the genuine program, so one check at the end is fooled. A and B differed every time, in process id or process version. The 6 honest connections matched.
 - Trap: after a `net.Socket` is passed in `stdio`, Node stops reading it in the parent. `socket.resume()` after the spawn restores it (12 of 12). Passing the descriptor number also works but uses a private field.
-- Starting the check took 2 to 6 ms and the second check under 1 ms. **Not measured:** the code signature check itself, on a real a-space bundle, and the shipped Node version.
+- Starting the check took 2 to 6 ms and the second check under 1 ms. **Not measured:** the code signature check itself, on a real app bundle, and the shipped Node version.
 
 **P3, sessions and sockets: yes, by design.** Sessions reach `gnomon.sock` for the kernel's own tools (`session-sandbox.test.ts:161`; guarded sessions by `session-sbpl.ts:210-214`), and sign-in protects it. `app.sock` needs its own deny in the un-guarded profile.
 
@@ -579,7 +579,7 @@ Source: `aegis-app-key-recheck-2026-12-25.md`. Verdict: sign once these are in; 
 **P5, the encrypted channel: works between Node and CryptoKit.** Node v24.22.1 from the installed Gnomon.app against a Swift app side using only CryptoKit, following sections 2.2 and 2.3 (code: `app-channel-probe/`).
 - 300 of 300 connections with fresh keys, half `pair` and half `auth`: commitment, both signatures, pairing code and frames both ways all agreed. A bad server signature, a changed bit and a wrong counter were refused.
 - A handshake after start took 7 ms (33 ms the first time), both sides together. Encrypting a made-up 256-session view (58 KB) took 0.4 ms.
-- A strict `codesign` check took 0.2 to 0.7 s on Gnomon.app (308 MB) and 0.01 to 0.02 s on a-space's current small app. **So check A may miss the 300 ms target if a-space ships a large bundle.** The helper checks running code through another call, which was not timed.
+- A strict `codesign` check took 0.2 to 0.7 s on Gnomon.app (308 MB) and 0.01 to 0.02 s on the app's current small app. **So check A may miss the 300 ms target if the app ships a large bundle.** The helper checks running code through another call, which was not timed.
 - **Certificate renewal, by reading only:** the helper issues `kernel.cert` with no presence, for one kernel key per helper process, at most 4 per boot-hour (`KernelCert.swift:14-15`, `Server.swift:375-378`). Its own header plans for renewal within a run. No second certificate was requested on a live Gnomon.
 
 **P5, edge cases** (`app-channel-probe/edge.*`). Shared secrets starting with a zero byte: 5 of 5 agree. A point off the curve: both refuse. Non-canonical base64: Node accepted all four bad forms and Swift accepted one, so R5's decode, encode and compare rule is needed; it refused all four.

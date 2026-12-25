@@ -1,6 +1,6 @@
 id: TD-2026-12-25-833
 timestamp: '2026-12-25T08:32:03.721Z'
-title: Build the app key for a-space on feat/sharing
+title: Build the app key on feat/sharing
 decision: >-
   Build the app link as designed in .paradigm/research/gnomon-sharing/app-key-design-2026-12-25.md, its section "Changes
   from Aegis's re-check" winning. Defaults: names (project, title, branch) on; new repos shown; cards in a window an app
@@ -31,5 +31,5 @@ symbols_affected:
 status: active
 tags:
   - app-link
-  - a-space
+  - app-key
   - contracts
