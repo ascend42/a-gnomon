@@ -8,3 +8,4 @@ export * from '../../gnomon/src/kernel/apps/protocol.js';
 export * from './schemas.js';
 export * from './validate.js';
 export * from './generated/messages.js';
+export * from './client.js';

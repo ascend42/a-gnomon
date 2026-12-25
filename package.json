@@ -26,7 +26,7 @@
     "format:check": "prettier --check .",
     "test": "npm run test:gnomon",
     "test:gnomon": "npm run build:gnomon && npm run paradigm:fetch && npm run test:gnomon:ci",
-    "test:gnomon:ci": "npm run test --workspace=@a-company/gnomon-contracts && npm run test --workspace=@a-company/gnomon-mod-sdk && npm run test --workspace=@a-company/gnomon-local && npm run test --workspace=@a-company/gnomon-gui && npm run test --workspace=@a-company/gnomon && npm run test:gnomon-app",
+    "test:gnomon:ci": "npm run build:gnomon-app && npm run test --workspace=@a-company/gnomon-contracts && npm run test --workspace=@a-company/gnomon-mod-sdk && npm run test --workspace=@a-company/gnomon-local && npm run test --workspace=@a-company/gnomon-gui && npm run test --workspace=@a-company/gnomon && npm run test:gnomon-app",
     "test:browser": "node scripts/test-browser.mjs",
     "test:perf": "npm run test:perf --workspace=@a-company/gnomon",
     "test:gnomon-app": "npm run build:gnomon-app && npm run test --workspace=@a-company/gnomon-app && npm run test:swift --workspace=@a-company/gnomon-app"

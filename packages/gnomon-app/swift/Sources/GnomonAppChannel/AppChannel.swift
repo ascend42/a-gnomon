@@ -170,8 +170,10 @@ func readCertificate(_ shape: [String: Any], nowMs: Int64?) throws -> Certificat
 
 /* ── the encrypted frames (section 2.3) ───────────────────────────────────────────────────────────────────────── */
 
-/// One encrypted channel. Counters start at 0 in each direction and advance only on success. Any failure closes it.
-public final class AppFrames {
+/// One encrypted channel: the same object as the TypeScript AppChannel. Counters start at 0 in each direction and advance
+/// only on success. Any failure closes it. `seal` returns its line with the trailing newline, as the TypeScript side does;
+/// `open` takes a line without one.
+public final class AppFrames: CustomStringConvertible, CustomReflectable {
     private let sendKey: SymmetricKey
     private let receiveKey: SymmetricKey
     private let sendMax: Int
@@ -209,6 +211,7 @@ public final class AppFrames {
         return try AES.GCM.Nonce(data: bytes)
     }
 
+    /// Seals one frame's text. Returns the line with its trailing newline (the TypeScript channel does the same).
     public func seal(_ text: String) throws -> String {
         try assertOpen()
         if sendCount >= AppLimits.maxFrames || sentBytes >= AppLimits.maxBytes { throw failAndClose("exhausted") }
@@ -218,7 +221,7 @@ public final class AppFrames {
         if line.utf8.count > sendMax { throw failAndClose("too-long") }
         sendCount += 1
         sentBytes += sealed.count
-        return line
+        return line + "\n"
     }
 
     public func open(_ line: String) throws -> String {
@@ -294,11 +297,12 @@ public struct AppAccepted {
     public let subject: String
     public let appPublicKey: String
     public let pairingCode: String
-    public let frames: AppFrames
+    /// The channel, which seals and opens nothing until confirmCheckB(). The TypeScript name is `channel` too.
+    public let channel: AppFrames
 }
 
 /// Gnomon's side of one connection: answer(hello) for step 2, then accept(step, keyFor) for step 3.
-public final class AppServer {
+public final class AppServer: CustomStringConvertible, CustomReflectable {
     private let identity: AppServerIdentity
     private var agreement: P256.KeyAgreement.PrivateKey?
     private let keyId: String
@@ -386,14 +390,14 @@ public final class AppServer {
         let keys = deriveKeys(shared, a)
         let frames = AppFrames(sendKey: keys.gnomonToApp.withUnsafeBytes { Data($0) }, receiveKey: keys.appToGnomon.withUnsafeBytes { Data($0) }, sendMax: AppLimits.toApp, receiveMax: AppLimits.toGnomon, awaitingCheckB: true)
         state = 3
-        return AppAccepted(mode: mode, subject: subject, appPublicKey: appPublicKey, pairingCode: keys.code, frames: frames)
+        return AppAccepted(mode: mode, subject: subject, appPublicKey: appPublicKey, pairingCode: keys.code, channel: frames)
     }
 }
 
 /* ── the app's side ───────────────────────────────────────────────────────────────────────────────────────────── */
 
 /// An app's side of one connection: hello(), then respond(result) for step 2, which checks Gnomon and returns step 3.
-public final class AppClient {
+public final class AppClient: CustomStringConvertible, CustomReflectable {
     public let mode: String
     private let appId: String?
     private let publicKey: String?
@@ -407,7 +411,8 @@ public final class AppClient {
     private var state = 0
     private var helloCommit = ""
     public private(set) var pairingCode: String?
-    public private(set) var frames: AppFrames?
+    /// The channel once respond() has succeeded. The TypeScript name is `channel` too.
+    public private(set) var channel: AppFrames?
     /// The pin Gnomon proved. Known once respond() has succeeded; store it with the app id after the encrypted paired.
     public private(set) var pin: String?
 
@@ -477,7 +482,7 @@ public final class AppClient {
         let shared = try agreement.sharedSecretFromKeyAgreement(with: serverPoint)
         self.agreement = nil // the ECDH key is used once
         let keys = deriveKeys(shared, a)
-        frames = AppFrames(sendKey: keys.appToGnomon.withUnsafeBytes { Data($0) }, receiveKey: keys.gnomonToApp.withUnsafeBytes { Data($0) }, sendMax: AppLimits.toGnomon, receiveMax: AppLimits.toApp)
+        channel = AppFrames(sendKey: keys.appToGnomon.withUnsafeBytes { Data($0) }, receiveKey: keys.gnomonToApp.withUnsafeBytes { Data($0) }, sendMax: AppLimits.toGnomon, receiveMax: AppLimits.toApp)
         pairingCode = keys.code
         self.pin = pin
         state = 3

@@ -1,0 +1,18 @@
+{
+  "situation": "development-off-on-sign-in",
+  "description": "A sign-in from a development build while development builds are off in Gnomon: an encrypted development-off error in answer to auth, then the connection closes.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "development-off",
+        "next": "none"
+      },
+      "to": "answer"
+    }
+  ],
+  "after": "close"
+}

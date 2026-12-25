@@ -16,7 +16,9 @@
     },
     "serverEphemeral": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+      "pattern": "^[A-Za-z0-9+/]{87}=$",
+      "x-canonical-base64": true,
+      "x-base64-bytes": 65
     },
     "serverKeyId": {
       "type": "string",
@@ -35,15 +37,19 @@
           "properties": {
             "cert": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+              "x-canonical-base64": true
             },
             "sig": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+              "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+              "x-canonical-base64": true
             },
             "certKey": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+              "pattern": "^[A-Za-z0-9+/]{87}=$",
+              "x-canonical-base64": true,
+              "x-base64-bytes": 65
             }
           }
         },
@@ -64,7 +70,9 @@
     },
     "serverSig": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+      "pattern": "^[A-Za-z0-9+/]{86}==$",
+      "x-canonical-base64": true,
+      "x-base64-bytes": 64
     }
   }
 }

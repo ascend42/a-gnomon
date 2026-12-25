@@ -1,0 +1,18 @@
+{
+  "situation": "pairing-closed",
+  "description": "A pairing attempt when no pairing window is open: a plain error to hello (before step 4), then the connection closes.",
+  "handshake": "pair",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "pairing-closed",
+        "next": "pair"
+      },
+      "to": "hello"
+    }
+  ],
+  "after": "close"
+}

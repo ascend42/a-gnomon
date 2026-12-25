@@ -1,0 +1,18 @@
+{
+  "situation": "paused-on-sign-in",
+  "description": "A sign-in while the app is turned off in Gnomon: an encrypted bye paused after check B, then the connection closes.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "notify": {
+        "method": "bye",
+        "params": {
+          "why": "paused"
+        }
+      }
+    }
+  ],
+  "after": "close"
+}

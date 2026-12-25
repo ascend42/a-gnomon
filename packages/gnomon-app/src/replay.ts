@@ -3,7 +3,7 @@
  * keys (an Ed25519 kernel key, a P-256 certificate key and a 24-hour certificate), so nothing it sends is signed by a
  * real Gnomon. It listens on the socket path you give it and never touches ~/.gnomon.
  *
- *   gnomon-app-replay --socket <path> --fixture <file.json>
+ *   gnomon-app-replay --socket <path> --fixture <file.json> [--seed <text>]
  *
  * Every line it writes is encoded by the protocol's own encoders (#app-protocol), so a fixture that the encoders refuse
  * is refused here too. Exit status 1 for a usage or fixture problem; otherwise it runs until SIGINT or SIGTERM.
@@ -13,7 +13,9 @@ import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { createECDH, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as nodeSign, type KeyObject } from 'node:crypto';
+import { appCertPin, appKernelPin, appServerKeyId } from '@a-company/gnomon-contracts';
 import {
   AppChannel,
   AppChannelError,
@@ -35,7 +37,7 @@ import {
 export type ReplayFrame =
   | { readonly reply: { readonly method: Exclude<AppRequestMethod, 'hello'>; readonly result: Record<string, unknown> } }
   | { readonly notify: { readonly method: AppNotificationMethod; readonly params: Record<string, unknown> } }
-  | { readonly error: AppErrorData; readonly to: 'hello' | 'step' | 'next' };
+  | { readonly error: AppErrorData; readonly to: 'hello' | 'step' | 'answer' | 'next' };
 
 export interface ReplayFixture {
   readonly situation: string;
@@ -142,12 +144,24 @@ export function checkSocketPath(socket: string): string | undefined {
   return undefined;
 }
 
-/** Checks each fixture step by encoding it: the protocol's encoders are the judge. Returns the fixture or the problems. */
+/**
+ * The pin an app stores for this identity: cert:sha256: of the certificate key, or kernel: without one. The replay prints
+ * it when it listens, so an app that pins it can sign in to the replay.
+ */
+export function replayPin(identity: AppServerIdentity): string {
+  return 'cert' in identity.server ? appCertPin(Buffer.from(identity.server.certKey, 'base64')) : appKernelPin(appServerKeyId(identity.publicKey));
+}
+
+/**
+ * Checks each fixture step by encoding it: the protocol's encoders are the judge. Returns the fixture or the problems.
+ * A plain error that answers hello or step 3 (`to`) is the first frame only: before step 4 nothing else can come.
+ */
 export function loadFixture(file: string): ReplayFixture | string {
   const fixture = JSON.parse(readFileSync(file, 'utf8')) as ReplayFixture;
   if (fixture.handshake !== 'auth' && fixture.handshake !== 'pair') return 'fixture.handshake is auth or pair';
   const problems: string[] = [];
   fixture.frames.forEach((f, i) => {
+    if ('error' in f && (f.to === 'hello' || f.to === 'step' || f.to === 'answer') && i !== 0) problems.push(`frames[${i}]: a ${f.to} error is the first frame only`);
     try {
       if ('reply' in f) encodeResult(1, f.reply.method, f.reply.result);
       else if ('notify' in f) encodeNotification(f.notify.method, f.notify.params);
@@ -182,12 +196,14 @@ function play(conn: Socket, fixture: ReplayFixture, identity: AppServerIdentity)
     const server = new AppServer({ identity });
     const first = fixture.frames[0];
     const helloRequest = parseRequest(await nextLine());
-    if (helloRequest.method !== 'hello') return refuse(helloRequest.id, { code: 'BAD_REQUEST', reason: 'bad-params', next: 'none' });
+    if (helloRequest.method !== 'hello') return refuse(helloRequest.id, { code: 'BAD_REQUEST', reason: 'refused', next: 'none' });
     if (first && 'error' in first && first.to === 'hello') return refuse(helloRequest.id, first.error);
     write(encodeResult(helloRequest.id, 'hello', server.answer(helloRequest.params) as unknown as Record<string, unknown>));
 
     const stepRequest = parseRequest(await nextLine());
-    if (stepRequest.method !== 'auth' && stepRequest.method !== 'pair') return refuse(stepRequest.id, { code: 'BAD_REQUEST', reason: 'bad-params', next: 'none' });
+    if (stepRequest.method !== 'auth' && stepRequest.method !== 'pair') return refuse(stepRequest.id, { code: 'BAD_REQUEST', reason: 'refused', next: 'none' });
+    // a plain error in answer to step 3 (an app Gnomon does not know, say): plain, and the connection ends
+    if (first && 'error' in first && first.to === 'step') return refuse(stepRequest.id, first.error);
     const accepted = server.accept(stepRequest.params as never, (id) => (id === fixture.appId ? fixture.appPublicKey : undefined));
     const channel: AppChannel = accepted.channel;
     channel.confirmCheckB(); // the replay stands in for check B: it has nothing to check, and says so
@@ -202,7 +218,7 @@ function play(conn: Socket, fixture: ReplayFixture, identity: AppServerIdentity)
 
     let stepAnswered = false;
     for (const frame of fixture.frames) {
-      if ('error' in frame && frame.to === 'hello') continue;
+      if ('error' in frame && (frame.to === 'hello' || frame.to === 'step')) continue;
       if ('reply' in frame) {
         if (frame.reply.method === 'auth' || frame.reply.method === 'pair') {
           if (stepAnswered) continue;
@@ -214,7 +230,8 @@ function play(conn: Socket, fixture: ReplayFixture, identity: AppServerIdentity)
         }
       } else if ('notify' in frame) {
         sendSealed(encodeNotification(frame.notify.method, frame.notify.params));
-      } else if (frame.to === 'step') {
+      } else if (frame.to === 'answer') {
+        // an encrypted error in answer to step 3 (after check B): identity-changed, development-off
         sendSealed(encodeError(stepRequest.id, frame.error));
       } else {
         const request = parseRequest(channel.open(await nextLine()));
@@ -237,7 +254,8 @@ function serve(socket: string, fixture: ReplayFixture, identity: AppServerIdenti
   });
   server.listen(socket, () => {
     chmodSync(socket, 0o600);
-    process.stdout.write(`listening on ${socket} for ${fixture.situation}\n`);
+    // the pin an app stores, and the app it expects: a developer copies these to the app under test (README, "The replay")
+    process.stdout.write(`listening on ${socket} for ${fixture.situation}\npin ${replayPin(identity)}\napp ${fixture.appId ?? '(none)'}\n`);
   });
 }
 
@@ -267,9 +285,20 @@ export function main(argv: string[]): number {
   return 0;
 }
 
-// Run when executed as the command (not when imported by tests).
-const invokedDirectly = process.argv[1] !== undefined && /replay\.(js|ts)$/.test(process.argv[1]);
-if (invokedDirectly) {
+/**
+ * Run when executed as the command, not when imported by tests. npm links the bin to dist/replay.js, so argv[1] is the
+ * link's path, not this file's: both are resolved to their real paths before they are compared (M2).
+ */
+function runAsCommand(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (runAsCommand()) {
   const code = main(process.argv.slice(2));
   if (code !== 0) process.exit(code);
 }

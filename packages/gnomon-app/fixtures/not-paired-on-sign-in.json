@@ -1,0 +1,16 @@
+{
+  "situation": "not-paired-on-sign-in",
+  "description": "A sign-in with a key Gnomon knows but no live grant: an encrypted not-paired after check B, then the connection closes. The app keeps its key and id.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "notify": {
+        "method": "not-paired",
+        "params": {}
+      }
+    }
+  ],
+  "after": "close"
+}

@@ -111,8 +111,8 @@ final class AppChannelTests: XCTestCase {
             let counter = frame["counter"] as! Int
             let sender = AppFrames(sendKey: key, receiveKey: Data(count: 32), sendMax: 1 << 20, receiveMax: 1 << 20)
             for _ in 0 ..< counter { _ = try sender.seal("skip") }
-            let line = (frame["line"] as! String).dropLast() // the vectors store each line with its newline
-            XCTAssertEqual(try sender.seal(frame["plain"] as! String), String(line))
+            // the vectors store each line with its newline, and seal returns the same line with its newline
+            XCTAssertEqual(try sender.seal(frame["plain"] as! String), frame["line"] as! String)
         }
     }
 
@@ -175,11 +175,11 @@ final class AppChannelTests: XCTestCase {
             let step = try app.respond(gnomon.answer(try app.hello()))
             let accepted = try gnomon.accept(step, keyFor: { $0 == self.appId ? self.appPublicKey : nil })
             XCTAssertEqual(app.pairingCode, accepted.pairingCode)
-            try accepted.frames.confirmCheckB()
-            let toApp = try accepted.frames.seal("{\"state\":\"waiting\"}")
-            XCTAssertEqual(try app.frames!.open(toApp), "{\"state\":\"waiting\"}")
-            let toGnomon = try app.frames!.seal("{\"show\":\"s_x\"}")
-            XCTAssertEqual(try accepted.frames.open(toGnomon), "{\"show\":\"s_x\"}")
+            try accepted.channel.confirmCheckB()
+            let toApp = try accepted.channel.seal("{\"state\":\"waiting\"}")
+            XCTAssertEqual(try app.channel!.open(String(toApp.dropLast())), "{\"state\":\"waiting\"}")
+            let toGnomon = try app.channel!.seal("{\"show\":\"s_x\"}")
+            XCTAssertEqual(try accepted.channel.open(String(toGnomon.dropLast())), "{\"show\":\"s_x\"}")
         }
     }
 
@@ -187,9 +187,36 @@ final class AppChannelTests: XCTestCase {
         let key = Data(repeating: 7, count: 32)
         let frames = AppFrames(sendKey: key, receiveKey: key, sendMax: 1 << 20, receiveMax: 1 << 20)
         let line = try AppFrames(sendKey: key, receiveKey: key, sendMax: 1 << 20, receiveMax: 1 << 20).seal("hi")
-        XCTAssertEqual(reason { _ = try frames.open(String(line.dropLast())) }, "bad-frame")
+        // drop the newline and the last base64 character: a damaged frame, refused and the channel closed
+        XCTAssertEqual(reason { _ = try frames.open(String(line.dropLast(2))) }, "bad-frame")
         XCTAssertTrue(frames.closed)
         XCTAssertEqual(reason { _ = try frames.seal("x") }, "closed")
+    }
+
+    // S10: the same newline and the same property name as the TypeScript channel
+
+    func testSealEndsWithExactlyOneNewlineAsTheTypeScriptChannelDoes() throws {
+        let key = Data(repeating: 7, count: 32)
+        let line = try AppFrames(sendKey: key, receiveKey: key, sendMax: 1 << 20, receiveMax: 1 << 20).seal("hi")
+        XCTAssertTrue(line.hasSuffix("\n"))
+        XCTAssertFalse(line.dropLast().contains("\n"))
+    }
+
+    func testTheChannelIsNamedChannelAsInTypeScript() throws {
+        let app = try client("auth")
+        XCTAssertNil(app.channel)
+        _ = try app.hello()
+        let gnomon = try server("auth")
+        _ = try app.respond(gnomon.answer(block("auth")["hello"] as! [String: Any]))
+        XCTAssertNotNil(app.channel)
+    }
+
+    func testTheClassesDescribeThemselvesThroughTheStandardProtocols() throws {
+        let key = Data(repeating: 7, count: 32)
+        let frames: Any = AppFrames(sendKey: key, receiveKey: key, sendMax: 1 << 20, receiveMax: 1 << 20)
+        XCTAssertTrue(frames is CustomStringConvertible)
+        XCTAssertTrue(frames is CustomReflectable)
+        XCTAssertFalse(String(describing: frames).contains(key.base64EncodedString()))
     }
 
     func testAClientIsOneConnectionAndAGnomonChannelWaitsForCheckB() throws {
@@ -201,9 +228,9 @@ final class AppChannelTests: XCTestCase {
         XCTAssertEqual(reason { _ = try app.respond(block("auth")["result"] as! [String: Any]) }, "wrong-state")
         let step = try block("auth")["step"] as! [String: Any]
         let accepted = try gnomon.accept(step, keyFor: { $0 == self.appId ? self.appPublicKey : nil })
-        XCTAssertEqual(reason { _ = try accepted.frames.seal("x") }, "wrong-state")
-        try accepted.frames.confirmCheckB()
-        XCTAssertNotNil(try? accepted.frames.seal("x"))
+        XCTAssertEqual(reason { _ = try accepted.channel.seal("x") }, "wrong-state")
+        try accepted.channel.confirmCheckB()
+        XCTAssertNotNil(try? accepted.channel.seal("x"))
     }
 
     func testThePinIsKnownOnlyAfterRespond() throws {

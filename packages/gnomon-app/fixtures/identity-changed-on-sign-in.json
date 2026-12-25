@@ -1,0 +1,18 @@
+{
+  "situation": "identity-changed-on-sign-in",
+  "description": "A sign-in from a program that is not the paired one: an encrypted identity-changed error in answer to auth, then the connection closes.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "error": {
+        "code": "FORBIDDEN",
+        "reason": "identity-changed",
+        "next": "pair"
+      },
+      "to": "answer"
+    }
+  ],
+  "after": "close"
+}

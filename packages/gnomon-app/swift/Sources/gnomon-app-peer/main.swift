@@ -55,9 +55,9 @@ do {
         let step = try client.respond(resultLine["result"] as? [String: Any] ?? [:])
         emit(AppEnvelope.request(id: 2, method: mode, params: step))
         emit(["code": client.pairingCode ?? ""])
-        let opened = try AppEnvelope.parse(try client.frames!.open(readLineText()))
+        let opened = try AppEnvelope.parse(try client.channel!.open(readLineText()))
         emit(["opened": try AppEnvelope.line(opened)])
-        emit(["sealed": try client.frames!.seal(try AppEnvelope.line(AppEnvelope.request(id: 3, method: "show", params: ["alias": "s_01hzzzzzzzzzzzzzzzzzzzzzzz"])))])
+        emit(["sealed": String(try client.channel!.seal(try AppEnvelope.line(AppEnvelope.request(id: 3, method: "show", params: ["alias": "s_01hzzzzzzzzzzzzzzzzzzzzzzz"]))).dropLast())])
     } else {
         let kernelKey = try Curve25519.Signing.PrivateKey(rawRepresentation: dataFromHex(inputs["kernelEd25519Seed"] as! String))
         let serverBlock = (vectors[mode] as! [String: Any])["result"] as! [String: Any]
@@ -73,10 +73,10 @@ do {
         let step = try AppEnvelope.parse(readLineText())
         let accepted = try server.accept(step["params"] as? [String: Any] ?? [:], keyFor: { $0 == appId ? appPublicKey : nil })
         emit(["code": accepted.pairingCode])
-        try accepted.frames.confirmCheckB()
+        try accepted.channel.confirmCheckB()
         let answerFrame = AppEnvelope.result(id: step["id"] as? Int ?? 0, result: ["state": "waiting"])
-        emit(["frame": try accepted.frames.seal(try AppEnvelope.line(answerFrame))])
-        let opened = try AppEnvelope.parse(try accepted.frames.open(readLineText()))
+        emit(["frame": String(try accepted.channel.seal(try AppEnvelope.line(answerFrame)).dropLast())])
+        let opened = try AppEnvelope.parse(try accepted.channel.open(readLineText()))
         emit(["opened": try AppEnvelope.line(opened)])
     }
 } catch {

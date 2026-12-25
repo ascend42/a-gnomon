@@ -1,6 +1,6 @@
 {
   "situation": "missed-change",
-  "description": "A change arrives against a base the app does not hold: the app asks again, and Gnomon answers with a reset and a snapshot.",
+  "description": "A change arrives against a base the app does not hold: the app asks for the view again, and Gnomon answers with a snapshot at the new rev.",
   "handshake": "auth",
   "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
   "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
@@ -75,12 +75,6 @@
           ],
           "gone": []
         }
-      }
-    },
-    {
-      "notify": {
-        "method": "view.reset",
-        "params": {}
       }
     },
     {

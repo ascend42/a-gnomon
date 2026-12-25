@@ -379,6 +379,8 @@ export function parseRequest(line: string): AppRequest {
 export function parseFromGnomon(line: string): AppFromGnomon {
   const o = parseLine(line, APP_LINE_LIMITS.toApp);
   checkEnvelopeTag(o, 'bad-envelope');
+  // exactly one of the three, a null included: a line that is two things at once is neither (vectors/envelope-shapes.json)
+  if (['result', 'error', 'method'].filter((k) => Object.hasOwn(o, k)).length !== 1) bad('bad-envelope');
   if ('method' in o) {
     const method = oneOf(o.method, APP_NOTIFICATION_METHODS, 'unknown-method');
     const params = plain(o.params, 'bad-notification');

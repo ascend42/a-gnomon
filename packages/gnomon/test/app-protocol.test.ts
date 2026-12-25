@@ -2,6 +2,7 @@
  * #app-protocol (design 2.1, 2.2): the JSON-RPC 2.0 lines of gnomon-app:v1. The kernel's reading of an app is strict
  * (closed keys, known methods, value rules, the 16 KiB limit); the app's reading of Gnomon is tolerant of extra fields.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   AppProtocolError,
@@ -110,6 +111,12 @@ describe('#app-protocol: Gnomon writes, the app reads (tolerant of extra fields)
   it('a notification without its required keys is refused, and an unknown method too', () => {
     expect(refusal(() => parseFromGnomon(JSON.stringify({ jsonrpc: '2.0', rpc: 'gnomon-app:v1', method: 'paired', params: {} })))).toBe('bad-notification');
     expect(refusal(() => parseFromGnomon(JSON.stringify({ jsonrpc: '2.0', rpc: 'gnomon-app:v1', method: 'hello-again', params: {} })))).toBe('unknown-method');
+  });
+
+  it('the app reader keeps the shared envelope rule: exactly one of result, error and method (the kit and Swift read the same cases)', () => {
+    const { cases } = JSON.parse(readFileSync(new URL('../../gnomon-app/vectors/envelope-shapes.json', import.meta.url), 'utf8')) as { cases: Array<{ name: string; ok: boolean; line: string }> };
+    expect(cases.length).toBeGreaterThan(10);
+    for (const c of cases) expect(refusal(() => parseFromGnomon(c.line)) === 'accepted', c.name).toBe(c.ok);
   });
 
   it('Gnomon refuses to write an unclosed result or a bad notification', () => {

@@ -1,6 +1,6 @@
 {
   "situation": "show-and-refusals",
-  "description": "A show answered as shown, then each refusal the contract names.",
+  "description": "A paired app with one session in view: the show is answered as shown, then each refusal the contract names, in turn.",
   "handshake": "auth",
   "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
   "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
@@ -30,6 +30,30 @@
     },
     {
       "reply": {
+        "method": "view",
+        "result": {
+          "rev": 1,
+          "at": "2026-12-25T10:00:00.000Z",
+          "truncated": false,
+          "sessions": [
+            {
+              "alias": "s_00000000000000000000000001",
+              "project": {
+                "alias": "p_00000000000000000000000001",
+                "label": "project 1"
+              },
+              "agent": "claude",
+              "state": "idle",
+              "changedAt": "2026-12-25T10:00:00.000Z",
+              "title": "session 1",
+              "branch": "feat/example"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "reply": {
         "method": "show",
         "result": {
           "shown": true
@@ -54,9 +78,9 @@
     },
     {
       "error": {
-        "code": "FORBIDDEN",
+        "code": "UNAVAILABLE",
         "reason": "in-use",
-        "next": "none"
+        "next": "retry"
       },
       "to": "next"
     },
@@ -71,9 +95,9 @@
     },
     {
       "error": {
-        "code": "FORBIDDEN",
+        "code": "UNAVAILABLE",
         "reason": "password-open",
-        "next": "none"
+        "next": "retry"
       },
       "to": "next"
     },

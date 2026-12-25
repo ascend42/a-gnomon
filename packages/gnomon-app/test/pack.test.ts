@@ -82,7 +82,9 @@ describe('the packed package', () => {
       // 4. the replay from the installed copy, on a socket in a fresh folder
       const socketDir = mkdtempSync(path.join(tmpdir(), 'gapp-sock-'));
       const socket = path.join(socketDir, 'app.sock');
-      const child = spawn(process.execPath, [path.join(installed, 'dist', 'replay.js'), '--socket', socket, '--fixture', path.join(installed, 'fixtures', 'pairing.json')]);
+      // through the bin link npm made (M2): that is how a developer runs it, and its argv[1] is the link's path
+      const bin = path.join(consumer, 'node_modules', '.bin', 'gnomon-app-replay');
+      const child = spawn(process.execPath, [bin, '--socket', socket, '--fixture', path.join(installed, 'fixtures', 'pairing.json')]);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           child.kill();

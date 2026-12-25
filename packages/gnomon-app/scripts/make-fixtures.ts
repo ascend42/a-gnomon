@@ -42,7 +42,7 @@ function session(n: number, names = true, state = 'idle'): Session {
 const authed = (names: string[] = ['branch', 'project', 'title'], scopes: string[] = ['show', 'view']): ReplayFrame => ({
   reply: { method: 'auth', result: { appId: APP_ID, scopes, names, limits: { batchMs: 250, showPerMinute: 6, maxSessions: 256 }, gnomonVersion: '8.3.0' } },
 });
-const snapshot = (sessions: Session[], rev = 1): ReplayFrame => ({ reply: { method: 'view', result: { rev, at: WHEN, truncated: false, sessions } } });
+const snapshot = (sessions: Session[], rev = 1, truncated = false): ReplayFrame => ({ reply: { method: 'view', result: { rev, at: WHEN, truncated, sessions } } });
 const changed = (base: number, rev: number, set: Session[], gone: string[] = []): ReplayFrame => ({
   notify: { method: 'view.changed', params: { base, rev, truncated: false, set, gone } },
 });
@@ -79,14 +79,16 @@ const situations = [
     'Names turned off: sessions carry no title, branch or label. Missing, not blank.',
     [authed([], ['view']), snapshot([session(1, false), session(2, false, 'ended')])],
   ),
-  fixture('show-and-refusals', 'A show answered as shown, then each refusal the contract names.', [
+  // the kernel's codes for the show refusals (connection.ts:179-186): in-use and password-open are retryable
+  fixture('show-and-refusals', 'A paired app with one session in view: the show is answered as shown, then each refusal the contract names, in turn.', [
     authed(),
+    snapshot([session(1)]),
     { reply: { method: 'show', result: { shown: true } } },
     { error: { code: 'NOT_FOUND', reason: 'not-found', next: 'none' }, to: 'next' },
     { error: { code: 'FORBIDDEN', reason: 'not-allowed', next: 'none' }, to: 'next' },
-    { error: { code: 'FORBIDDEN', reason: 'in-use', next: 'none' }, to: 'next' },
+    { error: { code: 'UNAVAILABLE', reason: 'in-use', next: 'retry' }, to: 'next' },
     { error: { code: 'RATE_LIMITED', reason: 'rate-limited', next: 'retry', retryAfterMs: 4000 }, to: 'next' },
-    { error: { code: 'FORBIDDEN', reason: 'password-open', next: 'none' }, to: 'next' },
+    { error: { code: 'UNAVAILABLE', reason: 'password-open', next: 'retry' }, to: 'next' },
     { error: { code: 'UNAVAILABLE', reason: 'no-window', next: 'retry' }, to: 'next' },
   ]),
   fixture('stop', 'Gnomon stops: bye with stopping, then the connection closes.', [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'stopping' } } }], 'close'),
@@ -103,17 +105,67 @@ const situations = [
   ),
   fixture('restart', 'Gnomon restarts: bye with restarting.', [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'restarting' } } }], 'close'),
   fixture('crash', 'Gnomon crashes or a relay cuts in: the connection ends with no bye.', [authed(), snapshot([session(1)])], 'crash'),
+  // a bye ends the connection: not-paired is the answer to the next sign-in, on a new connection (connection.ts:555-557)
   fixture(
     'revoked',
-    'Disconnected in Gnomon: bye revoked, then not-paired on the next sign-in.',
-    [authed(), { notify: { method: 'bye', params: { why: 'revoked' } } }, { notify: { method: 'not-paired', params: {} } }],
+    'Disconnected in Gnomon while connected: bye revoked, then the connection closes. The next sign-in is answered not-paired (not-paired-on-sign-in).',
+    [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'revoked' } } }],
     'close',
   ),
   fixture(
     'expired',
-    'The grant expired: bye expired, then not-paired.',
-    [authed(), { notify: { method: 'bye', params: { why: 'expired' } } }, { notify: { method: 'not-paired', params: {} } }],
+    'The grant ran out while connected: bye expired, then the connection closes.',
+    [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'expired' } } }],
     'close',
+  ),
+  fixture(
+    'not-paired-on-sign-in',
+    'A sign-in with a key Gnomon knows but no live grant: an encrypted not-paired after check B, then the connection closes. The app keeps its key and id.',
+    [{ notify: { method: 'not-paired', params: {} } }],
+    'close',
+  ),
+  fixture(
+    'unknown-app-on-sign-in',
+    'A sign-in with an id Gnomon has never seen: a plain not-paired error in answer to step 3 (before step 4, so it proves nothing), then the connection closes.',
+    [{ error: { code: 'AUTH', reason: 'not-paired', next: 'pair' }, to: 'step' }],
+    'close',
+  ),
+  fixture(
+    'paused-on-sign-in',
+    'A sign-in while the app is turned off in Gnomon: an encrypted bye paused after check B, then the connection closes.',
+    [{ notify: { method: 'bye', params: { why: 'paused' } } }],
+    'close',
+  ),
+  // an encrypted refusal in answer to sign-in (connection.ts:562, 568): after check B, as the first frame
+  fixture(
+    'identity-changed-on-sign-in',
+    'A sign-in from a program that is not the paired one: an encrypted identity-changed error in answer to auth, then the connection closes.',
+    [{ error: { code: 'FORBIDDEN', reason: 'identity-changed', next: 'pair' }, to: 'answer' }],
+    'close',
+  ),
+  fixture(
+    'development-off-on-sign-in',
+    'A sign-in from a development build while development builds are off in Gnomon: an encrypted development-off error in answer to auth, then the connection closes.',
+    [{ error: { code: 'FORBIDDEN', reason: 'development-off', next: 'none' }, to: 'answer' }],
+    'close',
+  ),
+  // a view reset in the middle of a list: nothing arrives until the app asks again (connection.ts:800-805)
+  fixture(
+    'view-reset',
+    'The list is reset (view.reset): the app asks for the view again, and gets a new snapshot. Nothing arrives in between.',
+    [authed(), snapshot([session(1), session(2)]), { notify: { method: 'view.reset', params: {} } }, snapshot([session(3)], 2)],
+  ),
+  fixture(
+    'truncated-list',
+    'The list was cut at maxSessions: its snapshot says truncated, and it still is a list.',
+    [authed(), snapshot([session(1)], 1, true)],
+  ),
+  fixture(
+    'pairing-closed',
+    'A pairing attempt when no pairing window is open: a plain error to hello (before step 4), then the connection closes.',
+    [{ error: { code: 'FORBIDDEN', reason: 'pairing-closed', next: 'pair' }, to: 'hello' }],
+    'close',
+    'pair',
   ),
   fixture(
     'version-mismatch',
@@ -121,10 +173,11 @@ const situations = [
     [{ error: { code: 'UNSUPPORTED', reason: 'no-shared-protocol', next: 'update-app', protocols: ['gnomon-app:v1'] }, to: 'hello' }],
     'close',
   ),
+  // the app holds rev 1, the change is against base 7: the app asks for a view, and the snapshot answers (S7). No reset.
   fixture(
     'missed-change',
-    'A change arrives against a base the app does not hold: the app asks again, and Gnomon answers with a reset and a snapshot.',
-    [authed(), snapshot([session(1)], 1), changed(7, 8, [session(2)]), { notify: { method: 'view.reset', params: {} } }, snapshot([session(1), session(2)], 8)],
+    'A change arrives against a base the app does not hold: the app asks for the view again, and Gnomon answers with a snapshot at the new rev.',
+    [authed(), snapshot([session(1)], 1), changed(7, 8, [session(2)]), snapshot([session(1), session(2)], 8)],
   ),
 ];
 

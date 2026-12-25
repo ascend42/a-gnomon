@@ -187,7 +187,12 @@ describe('gnomon-app-replay over a real socket', () => {
     if (seed !== undefined) args.push('--seed', seed);
     const child = spawn(process.execPath, args);
     children.push(child);
-    for (let i = 0; i < 300 && !existsSync(socket); i++) await new Promise((r) => setTimeout(r, 10));
+    // its own line, never the file: the file appears at bind, a moment before the server listens
+    await new Promise<void>((resolve, reject) => {
+      let said = '';
+      child.stdout!.on('data', (b: Buffer) => { said += b.toString(); if (said.includes('listening on')) resolve(); });
+      child.once('exit', (code) => reject(new Error(`the replay ended before it listened (${code}): ${said}`)));
+    });
     if (!existsSync(socket)) throw new Error('the replay did not listen');
     return { socket };
   }
@@ -243,6 +248,9 @@ describe('gnomon-app-replay over a real socket', () => {
     conn.write(`${encodeRequest(1, 'hello', client.hello())}\n`);
     const step = client.respond((parseFromGnomon(await next()) as unknown as { result: never }).result);
     conn.write(`${encodeRequest(2, 'auth', step)}\n`);
+    parseFromGnomon(client.channel!.open(await next()));
+    // the list first: a show names a session in it (the fixture answers the view with one session)
+    conn.write(client.channel!.seal(encodeRequest(2, 'view', {})));
     parseFromGnomon(client.channel!.open(await next()));
     const alias = 's_00000000000000000000000001';
     conn.write(client.channel!.seal(encodeRequest(3, 'show', { alias })));

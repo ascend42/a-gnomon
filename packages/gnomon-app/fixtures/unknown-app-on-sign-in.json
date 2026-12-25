@@ -1,0 +1,18 @@
+{
+  "situation": "unknown-app-on-sign-in",
+  "description": "A sign-in with an id Gnomon has never seen: a plain not-paired error in answer to step 3 (before step 4, so it proves nothing), then the connection closes.",
+  "handshake": "auth",
+  "appId": "app:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+  "appPublicKey": "BFd2+J28UngDeSG2d9zOzxZYdsI1R145SpqrAhCfTXw9dBRTNTgj/Mhd19BMPbGw9cjsiMUEFMqomZP+nKrTwZU=",
+  "frames": [
+    {
+      "error": {
+        "code": "AUTH",
+        "reason": "not-paired",
+        "next": "pair"
+      },
+      "to": "step"
+    }
+  ],
+  "after": "close"
+}
