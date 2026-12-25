@@ -133,6 +133,8 @@ export class AppHost {
   readonly #keep: AppKeepRunning | null;
   /** failed listens since the last one that held: the backoff's step (no bound: the wait stays at its maximum) */
   #listenFails = 0;
+  /** the one waiting retry of a failed listen */
+  #listenRetry: NodeJS.Timeout | null = null;
   /** Aegis L3: the first requirement-failed check of each app, for the repeats */
   readonly #requirements: RequirementWatch;
 
@@ -407,14 +409,15 @@ export class AppHost {
   }
 
   /** A revoke retry: tracked so stop() cancels it, and never run once the host has stopped. */
-  #retry(fn: () => void, ms: number): void {
-    if (this.#stopped) return;
+  #retry(fn: () => void, ms: number): NodeJS.Timeout | null {
+    if (this.#stopped) return null;
     const t = setTimeout(() => {
       this.#retries.delete(t);
       if (!this.#stopped) fn();
     }, ms);
     t.unref();
     this.#retries.add(t);
+    return t;
   }
 
   /** Serialises the socket's open and close: a listen and a close never overlap, and the last state wins. */
@@ -423,12 +426,21 @@ export class AppHost {
     return this.#chain;
   }
 
-  /** A failed listen while the socket is wanted is tried again, with backoff and no try limit (review 6, Kernel 1). */
+  /** A failed listen while the socket is wanted is tried again, with backoff and no try limit (review 6, Kernel 1). One waits
+   *  at a time: a try from elsewhere (a pairing, a setting) that fails too replaces it, so chains never stack (Aegis R16). */
   #armListenRetry(): void {
+    this.#dropListenRetry();
     // the exponent is capped, so the wait is the maximum long before it could overflow
     const ms = Math.min(APP_LISTEN_RETRY_MAX_MS, (this.#o.listenRetryMs ?? APP_LISTEN_RETRY_MS) * 2 ** Math.min(this.#listenFails, 30));
     this.#listenFails += 1;
-    this.#retry(() => void this.#sync(), ms);
+    this.#listenRetry = this.#retry(() => void this.#sync(), ms);
+  }
+
+  #dropListenRetry(): void {
+    if (this.#listenRetry === null) return;
+    clearTimeout(this.#listenRetry);
+    this.#retries.delete(this.#listenRetry);
+    this.#listenRetry = null;
   }
 
   /**
@@ -449,6 +461,8 @@ export class AppHost {
     }
     const now = this.#o.now();
     this.#armTimers(now);
+    // this pass is the try, or finds none wanted: a retry still waiting has nothing left to do
+    this.#dropListenRetry();
     if (this.wanted(now)) {
       if (this.#socket !== null) {
         this.#socket.refresh();

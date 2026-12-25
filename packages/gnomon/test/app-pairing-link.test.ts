@@ -504,6 +504,21 @@ describe('#app-pairing: a pairing and its settings, end to end with the real soc
     expect(r2.host.status().available).toEqual({ available: true });
   });
 
+  it('a page that may not open a pairing is refused before anything is tried: the failed listen stays as it is (Aegis R16 P2)', async () => {
+    const h = home('app-pair-gate-first-');
+    const r1 = await track(await rig({ home: h }));
+    const p = await pairTo(r1, makeAppKey());
+    await accept(p.card);
+    p.wire.end();
+    await r1.host.stop('restarting');
+    hosts.splice(hosts.indexOf(r1), 1);
+    const r2 = await track(await rig({ home: h, log: r1.log, listenFails: 1, listenRetryMs: 60 * 60 * 1000 }, r1));
+    const refused = await r2.requests.pair({ ...WINDOW, appBound: false }, { op: 'open' }).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ refusal: { data: { reason: 'app-window' } } });
+    await expect(r2.requests.pair(WINDOW, { op: 'open', names: 'all' })).rejects.toMatchObject({ refusal: { data: { reason: 'bad-params' } } });
+    expect(r2.host.socket).toBeNull(); // a try would have worked: the cause has cleared
+  });
+
   it('the window runs out with its card open: the card is told expired, and the broker card is ended', async () => {
     const r = await track(await rig({ home: home('app-timeout-') }));
     const p = await pairTo(r, makeAppKey());

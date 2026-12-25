@@ -397,4 +397,24 @@ describe('#app-host: the rows the socket reports', () => {
     expect(r.host.socket).toBeNull();
     expect(r.host.status().available).toEqual({ available: false, why: 'not-listening' });
   });
+
+  it('one retry waits at a time: five more failed tries in between do not stack five more chains (Aegis R16 P1)', async () => {
+    let calls = 0;
+    const g = grantRow({ appId: APP, cardId: `card:${APP.slice(4)}`, until: null, names: [], createdAt: new Date(T0).toISOString() });
+    r.host = await AppHost.boot(
+      opts(r, {
+        listenRetryMs: 100,
+        listen: async () => {
+          calls++;
+          throw new Error('never');
+        },
+      }),
+      seqRows(['grant.app', grantPayload(g), undefined]),
+    );
+    for (let i = 0; i < 5; i++) await r.host.refresh();
+    expect(calls).toBe(6);
+    // the one retry left is the sixth step of the ladder (3.2 s here): stacked ones would fire at 100, 200, 400 and 800 ms
+    await new Promise((x) => setTimeout(x, 1000));
+    expect(calls).toBe(6);
+  });
 });

@@ -120,7 +120,7 @@ components:
       - The socket opens at boot only from folded rows: a revoke row or a pending revoke at boot keeps the grant out of the live set, so boot must fold before listen.
       - The grace after a revoke is measured on the host clock; a frozen clock keeps the socket open until it moves.
       - app.connected is deduplicated per app and build for one kernel run; it is not a count of connections.
-      - A failed listen while the socket is wanted is retried with no try limit: 1 s, doubling to 60 s, then every 60 s (Kernel 1). Status says not-listening meanwhile; a pairing that finds it refreshes the socket once before it is refused app-unavailable.
+      - A failed listen while the socket is wanted is retried with no try limit: 1 s, doubling to 60 s, then every 60 s (Kernel 1). One retry waits at a time; another failed try replaces it (Aegis R16). Status says not-listening meanwhile; a pairing that finds it refreshes the socket once before it is refused app-unavailable.
       - A grant whose connection is gone at the commit, and that the book does not hold (its row was refused by the fold), is ended by endUndelivered: its revoke is kept for the next start, so the grant cannot come back live then (Kernel 1 / the not-live branch of #acceptRun).
   app-pair:
     description: '#app-pair (app key design 1.1, 2.6; step 3; pair-card.ts). The app-pair card a pairing raises on the approval broker root path: accept is root class, so one password signs the decision and the exact grant row together (prepare holds the home''s root decision lock). The hashed detail is the contract''s closed set plus rootRows (the grant row without createdAt) and rootDecisions (added by the broker). Reject and the abandon of an accept that never reached its effect are the other outcomes; the host decides what each ends.'
@@ -144,7 +144,7 @@ components:
       - Two settings requests are serialised by the host: one plan and its appends finish before the next plan reads the book.
       - A settings row that cannot be written after earlier rows landed is refused ENGINE settings-write-failed with saved and partial: those rows stay in the log.
       - Closing a window needs no password and no window check: it only narrows.
-      - A pairing that finds status not-listening refreshes the socket and reads the status again; app-unavailable is refused only if the listen still fails (Kernel 1).
+      - A pairing that passed the window gate and the argument checks, and finds status not-listening, refreshes the socket and reads the status again; app-unavailable is refused only if the listen still fails (Kernel 1).
   app-server-sign:
     description: '#app-server-sign (step 3; server-identity.ts). The kernel''s signature over the app handshake: the kernel key''s appServer domain, whose line is the first line of the signed text, so the signed bytes are exactly that text. Anything that begins with another line is refused, and no other key class may sign it.'
     tests:

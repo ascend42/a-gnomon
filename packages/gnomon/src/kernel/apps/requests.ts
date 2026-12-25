@@ -75,6 +75,11 @@ export function createAppRequests(get: () => AppHost | null, now: () => number =
         return {};
       }
       if (p.op !== 'open') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'request.app.pair takes op open or close');
+      // R1: opening pairing widens what an app can do, so only Gnomon's own window may open it
+      if (!appWindowMayWiden(appWindowFacts(asker), home)) throw refusalOf('app-window', { why: 'widen-needs-gnomon-window' });
+      if (p.names !== undefined && !Array.isArray(p.names)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'names is a list');
+      if (p.show !== undefined && typeof p.show !== 'boolean') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'show is true or false');
+      if (p.until !== undefined && p.until !== null && typeof p.until !== 'string') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'until is an ISO time or null');
       let avail = h.status().available;
       // a link whose listen failed is tried now, not at its next retry (Kernel 1): the pairing is refused only if it still fails
       if (avail.available === false && avail.why === 'not-listening') {
@@ -82,11 +87,6 @@ export function createAppRequests(get: () => AppHost | null, now: () => number =
         avail = h.status().available;
       }
       if (avail.available === false) throw refusalOf('app-unavailable', { why: avail.why });
-      // R1: opening pairing widens what an app can do, so only Gnomon's own window may open it
-      if (!appWindowMayWiden(appWindowFacts(asker), home)) throw refusalOf('app-window', { why: 'widen-needs-gnomon-window' });
-      if (p.names !== undefined && !Array.isArray(p.names)) throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'names is a list');
-      if (p.show !== undefined && typeof p.show !== 'boolean') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'show is true or false');
-      if (p.until !== undefined && p.until !== null && typeof p.until !== 'string') throw new RpcRefusal('BAD_REQUEST', 'bad-params', 'until is an ISO time or null');
       const st = h.settings.effective({});
       const clock = now();
       const r = h.openPairing({
