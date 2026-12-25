@@ -33,6 +33,7 @@ function grantAt(seq: number, appId: string, cardId: string, o: Partial<Paramete
 const APP_A = mintId('app');
 const APP_B = mintId('app');
 const APP_C = mintId('app');
+
 const CARD_A = mintId('card');
 const CARD_B = mintId('card');
 const CARD_C = mintId('card');
@@ -324,3 +325,113 @@ describe('narrowing list', () => {
 });
 
 void KEY_K;
+
+describe('C3: known(appId) gives the key of any validly signed grant, without granting access', () => {
+  it('a valid grant is known after it is live, revoked and expired; an unknown or junk id is not', () => {
+    const b = book();
+    b.fold(grantAt(1, APP_A, CARD_A, { until: ISO(T0 + 3600_000) }));
+    const k = b.known(APP_A);
+    expect(k).toEqual({ appId: APP_A, publicKey: expect.any(String) });
+    expect(b.live(T0)).toHaveLength(1);
+    expect(b.live(T0 + 7200_000)).toHaveLength(0);
+    expect(b.known(APP_A)).toEqual(k);
+    b.fold(row(2, 'app.revoked', { appId: APP_A, reason: 'human', by: HUMAN }));
+    expect(b.known(APP_A)).toEqual(k);
+    expect(b.known(APP_C)).toBeNull();
+    const junk = book();
+    const bad = grantRow({ appId: APP_B, cardId: CARD_B });
+    junk.fold(row(1, 'grant.app', { appId: APP_B, grant: bad, sig: rootSig(bad, 'gkey-p256:v1:' + 'b'.repeat(64)), by: HUMAN }));
+    expect(junk.known(APP_B)).toBeNull();
+  });
+
+  it('a replaced grant stays known; the returned value is not an AppGrant (no state, no scopes)', () => {
+    const b = book();
+    b.fold(grantAt(1, APP_A, CARD_A));
+    b.fold(grantAt(2, APP_B, CARD_B));
+    expect(b.known(APP_A)).not.toBeNull();
+    expect(b.live(T0).map((g) => g.appId)).toEqual([APP_B]);
+    expect(Object.keys(b.known(APP_A) as object).sort()).toEqual(['appId', 'publicKey']);
+  });
+});
+
+describe('pending revokes survive a stop: the store, honoured before anything is served', () => {
+  function memStore(initial: Array<{ appId: string; reason: 'human' | 'replaced'; by: string | null }> = []) {
+    let entries = [...initial];
+    const saves: number[] = [];
+    let failSave = false;
+    return {
+      store: {
+        load: () => ({ entries: [...entries], damaged: false }),
+        save: (next: typeof entries) => {
+          if (failSave) throw new Error('disk full');
+          entries = [...next];
+          saves.push(next.length);
+        },
+      },
+      entries: () => entries,
+      saves,
+      failSaves: (v: boolean) => {
+        failSave = v;
+      },
+    };
+  }
+
+  it('a revoke pending at the last stop stays revoked: a grant folded after the start is not live, and shows as not saved', () => {
+    const m = memStore([{ appId: APP_A, reason: 'human', by: HUMAN }]);
+    const b = new AppGrantBook({ logId: LOG, trust, root, revoke: { append: () => Promise.resolve() }, pending: m.store });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    expect(b.live(T0)).toHaveLength(0);
+    expect(b.listed(T0).find((g) => g.appId === APP_A)?.revokePending).toBe(true);
+  });
+
+  it('resumePending writes the row; the landed row clears the store', async () => {
+    const m = memStore([{ appId: APP_A, reason: 'human', by: HUMAN }]);
+    const written: string[] = [];
+    const b = new AppGrantBook({
+      logId: LOG,
+      trust,
+      root,
+      revoke: { append: async (_k, p) => void written.push((p as { appId: string }).appId), schedule: () => undefined },
+      pending: m.store,
+    });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    await b.resumePending();
+    expect(written).toEqual([APP_A]);
+    expect(m.entries()).toEqual([]);
+    expect(b.listed(T0)).toHaveLength(0);
+  });
+
+  it('a failed append saves the pending revoke at once; a failed save keeps it pending in status', async () => {
+    const m = memStore();
+    const b = new AppGrantBook({
+      logId: LOG,
+      trust,
+      root,
+      revoke: { append: () => Promise.reject(new Error('log down')), schedule: () => undefined },
+      pending: m.store,
+    });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    expect(await b.revoke(APP_A, { reason: 'human', by: HUMAN })).toEqual({ ok: true, pending: true, changed: true });
+    expect(m.entries()).toEqual([{ appId: APP_A, reason: 'human', by: HUMAN }]);
+    m.failSaves(true);
+    expect(await b.resumePending()).toBe(0);
+    expect(b.listed(T0).find((g) => g.appId === APP_A)?.revokePending).toBe(true);
+  });
+
+  it('a row that lands by fold clears the store entry', async () => {
+    const m = memStore();
+    const b = new AppGrantBook({
+      logId: LOG,
+      trust,
+      root,
+      revoke: { append: () => Promise.reject(new Error('reported failure')), schedule: () => undefined },
+      pending: m.store,
+    });
+    b.fold(grantAt(1, APP_A, CARD_A));
+    await b.revoke(APP_A, { reason: 'human', by: HUMAN });
+    expect(m.entries()).toEqual([{ appId: APP_A, reason: 'human', by: HUMAN }]);
+    b.fold(row(2, 'app.revoked', { appId: APP_A, reason: 'human', by: HUMAN }));
+    expect(m.entries()).toEqual([]);
+  });
+});
+

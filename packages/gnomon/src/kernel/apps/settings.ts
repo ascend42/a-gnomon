@@ -6,21 +6,28 @@
  * caller passes the context (identity, repo, grant ceiling); nothing here reads a clock, a socket or the disk.
  *
  *   rows       folded in log order (a row whose seq is not above the last one folded is ignored). A row must come from
- *              the kernel principal. A kernel-key row applies whole, and only when its rev is above the scope's rev.
- *              Any other key in the chain applies only the values that NARROW the scope's value, and never raises rev.
- *              A value that cannot be read, or is not in the setting's domain, counts as the narrowest value. A key the
- *              scope does not store is ignored. A row never carries null: an omitted key is unset.
+ *              the kernel principal. A kernel-key row is trusted: it replaces the scope's values whole, only when its rev
+ *              is above the scope's rev, and it clears the scope's caps. Any other key in the chain adds CAPS only:
+ *              a value that narrows the scope's result at that log position, never raising rev, never stored as the
+ *              scope's own value. A row never carries null (an untrusted null is ignored). A value that cannot be read,
+ *              or is not in the setting's domain, counts as the narrowest value.
+ *   caps       an untrusted narrowing value is combined with the scope's result for as long as no trusted row for that
+ *              scope arrives. So a later trusted change at the global level still cuts an app, and an app's own on never
+ *              beats a global off that came after a cap.
  *   rev        per scope, the base for request.app.settings (stale-base). Starts at 0.
  *   classes    APP_SETTING_CLASS: `access` settings (what an app may see or do) take the narrower of the app and the
- *              repo, each falling back to global; `choice` settings (pace and window choices) take the most specific
- *              value; `global` settings have one scope. An app's `names` are the intersection of its candidates.
+ *              repo, each falling back to global (R2). `connect` alone is also capped by global: a global off cuts every
+ *              app, and an app's own on never beats it. `choice` settings (pace and window choices) take the most
+ *              specific value. `global` settings have one scope. An app's `names` are the intersection of its candidates.
  *   ceiling    the live grant bounds an app's effective values: names inside the grant's names, and the show settings
  *              only when the grant has `show`. A null ceiling means no live grant, so the app gets nothing.
- *   widen      `widens` says whether a change gives more access than the scope held before it. The request may widen
- *              only from Gnomon's own window (step 3 passes widenAllowed; design R1).
+ *   widen      a change widens when, for some key, what any app or project sees could rise. It is judged per key against
+ *              the scope's own result: the new value, or on a clear the DEFAULT at scope all and the global value at an
+ *              app or repo. A change judges only the keys it touches; the caps of a scope are carried forward by plan().
+ *              The request may widen only from Gnomon's own window (step 3 passes widenAllowed; design R1).
  *
- * Narrowing is judged against the SCOPE-LEVEL value (the scope's stored value, else its fallback), at the point of the
- * row in the log. The combined effective value is for display and clamping only.
+ * The combined effective value is for display and clamping. Narrowing of an untrusted row is judged against the scope's
+ * result at that log position.
  */
 import {
   APP_IDENTIFIER_PATTERN,
@@ -120,16 +127,19 @@ export type AppSettingsPlan =
 interface Stored {
   scope: AppSettingScope;
   rev: number;
+  /** the trusted values: the last kernel row's whole object */
   values: Record<string, unknown>;
+  /** the untrusted narrowing values, combined with the result until a trusted row for this scope arrives */
+  caps: Record<string, unknown>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const SHA256_KEY = /^sha256:[0-9a-f]{64}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** Settings whose global value caps every app, whatever an app or repo says. Only `connect`: the others fall back (R2). */
 const GLOBAL_CAPS: ReadonlySet<string> = new Set(['connect']);
 /** The forRepo and forApp answers are cached per book revision, up to this many entries. */
 const CACHE_LIMIT = 512;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The scope in its closed form, or null. */
 export function normalizeScope(s: unknown): AppSettingScope | null {
@@ -181,9 +191,8 @@ function noWider(key: string, a: unknown, b: unknown): boolean {
 }
 
 /**
- * The pairing's end for a pairLife value, as the grant's `until` (ISO, or null for no end). `until-disconnected` and
- * a day count reads as days from `nowMs`. (`never` is gone from the contract: it meant the same.)
- * An unreadable value counts as its narrowest: one day. Mapping to be confirmed by the coordinator.
+ * The pairing's end for a pairLife value, as the grant's `until` (ISO, or null for no end). `until-disconnected` is no
+ * end; a day count reads as days from `nowMs`. An unreadable value counts as its narrowest: one day.
  */
 export function pairLifeUntil(value: unknown, nowMs: number): string | null {
   if (value === 'until-disconnected') return null;
@@ -213,10 +222,10 @@ export class AppSettingsBook {
     const scope = normalizeScope(p.scope);
     if (!scope || !isObj(p.values)) return;
     const key = appScopeKey(scope);
-    const current: Stored = this.#stored.get(key) ?? { scope, rev: 0, values: {} };
+    const current: Stored = this.#stored.get(key) ?? { scope, rev: 0, values: {}, caps: {} };
     const allowed = new Set(appSettingKeysFor(scope.kind));
     if (this.#trust.isKernelKey(row.keyId, row.seq)) {
-      // a kernel row applies whole, and only when it is newer than what the scope holds
+      // a trusted row replaces the scope's values whole (only when newer) and clears its caps
       if (typeof p.rev !== 'number' || !Number.isSafeInteger(p.rev) || p.rev <= current.rev) return;
       const values: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(p.values)) {
@@ -224,32 +233,32 @@ export class AppSettingsBook {
         if (!setting || !allowed.has(k) || v === null) continue;
         values[k] = appSettingAllowed(setting, v) ? copyValue(v) : narrowestOf(setting);
       }
-      this.#keep(key, { scope, rev: p.rev, values });
+      this.#keep(key, { scope, rev: p.rev, values, caps: {} });
       return;
     }
-    // any other key in the chain: only narrowing values apply, and rev never rises
-    const values = { ...current.values };
+    // any other key in the chain: a narrowing cap, never the scope's own value; rev never rises
+    const caps = { ...current.caps };
     for (const [k, v] of Object.entries(p.values)) {
       const setting = appSettingRow(k);
       if (!setting || !allowed.has(k)) continue;
       if (v === null) continue; // a row never carries null: an untrusted null is ignored, never a clear
       const candidate = appSettingAllowed(setting, v) ? copyValue(v) : narrowestOf(setting);
       if (!noWider(k, candidate, this.#scopeEffective(scope, k))) continue;
-      values[k] = candidate;
+      caps[k] = caps[k] === undefined ? candidate : narrowerOf(k, caps[k], candidate);
     }
-    this.#keep(key, { scope, rev: current.rev, values });
+    this.#keep(key, { scope, rev: current.rev, values: current.values, caps });
   }
 
   #keep(key: string, s: Stored): void {
     this.#version++;
-    if (s.rev === 0 && Object.keys(s.values).length === 0) {
+    if (s.rev === 0 && Object.keys(s.values).length === 0 && Object.keys(s.caps).length === 0) {
       this.#stored.delete(key);
       return;
     }
     this.#stored.set(key, s);
   }
 
-  /** The book's revision: it changes whenever a stored value changes, so a caller can cache by it. */
+  /** The book's revision: it changes whenever a stored value or cap changes, so a caller can cache by it. */
   revision(): number {
     return this.#version;
   }
@@ -259,7 +268,7 @@ export class AppSettingsBook {
     return this.#stored.get(appScopeKey(scope))?.rev ?? 0;
   }
 
-  /** The scope's stored object (a copy; empty when it stores nothing). */
+  /** The scope's trusted values (a copy; empty when it stores nothing). Caps are not included. */
   values(scope: AppSettingScope): Record<string, unknown> {
     const v = this.#stored.get(appScopeKey(scope))?.values ?? {};
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copyValue(x)]));
@@ -268,6 +277,26 @@ export class AppSettingsBook {
   /** The stored scopes for status.settings: every scope with its rev (the descriptor's keys are scope and rev). */
   scopes(): AppsSettingsStatusRow[] {
     return [...this.#stored.values()].map((s) => ({ scope: { ...s.scope }, rev: s.rev }));
+  }
+
+  /** The scope's value if its own (trusted) value were absent: the default at scope all, else the global result. */
+  #baseOf(scope: AppSettingScope, k: string): unknown {
+    if (scope.kind === 'all') return copyValue((appSettingRow(k) as AppSettingRow).default);
+    return this.#scopeEffective({ kind: 'all' }, k);
+  }
+
+  /** The scope's result: its trusted value (else its base), combined with its cap. */
+  #scopeEffective(scope: AppSettingScope, k: string): unknown {
+    const st = this.#stored.get(appScopeKey(scope));
+    const own = st?.values[k];
+    const cap = st?.caps[k];
+    const base = own !== undefined ? own : this.#baseOf(scope, k);
+    return cap !== undefined ? narrowerOf(k, base, cap) : base;
+  }
+
+  #hasOwn(scope: AppSettingScope, k: string): boolean {
+    const st = this.#stored.get(appScopeKey(scope));
+    return st !== undefined && (st.values[k] !== undefined || st.caps[k] !== undefined);
   }
 
   /**
@@ -309,45 +338,31 @@ export class AppSettingsBook {
     return value;
   }
 
-  /** The scope-level value: the scope's stored value, else its fallback. */
-  #scopeEffective(scope: AppSettingScope, k: string): unknown {
-    if (scope.kind !== 'all') {
-      const own = this.#stored.get(appScopeKey(scope))?.values[k];
-      if (own !== undefined) return own;
-    }
-    return this.#fallback(scope, k);
-  }
-
-  /** What a scope falls back to: the global value, else the default (every scope falls back the same way). */
-  #fallback(_scope: AppSettingScope, k: string): unknown {
-    const row = appSettingRow(k) as AppSettingRow;
-    const global = this.#stored.get('all')?.values[k];
-    return global !== undefined ? copyValue(global) : copyValue(row.default);
-  }
-
   /** The effective value of each setting in a context (display and clamping; see the header). */
   effective(ctx: AppSettingsContext = {}): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     const identity = ctx.identity ?? null;
     const repoKey = ctx.repoKey ?? null;
     const ceiling: AppSettingsCeiling | undefined = ctx.ceiling === null ? { scopes: [], names: [] } : ctx.ceiling;
-    const appKey = identity ? `app:${identity.teamId}/${identity.identifier}` : null;
-    const repoStoreKey = repoKey ? `repo:${repoKey}` : null;
+    const appScope: AppSettingScope | null = identity ? { kind: 'app', teamId: identity.teamId, identifier: identity.identifier } : null;
+    const repoScope: AppSettingScope | null = repoKey ? { kind: 'repo', repoKey } : null;
     for (const row of APP_SETTINGS) {
       const k = row.key;
       const cls = APP_SETTING_CLASS[k] ?? 'global';
-      const global = this.#fallback({ kind: 'all' }, k);
+      const global = this.#scopeEffective({ kind: 'all' }, k);
+      const appApplies = appScope !== null && row.scopes.includes('app');
+      const repoApplies = repoScope !== null && row.scopes.includes('repo');
       let v: unknown;
-      const appOwn = appKey && row.scopes.includes('app') ? this.#stored.get(appKey)?.values[k] : undefined;
-      const repoOwn = repoStoreKey && row.scopes.includes('repo') ? this.#stored.get(repoStoreKey)?.values[k] : undefined;
       if (cls === 'access') {
         const candidates: unknown[] = [];
         if (GLOBAL_CAPS.has(k)) candidates.push(global); // global connect off cuts every app: an app's own on never beats it
-        if (appKey && row.scopes.includes('app')) candidates.push(appOwn !== undefined ? appOwn : global);
-        if (repoStoreKey && row.scopes.includes('repo')) candidates.push(repoOwn !== undefined ? repoOwn : global);
+        if (appApplies) candidates.push(this.#scopeEffective(appScope, k));
+        if (repoApplies) candidates.push(this.#scopeEffective(repoScope, k));
         v = candidates.length ? candidates.reduce((a, b) => narrowerOf(k, a, b)) : global;
       } else if (cls === 'choice') {
-        v = repoOwn ?? appOwn ?? global;
+        if (repoApplies && this.#hasOwn(repoScope, k)) v = this.#scopeEffective(repoScope, k);
+        else if (appApplies && this.#hasOwn(appScope, k)) v = this.#scopeEffective(appScope, k);
+        else v = global;
       } else {
         v = global;
       }
@@ -361,15 +376,17 @@ export class AppSettingsBook {
   }
 
   /**
-   * Whether a change widens: for some key the new value gives more access than the scope held before it (a null clears
-   * the key, which falls back). Judged against the scope-level value, as the fold judges a row.
+   * Whether a change widens, judged per key the change TOUCHES: the result after it (the new trusted value, or on a clear
+   * the base: the default at scope all, else the global result) against the result before it. A key the change does not
+   * touch is carried forward by plan() at its current result, so it cannot widen.
    */
   widens(scope: AppSettingScope, set: Record<string, unknown>): boolean {
     const allowed = new Set(appSettingKeysFor(scope.kind));
     for (const [k, v] of Object.entries(set)) {
-      if (!appSettingRow(k) || !allowed.has(k)) continue;
-      const after = v === null ? this.#fallback(scope, k) : v;
-      if (!noWider(k, after, this.#scopeEffective(scope, k))) return true;
+      if (!allowed.has(k) || appSettingRow(k) === undefined) continue;
+      const before = this.#scopeEffective(scope, k);
+      const after = v !== null ? copyValue(v) : this.#baseOf(scope, k);
+      if (!noWider(k, after, before)) return true;
     }
     return false;
   }
@@ -379,8 +396,10 @@ export class AppSettingsBook {
    * folds it back; it must serialise plan and append, as config/prefs.ts does). Pure. Refusals, in order: a scope that
    * is not closed (bad-params); an app scope with no live grant (not-found); a stale base (stale-base, with the rev);
    * an empty set, or a key or value outside the scope's domain (bad-params; null is always allowed and clears); a value
-   * above the grant (app-above-grant); a change that widens without Gnomon's own window (app-window). A change that
-   * leaves the object as it is writes nothing.
+   * above the grant (app-above-grant); a change that widens a key it touches without Gnomon's own window (app-window).
+   * The row carries every capped key the change does not touch at its current result, so writing one key never loosens
+   * another; the row itself clears the caps, and the carried values keep the narrowing. A change that leaves the object
+   * as it is, with no caps, writes nothing.
    */
   plan(input: AppSettingsPlanInput, ctx: AppSettingsPlanContext): AppSettingsPlan {
     const scope = normalizeScope(input.scope);
@@ -410,11 +429,17 @@ export class AppSettingsBook {
     }
     const stored = this.values(scope);
     const next: Record<string, unknown> = { ...stored };
+    // the row replaces the caps, so every capped key the change does not touch is written at its current result
+    const caps = this.#stored.get(appScopeKey(scope))?.caps ?? {};
+    for (const k of Object.keys(caps)) {
+      if (!Object.prototype.hasOwnProperty.call(set, k)) next[k] = copyValue(this.#scopeEffective(scope, k));
+    }
     for (const [k, v] of Object.entries(set)) {
       if (v === null) delete next[k];
       else next[k] = copyValue(v);
     }
-    if (canonicalJson(next) === canonicalJson(stored)) return { ok: true, changed: false };
+    const hasCaps = Object.keys(caps).length > 0;
+    if (canonicalJson(next) === canonicalJson(stored) && !hasCaps) return { ok: true, changed: false };
     if (this.widens(scope, set) && !ctx.widenAllowed) return refuse('FORBIDDEN', 'app-window', { why: 'widen-needs-gnomon-window' });
     return { ok: true, changed: true, row: { scope, rev: rev + 1, values: next, by: ctx.by } };
   }

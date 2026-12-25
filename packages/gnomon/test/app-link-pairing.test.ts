@@ -391,3 +391,21 @@ describe('the grant until: the request shortens, the pairLife end is the most', 
     expect(untilOf({ lifeUntil: LIFE })).toBe(LIFE);
   });
 });
+
+describe('P1: an offset request until is normalised to UTC ISO', () => {
+  it('the grant until is the UTC instant of the request', () => {
+    const t = setup();
+    // the same instant written with a -05:00 offset (local wall time, not Z)
+    const instant = T0 + 60 * MIN;
+    const offset = `${new Date(instant - 5 * 3600_000).toISOString().slice(0, 23)}-05:00`;
+    expect(Date.parse(offset)).toBe(instant);
+    open(t.win, { requestUntil: offset, lifeUntil: null });
+    const a = t.win.admit(hello(t.win), admitInput());
+    if (!a.ok) throw new Error('no card');
+    const p = t.win.grantToSign(a.cardId);
+    if (!p.ok) throw new Error('no row');
+    expect(p.grant.until).toBe(new Date(T0 + 60 * MIN).toISOString());
+    expect(String(p.grant.until).endsWith('Z')).toBe(true);
+  });
+});
+

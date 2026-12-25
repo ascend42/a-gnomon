@@ -431,9 +431,18 @@ function namesOf(names: readonly string[]): string[] | null {
   return APP_NAMES.filter((n) => names.includes(n));
 }
 
-/** The grant's until: the request's, shortened by the pairLife end (never longer). */
+/**
+ * The grant's until: the request's, shortened by the pairLife end (never longer). Both are normalised to UTC ISO, so the
+ * helper's pattern (a `Z` time) accepts the card; an offset in the request is converted, never copied.
+ */
 function untilOf(requestUntil: string | null | undefined, lifeUntil: string | null): string | null {
-  if (typeof requestUntil !== 'string') return lifeUntil;
-  if (lifeUntil === null) return requestUntil;
-  return Date.parse(requestUntil) < Date.parse(lifeUntil) ? requestUntil : lifeUntil;
+  const life = lifeUntil === null ? null : utcIso(lifeUntil);
+  if (typeof requestUntil !== 'string') return life;
+  const req = utcIso(requestUntil);
+  if (life === null) return req;
+  return Date.parse(req) < Date.parse(life) ? req : life;
+}
+
+function utcIso(text: string): string {
+  return new Date(Date.parse(text)).toISOString();
 }

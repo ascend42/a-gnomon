@@ -104,12 +104,39 @@ export interface AppRevokeOptions {
   retryMaxMs?: number;
 }
 
+/** A revoke that is ended in memory but whose row is not in the log yet (kept by revoke-store.ts across a stop). */
+export interface PendingRevoke {
+  appId: string;
+  reason: AppRevokeReason;
+  by: string | null;
+}
+
+/** The small store of pending revokes. `load` reports `damaged` when the file was unreadable or malformed (its valid entries are kept). */
+export interface PendingRevokeStore {
+  load: () => { entries: PendingRevoke[]; damaged: boolean };
+  /** replaces the whole set atomically; throws when the write did not land */
+  save: (entries: PendingRevoke[]) => void;
+}
+
+/**
+ * The public key of a grant the kernel has validly signed for this log, whatever its state now (live, revoked, expired
+ * or replaced). It grants NO access: it is not an AppGrant, has no state, and is never in the live list. The socket uses
+ * it only to open the encrypted channel that answers `not-paired` to an app whose grant is gone. An id that was never
+ * validly granted has no KnownAppKey.
+ */
+export interface KnownAppKey {
+  readonly appId: string;
+  readonly publicKey: string;
+}
+
 export interface AppBookOptions {
   /** this log's id, `log:<ULID>`: a grant for another log does not count */
   logId: string;
   trust: AppKernelTrust;
   root: AppRootVerifier;
   revoke: AppRevokeOptions;
+  /** the pending-revoke store (revoke-store.ts): honoured at construction, before anything is folded or served */
+  pending?: PendingRevokeStore;
 }
 
 export type AppRevokeResult = { ok: true; pending: boolean; changed: boolean } | { ok: false; why: 'not-found' };
@@ -134,10 +161,64 @@ export class AppGrantBook {
   readonly #listeners = new Set<AppRevokeListener>();
   /** a revoke ended in memory whose row is not written yet */
   readonly #pending = new Map<string, { reason: AppRevokeReason; by: string | null; attempts: number }>();
+  /** appId → the public key of its first validly signed grant (known(): never a grant, never access) */
+  readonly #keys = new Map<string, string>();
+  #saveFailed = false;
+  #storeDamaged = false;
   #lastSeq = 0;
 
   constructor(o: AppBookOptions) {
     this.#o = o;
+    if (!o.pending) return;
+    // a revoke pending at the last stop stays revoked: honoured here, before any row is folded or anything is served
+    try {
+      const loaded = o.pending.load();
+      this.#storeDamaged = loaded.damaged;
+      for (const e of loaded.entries) {
+        if (typeof e.appId !== 'string' || (e.reason !== 'human' && e.reason !== 'replaced')) continue;
+        this.#revoked.set(e.appId, e.reason);
+        this.#pending.set(e.appId, { reason: e.reason, by: e.by ?? null, attempts: 0 });
+      }
+    } catch {
+      this.#storeDamaged = true;
+    }
+  }
+
+  /** The public key of a validly signed grant for this log (see KnownAppKey: it grants nothing). */
+  known(appId: string): KnownAppKey | null {
+    const publicKey = this.#keys.get(appId);
+    return publicKey === undefined ? null : { appId, publicKey };
+  }
+
+  /** Whether the pending-revoke store could not be read at start (its valid entries were still honoured). */
+  storeDamaged(): boolean {
+    return this.#storeDamaged;
+  }
+
+  /** False when the last save of the pending-revoke store failed: the revokes are held in memory and shown as not saved. */
+  pendingSaved(): boolean {
+    return this.#o.pending !== undefined && !this.#saveFailed;
+  }
+
+  /** Retry every pending revoke's row write now (step 3 calls this once the log is open). Resolves with the rows written. */
+  async resumePending(): Promise<number> {
+    let written = 0;
+    for (const appId of [...this.#pending.keys()]) {
+      if (await this.#write(appId)) written++;
+    }
+    return written;
+  }
+
+  /** Write the pending set to the store; a failed save keeps the revokes pending in memory (never dropped). */
+  #persist(): void {
+    const store = this.#o.pending;
+    if (!store) return;
+    try {
+      store.save([...this.#pending].map(([appId, p]) => ({ appId, reason: p.reason, by: p.by })));
+      this.#saveFailed = false;
+    } catch {
+      this.#saveFailed = true;
+    }
   }
 
   /**
@@ -178,7 +259,11 @@ export class AppGrantBook {
       good = false;
     }
     if (!good) return;
-    if (this.#revoked.has(p.appId) || this.#grants.has(p.appId) || this.#usedCards.has(g.cardId)) return;
+    if (!this.#keys.has(p.appId)) this.#keys.set(p.appId, g.publicKey as string);
+    if (this.#grants.has(p.appId) || this.#usedCards.has(g.cardId)) return;
+    // a revoke that is only pending (loaded from the store, or its row not yet written) still holds the grant in the book
+    const revoked = this.#revoked.get(p.appId) ?? null;
+    if (revoked !== null && !this.#pending.has(p.appId)) return;
     const binding = g.binding as unknown as AppBinding;
     const grant: AppGrant = {
       appId: p.appId,
@@ -193,8 +278,8 @@ export class AppGrantBook {
       logId: g.logId,
       seq: row.seq,
       by: p.by ?? null,
-      revoked: null,
-      revokePending: false,
+      revoked,
+      revokePending: revoked !== null,
     };
     this.#usedCards.add(g.cardId);
     this.#grants.set(p.appId, grant);
@@ -208,7 +293,7 @@ export class AppGrantBook {
   #cut(appId: string, reason: AppRevokeReason, fromRow: boolean): void {
     if (fromRow) {
       // the row is the record: a write that reported failure but landed must not leave the revoke pending
-      this.#pending.delete(appId);
+      if (this.#pending.delete(appId)) this.#persist();
       const held = this.#grants.get(appId);
       if (held) held.revokePending = false;
     }
@@ -254,16 +339,19 @@ export class AppGrantBook {
     const p = this.#pending.get(appId);
     if (!p) return Promise.resolve(true);
     p.attempts++;
-    return this.#o.revoke
-      .append('app.revoked', { appId, reason: p.reason, by: p.by })
+    // a synchronous throw from the append is a failed append, like a rejected one
+    return new Promise<void>((resolve) => resolve(this.#o.revoke.append('app.revoked', { appId, reason: p.reason, by: p.by })))
       .then(
         () => {
           this.#pending.delete(appId);
+          this.#persist();
           const g = this.#grants.get(appId);
           if (g) g.revokePending = false;
           return true;
         },
         () => {
+          // the failed write is saved at once: the revoke must survive a stop before the next try
+          this.#persist();
           const base = this.#o.revoke.retryBaseMs ?? 1000;
           const cap = this.#o.revoke.retryMaxMs ?? 60_000;
           const ms = Math.min(cap, base * 2 ** Math.min(p.attempts - 1, 20));

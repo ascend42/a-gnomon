@@ -8,7 +8,8 @@
  * a change that widens needs Gnomon's own window, clearing included.
  */
 import { describe, expect, it } from 'vitest';
-import { AppSettingsBook, pairLifeUntil, type AppSettingScope } from '../src/kernel/apps/settings.js';
+import { APP_SETTINGS, appSettingNoWider, type AppSettingRow } from '@a-company/gnomon-contracts';
+import { AppSettingsBook, narrowestOf, pairLifeUntil, type AppSettingScope } from '../src/kernel/apps/settings.js';
 import { KEY_K, KEY_OTHER, KERNEL, T0, TEAM, IDENT, row } from './app-link-fixtures.js';
 
 const REPO_KEY = `sha256:${'a'.repeat(64)}`;
@@ -88,7 +89,10 @@ describe('another key in the chain: narrowing only, rev never raised', () => {
   it('a value that cannot be read counts as the narrowest and applies', () => {
     const b = book();
     b.fold(setting(1, APP, { sessionsMax: 'bogus', connect: 'maybe' }, { kernel: false }));
-    expect(b.values(APP)).toEqual({ sessionsMax: 16, connect: 'off' });
+    const e = b.effective({ identity: ID });
+    expect(e.sessionsMax).toBe(16);
+    expect(e.connect).toBe('off');
+    expect(b.values(APP)).toEqual({});
   });
 
   it('a key the scope does not store is ignored', () => {
@@ -335,6 +339,102 @@ describe('forRepo and forApp: the view answers, cached per revision', () => {
     b.fold(setting(1, ALL, { pace: 900 }, { rev: 1 }));
     expect(b.revision()).toBeGreaterThan(r0);
     expect(b.forApp(ID, SHOW_ALL).batchMs).toBe(900);
+  });
+});
+
+/** The scopes a key may be stored at, as closed scope objects. */
+function scopesOf(r: AppSettingRow): AppSettingScope[] {
+  const out: AppSettingScope[] = [];
+  if (r.scopes.includes('all')) out.push(ALL);
+  if (r.scopes.includes('app')) out.push(APP);
+  if (r.scopes.includes('repo')) out.push(REPO);
+  return out;
+}
+
+describe('S1: a clear is judged against the default at scope all, and every key at every scope', () => {
+  it('for each key and scope: a clear that would widen is refused without widenAllowed; one that would not is allowed', () => {
+    const by = 'p:abcdefgh/matt';
+    for (const r of APP_SETTINGS) {
+      for (const scope of scopesOf(r)) {
+        const b = book();
+        const narrow = narrowestOf(r);
+        b.fold(setting(1, scope, { [r.key]: narrow }, { rev: 1 }));
+        const widens = !appSettingNoWider(r.key, r.default, narrow);
+        const where = `${r.key} at ${scope.kind}`;
+        expect(b.widens(scope, { [r.key]: null }), where).toBe(widens);
+        const input = { scope, base: 1, set: { [r.key]: null } };
+        const ctx = scope.kind === 'app' ? { by, ceiling: SHOW_ALL, widenAllowed: false } : { by, widenAllowed: false };
+        const refused = b.plan(input, ctx);
+        if (widens) expect(refused, where).toMatchObject({ ok: false, refusal: { reason: 'app-window' } });
+        else expect(refused, where).toMatchObject({ ok: true, changed: true });
+      }
+    }
+  });
+
+  it('a clear at scope all is judged against the default, not the stored global (a narrowed global cannot be cleared open)', () => {
+    const b = book();
+    b.fold(setting(1, ALL, { connect: 'off' }, { rev: 1 }));
+    expect(b.widens(ALL, { connect: null })).toBe(true);
+    expect(b.plan({ scope: ALL, base: 1, set: { connect: null } }, { by: 'p:abcdefgh/matt', widenAllowed: false })).toMatchObject({
+      ok: false,
+      refusal: { reason: 'app-window' },
+    });
+  });
+
+  it('a change to one scope that raises an unseen app or project is a widen: global names with no app names of its own', () => {
+    const b = book();
+    b.fold(setting(1, ALL, { names: ['title'] }, { rev: 1 }));
+    expect(b.widens(ALL, { names: ALL_NAMES })).toBe(true);
+    expect(b.widens(REPO, { names: ALL_NAMES })).toBe(true);
+  });
+});
+
+describe('S2: an untrusted narrowing value is a cap, combined with the result, never the scope\'s own value', () => {
+  it('an untrusted appShow on is a cap: after a trusted global off, the app is cut (its own on never beats it)', () => {
+    const b = book();
+    b.fold(setting(1, APP, { appShow: 'on' }, { kernel: false }));
+    b.fold(setting(2, ALL, { appShow: 'off' }, { rev: 1 }));
+    expect(b.effective({ identity: ID }).appShow).toBe('off');
+  });
+
+  it('a cap combines with the scope\'s result: a later global value does not lift it', () => {
+    const b = book();
+    b.fold(setting(1, APP, { sessionsMax: 32 }, { kernel: false }));
+    b.fold(setting(2, ALL, { sessionsMax: 512 }, { rev: 1 }));
+    expect(b.effective({ identity: ID }).sessionsMax).toBe(32);
+  });
+
+  it('a later trusted row for that scope clears the cap', () => {
+    const b = book();
+    b.fold(setting(1, APP, { sessionsMax: 32 }, { kernel: false }));
+    expect(b.effective({ identity: ID }).sessionsMax).toBe(32);
+    b.fold(setting(2, APP, {}, { rev: 1 }));
+    expect(b.effective({ identity: ID }).sessionsMax).toBe(256);
+  });
+});
+
+describe('caps carried forward: writing one key never loosens another', () => {
+  it('a cap on names, a browser turns appShow off (allowed), names stays narrowed; Gnomon\'s own window widens names again', () => {
+    const b = book();
+    const by = 'p:abcdefgh/matt';
+    b.fold(setting(1, APP, { names: ['title'] }, { kernel: false }));
+    expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual(['title']);
+    // a browser connection (widenAllowed false) narrows appShow: allowed, and the cap on names rides along
+    const off = b.plan({ scope: APP, base: 0, set: { appShow: 'off' } }, { by, ceiling: SHOW_ALL, widenAllowed: false });
+    expect(off).toMatchObject({ ok: true, changed: true, row: { rev: 1, values: { appShow: 'off', names: ['title'] } } });
+    if (!off.ok || !off.changed) throw new Error('not planned');
+    b.fold(row(2, 'app.settings', { scope: APP, rev: 1, values: off.row.values, by }, { keyId: KEY_K }));
+    expect(b.effective({ identity: ID, ceiling: SHOW_ALL })).toMatchObject({ appShow: 'off', names: ['title'] });
+    // widening names from a browser is still refused; from Gnomon's own window it is allowed
+    expect(b.plan({ scope: APP, base: 1, set: { names: ALL_NAMES } }, { by, ceiling: SHOW_ALL, widenAllowed: false })).toMatchObject({
+      ok: false,
+      refusal: { reason: 'app-window' },
+    });
+    const wide = b.plan({ scope: APP, base: 1, set: { names: ALL_NAMES } }, { by, ceiling: SHOW_ALL, widenAllowed: true });
+    expect(wide).toMatchObject({ ok: true, changed: true, row: { rev: 2, values: { appShow: 'off', names: ALL_NAMES } } });
+    if (!wide.ok || !wide.changed) throw new Error('not planned');
+    b.fold(row(3, 'app.settings', { scope: APP, rev: 2, values: wide.row.values, by }, { keyId: KEY_K }));
+    expect(b.effective({ identity: ID, ceiling: SHOW_ALL }).names).toEqual(ALL_NAMES);
   });
 });
 
