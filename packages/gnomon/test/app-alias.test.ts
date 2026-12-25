@@ -2,7 +2,7 @@
  * #app-link aliases (design §2.7, step 2d): the key file's posture, its single creation, the alias shape, and the
  * stability across a restart. Every test works in its own temporary home.
  */
-// @gnomon-platform: darwin
+// @gnomon-platform: darwin, linux
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
