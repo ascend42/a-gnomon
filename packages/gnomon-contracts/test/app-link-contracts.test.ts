@@ -30,6 +30,9 @@ import {
   APP_REQUEST_METHODS,
   APP_NOTIFICATION_METHODS,
   APP_RPC_ERROR_CODE,
+  APP_ERROR_REASONS,
+  APP_PAUSED_RETRY_MS,
+  appNoSharedProtocolNext,
   validateAppLastPairing,
   validateAppPairDetail,
   appServerKeyId,
@@ -140,8 +143,8 @@ describe('8.4:app-link: the pins and the one move', () => {
     expect(RESERVED_HELLO_FEATURES).toContain('apps');
     expect(STATUS_RESERVED_FIELDS).toHaveProperty('apps');
   });
-  it('pins: the protocol id is sha256:30bc6a86…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
-    expect(APP_API_ID).toBe('sha256:30bc6a866e056599f8084496c6136fba3676fd4af90c1c6d8dffdbf3efca05eb');
+  it('pins: the protocol id is sha256:2b116027…, pinned in schemas/app-api.ids.json, and is not an input of clientApiId', () => {
+    expect(APP_API_ID).toBe('sha256:2b116027746b9bd7b036170ee3ae271e08b8d8ba366fc44d2b6f79e1eb70f02e');
     expect(JSON.parse(fs.readFileSync(path.join(here, '..', 'schemas', 'app-api.ids.json'), 'utf8'))).toEqual({ appApiId: APP_API_ID });
     expect(APP_PROTOCOL).toBe('gnomon-app:v1');
     expect(CLIENT_API_DESCRIPTOR.apps).toEqual(APP_CLIENT_DESCRIPTOR);
@@ -428,7 +431,7 @@ describe('8.4:app-link: the protocol is closed, and the client descriptor has wh
   it('the protocol descriptor fixes the domains, the messages and the error codes', () => {
     expect(APP_PROTOCOL_DESCRIPTOR.errors.codes).toEqual(['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED', 'UNAVAILABLE']);
     expect(APP_PROTOCOL_DESCRIPTOR.errors.next).toEqual(['retry', 'pair', 'update-app', 'update-gnomon', 'none']);
-    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.whys).toEqual(['stopping', 'restarting', 'revoked', 'expired']);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.whys).toEqual(['stopping', 'restarting', 'revoked', 'expired', 'paused']);
     expect(APP_PROTOCOL_DESCRIPTOR.handshake.keyInfo.code).toBe(APP_KEY_INFO.code);
     expect(APP_PROTOCOL_DESCRIPTOR.patterns.appId).toBe(ID_PATTERNS.app.source);
   });
@@ -763,5 +766,33 @@ describe('8.4:app-link: every settings row has a class, and the class agrees wit
     expect(APP_CLIENT_DESCRIPTOR.settings.classes.meaning.global).toMatch(/one scope/);
     expect(APP_CLIENT_DESCRIPTOR.settings.keepWider.default).toMatch(/class is access/);
     expect(APP_CLIENT_DESCRIPTOR.settings.rows.find((r) => r.key === 'pace')).toMatchObject({ class: 'choice' });
+  });
+});
+
+describe('8.4:app-link: paused, the governing error reasons, and no-shared-protocol\'s next', () => {
+  it('bye{why: paused}: the pairing stands; the retry is the named 60 seconds, stated in the descriptor', () => {
+    expect(APP_PAUSED_RETRY_MS).toBe(60_000);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.whys).toContain('paused');
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.pausedRetryMs).toBe(60_000);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.pausedNote).toMatch(/Turned off in Gnomon/);
+    expect(APP_PROTOCOL_DESCRIPTOR.messages.bye.pausedNote).toMatch(/keeps its key and id/);
+  });
+  it('the governing reason list is the union the encoder reads, and it holds app-limit', () => {
+    expect(APP_ERROR_REASONS).toContain('app-limit');
+    expect(APP_ERROR_REASONS).toContain('no-shared-protocol');
+    expect(APP_ERROR_REASONS).toContain('rate-limited');
+    expect(APP_ERROR_REASONS).toContain('app-window');
+    expect(new Set(APP_ERROR_REASONS).size).toBe(APP_ERROR_REASONS.length);
+    expect(APP_PROTOCOL_DESCRIPTOR.errors.reasons).toEqual([...APP_ERROR_REASONS]);
+  });
+  it('no-shared-protocol: update-gnomon only when every offered gnomon-app version is newer than Gnomon\'s', () => {
+    expect(appNoSharedProtocolNext(['gnomon-app:v2'], ['gnomon-app:v1'])).toBe('update-gnomon');
+    expect(appNoSharedProtocolNext(['gnomon-app:v2', 'gnomon-app:v3'], ['gnomon-app:v1'])).toBe('update-gnomon');
+    expect(appNoSharedProtocolNext(['gnomon-app:v1', 'gnomon-app:v2'], ['gnomon-app:v1'])).toBe('update-app');
+    expect(appNoSharedProtocolNext(['gnomon-app:v0'], ['gnomon-app:v1'])).toBe('update-app');
+    expect(appNoSharedProtocolNext(['other:v9'], ['gnomon-app:v1'])).toBe('update-app');
+    expect(appNoSharedProtocolNext([], ['gnomon-app:v1'])).toBe('update-app');
+    expect(APP_PROTOCOL_DESCRIPTOR.errors).toBeDefined();
+    expect((APP_PROTOCOL_DESCRIPTOR.errors as { noSharedProtocolNext?: string }).noSharedProtocolNext).toMatch(/update-gnomon/);
   });
 });

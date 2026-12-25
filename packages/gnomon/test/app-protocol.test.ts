@@ -129,4 +129,17 @@ describe('#app-protocol: Gnomon writes, the app reads (tolerant of extra fields)
     const read = parseFromGnomon(line);
     expect(read).toEqual({ kind: 'result', id: 4, result: { rev: 1, at: '2026-12-25T10:00:00.000Z', truncated: false, sessions: [session] } });
   });
+  it('bye with paused is written and read, and pair.ended does not take it', () => {
+    expect(parseFromGnomon(encodeNotification('bye', { why: 'paused' }))).toEqual({ kind: 'notification', method: 'bye', params: { why: 'paused' } });
+    expect(refusal(() => encodeNotification('pair.ended', { why: 'paused' }))).toBe('bad-notification');
+  });
+
+  it('the app-limit refusal and every next value are written and read', () => {
+    const app = parseFromGnomon(encodeError(5, { code: 'BAD_REQUEST', reason: 'app-limit', next: 'none' }));
+    expect(app).toEqual({ kind: 'error', id: 5, error: { code: 'BAD_REQUEST', reason: 'app-limit', next: 'none' } });
+    for (const next of ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const) {
+      const read = parseFromGnomon(encodeError(6, { code: 'UNAVAILABLE', reason: 'unavailable', next }));
+      expect(read).toEqual({ kind: 'error', id: 6, error: { code: 'UNAVAILABLE', reason: 'unavailable', next } });
+    }
+  });
 });

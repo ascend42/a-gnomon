@@ -258,6 +258,34 @@ describe('gnomon-app-replay over a real socket', () => {
     conn.destroy();
   });
 
+  it('turned off in Gnomon: the view, then bye paused; the same key and id sign in again later', async () => {
+    const seed = 'paused-test';
+    const pin = appCertPin(Buffer.from((throwawayIdentity(Date.now(), seed).server as { certKey: string }).certKey, 'base64'));
+    const first = await startReplay('paused', seed);
+    {
+      const { conn, next } = await connect(first.socket);
+      const client = new AppClient({ mode: 'auth', appId: V.inputs.appId, sign: appSign, expectedPin: pin });
+      conn.write(`${encodeRequest(1, 'hello', client.hello() as never)}\n`);
+      const step = client.respond((parseFromGnomon(await next()) as unknown as { result: never }).result);
+      conn.write(`${encodeRequest(2, 'auth', step)}\n`);
+      parseFromGnomon(client.channel!.open(await next()));
+      conn.write(client.channel!.seal(encodeRequest(3, 'view', {})));
+      expect((parseFromGnomon(client.channel!.open(await next())) as { id: number }).id).toBe(3);
+      const bye = parseFromGnomon(client.channel!.open(await next()));
+      expect(bye).toEqual({ kind: 'notification', method: 'bye', params: { why: 'paused' } });
+      conn.destroy();
+    }
+    // a later connection, with the id and pin kept: the sign-in works
+    const later = await startReplay('reconnect-after-paused', seed);
+    const { conn, next } = await connect(later.socket);
+    const client = new AppClient({ mode: 'auth', appId: V.inputs.appId, sign: appSign, expectedPin: pin });
+    conn.write(`${encodeRequest(1, 'hello', client.hello() as never)}\n`);
+    const step = client.respond((parseFromGnomon(await next()) as unknown as { result: never }).result);
+    conn.write(`${encodeRequest(2, 'auth', step)}\n`);
+    expect((parseFromGnomon(client.channel!.open(await next())) as { result: { appId: string } }).result.appId).toBe(V.inputs.appId);
+    conn.destroy();
+  });
+
   it('plays a plain refusal for another protocol, before any handshake result', async () => {
     const { socket } = await startReplay('version-mismatch');
     const { conn, next } = await connect(socket);

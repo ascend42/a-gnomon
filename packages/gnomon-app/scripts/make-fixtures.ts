@@ -90,6 +90,17 @@ const situations = [
     { error: { code: 'UNAVAILABLE', reason: 'no-window', next: 'retry' }, to: 'next' },
   ]),
   fixture('stop', 'Gnomon stops: bye with stopping, then the connection closes.', [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'stopping' } } }], 'close'),
+  fixture(
+    'paused',
+    'Turned off in Gnomon: the pairing stands. The app gets its view, then bye paused, then the connection closes. It keeps its key and id, says "Turned off in Gnomon", never asks to pair, and retries slowly.',
+    [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'paused' } } }],
+    'close',
+  ),
+  fixture(
+    'reconnect-after-paused',
+    'The person turns apps back on in Gnomon: the same app signs in again with auth, with the id and pin it kept, and gets its view.',
+    [authed(), snapshot([session(1), session(2)])],
+  ),
   fixture('restart', 'Gnomon restarts: bye with restarting.', [authed(), snapshot([session(1)]), { notify: { method: 'bye', params: { why: 'restarting' } } }], 'close'),
   fixture('crash', 'Gnomon crashes or a relay cuts in: the connection ends with no bye.', [authed(), snapshot([session(1)])], 'crash'),
   fixture(

@@ -13,7 +13,8 @@
         "stopping",
         "restarting",
         "revoked",
-        "expired"
+        "expired",
+        "paused"
       ]
     }
   }

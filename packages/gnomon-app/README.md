@@ -73,11 +73,22 @@ An error is a JSON-RPC error with `data.code`, `data.reason`, `data.next` and, w
 |---|---|
 | `retry` | Wait `retryAfterMs` if it is there, otherwise a short delay, then connect again. For `UNAVAILABLE`, keep trying at 1, 2, 5, then every 10 seconds. |
 | `pair` | The app is no longer paired (`not-paired`, or an expired grant). Forget nothing yet: ask the person to connect again, then pair with a new `AppClient`. |
-| `update-app` | This app speaks a protocol Gnomon does not. `data.protocols` names the one Gnomon speaks. Tell the person to update the app. |
-| `update-gnomon` | Gnomon is older than the app needs. Tell the person to update Gnomon. |
-| `none` | Show `data.reason` as plain text. Change no stored state for a plain error (one before step 4). |
+| `update-app` | The app speaks a protocol Gnomon does not (`no-shared-protocol`). `data.protocols` names the one Gnomon speaks. The fault is in the app: tell the person to update the app. |
+| `update-gnomon` | Gnomon is older than the app needs. The fault is in Gnomon: tell the person to update Gnomon, and retry after they have. |
+| `none` | Show `data.reason` as plain text. Change no stored state for a plain error (one before step 4). `app-limit` is one of these: the paired-app limit is reached, so ask the person to remove an app in Gnomon; do not retry by yourself. |
 
-Gnomon's `bye` notification says why it is leaving (`stopping`, `restarting`, `revoked`, `expired`). After `stopping` or `restarting`, reconnect at 1, 2, 5, then every 10 seconds. After `revoked` or `expired`, ask the person to connect again.
+Gnomon's `bye` notification says why it is leaving. Each reason has its own action:
+
+| `bye` `why` | Do |
+|---|---|
+| `stopping` or `restarting` | Gnomon is coming back. Mark the view as old and reconnect at 1, 2, 5, then every 10 seconds. |
+| `paused` | Turned off in Gnomon: the pairing stands. Keep the key and id. Say "Turned off in Gnomon", never ask to pair, and retry slowly (every minute or so, or when the person opens the app). |
+| `revoked` | The person disconnected this app in Gnomon. Forget the connection and ask the person to connect again. |
+| `expired` | The grant ran out. Ask the person to connect again. |
+
+### Shows, one at a time
+
+A `show` asks Gnomon to open one session. Send one show at a time, and wait for its answer before you ask again. A second show sent while one is pending is answered `in-use`: the connection stays open and nothing is disconnected, so the app simply waits and retries. The same holds for a show refused because a window is busy.
 
 ## The handshake
 
@@ -159,7 +170,7 @@ Regenerate with `npx tsx scripts/make-vectors.ts` (from the package folder) afte
 
 ## Fixtures and replay
 
-`fixtures/` holds one recorded sequence per situation: `pairing`, `reconnect`, `ten-sessions-changing`, `names-off`, `show-and-refusals`, `stop`, `restart`, `crash`, `revoked`, `expired`, `version-mismatch` and `missed-change`. Each step is a reply, a notification or an error in the protocol's own terms; the replay encodes every step with the protocol's encoders, so a fixture the encoders refuse is refused when it is written.
+`fixtures/` holds one recorded sequence per situation: `pairing`, `reconnect`, `ten-sessions-changing`, `names-off`, `show-and-refusals`, `stop`, `restart`, `paused`, `reconnect-after-paused`, `crash`, `revoked`, `expired`, `version-mismatch` and `missed-change`. Each step is a reply, a notification or an error in the protocol's own terms; the replay encodes every step with the protocol's encoders, so a fixture the encoders refuse is refused when it is written.
 
 Play one to your app over the real encrypted handshake:
 

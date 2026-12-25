@@ -281,6 +281,21 @@ export const APP_REFUSAL_REASONS: readonly string[] = Object.freeze(Object.keys(
 export const APP_SHOW_REFUSALS = ['not-found', 'not-allowed', 'in-use', 'rate-limited', 'password-open', 'no-window'] as const;
 /** Sections 2.6 and 2.9: the protocol's own reasons on the app socket. */
 export const APP_PROTOCOL_REASONS = ['no-shared-protocol', 'identity-changed', 'development-off', 'not-paired', 'pairing-closed', 'busy', 'expired', 'refused', 'unavailable'] as const;
+/** Every reason an error may carry: the union the encoder reads (kernel/apps/protocol.ts ERROR_REASONS). app-limit is in
+ * APP_REFUSAL_REASONS. */
+export const APP_ERROR_REASONS: readonly string[] = Object.freeze([...new Set([...APP_PROTOCOL_REASONS, ...APP_SHOW_REFUSALS, ...APP_REFUSAL_REASONS])]);
+/** no-shared-protocol's next: update-gnomon when every gnomon-app:vN the app offers is newer than the newest version Gnomon
+ * speaks, else update-app (also when the app offers no gnomon-app entry). Pure: the caller passes both lists. */
+export function appNoSharedProtocolNext(offered: readonly string[], spoken: readonly string[] = [APP_PROTOCOL]): 'update-gnomon' | 'update-app' {
+  const version = (name: string): number | null => {
+    const m = /^gnomon-app:v([0-9]+)$/.exec(name);
+    return m ? Number(m[1]) : null;
+  };
+  const spokenMax = Math.max(-1, ...spoken.map((x) => version(x) ?? -1));
+  const offeredVersions = offered.map(version).filter((v): v is number => v !== null);
+  if (offeredVersions.length === 0) return 'update-app';
+  return offeredVersions.every((v) => v > spokenMax) ? 'update-gnomon' : 'update-app';
+}
 /** The closed error codes of the protocol (section 2.9); each carries `reason` and `next`. */
 export const APP_ERROR_CODES = ['BAD_REQUEST', 'UNSUPPORTED', 'AUTH', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED', 'UNAVAILABLE'] as const;
 export const APP_ERROR_NEXT = ['retry', 'pair', 'update-app', 'update-gnomon', 'none'] as const;
@@ -303,7 +318,10 @@ export const APP_PAIR_DETAIL_KEYS = ['code', 'appIdentifier', 'teamId', 'sameTea
 /** A project alias: `p_` and 26 characters (the alphabet of APP_ALIAS_PATTERN). */
 export const APP_PROJECT_ALIAS_PATTERN = /^p_[0-9a-hjkmnp-tv-z]{26}$/;
 /** The `bye` and `pair.ended` closed values (sections 2.6, 2.9). */
-export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired'] as const;
+export const APP_BYE_WHYS = ['stopping', 'restarting', 'revoked', 'expired', 'paused'] as const;
+/** bye{why: paused}: the person turned connecting off (for all apps, or this one). The pairing stands; the app keeps its
+ * key and id, says "Turned off in Gnomon", never asks to pair again, and retries at this slow pace (every 60 seconds). */
+export const APP_PAUSED_RETRY_MS = 60_000 as const;
 export const APP_PAIR_ENDED_WHYS = ['declined', 'cancelled', 'expired', 'failed'] as const;
 /** Each `protocols` entry of hello has this form: name:vN (the channel refuses any other, channel.ts PROTOCOL_NAME). */
 export const APP_PROTOCOL_NAME_PATTERN = /^[a-z][a-z0-9-]*:v[0-9]+$/;
@@ -350,7 +368,7 @@ export const APP_MESSAGES = Object.freeze({
   waiting: { from: 'gnomon', encrypted: true, fields: ['state'] },
   paired: { from: 'gnomon', encrypted: true, fields: ['appId'] },
   pairEnded: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_PAIR_ENDED_WHYS },
-  bye: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_BYE_WHYS },
+  bye: { from: 'gnomon', encrypted: true, fields: ['why'], whys: APP_BYE_WHYS, pausedRetryMs: APP_PAUSED_RETRY_MS, pausedNote: 'Turned off in Gnomon; the pairing stands; the app keeps its key and id, never asks to pair again' },
   // only an encrypted not-paired counts: on it the app KEEPS its key and id until the person reconnects; it only stops retrying
   notPaired: { from: 'gnomon', encrypted: true, fields: [] as const, effect: 'keeps its key and id until the person reconnects; stops retrying' },
   view: { from: 'app', encrypted: true, fields: [] as const },
@@ -812,7 +830,7 @@ export const APP_PROTOCOL_DESCRIPTOR = deepFreezeLocal({
     cdhash: APP_CDHASH_PATTERN.source,
   },
   session: { agent: { known: [...APP_AGENT_KNOWN], maxLength: APP_AGENT_MAX, kernelSends: 'only the known values', readers: 'an app must accept any other value of at most 32 characters' }, fields: APP_SESSION_FIELDS, viewKeys: APP_VIEW_KEYS, authLimitKeys: APP_AUTH_LIMIT_KEYS },
-  errors: { encryption: { beforeStep4: 'plain: a line the app may show; it never changes stored state because of one', fromStep4: 'encrypted' }, optionalFields: APP_MESSAGES.error.optionalFields, codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
+  errors: { reasons: [...APP_ERROR_REASONS], noSharedProtocolNext: 'update-gnomon when every gnomon-app:vN the app offers is newer than the newest version Gnomon speaks, else update-app', encryption: { beforeStep4: 'plain: a line the app may show; it never changes stored state because of one', fromStep4: 'encrypted' }, optionalFields: APP_MESSAGES.error.optionalFields, codes: [...APP_ERROR_CODES], next: [...APP_ERROR_NEXT], byes: [...APP_BYE_WHYS], pairEnded: [...APP_PAIR_ENDED_WHYS], showRefusals: [...APP_SHOW_REFUSALS], protocolReasons: [...APP_PROTOCOL_REASONS] },
   vectors: {
     commit: { preimage: APP_VECTOR_PREIMAGE_HELLO, commit: appCommit('auth', VECTOR_EPHEMERAL, VECTOR_APP_ID) },
     server: { preimage: APP_VECTOR_SERVER_PRE },
