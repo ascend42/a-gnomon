@@ -31,6 +31,8 @@ export type AppCheckUnavailableWhy = 'helper-unavailable' | 'spawn' | 'timeout' 
 /** Per-request time limits. Check A reads the code signature (0.2 to 0.7 s on a large bundle, probe P5); B is a token read. */
 export const APP_CHECK_A_TIMEOUT_MS = 5_000;
 export const APP_CHECK_B_TIMEOUT_MS = 1_000;
+/** How long the asynchronous running-process check of the child may take before it counts as a refusal. */
+export const APP_CHECK_VERIFY_TIMEOUT_MS = 5_000;
 /** The child never lives past this, whatever the caller does (the sign-in time is at most 120 s). */
 export const APP_CHECK_LIFETIME_MS = 150_000;
 
@@ -76,6 +78,14 @@ export interface AppCheckStartOptions {
   readonly aTimeoutMs?: number;
   readonly bTimeoutMs?: number;
   readonly lifetimeMs?: number;
+}
+
+/** The asynchronous start: the same options, plus the verification's own time limit and an abort signal. */
+export interface AppCheckStartAsyncOptions extends AppCheckStartOptions {
+  /** How long the running child's code-signature check may take (default APP_CHECK_VERIFY_TIMEOUT_MS). */
+  readonly verifyTimeoutMs?: number;
+  /** Ends the start, and the child with it, at any point before the check is returned. */
+  readonly signal?: AbortSignal;
 }
 
 /** One conversation with one `app-check` child: A once, then B once, then `close`. */
@@ -124,6 +134,8 @@ export class AppCheck {
     } catch {
       return { ok: false, kind: 'unavailable', why: 'spawn' };
     }
+    // a failed spawn emits its error on the next tick (EAGAIN, EMFILE, ENOENT): with no listener that is an uncaught error
+    child.on('error', () => undefined);
     // Node stopped reading the socket when it went into the child's stdio: take it back for the handshake (probe P1)
     o.socket.resume();
     if (typeof child.pid !== 'number') {
@@ -136,6 +148,67 @@ export class AppCheck {
       child.kill('SIGKILL');
       return { ok: false, kind: 'unavailable', why: 'helper-unavailable' };
     }
+    if (child.exitCode !== null || child.signalCode !== null) return { ok: false, kind: 'unavailable', why: 'exited' };
+    const check = new AppCheck(child, {
+      aTimeoutMs: o.aTimeoutMs ?? APP_CHECK_A_TIMEOUT_MS,
+      bTimeoutMs: o.bTimeoutMs ?? APP_CHECK_B_TIMEOUT_MS,
+      lifetimeMs: o.lifetimeMs ?? APP_CHECK_LIFETIME_MS,
+    });
+    return { ok: true, check };
+  }
+
+  /**
+   * The same start, without blocking the main thread on the running-process check (the code-signature check of the child
+   * runs as an asynchronous codesign). Check A is not asked until this resolves ok. A verification that fails, times out or
+   * is aborted kills the child and the check, and resolves unavailable. Aborting `signal` at any point ends the start the
+   * same way, and the child is never left running.
+   */
+  static async startAsync(o: AppCheckStartAsyncOptions): Promise<AppCheckStart> {
+    if (!versionAtLeast(o.helperVersion, HELPER_OP_MIN['app-check'] as string)) return { ok: false, kind: 'helper-too-old', version: o.helperVersion };
+    if (o.signal?.aborted) return { ok: false, kind: 'unavailable', why: 'helper-unavailable' };
+    try {
+      o.pin.recheck();
+    } catch {
+      return { ok: false, kind: 'unavailable', why: 'helper-unavailable' };
+    }
+    const spawnFn = o.spawnFn ?? spawn;
+    let child: ChildProcess;
+    try {
+      child = spawnFn(o.pin.exe, ['app-check'], { stdio: ['pipe', 'pipe', 'pipe', o.socket], env: helperEnv(), windowsHide: true });
+    } catch {
+      return { ok: false, kind: 'unavailable', why: 'spawn' };
+    }
+    // a failed spawn emits its error on the next tick (EAGAIN, EMFILE, ENOENT): with no listener that is an uncaught error
+    child.on('error', () => undefined);
+    o.socket.resume();
+    if (typeof child.pid !== 'number') {
+      child.kill('SIGKILL');
+      return { ok: false, kind: 'unavailable', why: 'spawn' };
+    }
+    const pid = child.pid;
+    const ac = new AbortController();
+    const abort = (): void => {
+      ac.abort();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    };
+    o.signal?.addEventListener('abort', abort, { once: true });
+    const verifyMs = o.verifyTimeoutMs ?? APP_CHECK_VERIFY_TIMEOUT_MS;
+    // the start enforces its own limit: a verifier that ignores its signal cannot hold the start past it
+    const timer = setTimeout(abort, verifyMs);
+    try {
+      const refused = new Promise<never>((_, reject) => {
+        ac.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+      await Promise.race([o.pin.verifier.verifyRunningAsync(pid, { timeoutMs: verifyMs, signal: ac.signal }), refused]);
+      if (o.signal?.aborted || ac.signal.aborted) throw new Error('aborted');
+    } catch {
+      abort();
+      return { ok: false, kind: 'unavailable', why: 'helper-unavailable' };
+    } finally {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', abort);
+    }
+    if (child.exitCode !== null || child.signalCode !== null) return { ok: false, kind: 'unavailable', why: 'exited' };
     const check = new AppCheck(child, {
       aTimeoutMs: o.aTimeoutMs ?? APP_CHECK_A_TIMEOUT_MS,
       bTimeoutMs: o.bTimeoutMs ?? APP_CHECK_B_TIMEOUT_MS,

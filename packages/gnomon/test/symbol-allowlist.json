@@ -85,6 +85,7 @@
     { "symbol": "#app-alias", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/alias.ts: per-app aliases, never a real id)" },
     { "symbol": "#app-channel", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/channel.ts: the encrypted channel of gnomon-app:v1)" },
     { "symbol": "#app-protocol", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/protocol.ts: the messages of gnomon-app:v1)" },
+    { "symbol": "#app-socket", "reason": "sub-component of #app-link, spec §3.11 (packages/gnomon/src/kernel/apps/socket.ts and connection.ts: the app socket and its connections)" },
     { "symbol": "#app-identity", "reason": "sub-component of #app-link, spec §3.11 (helper 1.13.0 app-check and packages/gnomon/src/kernel/identity/app-identity.ts: which signed program holds a connection)" },
     { "symbol": "#app-pair-row", "reason": "sub-component of #app-link, spec §3.11 (the root-signed gnomon-app-grant:v1 row of an app-pair card)" },
     { "symbol": "#app-view-rows", "reason": "sub-component of #app-link, spec §3.11 (the read-only session rows the supervisor and the local lane give #app-view; never on the permission path)" },

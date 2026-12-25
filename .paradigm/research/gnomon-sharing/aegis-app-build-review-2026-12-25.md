@@ -116,3 +116,36 @@ Paths are under `/Users/ascend/Documents/GitHub/a-gnomon/packages/`. K = `gnomon
 - **Required:** H1, H2, H3.
 - **Strongly advised in the same build:** H5, H6, and the altered-bundle test for H4.
 - Then send me the helper diff. I will check only those lines.
+
+## Review of the app socket (2e), 2026-12-25: HOLD, four medium and eight low
+
+All twelve sent back to be fixed before commit. The four medium: a show did not re-read the grant and settings; a show could open a window with no `app.shown` row when the app left at once; refused programs could hold the handshake pool; the check child was verified synchronously (measured: about 8 ms per attempt, 30 ms cold, on the kernel's main thread).
+
+### Rules for step 3 (wiring), added by this review
+
+1. `show`: check the password prompt, the grant and `appShow` again just before the window opens. Enforce `showRate` per app. Always finish within a time limit.
+2. Call `refresh()` right after folding any grant or setting, and after sleep.
+3. Run a timer for the pairing window: a waiting pair connection has no deadline of its own. Send `notifyPairEnded` before any `refresh()`.
+4. Pairing order: `commit`, write `grant.app`, fold it, revoke the replaced grant, then `notifyPaired`. If `notifyPaired` returns false, revoke the new grant.
+5. Raise the card asynchronously: a decision made inside `onCard` is lost.
+6. Limit repeated `app.connected` and `app.refused` rows, following the two record settings.
+7. Start the socket only after the log is folded and pending revokes are loaded.
+8. `server()` returns null with no valid certificate. `onEvent` never throws.
+9. A `requirement-failed` refusal never revokes or unpairs an app (it may be updating): it tries again.
+
+Not checked by this review: real check children on macOS, whether the largest view fits the line limit once encrypted, and the app-side client.
+
+### Rule for step 3 from the wrapper review (coordinator)
+
+10. An app is told `shown` only after the window really came forward. The wrapper answers every small-window `raise` on stdin with `{"v":1,"t":"raised","window":"small","showId":"<ULID>","ok":true|false}`; the kernel answers `shown` and writes `app.shown` on `ok:true`, and `no-window` on `ok:false` or after its wait. The step 3 owner adds this line to the wrapper (`main.rs` `raise_window`) and the kernel together.
+11. One real check on a Mac before release: hide Gnomon with Cmd-H, have an app show a session, and see that the window appears and the app in use keeps the keyboard. The builder could not produce the hidden state in a probe.
+
+### Second review of the app socket: PASS once two small fixes land (failed spawn, late check)
+
+The hello cap (10 a second, all programs together) lets a same-user program keep new sign-ins at `busy`. Accepted: such a program can already stop Gnomon or the app, and signed-in apps, approvals and revokes do not use the cap.
+
+More rules for step 3:
+
+12. `onEvent` handles append failures itself, async rejections included, and reports a lost `app.shown`.
+13. Pass the abort signal through to `AppCheck.startAsync`.
+14. Status says "too many connection attempts" when the hello cap is refusing, so the person knows why an app cannot connect.

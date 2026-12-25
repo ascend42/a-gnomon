@@ -55,7 +55,7 @@ function pinnedOf(pin: Win32HelperPin): PinnedHelper {
   return {
     exe: pin.exe,
     sha256: pin.sha256,
-    verifier: { kind: 'dev-test', verify: () => pin.recheck(), verifyRunning: () => undefined },
+    verifier: { kind: 'dev-test', verify: () => pin.recheck(), verifyRunning: () => undefined, verifyRunningAsync: () => Promise.resolve() },
     recheck: () => pin.recheck(),
   };
 }

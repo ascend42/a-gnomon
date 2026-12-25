@@ -192,6 +192,11 @@ export interface HelperVerifier {
   verify(exe: string): void;
   /** After spawn, before the first request: throws when the RUNNING child is not the signed helper (H5). */
   verifyRunning(pid: number): void;
+  /**
+   * The same check without blocking the main thread (the app-check path only). Rejects with HelperUnavailableError on a
+   * refusal, a timeout or an abort; the check's child is killed in each case.
+   */
+  verifyRunningAsync(pid: number, o: { timeoutMs: number; signal?: AbortSignal }): Promise<void>;
   readonly kind: 'codesign' | 'dev-test' | 'unavailable';
 }
 
@@ -208,6 +213,13 @@ export function productionHelperVerifier(platform: string = process.platform, pr
     verifyRunning(pid: number): void {
       if (!reqs.some((r) => v.verifyPid(pid, r) === true)) throw new HelperUnavailableError('unsigned', `the running helper (pid ${pid}) ${v.why}`);
     },
+    async verifyRunningAsync(pid: number, o: { timeoutMs: number; signal?: AbortSignal }): Promise<void> {
+      for (const r of reqs) {
+        if (o.signal?.aborted) break;
+        if (await v.verifyPidAsync(pid, r, o)) return;
+      }
+      throw new HelperUnavailableError('unsigned', `the running helper (pid ${pid}) ${v.why}`);
+    },
   });
 }
 
@@ -217,7 +229,7 @@ export const CODESIGN_VERIFIER: HelperVerifier = productionHelperVerifier();
 /** Tests only: accept any executable (programmatic acknowledgement; never env/argv). */
 export function acceptUnsignedHelperForTests(ack: typeof DEV_TEST_HELPER_ACK): HelperVerifier {
   if (ack !== DEV_TEST_HELPER_ACK) throw new Error('#identity: the unsigned-helper verifier needs DEV_TEST_HELPER_ACK');
-  return Object.freeze({ kind: 'dev-test' as const, verify: () => undefined, verifyRunning: () => undefined });
+  return Object.freeze({ kind: 'dev-test' as const, verify: () => undefined, verifyRunning: () => undefined, verifyRunningAsync: () => Promise.resolve() });
 }
 
 export interface PinnedHelper {

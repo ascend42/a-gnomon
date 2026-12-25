@@ -173,7 +173,7 @@ export function assertPrivateDir(dir: string): void {
 }
 
 /** A short random sibling name (sun_path is ~104 bytes): `.s<8 hex>` beside the public name. */
-function privateBindName(socketPath: string): string {
+export function privateBindName(socketPath: string): string {
   return path.join(path.dirname(socketPath), `.s${randomBytes(4).toString('hex')}`);
 }
 
@@ -211,7 +211,7 @@ export function probeSocketHolder(socketPath: string, timeoutMs: number = DEFAUL
  * the name is taken, replace it by rename() ONLY after probeSocketHolder proved the old holder dead. A live or
  * undecided holder is refused and its socket is left in place.
  */
-async function publishSocket(bindPath: string, target: string, probeMs: number, probeHolder: (p: string, ms: number) => Promise<HolderProbe> = probeSocketHolder): Promise<void> {
+export async function publishSocket(bindPath: string, target: string, probeMs: number, probeHolder: (p: string, ms: number) => Promise<HolderProbe> = probeSocketHolder): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       fs.linkSync(bindPath, target);

@@ -64,10 +64,10 @@ components:
       - swift test in packages/gnomon-app/swift
   app-protocol:
     description: '#app-protocol (design 2.1, 2.2; contracts APP_PROTOCOL_DESCRIPTOR.transport; protocol.ts). The messages of gnomon-app:v1 as JSON-RPC 2.0 objects, one per line, every line before and inside encryption, tagged "rpc": "gnomon-app:v1". encodeRequest (app), encodeResult, encodeError and encodeNotification (Gnomon) write only closed keys and values, within 16 KiB toward Gnomon and 4 MiB toward the app; parseRequest is the kernel''s strict reading of an app''s line; parseFromGnomon is the app''s tolerant reading (extra fields ignored). Pure: no sockets, clock or logging. Method names chosen here: hello, auth, pair, view, show; notifications paired, pair.ended, view.changed, view.reset, bye, not-paired; error code -32000 with the contract''s code in message and data.code.'
-    file: packages/gnomon/src/kernel/apps/protocol.ts
     tests:
       - packages/gnomon/test/app-protocol.test.ts
       - packages/gnomon-app/test/gnomon-app.test.ts
+    file: packages/gnomon/src/kernel/apps/protocol.ts
     traps:
       - parseRequest refuses unknown keys, unknown methods, a wrong tag, a bad value and a line over 16 KiB; keep it strict. The app's reader must stay tolerant of extra fields.
       - The encoders refuse what they are not allowed to write, so an unclosed object never reaches the socket. A new field needs the contracts first, then these key lists.
@@ -76,3 +76,24 @@ components:
     checks:
       - packages/gnomon/test/app-protocol.test.ts
       - packages/gnomon-app/test/gnomon-app.test.ts
+  app-socket:
+    description: '#app-socket (design 2.1, 2.2, 2.6, 2.9; security rules for 2e; step 2e). The app socket, `<home>/app.sock`, and its connections. socket.ts: AppSocket.listen binds like listenSocket (private name under umask 0177, chmod 0600, read back, published by link(); a permanent error listener after listen). Two pools: the handshake pool (before step 4) capped at appsMax x connsPerApp, and the open pool (after step 4) capped at appsMax x connsPerApp with connsPerApp per app; when the handshake pool is full, the oldest stranger (no valid hello) is ended, then the oldest refused connection, else the newcomer is destroyed. At most limits.refusedConnections refused connections; connsPerApp handshakes per team and identifier after check A; limits.runningChecks check children being verified or running; limits.hellosPerSecond valid hellos per second, each over the cap answered UNAVAILABLE busy before any spawn. Accepted on a same-user socket: a flood of valid hellos can keep new sign-ins at busy, while signed-in apps are unaffected (the caps are global and the socket is the same user''s). Shows are counted per app against showRate per window across its connections. refresh() re-checks open connections (grant, connect, development, and a pair card the window no longer names: its status names another card or none, and its last ending is not connected for this card''s app). onRevoke ends an app''s open connections (bye revoked). notifyPaired and notifyPairEnded deliver a card decision. stop(why) sends bye stopping or restarting, resolves within limits.flushMs, and returns the same promise on a second call. connection.ts: AppConnection, one accepted stream from hello to end. The check child is verified (AppCheck.startAsync) before check A is asked; a start can be aborted, and a start that resolves after the close is closed there. A refused auth connection still runs step 3 (security rule 2), with limits.refusedStepMs at most. Show: stillAllowed first, then the show count, then the slot or the run; app.shown is recorded once when the show completes, whatever the connection did meanwhile. Bounded: one held show, answered in-use after limits.heldShowMs; a peer with bytes waiting and no progress for limits.unreadMs is dropped; a view is answered at most once per pace interval, and the tick runs at least once a second (TICK_MAX_MS) so the unread and held-show limits are not delayed by a long pace. Every outside effect is injected through AppConnectionDeps; the named limits are APP_SOCKET_LIMITS (overridable by AppSocketOptions.limits). Nothing here logs.'
+    file: packages/gnomon/src/kernel/apps/socket.ts
+    tests:
+      - packages/gnomon/test/app-socket.test.ts
+      - packages/gnomon/test/app-socket-stream.test.ts
+      - packages/gnomon/test/app-socket-limits.test.ts
+      - packages/gnomon/test/app-socket-clock.test.ts
+      - packages/gnomon/test/app-socket-verify.test.ts
+    traps:
+      - 'A check child is verified before check A is asked: the start resolves only after the verification passes, and a failure, an abort or a timeout ends the child (SIGKILL) and answers unavailable. A child that has already exited is answered unavailable exited. Do not ask check A from anywhere that has not seen the start resolve ok.'
+      - 'Every spawn of the app check attaches an error listener straight after the spawn, before any early return: a failed spawn emits its error on the next tick, and with no listener that is an uncaught error.'
+      - A start that resolves after its connection closed is closed there, once; the connection's guard would otherwise return first and leave the child running.
+      - A refused auth connection still runs step 3 (security rule 2) but holds a slot for limits.refusedStepMs at most, and at most limits.refusedConnections such connections exist; past that the oldest is ended.
+      - The handshake pool and the open pool are counted separately. A stranger (no valid hello) is ended before a connection that sent a hello; a newcomer past the cap is destroyed only when no stranger or refused connection can make room.
+      - showRate is counted per app across its connections, every show, before the view is built; the rate check runs after the connection's own stillAllowed check.
+      - app.shown is recorded when the show completes, outside the connection's guard, once; a disconnect or a revoke during the show does not lose it, but it sends no answer.
+      - A pair card is kept on refresh only while the window names it (status cardId) or reports it connected for its own app; a missed ending ends the card as expired.
+      - 'A clock that goes back is never a reason to hold: a view counts as due, and the unread, held-show and hello-rate timers restart rather than fire or drop.'
+      - stop() may end a backed-up peer after limits.flushMs; the wait is bounded by that, and a second call returns the same promise.
+      - Every limit is a named constant (APP_SOCKET_LIMITS) overridable through AppSocketOptions.limits; the per-app caps are the settings book's (connsPerApp, appsMax, showRate, signinTime, devBuilds).
